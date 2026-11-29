@@ -23,7 +23,9 @@ Manneke Piss = `bmph3`).
 > Cooperative: John can reorder, add, or strike rows anytime. The daily run respects the current
 > top `queued` row.
 
-**Latest top-line (2026-11-19 — City of Exeter H3 Hash Diary calendar, Exeter, England):** ✅ handed off (`handoffs/2026-11-19-coeh3-calendar.md`) from `onboarding-candidate` issue #2911, not from this queue. Source-add, config-only `GOOGLE_CALENDAR` for the already-live `coeh3` (6 upcoming Nov 22 → Dec 27; 123 calendar-only past dates, 196 shared with the blog backfill); one-shot wide pass, recurring `scrapeDays` 365. Queue unchanged: `queued` rows still ≤ 5 (refill owed, not done this run).
+**Latest top-line (2026-11-29 — DA2B history backfill, Plymouth, England):** ✅ handed off (`handoffs/2026-11-29-da2b-history.md`) from `onboarding-candidate` issue #2947, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 90 evidence-backed runs 2007-06-02 → 2021-10-02 (Sites archive list, Blogger feed, blog `/p/words.html`, calendar rows with detail) for the live `da2b`; calendar `vytbc` placeholders and ~25 unrecoverable runs (#20-#44) deliberately excluded. Queue unchanged; refill still owed.
+
+**Prior top-line (2026-11-19 — City of Exeter H3 Hash Diary calendar, Exeter, England):** ✅ handed off (`handoffs/2026-11-19-coeh3-calendar.md`) from `onboarding-candidate` issue #2911, not from this queue. Source-add, config-only `GOOGLE_CALENDAR` for the already-live `coeh3` (6 upcoming Nov 22 → Dec 27; 123 calendar-only past dates, 196 shared with the blog backfill); one-shot wide pass, recurring `scrapeDays` 365. Queue unchanged: `queued` rows still ≤ 5 (refill owed, not done this run).
 
 **Prior top-line (2026-11-18 — Basel-Stadt H3 hareline + history, Basel, Switzerland):** ✅ handed off (`handoffs/2026-11-18-bsh3-ch-hareline.md`) from `onboarding-candidate` issue #2798, not from this queue. Source-add: new ~90–130 LoC `basel.harrier.eu.org` list+detail adapter plus a frozen 376-run 1996–2025 backfill; #397 (next run) is an RSS/detail placeholder only. Queue unchanged: 4 `queued` (refill owed, not done this run).
 
