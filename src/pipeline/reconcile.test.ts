@@ -1309,7 +1309,7 @@ describe("moved runs", () => {
     };
     const next: RunIdentity = { ...old, id: "new", date: new Date("2026-03-07T12:00:00Z") };
     const moves = (o: RunIdentity, n: RunIdentity, others: RunIdentity[] = []) =>
-      findMovedRuns([o], [n], [o, n, ...others]);
+      findMovedRuns([o], [o, n, ...others], new Set([n.id]));
 
     it.each([
       ["same page and run on another date", {}, true],
@@ -1333,6 +1333,11 @@ describe("moved runs", () => {
       // and renumbering left two weekly runs on #1073.
       const otherRun = { ...old, id: "other", date: new Date("2026-02-21T12:00:00Z"), runNumber: 6 };
       expect(moves(old, next, [otherRun]).size).toBe(0);
+    });
+
+    it("cancels every older copy of a run that moved twice", () => {
+      const first = { ...old, id: "first", date: new Date("2026-02-07T12:00:00Z") };
+      expect([...findMovedRuns([first, old], [first, old, next], new Set(["new"])).keys()]).toEqual(["first", "old"]);
     });
 
     it("treats two days of one series as distinct runs", () => {

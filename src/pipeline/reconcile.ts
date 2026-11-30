@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { toIsoDateString } from "@/lib/date";
 import type { RawEventData } from "@/adapters/types";
 import { resolveKennelTag } from "./kennel-resolver";
+import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
 
 /** Result of stale-event reconciliation after a successful scrape. */
 export interface ReconcileResult {
@@ -111,7 +112,7 @@ export function protectedByOtherSources(
 }
 
 /** How far a run may move for {@link findMovedRuns}: merge's date-correction window. */
-const MOVED_RUN_WINDOW_MS = 30 * 86_400_000;
+const MOVED_RUN_WINDOW_MS = SAME_SOURCE_URL_DEDUP_WINDOW_DAYS * 86_400_000;
 /** Rows a source wrote within this span of each other came from one scrape. */
 const ONE_SCRAPE_MS = 60 * 60 * 1000;
 
@@ -121,58 +122,67 @@ export interface RunIdentity {
   kennelId: string;
   date: Date;
   sourceUrl: string | null;
-  runNumber?: number | null;
-  eventLabel?: string | null;
-  parentEventId?: string | null;
+  runNumber: number | null;
+  eventLabel: string | null;
+  parentEventId: string | null;
 }
 
 /**
  * Orphaned events this scrape lists on another date. A matched event in the
  * same kennel within 30 days carries the same run: the same sourceUrl,
  * runNumber and eventLabel, the identity merge's date correction uses. Two
- * more conditions keep distinct runs apart: no other candidate in the kennel
- * uses that page (a fixed hareline or sheet URL serves every run), and the
- * two are not days of one series. `candidates` is every event the pass
- * examined. Returns orphan id → its new events' ids.
+ * more conditions keep distinct runs apart: every candidate in the kennel on
+ * that page is this run (a fixed hareline or sheet URL serves every run),
+ * and the two are not days of one series. `candidates` is every event the
+ * pass examined. Returns orphan id → its new events' ids.
  *
  * Merge moves a run in place when it can. It can't when a lower-trust source
  * reports the move first (trust gate), when the old event is a day of a
- * series, or when the reporting source has no run number. The new date then
- * gets its own event, and the old one used to stay CONFIRMED: every source
- * that reported it counted the others' RawEvents as protection.
+ * series, or when the reporting source's rows carry no run number (the
+ * event's run number came from another source). The new date then gets its
+ * own event, and the old one used to stay CONFIRMED: every source that
+ * reported it counted the others' RawEvents as protection.
  */
 export function findMovedRuns(
   orphaned: readonly RunIdentity[],
-  matched: readonly RunIdentity[],
   candidates: readonly RunIdentity[],
+  matchedIds: ReadonlySet<string>,
 ): Map<string, string[]> {
-  const pageUsers = new Map<string, number>();
+  const pageUsers = new Map<string, RunIdentity[]>();
   for (const c of candidates) {
     if (!c.sourceUrl) continue;
     const key = `${c.kennelId}|${c.sourceUrl}`;
-    pageUsers.set(key, (pageUsers.get(key) ?? 0) + 1);
+    let users = pageUsers.get(key);
+    if (!users) pageUsers.set(key, (users = []));
+    users.push(c);
   }
+  const orphanIds = new Set(orphaned.map((o) => o.id));
+  const sameRun = (a: RunIdentity, b: RunIdentity) =>
+    a.runNumber === b.runNumber && a.eventLabel === b.eventLabel;
   const moved = new Map<string, string[]>();
   for (const old of orphaned) {
     if (!old.sourceUrl || old.runNumber == null) continue;
-    const newIds = matched
+    const users = pageUsers.get(`${old.kennelId}|${old.sourceUrl}`) ?? [];
+    const newIds = users
       .filter((m) =>
-        m.kennelId === old.kennelId
-        && m.sourceUrl === old.sourceUrl
-        && m.runNumber === old.runNumber
-        && (m.eventLabel ?? null) === (old.eventLabel ?? null)
+        matchedIds.has(m.id)
+        && sameRun(m, old)
         && m.date.getTime() !== old.date.getTime()
         && Math.abs(m.date.getTime() - old.date.getTime()) <= MOVED_RUN_WINDOW_MS
         && !(old.parentEventId && m.parentEventId === old.parentEventId))
       .map((m) => m.id);
-    const ownPage = pageUsers.get(`${old.kennelId}|${old.sourceUrl}`) === newIds.length + 1;
-    if (newIds.length > 0 && ownPage) moved.set(old.id, newIds);
+    if (newIds.length === 0) continue;
+    // Every event on the page is this run: its new events, or older copies
+    // left by an earlier move.
+    const ownPage = users.every((u) =>
+      newIds.includes(u.id) || (orphanIds.has(u.id) && sameRun(u, old)));
+    if (ownPage) moved.set(old.id, newIds);
   }
   return moved;
 }
 
 /** First and last scrape of one source's RawEvents on one event. */
-export interface BackingSpan {
+interface BackingSpan {
   eventId: string | null;
   sourceId: string;
   _min: { scrapedAt: Date | null };
@@ -185,6 +195,12 @@ export interface BackingSpan {
  * last one on the old event. A source that wrote both dates in one scrape, or
  * updated the old date after reporting the new one, may list both, so it
  * keeps protecting the old event.
+ *
+ * A RawEvent is written only when a source's row changes, so this can't see a
+ * source that still lists the old date unchanged after adding the new one.
+ * That needs one page carrying one run on two dates, which findMovedRuns'
+ * own-page rule already makes rare, and merge restores the event on that
+ * source's next scrape (`handleDuplicateFingerprint`).
  */
 export function sourcesThatFollowedMove(
   moved: ReadonlyMap<string, readonly string[]>,
@@ -554,10 +570,9 @@ export async function reconcileStaleEvents(
       })
       .map((c) => c.id),
   );
-  const moved = findMovedRuns(
-    orphaned, candidates.filter((c) => matchedCandidateIds.has(c.id)), candidates,
-  );
+  const moved = findMovedRuns(orphaned, candidates, matchedCandidateIds);
   let followedMove = new Map<string, Set<string>>();
+  let movedDiag = {};
   if (moved.size > 0) {
     const spans = await prisma.rawEvent.groupBy({
       by: ["eventId", "sourceId"],
@@ -566,8 +581,8 @@ export async function reconcileStaleEvents(
       _max: { scrapedAt: true },
     });
     followedMove = sourcesThatFollowedMove(moved, spans);
+    movedDiag = { movedRuns: moved.size };
   }
-  const movedDiag = moved.size > 0 ? { movedRuns: moved.size } : {};
   const eventsWithOtherSources = protectedByOtherSources(
     sourceId, backing, upcomingInCoverage, followedMove,
   );
