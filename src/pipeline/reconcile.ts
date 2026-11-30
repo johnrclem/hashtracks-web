@@ -99,16 +99,31 @@ export function protectedByOtherSources(
   const shielded = new Set<string>();
   for (const { eventId, sourceId: rowSource, source } of rows) {
     if (!eventId) continue;
-    const supersededHere =
-      !source.enabled && source.replacedById === sourceId && upcomingInCoverage.has(eventId);
-    if (supersededHere) continue;
-    if (rowSource !== sourceId && followedMove.get(eventId)?.has(rowSource)) continue;
     if (rowSource === sourceId) own.add(eventId);
+    else if (shieldsNothing(sourceId, eventId, rowSource, source, upcomingInCoverage, followedMove)) continue;
     else if (source.enabled) shielded.add(eventId);
     else disabledOnly.add(eventId);
   }
   for (const id of disabledOnly) if (!own.has(id)) shielded.add(id);
   return shielded;
+}
+
+/**
+ * True when another source's row can't shield its event from `sourceId`: the
+ * source was retired for `sourceId` and the run is upcoming inside its
+ * coverage, or the source followed the moved run to its new date.
+ */
+function shieldsNothing(
+  sourceId: string,
+  eventId: string,
+  rowSource: string,
+  source: EventBacking["source"],
+  upcomingInCoverage: ReadonlySet<string>,
+  followedMove: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  const supersededHere =
+    !source.enabled && source.replacedById === sourceId && upcomingInCoverage.has(eventId);
+  return supersededHere || followedMove.get(eventId)?.has(rowSource) === true;
 }
 
 /** How far a run may move for {@link findMovedRuns}: merge's date-correction window. */
@@ -152,9 +167,9 @@ export function findMovedRuns(
   for (const c of candidates) {
     if (!c.sourceUrl) continue;
     const key = `${c.kennelId}|${c.sourceUrl}`;
-    let users = pageUsers.get(key);
-    if (!users) pageUsers.set(key, (users = []));
-    users.push(c);
+    const users = pageUsers.get(key);
+    if (users) users.push(c);
+    else pageUsers.set(key, [c]);
   }
   const orphanIds = new Set(orphaned.map((o) => o.id));
   const sameRun = (a: RunIdentity, b: RunIdentity) =>
@@ -220,9 +235,9 @@ export function sourcesThatFollowedMove(
       return firstNew !== undefined && firstNew - lastOld > ONE_SCRAPE_MS;
     });
     if (!reportedOnlyNew) continue;
-    let sources = followed.get(eventId);
-    if (!sources) followed.set(eventId, (sources = new Set()));
-    sources.add(sourceId);
+    const sources = followed.get(eventId);
+    if (sources) sources.add(sourceId);
+    else followed.set(eventId, new Set([sourceId]));
   }
   return followed;
 }
