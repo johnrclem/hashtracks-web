@@ -1394,7 +1394,7 @@ export const SOURCES = [
       // and reported in a SOURCE_KENNEL_MISMATCH alert.
       kennelCodes: [
         "bfm", "ewh3", "wh4", "ch3", "dch4", "dcfmh3", "flour-city", "oh3", "wsh3", "mrh3", "bfh3", "moa2h3", "nych3", "ggfm", "mosh3", "tkdh3", "ph3-atl", "t3h3-va",
-        "noh3", "sch3-atl", "mh3-wv", "chh3", "philly-h3", "gh3-gd", "hch3", "hellgate-h3", "hoboh3", "hoth3", "mobh3", "oxford-h3", "sembach-h3", "sgh3", "ssh3-wa", "sbh3-ph", "blhhh", "dsmh3", "vbfmh3",
+        "noh3", "soco-h3", "mh3-wv", "chh3", "philly-h3", "gh3-gd", "hch3", "hellgate-h3", "hoboh3", "hoth3", "mobh3", "oxford-h3", "sembach-h3", "sgh3", "ssh3-wa", "sbh3-ph", "blhhh", "dsmh3", "vbfmh3",
         "bh4", "clh3-sd", "ctrh3", "eph3", "fth3", "gatr-h3", "gsh3", "ih3", "jhav-h3", "lbh3", "mh3-tn", "pch3", "pfh3", "rch3", "rumson", "rvah3", "savh3", "sdh3", "summit", "tbh3-fl", "twh3",
       ],
       kennelSlugMap: {
@@ -1403,7 +1403,7 @@ export const SOURCES = [
         wsh3: "WSH3", mrh3: "MRH3", bfh3: "BFH3", moa2h3: "MoA2H3",
         nych3: "NYCH3", ggfm: "GGFMH3", mosh3: "MoSH3", tkdh3: "TKDH3",
         "ph3-atl": "AH4_PLH3", "t3h3-va": "T3H3",
-        noh3: "NOH3", "sch3-atl": "SoCoH3", "mh3-wv": "MOTOWNH3", chh3: "CHH3", "philly-h3": "PhillyH3",
+        noh3: "NOH3", "soco-h3": "SoCoH3", "mh3-wv": "MOTOWNH3", chh3: "CHH3", "philly-h3": "PhillyH3",
         "gh3-gd": "GndH3", hch3: "HCH3", "hellgate-h3": "HellgateH3", hoboh3: "HOBO", hoth3: "HOTH3",
         mobh3: "MOBH3", "oxford-h3": "OxfordH3", "sembach-h3": "SembachH3", sgh3: "SHH3", "ssh3-wa": "SouthH3",
         "sbh3-ph": "SubicH3", blhhh: "TBLH3", dsmh3: "DSMH3", vbfmh3: "VBFMH3",
@@ -2549,35 +2549,11 @@ export const SOURCES = [
       kennelCodes: ["ah4", "ph3-atl", "bsh3", "sobh3", "whh3", "mlh4", "duffh3", "sluth3", "soco-h3"],
     },
     // --- Georgia Static Schedule sources ---
-    // Southern Comfort H3 (sch3-atl) has NO live enrichable source: it has no
-    // forum on board.atlantahash.com (the old `viewforum.php?f=3` returns "forum
-    // does not exist" — #2514; f=11 is the DISTINCT Southern Coven), no Meetup,
-    // no HashRego kennel feed, and no active Facebook page (verified 2026-07-06,
-    // #2515). Its only genuine homepage is onin.com/sc — a static club page with
-    // no hareline. So this stays a STATIC_SCHEDULE generator; the url points at
-    // the real (live) club page rather than the dead forum, and the description
-    // no longer sends users to a non-existent board section. Recurring audit
-    // alerts (dead-source-url / stale-default-title / source-coverage-gap /
-    // location-geodata-not-backfilled) are suppressed in the companion migration
-    // 20260706170000_atlanta_sch3_retarget_and_soco_suppression.
-    {
-      name: "SCH3 Static Schedule",
-      url: "https://onin.com/sc/",
-      type: "STATIC_SCHEDULE" as const,
-      trustLevel: 3,
-      scrapeFreq: "weekly",
-      scrapeDays: 90,
-      config: {
-        kennelTag: "sch3-atl",
-        rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR",
-        anchorDate: "2026-03-06",
-        startTime: "19:00",
-        defaultTitle: "SCH3 Biweekly Run",
-        defaultLocation: "Atlanta, GA",
-        defaultDescription: "Alternate Friday evening trail in southwest Atlanta. Club info at onin.com/sc.",
-      },
-      kennelCodes: ["sch3-atl"],
-    },
+    // Southern Comfort H3 (sch3-atl) was retired into SoCo (soco-h3), which the Atlanta
+    // Hash Board source above already covers (#2516, migration
+    // 20261130130000_retire_sch3_atl_into_soco): it never had a confirmed run, only
+    // STATIC_SCHEDULE projections. Its "SCH3 Static Schedule" source stays in prod as a
+    // disabled row and is no longer seeded; do not re-add it.
     // HMH3 + CUNT H3 ATL static-schedule sources: prior URLs were dead anchors
     // (`board.atlantahash.com#hmh3` / `#cunth3` — neither kennel has a dedicated
     // sub-forum on the phpBB board, verified by site-wide search returning

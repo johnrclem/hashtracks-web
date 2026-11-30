@@ -2637,15 +2637,13 @@ export const KENNELS: KennelSeed[] = [
       description: "Monthly Wednesday hashing in Atlanta.",
     },
     {
+      // The former sch3-atl "Southern Comfort H3" was retired into this kennel (#2516,
+      // migration 20261130130000_retire_sch3_atl_into_soco): atlantahash.com lists one
+      // kennel, "SOCO, Southern Comfort: one Friday a month, 7:00 PM".
       kennelCode: "soco-h3", shortName: "SoCo", fullName: "Southern Coven Hash House Harriers", region: "Atlanta, GA",
-      scheduleFrequency: "Monthly", scheduleNotes: "3rd Friday.",
+      scheduleDayOfWeek: "Friday", scheduleTime: "7:00 PM", scheduleFrequency: "Monthly", scheduleNotes: "3rd Friday.",
       hashCash: "$10 / $15", foundedYear: 2023, // active since Jul 2023 (earlier than the shown first-run year)
       description: "Monthly Friday hashing in Atlanta.",
-    },
-    {
-      kennelCode: "sch3-atl", shortName: "Southern Comfort H3", fullName: "Southern Comfort Hash House Harriers", region: "Atlanta, GA",
-      scheduleDayOfWeek: "Friday", scheduleTime: "7:00 PM", scheduleFrequency: "Biweekly",
-      description: "Alternate Friday evening runs in Atlanta.",
     },
     {
       // #1585: move schedule out of scheduleNotes into structured fields.

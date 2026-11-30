@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (458)
+# Active Sources (457)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (218 sources)
+## United States (217 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -22,9 +22,8 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Asheville, NC (1)
 - **Asheville H3 Meetup** -> MEETUP -> avlh3
 
-### Atlanta, GA (4)
+### Atlanta, GA (3)
 - **Atlanta Hash Board** -> HTML_SCRAPER -> ah4, ph3-atl, bsh3, sobh3, whh3, mlh4, duffh3, sluth3, soco-h3
-- **SCH3 Static Schedule** -> STATIC_SCHEDULE -> sch3-atl
 - **HMH3 Static Schedule** -> STATIC_SCHEDULE -> hmh3
 - **CUNT H3 ATL Static Schedule** -> STATIC_SCHEDULE -> cunth3-atl
 
@@ -315,7 +314,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **BFM Website** -> HTML_SCRAPER -> bfm
 - **BFM Special Events** -> HTML_SCRAPER -> bfm
 - **Philly H3 Website** -> HTML_SCRAPER -> philly-h3
-- **Hash Rego** -> HASHREGO -> bfm, ewh3, wh4, ch3, dch4, dcfmh3, flour-city, oh3, wsh3, mrh3, bfh3, moa2h3, nych3, ggfm, mosh3, tkdh3, ph3-atl, t3h3-va, noh3, sch3-atl, mh3-wv, chh3, philly-h3, gh3-gd, hch3, hellgate-h3, hoboh3, hoth3, mobh3, oxford-h3, sembach-h3, sgh3, ssh3-wa, sbh3-ph, blhhh, dsmh3, vbfmh3, bh4, clh3-sd, ctrh3, eph3, fth3, gatr-h3, gsh3, ih3, jhav-h3, lbh3, mh3-tn, pch3, pfh3, rch3, rumson, rvah3, savh3, sdh3, summit, tbh3-fl, twh3
+- **Hash Rego** -> HASHREGO -> bfm, ewh3, wh4, ch3, dch4, dcfmh3, flour-city, oh3, wsh3, mrh3, bfh3, moa2h3, nych3, ggfm, mosh3, tkdh3, ph3-atl, t3h3-va, noh3, soco-h3, mh3-wv, chh3, philly-h3, gh3-gd, hch3, hellgate-h3, hoboh3, hoth3, mobh3, oxford-h3, sembach-h3, sgh3, ssh3-wa, sbh3-ph, blhhh, dsmh3, vbfmh3, bh4, clh3-sd, ctrh3, eph3, fth3, gatr-h3, gsh3, ih3, jhav-h3, lbh3, mh3-tn, pch3, pfh3, rch3, rumson, rvah3, savh3, sdh3, summit, tbh3-fl, twh3
 
 ### Phoenix, AZ (2)
 - **Phoenix H3 Events** -> ICAL_FEED -> lbh-phx, hump-d, wrong-way, fdtdd, ph3-phx, fmh3-phx, jhot-phx, tdt-phx, pbr-phx, rising-phx, bash-phx
