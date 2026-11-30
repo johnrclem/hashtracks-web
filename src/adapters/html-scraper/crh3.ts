@@ -57,17 +57,65 @@ const RUN_NUMBER_RE = /CRH3\s*#?\s*(\d+)/i;
  * prefix the run number ("CRH3 #186 Memories of Karl"). */
 const REPORT_TITLE_RE = /\b(?:(?:Memories|Memory) of|Photos? (?:of|from)|Report (?:of|on)|Write\s*-?\s*Up of|Recap of)\b/i;
 
-/** Single source of truth for body field labels. Used by both the
- * label-anchored regexes (in parseCrh3Body's grab()) and the line filter
- * in extractDescription so the two can't drift. Uses String.raw to
- * keep `\s` as a regex escape, not a string escape. */
-const LABEL_PATTERN = String.raw`Hares?|GM|Grand\s*Master|Starting\s*(?:Location|Point)|Location|Run\s*Site|Meeting|EARLY\s*TIME|Start(?:\s*Time)?|Time|Date|Price|Cost|Hash\s*Cash|Parking|TIPS|On\s*After|Circle|ON\s*ON\s*ON`;
+type LabelField = "hares" | "location" | "time" | "date" | "cost" | "other";
+
+/** Single source of truth for body field labels, shared by parseCrh3Body,
+ * urlAfterLabelLine and extractDescription so they can't drift. Keys are the
+ * label's letters in lower case without spaces ("Grand Master" → "grandmaster").
+ * "other" labels fill no field but still end the value before them. */
+const LABEL_FIELDS = new Map<string, LabelField>([
+  ["hare", "hares"], ["hares", "hares"], ["gm", "hares"], ["grandmaster", "hares"],
+  ["startinglocation", "location"], ["startingpoint", "location"], ["location", "location"],
+  ["runsite", "location"], ["meeting", "location"],
+  ["earlytime", "time"], ["start", "time"], ["starttime", "time"], ["time", "time"],
+  ["date", "date"],
+  ["price", "cost"], ["cost", "cost"], ["hashcash", "cost"],
+  ["parking", "other"], ["tips", "other"], ["onafter", "other"], ["circle", "other"], ["ononon", "other"],
+]);
+
+/** One to three words, then a delimiter: ":", "=", "-" or an en/em dash
+ * ("PRICE – 100 Baht"). Code checks which trailing words form a label, so this
+ * stays one literal regex. The lookbehind keeps a word inside a URL query string
+ * ("…&isShowMobileAppPrice=false") from counting as a label (#2906). */
+const LABEL_TOKEN_RE = /(?<![\w&?/.])([A-Za-z]+(?:[ \t]+[A-Za-z]+){0,2})[ \t]*[:=\-–—]/g;
+
+const WORD_RE = /[A-Za-z]+/g;
 
 /** A line that is just one URL. */
 const BARE_URL_RE = /^https?:\/\/\S+$/;
 
-/** Delimiter after a label: ":", "=", "-" or an en/em dash ("PRICE – 100 Baht"). */
-const LABEL_DELIM = String.raw`[:=\-\u2013\u2014]`;
+/** A label in the body: the field it fills, where the label starts, and where
+ * its value starts (just after the delimiter). */
+interface LabelHit {
+  field: LabelField;
+  start: number;
+  valueStart: number;
+}
+
+/** Every label in the text, in order. Within a token the longest run of
+ * trailing words that is a label wins ("Starting Location" over "Location"),
+ * and a label may follow other words ("the Hares:"). */
+function findLabels(text: string): LabelHit[] {
+  const hits: LabelHit[] = [];
+  for (const m of text.matchAll(LABEL_TOKEN_RE)) {
+    const words = [...m[1].matchAll(WORD_RE)];
+    for (let n = words.length; n > 0; n--) {
+      const tail = words.slice(-n);
+      const field = LABEL_FIELDS.get(tail.map((w) => w[0]).join("").toLowerCase());
+      if (field) {
+        hits.push({ field, start: m.index + (tail[0].index ?? 0), valueStart: m.index + m[0].length });
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+/** The field a trimmed line is labelled with ("Location - …"), if any. */
+function lineLabelField(line: string): LabelField | undefined {
+  const first = findLabels(line)[0];
+  return first?.start === 0 ? first.field : undefined;
+}
 
 /**
  * Parse a CRH3 post title for run number and optional date.
@@ -105,26 +153,29 @@ export function parseCrh3Body(bodyHtml: string, publishDateIso: string): {
 } {
   const text = decodeEntities(stripHtmlTags(bodyHtml, "\n")).replaceAll(EMOJI_RE, " ");
 
-  // Trailing stop: newline, end of string, or next labelled line. Requires
-  // a delimiter (`:`, `=`, `-`) after the label so prose words inside a
-  // value (e.g. "at your own cost", "Circle and ON ON ON") don't truncate
-  // the capture mid-sentence.
-  const stop = String.raw`(?=\n|(?<![\w&?/.])(?:${LABEL_PATTERN})\s*${LABEL_DELIM}|$)`;
-
-  const grab = (label: string): string | undefined => {
-    // The lookbehind keeps a label word inside a URL query string
-    // ("…&isShowMobileAppPrice=false") from being read as a labelled line (#2906).
-    const re = new RegExp(String.raw`(?<![\w&?/.])(?:${label})\s*${LABEL_DELIM}\s*(.+?)${stop}`, "i");
-    const m = re.exec(text);
-    if (!m) return undefined;
-    const value = m[1].trim().replaceAll(/\s+/g, " ");
-    return value || undefined;
+  // A value runs from its label's delimiter to the newline, the end of the
+  // text, or the next label. Labels need a delimiter (`:`, `=`, `-`, en/em
+  // dash) so prose words inside a value (e.g. "at your own cost", "Circle
+  // and ON ON ON") don't truncate it mid-sentence.
+  const labels = findLabels(text);
+  const grab = (field: LabelField): string | undefined => {
+    for (const hit of labels) {
+      if (hit.field !== field) continue;
+      const offset = text.slice(hit.valueStart).search(/\S/);
+      if (offset < 0) continue;
+      const from = hit.valueStart + offset;
+      const newline = text.indexOf("\n", from);
+      const nextLabel = labels.find((l) => l.start > from)?.start ?? text.length;
+      const end = Math.min(nextLabel, newline === -1 ? text.length : newline);
+      // `from` is a non-space character before `end`, so the value is never empty.
+      return text.slice(from, end).trim().replaceAll(/\s+/g, " ");
+    }
+    return undefined;
   };
 
-  const hares = grab(String.raw`Hares?|GM|Grand\s*Master`);
-  const locationLabels = String.raw`Starting\s*(?:Location|Point)|Location|Run\s*Site|Meeting`;
-  const rawLocation = firstSentence(grab(locationLabels));
-  const cost = grab(String.raw`Price|Cost|Hash\s*Cash`);
+  const hares = grab("hares");
+  const rawLocation = firstSentence(grab("location"));
+  const cost = grab("cost");
 
   // Route bare URLs to `locationUrl` so the merge pipeline's
   // sanitizeLocation() doesn't drop the value (it filters bare URLs)
@@ -133,11 +184,11 @@ export function parseCrh3Body(bodyHtml: string, publishDateIso: string): {
   const location = isUrlOnly ? undefined : rawLocation;
   // A map link on the line right after the label ("STARTING POINT: …" then the
   // link on its own line) is the start site; later links (ON AFTER) are not (#2907).
-  const locationUrl = isUrlOnly ? rawLocation : urlAfterLabelLine(text, locationLabels);
+  const locationUrl = isUrlOnly ? rawLocation : urlAfterLabelLine(text);
 
   // EARLY TIME line: "3 for 3:30 pm start" — pull the LATER (run-start)
   // time when both are present, since hashers stagger arrival vs start.
-  const earlyLine = grab(String.raw`EARLY\s*TIME|Start(?:\s*Time)?|Time`);
+  const earlyLine = grab("time");
   const startTime = parseStartTime(earlyLine);
 
   // Isolate the run-date line before chrono. The body's date sits on either a
@@ -152,7 +203,7 @@ export function parseCrh3Body(bodyHtml: string, publishDateIso: string): {
   // mis-parses as dates (verified live: #216 `g_ep=EgoyMDI1MTExMi4w` decoded
   // to "20251112" and chrono picked Nov 16 instead of the title's Nov 22).
   const refDate = parsePublishDate(publishDateIso);
-  const dateLine = grab("Date") ?? findWeekdayDateLine(text);
+  const dateLine = grab("date") ?? findWeekdayDateLine(text);
   // Drop the trailing parenthetical aside ("(next Saturday)") — date tokens
   // never contain "(", so truncating at the first "(" is safe and avoids a
   // backtracking-prone regex (Sonar S5852).
@@ -179,10 +230,9 @@ function firstSentence(value: string | undefined): string | undefined {
 }
 
 /** The bare URL on the line immediately after a labelled location line, if any. */
-function urlAfterLabelLine(text: string, labels: string): string | undefined {
-  const labelRe = new RegExp(String.raw`^(?:${labels})\s*${LABEL_DELIM}`, "i");
+function urlAfterLabelLine(text: string): string | undefined {
   const lines = text.split("\n").map((l) => l.trim());
-  const i = lines.findIndex((l) => labelRe.test(l));
+  const i = lines.findIndex((l) => lineLabelField(l) === "location");
   const next = i >= 0 ? lines[i + 1] : undefined;
   return next && BARE_URL_RE.test(next) ? next : undefined;
 }
@@ -238,12 +288,11 @@ export function parseStartTime(value: string | undefined): string | undefined {
  * misclassified as labelled fields and dropped from the description. */
 function extractDescription(text: string): string | undefined {
   const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const labelStart = new RegExp(String.raw`^(?:${LABEL_PATTERN})\s*${LABEL_DELIM}`, "i");
   const headerLike = /^Next\s*Run|^Saturday\b|^(?:https?:|www\.)/i;
   const desc: string[] = [];
   for (const line of lines) {
     if (headerLike.test(line)) continue;
-    if (labelStart.test(line)) continue;
+    if (lineLabelField(line)) continue;
     if (line.length < 8) continue;
     desc.push(line);
   }

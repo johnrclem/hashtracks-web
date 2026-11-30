@@ -191,6 +191,16 @@ https://www.agoda.com/accom/property?propertyId=63120374&countryId=106&finalPric
     expect(result.locationUrl).toBe("https://maps.app.goo.gl/dBNoBYaEzpy77ppE6");
   });
 
+  it("reads a label after prose words on the same line, and ends a value at the next label", () => {
+    const r = parseCrh3Body(
+      "Bring water. Hares: Bob and Jane Starting Location - Wat Huay\nPrice: 100 Baht ON ON ON: the pub",
+      "2026-11-05T12:00:00+07:00",
+    );
+    expect(r.hares).toBe("Bob and Jane");
+    expect(r.location).toBe("Wat Huay");
+    expect(r.cost).toBe("100 Baht");
+  });
+
   it("does not read a distance as a 4-digit time when a clock time is present", () => {
     const r = parseCrh3Body("Hare: T\nEARLY TIME - 1000m warm-up walk, 3 for 3:30 pm start", "2026-11-05T12:00:00+07:00");
     expect(r.startTime).toBe("15:30");
