@@ -6366,6 +6366,19 @@ describe("lower-trust enrichment replaces a run-number-only title (#3130)", () =
     expect(data?.title).toBe("🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺");
   });
 
+  it("still lets a run-number-only title replace a placeholder shell (#2130)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_tbd", trustLevel: 9, title: "Agnews #? (TBD)", runNumber: null, haresText: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_tbd"));
+    await processRawEvents("src_ical", [buildRawEvent({ kennelTags: ["agnews"], title: "Agnews #1529", runNumber: 1529 })]);
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_tbd",
+    );
+    expect((call?.[0] as { data: Record<string, unknown> }).data.title).toBe("Agnews #1529");
+  });
+
   it("ignores another run-number-only title", async () => {
     const data = await enrichTitle("Agnews #1528");
     expect(data).toBeDefined();

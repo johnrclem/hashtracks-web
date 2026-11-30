@@ -1191,7 +1191,7 @@ export function isReplaceableDefaultTitle(
  * "SFH3 #2325", "26.2H3 Trail #7". sfh3.com's run pages give every unnamed run
  * the "Run #N" form. Like the synthesized "<Kennel> Trail #N" default it names
  * no theme, so in the enrich branch a lower-trust source's real name replaces
- * it (#3130), and such a title never replaces another one. Kept apart from
+ * it (#3130); another run-number-only title does not. Kept apart from
  * isReplaceableDefaultTitle so a full update doesn't rewrite it to "Trail #N".
  */
 export function isRunMarkerOnlyTitle(
@@ -2442,13 +2442,13 @@ async function upsertCanonicalEvent(
       // generic default/placeholder and this source carries a real run name
       // (the sheet's Theme / Headline column). Gated via isReplaceableDefaultTitle
       // so a real, human-authored primary title is never clobbered. A
-      // run-number-only title ("Agnews Run #1528") counts as generic too, and
-      // never replaces one (#3130).
+      // run-number-only title ("Agnews Run #1528") counts as generic too, but
+      // only a real name replaces it (#3130).
       if (
         event.title
-        && !isRunMarkerOnlyTitle(event.title, kennelData)
         && (isReplaceableDefaultTitle(existingEvent.title, kennelData)
-          || isRunMarkerOnlyTitle(existingEvent.title, kennelData))
+          || (isRunMarkerOnlyTitle(existingEvent.title, kennelData)
+            && !isRunMarkerOnlyTitle(event.title, kennelData)))
       ) {
         const newTitle = resolveUpdatedTitle(
           event.title,
