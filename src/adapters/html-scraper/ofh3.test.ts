@@ -104,6 +104,10 @@ describe("cleanOfh3Title", () => {
   ])("keeps the theme for %s", (input, expected) => {
     expect(cleanOfh3Title(input)).toBe(expected);
   });
+
+  it("keeps the run label when a date-first title has no theme (#2909, live #402/#403)", () => {
+    expect(cleanOfh3Title("October 10, 2026 | OFH3 Trail #403")).toBe("OFH3 Trail #403");
+  });
 });
 
 describe("parseOfh3Body", () => {
