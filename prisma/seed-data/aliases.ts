@@ -185,7 +185,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     // ===== UK — CORNWALL =====
     "titsh3": ["TITs", "TITS", "Try it Thursdays", "Try It Thursdays H3", "TIT H3"],
     "wfh3": ["Wyre Forest H3", "WFHHH", "WFH3", "Wyre Forest Hash", "Wyre Forest Hash House Harriers"],
-    // Bare "SCH3" OMITTED — claimed by sch3-atl (Southern Comfort) + sch3-ca (Surf City).
+    // Bare "SCH3" belongs to sch3-ca (Surf City) alone since sch3-atl (Southern Comfort) was retired into soco-h3 (#2516).
     "sch3-gb": ["Steel City H3", "Steel City Hash House Harriers", "SCH3-GB"],
     // Bare "MH3" OMITTED — globally taken (Munich/Montreal/Minneapolis/Miami/Madrid/Memphis/Morgantown/Manila/Dubai).
     "mh3-gb": ["Manchester H3", "Manchester Hash House Harriers", "MH3-GB"],
@@ -261,8 +261,10 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "whh3": ["Wheelhopper Hash", "Wheelhopper H3", "Mountain Bike Hash"],
     "sluth3": ["SLUT Hash", "Short Lazy Urban Thursday"],
     "duffh3": ["DUFF Hash", "DUFF H3"],
-    "soco-h3": ["Southern Coven", "SoCo Hash", "SoCo H3"],
-    "sch3-atl": ["Southern Comfort Hash", "Southern Comfort H3", "SCH3 ATL", "SCH3"],
+    // Southern Comfort H3 (sch3-atl) was retired into SoCo (#2516): atlantahash.com lists them as one
+    // kennel ("SOCO, Southern Comfort"), and Hash Rego's "SoCoH3" account is named "Southern Comfort H3".
+    // Bare "SCH3" is not added here: it stays an alias of Surf City (sch3-ca).
+    "soco-h3": ["Southern Coven", "SoCo Hash", "SoCo H3", "Southern Comfort H3", "Southern Comfort Hash", "SCH3 ATL", "SoCoH3"],
     "hmh3": ["Hog Mountain Hash", "Hog Mountain H3"],
     "cunth3-atl": ["C U Next Tuesday", "CUNT Hash ATL"],
     "dsh3-atl": ["Dark Side Hash", "Dark Side H3", "DSH3 ATL"],
@@ -708,7 +710,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "mijash3": ["Mijas", "Mijas HHH", "MijasH3", "MH3 Spain", "Burro Hash", "Mijas Hash House Harriers"],
     // Madrid — 2nd Spain kennel (bare "MH3" omitted: collides with Memphis/Munich/Montreal/Miami/Minneapolis)
     "madrid-h3": ["Madrid H3", "Madrid Hash", "Madrid HHH", "Madrid Hash House Harriers"],
-    // France — bare "PH3" omitted (collides with ph3-my/pattaya-h3); bare "SCH3" omitted (collides with sch3-atl/sch3-ca)
+    // France — bare "PH3" omitted (collides with ph3-my/pattaya-h3); bare "SCH3" is sch3-ca (Surf City) only
     "paris-h3": ["Paris H3", "Paris Hash", "Paris Hash House Harriers"],
     "toulouse-h3": ["Toulouse H3", "Toulouse Hash House Harriers", "TH3-FR"],
     // Lyon — bare "LH3" OMITTED (maps to London H3 + Lakeland H3, a 3-way collision)
