@@ -1,14 +1,75 @@
-import { tz } from "@date-fns/tz";
-import { format, parse } from "date-fns";
-import { formatTime } from "@/lib/format";
+import { tz, tzOffset } from "@date-fns/tz";
+import { format } from "date-fns";
+import { utcMidnightMs } from "@/lib/date";
+import { formatTime, timeToMinutes } from "@/lib/format";
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/**
+ * A zone rule newer than the tzdata some runtimes ship (#3084). It applies
+ * only while the runtime's own data lacks it, so a current runtime is never
+ * overridden. It covers code that goes through this module; direct `Intl`
+ * calls still use the runtime's data.
+ *
+ * Only zones HashTracks uses are listed. Add an entry before onboarding a
+ * kennel in a zone whose rules changed in a recent tzdata release, and see
+ * .claude/rules/prod-data-ops.md for the SQL side.
+ */
+export interface TzdataPatch {
+    zone: string;
+    /** First instant the rule changes the offset. */
+    fromUtcMs: number;
+    /** Offset from then on, in minutes east of UTC. */
+    offsetMinutes: number;
+}
+
+const TZDATA_PATCHES: readonly TzdataPatch[] = [
+    // tzdata 2026b: British Columbia stays on -07 from 2026-11-01 (02:00 PDT).
+    { zone: "America/Vancouver", fromUtcMs: Date.UTC(2026, 10, 1, 9), offsetMinutes: -7 * 60 },
+    // tzdata 2026c: Alberta stays on -06 from 2026-11-01 (02:00 MDT).
+    { zone: "America/Edmonton", fromUtcMs: Date.UTC(2026, 10, 1, 8), offsetMinutes: -6 * 60 },
+];
+
+/** Six weeks after the change: past it, a runtime without the rule shows the old offset. */
+const PATCH_PROBE_DELAY_MS = 42 * DAY_MS;
+
+/**
+ * The patched offset of `timeZone` at `instantMs`, or undefined when no patch
+ * applies (the runtime already has the rule, or none covers that instant).
+ * `patches` is a parameter for tests.
+ */
+export function tzdataPatchOffset(
+    timeZone: string,
+    instantMs: number,
+    patches: readonly TzdataPatch[] = TZDATA_PATCHES,
+): number | undefined {
+    for (const patch of patches) {
+        if (patch.zone !== timeZone || Number.isNaN(instantMs) || instantMs < patch.fromUtcMs) continue;
+        const runtimeOffset = tzOffset(patch.zone, new Date(patch.fromUtcMs + PATCH_PROBE_DELAY_MS));
+        if (runtimeOffset !== patch.offsetMinutes) return patch.offsetMinutes;
+    }
+    return undefined;
+}
+
+/** UTC offset of `timeZone` at `instantMs` in minutes east of UTC; NaN for an unknown zone. */
+function zoneOffsetMinutes(timeZone: string, instantMs: number): number {
+    return tzdataPatchOffset(timeZone, instantMs) ?? tzOffset(timeZone, new Date(instantMs));
+}
 
 /**
  * Creates an exact global UTC Date representing the start time of an event.
- * 
+ *
+ * Works from offsets alone, so the result doesn't depend on the host's own
+ * timezone. Around a DST change it matches Postgres's `AT TIME ZONE`: a local
+ * time skipped by a spring-forward takes the offset from before the change,
+ * and a repeated local time takes the offset from after it.
+ *
  * @param dateUtcNoon The date part (stored in DB as UTC noon of the local day)
  * @param timeStr Local time string "HH:MM" (24-hour)
  * @param timezone IANA timezone string (e.g., "America/New_York")
- * @returns An absolute Date object representing the global start time
+ * @returns An absolute Date object representing the global start time, or
+ *   null for a missing or malformed time or an unknown timezone
  */
 export function composeUtcStart(
     dateUtcNoon: Date,
@@ -16,25 +77,22 @@ export function composeUtcStart(
     timezone: string | null | undefined
 ): Date | null {
     if (!timeStr || !timezone) return null;
+    const minuteOfDay = timeToMinutes(timeStr);
+    if (minuteOfDay === null) return null;
+    // The local wall-clock time, written as if it were UTC.
+    const wallMs = utcMidnightMs(dateUtcNoon) + minuteOfDay * MINUTE_MS;
+    if (Number.isNaN(wallMs)) return null;
 
-    try {
-        const timezoneObj = tz(timezone);
-        // Extract YYYY-MM-DD from the UTC noon date
-        const yyyyMmDd = format(dateUtcNoon, "yyyy-MM-dd", { in: tz("UTC") });
-
-        // Create a naive local string (e.g. "2026-02-14 14:30")
-        const localString = `${yyyyMmDd} ${timeStr}`;
-
-        // Using date-fns parse with the timezone object
-        const zonedDate = parse(localString, "yyyy-MM-dd HH:mm", new Date(), { in: timezoneObj });
-
-        // The returned zonedDate is a Date object but its string representation 
-        // might be tz-aware. We just want the absolute JS Date instance (which is always UTC under the hood).
-        return new Date(zonedDate.getTime());
-    } catch (err) {
-        console.warn(`Failed to compose UTC start for ${timeStr} in ${timezone}`, err);
-        return null;
-    }
+    // The real instant lies within 14 hours of wallMs, so the offsets a day
+    // either side bracket any DST change that could affect it.
+    const before = zoneOffsetMinutes(timezone, wallMs - DAY_MS);
+    if (Number.isNaN(before)) return null; // unknown zone
+    const after = zoneOffsetMinutes(timezone, wallMs + DAY_MS);
+    // Use the later offset unless the instant it gives doesn't have it (a
+    // skipped hour). A repeated hour fits both and takes the later one.
+    const useAfter = before === after || zoneOffsetMinutes(timezone, wallMs - after * MINUTE_MS) === after;
+    // Offsets with seconds (local mean time) are fractional minutes.
+    return new Date(Math.round(wallMs - (useAfter ? after : before) * MINUTE_MS));
 }
 
 /**
@@ -49,14 +107,26 @@ export function getBrowserTimezone(): string {
 }
 
 /**
- * Formats an absolute Date object into a readable time string in a specific timezone.
+ * Format `date` as wall-clock time in `timezone`, applying the same tzdata
+ * patches as composeUtcStart so the two stay inverses.
  */
-export function formatTimeInZone(date: Date, timezone: string, fmt = "h:mm a"): string {
+function formatInZone(date: Date, timezone: string, fmt: string): string {
     try {
+        const patched = tzdataPatchOffset(timezone, date.getTime());
+        if (patched !== undefined) {
+            return format(new Date(date.getTime() + patched * MINUTE_MS), fmt, { in: tz("UTC") });
+        }
         return format(date, fmt, { in: tz(timezone) });
     } catch {
         return format(date, fmt); // Fallback to system local if error
     }
+}
+
+/**
+ * Formats an absolute Date object into a readable time string in a specific timezone.
+ */
+export function formatTimeInZone(date: Date, timezone: string, fmt = "h:mm a"): string {
+    return formatInZone(date, timezone, fmt);
 }
 
 /**
@@ -80,17 +150,16 @@ export function formatLocalTimeForDisplay(
  * Formats an absolute Date object into a readable date string in a specific timezone.
  */
 export function formatDateInZone(date: Date, timezone: string, fmt = "EEE, MMM d"): string {
-    try {
-        return format(date, fmt, { in: tz(timezone) });
-    } catch {
-        return format(date, fmt); // Fallback to system local if error
-    }
+    return formatInZone(date, timezone, fmt);
 }
 
 /**
  * Gets a short abbreviation for a given timezone at a specific point in time (e.g. EST/EDT).
  */
 export function getTimezoneAbbreviation(date: Date, timezone: string): string {
+    // A runtime lacking a patched rule would name the old zone (MST for Alberta).
+    const patched = tzdataPatchOffset(timezone, date.getTime());
+    if (patched !== undefined) return `GMT${patched < 0 ? "-" : "+"}${Math.abs(patched) / 60}`;
     try {
         const parts = Intl.DateTimeFormat("en-US", {
             timeZone: timezone,
@@ -106,17 +175,11 @@ export function getTimezoneAbbreviation(date: Date, timezone: string): string {
 
 /**
  * Format any Date as YYYY-MM-DD in the given IANA timezone. Falls back to
- * UTC if the timezone is invalid. en-CA + 2-digit components yields the ISO
- * date reliably across modern Node and browsers.
+ * UTC if the timezone is invalid.
  */
 export function formatYmdInTimezone(date: Date, timezone: string | null | undefined): string {
-    const tz = timezone && isValidTimezone(timezone) ? timezone : "UTC";
-    return new Intl.DateTimeFormat("en-CA", {
-        timeZone: tz,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-    }).format(date);
+    const zone = timezone && isValidTimezone(timezone) ? timezone : "UTC";
+    return formatInZone(date, zone, "yyyy-MM-dd");
 }
 
 /**

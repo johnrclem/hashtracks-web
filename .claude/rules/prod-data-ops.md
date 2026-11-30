@@ -27,6 +27,19 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
 - **Re-attribute misrouted history; don't delete it** if the right kennel exists in HashTracks
   (see memory `feedback_aggregator_misroute_reassign_not_insert`).
 
+## Event times in SQL
+- **Railway's Postgres has older zone rules than the app.** It ships tzdata 2026b, so `AT TIME ZONE
+  'America/Edmonton'` still gives UTC-7 after 2026-11-01; Alberta is on UTC-6 year-round (tzdata
+  2026c), and prod's Node knows it. The Nov 2026 `repair_event_dateutc` migration trusted Postgres
+  and put the Alberta runs an hour late (#3084).
+- **Don't recompute `Event."dateUtc"` with `AT TIME ZONE` in a migration.** Compute the values with
+  `composeUtcStart` and ship them as literals guarded on the row's date, start time, timezone and old
+  value (`20261130180000_repair_event_dateutc_tzdata`). A read-only check may use `AT TIME ZONE` if it
+  treats America/Edmonton from 2026-11-01 as local + 6 h.
+- `TZDATA_PATCHES` in `src/lib/timezone.ts` fills in rules a runtime's tzdata lacks. Add a zone there
+  before onboarding a kennel where the rules changed recently (Manitoba, the Northwest Territories,
+  Cuba, Morocco: tzdata 2026c–f).
+
 ## Writing
 - **Long-running scripts need a long transaction timeout.** Prisma's interactive `$transaction`
   defaults to 5 s. A 1,112-row delete hit P2028 at 76 s and rolled back. Pass
