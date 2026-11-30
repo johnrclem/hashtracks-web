@@ -99,6 +99,8 @@ export type HarelineEvent = {
    *  than a posted run. Undefined is treated as false. */
   isScheduleOnly?: boolean;
   // Heavy / on-demand fields — undefined until `getEventDetail` resolves.
+  /** #2711 — post-run on-after venue/time, free-form. Detail-only (not in the slim list payload). */
+  onAfter?: string | null;
   locationStreet?: string | null;
   locationAddress?: string | null;
   description?: string | null;

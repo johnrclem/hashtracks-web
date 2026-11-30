@@ -302,6 +302,15 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
               <dd>{event.prelube}</dd>
             </div>
           )}
+          {/* #2711 — detail-only: not in the slim list payload (unstable_cache is
+              capped near 2 MB), so unlike Pre-lube this row appears once
+              getEventDetail resolves rather than on first paint. */}
+          {event.onAfter && (
+            <div>
+              <dt className="font-medium text-muted-foreground">On-after</dt>
+              <dd>{event.onAfter}</dd>
+            </div>
+          )}
           {event.locationName && (
             <div>
               <dt className="font-medium text-muted-foreground">Location</dt>
