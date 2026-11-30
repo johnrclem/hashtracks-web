@@ -144,7 +144,7 @@ describe("buildEventFromDetail", () => {
   it("maps all fields correctly", () => {
     const event = buildEventFromDetail(baseDetail, baseListing);
     expect(event.date).toBe("2026-03-03");
-    expect(event.kennelTag).toBe("shith3");
+    expect(event.kennelTags[0]).toBe("shith3");
     expect(event.runNumber).toBe(1196);
     expect(event.title).toBe("Peek a Boob. Hide n Seek!");
     expect(event.hares).toBe("Fingrrrrrrrrrr");
@@ -184,6 +184,25 @@ describe("buildEventFromDetail", () => {
     expect(event.hares).toBeUndefined();
   });
 
+  it("falls back to harestr when the hares array is empty", () => {
+    const detail = { ...baseDetail, hares: [], harestr: "Solo Hare" };
+    const event = buildEventFromDetail(detail, baseListing);
+    expect(event.hares).toBe("Solo Hare");
+  });
+
+  it("recovers hares from the TIDBIT body when array + harestr are empty (#2284)", () => {
+    // Real shape from lookup_id 10071 (Trail #1212): hares only in the TIDBIT.
+    const detail = {
+      ...baseDetail,
+      hares: [],
+      harestr: null,
+      TIDBIT:
+        "<div>WE LOVE RESTON<br><br>Hares:  Horse with No Name, Just Balaji, Dog with 69 Names <br><br>Runners: 4.69 miles<br><br>Prelube: Kalypsos</div>",
+    };
+    const event = buildEventFromDetail(detail, baseListing);
+    expect(event.hares).toBe("Horse with No Name, Just Balaji, Dog with 69 Names");
+  });
+
   it("falls back to ADDRESS when LOCATION is missing", () => {
     const detail = { ...baseDetail, LOCATION: undefined, ADDRESS: "123 Main St" };
     const event = buildEventFromDetail(detail, baseListing);
@@ -219,7 +238,7 @@ describe("buildEventFromListing", () => {
     });
     expect(event).not.toBeNull();
     expect(event!.date).toBe("2026-03-03");
-    expect(event!.kennelTag).toBe("shith3");
+    expect(event!.kennelTags[0]).toBe("shith3");
     expect(event!.runNumber).toBe(1196);
     expect(event!.title).toBe("Peek a Boob");
     expect(event!.startTime).toBe("19:00");

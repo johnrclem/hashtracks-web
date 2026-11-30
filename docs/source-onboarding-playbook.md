@@ -23,6 +23,22 @@ Source → Adapter.fetch() → RawEventData[] → fingerprint dedup → RawEvent
 - **Force rescrape**: `force` param deletes existing RawEvents and re-processes from scratch
 - **`RawEventData`** is the universal contract between any adapter and the pipeline
 
+## User-Visible Fields (Capture When the Source Has Them)
+
+`RawEventData` (in `src/adapters/types.ts`) is the universal contract, but a few optional fields are easy to miss because they aren't in the "core" mental model. Each one surfaces on the event card or detail panel — capture them at adapter time when the source provides the data, even if the value is rare or only some events have it. See `.claude/rules/adapter-patterns.md` for the full conventions.
+
+| Field | Source clue | Notes |
+|---|---|---|
+| `hares` | "Hares: …", "Hare: …" | Sanitized in merge pipeline |
+| `cost` | "Cost: $5", "Hash Cash: …", currency markers | Free-form text |
+| `description` | Free-form prose paragraph (theme, on-after, what to bring, station info) | Rendered on detail panel |
+| `locationStreet` | Full street address vs. just venue name | Distinct from `location` (venue name) |
+| `endTime` | "ends at", duration markers | `"HH:MM"` local time string |
+| `trailLengthText` + `trailLengthMinMiles` + `trailLengthMaxMiles` | "Length: 3-5 Miles", "Distance: 2.69 mi", "13 km" | **Atomic bundle** — see below |
+| `difficulty` | "Shiggy Scale: 4", "Difficulty: …", "🌶️🌶️🌶️" | 1–5 only; reject out-of-range with explicit `null` |
+
+**Trail-length / Shiggy Level atomic-bundle semantics:** the merge pipeline treats `undefined` as "preserve existing" and `null` as "explicit clear". When a label is present but the value is unparseable (e.g. `Length: TBD` or `Shiggy Scale: 7`), the adapter must emit explicit `null` for the affected numerics — otherwise stale parsed values from a previous scrape silently survive (Codex caught this on PR #1266). Reference pattern: `parseTrailLength` + `parseShiggyScale` in `burlington-hash.ts`.
+
 ## What Varies Per Source (the adapter-specific work)
 
 | Concern | HTML Scraper | Browser-Rendered HTML | Google Calendar | Google Sheets | iCal Feed | Blogger API | Ghost Content API | WordPress.com API | Meetup | Hash Rego | Static Schedule |
@@ -145,7 +161,9 @@ Open `https://half-mind.com/regionalwebsite/p_list1.php?state=XX` (2-letter stat
 In `prisma/seed.ts`:
 - Add kennel entries to the `kennels` array with `shortName`, `fullName`, `region`
 - Add aliases to the `kennelAliases` record (case-insensitive matching)
-- Run `npx prisma db seed` to create them
+- Locally, run `npx prisma db seed` against your local database to create them. Prod gets them only
+  through a data migration (see [`docs/ops/system.md#migrations`](ops/system.md#migrations)); never
+  run `db seed` against prod.
 
 ### 5. Choose or build adapter type
 
@@ -160,7 +178,7 @@ Existing adapter types:
 - `HARRIER_CENTRAL` — For kennels listed on hashruns.org (Harrier Central). Config-driven with `cityNames`, `kennelUniqueShortName`, `publicKennelId`, `defaultKennelTag`, or `kennelPatterns`. Returns rich data: event name, run number, date/time, lat/lng coordinates, hares, location descriptions. Currently: Tokyo H3. Known kennels on platform: Tokyo H3, SeaMon H3, Glasgow H3, City Hash, London H3, WLH3, Puget Sound H3, Rain City H3, Seattle H3, Morgantown H3, New Town H3, East End London H3, Brussels Manneke Piss H3, Amsterdam H3, Lisbon H3, Nairobi H3, Taiwan H3.
 - `HTML_SCRAPER` (WordPress REST API) — For WordPress-hosted sites with public REST API. Uses shared `fetchWordPressPosts()` from `src/adapters/wordpress-api.ts`. Title contains event name/date, body contains labeled fields (Hare, Location, Date, Time). Currently: EWH3, DCH4, Voodoo H3, KCH3, BruH3. **Check first**: `curl -s "https://site.com/wp-json/wp/v2/posts?per_page=3" | python3 -m json.tool` — if it returns JSON posts, use this pattern.
 - `HTML_SCRAPER` (Substack API) — For Substack-hosted newsletters. Public API at `{domain}/api/v1/archive` (listing) + `{domain}/api/v1/posts/{slug}` (detail with body_html). No auth required. Parse event date from title, time from subtitle, location from Google Maps links in body. Currently: STLH3. **Check**: `curl -s "https://site.com/api/v1/archive?limit=3"` — if it returns JSON array of posts, use this pattern.
-- `STATIC_SCHEDULE` — For kennels without scrapeable web sources (Facebook-only). Generates placeholder events from RRULE recurrence rules — no external fetch. Config-driven with `rrule`, `defaultTitle`, `defaultLocation`, `startTime`, `kennelTag`. Currently: 28 sources across FL, GA, SC, MA, NJ, RI, TX. **Cannot express lunar recurrence** (full/new moon schedules). **Cannot express seasonal schedule switching** (e.g., summer Friday / winter Sunday) — add kennel record with `scheduleNotes` but no source until seasonal RRULE support is implemented.
+- `STATIC_SCHEDULE` — For kennels without scrapeable web sources (Facebook-only). Generates placeholder events from RRULE recurrence rules — no external fetch. Config-driven with `rrule`, `defaultTitle`, `defaultLocation`, `startTime`, `kennelTag`. Currently: 28 sources across FL, GA, SC, MA, NJ, RI, TX. **Cannot express lunar recurrence** (full/new moon schedules). **Seasonal schedule switching** (e.g., summer Thursday / winter Wednesday) **is supported via `BYMONTH` on disjoint per-season sources** — see the seasonal-switch pattern in step 6 below; NOSE H3 is the reference example.
 
 If none fit, create a new adapter implementing `SourceAdapter` from `src/adapters/types.ts`.
 
@@ -233,10 +251,53 @@ config: { rrule: "FREQ=MONTHLY;BYDAY=1SU,3SU", ... }
 config: { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", ... }
 ```
 
+**Seasonal schedule switching (canonical pattern):** kennels that change run day with the seasons (e.g. summer Thursday / winter Wednesday) are encoded as **two source records sharing the same `kennelTag`, each scoped to disjoint months via `BYMONTH`**. The two RRULEs together must cover the full year with no overlap. Reference: NOSE H3 in `prisma/seed-data/sources.ts` lines 184–214 — summer Thursdays use `BYMONTH=5,6,7,8,9,10` (May–Oct), winter Wednesdays use `BYMONTH=1,2,3,4,11,12` (Nov–Apr). The block below is the full runnable seed shape; copy and adapt for new seasonal-switch kennels.
+
+```typescript
+// Source 1 — summer schedule (NOSE H3 actual seed)
+{
+  name: "NOSE Hash Static Schedule (Summer Thursdays)",
+  url: "https://www.facebook.com/groups/NOSEHash",
+  type: "STATIC_SCHEDULE" as const,
+  trustLevel: 3,
+  scrapeFreq: "weekly",
+  scrapeDays: 90,
+  config: {
+    kennelTag: "nose-h3",
+    rrule: "FREQ=WEEKLY;BYDAY=TH;BYMONTH=5,6,7,8,9,10",
+    startTime: "19:00",
+    defaultTitle: "NOSE H3 Weekly Run",
+    defaultLocation: "North NJ",
+    defaultDescription: "Summer schedule: Thursdays 7pm in North NJ. Check the Facebook group at https://www.facebook.com/groups/NOSEHash for start location.",
+  },
+  kennelCodes: ["nose-h3"],
+},
+// Source 2 — winter schedule (NOSE H3 actual seed)
+{
+  name: "NOSE Hash Static Schedule (Winter Wednesdays)",
+  url: "https://www.facebook.com/groups/NOSEHash#winter-wed",
+  type: "STATIC_SCHEDULE" as const,
+  trustLevel: 3,
+  scrapeFreq: "weekly",
+  scrapeDays: 90,
+  config: {
+    kennelTag: "nose-h3",
+    rrule: "FREQ=WEEKLY;BYDAY=WE;BYMONTH=1,2,3,4,11,12",
+    startTime: "19:00",
+    defaultTitle: "NOSE H3 Weekly Run",
+    defaultLocation: "North NJ",
+    defaultDescription: "Winter schedule: Wednesdays 7pm in North NJ. Check the Facebook group at https://www.facebook.com/groups/NOSEHash for start location.",
+  },
+  kennelCodes: ["nose-h3"],
+},
+```
+
+**The two seasonal sources MUST have distinct `name` values.** The seed upsert identity is `(name, type)` — see `@@unique([name, type])` in `prisma/schema.prisma:221` and the lookup at `prisma/seed.ts:364`. URL is *not* part of the identity key, so two seed entries sharing a `name` (even with different URLs or URL fragments) collapse to a single row on seed: the second entry updates the first rather than creating a second source, dropping one season's RRULE. The only operational signal is the normal `~ Updated ... for <name>` log line from `seed.ts:401-406`, so the failure is easy to miss in a long seed run. The `#winter-wed` fragment on the second source's URL is for human readability only — the actual deduplication guarantee comes from the distinct names ("Summer Thursdays" vs. "Winter Wednesdays"). Each source is scraped/scheduled independently; the merge pipeline produces one event per real run because the two `BYMONTH` ranges never produce a date for the same kennel on the same day. A single-source `seasons` schema was considered and rejected — see [`facebook-integration-strategy.md`](facebook-integration-strategy.md) decision log entry 2026-04-30 for the full rationale.
+
 **For new HTML scrapers:**
 1. Create `src/adapters/html-scraper/{site-name}.ts` implementing `SourceAdapter`
 2. Export pure parsing functions for unit testing (e.g., `parseDateFromTitle()`, `parseRunCard()`)
-3. Add URL pattern to `htmlScrapersByUrl` in `src/adapters/registry.ts`
+3. Add an `onHost("host")` route to `htmlScraperEntries` in `src/adapters/registry.ts` (never a substring regex; see `src/adapters/host-matcher.ts`), and list the source under its adapter in `EXPECTED_SOURCES_BY_ADAPTER` in `src/adapters/registry-routing.test.ts`
 4. Create `src/adapters/html-scraper/{site-name}.test.ts` with embedded HTML fixtures
 
 **For browser-rendered HTML scrapers (Wix, SPAs):**
@@ -294,10 +355,40 @@ config: {
 }
 ```
 
+**Multi-kennel co-host events** (joint trails, e.g. Cherry City × OH3): use the array form for the kennel value. Per the spec D15 precedence rule (PR #1108, see [`src/adapters/kennel-patterns.ts`](../src/adapters/kennel-patterns.ts)), array-typed values always win once one matches; string-only configs preserve legacy first-match-wins.
+
+```typescript
+config: {
+  kennelPatterns: [
+    ["(?:Cherry City.*OH3)|(?:OH3.*Cherry City)", ["cch3-or", "oh3"]], // co-host
+    ["^OH3\\b|OH3 Full Moon", "oh3"],
+    ["TGIF|Friday.*Pubcrawl", "tgif"],
+    ["Cherry City|Cherry Cherry City", "cch3-or"],
+  ],
+}
+```
+
+The merge pipeline writes the first tag as the primary `EventKennel` and the rest as secondaries (`isPrimary=false`), so the joint event surfaces on every participating kennel page.
+
+### GenericHtmlAdapter config knobs (CSS-selector scraping)
+
+The `GenericHtmlAdapter` is config-driven — most adapter authoring effort here goes into the `Source.config` JSON, not new code. Key knobs (full schema in [`src/app/admin/sources/config-validation.ts`](../src/app/admin/sources/config-validation.ts)):
+
+- **Layout selectors** — `containerSelector`, `eventSelector`, plus per-field selectors (`titleSelector`, `dateSelector`, `haresSelector`, etc.)
+- **`defaultStartTime`** — single source-wide HH:MM fallback when the source has no time column.
+- **`defaultStartTimeByKennel`** (#1238) — `Record<string, string>` for per-kennel HH:MM defaults. Use when a source aggregates kennels that legitimately run at different times (Bristol stack: BRIS=11:00, GREY=19:00, BOGS=19:15).
+- **`titleTemplate`** (#1123) — date-derived templates with tokens `{dayName}`, `{monthName}`, `{date}`, `{iso}`. Used for kennels whose runs lack distinguishing titles (CVH3, ColH3). Avoid schedule-semantic tokens (`{ordinal}`/nth-of-month) — those would lie on weekly rules.
+- **`locationOmitIfMatches`** (#1238) — case-insensitive list; trimmed location values matching any pattern drop to `undefined` so the UI renders "venue TBD" instead of leaking source CTA copy.
+- **Title-cleanup knobs** (cross-cutting, also used by GCal/HC adapters):
+  - `staleTitleAliases` — known placeholders that map to the synthesized default title.
+  - `titleStripPatterns` — regexes that strip emoji/decoration prefixes.
+  - `titleHarePattern` — per-source regex capturing hares from varied title prefix forms.
+
 ### 10. Test locally
 
 ```bash
-# Seed the new kennels and source
+# Seed the new kennels and source into your LOCAL database (never prod; prod gets them
+# through a data migration, see docs/ops/system.md#migrations)
 npx prisma db seed
 
 # Start dev server
@@ -566,7 +657,7 @@ git add . && git commit && git push
 - Iframe URLs return "unauthorized" when rendered standalone — must use `frameUrl` parameter to extract content from within the parent page context
 - `frameUrl` matches iframe by URL substring — use Table Master `compId` (e.g., `comp-ksnfhbg7`) to disambiguate when multiple iframes exist on one page
 - Wix pages never reach `networkidle` (continuous background requests) — server uses `domcontentloaded` for `page.goto`, then `waitForSelector` for content readiness
-- NAS browser render handles one render at a time — `Promise.all` for multiple pages will get 429 on the second request, client 3-retry logic with 2s backoff handles this gracefully
+- NAS browser render handles one render at a time and answers a busy request with an immediate 429. `browserRender` retries a 429 twice (after 10s, then 15s), but render an adapter's pages one after the other rather than with `Promise.all` (Bangkok FM, Nov 2026)
 - Two event series from one kennel (Bull Moon monthly Sat 12pm + T3 weekly Thu 6:45pm) — classify by Event column text, apply per-series default start times
 - 2-digit year dates ("Thu, 2 Apr 26") confuse chrono-node — use manual parsing with century inference (< 70 → 20xx, ≥ 70 → 19xx)
 - Key lesson: Always spike-test browser rendering against the actual site before writing the adapter — iframe discovery and rendering strategy cannot be assumed from documentation
@@ -657,7 +748,7 @@ The display layer (`getLocationDisplay()` in `EventCard.tsx`) deduplicates city 
 32. **Listing + detail fetch pattern** — When an API provides a listing endpoint with IDs and a detail endpoint per event, fetch detail sequentially (not in parallel) to be a good API citizen. Always implement a listing-only fallback when detail fetches fail — partial data is better than no data.
 33. **STATIC_SCHEDULE is the default for Facebook-only kennels** — Most small-market kennels have no website, calendar, or API — just a Facebook group. STATIC_SCHEDULE sources generate placeholder events from RRULE patterns, giving users visibility into the schedule even without automated scraping.
 34. **KennelCode conflicts need region suffixes** — As coverage expands, shortName collisions across regions become common (e.g., CH3 in both Chicago and Charleston). Use region suffixes on the `kennelCode` (e.g., `ch3-sc`, `ph3-atl`) to disambiguate. The `shortName` stays clean for display.
-35. **Moon-phase scheduling can't be expressed as RRULE** — Kennels that run on full/new moons (Luna Ticks, Dark Side) need a custom recurrence model. For now, add them as kennel-only records (no source) and note the lunar schedule in `scheduleNotes`.
+35. **Moon-phase scheduling can't be expressed as RRULE** — Kennels that run on full/new moons (Luna Ticks, Dark Side) need a custom recurrence model. For now, add them as kennel-only records (no source) and note the lunar schedule in `scheduleNotes`. (Seasonal day-of-week switches *can* be expressed — see lesson #102.)
 36. **Zero-code onboarding at scale** — South Carolina onboarded 10 kennels with 9 sources and zero new adapter code. Config-driven adapters (MEETUP, STATIC_SCHEDULE) + seed data changes are sufficient for regions without structured web sources. This pattern scales to any region with known schedules.
 37. **Wix/Google Sites/SPAs need headless browser rendering** — JS-rendered sites return empty containers to Cheerio. Use `fetchBrowserRenderedPage()` (wraps `browserRender()` from `src/lib/browser-render.ts`) to render via NAS-hosted Playwright, then parse normally. The adapter still uses `HTML_SCRAPER` type and URL-based routing in the registry. See `northboro-hash.ts` for the reference implementation. Config: Cloudflare Tunnel path routing `proxy.hashtracks.xyz/render` → `browser-render:3200`.
 38. **Facebook Events are the biggest untapped source** — Many small-market kennels exist only on Facebook (no website, calendar, or API). Public Facebook pages show events without login, but the page is JS-rendered and returns empty HTML to standard fetch. A future `FACEBOOK_EVENTS` adapter could use the NAS headless browser with an authenticated session (persistent cookies) to scrape public page events. This would unlock dozens of currently un-scrapeable kennels. Key challenges: Facebook anti-scraping measures (behavioral analysis, CAPTCHAs), session cookie expiration requiring periodic re-auth, and fragile DOM selectors that change frequently. Until this adapter exists, use `STATIC_SCHEDULE` for Facebook-only kennels with known schedules.
@@ -710,7 +801,8 @@ The display layer (`getLocationDisplay()` in `EventCard.tsx`) deduplicates city 
 85. **One-shot scripts need explicit `.env` loading** — Scripts run via `npx tsx scripts/foo.ts` do NOT auto-load `.env` the way `prisma db seed` does. Either `import "dotenv/config"` at the top of the script or document `set -a && source .env && set +a && npx tsx …` in the usage block. The Seletar backfill crashed with ECONNREFUSED on first run because of this.
 86. **Run `/codex:adversarial-review` AND `/simplify` before every non-trivial PR** — Between them they catch: SonarCloud complexity, PII leaks, payload-validation gaps, idempotency hazards, hardcoded URLs, misleading comments, unused exports. Adversarial focuses on correctness/security, Simplify on reuse/efficiency/quality. This is non-negotiable workflow for adapter/seed/pipeline PRs. Skipping leads to post-push review noise from SonarCloud/Codacy/CodeRabbit/Claude bot/Gemini.
 87. **Singapore = second-oldest hashing scene** — Mother Hash (KL 1938) is older, but Singapore's Father Hash (HHHS, founded 1962) is the **second hash kennel ever**. Historic-kennel exception to the "no sourceless kennels" rule: STATIC_SCHEDULE is acceptable for founding-era kennels with well-documented weekly schedules even without a per-run data source. Singapore now has 7/7 active kennels covered via 8 sources.
-88. **Mother Hash (1938) is Tier 2 scrapeable, not sourceless** — `motherhash.org` is a Google Sites page but it renders two upcoming runs with fully structured labeled fields (Run #, Date, Hare, Run site, GPS, Google Maps, Waze). `stripHtmlTags(html, "\n")` yields one "Label: value" per line; parse with anchors on "Run #:". Adapter at `src/adapters/html-scraper/mother-hash.ts`. Chrome verification caught this — the Stage-2 research assumed Google Sites was sourceless. **Always run Chrome verification before classifying a kennel as "no scrapeable source".**
+    - **Listing-only kennels are the other exception.** A kennel known only from its Half-Mind listing (`Kennel.listingOnly: true`, created from the admin discovery queue) is intentionally sourceless: no Source, no ScheduleRule, no events. It is `noindex`, left out of the sitemap and Hareline, and shown in Travel only under "Other kennels near". Onboarding and audit tools should skip it rather than try to give it a source.
+88. **Mother Hash (1938) is Tier 2 scrapeable, not sourceless** — `motherhash.org` is a Google Sites page but it renders two upcoming runs with fully structured labeled fields (Run #, Date, Hare, Run site, GPS, Google Maps, Waze). `stripHtmlTags(html, "\n")` yields one "Label: value" per line; parse with anchors on "Run #:". (Nov 2026: the site moved to goHash.app and now routes to the shared `GoHashAdapter`; the bespoke Google Sites adapter was removed.) Chrome verification caught this — the Stage-2 research assumed Google Sites was sourceless. **Always run Chrome verification before classifying a kennel as "no scrapeable source".**
 89. **goHash.app is a shared-adapter platform** — React SSR SaaS used by multiple hash kennels (Penang H3, HHH Penang discovered in PR #570; expect more across SEA/Oceania). Signals: footer "powered by gohash.app", asset domain `assets.gohash.app`, `<script>window.__INITIAL_STATE__ = {...}</script>` in the HTML. Data at `__INITIAL_STATE__.runs.runs[]`. One shared adapter at `src/adapters/html-scraper/gohash.ts` covers all of them config-driven. Also has SportsEvent ld+json fallback.
 90. **Yii GridView hareline is a shared-adapter platform** — Multiple Malaysian kennels (PH3, KL Full Moon) self-host a Yii Framework PHP app with identical `/index.php?r=site/hareline` server-rendered GridView tables. Footer says "Powered by Yii Framework". Pagination is ASCENDING (page 1 = oldest rows) so `YiiHarelineAdapter` fetches page 1 to discover `maxPage`, then the last N pages for the scrape window. N auto-scales from `options.days`: `Math.max(2, Math.ceil((days / 7) * 1.5 / 13))`. One shared adapter at `src/adapters/html-scraper/yii-hareline.ts`. Full historical backfill via page-iteration script (`scripts/backfill-ph3-history.ts`).
 91. **Canonical sourceUrl for backfills** — When a historical backfill script fetches per-page URLs (e.g. `?page=N`), pass the canonical base URL (not the paginated URL) into the shared parser. `generateFingerprint()` in `src/pipeline/fingerprint.ts` hashes `sourceUrl`, so mismatched URLs between recurring scrape and backfill produce different fingerprints for the same event → duplicate RawEvents. Reference: `scripts/backfill-ph3-history.ts` calls `parseYiiHarelinePage($, CONFIG, BASE_URL)` not `buildYiiPageUrl(baseUrl, pageNum)`.
@@ -724,6 +816,7 @@ The display layer (`getLocationDisplay()` in `EventCard.tsx`) deduplicates city 
 99. **Multi-run event blocks require array return types** — Sydney Thirsty H3 publishes AGPU-style multi-day specials as "Runs (Sat and Sun) 1843 & 1844" — a single block with two run numbers. Codex caught that the parser was dropping these because it required a singular `Run #NNNN` line. Fix: parse the alternate `Runs N & M` regex and return `RawEventData[]` instead of `RawEventData | null`, emitting one event per run number. For multi-day specials (e.g. "Sat and Sun"), offset the date for the second run (+1 day) to avoid fingerprint collisions — two events with the same kennel + date deduplicate in the merge pipeline. Test the alternate format explicitly.
 100. **hhh.asn.au is the Australian national kennel directory** — static HTML-frameset site listing ~220 AU kennels across 14 state-page codes with URLs and schedules. No other aggregator covers Australia — Harrier Central has zero AU kennels, HashRego has zero, Half-Mind explicitly excludes AU/Asia. Use `hhh.asn.au` as the primary Stage-2 discovery source for any AU region research. Cross-reference with `genealogy.gotothehash.net` for founding dates and aliases (195 historical AU records).
 101. **Chrome verification is mandatory, not optional** — the Australia research pass classified 9 kennels as "ready to ship" but Chrome verification proved 4 were wrong (dead Meetup groups, wrong URLs, wrong source types), and discovered 3 additional kennels not in the original research. Only 2 of the original 9 shipped as-planned (with URL corrections). Without Chrome verification, the PR would have shipped 4 non-functional sources. Always run Chrome verification before committing to an implementation plan.
+102. **Seasonal schedule switching uses two STATIC_SCHEDULE sources with disjoint `BYMONTH`** — kennels that change run day with the seasons (e.g. NOSE H3: summer Thursday May–Oct / winter Wednesday Nov–Apr) ship as two `STATIC_SCHEDULE` sources sharing one `kennelTag`. Reference NOSE H3 in `prisma/seed-data/sources.ts` lines 184–214 and the step-6 example. NOSE is the only validated case in the repo today; if a future onboarding case requires this pattern, follow the same shape. A single-source `seasons` schema was considered and rejected — see [`facebook-integration-strategy.md`](facebook-integration-strategy.md) decision log entry 2026-04-30 for the full rationale.
 
 ---
 

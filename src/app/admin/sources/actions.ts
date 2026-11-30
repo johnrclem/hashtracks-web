@@ -2,6 +2,7 @@
 
 import { getAdminUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { HASHREGO_TAG_LINK_REFUSAL } from "@/lib/hashrego-links";
 import { Prisma } from "@/generated/prisma/client";
 import type { SourceType } from "@/generated/prisma/client";
 import { revalidatePath } from "next/cache";
@@ -10,6 +11,7 @@ import { scrapeSource } from "@/pipeline/scrape";
 import { validateSourceConfig } from "./config-validation";
 import { buildKennelIdentifiers, createKennelRecord } from "@/lib/kennel-utils";
 import { nameTypeConflictError } from "@/app/admin/shared/source-errors";
+import { ARCHIVE_SOURCE_LOCKED, isArchiveSource } from "@/lib/archive-source";
 
 /** Parse and validate config JSON from form input. Returns the parsed value or an error. */
 function parseConfigJson(
@@ -150,9 +152,32 @@ export async function updateSource(sourceId: string, formData: FormData) {
 
   const ids = kennelIds.split(",").map(id => id.trim()).filter(Boolean);
 
+  // An archive source's name binds it to its run (G12), its type must stay the
+  // origin's, and its one kennel link is the archive's kennel. The form always
+  // resubmits the links, so compare them with the existing set.
+  const current = await prisma.source.findUnique({
+    where: { id: sourceId },
+    select: { archiveOnly: true, name: true, type: true, trustLevel: true, kennels: { select: { kennelId: true } } },
+  });
+  if (current?.archiveOnly) {
+    const sorted = (list: string[]) => [...new Set(list)].sort((a, b) => a.localeCompare(b)).join(",");
+    const sameLinks = sorted(ids) === sorted(current.kennels.map((k) => k.kennelId));
+    // Trust stays at most the origin's (design 6.5), as the run recorded it.
+    if (name !== current.name || type !== current.type || trustLevel !== current.trustLevel || !sameLinks) {
+      return { error: ARCHIVE_SOURCE_LOCKED };
+    }
+  }
+
+  // Keep the links that stay, so their externalSlug (the Hash Rego account a
+  // link scrapes) survives a save; remove only the kennels taken off the form,
+  // and add the new ones (skipDuplicates covers a link added concurrently).
   try {
     await prisma.$transaction([
-      prisma.sourceKennel.deleteMany({ where: { sourceId } }),
+      prisma.sourceKennel.deleteMany({ where: { sourceId, kennelId: { notIn: ids } } }),
+      prisma.sourceKennel.createMany({
+        data: [...new Set(ids)].map((kennelId) => ({ sourceId, kennelId })),
+        skipDuplicates: true,
+      }),
       prisma.source.update({
         where: { id: sourceId },
         data: {
@@ -163,9 +188,6 @@ export async function updateSource(sourceId: string, formData: FormData) {
           scrapeFreq,
           scrapeDays: isNaN(scrapeDays) ? 90 : scrapeDays,
           config,
-          kennels: {
-            create: ids.map((kennelId) => ({ kennelId })),
-          },
         },
       }),
     ]);
@@ -182,6 +204,8 @@ export async function updateSource(sourceId: string, formData: FormData) {
 export async function deleteSource(sourceId: string) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Not authorized" };
+  // Deleting hard-deletes the source's RawEvents, which for an archive source are the backfill's record.
+  if (await isArchiveSource(sourceId)) return { error: ARCHIVE_SOURCE_LOCKED };
 
   await prisma.$transaction([
     prisma.rawEvent.deleteMany({ where: { sourceId } }),
@@ -203,25 +227,25 @@ export async function linkKennelToSourceDirect(
 ) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Unauthorized" };
+  if (await isArchiveSource(sourceId)) return { error: ARCHIVE_SOURCE_LOCKED };
 
   clearResolverCache();
-  const { kennelId, matched } = await resolveKennelTag(kennelTag);
+  const { kennelId, matched } = await resolveKennelTag(kennelTag, sourceId);
   if (!matched || !kennelId) {
     return { error: `Cannot resolve "${kennelTag}" to a kennel` };
   }
 
-  // Query source type to conditionally set externalSlug for HASHREGO
   const source = await prisma.source.findUnique({
     where: { id: sourceId },
     select: { type: true },
   });
   if (!source) return { error: "Source not found" };
+  if (source.type === "HASHREGO") return { error: HASHREGO_TAG_LINK_REFUSAL };
 
-  const slugData = source.type === "HASHREGO" ? { externalSlug: kennelTag.toUpperCase() } : {};
   await prisma.sourceKennel.upsert({
     where: { sourceId_kennelId: { sourceId, kennelId } },
-    update: slugData,
-    create: { sourceId, kennelId, ...slugData },
+    update: {},
+    create: { sourceId, kennelId },
   });
 
   // Auto-resolve any matching SOURCE_KENNEL_MISMATCH alert for this source
@@ -262,6 +286,8 @@ export async function createAliasForSource(
 ) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Unauthorized" };
+  // The alias would be followed by a forced re-scrape, which an archive source refuses.
+  if (await isArchiveSource(sourceId)) return { error: ARCHIVE_SOURCE_LOCKED };
 
   // Check alias doesn't already exist
   const existing = await prisma.kennelAlias.findFirst({
@@ -291,6 +317,8 @@ export async function createAliasForSource(
 export async function toggleSourceEnabled(sourceId: string, enabled: boolean) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Not authorized" };
+  // The database CHECK refuses it too; this gives the admin a clear message.
+  if (enabled && (await isArchiveSource(sourceId))) return { error: ARCHIVE_SOURCE_LOCKED };
 
   await prisma.source.update({
     where: { id: sourceId },
@@ -361,23 +389,22 @@ export async function createKennelForSource(
 ) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Unauthorized" };
+  if (await isArchiveSource(sourceId)) return { error: ARCHIVE_SOURCE_LOCKED };
 
-  const result = await createKennelRecord(kennelData, tag);
-  if ("error" in result) return result;
-
-  // Query source type to conditionally set externalSlug for HASHREGO
   const source = await prisma.source.findUnique({
     where: { id: sourceId },
     select: { type: true },
   });
   if (!source) return { error: "Source not found" };
+  if (source.type === "HASHREGO") return { error: HASHREGO_TAG_LINK_REFUSAL };
 
-  // Link to source — use the original tag (HashRego slug), not the admin display name
-  const slugData = source.type === "HASHREGO" ? { externalSlug: tag.toUpperCase() } : {};
+  const result = await createKennelRecord(kennelData, tag);
+  if ("error" in result) return result;
+
   await prisma.sourceKennel.upsert({
     where: { sourceId_kennelId: { sourceId, kennelId: result.kennelId } },
-    update: slugData,
-    create: { sourceId, kennelId: result.kennelId, ...slugData },
+    update: {},
+    create: { sourceId, kennelId: result.kennelId },
   });
 
   await autoResolveUnmatchedAlerts(sourceId, admin.id);
@@ -402,7 +429,8 @@ export async function updateSourceKennelSlug(
 
   const updated = await prisma.sourceKennel.update({
     where: { id: sourceKennelId },
-    data: { externalSlug: externalSlug?.trim().toUpperCase() || null },
+    // Hash Rego slugs keep their case ("OregonH3"); matching is case-insensitive.
+    data: { externalSlug: externalSlug?.trim() || null },
     select: { sourceId: true },
   });
 
@@ -417,6 +445,9 @@ export async function unlinkKennelFromSource(
 ): Promise<{ success: boolean; error?: string }> {
   const admin = await getAdminUser();
   if (!admin) return { success: false, error: "Unauthorized" };
+
+  const link = await prisma.sourceKennel.findUnique({ where: { id: sourceKennelId }, select: { sourceId: true } });
+  if (link && (await isArchiveSource(link.sourceId))) return { success: false, error: ARCHIVE_SOURCE_LOCKED };
 
   const deleted = await prisma.sourceKennel.delete({
     where: { id: sourceKennelId },

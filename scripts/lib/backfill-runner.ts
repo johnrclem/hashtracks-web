@@ -1,13 +1,37 @@
-import { PrismaClient, type Prisma } from "@/generated/prisma/client";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { createScriptPool } from "./db-pool";
-import { generateFingerprint } from "@/pipeline/fingerprint";
+import { prisma } from "@/lib/db";
+import { processRawEvents } from "@/pipeline/merge";
 import { todayInTimezone } from "@/lib/timezone";
 import type { RawEventData } from "@/adapters/types";
 
-export interface InsertRawEventsResult {
-  preExisting: number;
-  inserted: number;
+export interface RunBackfillScriptOptions {
+  sourceName: string;
+  kennelTimezone: string;
+  /** Short verb phrase printed in the [1/2] header, e.g. "Walking BTH3 archive". */
+  label: string;
+  /** Async function that returns the parsed RawEventData rows. */
+  fetchEvents: () => Promise<RawEventData[]>;
+}
+
+/**
+ * One-call entry point for HTML/archive backfill scripts: dry-run mode check,
+ * fetch events, partition + apply via `reportAndApplyBackfill`, and exit
+ * non-zero on failure. Lets each wrapper collapse to a single statement,
+ * eliminating the duplicated `main()` boilerplate flagged by Sonar when
+ * several wrappers ship together.
+ */
+export async function runBackfillScript(opts: RunBackfillScriptOptions): Promise<void> {
+  const apply = process.env.BACKFILL_APPLY === "1";
+  console.log(`Mode: ${apply ? "APPLY (will write to DB)" : "DRY RUN (no writes)"}`);
+  console.log(`\n[1/2] ${opts.label}...`);
+  const events = await opts.fetchEvents();
+  console.log(`  Total parsed: ${events.length}`);
+  console.log("\n[2/2] Reporting + applying...");
+  await reportAndApplyBackfill({
+    apply,
+    sourceName: opts.sourceName,
+    events,
+    kennelTimezone: opts.kennelTimezone,
+  });
 }
 
 export interface BackfillReportOptions {
@@ -20,11 +44,11 @@ export interface BackfillReportOptions {
 /**
  * Shared report + apply phase for one-shot backfill scripts. Splits parsed
  * events into past (date < today-in-kennel-timezone) and skipped, prints a
- * partition summary plus three sample rows, and either short-circuits in dry
- * run mode or hands the past slice off to `insertRawEventsForSource`.
+ * partition summary plus three sample rows, and (in apply mode) routes the
+ * past slice through the live merge pipeline so canonical Events are created
+ * in the same pass — no orphan RawEvents, no follow-up scrape needed.
  *
- * Centralised here because every backfill repeats the same partition/report/
- * apply block verbatim, which trips SonarCloud's duplication gate.
+ * Re-runnable: `processRawEvents` short-circuits on existing fingerprints.
  */
 export async function reportAndApplyBackfill(
   options: BackfillReportOptions,
@@ -57,29 +81,30 @@ export async function reportAndApplyBackfill(
     return;
   }
 
-  console.log("\nWriting to DB...");
-  const { preExisting, inserted } = await insertRawEventsForSource(sourceName, past);
-  console.log(`  Pre-existing: ${preExisting}. Inserted: ${inserted}.`);
-  if (inserted > 0) {
-    console.log(`\nDone. Trigger a scrape of "${sourceName}" from the admin UI to merge the new RawEvents.`);
-  }
+  console.log("\nMerging via pipeline...");
+  await mergeRawEventsForSource(sourceName, past);
 }
 
 /**
- * Shared apply-phase for one-shot backfill scripts: looks up the source by
- * name, dedupes against existing RawEvent fingerprints, and batch-inserts the
- * remainder. Callers handle CLI flags, date partitioning, and reporting.
+ * Apply-phase: look up the source by name, preflight that at least one
+ * SourceKennel link exists (catches the all-zero misconfig that would
+ * silently block every row), and route through `processRawEvents`. The
+ * merge pipeline creates RawEvent rows AND upserts canonical Events in
+ * one pass; on re-run it dedupes by fingerprint, so this is idempotent.
  *
- * Every backfill has to own pool/prisma lifecycle + source lookup + dedup
- * identically; diverging copies accumulate and fail SonarCloud duplication
- * gates on every new script.
+ * Uses the global Prisma client from `@/lib/db` because that's what
+ * `processRawEvents` uses internally — sharing the client avoids dual
+ * connection pools and SSL/config drift.
+ *
+ * NOTE: pre-inserting RawEvents and then "triggering a scrape" does NOT
+ * merge them — `scrapeSource` only processes the live adapter's fetch
+ * results. Always go through this helper, never `prisma.rawEvent.create`
+ * directly.
  */
-export async function insertRawEventsForSource(
+async function mergeRawEventsForSource(
   sourceName: string,
   events: RawEventData[],
-): Promise<InsertRawEventsResult> {
-  const pool = createScriptPool();
-  const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+): Promise<void> {
   try {
     const sources = await prisma.source.findMany({
       where: { name: sourceName },
@@ -93,34 +118,47 @@ export async function insertRawEventsForSource(
         `Multiple sources named "${sourceName}" found (${sources.length}). Aborting to avoid writing to the wrong one.`,
       );
     }
-    const source = sources[0];
+    const sourceId = sources[0].id;
 
-    const withFingerprints = events.map((event) => ({
-      event,
-      fingerprint: generateFingerprint(event),
-    }));
-    const fingerprintList = withFingerprints.map((x) => x.fingerprint);
-    const existingRows = await prisma.rawEvent.findMany({
-      where: { sourceId: source.id, fingerprint: { in: fingerprintList } },
-      select: { fingerprint: true },
-    });
-    const existingSet = new Set(existingRows.map((r) => r.fingerprint));
-    const toInsert = withFingerprints.filter(({ fingerprint }) => !existingSet.has(fingerprint));
-
-    if (toInsert.length > 0) {
-      await prisma.rawEvent.createMany({
-        data: toInsert.map(({ event, fingerprint }) => ({
-          sourceId: source.id,
-          rawData: event as unknown as Prisma.InputJsonValue,
-          fingerprint,
-          processed: false,
-        })),
-      });
+    const linkCount = await prisma.sourceKennel.count({ where: { sourceId } });
+    if (linkCount === 0) {
+      throw new Error(
+        `Source "${sourceName}" has no SourceKennel links. The merge guard would block every row. ` +
+          `Link the source to its kennel(s) in admin before running this backfill.`,
+      );
     }
 
-    return { preExisting: existingSet.size, inserted: toInsert.length };
+    const result = await processRawEvents(sourceId, events);
+    console.log(
+      `  created=${result.created} updated=${result.updated} ` +
+        `skipped=${result.skipped} blocked=${result.blocked} ` +
+        `eventErrors=${result.eventErrors}`,
+    );
+    const archiveDrops = (result.archiveCutoffDropped ?? 0) + (result.archiveCorrectionSkipped ?? 0);
+    if (archiveDrops > 0) {
+      throw new Error(
+        `${archiveDrops} rows DROPPED by an archive cutoff or an archive run number: a kennel in this ` +
+          `backfill has an automated archive (onboarding backfill design 6.5), so rows dated ` +
+          `before its cutoff are refused. Clear the cutoff from /admin/backfills (step-up) ` +
+          `before a supervised backfill, or leave that history to the archive.`,
+      );
+    }
+    if (result.blocked > 0) {
+      throw new Error(
+        `${result.blocked} events BLOCKED by per-event source-kennel guard ` +
+          `(tags: ${result.blockedTags.join(", ")}). The bulk preflight only ` +
+          `checks that some links exist, not that every kennelTag is linked. ` +
+          `Add SourceKennel links for the blocked tags before retrying.`,
+      );
+    }
+    if (result.unmatched.length > 0) {
+      console.warn(`  Unmatched kennel tags: ${result.unmatched.join(", ")}`);
+    }
+    if (result.eventErrors > 0) {
+      const sample = result.eventErrorMessages.slice(0, 5).join("\n    ");
+      console.warn(`  Event errors (first 5):\n    ${sample}`);
+    }
   } finally {
     await prisma.$disconnect();
-    await pool.end();
   }
 }

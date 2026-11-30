@@ -29,6 +29,32 @@ import {
   isPlaceholder,
 } from "../utils";
 
+const DEFAULT_START_TIME = "14:00"; // Site default: "Sumo Hashers meet every Sunday at 2:00 pm"
+
+/**
+ * Recover a non-default start time when the event description tightly anchors a
+ * time to the word "start" — e.g. "11:00start!!", "10:30 start" (#2379). The
+ * "start" anchor (only `\s*` between it and the time, no am/pm) keeps this
+ * conservative: incidental numbers elsewhere in the prose never fire.
+ *
+ * These are bare 12-hour clock times. Sumo is an afternoon hash (2:00 pm
+ * default), so an hour of 1–6 means PM (a "2:00start" is 14:00, not 02:00),
+ * while 7–12 stay as written (morning specials / noon) — Gemini review.
+ * Returns undefined when no anchored time is present, leaving the caller to use
+ * the 2:00 pm default.
+ */
+const SUMO_START_RE = /\b(\d{1,2}):(\d{2})\s*start\b/i;
+export function parseStartFromDescription(desc: string | undefined): string | undefined {
+  if (!desc) return undefined;
+  const m = SUMO_START_RE.exec(desc);
+  if (!m) return undefined;
+  let h = Number.parseInt(m[1], 10);
+  const min = Number.parseInt(m[2], 10);
+  if (h > 23 || min > 59) return undefined;
+  if (h >= 1 && h <= 6) h += 12; // afternoon-hash 12-hour fallback
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+
 /** Parse "DD Mon" into "YYYY-MM-DD" using current (or reference) year. */
 export function parseSumoDate(
   text: string,
@@ -92,14 +118,17 @@ export function parseHarelineRow(
   // Build description from event description field (if not placeholder)
   const description = isPlaceholderDesc ? undefined : descText;
 
+  // A description-embedded "HH:MMstart" overrides the 2:00 pm default (#2379).
+  const startTime = parseStartFromDescription(descText) ?? DEFAULT_START_TIME;
+
   return {
     date,
-    kennelTag: "sumo-h3",
+    kennelTags: ["sumo-h3"],
     title,
     runNumber,
     hares,
     location: station,
-    startTime: "14:00", // Default per site: "Sumo Hashers meet every Sunday at 2:00 pm"
+    startTime,
     sourceUrl,
     description,
   };

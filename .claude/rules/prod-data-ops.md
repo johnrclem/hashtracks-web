@@ -1,0 +1,77 @@
+---
+description: Rules for prod data writes — backfills, cleanups, restores, source config changes (Nov 2026 triage lessons)
+globs:
+  - scripts/**
+  - prisma/migrations/**
+  - prisma/seed-data/**
+  - src/pipeline/reconcile.ts
+---
+
+# Prod Data Operations
+
+Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real incident.
+
+## Before any write
+- **Dry run first, show counts, get the owner's OK.** This applies to backfills, cleanups,
+  restores and one-shot UPDATEs. A migration counts as a write: dry-run it against prod with
+  `BACKFILL_ALLOW_SELF_SIGNED_CERT=1 npm run migration:dry-run -- prisma/migrations/<dir>` and
+  report the per-statement row counts. Never pipe a migration into `psql` between `BEGIN` and
+  `ROLLBACK`: psql commits at the file's own `COMMIT;`. New migrations follow the template in
+  `docs/ops/system.md#migrations` (`BEGIN;`, `SET LOCAL lock_timeout`, …, `COMMIT;`); CI enforces it.
+- **A preview must show where each event will be filed, not just how many dates are new.** A
+  wide GCal backfill whose preview counted only new (kennel, date) slots filed ~1,100 sibling
+  kennels' runs under OH3. The source's `defaultKennelTag` caught everything that matched no
+  pattern. For any multi-kennel source, preview per-kennel counts and sample titles from the
+  default bucket. Fix routing first (`strictKennelRouting: true`, or sibling patterns), then
+  backfill.
+- **Re-attribute misrouted history; don't delete it** if the right kennel exists in HashTracks
+  (see memory `feedback_aggregator_misroute_reassign_not_insert`).
+
+## Writing
+- **Long-running scripts need a long transaction timeout.** Prisma's interactive `$transaction`
+  defaults to 5 s. A 1,112-row delete hit P2028 at 76 s and rolled back. Pass
+  `{ timeout: 600_000, maxWait: 60_000 }`.
+- Scripts using `createScriptPool` need `BACKFILL_ALLOW_SELF_SIGNED_CERT=1` against Railway.
+- One-shot scripts never import `prisma/seed.ts`, because it runs a full seed on import.
+  Importing `prisma/seed-data/*` is safe; those files are plain data.
+
+## Reconcile and forward-only sources
+- **Reconcile now protects past runs a fetch drops.** Reconcile cancels a missing past run only
+  when the scrape still returned a row for that kennel dated on or before it
+  (`isPastOutsideCoverage` in `src/pipeline/reconcile.ts`). Harrier Central `getEvents`,
+  logged-out Meetup, "upcoming runs" pages, rolling iCal windows and recent-posts blogs are safe
+  without config. Before this guard, every such source needed `upcomingOnly: true`: Phoenix,
+  Sydney Thirsty, LSW, Sacramento, SDH3 and the 43 sources in #2703 hit it.
+- **Still set `upcomingOnly: true`** when the fetch keeps one stray old row (a pinned "last run",
+  a featured past event) but drops the runs after it. That row makes the gap look covered.
+  `ScrapeLog.diagnosticContext.reconciliation.pastOutsideCoverage` counts the past runs the guard
+  protected on each scrape.
+- **Restoring wrongly cancelled runs:** skip any row whose (kennel, date) or run number already
+  has a CONFIRMED event, since that is a reschedule or duplicate. Never touch admin-cancelled
+  rows. `scripts/uncancel-stale-by-source.ts` only accepts events with 2+ RawEvents, but a
+  RawEvent is added only when data changes, so single-RawEvent rows are equally real.
+  Restore only once the source can no longer re-cancel them (the coverage guard, or `upcomingOnly`).
+- **Year-less upcoming pages can keep stale past rows.** "First row's month < this month ⇒ next
+  year" turns already-run rows into next-year phantoms (Hash House Horrors, Nov 2026). Anchor
+  years on run numbers: anchor run + Δrun × cadence (memory `reference_runnumber_anchored_year_inference`).
+
+## Retiring a source
+- **Replaced for good: set `replacedById` (the replacement's id) along with `enabled = false`**
+  in the retirement migration. A disabled source without it is treated as paused, so its
+  RawEvents keep shielding runs its replacement never listed. With it, the replacement's
+  reconcile may cancel upcoming runs inside its scrape coverage that only the old source
+  listed (`protectedByOtherSources` in `src/pipeline/reconcile.ts`). Other sources linked to
+  the same kennel never get that override.
+- **Never link archive or backfill sources.** Their RawEvents are the history they exist to
+  protect. Leave `replacedById` null on sources paused for an outage too. Re-enabling a
+  replaced source restores its normal protection; clear the link if it's live again for good.
+- Coverage is the replacement's latest scraped date for the kennel, so one stray far-future
+  row (a pinned event) stretches it, the same failure `upcomingOnly` covers on the past side.
+
+## After merging
+- **Verify in prod with a scrape**, not only locally: `POST https://www.hashtracks.xyz/api/cron/scrape/<sourceId>`
+  with `Authorization: Bearer $CRON_SECRET`, then read the new `ScrapeLog` row.
+- **Re-check fixed sources after a day** of scheduled scrapes. Egress-dependent fixes (Atlanta,
+  Bangkok) can regress when a proxy exit IP rotates.
+- Seed changes reach prod only through a data migration. Vercel runs `migrate deploy` and never
+  `db seed`.

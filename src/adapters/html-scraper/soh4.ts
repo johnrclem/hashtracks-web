@@ -18,6 +18,27 @@ import {
 } from "../utils";
 
 /**
+ * Reduce a SOH4 trail heading to its theme name, or undefined when the heading
+ * carries no name. The site has used two heading shapes:
+ *   - "Trail #836: A Romp around Solvay" (through mid-2026)
+ *   - "869 – Beaver Moon" / bare "870" (since the Oct 2026 relaunch)
+ * The run-number prefix is stripped in both. A heading that is only a run
+ * number, or a placeholder like "TBD", yields undefined so the adapter falls
+ * back to "SOH4 Trail #N" instead of storing "870" or "TBD" as the title (#2327).
+ */
+export function cleanTrailTitle(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  // The relaunched theme renders both prefixes ("Trail #868: 868 – Yellow
+  // Jackets"), so strip up to two leading run-number tokens.
+  let title = decodeEntities(raw).trim();
+  for (let i = 0; i < 2; i++) {
+    title = title.replace(/^(?:Trail\s*)?#?\d+\s*(?:[-–—:]\s*|$)/i, "").trim();
+  }
+  if (!title || isPlaceholder(title)) return undefined;
+  return title;
+}
+
+/**
  * Parse a SOH4 trail page HTML to extract structured event fields.
  *
  * The Events Manager plugin renders fields as:
@@ -31,6 +52,7 @@ export function parseTrailPageHtml(html: string): {
   title?: string;
   date?: string;
   startTime?: string;
+  endTime?: string;
   description?: string;
   location?: string;
   locationUrl?: string;
@@ -90,6 +112,12 @@ export function parseTrailPageHtml(html: string): {
   // other dates, so we target the specific SOH4 date format and stop before
   // labels, the trail list, or the calendar section.
   let date: string | undefined;
+  // The SOH4 date line is "DayOfWeek - Month DD, YYYY - H:MM pm[ - H:MM pm]".
+  // The trailing time(s) are the *clean* real start/end (the labeled "Start
+  // Time" field carries a joke value like "1:69PM"), so capture them here as a
+  // reliable source for #2328 (start fallback) and #2329 (end time).
+  let dateLineStart: string | undefined;
+  let dateLineEnd: string | undefined;
   const descParagraphs: string[] = [];
   container.find("h1, h2, h3, h4, p").each((_i, el) => {
     const pText = decodeEntities($(el).text().replace(/\s+/g, " ").trim());
@@ -97,6 +125,11 @@ export function parseTrailPageHtml(html: string): {
     const dateMatch = !date ? DATE_LINE_RE.exec(pText) : null;
     if (dateMatch) {
       date = chronoParseDate(dateMatch[1], "en-US") ?? undefined;
+      const times = [...pText.matchAll(/(\d{1,2}:\d{2}\s*[ap]m)/gi)]
+        .map((m) => parse12HourTime(m[1]))
+        .filter((t): t is string => Boolean(t));
+      if (times[0]) dateLineStart = times[0];
+      if (times[1]) dateLineEnd = times[1];
       return; // skip date <p> from description
     }
     // Stop at structured labels, upcumming trails list, or calendar widget
@@ -125,6 +158,11 @@ export function parseTrailPageHtml(html: string): {
       startTime = parse12HourTime(timeText);
     }
   }
+  // Fall back to the clean date-line time when the labeled field is missing or
+  // unparseable — without this, an early-start trail loses its time and merge
+  // applies the kennel's default 6:09 PM (#2328).
+  if (!startTime) startTime = dateLineStart;
+  const endTime = dateLineEnd;
   // Clean description
   if (description) {
     description = description
@@ -145,6 +183,7 @@ export function parseTrailPageHtml(html: string): {
     title: rawTitle,
     date,
     startTime,
+    endTime,
     description,
     location: location && !isPlaceholder(location) ? location : undefined,
     locationUrl: location && !isPlaceholder(location) ? locationUrl : undefined,
@@ -207,12 +246,17 @@ export class SOH4Adapter implements SourceAdapter {
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
-    // Phase 1: Fetch RSS feed
+    // Phase 1: Fetch RSS feed.
+    // soh4.com sits behind Cloudflare, which 403s Vercel's datacenter IP
+    // (#2243). Route the feed + every trail page through the NAS residential
+    // proxy so requests egress from a residential IP. Both endpoints are plain
+    // server-rendered XML/HTML (no JS challenge), so proxied GETs suffice.
     const fetchStart = Date.now();
     let rssResponse: Response;
     try {
       rssResponse = await safeFetch(feedUrl, {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" },
+        useResidentialProxy: true,
       });
     } catch (err) {
       const message = `Fetch failed: ${err}`;
@@ -240,6 +284,7 @@ export class SOH4Adapter implements SourceAdapter {
           const trailUrl = item.url.endsWith("/") ? item.url : `${item.url}/`;
           const response = await safeFetch(trailUrl, {
             headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" },
+            useResidentialProxy: true,
           });
           if (!response.ok) {
             throw new Error(`HTTP ${response.status} for ${trailUrl}`);
@@ -278,23 +323,19 @@ export class SOH4Adapter implements SourceAdapter {
 
           const trailNumber = extractTrailNumber(trailUrl);
 
-          // Build title from page or RSS title
-          let title: string | undefined = fields.title || rssTitle;
-          // Clean up title — remove "Trail #NNN" prefix and site suffix
-          if (title) {
-            title = title.replace(/^Trail\s*#?\d+\s*[-–:]\s*/i, "").trim() || undefined;
-          }
+          const title = cleanTrailTitle(fields.title || rssTitle);
 
-          // Build description with extra metadata
+          // Build description with extra prose metadata. Cost (Hash Cash) and the
+          // end time now live in their own Event columns (#2329), so they are no
+          // longer folded into the description text.
           const descParts: string[] = [];
           if (fields.description) descParts.push(fields.description);
           if (fields.theme) descParts.push(`Theme: ${fields.theme}`);
-          if (fields.hashCash) descParts.push(`Hash Cash: ${fields.hashCash}`);
           if (fields.onAfter) descParts.push(`On-After: ${fields.onAfter}`);
 
           const event: RawEventData = {
             date,
-            kennelTag: "soh4",
+            kennelTags: ["soh4"],
             runNumber: trailNumber,
             title: title || (trailNumber ? `SOH4 Trail #${trailNumber}` : "SOH4 Trail"),
             description: descParts.length > 0 ? descParts.join("\n") : undefined,
@@ -302,6 +343,8 @@ export class SOH4Adapter implements SourceAdapter {
             locationUrl: fields.locationUrl,
             hares: fields.hares,
             startTime: fields.startTime,
+            endTime: fields.endTime,
+            cost: fields.hashCash,
             sourceUrl: trailUrl,
           };
 

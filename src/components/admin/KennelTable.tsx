@@ -3,7 +3,10 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { deleteKennel, toggleKennelVisibility } from "@/app/admin/kennels/actions";
-import { MoreHorizontal, Eye, EyeOff, AlertTriangle } from "lucide-react";
+import { restartKennel } from "@/app/admin/kennels/status-actions";
+import { formatStatusLine, getStatusLine, toKennelEvidence, type SerializedKennelEvidence } from "@/lib/kennel-status";
+import { KennelStatusDialog, type StatusDialogMode } from "./KennelStatusDialog";
+import { MoreHorizontal, Eye, EyeOff, CircleCheck, CirclePause, Play, AlertTriangle, ExternalLink } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -37,49 +40,25 @@ import { isMissingCoords } from "@/lib/kennel-helpers";
 import { regionBgClass } from "@/lib/region";
 import { KennelForm } from "./KennelForm";
 import type { RegionOption } from "./RegionCombobox";
+import type { AdminKennelData } from "./kennel-data-types";
 import { toast } from "sonner";
 
-type Kennel = {
-  id: string;
-  shortName: string;
-  fullName: string;
-  region: string;
-  regionId: string | null;
-  country: string;
-  description: string | null;
-  website: string | null;
-  aliases: string[];
+type Kennel = AdminKennelData & {
   _count: { members: number; aliases: number };
-  // Profile fields
-  scheduleDayOfWeek: string | null;
-  scheduleTime: string | null;
-  scheduleFrequency: string | null;
-  scheduleNotes: string | null;
-  facebookUrl: string | null;
-  instagramHandle: string | null;
-  twitterHandle: string | null;
-  discordUrl: string | null;
-  mailingListUrl: string | null;
-  contactEmail: string | null;
-  contactName: string | null;
-  hashCash: string | null;
-  paymentLink: string | null;
-  foundedYear: number | null;
-  logoUrl: string | null;
-  dogFriendly: boolean | null;
-  walkersWelcome: boolean | null;
-  isHidden: boolean;
-  latitude: number | null;
-  longitude: number | null;
+  evidence: SerializedKennelEvidence;
+  /** An un-reverted STOPPED confirmation exists (Restart stays available). */
+  hasOpenStop: boolean;
 };
 
 interface KennelTableProps {
   kennels: Kennel[];
   regions: RegionOption[];
+  /** Seeds the search box (deep link from the Half-Mind review badge). */
+  initialSearch?: string;
 }
 
-export function KennelTable({ kennels, regions }: Readonly<KennelTableProps>) {
-  const [search, setSearch] = useState("");
+export function KennelTable({ kennels, regions, initialSearch = "" }: Readonly<KennelTableProps>) {
+  const [search, setSearch] = useState(initialSearch);
   const [selectedRegions, setSelectedRegions] = useState<string[]>([]);
   const [showMissingOnly, setShowMissingOnly] = useState(false);
 
@@ -164,6 +143,7 @@ export function KennelTable({ kennels, regions }: Readonly<KennelTableProps>) {
               <TableHead className="sticky left-0 bg-background z-10">Short Name</TableHead>
               <TableHead className="hidden sm:table-cell">Full Name</TableHead>
               <TableHead>Region</TableHead>
+              <TableHead className="hidden md:table-cell">Status</TableHead>
               <TableHead className="hidden sm:table-cell text-center">Aliases</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -171,7 +151,7 @@ export function KennelTable({ kennels, regions }: Readonly<KennelTableProps>) {
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center text-sm text-muted-foreground py-8">
+                <TableCell colSpan={6} className="text-center text-sm text-muted-foreground py-8">
                   No kennels match your search.
                 </TableCell>
               </TableRow>
@@ -190,7 +170,23 @@ export function KennelTable({ kennels, regions }: Readonly<KennelTableProps>) {
 function KennelRow({ kennel, regions }: { kennel: Kennel; regions: RegionOption[] }) {
   const [isPending, startTransition] = useTransition();
   const [showDelete, setShowDelete] = useState(false);
+  const [statusMode, setStatusMode] = useState<StatusDialogMode | null>(null);
   const router = useRouter();
+  const evidence = toKennelEvidence(kennel.evidence);
+  const isStopped = kennel.hasOpenStop || evidence.stoppedAt !== null;
+  const statusLine = getStatusLine(evidence);
+
+  function handleRestart() {
+    startTransition(async () => {
+      const result = await restartKennel(kennel.id);
+      if ("error" in result) {
+        toast.error(result.error);
+      } else {
+        toast.success("Kennel restarted");
+      }
+      router.refresh();
+    });
+  }
 
   function handleDelete() {
     startTransition(async () => {
@@ -237,9 +233,23 @@ function KennelRow({ kennel, regions }: { kennel: Kennel; regions: RegionOption[
           <span className="text-sm">{kennel.region}</span>
         </span>
       </TableCell>
+      <TableCell className="hidden md:table-cell text-xs text-muted-foreground">
+        {statusLine ? formatStatusLine(statusLine) : "Running"}
+      </TableCell>
       <TableCell className="hidden sm:table-cell text-center">{kennel._count.aliases}</TableCell>
       <TableCell className="text-right">
         <div className="flex justify-end gap-2">
+          <Button size="sm" variant="ghost" className="h-8 w-8 p-0" asChild>
+            <a
+              href={`/kennels/${kennel.slug}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="View public page"
+              aria-label={`View public page for ${kennel.shortName}`}
+            >
+              <ExternalLink className="size-4" />
+            </a>
+          </Button>
           <KennelForm
             kennel={kennel}
             regions={regions}
@@ -260,6 +270,18 @@ function KennelRow({ kennel, regions }: { kennel: Kennel; regions: RegionOption[
                   <><EyeOff className="mr-2 size-4" /> Hide Kennel</>
                 )}
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setStatusMode("running")} disabled={isPending}>
+                <CircleCheck className="mr-2 size-4" /> Confirm running
+              </DropdownMenuItem>
+              {isStopped ? (
+                <DropdownMenuItem onClick={handleRestart} disabled={isPending}>
+                  <Play className="mr-2 size-4" /> Restart kennel
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onClick={() => setStatusMode("stopped")} disabled={isPending}>
+                  <CirclePause className="mr-2 size-4" /> Mark stopped
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onClick={() => setShowDelete(true)}
@@ -269,6 +291,12 @@ function KennelRow({ kennel, regions }: { kennel: Kennel; regions: RegionOption[
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <KennelStatusDialog
+            kennelId={kennel.id}
+            kennelName={kennel.shortName}
+            mode={statusMode}
+            onClose={() => setStatusMode(null)}
+          />
           <AlertDialog open={showDelete} onOpenChange={setShowDelete}>
             <AlertDialogContent>
               <AlertDialogHeader>

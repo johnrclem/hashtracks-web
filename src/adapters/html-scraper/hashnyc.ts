@@ -9,6 +9,20 @@ import { safeFetch } from "../safe-fetch";
 
 // Kennel regex patterns — LONGER strings before shorter substrings
 // Output values are kennelCodes (immutable identifiers), not shortNames
+//
+// `Special` resolves to `nych3` (#1560 PR D) rather than to a pseudo-kennel
+// — `Special` is a hashnyc.com SECTION HEADING (not a kennel name), and the
+// previous emit `special-nyc` didn't resolve to any registered Kennel, so
+// 100% of matched raws stayed `processed: false, eventId: null` (orphaned
+// in the merge pipeline — verified against prod). Funnelling into `nych3`
+// (the NYC-wide host that publishes these events) lets them land canonical
+// Events on the NYCH3 kennel page where users actually expect them.
+// `Drinking Practice` keeps its own kennel `drinking-practice-nyc` — that
+// kennel IS seeded with aliases `[Drinking Practice, NYC Drinking Practice,
+// NYC DP, DP]` and resolution works. If hashnyc later attributes Special
+// rows to specific kennels (e.g. "Train Spike H3 — 5-Boro"), add a more
+// specific pattern ABOVE the `Special` catch-all; the order is
+// longest-substring-first by convention.
 const KENNEL_PATTERNS: [RegExp, string][] = [
   [/Knickerbocker/i, "knick"],
   [/Queens Black Knights/i, "qbk"],
@@ -29,8 +43,9 @@ const KENNEL_PATTERNS: [RegExp, string][] = [
   [/LIL/i, "lil"],
   [/SI\b/i, "si"],
   [/NYC(?:H3)?/i, "nych3"],
-  [/Queens/i, "qbk"],
-  [/Special/i, "special-nyc"],
+  // Bare "Queens" is Queens H3, a separate kennel from QBK (#2650).
+  [/Queens/i, "queens-h3"],
+  [/Special/i, "nych3"],
 ];
 
 // Pre-compiled patterns derived from KENNEL_PATTERNS (avoid per-call RegExp construction)
@@ -96,9 +111,23 @@ export function extractMonthDay(
 
 /**
  * Extract kennel tag from the details cell text.
- * Two-stage: anchored to start → anywhere in text → fallback to NYCH3.
+ * Designation-first: the run designation ("NAWW #298", "Special #137") is the
+ * authoritative series label hashnyc.com assigns, and it lives in the SUFFIX.
+ * Anchoring on leading event-name words mis-bucketed "New Amsterdam Winter
+ * Wednesday AGM! - NAWW #298" → nah3 and "Drinking Practice - Special #137" →
+ * drinking-practice-nyc (#1855 / #1859), because the NAME starts with another
+ * kennel's words. Resolve the designation's kennel first; only fall back to the
+ * anchored → contextual → NYCH3 chain when no designation is present.
  */
 export function extractKennelTag(text: string): string {
+  // Stage 0: Authoritative run designation (trailing "<kennel> #<run>")
+  const designation = extractRawDesignation(text);
+  if (designation) {
+    for (const [pattern, tag] of ANCHORED_PATTERNS) {
+      if (pattern.test(designation)) return tag;
+    }
+  }
+
   // Stage 1: Anchored to start of text
   for (const [pattern, tag] of ANCHORED_PATTERNS) {
     if (pattern.test(text)) return tag;
@@ -161,6 +190,10 @@ const RAW_DESIGNATION_PATTERNS: RegExp[] = [
   /\bLIL\b\s*#\s*\d+/i,
   /\bSI\b\s*#\s*\d+/i,
   /\bQueens\b\s*#\s*\d+/i,
+  // `Special #N` is a hashnyc.com SECTION label, not a kennel — preserve it
+  // verbatim so special-event titles read "Red Dress Run! - Special #254"
+  // rather than leaking the internal kennelCode "nych3 #254" (#1791).
+  /\bSpecial\b\s*#\s*\d+/i,
 ];
 
 export function extractRawDesignation(text: string): string | undefined {
@@ -287,56 +320,116 @@ interface ParsedDetails {
   location?: string;
   locationUrl?: string;
   description?: string;
+  cost?: string;
 }
 
-/** Extract location and location URL from the "Start:" block in cell HTML. */
+/**
+ * Extract a per-event cost from the details-cell prose. Some events (e.g. the
+ * NYCH3 5-boro Pub Crawl) carry a `Cost: …` line inside the description blob,
+ * bounded by a `<br>` / `</br>` or the next labelled line. (#1792)
+ *
+ * Uses several simple `.search()` probes + `Math.min` for the boundary instead
+ * of one alternation regex to stay clear of Sonar S5852/S5843 (ReDoS-shape).
+ */
+const COST_BOUNDARY_RES: RegExp[] = [
+  /<\/?br\b[^>]*>/i,
+  /What to bring:/i,
+  /Please rego/i,
+  /Transit:/i,
+];
+
+export function extractCost(cellHtml: string): string | undefined {
+  const label = /Cost:\s*/i.exec(cellHtml);
+  if (!label) return undefined;
+  let rest = cellHtml.slice(label.index + label[0].length);
+  const bounds = COST_BOUNDARY_RES
+    .map((re) => rest.search(re))
+    .filter((i) => i >= 0);
+  if (bounds.length > 0) rest = rest.slice(0, Math.min(...bounds));
+  const text = decodeHtmlEntities(rest).replaceAll(/\s+/g, " ").trim();
+  return text || undefined;
+}
+
+const HARE_SIGNUP_RE = /sign up to hare/i;
+const ARCHIVE_UNKNOWN_RE = /^unknown$/i;
+const NON_ALNUM_RE = /[^a-z0-9]/gi;
+const normalizeAlnum = (s: string) => s.replaceAll(NON_ALNUM_RE, "").toLowerCase();
+
+/** Archive rows occasionally carry the literal "Unknown" as a not-provided
+ *  placeholder across several fields (title / hares / location). (#1793) */
+function isArchiveUnknown(text: string): boolean {
+  return ARCHIVE_UNKNOWN_RE.test(text.trim());
+}
+
+/**
+ * A hare-cell value that is not a real hasher: the "Sign up to hare!" CTA, or a
+ * bare kennel code (e.g. "NYCH3" meaning "the kennel hares it"), or the archive
+ * "Unknown" placeholder. These must clear a previously-stored real hare rather
+ * than be preserved, so the adapter emits `null` (explicit clear) for them. (#1790)
+ */
+export function isPlaceholderHare(hares: string, kennelTag: string): boolean {
+  if (!hares) return false;
+  if (HARE_SIGNUP_RE.test(hares)) return true;
+  if (isArchiveUnknown(hares)) return true;
+  return normalizeAlnum(hares) === normalizeAlnum(kennelTag);
+}
+
+/** Word-bounded so "TBA Park" isn't a placeholder. */
+const LOCATION_PLACEHOLDER_RE = /^(TBD|TBA|TBC)\b/i;
+const MAPS_HREF_RE = /maps\.|google\.\w+\/maps/i;
+
+/** Slice the cell HTML at the first `Transit:` or `<br>` after `Start:` —
+ *  whichever comes first. Returns the empty string when no `Start:` is found. */
+function extractStartBlock(cellHtml: string): string {
+  const startMatch = /Start:\s*/i.exec(cellHtml);
+  if (!startMatch) return "";
+  const remainder = cellHtml.slice(startMatch.index + startMatch[0].length);
+  const transitIdx = remainder.search(/Transit:/i);
+  const brMatch = /<br\b[^>]*>/i.exec(remainder);
+  const brIdx = brMatch ? brMatch.index : -1;
+  const candidateBounds = [transitIdx, brIdx].filter((n) => n >= 0);
+  if (candidateBounds.length === 0) return remainder;
+  return remainder.slice(0, Math.min(...candidateBounds));
+}
+
+/** Normalize a location text — uppercase TBD/TBA/TBC placeholders to their
+ *  canonical token, otherwise collapse whitespace and dangling commas. */
+function normalizeLocationText(text: string): string | undefined {
+  if (!text) return undefined;
+  if (isArchiveUnknown(text)) return undefined; // archive placeholder (#1793)
+  const placeholder = LOCATION_PLACEHOLDER_RE.exec(text);
+  if (placeholder) return placeholder[1].toUpperCase();
+  return text.replaceAll(/\s+,/g, ",").replaceAll(/\s+/g, " ").trim(); // NOSONAR S5852 — single-quantifier `\s+` patterns, no alternation/nesting
+}
+
+/** Find the first `a[href]` link inside `scope` whose href looks like Google Maps. */
+function findMapsHref($scope: cheerio.CheerioAPI, scope: cheerio.Cheerio<AnyNode>): string | undefined {
+  let href: string | undefined;
+  scope.find("a[href]").each((_i, el) => {
+    const candidate = $scope(el).attr("href") ?? "";
+    if (MAPS_HREF_RE.test(candidate)) {
+      href = candidate;
+      return false;
+    }
+  });
+  return href;
+}
+
+/** Extract location and location URL from the "Start:" block in cell HTML.
+ *
+ * Bounds the location capture at the first `<br>` after `Start:` so the
+ * description paragraph below doesn't bleed into the location field (#1396).
+ */
 function extractLocationAndUrl(
   cellHtml: string,
   $: cheerio.CheerioAPI,
   cell: cheerio.Cheerio<AnyNode>,
 ): { location: string | undefined; locationUrl: string | undefined } {
-  let location: string | undefined;
-  let locationUrl: string | undefined;
-
-  const startIdx = cellHtml.search(/Start:\s*/i);
-  const startLabelMatch = startIdx >= 0 ? /Start:\s*/i.exec(cellHtml) : null;
-  if (startIdx >= 0 && startLabelMatch) {
-    const blockStart = startIdx + startLabelMatch[0].length;
-    const transitIdx = cellHtml.slice(blockStart).search(/Transit:/i);
-    const locationBlock = transitIdx >= 0
-      ? cellHtml.slice(blockStart, blockStart + transitIdx)
-      : cellHtml.slice(blockStart);
-
-    const $block = cheerio.load(`<div>${locationBlock}</div>`);
-    const mapsLink = $block("a[href]").filter((_i, el) => {
-      const href = $block(el).attr("href") ?? "";
-      return /maps\./i.test(href) || /google\.\w+\/maps/i.test(href);
-    }).first();
-
-    if (mapsLink.length) {
-      locationUrl = mapsLink.attr("href");
-    }
-
-    const locationText = decodeHtmlEntities(locationBlock).trim();
-    if (locationText) {
-      if (/^TBD/i.test(locationText)) {
-        location = "TBD";
-      } else {
-        location = locationText.replace(/\s+,/g, ",").replace(/\s+/g, " ").trim();
-      }
-    }
-  }
-
-  if (!locationUrl) {
-    cell.find("a[href]").each((_i, el) => {
-      const href = $(el).attr("href") ?? "";
-      if (/maps\./i.test(href) || /google\.\w+\/maps/i.test(href)) {
-        locationUrl = href;
-        return false;
-      }
-    });
-  }
-
+  const locationBlock = extractStartBlock(cellHtml);
+  const $block = cheerio.load(`<div>${locationBlock}</div>`);
+  const location = normalizeLocationText(decodeHtmlEntities(locationBlock).trim());
+  const locationUrl =
+    findMapsHref($block, $block.root()) ?? findMapsHref($, cell);
   return { location, locationUrl };
 }
 
@@ -360,6 +453,17 @@ function extractDescriptionFromCell(
   const restMatch = /Transit:[^<]*(?:<span[^>]*>[^<]*<\/span>[^<]*)*(?:<br\s*\/?>)([\s\S]*)/i.exec(cellHtml);
   if (restMatch) {
     const rest = decodeHtmlEntities(restMatch[1]).trim();
+    if (rest) return rest;
+  }
+
+  // Rows with `Start: <placeholder>` (TBA / TBD / TBC) followed by description
+  // prose (no Transit:, no <p> tags) — capture everything after the first
+  // <br> following the placeholder so the paragraph isn't lost. (#1396)
+  const placeholderStartMatch = /Start:\s*(?:TBA|TBD|TBC)\b[^<]*<br\s*\/?>([\s\S]*)/i.exec(cellHtml);
+  if (placeholderStartMatch) {
+    const rest = decodeHtmlEntities(placeholderStartMatch[1])
+      .replace(/\s+/g, " ")
+      .trim();
     if (rest) return rest;
   }
 
@@ -410,7 +514,12 @@ export function parseDetailsCell(
   const boldTag = cell.find("b").first();
   if (boldTag.length) {
     const boldText = boldTag.text().trim();
-    if (boldText && !/^(Run|Trail|#)\s*\d+$/i.test(boldText) && boldText.length > 1) {
+    if (
+      boldText &&
+      !/^(Run|Trail|#)\s*\d+$/i.test(boldText) &&
+      !isArchiveUnknown(boldText) && // archive placeholder, not a real event name (#1793)
+      boldText.length > 1
+    ) {
       eventName = boldText;
     }
   }
@@ -418,8 +527,11 @@ export function parseDetailsCell(
   let title: string | undefined;
   const rawDesignation = extractRawDesignation(cellText);
   if (eventName) {
-    const designation = rawDesignation ?? (runNumber ? `${kennelTag} #${runNumber}` : kennelTag);
-    title = `${eventName} - ${designation}`;
+    // Only append a designation we can render from the source verbatim (e.g.
+    // "NYC #2142", "Special #254"); never fall back to the internal kennelCode
+    // ("nych3 #254") — that leaked into user-facing titles (#1791). The run
+    // number still lives in the dedicated runNumber field.
+    title = rawDesignation ? `${eventName} - ${rawDesignation}` : eventName;
   } else if (rawDesignation) {
     title = rawDesignation;
   } else {
@@ -430,6 +542,7 @@ export function parseDetailsCell(
   const { location, locationUrl } = extractLocationAndUrl(cellHtml, $, cell);
   const rawDescription = extractDescriptionFromCell($, cell, cellHtml, cellText);
   const description = cleanEventDescription(rawDescription, eventName);
+  const cost = extractCost(cellHtml);
 
   return {
     kennelTag,
@@ -439,6 +552,7 @@ export function parseDetailsCell(
     location,
     locationUrl,
     description,
+    cost,
   };
 }
 
@@ -457,6 +571,10 @@ export function parseRows(
   baseUrl: string,
   isFuture: boolean,
   section: string = isFuture ? "future_hashes" : "past_hashes",
+  // Floor year for the live adapter (HashTracks coverage starts 2016). The
+  // one-shot archive backfill passes a lower floor to ingest pre-2016 rows
+  // from `?days=all&backwards=true` (#1793).
+  minYear: number = 2016,
 ): { events: RawEventData[]; errors: string[]; parseErrors: ParseError[] } {
   const events: RawEventData[] = [];
   const errors: string[] = [];
@@ -485,7 +603,7 @@ export function parseRows(
         year = extractYear(rowId, dateCellHtml);
       }
 
-      if (!year || year < 2016) return;
+      if (!year || year < minYear) return;
 
       const monthDay = extractMonthDay(dateCellText);
       if (!monthDay) return;
@@ -514,21 +632,30 @@ export function parseRows(
         hares = extractHares($, row);
       }
 
-      // Filter out "Sign up to hare!" placeholder text
-      if (hares && /sign up to hare/i.test(hares)) {
-        hares = "N/A";
+      // Tri-state hares (#1790): a placeholder (signup CTA / bare kennel code /
+      // "Unknown") emits `null` so the merge CLEARS a previously-stored real
+      // hare when the slot reverts to a placeholder. A genuinely empty cell
+      // emits `undefined` so cross-source enrichment is preserved.
+      let haresOut: string | null | undefined;
+      if (isPlaceholderHare(hares, parsed.kennelTag)) {
+        haresOut = null;
+      } else if (hares && hares !== "N/A") {
+        haresOut = hares;
+      } else {
+        haresOut = undefined;
       }
 
       events.push({
         date: dateStr,
-        kennelTag: parsed.kennelTag,
+        kennelTags: [parsed.kennelTag],
         runNumber: parsed.runNumber,
         title: parsed.title,
         description: parsed.description,
-        hares: hares && hares !== "N/A" ? hares : undefined,
+        hares: haresOut,
         location: parsed.location,
         locationUrl: parsed.locationUrl,
         startTime,
+        cost: parsed.cost,
         sourceUrl,
       });
     } catch (err) {
@@ -627,7 +754,7 @@ export class HashNYCAdapter implements SourceAdapter {
     // Later entry (future table) overwrites earlier (past table) since it's more current.
     const deduped = new Map<string, RawEventData>();
     for (const event of allEvents) {
-      const key = `${event.kennelTag}:${event.date}:${event.runNumber ?? ""}:${event.startTime ?? ""}`;
+      const key = `${event.kennelTags[0]}:${event.date}:${event.runNumber ?? ""}:${event.startTime ?? ""}`;
       deduped.set(key, event);
     }
     const dedupedEvents = Array.from(deduped.values());

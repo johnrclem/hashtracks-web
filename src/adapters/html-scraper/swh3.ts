@@ -29,6 +29,18 @@ interface WPComPost {
 }
 
 /**
+ * #1647 — strip trailing punctuation that survives the SWH3 title path. The
+ * raw WordPress heading is "SWH3 #1792- Sunday, May 24"; parseSWH3Title
+ * carves off the date portion ("Sunday, May 24") but the connector dash
+ * remains on the title side. When bodyFields has no trail name, the dashed
+ * remainder leaks through verbatim. Returns undefined when the whole input
+ * collapses to empty so the merge pipeline can synthesize a default title.
+ */
+export function cleanTrailingPunct(raw: string): string | undefined {
+  return raw.replace(/[\s,\-–—:]+$/, "").trim() || undefined; // NOSONAR S5852 — single char class + `+` anchored to `$`, linear in input length
+}
+
+/**
  * Parse SWH3 post title into run number and trail date.
  *
  * Observed formats:
@@ -125,6 +137,12 @@ export function parseSWH3Time(timeText: string): string | undefined {
  */
 export function parseSWH3Body(html: string): {
   startTime?: string;
+  /** Raw text of the Time/When field, e.g. "Saturday, April 11th" — kept
+   *  alongside the parsed time so callers can fall back to it for the trail
+   *  DATE when the title itself carries none (#2667: "SWH3 Trail #1786"
+   *  posts have no date suffix in the title at all — only "When:" in the
+   *  body). */
+  whenText?: string;
   location?: string;
   hares?: string;
   trailName?: string;
@@ -140,6 +158,7 @@ export function parseSWH3Body(html: string): {
 
   // Time / When — extract pack-off/start time from field like "Meet at 2:00 for a 2:30 start"
   const timeMatch = text.match(new RegExp(`(?:Time|When)\\s*:\\s*(.+?)${stop}`, "i"));
+  const whenText = timeMatch ? timeMatch[1].trim() : undefined;
   const startTime = timeMatch ? parseSWH3Time(timeMatch[1]) : undefined;
 
   // Where / Start location
@@ -152,6 +171,7 @@ export function parseSWH3Body(html: string): {
       .replace(/\n/g, ", ")
       .replace(/,\s*,/g, ",")
       .trim();
+    location = trimProseAfterZip(location);
     if (isPlaceholder(location)) location = undefined;
   }
 
@@ -170,7 +190,24 @@ export function parseSWH3Body(html: string): {
   const onAfterMatch = text.match(/On[ -]After:\s*(.+?)(?=\n|$)/i);
   const onAfter = onAfterMatch ? onAfterMatch[1].trim() : undefined;
 
-  return { startTime, location, hares, trailName, onAfter };
+  return { startTime, whenText, location, hares, trailName, onAfter };
+}
+
+const US_STATE_ZIP_RE = /\b[A-Z]{2},?\s+\d{5}(?:-\d{4})?\b/;
+
+/**
+ * Where-lines sometimes run on past the address into parking directions,
+ * coordinates and a hare's phone number ("…, Raleigh, NC 27616 also known as
+ * the WRAL Soccer Park. More specifically: … Or call GS: 201 655-2630", #2680).
+ * When a "ST 12345" ZIP is followed by a long prose tail, keep the address
+ * only — the full post body is already carried in the description.
+ */
+export function trimProseAfterZip(location: string): string {
+  const zip = US_STATE_ZIP_RE.exec(location);
+  if (!zip) return location;
+  const end = zip.index + zip[0].length;
+  if (location.slice(end).trim().length <= 20) return location;
+  return location.slice(0, end).trim();
 }
 
 /** Process a single WordPress.com post into a RawEventData. */
@@ -185,17 +222,35 @@ function processPost(
   const titleFields = parseSWH3Title(titleText, post.date);
   const bodyFields = parseSWH3Body(post.content.rendered);
 
-  // Event date comes from the title, NOT the publish date
-  const date = titleFields.date;
+  // Event date normally comes from the title, NOT the publish date. Some
+  // posts (#2667 — "SWH3 Trail #1786") carry no date suffix in the title at
+  // all, only a "When: Saturday, April 11th" field in the body — fall back
+  // to parsing that with the same publish-date-anchored chrono call the
+  // title path uses, rather than failing the whole post.
+  //
+  // requireCertainDate guards against a real chrono footgun (PR review
+  // finding): a post whose "When:"/"Time:" field is time-only ("2:30 pm",
+  // no date at all) would otherwise have chrono silently resolve day/month
+  // from the publish-date reference and report the PUBLISH day as if it
+  // were the trail date — a wrong-but-plausible-looking date is worse than
+  // correctly falling through to "no parseable date".
+  const date =
+    titleFields.date ??
+    (bodyFields.whenText
+      ? chronoParseDate(bodyFields.whenText, "en-US", new Date(post.date), {
+          requireCertainDate: true,
+        }) ?? undefined
+      : undefined);
   if (!date) {
     const msg = `No date found in title: "${titleText}"`;
     errors.push(msg);
+    const whenSuffix = bodyFields.whenText ? ` | When: ${bodyFields.whenText}` : "";
     (errorDetails.parse ??= []).push({
       row: index,
       section: "post",
       field: "date",
       error: msg,
-      rawText: `Title: ${titleText}`.slice(0, 2000),
+      rawText: `Title: ${titleText}${whenSuffix}`.slice(0, 2000),
     });
     return null;
   }
@@ -211,11 +266,13 @@ function processPost(
   if (bodyFields.trailName) descParts.push(bodyFields.trailName);
   if (bodyFields.onAfter) descParts.push(`On-After: ${bodyFields.onAfter}`);
 
+  const title = cleanTrailingPunct(bodyFields.trailName || titleText);
+
   return {
     date,
-    kennelTag: "swh3",
+    kennelTags: ["swh3"],
     runNumber: titleFields.runNumber,
-    title: bodyFields.trailName || titleText,
+    title,
     hares: bodyFields.hares,
     location,
     locationUrl,

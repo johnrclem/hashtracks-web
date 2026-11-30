@@ -27,19 +27,18 @@ import { hasAnyErrors } from "../types";
 import {
   MONTHS_ZERO,
   chronoParseDate,
+  EMOJI_RE,
   extractUkPostcode,
   googleMapsSearchUrl,
   parse12HourTime,
   stripPlaceholder,
   buildDateWindow,
+  MS_PER_DAY,
   fetchBrowserRenderedPage,
 } from "../utils";
 
 const KENNEL_CODE = "bullmoon";
 const DISPLAY_NAME = "Bull Moon";
-
-// Explicit ranges rather than \p{Emoji} which also matches digits/#/*
-const EMOJI_RE = /[\u{1F300}-\u{1FFFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}\u{20E3}\u{E0020}-\u{E007F}]/gu;
 
 // ---------------------------------------------------------------------------
 // Event classification
@@ -278,7 +277,7 @@ function buildRawEvent(parsed: ParsedBullMoonRun, sourceUrl: string): RawEventDa
 
   return {
     date: parsed.date!,
-    kennelTag: KENNEL_CODE,
+    kennelTags: [KENNEL_CODE],
     runNumber: parsed.runNumber,
     title,
     hares: parsed.hares,
@@ -363,6 +362,9 @@ function fetchTableMasterPage(pageUrl: string, compId: string) {
 // Adapter
 // ---------------------------------------------------------------------------
 
+/** Furthest ahead a run is kept; later rows on the site are projections. */
+const FUTURE_CAP_DAYS = 365;
+
 export class BullMoonAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -379,7 +381,11 @@ export class BullMoonAdapter implements SourceAdapter {
     const allEvents: RawEventData[] = [];
     const allErrors: string[] = [];
     const allErrorDetails: ErrorDetails = {};
-    const { minDate, maxDate } = buildDateWindow(options?.days ?? 3650);
+    const { minDate, maxDate: windowMax } = buildDateWindow(options?.days ?? 3650);
+    // The wide window keeps the receding hareline back to 2016 refreshing, but
+    // the upcoming table lists projected runs years ahead (WS11): cap only the
+    // future side.
+    const maxDate = new Date(Math.min(windowMax.getTime(), Date.now() + FUTURE_CAP_DAYS * MS_PER_DAY));
 
     let fetchDurationMs = 0;
     // Only captures upcoming page hash — receding is a separate page with its own structure

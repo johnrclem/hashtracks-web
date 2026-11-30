@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
 import {
   parseEventBlock,
@@ -126,7 +126,7 @@ Public transport: De Lijn buses R75 from Etterbeek
 
     expect(event).not.toBeNull();
     expect(event!.date).toBe("2026-03-28");
-    expect(event!.kennelTag).toBe("bruh3");
+    expect(event!.kennelTags[0]).toBe("bruh3");
     expect(event!.runNumber).toBe(2339);
     expect(event!.title).toBe("BruH3 #2339");
     expect(event!.hares).toBe("John & Alison");
@@ -260,7 +260,7 @@ April 25 - Julian O.
     expect(events).toHaveLength(3);
     expect(events[0].date).toBe("2026-04-11");
     expect(events[0].hares).toBe("Ed");
-    expect(events[0].kennelTag).toBe("bruh3");
+    expect(events[0].kennelTags[0]).toBe("bruh3");
     expect(events[0].startTime).toBe("15:00");
 
     expect(events[1].date).toBe("2026-04-18");
@@ -270,7 +270,7 @@ April 25 - Julian O.
     expect(events[2].hares).toBe("Julian O.");
   });
 
-  it("handles 'reserved' hares as undefined", () => {
+  it("clears 'reserved' hares to null (explicit clear, not preserve) (#2064)", () => {
     const text = `Future Dates:
 
 2026
@@ -283,9 +283,35 @@ May 09 - reserved
 
     expect(events).toHaveLength(2);
     expect(events[0].date).toBe("2026-05-02");
-    expect(events[0].hares).toBeUndefined();
+    expect(events[0].hares).toBeNull();
     expect(events[1].date).toBe("2026-05-09");
-    expect(events[1].hares).toBeUndefined();
+    expect(events[1].hares).toBeNull();
+  });
+
+  it("treats 'available' availability status as no hare, not a hare name (#2064)", () => {
+    // "available" / "available!!!" is the site's slot-status for a date with no
+    // volunteer yet — it must not leak into haresText. The date is still a real
+    // upcoming run, so the event is emitted with hares null (explicit clear of
+    // any stale hare; merge tri-state treats null as clear, undefined as keep).
+    const text = `Future Dates: these dates are available!!!
+
+2026
+
+June 13 - available
+June 20 - available!!!
+June 27 - Julian R.
+`;
+
+    const events = parseFutureDates(text, SOURCE_URL, 2026);
+
+    expect(events).toHaveLength(3);
+    expect(events[0].date).toBe("2026-06-13");
+    expect(events[0].hares).toBeNull();
+    expect(events[1].date).toBe("2026-06-20");
+    expect(events[1].hares).toBeNull();
+    // A genuine hare name on the same kind of line still comes through.
+    expect(events[2].date).toBe("2026-06-27");
+    expect(events[2].hares).toBe("Julian R.");
   });
 
   it("uses referenceYear when no year header is present", () => {
@@ -388,6 +414,49 @@ ___________________________________________
     expect(events).toHaveLength(1);
     expect(events[0].runNumber).toBe(2339);
   });
+
+  it("suppresses future-dates entry when structured block covers same date (#1641)", () => {
+    // Run #2347 has Hare="no volunteer" in the structured block; the Future
+    // Dates summary lists the same date as "available". Pre-fix both events
+    // were emitted and the future-dates phantom ("available") would beat the
+    // structured event in the merge pipeline. The fix drops future-dates
+    // entries whose date already has a structured block.
+    const text = `
+___________________________________________
+Hash 2347?:     23.05.26
+Hare:     no volunteer
+Start & après:    Car park (TBC) DIY acres
+___________________________________________
+Hash 2348:     30.05.26
+Hare:     Jono & Pascale & Thomas
+Start & après:    Brusselsesteenweg 139
+___________________________________________
+Future Dates: please volunteer
+
+2026
+
+May 23     - available
+May 30     - Jono, Pascale & Thomas
+June 6     - Wim
+___________________________________________
+    `.trim();
+
+    const { events } = extractEvents(text, SOURCE_URL);
+
+    // 2 structured events + 1 future date (June 6, not covered by a block).
+    // The May 23 and May 30 future-date entries are suppressed.
+    expect(events).toHaveLength(3);
+    const may23 = events.filter((e) => e.date === "2026-05-23");
+    expect(may23).toHaveLength(1);
+    expect(may23[0].runNumber).toBe(2347);
+    expect(may23[0].hares).toBe("no volunteer");
+    const may30 = events.filter((e) => e.date === "2026-05-30");
+    expect(may30).toHaveLength(1);
+    expect(may30[0].runNumber).toBe(2348);
+    const june6 = events.find((e) => e.date === "2026-06-06");
+    expect(june6).toBeDefined();
+    expect(june6!.hares).toBe("Wim");
+  });
 });
 
 // ── Integration tests: BruH3Adapter.fetch ──
@@ -396,8 +465,19 @@ describe("BruH3Adapter", () => {
   let adapter: BruH3Adapter;
 
   beforeEach(() => {
+    // Freeze the clock so the static 2026 fixture dates stay inside
+    // buildDateWindow(scrapeDays ?? 365) as real time advances — otherwise
+    // these windowed fetch tests age out and go red on every PR mid-2027
+    // (feedback_windowed_adapter_test_needs_relative_dates). Fake only Date;
+    // safeFetch is mocked, so no real timers are in play.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
     adapter = new BruH3Adapter();
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("fetches both pages, deduplicates by run number", async () => {
@@ -438,7 +518,7 @@ describe("BruH3Adapter", () => {
     // 2339 from upcoming, 2340 from upcoming, 2338 from write-ups
     // 2339 from write-ups is deduplicated
     expect(result.events).toHaveLength(3);
-    expect(result.events.map((e) => e.runNumber).sort()).toEqual([2338, 2339, 2340]);
+    expect(result.events.map((e) => e.runNumber).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([2338, 2339, 2340]);
 
     // Verify 2339 comes from upcoming (sourceUrl check)
     const ev2339 = result.events.find((e) => e.runNumber === 2339);

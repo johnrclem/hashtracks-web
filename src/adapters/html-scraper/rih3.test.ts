@@ -119,6 +119,20 @@ Basket says, "Check out the Receding Hareline..."
 <p><a href="https://www.facebook.com/groups/120140164667510">See the RIH3 facebook Page for updates</a></p>
 `;
 
+// #2141: the source hand-codes anchor markup ENTITY-ENCODED in the Directions
+// cell. cheerio decodes `&lt;a&gt;` into literal-text tags (not DOM elements),
+// so they survive `.text()` and dodge the real-anchor song-link removal. Mirrors
+// the two documented malformations: a doubled-quote `Songs/` link not wrapped in
+// `<p>` (#2103) and a mid-text `</a href>` closing tag (#2104).
+const DIRECTION_ENCODED_MARKUP = `
+<h2><strong>Encoded Markup Hash</strong></h2>
+<strong>
+Trail starts at the dirt lot singing Just Pat's tune&lt;/a href&gt; See the RIH3 facebook Page for updates.
+<br/><br/>
+&lt;a href="Songs/Favorites/irianjaya.txt"" target="new"&gt;His song of the Week: Irian Jaya
+</strong>
+`;
+
 // --- Tests ---
 
 describe("extractHares", () => {
@@ -181,7 +195,7 @@ describe("parseHarelineRow", () => {
 
     expect(result).toMatchObject({
       date: "2026-04-21",
-      kennelTag: "rih3",
+      kennelTags: ["rih3"],
       runNumber: 2043,
       startTime: "18:30",
       hares: "tongue in rEar, ProbonoR",
@@ -191,6 +205,45 @@ describe("parseHarelineRow", () => {
     expect(result?.locationUrl).toContain("google.com/maps");
     // Navigation instructions stripped: "Park Here. Just a short bit from the dog park" → "dog park"
     expect(result?.location).toBe("dog park");
+  });
+
+  it("prefers a plain-text address sentence over the maps link's anchor text (#1427)", () => {
+    // RIH3 Run #2098 fixture: the first <a href="google.com/maps"> link's
+    // anchor text is a humorous parking advisory and its URL points at the
+    // wrong place. The actual start address is in the plain-text sentence
+    // BEFORE the link.
+    const dirHtml = `
+      <h2>The Ladies of the RIH3 Hash host a mother's day delight</h2>
+      The start is from the small (again) parking lot at 2203 Boston Neck Rd, Saunderstown, RI.
+      <br/>
+      <a href="https://www.google.com/maps/place/Julia's+Trail+Parking/@41.5159878,-71.4230701,274m/data=foo" target="new">
+        <font color="#cc0000">The Hare recommends parking 'Smart' so we don't get shotgun shootin' again.</font>
+      </a>
+    `;
+    const cells = ["Mon May 11", "6:30 PM", "2098"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBe("2203 Boston Neck Rd, Saunderstown, RI");
+    // The first maps link's URL is also wrong; drop it so downstream
+    // geocoding works off the address text instead.
+    expect(result?.locationUrl).toBeUndefined();
+  });
+
+  it("captures addresses with abbreviation periods like St./Rd./Ave. (PR #1451 review)", () => {
+    // Gemini flagged that the original `[^.<>\n]` exclusion would truncate at
+    // any period — meaning `2203 St. John's Rd, Providence, RI` would only see
+    // `John's Rd, Providence, RI`, fail the digit check, and fall back to the
+    // wrong link text. Periods are now allowed inside the captured run.
+    const dirHtml = `
+      <h2>Trail of the Saints</h2>
+      The start is at 2203 St. John's Rd, Providence, RI.
+      <br/>
+      <a href="https://www.google.com/maps/place/some+wrong+place" target="new">
+        <font color="#cc0000">Park anywhere you can find a spot.</font>
+      </a>
+    `;
+    const cells = ["Mon June 1", "6:30 PM", "2099"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBe("2203 St. John's Rd, Providence, RI");
   });
 
   it("strips navigation instructions from Maps link text", () => {
@@ -203,6 +256,103 @@ describe("parseHarelineRow", () => {
     const cells = ["Mon April 28", "6:30 PM", "2044"];
     const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
     expect(result?.location).toBe("dog park at Melville Park, Portsmouth, RI");
+  });
+
+  it("uses the 'starting from' sentence when the maps anchor is CTA/coords (#1890 Run #2101)", () => {
+    // Verbatim from live rih3.com: the maps-link anchor text is a CTA + raw
+    // coordinate dump + On-After venue, while the real start is in the body
+    // sentence. The maps href (correct pin) is kept.
+    const dirHtml = `
+      <p><h2>Shemale's Hash</h2>
+      Hope he doesn't send us down the rabbit hole again.
+      <br/>
+      We'll be starting from the Hopkins Hill Trailhead for Big River at 6:30pm
+      <br/><br/>
+      <a href="https://www.google.com/maps/place/Big+River+Hopkins+Hill+Area+Parking/@41.6322766,-71.5695437,1239m/data=foo" target="new"><br/>
+        <font color="#cc0000">You know the spot. Go to 41.631488, -71.571204
+        <br/>
+        On On at Tavern on the Hill????</font>
+      </a>
+    `;
+    const cells = ["Mon June 1", "6:30 PM", "2101"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBe("Hopkins Hill Trailhead for Big River");
+    expect(result?.locationUrl).toContain("Big+River+Hopkins+Hill");
+  });
+
+  it("preserves abbreviation periods in a start-sentence venue (St./Mt.) (#1890)", () => {
+    // Anchor is a coordinate dump → falls back to the start sentence. The venue
+    // must NOT be truncated at the "St." abbreviation period.
+    const dirHtml = `
+      <h2>Holy Trail</h2>
+      We'll be starting from St. Mary's Hall. On-On at the pub afterward.
+      <br/>
+      <a href="https://www.google.com/maps/place/foo">
+        <font color="#cc0000">Go to 41.631488, -71.571204</font>
+      </a>
+    `;
+    const cells = ["Mon June 22", "6:30 PM", "2104"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBe("St. Mary's Hall");
+  });
+
+  it("keeps a clean maps-anchor venue that merely begins with 'On' (#1890 negative)", () => {
+    const dirHtml = `
+      <h2>Test Run</h2>
+      <a href="https://www.google.com/maps/place/On+Tap">
+        <font color="#cc0000">On Tap Sports Bar</font>
+      </a>
+    `;
+    const cells = ["Mon June 8", "6:30 PM", "2102"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBe("On Tap Sports Bar");
+  });
+
+  it("does not surface a coordinate-only / On-After maps anchor as the venue (#1890 negative)", () => {
+    // No body start-sentence and no address — a polluted anchor must NOT become
+    // the location (it falls through to undefined rather than leaking coords).
+    const dirHtml = `
+      <h2>Mystery Trail</h2>
+      <a href="https://www.google.com/maps/place/foo">
+        <font color="#cc0000">Go to 41.631488, -71.571204 On On at Tavern on the Hill????</font>
+      </a>
+    `;
+    const cells = ["Mon June 15", "6:30 PM", "2103"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBeUndefined();
+  });
+
+  it("emits location=null (explicit clear) when anchor is non-CTA but cleans to placeholder", () => {
+    // Tri-state: a source that provided a location but it's non-venue text must
+    // emit null so the merge pipeline clears stale canonical location data, not
+    // undefined which would silently preserve it (merge.ts WS6 #1516). The maps
+    // URL is dropped too — no confidence in a pin we couldn't name.
+    const dirHtml = `
+      <h2>Mystery Trail</h2>
+      <a href="https://www.google.com/maps/place/foo">
+        <font color="#cc0000">Details to follow</font>
+      </a>
+    `;
+    const cells = ["Mon July 7", "6:30 PM", "2105"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBeNull();
+    expect(result?.locationUrl).toBeUndefined();
+  });
+
+  it("preserves venue when start-sentence references a numbered street ('at 5th Ave')", () => {
+    // atTime regex must not fire on "at 5th Ave" — the digit is a street number,
+    // not a time marker. Without this fix, "the lot at 5th Ave" would truncate
+    // to "the lot" (Gemini code-review fix).
+    const dirHtml = `
+      <h2>Test Trail</h2>
+      We'll be starting from the parking lot at 5th Ave
+      <a href="https://www.google.com/maps/place/foo">
+        <font color="#cc0000">Go to 41.631488, -71.571204</font>
+      </a>
+    `;
+    const cells = ["Mon July 14", "6:30 PM", "2106"];
+    const result = parseHarelineRow(cells, HARE_SINGLE, dirHtml, SOURCE_URL);
+    expect(result?.location).toBe("parking lot at 5th Ave");
   });
 
   it("normalizes H2 title with line breaks", () => {
@@ -259,18 +409,55 @@ describe("parseHarelineRow", () => {
     }
   });
 
-  it("falls back to run number title when no H2", () => {
+  it("emits the synthesized default title when no H2 (concrete, to overwrite a stale canonical, #2211)", () => {
     const cells = ["Mon April 6", "6:30 PM", "2093"];
     const result = parseHarelineRow(cells, HARE_SINGLE, "", SOURCE_URL);
 
-    expect(result?.title).toBe("RIH3 #2093");
+    // Concrete "RIH3 Trail #N" — merge's rewriteStaleDefaultTitle normalizes the
+    // kennelCode prefix to "Rhode Island H3 Trail #N" AND (unlike undefined)
+    // overwrites a stale non-placeholder title already on the canonical.
+    expect(result?.title).toBe("RIH3 Trail #2093");
   });
 
-  it("falls back to generic title when no H2 and no run number", () => {
+  it("emits the synthesized default title when no H2 and no run number (#2211)", () => {
     const cells = ["Mon April 6", "6:30 PM", ""];
     const result = parseHarelineRow(cells, HARE_SINGLE, "", SOURCE_URL);
 
-    expect(result?.title).toBe("RIH3 Monday Trail");
+    expect(result?.title).toBe("RIH3 Trail");
+  });
+
+  it("rejects a narrative-intro h2 that leads with the hare name, and captures only the venue+address (#2211)", () => {
+    // Verbatim shape from live rih3.com Run #2103: the directions <h2> is a
+    // multi-line narrative starting with the hare name, and the venue address
+    // sits at the end of a prose sentence in the <p> body.
+    const dirHtml = `
+      <br/><p><strong></strong></p>
+      <h2>Hym Wrng Gye is setting 2 trails for Rhode Island<br>
+      The first will be a RISKY Hash on Sunday afternoon<br>
+      And the second will be for the RIH3 on Monday at 6-tirdy</h2>
+      <p>In his most efficient manner, he'll be starting from the same location for both trails. The Wamsutta Middel School, 300 Locust St, Attleboro, MA. I'm guessing if you want a shortcut to the beer stop, join the RISKY Hash.</p>
+    `;
+    const cells = ["Mon June 15", "6:30 PM", "2103"];
+    const hareHtml = `<strong><span style="FONT-SIZE: large">Hym Wrng Gye</span></strong>`;
+    const result = parseHarelineRow(cells, hareHtml, dirHtml, SOURCE_URL);
+
+    expect(result?.hares).toBe("Hym Wrng Gye");
+    // Concrete default overwrites the stale narrative on the canonical; merge
+    // normalizes "RIH3 Trail #2103" → "Rhode Island H3 Trail #2103".
+    expect(result?.title).toBe("RIH3 Trail #2103");
+    // Location is the venue + address only — not the leading narrative sentence.
+    expect(result?.location).toBe(
+      "The Wamsutta Middel School, 300 Locust St, Attleboro, MA",
+    );
+  });
+
+  it("keeps a title where the hare name is only a prefix of the first word (word-boundary guard, #2211)", () => {
+    // Hare "John" must NOT suppress the real title "Johnathan's Big Trail" —
+    // the rejection only fires on a true leading name, not a prefix match.
+    const dirHtml = `<h2>Johnathan's Big Trail</h2>`;
+    const hareHtml = `<strong><span style="FONT-SIZE: large">John</span></strong>`;
+    const result = parseHarelineRow(["Mon June 15", "6:30 PM", "2110"], hareHtml, dirHtml, SOURCE_URL);
+    expect(result?.title).toBe("Johnathan's Big Trail");
   });
 
   it("strips day-of-week prefix from time", () => {
@@ -324,6 +511,26 @@ describe("parseHarelineRow", () => {
 
     expect(result?.description).not.toContain("Santa Claus");
     expect(result?.description).not.toContain("Song of the Week");
+  });
+
+  it("strips entity-encoded anchor markup from description (#2141)", () => {
+    const cells = ["Mon June 15", "6:30 PM", "2103"];
+    const result = parseHarelineRow(
+      cells,
+      HARE_SINGLE,
+      DIRECTION_ENCODED_MARKUP,
+      SOURCE_URL,
+    );
+
+    // No raw tags / attributes leak through.
+    expect(result?.description).not.toContain("<");
+    expect(result?.description).not.toContain(">");
+    expect(result?.description).not.toContain("href");
+    expect(result?.description).not.toContain("/a ");
+    // Visible link text is preserved (issue: "keep visible link text, drop the tag").
+    expect(result?.description).toContain("singing Just Pat's tune");
+    expect(result?.description).toContain("See the RIH3 facebook Page for updates");
+    expect(result?.description).toContain("His song of the Week: Irian Jaya");
   });
 
   it("strips leading comma from description (Bug #3)", () => {
@@ -454,6 +661,34 @@ describe("RIH3Adapter", () => {
     expect(adapter.type).toBe("HTML_SCRAPER");
   });
 
+  it("parses the Nov-2026 layout: one <table> of <th> cells per run", async () => {
+    vi.setSystemTime(new Date(Date.UTC(2026, 10, 5, 12)));
+    // Trimmed from live rih3.com/hareline.html (2026-11-05).
+    const html = `<html><body>
+      <table><tr><th>Date:</th><th>Time:</th><th>Run</th><th>Hare:</th><th>Directions:</th></tr></table>
+      <table><tr>
+        <th valign="top" width="10%" align="left">Mon Nov 2</th>
+        <th valign="top" width="10%" align="center">6:30 PM</th>
+        <th valign="top" width="10%" align="center">2123</th>
+        <th valign="top" width="20%" align="left"><strong><span style="FONT-SIZE: large">Just the Tip</span><br/><img border="0" src="Images/tip.jpg"/></strong></th>
+        <th valign="top" width="50%" align="left"><h2>The Cold Winds of November Trail by Just the Tip</h2>Park at the Browning Pond lower lot on Arcadia Rd.</th>
+      </tr></table>
+      <table><tr>
+        <th>Mon. Nov 9</th><th>6:30 PM</th><th>2124</th>
+        <th><strong><span style="FONT-SIZE: large"> Rusty </span></strong></th>
+        <th><h2>Another GREAT Rusty the F'n Clown Hash</h2></th>
+      </tr></table>
+    </body></html>`;
+    mockFetchResponse(html);
+
+    const result = await adapter.fetch(makeSource());
+
+    expect(result.events.map((e) => [e.date, e.runNumber, e.hares])).toEqual([
+      ["2026-11-02", 2123, "Just the Tip"],
+      ["2026-11-09", 2124, "Rusty"],
+    ]);
+  });
+
   it("parses multiple rows from a hareline table", async () => {
     const html = `<html><body>
       <table border="5">
@@ -496,7 +731,7 @@ describe("RIH3Adapter", () => {
     expect(result.events).toHaveLength(2);
     expect(result.events[0]).toMatchObject({
       date: "2026-04-21",
-      kennelTag: "rih3",
+      kennelTags: ["rih3"],
       runNumber: 2043,
       hares: "Rusty",
       title: "Spring Trail",

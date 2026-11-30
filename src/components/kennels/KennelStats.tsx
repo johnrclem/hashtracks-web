@@ -2,14 +2,16 @@
 
 import { AnimatedCounter } from "@/components/home/HeroAnimations";
 import { getRegionColor, hexToRgb } from "@/lib/region";
+import { SCHEDULE_ONLY_LABEL, SCHEDULE_ONLY_TITLE } from "@/lib/event-display";
 import { Calendar, Clock, ArrowRight, Hash } from "lucide-react";
 
 interface KennelStatsProps {
   currentRunNumber: number | null;
   totalEvents: number;
   oldestEventDate: string | null;
-  nextRunDate: string | null;
-  lastEventDate: string | null;
+  /** isScheduleOnly: the next run was generated from the usual schedule, not posted. */
+  nextRun: { date: string; isScheduleOnly: boolean } | null;
+  lastRunSeenAt: string | null;
   foundedYear?: number | null;
   region?: string;
 }
@@ -50,29 +52,61 @@ function formatLastRun(lastEventDate: string): string {
   });
 }
 
-function computeYearsActive(
+interface YearsActive {
+  /** Whole years between `sinceYear` and now. */
+  years: number;
+  /** First year we can attribute activity to (founding year, or earliest known run). */
+  sinceYear: number;
+  /**
+   * `true` when derived from the earliest *known* run rather than a real
+   * `foundedYear` — i.e. a lower bound, not an exact founding figure. The
+   * renderer surfaces this as a `title` hint so a kennel whose data only goes
+   * back one scrape ("Year Active: 1") doesn't masquerade as a one-year-old
+   * kennel. See #1290.
+   */
+  approximate: boolean;
+}
+
+/**
+ * Single source of truth for the Year(s) Active tile (#1290). Previously the
+ * two `foundedYear IS NULL` outcomes looked like distinct bugs — one rendered a
+ * bare "Year Active: 1" (event-derived), the other suppressed the tile (no
+ * data). They are one branch: prefer the real `foundedYear`; otherwise fall
+ * back to the earliest known run as an explicitly-`approximate` lower bound;
+ * otherwise return null so the tile is suppressed.
+ */
+export function computeYearsActive(
   foundedYear: number | null | undefined,
   oldestEventDate: string | null,
-): number | null {
-  const currentYear = new Date().getUTCFullYear();
-  if (foundedYear) return currentYear - foundedYear;
+  currentYear: number = new Date().getUTCFullYear(),
+): YearsActive | null {
+  if (foundedYear) {
+    return { years: currentYear - foundedYear, sinceYear: foundedYear, approximate: false };
+  }
   if (oldestEventDate) {
     const year = new Date(oldestEventDate).getUTCFullYear();
-    return currentYear - year;
+    return { years: currentYear - year, sinceYear: year, approximate: true };
   }
   return null;
+}
+
+/** Tailwind grid-columns class for the stat tiles (1–3 tiles). */
+function statsGridClass(count: number): string {
+  if (count === 3) return "grid-cols-3";
+  if (count === 2) return "grid-cols-2";
+  return "grid-cols-1 max-w-[200px]";
 }
 
 export function KennelStats({
   currentRunNumber,
   totalEvents,
   oldestEventDate,
-  nextRunDate,
-  lastEventDate,
+  nextRun,
+  lastRunSeenAt,
   foundedYear,
   region,
 }: KennelStatsProps) {
-  if (totalEvents === 0 && !lastEventDate) return null;
+  if (totalEvents === 0 && !lastRunSeenAt) return null;
 
   const hex = region ? getRegionColor(region) : "#6b7280";
   const [r, g, b] = hexToRgb(hex);
@@ -85,6 +119,7 @@ export function KennelStats({
     icon: React.ReactNode;
     value: React.ReactNode;
     label: string;
+    hint?: string;
   }[] = [];
 
   if (currentRunNumber) {
@@ -102,41 +137,40 @@ export function KennelStats({
     });
   }
 
-  if (yearsActive !== null && yearsActive > 0) {
+  if (yearsActive !== null && yearsActive.years > 0) {
     stats.push({
       icon: <Clock className="h-5 w-5" />,
-      value: <AnimatedCounter target={yearsActive} />,
-      label: yearsActive === 1 ? "Year Active" : "Years Active",
+      value: <AnimatedCounter target={yearsActive.years} />,
+      label: yearsActive.years === 1 ? "Year Active" : "Years Active",
+      hint: yearsActive.approximate
+        ? `Since first known run in ${yearsActive.sinceYear}`
+        : undefined,
     });
   }
 
-  if (nextRunDate) {
+  if (nextRun) {
     stats.push({
       icon: <ArrowRight className="h-5 w-5" />,
-      value: formatNextRun(nextRunDate),
-      label: "Next Run",
+      value: formatNextRun(nextRun.date),
+      label: nextRun.isScheduleOnly ? SCHEDULE_ONLY_LABEL : "Next Run",
+      hint: nextRun.isScheduleOnly ? SCHEDULE_ONLY_TITLE : undefined,
     });
-  } else if (lastEventDate) {
+  } else if (lastRunSeenAt) {
     stats.push({
       icon: <Clock className="h-5 w-5" />,
-      value: formatLastRun(lastEventDate),
+      value: formatLastRun(lastRunSeenAt),
       label: "Last Run",
     });
   }
 
   return (
     <div
-      className={`grid gap-3 ${
-        stats.length === 3
-          ? "grid-cols-3"
-          : stats.length === 2
-            ? "grid-cols-2"
-            : "grid-cols-1 max-w-[200px]"
-      }`}
+      className={`grid gap-3 ${statsGridClass(stats.length)}`}
     >
       {stats.map((stat) => (
         <div
           key={stat.label}
+          title={stat.hint}
           className="rounded-xl border border-border/50 bg-card p-4 text-center"
         >
           <div

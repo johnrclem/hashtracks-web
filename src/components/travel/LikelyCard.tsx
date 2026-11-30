@@ -4,8 +4,9 @@ import Link from "next/link";
 import { SignalHigh, SignalMedium, ExternalLink, Info, MapPin } from "lucide-react";
 import { formatTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
-import { formatDistanceWithWalk } from "@/lib/travel/format";
+import { formatDistanceWithWalk, likelyEvidenceCaption } from "@/lib/travel/format";
 import { capture } from "@/lib/analytics";
+import type { ConfirmationVia } from "@/lib/kennel-status";
 import { KennelNameTooltip } from "@/components/shared/KennelNameTooltip";
 import { ConfidenceMeter } from "./ConfidenceMeter";
 import { EvidenceTimeline } from "./EvidenceTimeline";
@@ -25,6 +26,8 @@ interface LikelyCardProps {
     explanation: string;
     evidenceWindow: string;
     evidenceTimeline: { weeks: boolean[]; totalEvents: number };
+    /** A recent "checked running" confirmation (ISO date + who made it), or null. */
+    checkedRunningAt: { date: string; via: ConfirmationVia } | null;
     sourceLinks: { url: string; label: string; type: string }[];
   };
 }
@@ -111,6 +114,7 @@ export function LikelyCard({ result }: LikelyCardProps) {
         <div className="mt-4">
           <EvidenceTimeline
             timeline={result.evidenceTimeline}
+            caption={likelyEvidenceCaption(result)}
             accentClass={
               result.confidence === "high"
                 ? "border-sky-500 dark:border-sky-400"

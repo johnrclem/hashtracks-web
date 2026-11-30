@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import {
@@ -46,6 +46,16 @@ function makeSource(overrides?: Partial<Source>): Source {
 // ── Unit tests: parseEventBlock ──
 
 describe("parseEventBlock", () => {
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-01T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("parses a standard event block", () => {
     const text = `Run 2412
 When: Sunday, March 29
@@ -61,7 +71,7 @@ Cost: non-members EUR 7.00 for a single run (includes beer and snacks)`;
     expect(event!.hares).toBe("Balls on a Dyke");
     expect(event!.startTime).toBe("14:00");
     expect(event!.location).toBe("Parallelweg crossing Houtrustweg by Sportcity, The Hague");
-    expect(event!.kennelTag).toBe("hagueh3");
+    expect(event!.kennelTags[0]).toBe("hagueh3");
     expect(event!.title).toBe("Hague H3 #2412");
   });
 
@@ -75,6 +85,10 @@ Hare: XL`;
     const event = parseEventBlock(text, SOURCE_URL);
     expect(event).not.toBeNull();
     expect(event!.runNumber).toBe(2411);
+    // Schedule-modifier parentheticals (e.g. "50+% run") are surfaced as
+    // titles alongside theme parentheticals — every Hague H3 parenthetical
+    // is user-meaningful and beats the bare "Hague H3 #NNNN" placeholder.
+    expect(event!.title).toBe("Hague H3 #2411 — 50+% run");
     expect(event!.hares).toBe("XL");
   });
 
@@ -101,6 +115,20 @@ Hares: DW`;
     const event = parseEventBlock(text, SOURCE_URL);
     expect(event).not.toBeNull();
     expect(event!.location).toBe("Rotterdamseweg near Vliet canal");
+  });
+
+  it("strips trailing parenthesized (Link) anchor while keeping interior parens (#1729)", () => {
+    const text = `Run 2410
+When: Sunday, March 15
+Time: 14:00 hr
+Where: Parking Elsenburgerbos (Lange Kleiweg), Rijswijk (Link)
+Hares: DW`;
+
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.location).toBe(
+      "Parking Elsenburgerbos (Lange Kleiweg), Rijswijk",
+    );
   });
 
   it("parses Hare(s) variant", () => {
@@ -136,6 +164,100 @@ No date info here
 Where: Some place`;
 
     expect(parseEventBlock(text, SOURCE_URL)).toBeNull();
+  });
+
+  it("extracts the colon run number and the theme line after it (#1888)", () => {
+    // Verbatim from live haguehash.nl (Run #2423): the site uses the "Run:"
+    // colon form and puts the theme on its own line after the run number.
+    const text = `Run: 2423
+Rotte Dam Loop 10k
+When: Wednesday, June 3
+Time: 19:00 hr
+Where: Zwembad Hillegersberg, Rotterdam
+Link
+Hare: Ironic Maiden
+Cost: non-members EUR 7.00 for a single run (includes beer and snacks)
+Inquiries?
+Contact: mismanagement@haguehash.nl`;
+
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.runNumber).toBe(2423);
+    expect(event!.title).toBe("Hague H3 #2423 — Rotte Dam Loop 10k");
+    expect(event!.hares).toBe("Ironic Maiden");
+    expect(event!.location).toBe("Zwembad Hillegersberg, Rotterdam");
+  });
+
+  it("synthesizes a title when the colon run number has no theme line (#1888)", () => {
+    // Live Run #2422 — colon form, no separate theme line. The metadata line
+    // immediately after "Run: 2422" must NOT be promoted to a title.
+    const text = `Run: 2422
+When: Wednesday, May 27
+Time: 19:00 hr
+Where: Parking Elsenburgerbos (Lange Kleiweg), Rijswijk (Link)
+Hare: Balls on a Dyke`;
+
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.runNumber).toBe(2422);
+    expect(event!.title).toBe("Hague H3 #2422");
+    expect(event!.location).toBe("Parking Elsenburgerbos (Lange Kleiweg), Rijswijk");
+  });
+
+  it("captures parenthetical theme as title and strips emoji from location (#1258)", () => {
+    // Verbatim from issue #1258 / live haguehash.nl source.
+    const text = `Run 2419 (How Original Run)
+When: Wednesday, May 6
+Time: 19:00 hr
+Where: Station Voorburg 👣 under the viaduct
+Hare: XL
+Cost: non-members EUR 7.00 for a single run (includes beer and snacks)`;
+
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.runNumber).toBe(2419);
+    expect(event!.title).toBe("Hague H3 #2419 — How Original Run");
+    expect(event!.location).toBe("Station Voorburg under the viaduct");
+    expect(event!.location).not.toMatch(/\p{Extended_Pictographic}/u);
+    expect(event!.hares).toBe("XL");
+  });
+
+  it("collapses internal whitespace inside parenthetical themes", () => {
+    // Multi-space / line-broken parentheticals come up when authors paste
+    // from a document — the title should still render cleanly.
+    const text = `Run 2425 (super  lazy
+  pld run)
+When: Sunday April 26
+Time: 14:00 hr
+Where: Test Location
+Hare: Tester`;
+
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.title).toBe("Hague H3 #2425 — super lazy pld run");
+  });
+
+  it("captures lowercase parenthetical theme (#1258, Run 2416)", () => {
+    const text = `Run 2416 (super lazy pld run)
+When: Wednesday April 22, 19:00 sharp
+Time: 19.00 hr
+Where: Duinenmarsplein free parking Kijkduin
+Hares: Layher & FaD`;
+
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.title).toBe("Hague H3 #2416 — super lazy pld run");
+  });
+
+  it("preserves non-emoji unicode in location", () => {
+    const text = `Run 2420
+When: Sunday April 26
+Time: 14:00 hr
+Where: Café Délice, 12 Rue de Béziers
+Hares: Speedy`;
+    const event = parseEventBlock(text, SOURCE_URL);
+    expect(event).not.toBeNull();
+    expect(event!.location).toBe("Café Délice, 12 Rue de Béziers");
   });
 
   it("handles & in hare names", () => {
@@ -246,7 +368,7 @@ describe("HagueH3Adapter", () => {
     expect(result.errors).toHaveLength(0);
     expect(result.events.length).toBeGreaterThanOrEqual(2);
     expect(result.events[0].runNumber).toBe(2412);
-    expect(result.events[0].kennelTag).toBe("hagueh3");
+    expect(result.events[0].kennelTags[0]).toBe("hagueh3");
   });
 
   it("handles fetch failure gracefully", async () => {

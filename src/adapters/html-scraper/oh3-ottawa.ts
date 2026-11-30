@@ -10,7 +10,7 @@
  * 2. Planning-ahead section with one-line-per-event future runs:
  *    2208    Monday, 4 May    2026    NEED A HARE
  *
- * kennelTag: "oh3-ca"
+ * kennelTags: ["oh3-ca"]
  */
 
 import type { Source } from "@/generated/prisma/client";
@@ -46,7 +46,11 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   if (!runMatch) return null;
 
   const runNumber = Number.parseInt(runMatch[1], 10);
-  const title = runMatch[2].trim() || undefined;
+  // A block with no theme on the R*n line can flow the next labelled field
+  // onto it ("R*n # 2238 When: Monday, 30 November 2026 @ 6:45 p.m.") — cut
+  // the title at the first field label so a "When:" line never becomes a title.
+  const titleRaw = runMatch[2].split(/\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Note(?:\s*\d+)?)\s*:/i)[0];
+  const title = titleRaw.trim() || undefined;
 
   // Parse labeled fields
   const whenMatch = /When:\s*(.+?)(?=\n|$)/i.exec(text);
@@ -80,7 +84,7 @@ export function parseDetailedBlock(text: string): RawEventData | null {
 
   return {
     date: dateStr,
-    kennelTag: KENNEL_TAG,
+    kennelTags: [KENNEL_TAG],
     runNumber,
     title,
     hares: stripPlaceholder(haresMatch?.[1]),
@@ -110,6 +114,23 @@ export function parseOttawaTime(text: string): string | undefined {
 }
 
 /**
+ * Whether a planning-ahead free-text cell reads as a run theme rather than
+ * hare name(s). Deliberately narrow, because a "theme" verdict clears hares
+ * (explicit null): hash names freely use words like Night, Moon, Trail, Hash or
+ * a digit ("Night Rider", "Trail Mix", "Mr 2 Times"), so those are NOT signals.
+ * Signals: "!"/"?" (names don't carry them — "A River runs through it!"), an
+ * occasion word, a trailing "Run" ("St David's Day Run"), or an ordinal/year
+ * ("27th", "2027"). Anything else is treated as hares; a theme misread as hares
+ * only shows as hares, while the reverse would silently drop real hare data.
+ */
+export function looksLikePlanningTheme(text: string): boolean {
+  if (/[!?]/.test(text)) return true;
+  if (/\brun$/i.test(text.trim())) return true;
+  if (/\b\d+(?:st|nd|rd|th)\b|\b(?:19|20)\d{2}\b/i.test(text)) return true;
+  return /\b(?:christmas|xmas|halloween|anniversary|birthday|b-?day|agm|agpu|festival|picnic|crawl|campout|vote)\b/i.test(text);
+}
+
+/**
  * Parse a planning-ahead line into a minimal RawEventData.
  *
  * Format: "2208    Monday, 4 May    2026    NEED A HARE"
@@ -129,14 +150,21 @@ export function parsePlanningLine(text: string): RawEventData | null {
 
   // "NEED A HARE" means no hare assigned
   const isNeedHare = /NEED\s+A\s+HARE/i.test(hareOrNote);
-  const hares = isNeedHare ? undefined : stripPlaceholder(hareOrNote) || undefined;
+  const cell = isNeedHare ? undefined : stripPlaceholder(hareOrNote) || undefined;
 
-  // If hares are assigned, use that as title too (planning lines don't have separate titles)
-  const title = isNeedHare ? undefined : hares;
+  // The single free-text cell is EITHER a theme ("A River runs through it!",
+  // "St David's Day Run") OR hare name(s) ("Beer Floaty & Dr Too Little") —
+  // never both, so it must not be copied into title AND hares (#2492). Themes
+  // go to the title; names go to hares and the title is left for merge to
+  // synthesize. The other field is cleared explicitly (null) where the type
+  // allows, so a duplicate stored by the old parser doesn't linger.
+  const isTheme = cell !== undefined && looksLikePlanningTheme(cell);
+  const title = isTheme ? cell : undefined;
+  const hares = isTheme ? null : cell;
 
   return {
     date: dateStr,
-    kennelTag: KENNEL_TAG,
+    kennelTags: [KENNEL_TAG],
     runNumber,
     title,
     hares,
@@ -189,44 +217,43 @@ export class Oh3OttawaAdapter implements SourceAdapter {
     // Split on <hr> to get sections
     const sections = contentHtml.split(/<hr\b[^>]*\/?>/gi);
 
-    let planningMode = false;
+    const pushIfInWindow = (event: RawEventData | null) => {
+      if (!event) return;
+      const eventDate = new Date(event.date + "T12:00:00Z");
+      if (eventDate >= minDate && eventDate <= maxDate) events.push(event);
+    };
 
+    // Both block shapes can coexist in a single section: the doc's top half is
+    // detailed `R*n #` blocks and its "Planning ahead" half is one-liners, with
+    // no <hr> between them (#1835 — the detailed June runs were dropped because
+    // the old `planningMode` gate swallowed the whole section as one-liners).
+    // Run both extractors on every section. They don't overlap: `When:`/`Hares:`/
+    // `R*n #` lines never match the one-liner regex, and one-liners never carry
+    // an `R*n #` marker.
     for (const section of sections) {
       const sectionText = stripHtmlTags(section, "\n").trim();
       if (!sectionText) continue;
 
-      // Detect planning-ahead section
-      if (/Planning\s+ahead/i.test(sectionText)) {
-        planningMode = true;
+      // 1. Detailed `R*n #` blocks. Split on the marker so each block is parsed
+      //    independently; chunks without a marker (header noise / the
+      //    pre-first-marker chunk) fail the per-chunk test and are skipped.
+      for (const block of sectionText.split(/(?=R\*n\s*#)/i)) {
+        if (!/R\*n\s*#/i.test(block)) continue;
+        try {
+          pushIfInWindow(parseDetailedBlock(block));
+        } catch (err) {
+          errors.push(`Parse error in detailed block: ${err}`);
+        }
       }
 
-      if (planningMode) {
-        // Parse each line as a planning-ahead entry
-        const lines = sectionText.split("\n");
-        for (const line of lines) {
-          if (/^\s*\d{4}\s+\w+,/.test(line)) {
-            const event = parsePlanningLine(line);
-            if (event) {
-              const eventDate = new Date(event.date + "T12:00:00Z");
-              if (eventDate >= minDate && eventDate <= maxDate) {
-                events.push(event);
-              }
-            }
-          }
-        }
-      } else {
-        // Try to parse as a detailed event block
-        if (/R\*n\s*#/i.test(sectionText)) {
+      // 2. Planning-ahead one-liners (single line per future run). Isolate
+      //    per-line failures so one malformed row doesn't abort the section.
+      for (const line of sectionText.split("\n")) {
+        if (/^\s*\d{4}\s+\w+,/.test(line)) {
           try {
-            const event = parseDetailedBlock(sectionText);
-            if (event) {
-              const eventDate = new Date(event.date + "T12:00:00Z");
-              if (eventDate >= minDate && eventDate <= maxDate) {
-                events.push(event);
-              }
-            }
+            pushIfInWindow(parsePlanningLine(line));
           } catch (err) {
-            errors.push(`Parse error in detailed block: ${err}`);
+            errors.push(`Parse error in planning line: ${err}`);
           }
         }
       }

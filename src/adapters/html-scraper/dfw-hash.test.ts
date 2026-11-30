@@ -4,7 +4,9 @@ import {
   buildDFWMonthUrl,
   ICON_TO_KENNEL,
   extractDFWEvents,
+  extractDetailPageDate,
   parseDFWDetailPage,
+  computeForwardMonths,
   DFWHashAdapter,
 } from "./dfw-hash";
 
@@ -114,25 +116,25 @@ describe("extractDFWEvents", () => {
     expect(events.length).toBeGreaterThanOrEqual(4);
 
     // Check first DUHHH event (Wed March 2)
-    const duhhh = events.find((e) => e.event.kennelTag === "duhhh" && e.event.date === "2026-03-02");
+    const duhhh = events.find((e) => e.event.kennelTags[0] === "duhhh" && e.event.date === "2026-03-02");
     expect(duhhh).toBeDefined();
     expect(duhhh!.event.hares).toBe("Hare Name");
     expect(duhhh!.detailUrl).toContain("event.php");
 
     // Check Dallas H3 event (Sat March 5)
-    const dh3 = events.find((e) => e.event.kennelTag === "dh3-tx");
+    const dh3 = events.find((e) => e.event.kennelTags[0] === "dh3-tx");
     expect(dh3).toBeDefined();
     expect(dh3!.event.date).toBe("2026-03-05");
     expect(dh3!.event.hares).toBe("Dallas Hare");
 
     // Check NODUHHH event (Mon March 7)
-    const noduhhh = events.find((e) => e.event.kennelTag === "noduhhh");
+    const noduhhh = events.find((e) => e.event.kennelTags[0] === "noduhhh");
     expect(noduhhh).toBeDefined();
     expect(noduhhh!.event.date).toBe("2026-03-07");
     expect(noduhhh!.event.hares).toBeUndefined(); // no <em> tag
 
     // Check FWH3 event (Sat March 12)
-    const fwh3 = events.find((e) => e.event.kennelTag === "fwh3");
+    const fwh3 = events.find((e) => e.event.kennelTags[0] === "fwh3");
     expect(fwh3).toBeDefined();
     expect(fwh3!.event.date).toBe("2026-03-12");
     expect(fwh3!.event.hares).toBe("FW Hare");
@@ -183,7 +185,7 @@ describe("extractDFWEvents", () => {
     `;
     const $ = cheerio.load(html);
     const { events } = extractDFWEvents($, 2026, 2, "http://test.com");
-    const evt = events.find((e) => e.event.kennelTag === "duhhh");
+    const evt = events.find((e) => e.event.kennelTags[0] === "duhhh");
     expect(evt).toBeDefined();
     expect(evt!.event.title).toBe("Bubblecum Strikes Again");
     expect(evt!.event.hares).toBe("Bubblecum");
@@ -219,7 +221,7 @@ describe("extractDFWEvents", () => {
     `;
     const $ = cheerio.load(html);
     const { events } = extractDFWEvents($, 2026, 3, "http://test.com"); // April 2026
-    const yak = events.find((e) => e.event.kennelTag === "yakh3");
+    const yak = events.find((e) => e.event.kennelTags[0] === "yakh3");
     expect(yak).toBeDefined();
     expect(yak!.event.date).toBe("2026-04-19");
     expect(yak!.event.title).toBe("Yak Season Opener");
@@ -250,7 +252,7 @@ describe("day-number extraction with holiday prefixes (Issue #2)", () => {
     `;
     const $ = cheerio.load(html);
     const { events } = extractDFWEvents($, 2026, 2, "http://test.com"); // March 2026
-    const fwh3 = events.find((e) => e.event.kennelTag === "fwh3");
+    const fwh3 = events.find((e) => e.event.kennelTags[0] === "fwh3");
     expect(fwh3).toBeDefined();
     expect(fwh3!.event.date).toBe("2026-03-21");
     expect(fwh3!.event.hares).toBe("Whitney MutchaFuckin Houston");
@@ -279,7 +281,7 @@ describe("day-number extraction with holiday prefixes (Issue #2)", () => {
     `;
     const $ = cheerio.load(html);
     const { events } = extractDFWEvents($, 2026, 3, "http://test.com"); // April 2026
-    const noduhhh = events.find((e) => e.event.kennelTag === "noduhhh");
+    const noduhhh = events.find((e) => e.event.kennelTags[0] === "noduhhh");
     expect(noduhhh).toBeDefined();
     expect(noduhhh!.event.date).toBe("2026-04-20");
   });
@@ -307,7 +309,7 @@ describe("day-number extraction with holiday prefixes (Issue #2)", () => {
     `;
     const $ = cheerio.load(html);
     const { events } = extractDFWEvents($, 2026, 3, "http://test.com"); // April 2026
-    const duhhh = events.find((e) => e.event.kennelTag === "duhhh");
+    const duhhh = events.find((e) => e.event.kennelTags[0] === "duhhh");
     expect(duhhh).toBeDefined();
     expect(duhhh!.event.date).toBe("2026-04-01");
     expect(duhhh!.event.title).toBe("Conjoined with the Full Moon!");
@@ -337,7 +339,7 @@ describe("day-number extraction with holiday prefixes (Issue #2)", () => {
     `;
     const $ = cheerio.load(html);
     const { events } = extractDFWEvents($, 2026, 3, "http://test.com"); // April 2026
-    const dh3 = events.find((e) => e.event.kennelTag === "dh3-tx");
+    const dh3 = events.find((e) => e.event.kennelTags[0] === "dh3-tx");
     expect(dh3).toBeDefined();
     expect(dh3!.event.date).toBe("2026-04-05");
     expect(dh3!.event.title).toBe("Easter Trail");
@@ -368,10 +370,206 @@ describe("parseDFWDetailPage", () => {
     const $ = cheerio.load(html);
     const detail = parseDFWDetailPage($);
 
+    expect(detail.title).toBe("NODUH Hash");
     expect(detail.startTime).toBe("19:00");
     expect(detail.location).toBe("Sam Houston Trail Park, Irving");
     expect(detail.hares).toBe("Casting Cooch");
     expect(detail.runNumber).toBe(340);
+    expect(detail.cost).toBe("$7.00");
+    expect(detail.description).toBe("Give me beer or give me death!");
+    expect(detail.date).toBe("2026-03-23");
+  });
+
+  it("extracts verbatim FWH3 cost string without cleanup (#1151)", () => {
+    // FWH3's hash cash row is a long free-form string with payment instructions.
+    // The adapter must store it verbatim — issue authors explicitly call this out.
+    const html = `
+      <html><body>
+        <h3>Hash Run No 1056</h3>
+        <h5><em>Hash cash:</em> $7.00 cash - Paypal $7 - Pay pal (FWH3) or Zelle 817-689-9363 - BYOB pre-lube beer</h5>
+        <h5><em>Description:</em> Y'all know what to bring when you see my name as the hare</h5>
+      </body></html>
+    `;
+    const $ = cheerio.load(html);
+    const detail = parseDFWDetailPage($);
+    expect(detail.cost).toBe(
+      "$7.00 cash - Paypal $7 - Pay pal (FWH3) or Zelle 817-689-9363 - BYOB pre-lube beer",
+    );
+    expect(detail.description).toBe(
+      "Y'all know what to bring when you see my name as the hare",
+    );
+  });
+
+  it("returns canonical date from <h2> heading (#1155)", () => {
+    // DUHHH #849 was stored on Fri 4/3 but the source detail page says
+    // Wednesday, April 22, 2026. parseDFWDetailPage should surface the date
+    // so the adapter enrich loop can override the (drifted) grid date.
+    const html = `
+      <html><body>
+        <h1>Dallas Urban Hash</h1>
+        <h2>Wednesday, April 22, 2026</h2>
+        <h3>Hash Run No 849</h3>
+        <h5><em>Time:</em> 6:30 PM</h5>
+        <h5><em>Hares:</em> My Boyfriend Joe</h5>
+      </body></html>
+    `;
+    const $ = cheerio.load(html);
+    const detail = parseDFWDetailPage($);
+    expect(detail.title).toBe("Dallas Urban Hash");
+    expect(detail.date).toBe("2026-04-22");
+    expect(detail.runNumber).toBe(849);
+  });
+});
+
+describe("parseDFWDetailPage — title / linebreaks / dog policy", () => {
+  // #1768 — the event-name <h1> becomes the title (replacing the synthesized
+  // "NODUHHH Trail #N" default), but a venue <h1> must NOT — including a
+  // city-named venue ("Dallas Arboretum") that contains a kennel-region word
+  // but no hash signal (Codex review).
+  it.each([
+    "Twin Peaks",
+    "Dallas Arboretum",
+    "Fort Worth Botanic Garden",
+  ])("does not use a venue <h1> (%j) as the title (#1768)", (venue) => {
+    const $ = cheerio.load(`
+      <html><body>
+        <h1>${venue}</h1>
+        <h3>Hash Run No 250</h3>
+        <h5><em>Start address:</em> 5260 belt line Dallas 75254</h5>
+      </body></html>
+    `);
+    expect(parseDFWDetailPage($).title).toBeUndefined();
+  });
+
+  // #1768 — event-name headings (incl. the compound "YAKH3") are accepted.
+  it.each([
+    ["NODUH Hash", "NODUH Hash"],
+    ["Dallas Urban Hash", "Dallas Urban Hash"],
+    ["YAKH3", "YAKH3"],
+  ])("uses the event-name <h1> (%j) as the title (#1768)", (h1, expected) => {
+    const $ = cheerio.load(`
+      <html><body>
+        <h1>${h1}</h1>
+        <h3>Hash Run No 250</h3>
+      </body></html>
+    `);
+    expect(parseDFWDetailPage($).title).toBe(expected);
+  });
+
+  // #1769 — multi-line descriptions must read with spaces, not ", , " comma
+  // artifacts injected by the shared address separator.
+  it("joins description line breaks with spaces, not commas (#1769)", () => {
+    const $ = cheerio.load(`
+      <html><body>
+        <h3>Hash Run No 344</h3>
+        <h5><em>Description:</em> It's mostly pavement. Like a DUH with more scenery.<br/><br/>Bring flashlights or headlamps and bug spray.<br/><br/>A to A. 3.5 to 4 mile trail</h5>
+      </body></html>
+    `);
+    const detail = parseDFWDetailPage($);
+    expect(detail.description).toBe(
+      "It's mostly pavement. Like a DUH with more scenery. Bring flashlights or headlamps and bug spray. A to A. 3.5 to 4 mile trail",
+    );
+    expect(detail.description).not.toContain(", ,");
+  });
+
+  // #1769 — a stray space-before-comma in a multi-line address is cleaned
+  // without collapsing the legitimate address fields.
+  it("drops stray space-before-comma in location (#1769)", () => {
+    const $ = cheerio.load(`
+      <html><body>
+        <h3>Hash Run No 343</h3>
+        <h5><em>Start address:</em> Target parking lot off McDermott and 75 (southwest corner) A to A trail <br/><br/>(The parking lot between Target and Chili's is massive)</h5>
+      </body></html>
+    `);
+    const detail = parseDFWDetailPage($);
+    expect(detail.location).not.toContain(" ,");
+    expect(detail.location).toContain("A to A trail, (The parking lot");
+  });
+
+  // #1770 — TURDs? (Dogs) → structured dogFriendly. Affirmatives → true,
+  // explicit negatives → false, and ambiguous/placeholder values must NOT fail
+  // open to true (they leave the field unset).
+  it.each([
+    ["Yes", true],
+    ["OK on a leash - for their own safety", true],
+    ["No", false],
+    ["No dogs", false],
+    ["No dogs, even on leash", false], // negative wins over the leash mention
+    ["Not allowed", false],
+    ["No dogs allowed", false],
+    ["Nope", undefined], // ambiguous → null → unset, not true
+    ["Service dogs only", undefined],
+    ["Nothing yet", undefined], // placeholder filtered by the value guard
+  ])("maps TURDs? (Dogs): %j → dogFriendly %s (#1770)", (value, expected) => {
+    const $ = cheerio.load(`
+      <html><body>
+        <h3>Hash Run No 344</h3>
+        <h5><em>TURDs? (Dogs):</em> ${value}</h5>
+      </body></html>
+    `);
+    const detail = parseDFWDetailPage($);
+    expect(detail.dogFriendly).toBe(expected);
+  });
+});
+
+describe("computeForwardMonths (#1767 source-window gap)", () => {
+  const now = new Date(Date.UTC(2026, 4, 15)); // May 2026 (month index 4)
+
+  it("covers current + next month at minimum (small window)", () => {
+    const months = computeForwardMonths(now, 30);
+    expect(months).toEqual([
+      { year: 2026, month: 4 },
+      { year: 2026, month: 5 },
+    ]);
+  });
+
+  it("spans the full year window out to December for a 365-day window (#1767)", () => {
+    const months = computeForwardMonths(now, 365);
+    // May 2026 → covers June..December and into next year, capped at 13 months.
+    expect(months.length).toBe(13);
+    expect(months[0]).toEqual({ year: 2026, month: 4 }); // May
+    expect(months).toContainEqual({ year: 2026, month: 11 }); // December 2026
+    // Year rollover handled.
+    expect(months).toContainEqual({ year: 2027, month: 4 }); // May 2027
+  });
+
+  it("handles year rollover when starting in December", () => {
+    const dec = new Date(Date.UTC(2026, 11, 10));
+    const months = computeForwardMonths(dec, 90);
+    expect(months[0]).toEqual({ year: 2026, month: 11 });
+    expect(months).toContainEqual({ year: 2027, month: 0 }); // January 2027
+  });
+});
+
+describe("extractDetailPageDate", () => {
+  it("parses a Wednesday date heading", () => {
+    const $ = cheerio.load("<h2>Wednesday, April 22, 2026</h2>");
+    expect(extractDetailPageDate($)).toBe("2026-04-22");
+  });
+
+  it("parses a Saturday date heading", () => {
+    const $ = cheerio.load("<h2>Saturday, March 14, 2026</h2>");
+    expect(extractDetailPageDate($)).toBe("2026-03-14");
+  });
+
+  it("falls back to <h1> when <h2> has no date", () => {
+    const $ = cheerio.load(`
+      <html><body>
+        <h1>Friday, January 9, 2026</h1>
+        <h2>Some Venue</h2>
+      </body></html>
+    `);
+    expect(extractDetailPageDate($)).toBe("2026-01-09");
+  });
+
+  it("returns undefined when no date heading exists", () => {
+    const $ = cheerio.load("<h2>Twin Peaks</h2><h3>Hash Run No 1</h3>");
+    expect(extractDetailPageDate($)).toBeUndefined();
+  });
+
+  it("ignores headings without a day-of-week prefix", () => {
+    const $ = cheerio.load("<h2>April 22, 2026</h2>");
+    expect(extractDetailPageDate($)).toBeUndefined();
   });
 
   it("skips 'Nothing yet' values", () => {
@@ -528,6 +726,25 @@ describe("parseDFWDetailPage", () => {
     expect(detail.location).toBe("123 Main St, Dallas");
   });
 
+  it("does not prepend a concatenated kennel <h1> (YAKH3) to the location (#1826)", () => {
+    // YAKH3 detail pages render the kennel acronym as the bare <h1> with no
+    // separate venue heading. The \b-anchored KENNEL_NAME_PATTERNS miss
+    // "YAKH3" (no boundary between K-H-3), so it used to leak in as a venue
+    // prefix ("YAKH3, I heard a rumor…").
+    const html = `
+      <html><body>
+        <h1>YAKH3</h1>
+        <h2>Sunday, May 31, 2026</h2>
+        <h3>Hash Run No S.9 | E.4</h3>
+        <h5><em>Start address:</em> I heard a rumor that this is at lake Ray Hubbard. Rowlett</h5>
+      </body></html>
+    `;
+    const $ = cheerio.load(html);
+    const detail = parseDFWDetailPage($);
+
+    expect(detail.location).toBe("I heard a rumor that this is at lake Ray Hubbard. Rowlett");
+  });
+
   it("does not change location when no heading exists", () => {
     const html = `
       <html><body>
@@ -539,6 +756,50 @@ describe("parseDFWDetailPage", () => {
     const detail = parseDFWDetailPage($);
 
     expect(detail.location).toBe("123 Main St, Dallas");
+  });
+
+  it("normalizes a comma-less lowercase-state address tail so no wrong city is appended (#2020)", () => {
+    // Fort Worth H3 run #1060: source publishes the Euless address inline with
+    // no comma before the state and a lowercase "Tx". Without the comma + zip
+    // tail, downstream guards miss it and ", Rowlett, TX" gets appended.
+    const html = `
+      <html><body>
+        <h3>Hash Run No 1060</h3>
+        <h5><em>Start address:</em> 309 Maloney Court Euless Tx 76040</h5>
+      </body></html>
+    `;
+    const $ = cheerio.load(html);
+    const detail = parseDFWDetailPage($);
+
+    expect(detail.location).toBe("309 Maloney Court Euless, TX 76040");
+  });
+
+  it("does not treat a trailing 2-letter non-state word as a state (#2020 hardening)", () => {
+    // A street ending in "St" with only a zip (no city/state) must be left
+    // alone — "St" is not a state, so it must not become ", ST 75001".
+    const html = `
+      <html><body>
+        <h3>Hash Run No 1062</h3>
+        <h5><em>Start address:</em> 123 Main St 75001</h5>
+      </body></html>
+    `;
+    const $ = cheerio.load(html);
+    const detail = parseDFWDetailPage($);
+
+    expect(detail.location).toBe("123 Main St 75001");
+  });
+
+  it("leaves an already comma-formatted state+zip tail unchanged (idempotent #2020)", () => {
+    const html = `
+      <html><body>
+        <h3>Hash Run No 1061</h3>
+        <h5><em>Start address:</em> 309 Maloney Court, Euless, TX 76040</h5>
+      </body></html>
+    `;
+    const $ = cheerio.load(html);
+    const detail = parseDFWDetailPage($);
+
+    expect(detail.location).toBe("309 Maloney Court, Euless, TX 76040");
   });
 
   it("does not set venue as location when no address exists", () => {
@@ -563,35 +824,35 @@ describe("DFWHashAdapter.fetch", () => {
     vi.restoreAllMocks();
   });
 
-  it("fetches two months and combines events", async () => {
+  it("fetches the forward window of months and combines events (#1767)", async () => {
     const adapter = new DFWHashAdapter();
 
-    // Mock safeFetch for calendar pages + detail pages
+    // URL-aware mock: calendar month pages return the sample grid; everything
+    // else (detail pages) returns a minimal detail page. Robust to the forward
+    // window size (no longer fixed at two months — #1767).
     const mockModule = await import("../safe-fetch");
-    vi.spyOn(mockModule, "safeFetch")
-      // Month 1 calendar
-      .mockResolvedValueOnce(
-        new Response(SAMPLE_CALENDAR_HTML, { status: 200 }) as never,
-      )
-      // Month 2 calendar
-      .mockResolvedValueOnce(
-        new Response(SAMPLE_CALENDAR_HTML, { status: 200 }) as never,
-      )
-      // Detail pages (mocked as minimal pages)
-      .mockImplementation(
-        async () => new Response("<html><body><h5><em>Time:</em> 7:00 PM</h5></body></html>", { status: 200 }) as never,
-      );
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(
+      async (url: string) =>
+        (/\$\d{2}-\d{4}\.php$/.test(url)
+          ? new Response(SAMPLE_CALENDAR_HTML, { status: 200 })
+          : new Response(
+              "<html><body><h5><em>Time:</em> 7:00 PM</h5></body></html>",
+              { status: 200 },
+            )) as never,
+    );
 
     const result = await adapter.fetch({
       id: "test-dfw",
       url: "http://www.dfwhhh.org/calendar/",
     } as never);
 
-    // Should have events from both months
-    expect(result.events.length).toBeGreaterThanOrEqual(4);
+    // The default 90-day window spans more than the old current+next pair.
+    const expectedMonths = computeForwardMonths(new Date(), 90).length;
+    expect(expectedMonths).toBeGreaterThan(2);
     expect(result.diagnosticContext).toMatchObject({
-      monthsFetched: 2,
+      monthsFetched: expectedMonths,
     });
+    expect(result.events.length).toBeGreaterThanOrEqual(4);
     expect(result.structureHash).toBeDefined();
   });
 
@@ -599,13 +860,9 @@ describe("DFWHashAdapter.fetch", () => {
     const adapter = new DFWHashAdapter();
 
     const mockModule = await import("../safe-fetch");
-    vi.spyOn(mockModule, "safeFetch")
-      .mockResolvedValueOnce(
-        new Response("Not Found", { status: 404, statusText: "Not Found" }) as never,
-      )
-      .mockResolvedValueOnce(
-        new Response("Not Found", { status: 404, statusText: "Not Found" }) as never,
-      );
+    vi.spyOn(mockModule, "safeFetch").mockResolvedValue(
+      new Response("Not Found", { status: 404, statusText: "Not Found" }) as never,
+    );
 
     const result = await adapter.fetch({
       id: "test-dfw",
@@ -629,20 +886,16 @@ describe("DFWHashAdapter.fetch", () => {
       </body></html>
     `;
 
+    // URL-aware mock: calendar month pages return the grid; detail pages return
+    // the detail HTML. This avoids the stale 2-call pattern which broke once the
+    // window grew beyond 2 months (claude[bot] review).
     const mockModule = await import("../safe-fetch");
-    vi.spyOn(mockModule, "safeFetch")
-      // Month 1 calendar
-      .mockResolvedValueOnce(
-        new Response(SAMPLE_CALENDAR_HTML, { status: 200 }) as never,
-      )
-      // Month 2 calendar
-      .mockResolvedValueOnce(
-        new Response(SAMPLE_CALENDAR_HTML, { status: 200 }) as never,
-      )
-      // All detail page requests return the same detail page
-      .mockImplementation(
-        async () => new Response(detailHtml, { status: 200 }) as never,
-      );
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(
+      async (url: string) =>
+        (/\$\d{2}-\d{4}\.php$/.test(url)
+          ? new Response(SAMPLE_CALENDAR_HTML, { status: 200 })
+          : new Response(detailHtml, { status: 200 })) as never,
+    );
 
     const result = await adapter.fetch({
       id: "test-dfw",
@@ -697,6 +950,56 @@ describe("DFWHashAdapter.fetch", () => {
     expect(eventsWithHares.length).toBeGreaterThan(0);
     for (const evt of eventsWithHares) {
       expect(evt.hares).toBe("Son of a Peach");
+    }
+  });
+
+  it("detail-page date overrides drifted grid date (DUHHH #849 regression, #1155)", async () => {
+    // Calendar grid puts the DUHHH event on day 3 of the current month, but
+    // the detail page's <h2> says Wednesday, April 22, 2026. The adapter must
+    // trust the detail-page date and overwrite the grid-derived date.
+    const adapter = new DFWHashAdapter();
+
+    const calendarHtml = `
+      <html><body>
+        <table class="main">
+          <tr><th>Sun</th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th></tr>
+          <tr>
+            <td class="day"><table class="inner"><tr><td class="dom">3</td></tr><tr><td class="event">
+              <a href="event.php?month=4&day=22&year=2026&no=1"><img src="/icons/DUH.png" /></a><br />Hickery House Bar<br /><em>My Boyfriend Joe</em>
+            </td></tr></table></td>
+          </tr>
+        </table>
+      </body></html>
+    `;
+
+    const detailHtml = `
+      <html><body>
+        <h1>Dallas Urban Hash</h1>
+        <h2>Wednesday, April 22, 2026</h2>
+        <h3>Hash Run No 849</h3>
+        <h5><em>Time:</em> 6:30 PM</h5>
+        <h5><em>Hares:</em> My Boyfriend Joe</h5>
+        <h5><em>Hash cash:</em> $3</h5>
+      </body></html>
+    `;
+
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch")
+      .mockResolvedValueOnce(new Response(calendarHtml, { status: 200 }) as never)
+      .mockResolvedValueOnce(new Response(calendarHtml, { status: 200 }) as never)
+      .mockImplementation(async () => new Response(detailHtml, { status: 200 }) as never);
+
+    const result = await adapter.fetch({
+      id: "test-dfw",
+      url: "http://www.dfwhhh.org/calendar/", // NOSONAR — source has expired SSL
+    } as never);
+
+    const duhhhEvents = result.events.filter((e) => e.kennelTags?.includes("duhhh"));
+    expect(duhhhEvents.length).toBeGreaterThan(0);
+    for (const evt of duhhhEvents) {
+      expect(evt.date).toBe("2026-04-22");
+      expect(evt.runNumber).toBe(849);
+      expect(evt.cost).toBe("$3");
     }
   });
 

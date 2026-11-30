@@ -1,6 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { parseLswDate, parseLswRow } from "./lsw-h3";
 
+describe("parseLswDate hyphenated hareline form (Nov 2026)", () => {
+  it("parses the live '11-nov-26' format", () => {
+    expect(parseLswDate("11-nov-26")).toBe("2026-11-11");
+    expect(parseLswDate("02-dec-26")).toBe("2026-12-02");
+  });
+});
+
 describe("parseLswDate", () => {
   it("parses DD Mon YY format", () => {
     expect(parseLswDate("09 Apr 25")).toBe("2025-04-09");
@@ -10,6 +17,15 @@ describe("parseLswDate", () => {
 
   it("parses DD Mon YYYY format", () => {
     expect(parseLswDate("09 Apr 2025")).toBe("2025-04-09");
+  });
+
+  it("parses 4-char month abbreviations (Sept)", () => {
+    // previousruns.htm uses "Sept" for some 1983-era rows.
+    expect(parseLswDate("10 Sept 83")).toBe("1983-09-10");
+  });
+
+  it("parses full month names", () => {
+    expect(parseLswDate("01 February 26")).toBe("2026-02-01");
   });
 
   it("returns null for invalid input", () => {
@@ -27,23 +43,37 @@ describe("parseLswDate", () => {
 describe("parseLswRow", () => {
   const sourceUrl = "https://www.datadesignfactory.com/lsw/hareline.htm";
 
-  it("parses a complete row, mapping DESCRIPTION column to location (#873)", () => {
+  it("parses a complete row, routing DESCRIPTION column to description only (#1241)", () => {
     const cells = ["09 Apr 25", "2402", "Indy and Inflatable", "Chai Wan"];
     const result = parseLswRow(cells, sourceUrl);
 
     expect(result).not.toBeNull();
     expect(result!.date).toBe("2025-04-09");
-    expect(result!.kennelTag).toBe("lsw-h3");
+    expect(result!.kennelTags[0]).toBe("lsw-h3");
     expect(result!.runNumber).toBe(2402);
     expect(result!.hares).toBe("Indy and Inflatable");
-    // Source calls this column "DESCRIPTION" but it always holds an HK
-    // district name — map to location, not description.
-    expect(result!.location).toBe("Chai Wan");
-    // Do NOT emit description: null — that would wipe descriptions contributed
-    // by other sources / manual edits on every scrape. Field is simply absent.
-    expect(result!.description).toBeUndefined();
-    expect(result!.startTime).toBe("18:30");
+    // Source has no location column. DESCRIPTION is editorial theme text
+    // (event themes, district hints, etc.) — never write it to `location`.
+    expect(result!.location).toBeUndefined();
+    expect(result!.description).toBe("Chai Wan");
+    expect(result!.startTime).toBe("19:00");
     expect(result!.sourceUrl).toBe(sourceUrl);
+  });
+
+  it.each([
+    ["Cinco de Mayo"],
+    ["Summer Solstice Run"],
+    ["Handover Day"],
+    ["Birthday run"],
+    ["LSW Reunion 2026, Bedford"],
+    ["ANZAC Day Run"],
+    ["Shek O"],
+    ["Chai Wan"],
+  ])("never maps DESCRIPTION %p to location (#1241)", (desc) => {
+    const cells = ["29 Apr 26", "2595", "Hopeless", desc];
+    const result = parseLswRow(cells, sourceUrl);
+    expect(result!.location).toBeUndefined();
+    expect(result!.description).toBe(desc);
   });
 
   it("handles missing hares", () => {
@@ -52,7 +82,8 @@ describe("parseLswRow", () => {
 
     expect(result).not.toBeNull();
     expect(result!.hares).toBeUndefined();
-    expect(result!.location).toBe("Shek O");
+    expect(result!.location).toBeUndefined();
+    expect(result!.description).toBe("Shek O");
   });
 
   it("handles placeholder hares", () => {

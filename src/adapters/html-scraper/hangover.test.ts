@@ -1,11 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   parseHangoverTitle,
   parseHangoverDate,
   parseHangoverBody,
   extractTrailSection,
+  cleanHangoverLocation,
   HangoverAdapter,
 } from "./hangover";
+
+// Pin the clock so date-window-filtered fixtures don't rot. Adapter fetch()
+// filters events through a rolling ±days window (default 365), so fixtures with
+// a fixed past date silently age out once real time passes. Fake only Date
+// (not all timers) so awaited fetch/Ghost-API mocks still resolve. 2026-03-01
+// keeps every fixture date in window: [2025-03-01, 2027-03-01].
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-01T12:00:00.000Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("parseHangoverTitle", () => {
   it("parses standard title", () => {
@@ -234,7 +248,7 @@ describe("HangoverAdapter Ghost API integration", () => {
     // First event — has prelubes section (should be stripped)
     expect(result.events[0]).toMatchObject({
       date: "2026-03-08",
-      kennelTag: "h4",
+      kennelTags: ["h4"],
       runNumber: 215,
       title: "The Spring Trail",
       hares: "Spring Runner and Trail Blazer",
@@ -247,7 +261,7 @@ describe("HangoverAdapter Ghost API integration", () => {
     // Second event — no prelubes section
     expect(result.events[1]).toMatchObject({
       date: "2026-02-15",
-      kennelTag: "h4",
+      kennelTags: ["h4"],
       runNumber: 214,
       title: "The Hungover Hearts Trail",
       hares: "Just Rebekah and Grinding Nemo",
@@ -428,7 +442,7 @@ describe("HangoverAdapter HTML scraping (legacy)", () => {
     // First event
     expect(result.events[0]).toMatchObject({
       date: "2026-02-15",
-      kennelTag: "h4",
+      kennelTags: ["h4"],
       runNumber: 214,
       title: "The Hungover Hearts Trail",
       hares: "Just Rebekah and Grinding Nemo",
@@ -441,7 +455,7 @@ describe("HangoverAdapter HTML scraping (legacy)", () => {
     // Second event
     expect(result.events[1]).toMatchObject({
       date: "2026-01-11",
-      kennelTag: "h4",
+      kennelTags: ["h4"],
       runNumber: 213,
       title: "Need Wood",
       hares: "TestHare1 and TestHare2",
@@ -649,6 +663,81 @@ describe("parseHangoverBody — compact no-label format (post #212)", () => {
   });
 });
 
+// ── #1323: locationName leaking adjacent labelled fields and map-widget noise ──
+
+describe("cleanHangoverLocation (#1323)", () => {
+  it("strips 'Metro Accesibility:' (typo, single s) tail from #217", () => {
+    const raw =
+      "Bull Run-Occoquan Trail Yates Ford Road Trailhead 13249-13267 Yates Ford Rd, Clifton, VA 20124 Metro Accesibility: Nope sorry metro is quite far from here";
+    expect(cleanHangoverLocation(raw)).toBe(
+      "Bull Run-Occoquan Trail Yates Ford Road Trailhead 13249-13267 Yates Ford Rd, Clifton, VA 20124",
+    );
+  });
+
+  it("strips 'Accessibility:' (no Metro prefix) from #205", () => {
+    const raw =
+      "Howard County District Court Parking 3451 Court House Dr, Ellicott City, MD 21043 Accessibility: Nope... closest metro is 20+ miles away (Glenmont or Greenbelt)D'Erections: Click this link";
+    expect(cleanHangoverLocation(raw)).toBe(
+      "Howard County District Court Parking 3451 Court House Dr, Ellicott City, MD 21043",
+    );
+  });
+
+  it("strips no-space-before-label like ')D'Erections:' (keeps the close paren)", () => {
+    // Close paren belongs to the address — preserved so balanced parens like
+    // `(rear)` survive in real-world locations (#1323 follow-up).
+    const raw = "Glenmont or Greenbelt)D'Erections: Click this link and follow its instructions";
+    expect(cleanHangoverLocation(raw)).toBe("Glenmont or Greenbelt)");
+  });
+
+  it("preserves balanced parens like '(rear)' before a sibling label", () => {
+    const raw = "123 Main St (rear) Accessibility: Nope sorry no metro here";
+    expect(cleanHangoverLocation(raw)).toBe("123 Main St (rear)");
+  });
+
+  it("does NOT cut on a bare '·' (legitimate address punctuation)", () => {
+    const raw = "Main St · Suite B, Bethesda, MD 20814";
+    expect(cleanHangoverLocation(raw)).toBe(raw);
+  });
+
+  it("strips map-widget vomit at first '·' / '**' delimiter (#211)", () => {
+    const raw =
+      "Clarksburg Tavern 23315 Frederick Rd, MD 20871**23315 Frederick Rd · 23315 Frederick Rd, Clarksburg, MD 20871, États-Unis";
+    expect(cleanHangoverLocation(raw)).toBe(
+      "Clarksburg Tavern 23315 Frederick Rd, MD 20871",
+    );
+  });
+
+  it("strips trailing 'États-Unis' locale leak alone (Google Maps widget)", () => {
+    const raw = "Some Park, 123 Main St, Arlington, VA 22202, États-Unis";
+    expect(cleanHangoverLocation(raw)).toBe("Some Park, 123 Main St, Arlington, VA 22202");
+  });
+
+  it("leaves a clean address untouched", () => {
+    const raw = "Leesburg Town Hall Garage, 10 Loudoun St SW, Leesburg, VA 20175";
+    expect(cleanHangoverLocation(raw)).toBe(raw);
+  });
+
+  it("returns undefined for empty / under-length cleaned strings", () => {
+    expect(cleanHangoverLocation("·")).toBeUndefined();
+    expect(cleanHangoverLocation("**")).toBeUndefined();
+    expect(cleanHangoverLocation("D'Erections: only")).toBeUndefined();
+  });
+});
+
+describe("parseHangoverBody — location-leak regression (#1323)", () => {
+  it("trims the leaked 'Metro Accesibility:' tail in body parse (#217)", () => {
+    const text = [
+      "Date: Sunday, May 17, 2026",
+      "Hare(s): A Hare",
+      "Trail Start: Bull Run-Occoquan Trail Yates Ford Road Trailhead 13249-13267 Yates Ford Rd, Clifton, VA 20124 Metro Accesibility: Nope sorry metro is quite far from here",
+    ].join("\n");
+    const result = parseHangoverBody(text);
+    expect(result.location).toBe(
+      "Bull Run-Occoquan Trail Yates Ford Road Trailhead 13249-13267 Yates Ford Rd, Clifton, VA 20124",
+    );
+  });
+});
+
 describe("HangoverAdapter Ghost API — post #212 trail-before-hr", () => {
   let adapter: HangoverAdapter;
 
@@ -695,7 +784,7 @@ describe("HangoverAdapter Ghost API — post #212 trail-before-hr", () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0]).toMatchObject({
       date: "2026-01-01",
-      kennelTag: "h4",
+      kennelTags: ["h4"],
       runNumber: 212,
       title: "The Hangover H3 New Years 2026 Trail",
       hares: "Straight in the Navy",

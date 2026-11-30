@@ -12,8 +12,8 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
-import { safeFetch } from "../safe-fetch";
-import { parse12HourTime, validateSourceConfig, decodeEntities, stripHtmlTags, chronoParseDate, buildDateWindow } from "../utils";
+import { safeFetch, type ProxyEgress } from "../safe-fetch";
+import { parse12HourTime, validateSourceConfig, decodeEntities, stripHtmlTags, chronoParseDate, buildDateWindow, cleanLocationName, extractHashRunNumber } from "../utils";
 
 // ── Config shape ──
 
@@ -24,6 +24,29 @@ interface ForumConfig {
 
 interface AtlantaHashBoardConfig {
   forums: Record<string, ForumConfig>;
+  /**
+   * Route fetches through the NAS residential proxy. The origin WAF blocks
+   * cloud-egress IPs entirely; this flag opts a source into proxy routing.
+   * Not a guaranteed bypass — some residential IPs (including the NAS at
+   * times) are also blocked. (#633) Convenience alias for `egress: "residential"`.
+   */
+  useResidentialProxy?: boolean;
+  /**
+   * Proxy-relay egress for feed fetches. board.atlantahash.com sits behind
+   * OVH's anti-DDoS firewall, which drops BOTH Vercel and the home residential
+   * range (so "residential" is insufficient) but lets a VPN exit through — set
+   * `egress: "vpn"` to route via the VPN-relay (#2054). Omit for direct fetch.
+   */
+  egress?: ProxyEgress;
+  /**
+   * Egress to retry a forum feed through when the primary `egress` fails
+   * (proxy 5xx / timeout / non-OK). OVH's allow/deny list is a moving target:
+   * on 2026-11-05 the rotated VPN exit (185.198.240.147) was silently dropped
+   * while the home residential range — blocked in mid-2026 — was accepted
+   * again. Pairing the two keeps the scrape alive whichever side OVH is
+   * currently dropping.
+   */
+  fallbackEgress?: ProxyEgress;
 }
 
 // ── Atom feed types ──
@@ -130,6 +153,178 @@ function inferDateFromHashDay(refDate: Date, hashDay: string): string | null {
 }
 
 /**
+ * Strip phpBB post-banner lines (e.g. `by mtmedori » Sat Mar 28, 2026 3:19 pm`)
+ * from the extracted text. These banner lines bleed into stripHtmlTags() output
+ * and leak post-timestamps into start-time extraction (#1588).
+ *
+ * Heuristic: a banner line carries ALL THREE of:
+ *   1. the U+00BB right-pointing double angle quotation mark (`»`), phpBB's
+ *      signature author-vs-date separator;
+ *   2. a month name (Jan…Dec);
+ *   3. a 4-digit year.
+ *
+ * Requiring `»` keeps legitimate prose lines like
+ * `Time: Saturday March 8, 2026, meet 1:30 PM` from being stripped — that's
+ * event copy, not a banner (Codex review).
+ *
+ * Implemented as line-split + per-line predicate to keep each regex provably
+ * linear (Sonar S5852).
+ */
+// Split into abbreviation + full-name regexes. Each has 12 alternations with
+// no nested optional groups → regex complexity ~12, well under Sonar S5843's
+// budget of 20. Word-boundary `\b` already prevents over-matching on words
+// like "Marching" / "Maybe" / "Decoration" (Gemini + Claude-bot review on PR
+// #1622), because the next char after the month token is still a word char
+// and `\b` requires a word→non-word transition.
+const MONTH_ABBR_RE =
+  /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i;
+const MONTH_FULL_RE =
+  /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/i;
+const FOUR_DIGIT_YEAR_RE = /\b\d{4}\b/;
+function isBannerLine(line: string): boolean {
+  return (
+    line.includes("»") &&
+    (MONTH_ABBR_RE.test(line) || MONTH_FULL_RE.test(line)) &&
+    FOUR_DIGIT_YEAR_RE.test(line)
+  );
+}
+
+/**
+ * phpBB "Last edited by <user> on <date> <time>, edited N time(s) in total."
+ * notice. Unlike the author banner it uses "on" (not `»`), so `isBannerLine`
+ * misses it — and its trailing edit timestamp (e.g. `3:48 am`) is a real
+ * `H:MM am/pm` token that can leak into startTime, producing improbable pre-dawn
+ * start times on evening hashes (soco-h3 6/19 stored `03:48`; suppression #2054).
+ * Keyed on the phpBB-fixed "edited … in total" phrasing so it can't match event
+ * copy.
+ */
+const EDIT_NOTICE_RE = /\bedited\s+\d+\s+times?\s+in\s+total\b/i;
+function isEditNoticeLine(line: string): boolean {
+  return EDIT_NOTICE_RE.test(line);
+}
+export function stripPhpBbBanners(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !isBannerLine(line) && !isEditNoticeLine(line))
+    .join("\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
+/**
+ * Strip phpBB markdown emphasis (`**bold**`, `*italic*`, `***both***`) from a
+ * captured field value. The Pinelake H3 subforum (and others on the Atlanta
+ * board) heavily use markdown-bold/italic wrapping that bleeds verbatim into
+ * label captures (#1640 — haresText was `** *Debbie Does Digits*`).
+ *
+ * Strips every `*` character globally (any literal asterisk in a scribe-
+ * authored field is collateral damage — Pinelake posts have no
+ * known-good asterisk-bearing hash names, and the markdown emphasis
+ * cleanup is more valuable than preserving rare in-name asterisks).
+ * Trailing/leading whitespace is trimmed and internal runs collapsed.
+ *
+ * (#1695 review: gemini flagged a docstring claim about word-boundary
+ * conservatism that the implementation never did — the blanket strip
+ * was always the intent; only the doc text was misleading.)
+ */
+function stripMarkdownEmphasis(s: string): string {
+  return s
+    .replace(/\*+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Parse a loose time token into "HH:MM". Handles the colon form ("1:30 PM")
+ * AND the bare-hour form ("7pm", "7 pm") that scribes type for round hours —
+ * `parse12HourTime` alone requires a colon, so `7pm` slips through. A time with
+ * NO meridiem ("12:30", "1:30") is intentionally rejected (undefined): guessing
+ * AM/PM would risk a wrong start time, and blank beats wrong.
+ */
+function parseLooseTime(token: string): string | undefined {
+  const t = token.trim();
+  // Colon + meridiem → shared parser (also normalizes overflow minutes).
+  if (/\d{1,2}:\d{2,3}\s*[ap]m/i.test(t)) return parse12HourTime(t);
+  // Bare hour + meridiem ("7pm", "7 pm") → pad to ":00" then reuse the parser.
+  const bare = /^(\d{1,2})\s*([ap]m)$/i.exec(t);
+  if (bare) return parse12HourTime(`${bare[1]}:00 ${bare[2]}`);
+  return undefined;
+}
+
+/**
+ * A time TOKEN on its own: "1:30 PM", "7pm", "12:30" (bare, no meridiem).
+ * Used only inside `classifyTimeInstruction` after connective/suffix stripping,
+ * so it must accept the no-meridiem form too (that's still not a location).
+ */
+const TIME_TOKEN_RE = /^\d{1,2}(?::\d{2})?\s*(?:[ap]m)?$/i;
+// Leading connective words a scribe wraps a bare time in. Split into two small
+// regexes (each well under the Sonar complexity budget) applied in sequence:
+// first the verb phrase ("Meet"/"gather"/"show"/"hares away"), then any residual
+// "up at" / "at" — so "show up at 7pm" and "hares away at 7" both reduce to the
+// bare time without a single high-complexity alternation.
+const TIME_LEAD_WORD_RE = /^(?:meet(?:ing)?|gather|show|hares?\s+away)\s+/i;
+const TIME_LEAD_AT_RE = /^(?:up\s+)?at\s+/i;
+function stripTimeLead(value: string): string {
+  return value.replace(TIME_LEAD_WORD_RE, "").replace(TIME_LEAD_AT_RE, "");
+}
+
+/** Separator that legitimately precedes a trailing "out" instruction. */
+function isOutSeparator(c: string): boolean {
+  return c === " " || c === "," || c === "\t";
+}
+
+/**
+ * Strip a trailing "out" instruction ("7pm, out", "12:30 out at 1:00") by cutting
+ * from the separator run before a standalone `out` token. Procedural (indexOf +
+ * boundary checks) rather than a `[\s,]+out` regex — Sonar S8786 flags any
+ * `+`-quantified char class adjacent to a literal as backtracking-prone, even
+ * though it's linear here (Memory: beat S8786 with string ops, not regex).
+ */
+function stripOutSuffix(value: string): string {
+  const lower = value.toLowerCase();
+  for (let i = lower.indexOf("out"); i > 0; i = lower.indexOf("out", i + 1)) {
+    if (!isOutSeparator(value[i - 1])) continue;
+    const after = value[i + 3];
+    if (after !== undefined && /[a-z0-9]/i.test(after)) continue; // not a whole word
+    let start = i - 1;
+    while (start > 0 && isOutSeparator(value[start - 1])) start--;
+    return value.slice(0, start);
+  }
+  return value;
+}
+
+/**
+ * Decide whether a labeled value is really a time/"out" instruction rather than
+ * a venue (e.g. `Start: Meet at 7pm, out`, `Meet: 12:30 out`, `Start: 1:30 PM`).
+ * Such values must NOT become `location` (#2518 soco-h3 stored `7pm, out`;
+ * SLUT 1/1 stored `12:30 out`; PH3 5/23 stored `** 1:30 PM`). Returns the parsed
+ * start time when recoverable so the caller can promote it, or `{}` when the
+ * value is a time instruction but the time can't be pinned (still drop it as a
+ * location). Returns `null` when the value is a genuine venue.
+ */
+function classifyTimeInstruction(value: string): { time?: string } | null {
+  const core = stripOutSuffix(stripTimeLead(value)).trim();
+  if (!core || !TIME_TOKEN_RE.test(core)) return null;
+  return { time: parseLooseTime(core) };
+}
+
+/**
+ * The first non-empty line after `idx`, used as a bare label's value. Returns
+ * undefined when that line is itself a "Label:" line, so "Where:" ⏎ "Hares: X"
+ * can't make the hare line the venue. A clock time ("7:00") is not a label.
+ */
+function nextValueLine(lines: string[], idx: number): string | undefined {
+  for (let i = idx + 1; i < lines.length; i++) {
+    const line = stripMarkdownEmphasis(lines[i]);
+    if (!line) continue;
+    const colon = line.indexOf(":");
+    const isLabel = colon > 0 && colon <= 20 && !/\d/.test(line.charAt(colon - 1));
+    return isLabel ? undefined : line;
+  }
+  return undefined;
+}
+
+/**
  * Extract structured event fields from pre-parsed content.
  * Accepts pre-computed plain text (to avoid re-parsing HTML) and Cheerio instance
  * for link extraction.
@@ -140,24 +335,93 @@ export function extractEventFields(
   preloaded$?: cheerio.CheerioAPI,
 ): Partial<RawEventData> {
   const fields: Partial<RawEventData> = {};
-  const text = precomputedText ?? stripHtmlTags(htmlContent, "\n");
+  // Strip phpBB post-banner lines BEFORE label-based extraction so banner
+  // timestamps like "Sat Mar 28, 2026 3:19 pm" can't leak into startTime (#1588).
+  const text = stripPhpBbBanners(precomputedText ?? stripHtmlTags(htmlContent, "\n"));
 
-  // Hares
-  const hareMatch = /Hares?\s*:\s*([^\n]*)(?:\n|$)/i.exec(text);
+  // Hares — accept the colon label ("Hares: …") and, as a fallback, the
+  // colon-less "HARE IS <name>" / "Hares are <name>" dialect some Atlanta
+  // scribes type (#2495 Pinelake body was "HARE IS BAAA", dropped by the
+  // colon-only matcher). The IS/ARE form is anchored to the START of a line
+  // (`^`, multiline) so mid-sentence prose like "the Red Hare is celebrating…"
+  // can't be mistaken for a hare name (caught in the Wayback backfill dry-run).
+  // Strip markdown bold/italic asterisks the scribes wrap names in (#1640).
+  // Also the dash-label "Hares - the lovely X and Y" form (SLUT Feb 5 2026,
+  // #2505), line-anchored for the same reason.
+  const hareMatch =
+    /\bHares?\s*:\s*([^\n]*)/i.exec(text) ??
+    /^[ \t*]*Hares?\s+(?:is|are)\s+([^\n]*)/im.exec(text) ??
+    /^[ \t*]*Hares?\s[-–—]\s([^\n]+)/im.exec(text);
   if (hareMatch) {
-    fields.hares = hareMatch[1].trim();
+    const cleaned = stripMarkdownEmphasis(hareMatch[1]);
+    if (cleaned) fields.hares = cleaned;
   }
 
-  // Location — look for labeled fields first
-  const locMatch = /(?:Start|Where|Location|Meeting|Meet)\s*:\s*([^\n]*)(?:\n|$)/i.exec(text);
-  if (locMatch) {
-    let loc = locMatch[1].trim();
+  // Location — scan ALL labeled matches (Start/Where/Location/Meeting/Meet)
+  // and pick the first non-time-only value. Time-only captures like
+  // "Start: 1:30 PM" (#1640 — Pinelake) get promoted to startTime so a
+  // subsequent "Location: <venue>" label can fill `location` cleanly.
+  //
+  // Walk lines procedurally rather than `matchAll` on a regex with
+  // `\s*` quantifiers adjacent to the label alternation — that shape
+  // trips Sonar S5852 even though it's linear here (#1695 review).
+  // Set for O(1) membership (Sonar S7776). Normalize non-breaking
+  // whitespace (` `, `&nbsp;`) before comparison — phpBB editors
+  // sometimes pad labels with NBSP that survives `.text()` extraction
+  // (#1702 gemini medium).
+  // "start/end" — SLUT Apr 2 2026 used a combined "Start/End:" label (#2509).
+  const LOC_LABELS = new Set(["start", "start/end", "where", "location", "meeting", "meet"]);
+  let locationCandidate: string | undefined;
+  const textLines = text.split("\n");
+  for (let li = 0; li < textLines.length; li++) {
+    const rawLine = textLines[li];
+    const colonIdx = rawLine.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const label = rawLine.slice(0, colonIdx).replaceAll(" ", " ").replaceAll("&nbsp;", " ").trim().toLowerCase();
+    if (!LOC_LABELS.has(label)) continue;
+    // A bare label ("Start/End:") with the venue on the next line (#2509).
+    const value =
+      stripMarkdownEmphasis(rawLine.slice(colonIdx + 1)) || nextValueLine(textLines, li);
+    if (!value) continue;
+    // Time/"out" instructions mislabeled as a location ("Start: Meet at 7pm,
+    // out", "Meet: 12:30 out", "Start: 1:30 PM") must not become the venue —
+    // promote a recoverable time to startTime, drop the rest (#2518 / #1640).
+    const timeInstr = classifyTimeInstruction(value);
+    if (timeInstr) {
+      if (!fields.startTime && timeInstr.time) fields.startTime = timeInstr.time;
+      continue;
+    }
+    if (!locationCandidate) locationCandidate = value;
+  }
+  // Colon-less "START IS <venue>" dialect fallback (#2495 Pinelake post body).
+  // Line-anchored (`^`, multiline) so prose like "the start is a mystery" can't
+  // leak into location (mirrors the anchored hare fallback above).
+  if (!locationCandidate) {
+    // Also "Details: Start is <venue>" (SLUT Sep 4 2025).
+    const startIs = /^[ \t*]*(?:Details:\s?)?Start\s+is\s+([^\n]+)/im.exec(text);
+    if (startIs) {
+      const v = stripMarkdownEmphasis(startIs[1]);
+      if (v && !classifyTimeInstruction(v)) locationCandidate = v;
+    }
+  }
+  if (locationCandidate) {
+    let loc = locationCandidate;
+    // Truncate the phpBB "Statistics: Posted by … — <timestamp>" footer that
+    // bleeds onto the address line when the post body and the forum stats row
+    // share a line after HTML flattening (#2045). Use indexOf, not `\b`: there
+    // is no word boundary in "…30341Statistics" (digit→letter, both word chars).
+    const statsIdx = loc.search(/Statistics:/i);
+    if (statsIdx >= 0) loc = loc.slice(0, statsIdx).trim();
     // Strip embedded time patterns: "bankhead station at 1:30" → "bankhead station"
     loc = loc.replace(/\s+at\s+\d{1,2}:\d{2}(?:\s*[AP]M)?/i, "").trim();
     // Insert comma between venue name and street number when concatenated:
     // "Constitution Lakes 1305 S River Industrial Blvd" → "Constitution Lakes, 1305 S River Industrial Blvd"
     loc = loc.replace(/^([A-Z][A-Za-z\s']+?)\s+(\d{2,5}\s+\w)/, "$1, $2");
-    fields.location = loc;
+    // Final pass through the shared cleaner (URL/emoji/CTA/placeholder strip).
+    // Preserve its null tri-state: when the source provided a location label
+    // that cleans to non-venue text, emit null (explicit clear) rather than
+    // `?? undefined` (preserve). cleanLocationName returns `string | null`.
+    fields.location = cleanLocationName(loc);
   }
 
   // Google Maps URL from HTML
@@ -175,10 +439,20 @@ export function extractEventFields(
     if (parsed) fields.startTime = parsed;
   }
 
-  // Run number from text (e.g., "#1638" or "Run #123")
-  const runMatch = /#(\d{2,})/.exec(text) ?? /Run\s*#?\s*(\d{2,})/i.exec(text);
+  // Run number from body — require explicit "Run #NNN" prose marker. The
+  // earlier loose `/#(\d{2,})/` regex pulled #2000 from street-address suite
+  // numbers ("Kroger 8465 Holcomb Bridge Rd #2000") and #946 from cross-kennel
+  // references ("Black Sheep ... all the way to #946…") (#1587). Title-extracted
+  // run number is preferred at the call site; this body fallback only fires
+  // when the title has no #NNN.
+  //
+  // `[\s#]+` between "Run" and the digits handles "Run #1638", "Run 1644",
+  // and "Run#1638" with a single quantifier — avoids the nested `\s*…\s*`
+  // shape Sonar S5852 flags as ReDoS-prone (Memory feedback_sonar_s5852_false_positives).
+  const runMatch = /\bRun[\s#]+(\d{2,})\b/i.exec(text);
   if (runMatch) {
-    fields.runNumber = Number.parseInt(runMatch[1], 10);
+    const n = Number.parseInt(runMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) fields.runNumber = n;
   }
 
   // Cost
@@ -191,21 +465,35 @@ export function extractEventFields(
   return fields;
 }
 
-/** Extract run number from Atom entry title. */
-function extractRunNumberFromTitle(title: string): number | undefined {
-  const match = /#(\d{2,})/.exec(title);
-  return match ? Number.parseInt(match[1], 10) : undefined;
+/**
+ * Extract run number from Atom entry title.
+ *
+ * Delegates to the shared `extractHashRunNumber` (utils.ts) so the space-
+ * separated (`SLUT # 271`) and single-digit (`SoCo #9`) forms parse — the old
+ * `/#(\d{2,})/` required no space and ≥2 digits, silently dropping run numbers
+ * on both shapes (#2504 / #2519). The shared helper's delimiter guard
+ * (`(?=$|[\s:\-–—,.()/])`) is safe here: topic titles never carry street/suite
+ * `#NNN` numbers (those live in post bodies, guarded separately below).
+ */
+export function extractRunNumberFromTitle(title: string): number | undefined {
+  return extractHashRunNumber(title);
 }
 
 /** Extract a clean trail name from the Atom title. */
-function extractTitleName(title: string): string | undefined {
+export function extractTitleName(title: string): string | undefined {
   // Titles look like: "Atlanta Hash (Saturdays) • Trail Name Here" (• or · separator)
   const normalized = title.replace(/·/g, "•");
   const afterBullet = normalized.includes("•") ? normalized.split("•").pop()!.trim() : null;
   if (!afterBullet) return undefined;
 
-  // Strip "Re: " prefix (shouldn't get here but just in case)
-  const cleaned = afterBullet.replace(/^Re:\s*/i, "").trim();
+  // Strip "Re: " prefix (shouldn't get here but just in case), then peel any
+  // leading connector punctuation so a title can never surface as
+  // "- Murphey Candler Park Pool" (#2495 — the leading dash on a
+  // "Date - Venue" topic when an upstream step dropped the date half).
+  const cleaned = afterBullet
+    .replace(/^Re:\s*/i, "")
+    .replace(/^[\s:.\-–—/]+/, "")
+    .trim();
   return cleaned || undefined;
 }
 
@@ -262,8 +550,11 @@ function processForumEntries(
 
       events.push({
         date,
-        kennelTag: forumConfig.kennelTag,
-        runNumber: fields.runNumber ?? titleRunNumber,
+        kennelTags: [forumConfig.kennelTag],
+        // Title is canonical when present: "Moonlite #1644 - The Wisening"
+        // is ground truth; only fall back to body extraction when the title
+        // carries no #NNN (#1587).
+        runNumber: titleRunNumber ?? fields.runNumber,
         title: titleName,
         hares: fields.hares,
         location: fields.location,
@@ -308,6 +599,27 @@ export class AtlantaHashBoardAdapter implements SourceAdapter {
     );
 
     const baseUrl = source.url || "https://board.atlantahash.com";
+    const useResidentialProxy = config.useResidentialProxy;
+    if (
+      useResidentialProxy !== undefined &&
+      typeof useResidentialProxy !== "boolean"
+    ) {
+      throw new Error(
+        `AtlantaHashBoardAdapter: config.useResidentialProxy must be a boolean, got ${typeof useResidentialProxy}`,
+      );
+    }
+    const egress = config.egress;
+    const fallbackEgress = config.fallbackEgress;
+    for (const [field, value] of [["egress", egress], ["fallbackEgress", fallbackEgress]] as const) {
+      if (value !== undefined && value !== "residential" && value !== "vpn") {
+        throw new Error(
+          `AtlantaHashBoardAdapter: config.${field} must be "residential" | "vpn", got ${JSON.stringify(value)}`,
+        );
+      }
+    }
+    const egressUsed: Record<string, number> = {};
+    // Forward both raw; safeFetch resolves precedence + the legacy alias
+    // (explicit egress fails closed; useResidentialProxy falls back).
     const { minDate, maxDate } = buildDateWindow(options?.days);
 
     const allEvents: RawEventData[] = [];
@@ -322,23 +634,38 @@ export class AtlantaHashBoardAdapter implements SourceAdapter {
     const feedResults = await Promise.allSettled(
       forumEntries.map(async ([forumId, forumConfig]): Promise<ForumFetchResult> => {
         const feedUrl = `${baseUrl}/app.php/feed/forum/${forumId}`;
-        try {
-          const response = await safeFetch(feedUrl, {
-            headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" },
-          });
-          if (!response.ok) {
+        const attempt = async (via: ProxyEgress | undefined): Promise<ForumFetchResult> => {
+          try {
+            const response = await safeFetch(feedUrl, {
+              headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" },
+              egress: via,
+              useResidentialProxy,
+            });
+            if (!response.ok) {
+              return {
+                forumId, forumConfig,
+                error: { url: feedUrl, status: response.status, message: `Forum ${forumId} (${forumConfig.kennelTag}): HTTP ${response.status}` },
+              };
+            }
+            return { forumId, forumConfig, xml: await response.text() };
+          } catch (err) {
             return {
               forumId, forumConfig,
-              error: { url: feedUrl, status: response.status, message: `Forum ${forumId} (${forumConfig.kennelTag}): HTTP ${response.status}` },
+              error: { url: feedUrl, message: `Forum ${forumId} (${forumConfig.kennelTag}): Fetch failed: ${err}` },
             };
           }
-          return { forumId, forumConfig, xml: await response.text() };
-        } catch (err) {
-          return {
-            forumId, forumConfig,
-            error: { url: feedUrl, message: `Forum ${forumId} (${forumConfig.kennelTag}): Fetch failed: ${err}` },
-          };
+        };
+        let result = await attempt(egress);
+        let via = egress;
+        if (result.error && fallbackEgress && fallbackEgress !== egress) {
+          const retry = await attempt(fallbackEgress);
+          if (!retry.error) {
+            result = retry;
+            via = fallbackEgress;
+          }
         }
+        if (!result.error) egressUsed[via ?? "direct"] = (egressUsed[via ?? "direct"] ?? 0) + 1;
+        return result;
       }),
     );
 
@@ -380,6 +707,7 @@ export class AtlantaHashBoardAdapter implements SourceAdapter {
         skippedReplies,
         eventsParsed: allEvents.length,
         parseErrors: allParseErrors.length,
+        egressUsed,
       },
     };
   }

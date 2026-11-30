@@ -32,6 +32,8 @@ import { safeFetch } from "../safe-fetch";
 const MAX_ENRICH_PER_SCRAPE = 200;
 const BATCH_SIZE = 10;
 
+const SFH3_TRAIL_URL_RE = /sfh3\.com\/runs\/\d+/;
+
 export interface SFH3Detail {
   title?: string;
   comment?: string;
@@ -122,11 +124,11 @@ export function isGenericSFH3Title(title: string | undefined, kennelTag?: string
 
 /** True if the event still needs detail-page enrichment (missing Comment or still has a generic title). */
 function sfh3NeedsEnrichment(event: RawEventData): boolean {
-  if (!event.sourceUrl || !/sfh3\.com\/runs\/\d+/.test(event.sourceUrl)) return false;
+  if (!event.sourceUrl || !SFH3_TRAIL_URL_RE.test(event.sourceUrl)) return false;
   const descHasComment = !!event.description && /\bComment\s*:/i.test(event.description);
   // Skip the fetch entirely when both sides are already good — the detail
   // page can't improve on a descriptive hareline title + an existing Comment.
-  if (descHasComment && !isGenericSFH3Title(event.title, event.kennelTag)) return false;
+  if (descHasComment && !isGenericSFH3Title(event.title, event.kennelTags[0])) return false;
   return true;
 }
 
@@ -142,7 +144,7 @@ function applyDetailToEvent(event: EnrichableEvent, detail: SFH3Detail): boolean
   if (
     detail.title
     && detail.title !== event.title
-    && isGenericSFH3Title(event.title, event.kennelTag)
+    && isGenericSFH3Title(event.title, event.kennelTags[0])
   ) {
     event.title = detail.title;
     touched = true;
@@ -163,6 +165,170 @@ async function fetchSFH3DetailPage(event: EnrichableEvent): Promise<{ html: stri
     throw new Error(`HTTP ${response.status} for ${event.sourceUrl}`);
   }
   return { html: await response.text(), event };
+}
+
+/** Capture `/events/{n}` and yield `sfh3-event-{n}` as a stable seriesId. */
+const SFH3_UMBRELLA_ID_RE = /sfh3\.com\/events\/(\d+)/;
+
+/**
+ * SFH3's `calendar.ics` publishes multi-day campouts as a `/events/{n}` umbrella
+ * VEVENT (all-day, multi-day DTSTART/DTEND, no startTime) PLUS per-day
+ * `/runs/{m}` trail VEVENTs (timed, with hares + venue). Pre-#1560 the iCal
+ * adapter would suppress the umbrella to avoid a duplicate canonical Event —
+ * but that path threw away the umbrella's rich description (weekend theme,
+ * registration link, lodging info), which is exactly the metadata users want
+ * on the parent series card.
+ *
+ * Instead, mark series membership in place:
+ *
+ *  - The `/events/{n}` umbrella raw gets `seriesId = "sfh3-event-{n}"`,
+ *    `seriesParent: true`. Its `endDate` is already populated by
+ *    `buildRawEventFromVEvent` from DTSTART/DTEND when the VEVENT is multi-day
+ *    all-day. Falls back to inferring from trail-date max when DTEND wasn't
+ *    multi-day or wasn't set (defensive — should not happen for live SFH3).
+ *  - Each `/runs/{m}` trail whose `(kennelTag, date)` falls inside an
+ *    umbrella's `[date, endDate]` window picks up the same `seriesId`
+ *    (no `seriesParent` flag). The merge pipeline's `linkMultiDaySeries`
+ *    then links them via `parentEventId`.
+ *
+ * Mutates `events` in place; returns `void` (Sonar S3516 — when every return
+ * path returns the same reference, the return is just noise). Callers
+ * continue using the same array reference they passed in. Trails outside
+ * any umbrella window are untouched. Co-hosted umbrellas (multiple
+ * kennelTags) attach trails for every overlapping (kennel, date) — a
+ * sibling kennel's standalone trail is not pulled into the series.
+ *
+ * Safe to call unconditionally — returns early when no `sfh3.com/events/`
+ * URLs are present, so non-SFH3 iCal feeds pass through untouched.
+ */
+type SFH3Umbrella = { event: RawEventData; seriesId: string; eventNum: number; kennelTags: string[] };
+
+/**
+ * Pass 1: find `/events/N` umbrellas, mark each as series parent in place,
+ * and return a deterministically-sorted list for the trail-tagging pass.
+ * Sort key: earliest start, then lowest `/events/N` id — never the iCal
+ * feed's server-controlled VEVENT order (Codex P2 review).
+ */
+function collectSFH3Umbrellas(events: RawEventData[]): SFH3Umbrella[] {
+  const umbrellas: SFH3Umbrella[] = [];
+  for (const event of events) {
+    if (!event.sourceUrl) continue;
+    const m = SFH3_UMBRELLA_ID_RE.exec(event.sourceUrl);
+    if (!m) continue;
+    const eventNum = Number.parseInt(m[1], 10);
+    const seriesId = `sfh3-event-${m[1]}`;
+    event.seriesId = seriesId;
+    event.seriesParent = true;
+    umbrellas.push({
+      event,
+      seriesId,
+      eventNum,
+      kennelTags: event.kennelTags.map((t) => t.toLowerCase()),
+    });
+  }
+  umbrellas.sort((a, b) => {
+    if (a.event.date !== b.event.date) return a.event.date.localeCompare(b.event.date);
+    return a.eventNum - b.eventNum;
+  });
+  return umbrellas;
+}
+
+/**
+ * Resolve the first umbrella whose window matches a trail's date. Returns
+ * `null` if the trail isn't in any umbrella's date window. `umbrellas` is
+ * expected to be pre-sorted by `collectSFH3Umbrellas` (earliest start +
+ * lowest `/events/N` id tiebreaker).
+ *
+ * Plain-string `<` / `>` comparisons are safe for YYYY-MM-DD date strings.
+ *
+ * #1560 PR D — the previous version also required `trailTags ∩ umbrella.kennelTags
+ * ≠ ∅` (`sharesKennel`). That rejected BAWC5-style weekends where the umbrella
+ * VEVENT is tagged with the host kennel `["sfh3"]` but the actual weekend
+ * trails happen at sibling Bay Area kennels (`marinh3`, `svh3`, `gph3`,
+ * `fhac-u`, `ebh3` — verified against prod RawEvent rows for the Jun 19-21
+ * BAWC5 2026 weekend). The SFH3 iCal feed is already pre-scoped to SF Bay
+ * kennels via `kennels=all` so any `/runs/M` in an umbrella's date window is
+ * by construction a participating sibling. Dropping the filter unlocks the
+ * full series-parent + sibling-kennel-children rendering on `/kennels/sfh3`.
+ *
+ * **Overlap disambiguation** (Codex review on PR D): if two umbrellas'
+ * date windows overlap on the trail's date, fall back to kennel-overlap as
+ * a discriminator. This protects against the edge case where a regular
+ * trail happens to share dates with a campout AND a second umbrella (e.g.
+ * an Interhash registration window that overlaps SFH3's weekly cadence).
+ * Single-umbrella matches stay unconditional (the BAWC5 / Bay 2 Blackout
+ * happy path). Ambiguous matches with no kennel overlap return `null` and
+ * fail loud rather than silently re-parent the wrong trail.
+ *
+ * Real-world SFH3 publishes one umbrella per weekend, so the disambiguation
+ * branch fires ~never; this is purely defense in depth.
+ */
+function findUmbrellaForTrail(
+  trail: RawEventData,
+  umbrellas: SFH3Umbrella[],
+): SFH3Umbrella | null {
+  const candidates: SFH3Umbrella[] = [];
+  for (const u of umbrellas) {
+    const windowStart = u.event.date;
+    const windowEnd = u.event.endDate ?? u.event.date;
+    if (trail.date < windowStart || trail.date > windowEnd) continue;
+    candidates.push(u);
+  }
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  // Multiple overlapping umbrellas — disambiguate by kennel overlap.
+  // Lowercase both sides so `["SFH3"]` from iCal matches `["sfh3"]` from HTML.
+  const trailTags = new Set(trail.kennelTags.map((t) => t.toLowerCase()));
+  const matched = candidates.find((u) =>
+    u.event.kennelTags.some((t) => trailTags.has(t.toLowerCase())),
+  );
+  return matched ?? null;
+}
+
+/**
+ * Pass 2: tag each `/runs/M` trail whose `(kennel, date)` falls inside an
+ * umbrella's window with that umbrella's seriesId. Also collect the
+ * latest-matched trail date per series for the post-hoc endDate inference
+ * pass (used only when the umbrella's DTEND came in single-day — defensive,
+ * live SFH3 always supplies DTEND).
+ */
+function tagSFH3TrailsToUmbrellas(
+  events: RawEventData[],
+  umbrellas: SFH3Umbrella[],
+): Map<string, string> {
+  const inferredEndDateBySeries = new Map<string, string>();
+  for (const event of events) {
+    if (!event.sourceUrl || !SFH3_TRAIL_URL_RE.test(event.sourceUrl)) continue;
+    const u = findUmbrellaForTrail(event, umbrellas);
+    if (!u) continue;
+    event.seriesId = u.seriesId;
+    const prior = inferredEndDateBySeries.get(u.seriesId);
+    if (!prior || event.date > prior) {
+      inferredEndDateBySeries.set(u.seriesId, event.date);
+    }
+  }
+  return inferredEndDateBySeries;
+}
+
+/** Pass 3: fill `endDate` on umbrellas that lacked DTEND, using the
+ *  latest-matched trail date discovered in pass 2. */
+function backfillUmbrellaEndDates(
+  umbrellas: SFH3Umbrella[],
+  inferredEndDateBySeries: Map<string, string>,
+): void {
+  for (const u of umbrellas) {
+    if (u.event.endDate) continue;
+    const inferred = inferredEndDateBySeries.get(u.seriesId);
+    if (inferred && inferred > u.event.date) u.event.endDate = inferred;
+  }
+}
+
+export function markSFH3SeriesMembership(events: RawEventData[]): void {
+  const umbrellas = collectSFH3Umbrellas(events);
+  if (umbrellas.length === 0) return;
+  const inferredEndDateBySeries = tagSFH3TrailsToUmbrellas(events, umbrellas);
+  backfillUmbrellaEndDates(umbrellas, inferredEndDateBySeries);
 }
 
 /**

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Tent, ArrowUpLeft } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,16 +10,37 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip";
-import { formatTime, formatDateLong, getLabelForUrl, stripMarkdown, stripUrlsFromText } from "@/lib/format";
-import { getFullLocationDisplay } from "@/lib/event-display";
+import { formatTimeRange, formatDateLong, formatDateRange, getLabelForUrl, stripMarkdown, stripUrlsFromText } from "@/lib/format";
+import { getFullLocationDisplay, SCHEDULE_ONLY_TITLE } from "@/lib/event-display";
 import type { HarelineEvent } from "./EventCard";
+import { computeDisplayTime } from "./EventCard";
+import { SeriesChildTimeline } from "./SeriesChildTimeline";
+import { ShiggyLevelFlames, TrailLengthLine, formatTrailLength } from "./TrailDifficulty";
 import { useTimePreference } from "@/components/providers/time-preference-provider";
-import { formatTimeInZone, formatDateInZone, getTimezoneAbbreviation, getBrowserTimezone } from "@/lib/timezone";
+import { getBrowserTimezone } from "@/lib/timezone";
 import { CheckInButton } from "@/components/logbook/CheckInButton";
 import type { AttendanceData } from "@/components/logbook/CheckInButton";
 import { CalendarExportButton } from "./CalendarExportButton";
+import { ShareButton } from "@/components/shared/ShareButton";
 import { EventLocationMap } from "./EventLocationMap";
 import { getRegionColor } from "@/lib/region";
+
+/**
+ * Compute the long-form display string for the detail-panel heading.
+ *
+ * Always formats `event.date` as UTC via `formatDateLong`. `event.date` is
+ * stored as UTC noon of the kennel-local day (PRD F.4), so UTC formatting
+ * yields the correct kennel-local day. We intentionally do NOT format
+ * `event.dateUtc` in the kennel's TZ — merge.ts falls back to
+ * `dateUtc = event.date` (UTC noon) when an event lacks a `startTime`, and
+ * `formatDateInZone(UTC-noon, Pacific/Auckland)` rolls the heading forward
+ * a day for kennels east of UTC (#1510, #1517, #1522).
+ *
+ * Exported so the regression test exercises the same code the heading renders.
+ */
+export function computeHeadingDate(event: { date: string }): string {
+  return formatDateLong(event.date);
+}
 
 interface EventDetailPanelProps {
   event: HarelineEvent | null;
@@ -53,29 +74,64 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
   const isUserLocal = preference === "USER_LOCAL";
   const displayTz = isUserLocal ? getBrowserTimezone() : (event.timezone ?? "America/New_York");
 
-  const displayDateStr = event.dateUtc
-    ? formatDateInZone(event.dateUtc, displayTz, "EEEE, MMMM d, yyyy")
-    : formatDateLong(event.date);
+  // See `computeHeadingDate` above for why we always format `event.date` as
+  // UTC and intentionally don't use `event.dateUtc` here (#1510, #1517,
+  // #1522). Time line below still uses `displayTz`. (#1502)
+  const displayDateStr = computeHeadingDate(event);
 
-  const displayTimeStr = (event.dateUtc && event.startTime)
-    ? formatTimeInZone(event.dateUtc, displayTz)
-    : (event.startTime ? formatTime(event.startTime) : null);
-
-  const tzAbbrev = (event.dateUtc && event.startTime)
-    ? getTimezoneAbbreviation(event.dateUtc, displayTz)
-    : "";
+  // #2135 — reuse the card's canonical time derivation so the start anchor
+  // recomposes from startTime+timezone (#1654) and the start/end range share
+  // one anchor (avoids a stale-dateUtc start paired with a recomposed end).
+  const { displayTimeStr, endTimeStr, tzAbbrev } = computeDisplayTime(event, displayTz);
 
   const regionColor = event.kennel?.region ? getRegionColor(event.kennel.region) : "#6b7280";
+  const trailLengthDisplay = formatTrailLength(event);
+
+  // #1560 — multi-day series / date-range standalone signals. Both `date`
+  // and `endDate` are serialized as full ISO strings, so we extract
+  // YYYY-MM-DD from each before comparing (Codex P1 review — the older
+  // form compared ISO to YYYY-MM-DD and the suppression guard never fired).
+  const isSeriesParent = event.isSeriesParent === true;
+  const endDay = event.endDate ? event.endDate.split("T")[0] : null;
+  const startDay = event.date.split("T")[0];
+  const hasDateRange = !!endDay && endDay !== startDay;
+  const isMultiDay = isSeriesParent || hasDateRange;
+  const childCount = event.childEvents?.length ?? 0;
+  const isChildOfSeries = !!event.parentEventId;
+  // Heading: range for parents/date-range events, single date for children + singles.
+  const headingDateStr = isMultiDay ? formatDateRange(event.date, event.endDate) : displayDateStr;
 
   return (
     <Card className="flex max-h-[calc(100vh-4rem)] flex-col overflow-hidden border-t-[3px]" style={{ borderTopColor: regionColor }}>
       {/* Scrollable content */}
       <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        {/* #1560 — child detail panel: back-link to parent series. PR E.5
+            — uses `parentEvent.title` when populated so the user knows
+            which umbrella weekend this child belongs to; falls back to
+            the generic copy when the query didn't include `parentEvent`. */}
+        {isChildOfSeries && event.parentEventId && (
+          <Link
+            href={`/hareline/${event.parentEventId}`}
+            className="flex items-center gap-2 px-2 py-1.5 -mx-1 mb-2 border-l-[3px] text-xs text-muted-foreground hover:text-foreground transition-colors"
+            style={{ borderColor: regionColor }}
+          >
+            <ArrowUpLeft className="size-3" aria-hidden="true" />
+            <span>Part of {event.parentEvent?.title ?? "a multi-day series"}</span>
+          </Link>
+        )}
+
         {/* Header */}
         <div className="space-y-1">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <h2 className="text-lg font-bold" suppressHydrationWarning>{displayDateStr}</h2>
+              {isMultiDay && (
+                <Tent
+                  className="size-4 shrink-0"
+                  style={{ color: regionColor }}
+                  aria-hidden="true"
+                />
+              )}
+              <h2 className="text-lg font-bold" suppressHydrationWarning>{headingDateStr}</h2>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
@@ -119,12 +175,41 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
             {event.status === "TENTATIVE" && (
               <Badge variant="outline">Tentative</Badge>
             )}
+            {/* #1560 — series-parent + standalone date-range badges */}
+            {isSeriesParent && childCount > 0 && (
+              <Badge
+                className="text-[10px] px-1.5 py-0 font-mono uppercase tracking-wider border-0"
+                style={{ backgroundColor: `${regionColor}1a`, color: regionColor }}
+              >
+                + {childCount} trails
+              </Badge>
+            )}
+            {hasDateRange && !isSeriesParent && (
+              <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-muted-foreground border-dashed">
+                Weekend
+              </Badge>
+            )}
           </div>
         </div>
+
+        {event.isScheduleOnly === true && (
+          <p className="text-sm text-muted-foreground">{SCHEDULE_ONLY_TITLE}</p>
+        )}
 
         {/* Title */}
         {event.title && (
           <h3 className="text-base font-semibold">{event.title}</h3>
+        )}
+
+        {/* #1560 — series children mini-timeline. Renders right after the
+            title so the umbrella's description (further down) sits below
+            the at-a-glance schedule. Shared with the full umbrella detail
+            page (`/hareline/[eventId]`) via `SeriesChildTimeline` — PR E.4. */}
+        {isSeriesParent && childCount > 0 && (
+          <SeriesChildTimeline
+            childEvents={event.childEvents!}
+            parentRegionColor={regionColor}
+          />
         )}
 
         {/* Check-in */}
@@ -152,9 +237,9 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
           )}
           {displayTimeStr && (
             <div>
-              <dt className="font-medium text-muted-foreground">Start Time</dt>
+              <dt className="font-medium text-muted-foreground">{endTimeStr ? "Time" : "Start Time"}</dt>
               <dd className="flex items-center gap-1" suppressHydrationWarning>
-                {displayTimeStr}
+                {formatTimeRange(displayTimeStr, endTimeStr)}
                 {tzAbbrev && <span className="text-xs font-medium opacity-70" suppressHydrationWarning>{tzAbbrev}</span>}
               </dd>
             </div>
@@ -163,6 +248,58 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
             <div>
               <dt className="font-medium text-muted-foreground">Hares</dt>
               <dd>{event.haresText}</dd>
+            </div>
+          )}
+          {/* #890 — Trail length + Shiggy Level. Same Route/Flame icons
+              and region tint as the card so the iconography users learn
+              there carries through to the detail surface unchanged. */}
+          {trailLengthDisplay && (
+            <div>
+              <dt className="font-medium text-muted-foreground">Trail Length</dt>
+              <dd className="mt-0.5">
+                <TrailLengthLine
+                  text={trailLengthDisplay}
+                  color={regionColor}
+                  size="md"
+                />
+              </dd>
+            </div>
+          )}
+          {event.difficulty != null && (
+            <div>
+              <dt className="font-medium text-muted-foreground">Shiggy Level</dt>
+              <dd className="mt-0.5 flex items-center gap-2">
+                <ShiggyLevelFlames level={event.difficulty} color={regionColor} size="md" />
+                <span className="tabular-nums text-muted-foreground/70">
+                  {event.difficulty}/5
+                </span>
+              </dd>
+            </div>
+          )}
+          {/* #1316 — first-class trail type / dog-friendly / pre-lube fields.
+              Used to be smashed into description as "Hash Cash: 5 | Trail: A to A | …" */}
+          {event.cost && (
+            <div>
+              <dt className="font-medium text-muted-foreground">Hash Cash</dt>
+              <dd>{event.cost}</dd>
+            </div>
+          )}
+          {event.trailType && (
+            <div>
+              <dt className="font-medium text-muted-foreground">Trail Type</dt>
+              <dd>{event.trailType}</dd>
+            </div>
+          )}
+          {event.dogFriendly != null && (
+            <div>
+              <dt className="font-medium text-muted-foreground">Dog Friendly</dt>
+              <dd>{event.dogFriendly ? "Yes 🐕" : "No"}</dd>
+            </div>
+          )}
+          {event.prelube && (
+            <div>
+              <dt className="font-medium text-muted-foreground">Pre-lube</dt>
+              <dd>{event.prelube}</dd>
             </div>
           )}
           {event.locationName && (
@@ -210,6 +347,10 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
       {/* Pinned action footer */}
       <div className="flex flex-wrap gap-2 border-t px-5 py-3">
         <CalendarExportButton event={{ ...event, kennel: event.kennel ?? { shortName: "" } }} />
+        <ShareButton
+          url={`/hareline/${event.id}`}
+          title={`${event.kennel?.shortName ?? "Hash"} — ${headingDateStr}`}
+        />
         {event.sourceUrl && (
           <Button variant="outline" size="sm" asChild>
             <a href={event.sourceUrl} target="_blank" rel="noopener noreferrer">

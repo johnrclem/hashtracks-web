@@ -1,5 +1,6 @@
 import type { RawEventData } from "@/adapters/types";
 import type { CalendarEvent } from "@/lib/calendar";
+import type { AuditEventRow } from "@/pipeline/audit-checks";
 import type {
   KennelHasher,
   KennelAttendance,
@@ -10,11 +11,61 @@ import type {
   StravaConnection,
   StravaActivity,
 } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
+
+/**
+ * Build a P2002 unique-constraint-violation error matching what the Prisma
+ * client raises when an INSERT collides with a unique index. Pass `target`
+ * to populate `err.meta.target`, which `isUniqueConstraintViolation` reads
+ * when the caller wants to narrow to a specific constraint. Accepts either
+ * the array-of-columns shape (some engines) or the constraint-name string
+ * shape that the production Postgres engine actually emits (#1464).
+ */
+export function buildPrismaUniqueViolation(
+  target: string[] | string,
+): Prisma.PrismaClientKnownRequestError {
+  const message = Array.isArray(target)
+    ? `Unique constraint failed on the fields: ${target.join(", ")}`
+    : `Unique constraint failed on the constraint: \`${target}\``;
+  return new Prisma.PrismaClientKnownRequestError(message, {
+    code: "P2002",
+    clientVersion: "0.0.0",
+    meta: { target },
+  });
+}
+
+/**
+ * Minimal AuditEventRow for `audit-checks` and `rule-definitions` tests.
+ * Fields default to nulls / safe placeholders so each test only sets the
+ * one or two fields it cares about.
+ */
+export function buildAuditEventRow(
+  overrides: Partial<AuditEventRow> = {},
+): AuditEventRow {
+  return {
+    id: "evt-1",
+    kennelShortName: "NYCH3",
+    kennelCode: "nych3",
+    haresText: null,
+    title: null,
+    description: null,
+    locationName: null,
+    locationCity: null,
+    startTime: null,
+    runNumber: null,
+    date: "2026-01-01",
+    sourceUrl: null,
+    sourceType: "HTML_SCRAPER",
+    scrapeDays: 90,
+    rawDescription: null,
+    ...overrides,
+  };
+}
 
 export function buildRawEvent(overrides?: Partial<RawEventData>): RawEventData {
   return {
     date: "2026-02-14",
-    kennelTag: "NYCH3",
+    kennelTags: ["NYCH3"],
     runNumber: 2100,
     title: "Valentine's Day Trail",
     description: "A lovely trail",
@@ -48,6 +99,11 @@ export const mockUser = {
   hashName: null,
   nerdName: "Test User",
   bio: null,
+  avatarUrl: null,
+  clerkImageUrl: null,
+  hideClerkImage: false,
+  attendanceVisibility: "PRIVATE" as const,
+  timeDisplayPref: "EVENT_LOCAL" as const,
   createdAt: new Date("2026-01-01"),
   updatedAt: new Date("2026-01-01"),
 };
@@ -209,7 +265,6 @@ export function buildStravaConnection(
     refreshToken: "refresh_token_xyz",
     expiresAt: new Date(Date.now() + 3600 * 1000),
     scope: "read,activity:read",
-    athleteData: { firstname: "Test", lastname: "Runner" },
     lastSyncAt: null,
     createdAt: new Date("2026-01-01"),
     updatedAt: new Date("2026-01-01"),
@@ -236,30 +291,9 @@ export function buildStravaActivity(
     city: null,
     matchedAttendanceId: null,
     matchDismissed: false,
+    fetchedAt: new Date("2026-01-01"),
     createdAt: new Date("2026-01-01"),
     updatedAt: new Date("2026-01-01"),
-    ...overrides,
-  };
-}
-
-/** Build an alert object with source relation for auto-issue tests. */
-export function buildAlert(overrides?: Record<string, unknown>) {
-  return {
-    id: "alert_123",
-    type: "STRUCTURE_CHANGE",
-    severity: "CRITICAL",
-    title: "HTML structure changed",
-    sourceId: "src_456",
-    context: {
-      previousHash: "abc123def456789012345678901234567890",
-      currentHash: "xyz789abc123456789012345678901234567890",
-    },
-    source: {
-      name: "hashnyc.com",
-      url: "https://hashnyc.com/hareline",
-      type: "HTML_SCRAPER",
-      enabled: true,
-    },
     ...overrides,
   };
 }

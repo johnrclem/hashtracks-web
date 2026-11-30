@@ -1,11 +1,12 @@
 "use server";
 
-import { Prisma } from "@/generated/prisma/client";
+import { isUniqueConstraintViolation } from "@/lib/prisma-errors";
 import { getOrCreateUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { createEventWithKennel } from "@/lib/event-write";
 import { getTodayUtcNoon, parseUtcNoonDate } from "@/lib/date";
 import { parseParticipationLevel } from "@/lib/format";
-import { buildStravaUrl } from "@/lib/strava/url";
+import { buildStravaUrl, extractStravaActivityId } from "@/lib/strava/url";
 import type { ActionResult } from "@/lib/actions";
 import { revalidatePath } from "next/cache";
 
@@ -109,16 +110,51 @@ export async function updateAttendance(
   if (data.stravaUrl && data.stravaUrl.length > 500) return { error: "Strava URL is too long (max 500 characters)" };
   if (data.notes && data.notes.length > 1000) return { error: "Notes are too long (max 1,000 characters)" };
 
-  await prisma.attendance.update({
-    where: { id: attendanceId },
-    data: {
-      ...(data.participationLevel !== undefined && {
-        participationLevel: parseParticipationLevel(data.participationLevel),
-      }),
-      ...(data.stravaUrl !== undefined && { stravaUrl: data.stravaUrl }),
-      ...(data.notes !== undefined && { notes: data.notes }),
-    },
-  });
+  // A URL the user types in replaces a Strava-attached one, so the link becomes
+  // theirs (kept on disconnect). Re-saving the dialog unchanged keeps the flag.
+  const stravaUrlChanged =
+    data.stravaUrl !== undefined && data.stravaUrl !== attendance.stravaUrl;
+  const newActivityId =
+    stravaUrlChanged && data.stravaUrl ? extractStravaActivityId(data.stravaUrl) : null;
+
+  await prisma.$transaction([
+    prisma.attendance.update({
+      where: { id: attendanceId },
+      data: {
+        ...(data.participationLevel !== undefined && {
+          participationLevel: parseParticipationLevel(data.participationLevel),
+        }),
+        ...(stravaUrlChanged && {
+          stravaUrl: data.stravaUrl,
+          stravaUrlAutoLinked: false,
+        }),
+        ...(data.notes !== undefined && { notes: data.notes }),
+      },
+    }),
+    // Keep the activity cache's link flag in step with the edited URL (the
+    // next sync rehydrates it from stravaUrl too; this avoids a stale window).
+    ...(stravaUrlChanged
+      ? [
+          prisma.stravaActivity.updateMany({
+            where: { matchedAttendanceId: attendanceId },
+            data: { matchedAttendanceId: null },
+          }),
+        ]
+      : []),
+    ...(newActivityId
+      ? [
+          prisma.stravaActivity.updateMany({
+            // Never take over an activity already linked to another attendance
+            where: {
+              stravaActivityId: newActivityId,
+              connection: { userId: user.id },
+              matchedAttendanceId: null,
+            },
+            data: { matchedAttendanceId: attendanceId },
+          }),
+        ]
+      : []),
+  ]);
 
   revalidatePath("/hareline");
   revalidatePath("/logbook");
@@ -271,7 +307,7 @@ export async function checkInWithStrava(
   await prisma.$transaction([
     prisma.attendance.update({
       where: { id: attendanceId },
-      data: { stravaUrl },
+      data: { stravaUrl, stravaUrlAutoLinked: true },
     }),
     prisma.stravaActivity.update({
       where: { id: stravaActivityDbId },
@@ -422,7 +458,7 @@ export async function confirmMismanAttendance(kennelAttendanceId: string): Promi
     return { success: true, attendanceId: attendance.id };
   } catch (e) {
     // Concurrent insert won the race — treat as idempotent success
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    if (isUniqueConstraintViolation(e)) {
       const raced = await prisma.attendance.findUnique({
         where: { userId_eventId: { userId: user.id, eventId: mismanRecord.eventId } },
       });
@@ -536,7 +572,8 @@ export async function searchEvents(params: {
       events = await prisma.event.findMany({
         where: {
           ...commonFilters,
-          kennelId: { in: kennelIds },
+          // #1023 step 5: include co-hosted events at any subscribed kennel.
+          eventKennels: { some: { kennelId: { in: kennelIds } } },
           date: { gte: windowStart, lte: todayNoon },
         },
         include: {
@@ -598,7 +635,7 @@ export async function declineMismanAttendance(kennelAttendanceId: string): Promi
     });
   } catch (e) {
     // Concurrent insert won the race — treat as idempotent success
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    if (isUniqueConstraintViolation(e)) {
       revalidatePath("/logbook");
       return { success: true };
     }
@@ -654,17 +691,16 @@ export async function createManualEvent(data: {
   if (data.notes && data.notes.length > 1000) return { error: "Notes are too long (max 1,000 characters)" };
 
   const result = await prisma.$transaction(async (tx) => {
-    const event = await tx.event.create({
-      data: {
-        kennelId: data.kennelId,
-        date: utcNoon,
-        title: data.title || null,
-        locationName: data.locationName || null,
-        isManualEntry: true,
-        submittedByUserId: user.id,
-        trustLevel: 3,
-        status: "CONFIRMED",
-      },
+    // Dual-write Event + primary EventKennel atomically (#1023 step 2).
+    const event = await createEventWithKennel(tx, {
+      kennelId: data.kennelId,
+      date: utcNoon,
+      title: data.title || null,
+      locationName: data.locationName || null,
+      isManualEntry: true,
+      submittedByUserId: user.id,
+      trustLevel: 3,
+      status: "CONFIRMED",
     });
 
     const attendance = await tx.attendance.create({

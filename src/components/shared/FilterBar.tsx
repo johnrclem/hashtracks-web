@@ -24,7 +24,7 @@ import { RegionFilterPopover } from "@/components/shared/RegionFilterPopover";
 import { DayOfWeekSelect } from "@/components/shared/DayOfWeekSelect";
 import { ClearFilterButton } from "@/components/shared/ClearFilterButton";
 import { KennelOptionLabel } from "@/components/kennels/KennelOptionLabel";
-import { toggleArrayItem } from "@/lib/format";
+import { toggleArrayItem, collectKennelFrequencies, type ScheduleSlot } from "@/lib/format";
 import { regionDisplayName } from "@/lib/region";
 import type { GeoState } from "@/hooks/useGeolocation";
 
@@ -34,6 +34,9 @@ interface FilterBarProps {
     region: string;
     scheduleDayOfWeek?: string | null;
     scheduleFrequency?: string | null;
+    /** #1390: multi-cadence schedule slots — when present, derive frequency
+     *  dropdown choices from these too so migrated kennels stay filterable. */
+    scheduleRules?: ScheduleSlot[] | null;
     id: string;
     latitude?: number | null;
     longitude?: number | null;
@@ -113,12 +116,16 @@ export function FilterBar({
     return Array.from(regionSet).sort((a, b) => a.localeCompare(b));
   }, [items]);
 
-  // Derive available frequencies
+  // Derive available frequencies — union of legacy `scheduleFrequency` flat
+  // fields AND any `scheduleRules`-derived labels (#1390). A migrated kennel
+  // with nulled flat fields must still surface its frequency in the dropdown.
   const frequencies = useMemo(() => {
     if (!onFrequencyChange) return [];
     const freqSet = new Set<string>();
     for (const i of items) {
-      if (i.scheduleFrequency) freqSet.add(i.scheduleFrequency);
+      for (const label of collectKennelFrequencies(i)) {
+        freqSet.add(label);
+      }
     }
     return Array.from(freqSet).sort((a, b) => a.localeCompare(b));
   }, [items, onFrequencyChange]);
@@ -186,31 +193,37 @@ export function FilterBar({
 
         {/* Region + Near Me + Filters button */}
         <div className="flex items-center gap-2">
-          <RegionFilterPopover
-            regions={regions}
-            selectedRegions={selectedRegions}
-            onRegionsChange={onRegionsChange}
-            enableCountryGrouping
-            trigger={
-              <Button
-                variant={selectedRegions.length > 0 ? "secondary" : "outline"}
-                size="sm"
-                className={`h-8 text-xs ${selectedRegions.length > 0 ? "border-primary/50" : ""}`}
-              >
-                {selectedRegions.length === 1
-                  ? regionDisplayName(selectedRegions[0])
-                  : "Region"}
-                {selectedRegions.length > 1 && (
-                  <Badge variant="secondary" className="ml-1 text-xs">
-                    {selectedRegions.length}
-                  </Badge>
-                )}
-                {selectedRegions.length > 0 && (
-                  <ClearFilterButton onClick={() => onRegionsChange([])} label="Clear region filter" />
-                )}
-              </Button>
-            }
-          />
+          <div className="relative inline-flex items-center">
+            <RegionFilterPopover
+              regions={regions}
+              selectedRegions={selectedRegions}
+              onRegionsChange={onRegionsChange}
+              enableCountryGrouping
+              trigger={
+                <Button
+                  variant={selectedRegions.length > 0 ? "secondary" : "outline"}
+                  size="sm"
+                  className={`h-8 text-xs ${selectedRegions.length > 0 ? "border-primary/50 pr-7" : ""}`}
+                >
+                  {selectedRegions.length === 1
+                    ? regionDisplayName(selectedRegions[0])
+                    : "Region"}
+                  {selectedRegions.length > 1 && (
+                    <Badge variant="secondary" className="ml-1 text-xs">
+                      {selectedRegions.length}
+                    </Badge>
+                  )}
+                </Button>
+              }
+            />
+            {selectedRegions.length > 0 && (
+              <ClearFilterButton
+                onClick={() => onRegionsChange([])}
+                label="Clear region filter"
+                className="absolute right-1 top-1/2 -translate-y-1/2"
+              />
+            )}
+          </div>
 
           <NearMeFilter
             nearMeDistance={nearMeDistance}
@@ -260,18 +273,24 @@ export function FilterBar({
             <>
               <div className="hidden sm:block w-px h-5 bg-border" />
               <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant={selectedFrequency ? "secondary" : "outline"}
-                    size="sm"
-                    className={`h-8 text-xs ${selectedFrequency ? "border-primary/50" : ""}`}
-                  >
-                    {selectedFrequency || "Frequency"}
-                    {selectedFrequency && (
-                      <ClearFilterButton onClick={() => onFrequencyChange?.("")} label="Clear frequency filter" />
-                    )}
-                  </Button>
-                </PopoverTrigger>
+                <div className="relative inline-flex items-center">
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant={selectedFrequency ? "secondary" : "outline"}
+                      size="sm"
+                      className={`h-8 text-xs ${selectedFrequency ? "border-primary/50 pr-7" : ""}`}
+                    >
+                      {selectedFrequency || "Frequency"}
+                    </Button>
+                  </PopoverTrigger>
+                  {selectedFrequency && (
+                    <ClearFilterButton
+                      onClick={() => onFrequencyChange?.("")}
+                      label="Clear frequency filter"
+                      className="absolute right-1 top-1/2 -translate-y-1/2"
+                    />
+                  )}
+                </div>
                 <PopoverContent className="w-44 p-0" align="start">
                   <Command>
                     <CommandList>
@@ -318,23 +337,29 @@ export function FilterBar({
             <>
               <div className="hidden sm:block w-px h-5 bg-border" />
               <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant={selectedKennels && selectedKennels.length > 0 ? "secondary" : "outline"}
-                    size="sm"
-                    className={`h-8 text-xs ${selectedKennels && selectedKennels.length > 0 ? "border-primary/50" : ""}`}
-                  >
-                    Kennel
-                    {selectedKennels && selectedKennels.length > 0 && (
-                      <Badge variant="secondary" className="ml-1 text-xs">
-                        {selectedKennels.length}
-                      </Badge>
-                    )}
-                    {selectedKennels && selectedKennels.length > 0 && (
-                      <ClearFilterButton onClick={() => onKennelsChange?.([])} label="Clear kennel filter" />
-                    )}
-                  </Button>
-                </PopoverTrigger>
+                <div className="relative inline-flex items-center">
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant={selectedKennels && selectedKennels.length > 0 ? "secondary" : "outline"}
+                      size="sm"
+                      className={`h-8 text-xs ${selectedKennels && selectedKennels.length > 0 ? "border-primary/50 pr-7" : ""}`}
+                    >
+                      Kennel
+                      {selectedKennels && selectedKennels.length > 0 && (
+                        <Badge variant="secondary" className="ml-1 text-xs">
+                          {selectedKennels.length}
+                        </Badge>
+                      )}
+                    </Button>
+                  </PopoverTrigger>
+                  {selectedKennels && selectedKennels.length > 0 && (
+                    <ClearFilterButton
+                      onClick={() => onKennelsChange?.([])}
+                      label="Clear kennel filter"
+                      className="absolute right-1 top-1/2 -translate-y-1/2"
+                    />
+                  )}
+                </div>
                 <PopoverContent className="w-72 p-0" align="start">
                   <Command>
                     <CommandInput placeholder="Search kennels..." />

@@ -93,7 +93,7 @@ function scrapeCurrentTrail(
   const trailMatch = /Trail\s*#(\d+)\s*:?\s*([^\n]+?)(?:\n|$)/i.exec(bodyText);
   if (!trailMatch) {
     errors.push("No current trail found on page");
-    parseErrors.push({ row: 0, section: "current_trail", error: "No current trail found on page", rawText: bodyText.slice(0, 2000), partialData: { kennelTag: "bfm" } });
+    parseErrors.push({ row: 0, section: "current_trail", error: "No current trail found on page", rawText: bodyText.slice(0, 2000), partialData: { kennelTags: ["bfm" ]} });
     return { events, errors, parseErrors };
   }
 
@@ -113,13 +113,25 @@ function scrapeCurrentTrail(
 
   if (!dateStr) {
     errors.push("Could not parse date from current trail");
-    parseErrors.push({ row: 0, section: "current_trail", field: "date", error: "Could not parse date from current trail", rawText: bodyText.slice(0, 2000), partialData: { kennelTag: "bfm" } });
+    parseErrors.push({ row: 0, section: "current_trail", field: "date", error: "Could not parse date from current trail", rawText: bodyText.slice(0, 2000), partialData: { kennelTags: ["bfm" ]} });
     return { events, errors, parseErrors };
   }
 
   const location = whereText ?? undefined;
   const hares = hareText ?? undefined;
-  const description = extractFunPart(bodyText.slice(trailMatch.index));
+  // #766: fold the "Bring:" checklist and the gather/chalk-talk timing into the
+  // description alongside the existing "The Fun Part:" prose. Neither has a typed
+  // home. The "When:" line is folded only when it carries a chalk-talk time
+  // (BFM's "7:00 PM gather, 7:30 PM chalk talk" convention) — that two-time split
+  // is the nuance the typed date/startTime can't express; a plain "7:00 PM
+  // gather" line is just the start time and is left out to avoid noise.
+  const bringText = extractBfmField(bodyText, /Bring:\s*/i);
+  const funPart = extractFunPart(bodyText.slice(trailMatch.index));
+  const descParts: string[] = [];
+  if (whenText && /chalk/i.test(whenText)) descParts.push(`When: ${whenText}`);
+  if (bringText) descParts.push(`Bring: ${bringText}`);
+  if (funPart) descParts.push(funPart);
+  const description = descParts.length > 0 ? descParts.join("\n\n") : undefined;
 
   let locationUrl: string | undefined;
   $("a[href]").each((_i, el) => {
@@ -138,7 +150,7 @@ function scrapeCurrentTrail(
 
   events.push({
     date: dateStr,
-    kennelTag: "bfm",
+    kennelTags: ["bfm"],
     runNumber,
     title: trailName,
     hares,
@@ -194,7 +206,7 @@ function scrapeUpcomingHares(
 
     events.push({
       date: dateStr,
-      kennelTag: "bfm",
+      kennelTags: ["bfm"],
       title: undefined,
       hares: harePart,
       sourceUrl: baseUrl,
@@ -237,7 +249,7 @@ async function scrapeSpecialEvents(
 
       events.push({
         date: dateStr,
-        kennelTag: "bfm",
+        kennelTags: ["bfm"],
         title,
         sourceUrl: specialUrl,
       });

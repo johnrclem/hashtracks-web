@@ -24,7 +24,7 @@ import type {
 } from "../types";
 import { hasAnyErrors } from "../types";
 import { safeFetch } from "../safe-fetch";
-import { parse12HourTime, stripHtmlTags } from "../utils";
+import { MONTHS_ZERO, parse12HourTime, stripHtmlTags } from "../utils";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
 import type { CheerioAPI, Cheerio } from "cheerio";
@@ -218,8 +218,7 @@ export function extractDFWEvents(
 
         const event: RawEventData = {
           date: dateStr,
-          kennelTag,
-          sourceUrl,
+          kennelTags: [kennelTag],          sourceUrl,
           ...(title && { title }),
           ...(hares && { hares }),
         };
@@ -259,6 +258,62 @@ const KENNEL_NAME_PATTERNS = [
 const DAY_PREFIX_PATTERN = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)/i;
 
 /**
+ * Hash-specific signals for accepting an <h1> as the event TITLE (#1768).
+ * Narrower than KENNEL_NAME_PATTERNS (which also matches bare city names like
+ * "Dallas"/"DFW") so a venue heading such as "Dallas Arboretum" can't hijack
+ * the title (Codex review). Every DFW kennel's event name carries one of these:
+ * "NODUH Hash", "Dallas Urban Hash", "Fort Worth Hash", "YAKH3" (→ "H3").
+ */
+const HASH_TITLE_PATTERNS = [/hash/i, /h[3-5]\b/i, /\bhhh\b/i];
+
+/** Long-form month + day + year regex for detail-page date headings. */
+const DETAIL_DATE_PATTERN =
+  /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})\b/i;
+
+/**
+ * Extract the canonical event date from a detail-page heading.
+ *
+ * Detail pages render the date as `<h2>Wednesday, April 22, 2026</h2>` (or
+ * occasionally in `<h1>`). This is the source of truth — the calendar grid
+ * cell can drift when a wide multi-day event (e.g. Texas Interhash) confuses
+ * cell-to-day-of-week alignment, mistagging events with the wrong date (#1155).
+ *
+ * Returns ISO `YYYY-MM-DD` (UTC) or undefined if no parseable heading is found.
+ */
+export function extractDetailPageDate($: CheerioAPI): string | undefined {
+  const candidates: string[] = [];
+  $("h2").each((_i, el) => {
+    candidates.push($(el).text().trim());
+  });
+  $("h1").each((_i, el) => {
+    candidates.push($(el).text().trim());
+  });
+
+  for (const text of candidates) {
+    if (!text || !DAY_PREFIX_PATTERN.test(text)) continue;
+    const match = DETAIL_DATE_PATTERN.exec(text);
+    if (!match) continue;
+    const month = MONTHS_ZERO[match[1].toLowerCase()];
+    const day = Number.parseInt(match[2], 10);
+    const year = Number.parseInt(match[3], 10);
+    if (day < 1 || day > 31) continue;
+    // Date.UTC silently normalizes overflowed inputs (Feb 31 → Mar 3); reject
+    // those rather than mis-key downstream merge/fingerprint logic.
+    const candidate = new Date(Date.UTC(year, month, day, 12, 0, 0));
+    if (
+      candidate.getUTCFullYear() !== year ||
+      candidate.getUTCMonth() !== month ||
+      candidate.getUTCDate() !== day
+    ) {
+      continue;
+    }
+    return candidate.toISOString().split("T")[0];
+  }
+
+  return undefined;
+}
+
+/**
  * Extract a venue name from the detail page headings.
  *
  * Looks at <h2> text (skipping date-like headings), then falls back to <h1>.
@@ -280,11 +335,70 @@ function extractVenueName($: CheerioAPI): string | undefined {
     if (DAY_PREFIX_PATTERN.test(text)) continue;
     // Skip kennel name headings
     if (KENNEL_NAME_PATTERNS.some((p) => p.test(text))) continue;
+    // Skip event-name headings carrying a hash signal — a heading that
+    // qualifies as a title is never a venue. The \b-anchored KENNEL_NAME_PATTERNS
+    // miss concatenated acronyms like "YAKH3" (no boundary between K-H-3), so
+    // without this the bare <h1>YAKH3</h1> leaked in as a venue prefix (#1826).
+    if (HASH_TITLE_PATTERNS.some((p) => p.test(text))) continue;
     // Skip run number headings
     if (/Hash Run No/i.test(text)) continue;
     return text;
   }
 
+  return undefined;
+}
+
+/**
+ * Extract the event-name title from a detail-page heading (#1768).
+ *
+ * Detail pages render the event name in <h1> (e.g. "NODUH Hash", "Dallas Urban
+ * Hash") — separate from the date <h2> and the "Hash Run No N" <h3>. Without
+ * this, the adapter left `title` undefined and merge synthesized the
+ * "NODUHHH Trail #N" placeholder.
+ *
+ * Only event-name headings are titles: those carry a hash signal
+ * (`HASH_TITLE_PATTERNS` — "Hash"/"H3"/"HHH"). A bare venue heading like
+ * "Twin Peaks" or a city-named venue like "Dallas Arboretum" does NOT match and
+ * is left to `extractVenueName`, so it never hijacks the event title. Date-like
+ * and run-number headings are skipped too.
+ */
+function extractDetailPageTitle($: CheerioAPI): string | undefined {
+  let title: string | undefined;
+  $("h1").each((_i, el) => {
+    if (title) return;
+    const text = $(el).text().trim();
+    if (!text || DAY_PREFIX_PATTERN.test(text)) return;
+    if (/Hash Run No/i.test(text)) return;
+    if (!HASH_TITLE_PATTERNS.some((p) => p.test(text))) return;
+    title = text;
+  });
+  return title;
+}
+
+/**
+ * Map a "TURDs? (Dogs)" detail-page value to the structured dogFriendly
+ * boolean (#1770). Affirmative values ("Yes", "OK on a leash …") → true;
+ * explicit negatives ("No", "No dogs", "Not allowed") → false. Anything the
+ * heuristic doesn't recognize returns `null` (unknown) — it must NOT fail open
+ * to `true`, or an ambiguous/negative value would publish a dog-hostile trail
+ * as dog-friendly (Codex review). The "Nothing yet" placeholder never reaches
+ * here (filtered by the value guard in parseDFWDetailPage).
+ *
+ * The boolean intentionally drops nuanced caveats like "OK on a leash - for
+ * their own safety"; a verbatim `dogPolicy` text field is a cycle-15 follow-up.
+ * Returns `undefined` (not null) for unrecognized values so the merge pipeline
+ * preserves any existing value rather than treating it as an explicit clear.
+ */
+function parseDogFriendly(value: string): boolean | undefined {
+  const v = value.trim().toLowerCase();
+  // Negatives win first: "No dogs, even on leash" must be false, not true
+  // (Codex review — leash mention alone is not an affirmative signal).
+  if (/^no\b/.test(v) || v.includes("no dog") || v.includes("not allow") || v.includes("not permit")) {
+    return false;
+  }
+  if (v.includes("leash") || /^(?:yes|ok|sure|welcome|allowed)\b/.test(v)) {
+    return true;
+  }
   return undefined;
 }
 
@@ -295,19 +409,81 @@ function extractVenueName($: CheerioAPI): string | undefined {
  *   - Time: "7:00 PM"
  *   - Start address: "Sam Houston Trail Park, Irving"
  *   - Hares: "Casting Cooch"
+ *   - Hash cash: "$7.00 cash - Paypal $7 ..." (verbatim, no cleanup — see #1151)
+ *   - Description: free-form prose
  *   - Hash Run No NNN (in <h3>)
+ *   - Canonical date in <h2> (e.g. "Wednesday, April 22, 2026") — see #1155
  */
+/**
+ * Trailing US "<state> <zip>" matcher (e.g. " Tx 76040"). The two-letter state
+ * and 5-digit zip are the only unambiguous anchors in a comma-less address, so
+ * we leave the street/city boundary alone. Every quantifier is bounded (`\s{1,4}`,
+ * no unbounded `\s+`/`.*`) so the match is provably linear — clear of the
+ * ReDoS-shape analyzer (Sonar S5852).
+ */
+const STATE_ZIP_TAIL_RE = /\s([A-Za-z]{2})\s{1,4}(\d{5}(?:-\d{4})?)$/;
+
+/**
+ * Valid USPS state/territory codes. The matched two-letter token must be a real
+ * state before we treat the tail as "City ST ZIP" — otherwise a stray two-letter
+ * word before a zip ("… in 90210", "PO Box 12 in 90210") would be miscapitalized
+ * into a bogus state (codex review).
+ */
+const US_STATE_CODES = new Set([
+  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+  "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+  "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+  "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+  "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+  "DC", "PR", "VI", "GU", "AS", "MP",
+]);
+
+/**
+ * Normalize an inline, comma-less, lowercase-state address tail so it reads
+ * ", ST 12345" — e.g. "309 Maloney Court Euless Tx 76040" →
+ * "309 Maloney Court Euless, TX 76040". DFW's source publishes some addresses
+ * this way; without the comma + uppercase state the downstream "complete US
+ * address" guards in `suppressRedundantCity` (merge.ts) and `getLocationDisplay`
+ * miss it, so a reverse-geocoded city ("Rowlett, TX") gets appended and the map
+ * pin lands ~20 mi away in the wrong DFW city (#2020). Idempotent on
+ * already-formatted "City, TX 12345" input.
+ */
+export function normalizeStateZipTail(location: string): string {
+  const loc = location.trim();
+  const m = STATE_ZIP_TAIL_RE.exec(loc);
+  if (!m) return loc;
+  const state = m[1].toUpperCase();
+  if (!US_STATE_CODES.has(state)) return loc;
+  // Trim trailing spaces/commas procedurally (a regex `/[\s,]+$/` trips the
+  // ReDoS-shape analyzer even though it's linear — Sonar S5852).
+  let end = m.index;
+  while (end > 0 && " \t,".includes(loc[end - 1])) end--;
+  const prefix = loc.slice(0, end);
+  if (!prefix) return loc;
+  return `${prefix}, ${state} ${m[2]}`;
+}
+
 export function parseDFWDetailPage($: CheerioAPI): {
+  title?: string;
   startTime?: string;
   location?: string;
   hares?: string;
   runNumber?: number;
+  description?: string;
+  cost?: string;
+  date?: string;
+  dogFriendly?: boolean;
 } {
   const result: {
+    title?: string;
     startTime?: string;
     location?: string;
     hares?: string;
     runNumber?: number;
+    description?: string;
+    cost?: string;
+    date?: string;
+    dogFriendly?: boolean;
   } = {};
 
   // Extract fields from <h5><em>Label:</em> Value</h5> pattern. Multi-line
@@ -331,11 +507,41 @@ export function parseDFWDetailPage($: CheerioAPI): {
     if (label.startsWith("time:")) {
       result.startTime = parse12HourTime(value);
     } else if (label.startsWith("start address:")) {
-      result.location = value;
+      // Multi-line addresses keep ", " separators (#520), but a blank line or
+      // trailing space before a break can leave a stray " ," (#1769); drop the
+      // whitespace before the comma without collapsing the address fields.
+      result.location = value.replace(/\s+,/g, ",");
     } else if (label.startsWith("hares:") || label.startsWith("hare:")) {
       result.hares = value;
+    } else if (label.startsWith("hash cash:")) {
+      // Verbatim — issue authors explicitly call this out (#1151). Use
+      // rawValue (no run-collapsing) so payment instructions and embedded
+      // separators are preserved as the source published them.
+      result.cost = rawValue.replace(/^[\s:,]+/, "").trim();
+    } else if (label.startsWith("description:")) {
+      // Prose, not an address: join source line breaks with spaces, not ", "
+      // (#1769). The shared ", " separator injected "line1., , line2." comma
+      // artifacts into descriptions. Re-strip with a space separator and
+      // collapse the resulting whitespace runs.
+      result.description = stripHtmlTags($h5Clone.html() ?? "", " ")
+        .replace(/^[\s:,]+/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    } else if (label.startsWith("turds")) {
+      // "TURDs? (Dogs): Yes" / "OK on a leash - for their own safety" / "No".
+      // Map to the structured dogFriendly boolean (#1770). "Nothing yet" is
+      // already filtered by the value guard above. Ambiguous values return
+      // undefined → leave the field unset (preserve existing) rather than clear.
+      const dog = parseDogFriendly(value);
+      if (dog !== undefined) result.dogFriendly = dog;
     }
   });
+
+  const detailTitle = extractDetailPageTitle($);
+  if (detailTitle) result.title = detailTitle;
+
+  const detailDate = extractDetailPageDate($);
+  if (detailDate) result.date = detailDate;
 
   const h3Text = $("h3").first().text().trim();
   const runMatch = h3Text.match(/Hash Run No\s*(\d+)/i);
@@ -360,6 +566,7 @@ export function parseDFWDetailPage($: CheerioAPI): {
         result.location = `${venueName}, ${result.location}`;
       }
     }
+    result.location = normalizeStateZipTail(result.location);
   }
 
   return result;
@@ -372,35 +579,79 @@ const DETAIL_BATCH_DELAY = 300;
 
 const USER_AGENT = "Mozilla/5.0 (compatible; HashTracks-Scraper)";
 
+/** Default forward window when the caller passes no `days` (days fallback). */
+const DEFAULT_FORWARD_DAYS = 90;
+/** Cap on monthly calendar pages fetched per scrape (≈ one year forward). */
+const MAX_MONTHS_AHEAD = 13;
+
+/**
+ * Return the current year/month in the DFW (America/Chicago) timezone.
+ * The DFW calendar runs on local time, so using UTC month boundaries would
+ * roll into the "next" month several hours early on the last evening of a
+ * month, causing the adapter to miss events still live on the current-month
+ * page (CodeRabbit review).
+ */
+function getDfwLocalYearMonth(now: Date): { year: number; month: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "numeric",
+  }).formatToParts(now);
+  const year = Number(parts.find((p) => p.type === "year")?.value);
+  const month = Number(parts.find((p) => p.type === "month")?.value) - 1; // 0-indexed
+  return { year, month };
+}
+
+/**
+ * Enumerate the (year, month) calendar pages to fetch for a forward `days`
+ * window starting from `now` (#1767). Always runs forward — the current month
+ * plus enough following months to cover the window. `+1` accounts for the
+ * partial month at the far edge; clamped to [2, MAX_MONTHS_AHEAD] so a small
+ * window still fetches current+next and a huge one can't fan out unbounded.
+ * Uses DFW-local (America/Chicago) month boundaries (#1767 CodeRabbit).
+ */
+export function computeForwardMonths(
+  now: Date,
+  days: number,
+): { year: number; month: number }[] {
+  const { year: currentYear, month: currentMonth } = getDfwLocalYearMonth(now);
+  const monthsToFetch = Math.min(
+    MAX_MONTHS_AHEAD,
+    Math.max(2, Math.ceil(days / 30) + 1),
+  );
+  return Array.from({ length: monthsToFetch }, (_v, i) => {
+    const offset = currentMonth + i;
+    return { year: currentYear + Math.floor(offset / 12), month: offset % 12 };
+  });
+}
+
 /**
  * DFW Hash House Harriers Calendar Adapter
  *
- * Scrapes current month + next month from the PHP calendar at dfwhhh.org,
- * then enriches events with time/location from individual detail pages.
+ * Scrapes a forward window of monthly PHP calendar pages at dfwhhh.org (sized
+ * from `options.days`), then enriches events with time/location from individual
+ * detail pages. The window only ever runs forward from the current month; past
+ * months are not refetched and the source's `upcomingOnly` config keeps the
+ * reconciler from cancelling historical events (#1263).
  */
 export class DFWHashAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
   async fetch(
     _source: Source,
-    _options?: { days?: number },
+    options?: { days?: number },
   ): Promise<ScrapeResult> {
-    const now = new Date();
-    const currentMonth = now.getUTCMonth();
-    const currentYear = now.getUTCFullYear();
-
-    // Next month (handles year rollover)
-    const nextMonth = (currentMonth + 1) % 12;
-    const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
-
-    const months = [
-      { year: currentYear, month: currentMonth },
-      { year: nextYear, month: nextMonth },
-    ];
+    // Honor options.days (#1767): the DFW source publishes biweekly runs months
+    // ahead (16 NODUH runs out to December), so a current+next-month window
+    // dropped everything past ~6 weeks. Past months are never refetched.
+    const months = computeForwardMonths(
+      new Date(),
+      options?.days ?? DEFAULT_FORWARD_DAYS,
+    );
 
     const fetchStart = Date.now();
 
-    // Fetch both months concurrently
+    // Fetch all months in the forward window concurrently
     const results = await Promise.allSettled(
       months.map(async ({ year, month }) => {
         const url = buildDFWMonthUrl(year, month);
@@ -476,10 +727,27 @@ export class DFWHashAdapter implements SourceAdapter {
           const detail = parseDFWDetailPage($detail);
           const evt = batch[b].event;
 
+          // Canonical event name from the detail page (#1768) — used when the
+          // calendar grid yielded no title, so merge uses "NODUH Hash" instead
+          // of synthesizing the "NODUHHH Trail #N" placeholder. Don't clobber a
+          // real grid title (e.g. a special-run name) that was extracted from
+          // the cell (CodeRabbit review).
+          if (detail.title && !evt.title) evt.title = detail.title;
           if (detail.startTime) evt.startTime = detail.startTime;
           if (detail.location) evt.location = detail.location;
           if (detail.runNumber) evt.runNumber = detail.runNumber;
           if (detail.hares) evt.hares = detail.hares;
+          if (detail.description) evt.description = detail.description;
+          if (detail.cost) evt.cost = detail.cost;
+          if (detail.dogFriendly !== undefined) evt.dogFriendly = detail.dogFriendly;
+          // Detail-page date is canonical — overrides the grid cell date when
+          // they disagree. Calendar grid can drift on multi-day cells (#1155).
+          if (detail.date && detail.date !== evt.date) {
+            console.warn(
+              `[dfw-hash] date override for run #${detail.runNumber ?? "?"}: grid=${evt.date} → detail=${detail.date}`,
+            );
+            evt.date = detail.date;
+          }
 
           detailFetched++;
         } else {

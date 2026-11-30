@@ -1,6 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { applyDateWindow, fetchHTMLPage, normalizeHaresField, validateSourceConfig } from "../utils";
+import { safeFetch } from "../safe-fetch";
 
 /**
  * Shared adapter for goHash.app-hosted kennel sites.
@@ -11,7 +12,7 @@ import { applyDateWindow, fetchHTMLPage, normalizeHaresField, validateSourceConf
  * containing the runs array. There is also a
  * `<script type="application/ld+json">` SportsEvent schema as a safety
  * net — we prefer `__INITIAL_STATE__` because it has richer fields
- * (run_number, runsite_url, runsite_links).
+ * (run_number, location_url, location_links, run_type_pricing, notes).
  *
  * Runs shape inside `__INITIAL_STATE__.runs.runs[]`:
  *
@@ -19,12 +20,15 @@ import { applyDateWindow, fetchHTMLPage, normalizeHaresField, validateSourceConf
  *       run_number: 3167,
  *       run_date: "2026-04-13",        // already ISO
  *       run_name: "..." | null,
- *       run_group: "..." | null,
- *       run_group_label: "..." | null,
+ *       run_group: "<uuid>" | null,    // opaque grouping id — NOT a title
+ *       run_group_label: "Founders" | null,
  *       hare: "5 Minutes",             // string (may contain commas)
- *       runsite: "Kali Corner",
- *       runsite_url: "https://maps.app.goo.gl/...",
- *       runsite_links: [{ kind: "google", url: "...", label: "Google Maps" }, ...],
+ *       location: "Kali Corner",
+ *       location_url: "https://maps.app.goo.gl/...",
+ *       location_links: [{ kind: "google", url: "...", label: "Google Maps" }, ...],
+ *       notes: "..." | null,
+ *       run_type_pricing: [{ label: "Guest", amount: 30 }] | null,
+ *       pricing_currency: "MYR",
  *     }
  *
  * **Config shape** (`source.config`):
@@ -34,8 +38,13 @@ import { applyDateWindow, fetchHTMLPage, normalizeHaresField, validateSourceConf
  * If `harelinePath` is omitted the adapter defaults to `/hareline/upcoming`
  * appended to `source.url`.
  *
- * Used by: Penang H3 (penanghash3.org, 1965, 3rd-oldest in the world) and
- * Hash House Harriets Penang (hashhouseharrietspenang.com, 1972).
+ * A tenant whose hareline page renders client-side (no `runs` in the SSR
+ * state, or no state at all) is read through goHash's site API instead; see
+ * `fetchGoHashApiRuns`.
+ *
+ * Used by: Mother Hash (motherhash.org), KL Full Moon (klfullmoonhash.com),
+ * Penang H3 (penanghash3.org, 1965, 7th-oldest in the world) and Hash House
+ * Harriets Penang (hashhouseharrietspenang.com, 1972).
  */
 
 export interface GoHashConfig {
@@ -44,23 +53,33 @@ export interface GoHashConfig {
   harelinePath?: string;
 }
 
-interface GoHashRunSiteLink {
+export interface GoHashRunSiteLink {
   id?: string;
   label?: string;
   kind?: string;
   url?: string;
 }
 
-interface GoHashRun {
+export interface GoHashRunPricing {
+  label?: string;
+  amount?: number;
+}
+
+export interface GoHashRun {
   run_number?: number;
   run_date?: string;
   run_name?: string | null;
   run_group?: string | null;
   run_group_label?: string | null;
   hare?: string | null;
-  runsite?: string | null;
-  runsite_url?: string | null;
-  runsite_links?: GoHashRunSiteLink[] | null;
+  location?: string | null;
+  location_url?: string | null;
+  location_links?: GoHashRunSiteLink[] | null;
+  notes?: string | null;
+  // Present in the payload but intentionally NOT extracted (flat guest fee
+  // lives on Kennel.hashCash — see parseGoHashRun). Typed for completeness.
+  run_type_pricing?: GoHashRunPricing[] | null;
+  pricing_currency?: string | null;
 }
 
 interface GoHashInitialState {
@@ -145,7 +164,7 @@ export function parseGoHashRun(
   config: GoHashConfig,
   sourceUrl: string,
 ): RawEventData | null {
-  const rawDate = run.run_date?.trim();
+  const rawDate = typeof run.run_date === "string" ? run.run_date.trim() : undefined;
   if (!rawDate) return null;
   // Expect ISO date "YYYY-MM-DD" — validate strictly
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDate);
@@ -153,12 +172,12 @@ export function parseGoHashRun(
 
   const hares = normalizeHaresField(run.hare);
 
-  const location = run.runsite?.trim() || undefined;
-  const locationUrl = run.runsite_url?.trim() || undefined;
+  const location = run.location?.trim() || undefined;
+  const locationUrl = run.location_url?.trim() || undefined;
 
   const externalLinks: { url: string; label: string }[] = [];
-  if (Array.isArray(run.runsite_links)) {
-    for (const link of run.runsite_links) {
+  if (Array.isArray(run.location_links)) {
+    for (const link of run.location_links) {
       if (!link?.url || typeof link.url !== "string") continue;
       // Skip the one that already landed in locationUrl
       if (link.url === locationUrl) continue;
@@ -169,22 +188,65 @@ export function parseGoHashRun(
     }
   }
 
-  const title = [run.run_name, run.run_group_label, run.run_group]
+  // `run_group` is an opaque UUID (e.g. "cda839a5-…") — only `run_name` and
+  // `run_group_label` are human-readable. Never let the UUID become a title;
+  // when both are empty, leave title undefined so merge.ts synthesizes
+  // "<Kennel> Trail #N".
+  const title = [run.run_name, run.run_group_label]
     .find((s) => typeof s === "string" && s.trim().length > 0)
     ?.trim();
 
+  const description = run.notes?.trim() || undefined;
+
+  // NOTE: `run_type_pricing` (e.g. [{ label: "Guest", amount: 30 }]) +
+  // `pricing_currency` are available here. We deliberately do NOT emit a
+  // per-event `cost` because the guest fee is a flat kennel-level amount that
+  // lives on Kennel.hashCash (two-tier cost convention). Wire per-event cost
+  // here only if a source starts varying the fee by run.
+
   return {
     date: rawDate,
-    kennelTag: config.kennelTag,
+    kennelTags: [config.kennelTag],
     runNumber: Number.isFinite(run.run_number) ? (run.run_number as number) : undefined,
     title,
     hares,
     location,
     locationUrl,
+    description,
     startTime: config.startTime,
     sourceUrl,
     externalLinks: externalLinks.length > 0 ? externalLinks : undefined,
   };
+}
+
+const API_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)",
+  Accept: "application/json",
+};
+
+async function fetchJson(url: string): Promise<unknown> {
+  const res = await safeFetch(url, { headers: API_HEADERS });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
+  return res.json();
+}
+
+/**
+ * Upcoming runs from goHash's site API, which the SPA itself calls:
+ * `/api/site/kennel` names the tenant's kennel slug, and
+ * `/api/site/kennels/{slug}/runs?direction=upcoming` lists its runs in the same
+ * shape as `__INITIAL_STATE__.runs.runs`. Used when a tenant's hareline page
+ * renders client-side (Harriets Penang, 2026-11: the SSR state holds only
+ * `detection`). Throws on any unexpected payload.
+ */
+async function fetchGoHashApiRuns(origin: string): Promise<GoHashRun[]> {
+  const kennelBody = (await fetchJson(`${origin}/api/site/kennel`)) as { kennel?: { slug?: unknown } } | null;
+  const slug = kennelBody?.kennel?.slug;
+  if (typeof slug !== "string" || !slug) throw new Error("no kennel slug in /api/site/kennel");
+  const runsBody = (await fetchJson(
+    `${origin}/api/site/kennels/${encodeURIComponent(slug)}/runs?direction=upcoming`,
+  )) as { runs?: unknown } | null;
+  if (!Array.isArray(runsBody?.runs)) throw new Error(`no runs array from the ${slug} runs API`);
+  return runsBody.runs.filter((r): r is GoHashRun => typeof r === "object" && r !== null);
 }
 
 /** Resolve the full hareline URL the adapter should fetch. */
@@ -217,16 +279,26 @@ export class GoHashAdapter implements SourceAdapter {
     const page = await fetchHTMLPage(url);
     if (!page.ok) return page.result;
 
-    const state = extractInitialState(page.html);
-    if (!state) {
-      const message = "GoHashAdapter: __INITIAL_STATE__ not found in page HTML";
-      const errorDetails: ErrorDetails = {
-        parse: [{ row: 0, error: message, rawText: page.html.slice(0, 500) }],
-      };
-      return { events: [], errors: [message], errorDetails };
+    // An SSR page carries the runs (an empty array is a real empty hareline). A
+    // client-rendered one carries no `runs`, or no state at all, so read the
+    // site API instead and fail loud if that breaks too, rather than report a
+    // silent 0 events.
+    let rawRuns = extractInitialState(page.html)?.runs?.runs;
+    let fetchMethod = "gohash-initial-state";
+    if (!Array.isArray(rawRuns)) {
+      try {
+        rawRuns = await fetchGoHashApiRuns(new URL(url).origin);
+        fetchMethod = "gohash-site-api";
+      } catch (err) {
+        const message = `GoHashAdapter: no runs in the page state and the site API failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`;
+        const errorDetails: ErrorDetails = {
+          parse: [{ row: 0, error: message, rawText: page.html.slice(0, 500) }],
+        };
+        return { events: [], errors: [message], errorDetails };
+      }
     }
-
-    const rawRuns = state.runs?.runs ?? [];
     const events: RawEventData[] = [];
     let skipped = 0;
     for (const run of rawRuns) {
@@ -242,7 +314,7 @@ export class GoHashAdapter implements SourceAdapter {
         errors: [],
         structureHash: page.structureHash,
         diagnosticContext: {
-          fetchMethod: "gohash-initial-state",
+          fetchMethod,
           runsFound: rawRuns.length,
           runsSkipped: skipped,
           eventsParsed: events.length,

@@ -15,7 +15,7 @@ describe("validateSourceConfig", () => {
       expect(validateSourceConfig("HASHREGO", undefined)).toEqual([]);
     });
 
-    it.each(["GOOGLE_SHEETS", "MEETUP", "RSS_FEED", "STATIC_SCHEDULE"])(
+    it.each(["GOOGLE_SHEETS", "MEETUP", "RSS_FEED", "STATIC_SCHEDULE", "FACEBOOK_HOSTED_EVENTS"])(
       "rejects null config for %s",
       (type) => {
         const errors = validateSourceConfig(type, null);
@@ -24,7 +24,7 @@ describe("validateSourceConfig", () => {
       },
     );
 
-    it.each(["GOOGLE_SHEETS", "MEETUP", "RSS_FEED", "STATIC_SCHEDULE"])(
+    it.each(["GOOGLE_SHEETS", "MEETUP", "RSS_FEED", "STATIC_SCHEDULE", "FACEBOOK_HOSTED_EVENTS"])(
       "rejects undefined config for %s",
       (type) => {
         const errors = validateSourceConfig(type, undefined);
@@ -83,11 +83,11 @@ describe("validateSourceConfig", () => {
         kennelPatterns: [["only one"]],
       });
       expect(errors).toHaveLength(1);
-      expect(errors[0]).toContain("[regex, tag] pair");
+      expect(errors[0]).toContain("must be a [regex, tag");
     });
 
     it.each([
-      [[[123, "TAG"]], "must be strings"],
+      [[[123, "TAG"]], "regex must be a string"],
       [[["^EWH3", "  "]], "cannot be empty"],
       [[["[invalid(", "TAG"]], "invalid regex"],
       [[["(a+)+$", "TAG"]], "catastrophic backtracking"],
@@ -97,6 +97,36 @@ describe("validateSourceConfig", () => {
       });
       expect(errors).toHaveLength(1);
       expect(errors[0]).toContain(expectedMsg);
+    });
+
+    // #1023 step 4: multi-kennel array tag values — gated by source type
+    it("accepts a multi-kennel array tag pattern for GOOGLE_CALENDAR (migrated to matchKennelPatterns)", () => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", {
+        kennelPatterns: [["Cherry City.*OH3", ["cch3-or", "oh3"]]],
+      });
+      expect(errors).toEqual([]);
+    });
+
+    it.each(["MEETUP", "ICAL_FEED", "HTML_SCRAPER", "RSS_FEED"])(
+      "rejects a multi-kennel array tag pattern for non-migrated source type %s",
+      (type) => {
+        const errors = validateSourceConfig(type, {
+          kennelPatterns: [["X", ["a", "b"]]],
+        });
+        expect(errors.some((e) => e.includes("multi-kennel array tags are not supported"))).toBe(true);
+      },
+    );
+
+    it.each([
+      [[[".*", []]], "multi-kennel tag array cannot be empty"],
+      [[[".*", ["valid", ""]]], "each multi-kennel tag must be a non-empty string"],
+      [[[".*", ["valid", 123]]], "each multi-kennel tag must be a non-empty string"],
+      [[[".*", 42]], "tag must be a string or string[]"],
+    ])("rejects invalid multi-kennel tag value: %s", (patterns, expectedMsg) => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", {
+        kennelPatterns: patterns,
+      });
+      expect(errors.some((e) => e.includes(expectedMsg))).toBe(true);
     });
 
     it("collects multiple errors", () => {
@@ -146,6 +176,45 @@ describe("validateSourceConfig", () => {
   });
 
   // ---------------------------------------------------------------------------
+  // silentlySkipPatterns validation (#1739 — object-array rules)
+  // ---------------------------------------------------------------------------
+
+  describe("silentlySkipPatterns validation", () => {
+    it("accepts valid rules across all source types", () => {
+      const config = {
+        silentlySkipPatterns: [
+          { pattern: "^LYNNE OFF$", field: "title" },
+          { pattern: String.raw`\bno\s+run\b`, field: "location" },
+          { pattern: "deprecated", unlessHashSignal: true },
+          { pattern: "^DeMon" }, // field defaults to title
+        ],
+        defaultKennelTag: "abqh3",
+      };
+      expect(validateSourceConfig("GOOGLE_CALENDAR", config)).toEqual([]);
+      expect(validateSourceConfig("MEETUP", { ...config, groupUrlname: "x", kennelTag: "y" })).toEqual([]);
+    });
+
+    it("rejects a non-array value", () => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", { silentlySkipPatterns: "nope" });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("must be an array");
+    });
+
+    it.each([
+      [{ field: "title" }, "required non-empty string"],
+      [{ pattern: "" }, "required non-empty string"],
+      [{ pattern: "[broken(" }, "invalid regex"],
+      [{ pattern: "(x+x+)+y" }, "catastrophic backtracking"],
+      [{ pattern: "ok", field: "venue" }, "must be one of"],
+      [{ pattern: "ok", unlessHashSignal: "yes" }, "must be a boolean"],
+      ["not-an-object", 'must be an object with a "pattern" string'],
+    ])("rejects malformed rule %#", (rule, expectedMsg) => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", { silentlySkipPatterns: [rule] });
+      expect(errors.some((e) => e.includes(expectedMsg))).toBe(true);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // titleHarePattern validation (single string, not array)
   // ---------------------------------------------------------------------------
 
@@ -178,6 +247,62 @@ describe("validateSourceConfig", () => {
       });
       expect(errors).toHaveLength(1);
       expect(errors[0]).toContain("must be a string");
+    });
+
+    it("accepts an array of titleHarePattern strings (Stuttgart/Copenhagen shape)", () => {
+      expect(validateSourceConfig("GOOGLE_CALENDAR", {
+        titleHarePattern: [String.raw`^a(.+)$`, String.raw`^b(.+)$`],
+      })).toEqual([]);
+    });
+
+    it("rejects an array titleHarePattern with a non-string element", () => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", {
+        titleHarePattern: ["ok", 123],
+      });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("titleHarePattern[1]");
+    });
+
+    it("rejects an array titleHarePattern with a ReDoS element", () => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", {
+        titleHarePattern: ["(a+a+)+$"],
+      });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("catastrophic backtracking");
+    });
+  });
+
+  describe("titleLocationPattern validation", () => {
+    it("accepts a valid string titleLocationPattern", () => {
+      expect(validateSourceConfig("GOOGLE_CALENDAR", {
+        titleLocationPattern: String.raw`\s+-\s+(\S.*)$`,
+      })).toEqual([]);
+    });
+
+    it("accepts an array of titleLocationPattern strings", () => {
+      expect(validateSourceConfig("GOOGLE_CALENDAR", {
+        titleLocationPattern: [String.raw`\s+-\s+(\S.*)$`, String.raw`(\d+\s+.+)$`],
+      })).toEqual([]);
+    });
+
+    it("rejects an invalid regex titleLocationPattern", () => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", {
+        titleLocationPattern: "[broken(",
+      });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("invalid regex");
+    });
+  });
+
+  describe("alwaysStripTitleHareSpan validation", () => {
+    it("accepts a boolean", () => {
+      expect(validateSourceConfig("GOOGLE_CALENDAR", { alwaysStripTitleHareSpan: true })).toEqual([]);
+    });
+
+    it("rejects a non-boolean", () => {
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", { alwaysStripTitleHareSpan: "yes" });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("must be a boolean");
     });
   });
 
@@ -280,6 +405,132 @@ describe("validateSourceConfig", () => {
       });
       expect(errors).toHaveLength(1);
       expect(errors[0]).toContain(expectedMsg);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // locationOmitIfMatches validation
+  // ---------------------------------------------------------------------------
+
+  describe("locationOmitIfMatches validation", () => {
+    const baseHtmlConfig = {
+      containerSelector: "table",
+      rowSelector: "tr",
+      columns: { date: "td:nth-child(2)" },
+      defaultKennelTag: "bristolh3",
+    };
+
+    it("accepts valid pattern array", () => {
+      const config = {
+        ...baseHtmlConfig,
+        locationOmitIfMatches: [
+          String.raw`^t\.?b\.?[ad]\.?$`,
+          String.raw`^hare\s+wanted\.?$`,
+        ],
+      };
+      expect(validateSourceConfig("HTML_SCRAPER", config)).toEqual([]);
+    });
+
+    it("rejects non-array locationOmitIfMatches", () => {
+      const errors = validateSourceConfig("HTML_SCRAPER", {
+        ...baseHtmlConfig,
+        locationOmitIfMatches: "not an array",
+      });
+      expect(errors.some((e) => e.includes("locationOmitIfMatches"))).toBe(true);
+      expect(errors.some((e) => e.includes("must be an array"))).toBe(true);
+    });
+
+    it.each([
+      [["[broken("], "invalid regex"],
+      [[123], "must be a string"],
+      [["(x+x+)+y"], "catastrophic backtracking"],
+    ])("rejects invalid locationOmitIfMatches entry: %s", (patterns, expectedMsg) => {
+      const errors = validateSourceConfig("HTML_SCRAPER", {
+        ...baseHtmlConfig,
+        locationOmitIfMatches: patterns,
+      });
+      expect(errors.some((e) => e.includes(expectedMsg))).toBe(true);
+    });
+
+    it.each([
+      [["^.*$"], "universal anchored"],
+      [[".*"], "universal unanchored"],
+      [["^.+$"], "any-non-empty"],
+      [[String.raw`^\s*$`], "whitespace-only"],
+    ])("rejects too-broad locationOmitIfMatches pattern (%s)", (patterns, _label) => {
+      const errors = validateSourceConfig("HTML_SCRAPER", {
+        ...baseHtmlConfig,
+        locationOmitIfMatches: patterns,
+      });
+      expect(errors.some((e) => e.includes("too broad"))).toBe(true);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // defaultStartTime + defaultStartTimeByKennel validation
+  // ---------------------------------------------------------------------------
+
+  describe("default start time validation", () => {
+    const baseHtmlConfig = {
+      containerSelector: "table",
+      rowSelector: "tr",
+      columns: { date: "td:nth-child(2)" },
+      defaultKennelTag: "bristolh3",
+    };
+
+    it("accepts valid HH:MM defaultStartTime", () => {
+      expect(
+        validateSourceConfig("HTML_SCRAPER", {
+          ...baseHtmlConfig,
+          defaultStartTime: "19:00",
+        }),
+      ).toEqual([]);
+    });
+
+    it.each(["7:00", "19", "19:0", "25:00", "12:60", "noon"])(
+      "rejects malformed defaultStartTime %s",
+      (bad) => {
+        const errors = validateSourceConfig("HTML_SCRAPER", {
+          ...baseHtmlConfig,
+          defaultStartTime: bad,
+        });
+        expect(errors.some((e) => e.includes("HH:MM"))).toBe(true);
+      },
+    );
+
+    it("accepts valid defaultStartTimeByKennel map", () => {
+      expect(
+        validateSourceConfig("HTML_SCRAPER", {
+          ...baseHtmlConfig,
+          defaultStartTimeByKennel: {
+            bristolh3: "11:00",
+            "bristol-grey": "19:00",
+            "bogs-h3": "19:15",
+          },
+        }),
+      ).toEqual([]);
+    });
+
+    it("rejects non-object defaultStartTimeByKennel", () => {
+      const errors = validateSourceConfig("HTML_SCRAPER", {
+        ...baseHtmlConfig,
+        defaultStartTimeByKennel: ["not", "an", "object"],
+      });
+      expect(errors.some((e) => e.includes("must be an object"))).toBe(true);
+    });
+
+    it("accepts a skipKennelTags string array and rejects other shapes", () => {
+      expect(validateSourceConfig("HTML_SCRAPER", { ...baseHtmlConfig, skipKennelTags: ["BOGS"] })).toEqual([]);
+      const errors = validateSourceConfig("HTML_SCRAPER", { ...baseHtmlConfig, skipKennelTags: "BOGS" });
+      expect(errors.some((e) => e.includes("skipKennelTags"))).toBe(true);
+    });
+
+    it("rejects malformed time values in defaultStartTimeByKennel", () => {
+      const errors = validateSourceConfig("HTML_SCRAPER", {
+        ...baseHtmlConfig,
+        defaultStartTimeByKennel: { bristolh3: "11am" },
+      });
+      expect(errors.some((e) => e.includes("HH:MM"))).toBe(true);
     });
   });
 
@@ -401,6 +652,9 @@ describe("validateSourceConfig", () => {
       [{ kennelTag: "Rumson", rrule: "BYDAY=SA" }, "FREQ="],
       [{ kennelTag: "Rumson", rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: 123 }, "startTime"],
       [{ kennelTag: "Rumson", rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "10:17 AM" }, "HH:MM"],
+      // #1390 BYSETPOS write-path guard — Hebe H3 silent-ignore regression.
+      [{ kennelTag: "Hebe H3", rrule: "FREQ=MONTHLY;BYDAY=SA;BYSETPOS=3" }, "BYSETPOS"],
+      [{ kennelTag: "Hebe H3", rrule: "FREQ=MONTHLY;BYDAY=SA;BYSETPOS=1" }, "BYSETPOS"],
     ])("rejects invalid STATIC_SCHEDULE config: expects error containing %s", (config, expectedField) => {
       const errors = validateSourceConfig("STATIC_SCHEDULE", config);
       expect(errors.some((e) => e.includes(expectedField as string))).toBe(true);
@@ -422,6 +676,26 @@ describe("validateSourceConfig", () => {
     it("accepts valid anchorDate", () => {
       const config = { kennelTag: "Rumson", rrule: "FREQ=WEEKLY;BYDAY=SA", anchorDate: "2026-01-03" };
       expect(validateSourceConfig("STATIC_SCHEDULE", config)).toEqual([]);
+    });
+
+    it("accepts valid startRunNumber with anchorDate on a WEEKLY rrule", () => {
+      const config = {
+        kennelTag: "pfh3",
+        rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE",
+        anchorDate: "2019-11-20",
+        startRunNumber: 1184,
+      };
+      expect(validateSourceConfig("STATIC_SCHEDULE", config)).toEqual([]);
+    });
+
+    it.each([
+      [{ kennelTag: "pfh3", rrule: "FREQ=WEEKLY;BYDAY=WE", anchorDate: "2019-11-20", startRunNumber: 0 }, "positive integer"],
+      [{ kennelTag: "pfh3", rrule: "FREQ=WEEKLY;BYDAY=WE", anchorDate: "2019-11-20", startRunNumber: 1.5 }, "positive integer"],
+      [{ kennelTag: "pfh3", rrule: "FREQ=WEEKLY;BYDAY=WE", startRunNumber: 1184 }, "requires anchorDate"],
+      [{ kennelTag: "pfh3", rrule: "FREQ=MONTHLY;BYDAY=2WE", anchorDate: "2019-11-20", startRunNumber: 1184 }, "WEEKLY rrule"],
+    ])("rejects invalid startRunNumber: expects error containing %s", (config, expectedField) => {
+      const errors = validateSourceConfig("STATIC_SCHEDULE", config);
+      expect(errors.some((e) => e.includes(expectedField as string))).toBe(true);
     });
 
     it("reports both errors when both required fields are missing", () => {
@@ -460,6 +734,93 @@ describe("validateSourceConfig", () => {
     it("reports both errors when both fields are missing", () => {
       const errors = validateSourceConfig("MEETUP", {});
       expect(errors).toHaveLength(2);
+    });
+  });
+
+  describe("FACEBOOK_HOSTED_EVENTS", () => {
+    const valid = {
+      kennelTag: "gsh3",
+      pageHandle: "GrandStrandHashing",
+      timezone: "America/New_York",
+      upcomingOnly: true,
+    };
+
+    it("accepts a complete config", () => {
+      expect(validateSourceConfig("FACEBOOK_HOSTED_EVENTS", valid)).toEqual([]);
+    });
+
+    it("rejects missing kennelTag, pageHandle, timezone, upcomingOnly", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", {});
+      expect(errors.some((e) => /kennelTag/.test(e))).toBe(true);
+      expect(errors.some((e) => /pageHandle/.test(e))).toBe(true);
+      expect(errors.some((e) => /timezone/.test(e))).toBe(true);
+      expect(errors.some((e) => /upcomingOnly/.test(e))).toBe(true);
+    });
+
+    it("rejects pageHandle with disallowed characters (XSS / spaces)", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, pageHandle: "Some Page" });
+      expect(errors.some((e) => /pageHandle/.test(e))).toBe(true);
+    });
+
+    it.each(["events", "groups", "watch", "profile.php", "Events"])(
+      "rejects FB reserved namespace as pageHandle: %s",
+      (reserved) => {
+        const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", {
+          ...valid,
+          pageHandle: reserved,
+        });
+        expect(errors.some((e) => /structural namespace/.test(e))).toBe(true);
+      },
+    );
+
+    it("rejects an invalid IANA timezone", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, timezone: "America/Los_Angles" });
+      expect(errors.some((e) => /IANA/.test(e))).toBe(true);
+    });
+
+    it("rejects upcomingOnly: false (Codex pass-2: server-side invariant)", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, upcomingOnly: false });
+      expect(errors.some((e) => /upcomingOnly/.test(e))).toBe(true);
+    });
+
+    it("rejects upcomingOnly missing entirely (e.g. raw-JSON edit drops it)", () => {
+      const partial = { ...valid };
+      delete (partial as Partial<typeof valid>).upcomingOnly;
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", partial);
+      expect(errors.some((e) => /upcomingOnly/.test(e))).toBe(true);
+    });
+
+    it("accepts the optional #1939/#1940 knobs when well-typed", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", {
+        ...valid,
+        useResidentialProxy: true,
+        includePastEvents: true,
+        pastWindowDays: 180,
+      });
+      expect(errors).toEqual([]);
+    });
+
+    it("rejects a non-boolean useResidentialProxy", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, useResidentialProxy: "yes" });
+      expect(errors.some((e) => /useResidentialProxy/.test(e))).toBe(true);
+    });
+
+    it("rejects a non-boolean includePastEvents", () => {
+      const errors = validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, includePastEvents: 1 });
+      expect(errors.some((e) => /includePastEvents/.test(e))).toBe(true);
+    });
+
+    it("rejects a non-positive pastWindowDays", () => {
+      expect(
+        validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, pastWindowDays: 0 }).some((e) =>
+          /pastWindowDays/.test(e),
+        ),
+      ).toBe(true);
+      expect(
+        validateSourceConfig("FACEBOOK_HOSTED_EVENTS", { ...valid, pastWindowDays: "lots" }).some((e) =>
+          /pastWindowDays/.test(e),
+        ),
+      ).toBe(true);
     });
   });
 });

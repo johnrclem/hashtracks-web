@@ -97,7 +97,7 @@ describe("SumoH3Adapter", () => {
 
       expect(result).toMatchObject({
         date: "2026-04-05",
-        kennelTag: "sumo-h3",
+        kennelTags: ["sumo-h3"],
         title: "Sumo H3 #1038",
         runNumber: 1038,
         hares: "Khuming Rouge",
@@ -171,6 +171,45 @@ describe("SumoH3Adapter", () => {
       const result = parseHarelineRow(cells, 1050, sourceUrl, ref);
 
       expect(result).toBeNull();
+    });
+
+    it("overrides the 2:00 pm default with a 'HH:MMstart' time in the description (#2379)", () => {
+      const cells = [
+        "1059(click here)",
+        "21 Jun ",
+        "Father's Day Special 11:00start!!",
+        "Okutama",
+        "JR Ome Line",
+        "Lost in Translation",
+      ];
+      const result = parseHarelineRow(cells, 1059, sourceUrl, ref);
+      expect(result?.startTime).toBe("11:00"); // 11 stays AM (morning special)
+    });
+
+    it("treats a 1–6 'HH:MMstart' as PM for the afternoon hash (12-hour fallback)", () => {
+      const cells = [
+        "1061(click here)",
+        "5 Jul ",
+        "Special early 2:00start", // afternoon → 14:00, not 02:00
+        "Okutama",
+        "JR Ome Line",
+        "Some Hare",
+      ];
+      const result = parseHarelineRow(cells, 1061, sourceUrl, ref);
+      expect(result?.startTime).toBe("14:00");
+    });
+
+    it("keeps the 2:00 pm default when no 'start'-anchored time is present", () => {
+      const cells = [
+        "1060(click here)",
+        "28 Jun ",
+        "Meet at gate 2 then run", // incidental number must NOT fire
+        "Tokyo",
+        "JR",
+        "Some Hare",
+      ];
+      const result = parseHarelineRow(cells, 1060, sourceUrl, ref);
+      expect(result?.startTime).toBe("14:00");
     });
 
     it("returns null for fewer than 6 cells", () => {

@@ -22,46 +22,12 @@ import type { DiscoveredKennel } from "@/adapters/hashrego/kennel-directory-pars
 const EXTERNAL_SOURCE = "HASHREGO";
 
 /**
- * Link a Hash Rego discovery to its matched kennel.
- *   - When `createAlias` is true: create a KennelAlias so the merge pipeline
- *     resolves the external slug to this kennel across all sources. Only use
- *     from admin-confirmed paths — aliases are a global namespace.
- *   - Always: upsert a SourceKennel row carrying `externalSlug` so the HASHREGO
- *     scraper picks up the slug. SourceKennel is source-scoped and reversible.
- *
- * Callers writing aliases should call `clearResolverCache()` from
- * `@/pipeline/kennel-resolver` after a batch. SourceKennel-only writes do not
- * affect the resolver cache.
- * Returns true if a SourceKennel row was written (source exists).
+ * Discovery rows are suggestions about identity ("this Hash Rego account is that
+ * kennel"). They never decide what the HASHREGO scraper fetches: scraped
+ * accounts are the source's `SourceKennel.externalSlug` rows, set by the seed's
+ * `kennelSlugMap` (or a data migration). A MATCHED row is a high-confidence
+ * suggestion waiting for an admin, never a link.
  */
-export async function linkDiscoveryKennelToHashRego(
-  kennelId: string,
-  externalSlug: string,
-  hashRegoSourceId: string | null,
-  { createAlias = true }: { createAlias?: boolean } = {},
-): Promise<boolean> {
-  if (createAlias) {
-    const kennel = await prisma.kennel.findUnique({
-      where: { id: kennelId },
-      select: { shortName: true },
-    });
-    if (kennel && externalSlug.toLowerCase() !== kennel.shortName.toLowerCase()) {
-      try {
-        await prisma.kennelAlias.create({ data: { kennelId, alias: externalSlug } });
-      } catch (e: unknown) {
-        // P2002 = unique constraint violation — alias already exists, safe to ignore
-        if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
-      }
-    }
-  }
-  if (!hashRegoSourceId) return false;
-  await prisma.sourceKennel.upsert({
-    where: { sourceId_kennelId: { sourceId: hashRegoSourceId, kennelId } },
-    update: { externalSlug },
-    create: { sourceId: hashRegoSourceId, kennelId, externalSlug },
-  });
-  return true;
-}
 const AUTO_MATCH_THRESHOLD = 0.95;
 const CANDIDATE_THRESHOLD = 0.6;
 
@@ -176,8 +142,21 @@ export interface DiscoverySyncResult {
   autoMatched: number;
   updated: number;
   enriched: number;
+  /** Confirmed (LINKED/ADDED) accounts newly flagged as gone from the directory. */
+  flaggedMissing: number;
   errors: string[];
 }
+
+/** `KennelDiscovery.externalStatus` for a confirmed account a complete directory read no longer lists. */
+export const HASHREGO_MISSING_STATUS = "missing";
+const CONFIRMED_STATUSES = new Set(["LINKED", "ADDED"]);
+/**
+ * A read that drops more than this share of the confirmed accounts is more
+ * likely a partial page than that many kennels leaving: flag none and report it.
+ */
+const MAX_MISSING_SHARE = 0.25;
+/** The share guard applies only above this many missing accounts, so one leaving a small set is still flagged. */
+const MIN_MISSING_FOR_GUARD = 2;
 
 /**
  * Fetch the Hash Rego kennel directory, enrich with API profile data,
@@ -202,7 +181,7 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
       });
       if (!res.ok) {
         return {
-          totalDiscovered: 0, newKennels: 0, autoMatched: 0, updated: 0, enriched: 0,
+          totalDiscovered: 0, newKennels: 0, autoMatched: 0, updated: 0, enriched: 0, flaggedMissing: 0,
           errors: [`Directory fetch failed: HTTP ${res.status}`],
         };
       }
@@ -212,7 +191,7 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
     }
   } catch (err) {
     return {
-      totalDiscovered: 0, newKennels: 0, autoMatched: 0, updated: 0, enriched: 0,
+      totalDiscovered: 0, newKennels: 0, autoMatched: 0, updated: 0, enriched: 0, flaggedMissing: 0,
       errors: [`Directory fetch error: ${err}`],
     };
   }
@@ -220,30 +199,21 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
   const discovered = parseKennelDirectory(pageHtml);
   if (discovered.length === 0) {
     return {
-      totalDiscovered: 0, newKennels: 0, autoMatched: 0, updated: 0, enriched: 0,
+      totalDiscovered: 0, newKennels: 0, autoMatched: 0, updated: 0, enriched: 0, flaggedMissing: 0,
       errors: ["No kennels found in directory page — structure may have changed"],
     };
   }
 
   // Step 2: Load existing discoveries to identify terminal slugs (ADDED,
-  // LINKED, DISMISSED, MATCHED) which skip re-scoring. matchedKennelId is
-  // needed for the MATCHED self-healing guard (re-link if SourceKennel row
-  // was manually removed).
+  // LINKED, DISMISSED, MATCHED) which skip re-scoring.
   const existingDiscoveries = await prisma.kennelDiscovery.findMany({
     where: { externalSource: EXTERNAL_SOURCE },
-    select: { externalSlug: true, status: true, matchedKennelId: true },
+    select: { id: true, externalSlug: true, status: true, externalStatus: true },
   });
 
   const discoveryPrevMap = new Map(
     existingDiscoveries.map((d) => [d.externalSlug, d.status]),
   );
-  // Separate lookup for MATCHED discoveries that may need SourceKennel re-link.
-  const matchedKennelIds = new Map(
-    existingDiscoveries
-      .filter((d) => d.status === "MATCHED" && d.matchedKennelId)
-      .map((d) => [d.externalSlug, d.matchedKennelId!]),
-  );
-
   // Step 3: Split slugs — only fetch API profiles for non-terminal discoveries
   const terminalStatuses = new Set(["ADDED", "LINKED", "DISMISSED"]);
   const activeSlugs = discovered
@@ -251,54 +221,11 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
     .map((k) => k.slug);
 
   // Step 4: Fetch API profiles (active only) + load kennels/aliases in parallel
-  const [profiles, existingKennels, existingAliases] = await Promise.all([
+  const [profiles, { candidates, geoMap }] = await Promise.all([
     fetchKennelProfiles(activeSlugs),
-    prisma.kennel.findMany({
-      select: {
-        id: true, shortName: true, fullName: true,
-        country: true,
-        regionRef: { select: { centroidLat: true, centroidLng: true } },
-      },
-      where: { isHidden: false },
-      orderBy: { shortName: "asc" },
-    }),
-    prisma.kennelAlias.findMany({
-      select: { kennelId: true, alias: true },
-    }),
+    loadDiscoveryCandidates(),
   ]);
   enriched = profiles.size;
-
-  // Build fuzzy candidates with aliases
-  const aliasMap = new Map<string, string[]>();
-  for (const a of existingAliases) {
-    const existing = aliasMap.get(a.kennelId) || [];
-    existing.push(a.alias);
-    aliasMap.set(a.kennelId, existing);
-  }
-
-  const candidates: FuzzyCandidate[] = existingKennels.map((k) => ({
-    id: k.id,
-    shortName: k.shortName,
-    fullName: k.fullName,
-    aliases: aliasMap.get(k.id),
-  }));
-
-  // Build geo lookup for candidate kennels (region centroid + country)
-  const geoMap = new Map<string, KennelGeoData>();
-  for (const k of existingKennels) {
-    geoMap.set(k.id, {
-      country: k.country,
-      centroidLat: k.regionRef?.centroidLat ?? null,
-      centroidLng: k.regionRef?.centroidLng ?? null,
-    });
-  }
-
-  // Look up HASHREGO source once so auto-matches can create SourceKennel rows.
-  const hashRegoSource = await prisma.source.findFirst({
-    where: { type: "HASHREGO" },
-    select: { id: true },
-  });
-  const hashRegoSourceId = hashRegoSource?.id ?? null;
 
   // Step 5: Process each discovered kennel
   const syncTimestamp = new Date();
@@ -306,12 +233,9 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
     try {
       const profile = profiles.get(kennel.slug);
       const existingStatus = discoveryPrevMap.get(kennel.slug);
-      // MATCHED is semi-terminal: once a discovery auto-matches above 0.95
-      // and creates a SourceKennel link, subsequent syncs must NOT re-score
-      // it. Fuzzy scores naturally fluctuate near the threshold as the
-      // candidate pool evolves, causing MATCHED↔NEW flip-flops that delete
-      // and recreate SourceKennel rows every cycle. Only explicit admin
-      // actions (dismiss, confirm, unlink) should change the state.
+      // MATCHED is semi-terminal: once a discovery scores 0.95 or more,
+      // later syncs don't re-score it, so the suggestion an admin sees stays
+      // stable. Only explicit admin actions (confirm, link, dismiss) change it.
       const isTerminal = existingStatus === "ADDED" ||
         existingStatus === "LINKED" || existingStatus === "DISMISSED" ||
         existingStatus === "MATCHED";
@@ -323,23 +247,6 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
 
       if (isTerminal) {
         await updateTerminalDiscovery(kennel, profile, schedule, profileData, syncTimestamp);
-        // Self-healing: if a MATCHED discovery's SourceKennel row was
-        // manually removed (or the initial match happened when the HASHREGO
-        // source didn't exist), re-create it. The upsert is a no-op when the
-        // row already exists, so this is safe to call unconditionally.
-        const matchedKennelId = matchedKennelIds.get(kennel.slug);
-        if (existingStatus === "MATCHED" && matchedKennelId && hashRegoSourceId) {
-          try {
-            await linkDiscoveryKennelToHashRego(
-              matchedKennelId,
-              kennel.slug,
-              hashRegoSourceId,
-              { createAlias: false },
-            );
-          } catch (err) {
-            errors.push(`Error re-linking ${kennel.slug}: ${err}`);
-          }
-        }
         updated++;
         continue;
       }
@@ -372,6 +279,7 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
           longitude: kennel.longitude,
           schedule,
           lastSeenAt: new Date(),
+          externalStatus: null,
           ...profileData,
           ...match,
         },
@@ -383,25 +291,12 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
         newKennels++;
         if (match.status === "MATCHED") autoMatched++;
       }
-
-      if (match.status === "MATCHED" && match.matchedKennelId) {
-        try {
-          // Auto-match: SourceKennel only (source-scoped). Aliases are global
-          // and must wait for explicit admin confirmation via confirmMatch.
-          await linkDiscoveryKennelToHashRego(
-            match.matchedKennelId,
-            kennel.slug,
-            hashRegoSourceId,
-            { createAlias: false },
-          );
-        } catch (err) {
-          errors.push(`Error linking ${kennel.slug} to HASHREGO source: ${err}`);
-        }
-      }
     } catch (err) {
       errors.push(`Error processing ${kennel.slug}: ${err}`);
     }
   }
+
+  const flaggedMissing = await flagMissingAccounts(discovered, existingDiscoveries, errors);
 
   return {
     totalDiscovered: discovered.length,
@@ -409,8 +304,42 @@ export async function syncKennelDiscovery(): Promise<DiscoverySyncResult> {
     autoMatched,
     updated,
     enriched,
+    flaggedMissing,
     errors,
   };
+}
+
+/**
+ * Flag confirmed (LINKED/ADDED) accounts that this directory read no longer
+ * lists, as Half-Mind's sync does: `externalStatus = "missing"`, shown on
+ * /admin/discovery. Never changes a link or a status; a later read that lists
+ * the account again clears the flag. Only called after a complete read (the
+ * page fetched and parsed to at least one kennel), and skipped when the read
+ * drops more than MAX_MISSING_SHARE of the confirmed accounts (and at least
+ * MIN_MISSING_FOR_GUARD of them). Until a read lists enough of them again, each
+ * sync repeats that error and flags no new rows; earlier flags stay.
+ */
+async function flagMissingAccounts(
+  discovered: DiscoveredKennel[],
+  existing: { id: string; externalSlug: string; status: string; externalStatus: string | null }[],
+  errors: string[],
+): Promise<number> {
+  const listed = new Set(discovered.map((k) => k.slug.toUpperCase()));
+  const confirmed = existing.filter((d) => CONFIRMED_STATUSES.has(d.status));
+  const gone = confirmed.filter((d) => !listed.has(d.externalSlug.toUpperCase()));
+  if (gone.length >= MIN_MISSING_FOR_GUARD && gone.length > confirmed.length * MAX_MISSING_SHARE) {
+    errors.push(
+      `Directory read lists ${confirmed.length - gone.length} of ${confirmed.length} confirmed accounts; not flagging ${gone.length} as missing (likely a partial page)`,
+    );
+    return 0;
+  }
+  const newlyGone = gone.filter((d) => d.externalStatus !== HASHREGO_MISSING_STATUS);
+  if (newlyGone.length === 0) return 0;
+  await prisma.kennelDiscovery.updateMany({
+    where: { id: { in: newlyGone.map((d) => d.id) } },
+    data: { externalStatus: HASHREGO_MISSING_STATUS },
+  });
+  return newlyGone.length;
 }
 
 /** Update a terminal-status discovery with fresh profile data (no re-matching). */
@@ -430,6 +359,8 @@ async function updateTerminalDiscovery(
     },
     data: {
       lastSeenAt: syncTimestamp,
+      // Listed again: clear a "missing" flag from an earlier read.
+      externalStatus: null,
       name: profile?.name || kennel.name,
       location: kennel.location || undefined,
       latitude: kennel.latitude,
@@ -440,6 +371,99 @@ async function updateTerminalDiscovery(
   });
 }
 
+/**
+ * Load every visible kennel (with its aliases) as a fuzzy-match candidate,
+ * plus each kennel's geo context (country + region centroid).
+ */
+export async function loadDiscoveryCandidates(): Promise<{
+  candidates: FuzzyCandidate[];
+  geoMap: Map<string, KennelGeoData>;
+}> {
+  const [existingKennels, existingAliases] = await Promise.all([
+    prisma.kennel.findMany({
+      select: {
+        id: true, shortName: true, fullName: true,
+        country: true,
+        regionRef: { select: { centroidLat: true, centroidLng: true } },
+      },
+      where: { isHidden: false },
+      orderBy: { shortName: "asc" },
+    }),
+    prisma.kennelAlias.findMany({
+      select: { kennelId: true, alias: true },
+    }),
+  ]);
+
+  // Build fuzzy candidates with aliases
+  const aliasMap = new Map<string, string[]>();
+  for (const a of existingAliases) {
+    const existing = aliasMap.get(a.kennelId) || [];
+    existing.push(a.alias);
+    aliasMap.set(a.kennelId, existing);
+  }
+
+  const candidates: FuzzyCandidate[] = existingKennels.map((k) => ({
+    id: k.id,
+    shortName: k.shortName,
+    fullName: k.fullName,
+    aliases: aliasMap.get(k.id),
+  }));
+
+  // Build geo lookup for candidate kennels (region centroid + country)
+  const geoMap = new Map<string, KennelGeoData>();
+  for (const k of existingKennels) {
+    geoMap.set(k.id, {
+      country: k.country,
+      centroidLat: k.regionRef?.centroidLat ?? null,
+      centroidLng: k.regionRef?.centroidLng ?? null,
+    });
+  }
+  return { candidates, geoMap };
+}
+
+/** A ranked match candidate; `score` is the geo-adjusted score. */
+export interface RankedCandidate {
+  id: string;
+  shortName: string;
+  score: number;
+}
+
+/**
+ * Rank existing kennels against a discovery's names: the best fuzzy score per
+ * kennel across all names, geo-adjusted, top 3 at any score, best first.
+ * Scores are unclamped (they can exceed 1 or drop below 0) so ranking and
+ * thresholds keep full fidelity; store them through `roundMatchScore`.
+ */
+export function rankDiscoveryCandidates(
+  names: string[],
+  geo: DiscoveryGeoContext,
+  candidates: FuzzyCandidate[],
+  geoMap: Map<string, KennelGeoData>,
+): RankedCandidate[] {
+  // Limit 5 per name so more candidates survive geo filtering
+  const bestByKennel = new Map<string, RankedCandidate>();
+  for (const m of names.flatMap((name) => fuzzyMatch(name, candidates, 5))) {
+    const existing = bestByKennel.get(m.id);
+    if (!existing || m.score > existing.score) {
+      bestByKennel.set(m.id, m);
+    }
+  }
+
+  // Apply geo penalty to each candidate's text score (unclamped for ranking fidelity)
+  const geoAdjusted = [...bestByKennel.values()].map((m) => {
+    const candidateGeo = geoMap.get(m.id);
+    const rawScore = candidateGeo ? applyGeoPenalty(m.score, geo, candidateGeo) : m.score;
+    return { ...m, score: rawScore };
+  });
+
+  return geoAdjusted.toSorted((a, b) => b.score - a.score).slice(0, 3);
+}
+
+/** Clamp a ranked score to [0, 1] and round it to 2 decimals, for persistence/display. */
+export function roundMatchScore(score: number): number {
+  return Math.round(Math.min(1, Math.max(0, score)) * 100) / 100;
+}
+
 /** Compute fuzzy match result for a discovered kennel against existing DB kennels. */
 function computeMatchResult(
   kennel: DiscoveredKennel,
@@ -447,47 +471,25 @@ function computeMatchResult(
   candidates: FuzzyCandidate[],
   geoMap: Map<string, KennelGeoData>,
 ): MatchResult {
-  // Increase limit from 3 → 5 so more candidates survive geo filtering
-  const slugMatches = fuzzyMatch(kennel.slug, candidates, 5);
-  const nameMatches = fuzzyMatch(profile?.name || kennel.name, candidates, 5);
-
-  const allMatches = [...slugMatches, ...nameMatches];
-  const bestByKennel = new Map<string, { id: string; shortName: string; score: number }>();
-  for (const m of allMatches) {
-    const existing = bestByKennel.get(m.id);
-    if (!existing || m.score > existing.score) {
-      bestByKennel.set(m.id, m);
-    }
-  }
-
   // Build discovery geo context from directory coords + profile country
   const discoveryGeo: DiscoveryGeoContext = {
     lat: kennel.latitude ?? null,
     lng: kennel.longitude ?? null,
     country: profile?.country ?? parseCountryFromLocation(kennel.location),
   };
-
-  // Apply geo penalty to each candidate's text score (unclamped for ranking fidelity)
-  const geoAdjusted = [...bestByKennel.values()].map((m) => {
-    const candidateGeo = geoMap.get(m.id);
-    const rawScore = candidateGeo
-      ? applyGeoPenalty(m.score, discoveryGeo, candidateGeo)
-      : m.score;
-    return { ...m, score: rawScore };
-  });
-
-  // Rank on unclamped scores for tie-breaking fidelity
-  const ranked = geoAdjusted.toSorted((a, b) => b.score - a.score);
+  const ranked = rankDiscoveryCandidates(
+    [kennel.slug, profile?.name || kennel.name],
+    discoveryGeo,
+    candidates,
+    geoMap,
+  );
   const best = ranked[0];
-
-  // Clamp to [0, 1] only for persistence/display
-  const clamp = (s: number) => Math.min(1, Math.max(0, s));
 
   if (best && best.score >= AUTO_MATCH_THRESHOLD) {
     return {
       status: "MATCHED",
       matchedKennelId: best.id,
-      matchScore: Math.round(clamp(best.score) * 100) / 100,
+      matchScore: roundMatchScore(best.score),
       matchCandidates: Prisma.DbNull,
     };
   }
@@ -496,11 +498,10 @@ function computeMatchResult(
     return {
       status: "NEW",
       matchedKennelId: null,
-      matchScore: Math.round(clamp(best.score) * 100) / 100,
+      matchScore: roundMatchScore(best.score),
       matchCandidates: ranked
         .filter((m) => m.score >= CANDIDATE_THRESHOLD)
-        .slice(0, 3)
-        .map((m) => ({ id: m.id, shortName: m.shortName, score: Math.round(clamp(m.score) * 100) / 100 })) as unknown as Prisma.InputJsonValue,
+        .map((m) => ({ id: m.id, shortName: m.shortName, score: roundMatchScore(m.score) })) as unknown as Prisma.InputJsonValue,
     };
   }
 

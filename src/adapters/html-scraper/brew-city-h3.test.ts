@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
+import { composeUtcStart, formatDateInZone } from "@/lib/timezone";
 import { parseDateTime, parseTitle, parseDetails, BrewCityH3Adapter } from "./brew-city-h3";
 
 // Mock browserRender
@@ -39,35 +40,60 @@ function makeSource(overrides?: Partial<Source>): Source {
 
 // ── Unit tests for parse helpers ──
 
-describe("parseDateTime", () => {
-  it("parses weekday, date, and PM time", () => {
-    const result = parseDateTime("Saturday, April 4, 2026 AT 7 PM");
-    expect(result.date).toBe("2026-04-04");
-    expect(result.startTime).toBe("19:00");
+describe("parseDateTime (Wix heading is UTC → America/Chicago, #2658/#2678)", () => {
+  it("post-DST 'Friday 1 AM' UTC is Thursday 7 PM CST", () => {
+    expect(parseDateTime("Friday, November 13, 2026 AT 1 AM")).toEqual({ date: "2026-11-12", startTime: "19:00" });
   });
 
-  it("parses AM time", () => {
-    const result = parseDateTime("Sunday, May 10, 2026 AT 11 AM");
-    expect(result.date).toBe("2026-05-10");
-    expect(result.startTime).toBe("11:00");
+  it("summer 'Friday 12 AM' UTC is Thursday 7 PM CDT (not a date-only placeholder)", () => {
+    expect(parseDateTime("Friday, April 3, 2026 AT 12 AM")).toEqual({ date: "2026-04-02", startTime: "19:00" });
   });
 
-  it("returns undefined startTime for midnight (12 AM placeholder)", () => {
-    const result = parseDateTime("Friday, April 3, 2026 AT 12 AM");
-    expect(result.date).toBe("2026-04-03");
-    expect(result.startTime).toBeUndefined();
+  it("'Saturday 1 AM' UTC is a Friday 7 PM special (Guy Fawkes V)", () => {
+    expect(parseDateTime("Saturday, November 7, 2026 AT 1 AM")).toEqual({ date: "2026-11-06", startTime: "19:00" });
   });
 
-  it("handles 12 PM correctly", () => {
-    const result = parseDateTime("Thursday, June 1, 2026 AT 12 PM");
-    expect(result.date).toBe("2026-06-01");
-    expect(result.startTime).toBe("12:00");
+  it("a daytime heading stays on its day (Thanksgiving noon Turkey Stumble)", () => {
+    expect(parseDateTime("Thursday, November 26, 2026 AT 6 PM")).toEqual({ date: "2026-11-26", startTime: "12:00" });
+  });
+
+  it("parses minutes when present", () => {
+    expect(parseDateTime("Friday, July 10, 2026 AT 12:30 AM")).toEqual({ date: "2026-07-09", startTime: "19:30" });
+  });
+
+  it("handles 12 PM", () => {
+    expect(parseDateTime("Thursday, June 4, 2026 AT 12 PM")).toEqual({ date: "2026-06-04", startTime: "07:00" });
   });
 
   it("returns null date for non-matching text", () => {
     const result = parseDateTime("Some random text");
     expect(result.date).toBeNull();
     expect(result.startTime).toBeUndefined();
+  });
+});
+
+// ── #960: timezone correctness — Thursday-evening must STAY Thursday ──
+// BCH3 runs Thursday 8 PM CDT (America/Chicago). The merge pipeline composes
+// the stored UTC start via composeUtcStart(date, startTime, timezone) and the
+// card re-composes + renders in the kennel's zone. This guards the round-trip:
+// the absolute instant rolls into the next UTC day, but rendered in
+// America/Chicago it is still Thursday. Uses the real composeUtcStart helper —
+// no hand-rolled tz math.
+describe("BCH3 timezone correctness (#960)", () => {
+  const BCH3_TZ = "America/Chicago";
+
+  it("Thursday 8 PM CDT composes to a UTC instant that still renders Thursday", () => {
+    // What the adapter emits for "Thursday, April 30, 2026 AT 8 PM".
+    const dateUtcNoon = new Date("2026-04-30T12:00:00Z");
+    const composed = composeUtcStart(dateUtcNoon, "20:00", BCH3_TZ);
+
+    expect(composed).not.toBeNull();
+    // 8 PM CDT (UTC-5) = 01:00 UTC the next calendar day — the day-roll #960
+    // reported. It is contained by the timezone, not lost.
+    expect(composed!.toISOString()).toBe("2026-05-01T01:00:00.000Z");
+    // Rendered back in BCH3's zone, the day is still Thursday April 30.
+    expect(formatDateInZone(composed!, BCH3_TZ, "EEEE")).toBe("Thursday");
+    expect(formatDateInZone(composed!, BCH3_TZ, "yyyy-MM-dd")).toBe("2026-04-30");
   });
 });
 
@@ -165,8 +191,15 @@ describe("parseDetails", () => {
 describe("BrewCityH3Adapter", () => {
   const adapter = new BrewCityH3Adapter();
 
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("parses events from Wix repeater HTML", async () => {
@@ -175,11 +208,19 @@ describe("BrewCityH3Adapter", () => {
     const result = await adapter.fetch(makeSource());
     expect(result.events.length).toBeGreaterThanOrEqual(2);
 
+    // The renderer is pinned to UTC: the Wix heading is a UTC instant that
+    // parseDateTime converts to Chicago time (#960/#2658).
+    expect(mockedBrowserRender).toHaveBeenCalledWith(
+      expect.objectContaining({ timezoneId: "UTC" }),
+    );
+
     // First event: BCH3 Trail #359
     const trail359 = result.events.find(e => e.runNumber === 359);
     expect(trail359).toBeDefined();
-    expect(trail359!.date).toBe("2026-04-03");
-    expect(trail359!.kennelTag).toBe("bch3");
+    // "Friday, April 3, 2026 AT 12 AM" UTC → Thursday April 2, 7 PM CDT.
+    expect(trail359!.date).toBe("2026-04-02");
+    expect(trail359!.startTime).toBe("19:00");
+    expect(trail359!.kennelTags[0]).toBe("bch3");
     expect(trail359!.title).toBe("🌕 Moonlit Easter Egg Hunt Hash III");
     expect(trail359!.hares).toBe("Amber Alert");
     // "Location:" header wins over On-Out abbreviated value (#698)
@@ -191,8 +232,9 @@ describe("BrewCityH3Adapter", () => {
     // Second event: Easter Hash (no trail number)
     const easterHash = result.events.find(e => e.title === "Easter Hash");
     expect(easterHash).toBeDefined();
+    // "Saturday, April 4, 2026 AT 7 PM" UTC → Saturday 2 PM CDT.
     expect(easterHash!.date).toBe("2026-04-04");
-    expect(easterHash!.startTime).toBe("19:00");
+    expect(easterHash!.startTime).toBe("14:00");
     expect(easterHash!.runNumber).toBeUndefined();
   });
 
@@ -204,6 +246,19 @@ describe("BrewCityH3Adapter", () => {
     expect(trail359?.externalLinks).toEqual([
       { label: "Facebook Event", url: "https://www.facebook.com/events/901410519416540/" },
     ]);
+  });
+
+  it("ignores a leftover weekdayShift config (times are already Chicago-local)", async () => {
+    mockedBrowserRender.mockResolvedValue(buildSingleEventHtml(
+      "Friday, November 13, 2026 AT 1 AM",
+      "BCH3 Trail #391",
+    ));
+    const result = await adapter.fetch(
+      makeSource({ config: { weekdayShift: { from: "Friday", to: "Thursday", defaultStartTime: "20:00" } } }),
+    );
+    const event = result.events.find(e => e.runNumber === 391);
+    expect(event!.date).toBe("2026-11-12");
+    expect(event!.startTime).toBe("19:00");
   });
 
   it("returns fetch error when browser render fails", async () => {
@@ -224,6 +279,21 @@ describe("BrewCityH3Adapter", () => {
     expect(result.errors).toHaveLength(0);
   });
 });
+
+/** Build a minimal single-event Wix repeater item with a given date heading + title. */
+function buildSingleEventHtml(dateHeading: string, title: string): string {
+  return `<!DOCTYPE html><html><body>
+<div id="SITE_CONTAINER">
+  <div class="Exmq9">
+    <div role="listitem" class="_FiCX">
+      <div data-testid="richTextElement"><h6 class="font_6">${dateHeading}</h6></div>
+      <div data-testid="richTextElement"><h2 class="font_2">${title}</h2></div>
+      <div data-testid="richTextElement"><p class="font_7">\u{1F430} Hare: Solo Hare</p></div>
+    </div>
+  </div>
+</div>
+</body></html>`;
+}
 
 /** Build minimal Wix-like HTML for testing */
 function buildTestHtml(): string {

@@ -1,53 +1,67 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { currentUser } from "@clerk/nextjs/server";
+import { headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import { RegionBadge } from "@/components/hareline/RegionBadge";
+import { ScheduleOnlyTag } from "@/components/hareline/ScheduleOnlyTag";
 import { formatDateShort, formatTimeCompact } from "@/lib/format";
 import { getDisplayTitle, getLocationDisplay } from "@/lib/event-display";
-import { getRegionColor } from "@/lib/region";
-import {
-  AnimatedCounter,
-  FadeInSection,
-  PulseDot,
-  RegionTicker,
-} from "@/components/home/HeroAnimations";
-import { FindRunsSection } from "@/components/home/FindRunsSection";
+import { getRegionColor, regionPath } from "@/lib/region";
+import { canonicalAlternates, getCanonicalSiteUrl } from "@/lib/site-url";
+import { DAY_MS, runningKennelWhere } from "@/lib/kennel-status";
+import { getTodayUtcNoon } from "@/lib/date";
+import { DISPLAY_EVENT_WHERE, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
+import { getHomeComingUp } from "@/lib/home-coming-up";
+import { listIndexedRegions, SITEMAP_KENNEL_WHERE } from "@/lib/sitemap";
+import { parseVisitorArea } from "@/lib/visitor-area";
+import { FadeInSection, RegionTicker } from "@/components/home/HeroAnimations";
+import { HomeSearch } from "@/components/home/HomeSearch";
+import { PopularDestinationCards } from "@/components/travel/PopularDestinations";
 import { Calendar, BookOpen, Users, MapPin, ArrowRight, Beer, Zap, Globe, ClipboardList, Clock, Footprints } from "lucide-react";
 
+const HOME_TITLE = "HashTracks — Find Hash House Harrier runs near you";
+const HOME_DESCRIPTION =
+  "Discover upcoming Hash House Harrier runs worldwide, track your attendance, and explore kennels near you. The hareline you never knew you needed.";
+
+export const metadata: Metadata = {
+  title: HOME_TITLE,
+  description: HOME_DESCRIPTION,
+  // og:title doesn't inherit the page `title`; set it explicitly (and the
+  // canonical og:url) so shared homepage links don't fall back to the bare
+  // root "HashTracks".
+  openGraph: {
+    title: HOME_TITLE,
+    description: HOME_DESCRIPTION,
+    url: getCanonicalSiteUrl(),
+  },
+  // Hubs set their own canonical; the root layout must not (it would make
+  // every child page claim the homepage as canonical).
+  alternates: canonicalAlternates("/"),
+};
+
+/** How many kennels the homepage "running this week" grid links to. */
+const HOME_KENNEL_GRID_SIZE = 48;
+
 export default async function HomePage() {
-  const clerkUser = await currentUser();
+  const [clerkUser, requestHeaders] = await Promise.all([currentUser(), headers()]);
   const userId = clerkUser?.id ?? null;
+  // Vercel's IP-based location guess; null on localhost. Used only for this render.
+  const visitorArea = parseVisitorArea(requestHeaders);
+  const todayUtcNoon = new Date(getTodayUtcNoon());
 
-  const now = new Date();
-  const todayUtcNoon = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0)
-  );
-
-  const [upcomingCount, kennelCount, regionCount, nextEvents, regionNames] =
+  const [upcomingCount, kennelCount, regionCount, sourceCount, comingUp, regionNames, indexedRegions, kennelsThisWeek] =
     await Promise.all([
       prisma.event.count({
-        where: { date: { gte: todayUtcNoon }, status: { not: "CANCELLED" }, isManualEntry: { not: true }, isCanonical: true, parentEventId: null, kennel: { isHidden: false } },
+        where: { ...DISPLAY_EVENT_WHERE, date: { gte: todayUtcNoon }, AND: [withinScheduleOnlyDisplayHorizon(todayUtcNoon)] },
       }),
-      prisma.kennel.count({ where: { isHidden: false } }),
+      // Kennels with recent evidence of running (see kennel-status.ts).
+      prisma.kennel.count({ where: runningKennelWhere() }),
       prisma.kennel
         .findMany({ where: { isHidden: false }, select: { regionId: true }, distinct: ["regionId"] })
         .then((rows) => rows.length),
-      prisma.event.findMany({
-        where: { date: { gte: todayUtcNoon }, status: { not: "CANCELLED" }, isManualEntry: { not: true }, isCanonical: true, parentEventId: null, kennel: { isHidden: false } },
-        select: {
-          id: true,
-          date: true,
-          runNumber: true,
-          title: true,
-          haresText: true,
-          startTime: true,
-          locationName: true,
-          locationCity: true,
-          kennel: { select: { shortName: true, fullName: true, region: true } },
-        },
-        orderBy: [{ date: "asc" }, { startTime: "asc" }, { id: "asc" }],
-        take: 6,
-      }),
+      prisma.source.count({ where: { enabled: true } }),
+      getHomeComingUp(userId, visitorArea),
       prisma.region
         .findMany({
           where: { level: "METRO" },
@@ -55,14 +69,26 @@ export default async function HomePage() {
           orderBy: { name: "asc" },
         })
         .then((rows) => rows.map((r) => r.name)),
+      listIndexedRegions(),
+      // Kennels with a posted (not projected) run in the next week.
+      prisma.kennel.findMany({
+        where: {
+          ...SITEMAP_KENNEL_WHERE,
+          nextRunPostedAt: { gte: todayUtcNoon, lt: new Date(todayUtcNoon.getTime() + 7 * DAY_MS) },
+        },
+        select: { slug: true, shortName: true, fullName: true },
+        orderBy: { nextRunPostedAt: "asc" },
+        take: HOME_KENNEL_GRID_SIZE,
+      }),
     ]);
+  kennelsThisWeek.sort((a, b) => a.shortName.localeCompare(b.shortName));
 
   return (
     <div className="-mx-4 -mt-8 overflow-x-hidden">
       {/* ═══════════════════════════════════════════════
           HERO
        ═══════════════════════════════════════════════ */}
-      <section className="relative overflow-hidden px-4 pb-16 pt-8 sm:pt-14 sm:pb-24">
+      <section className="relative overflow-hidden px-4 pb-12 pt-8 sm:pt-14 sm:pb-16">
         {/* Background texture */}
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.035] dark:opacity-[0.06]"
@@ -76,9 +102,13 @@ export default async function HomePage() {
         <div className="pointer-events-none absolute -bottom-20 right-1/4 h-64 w-64 rounded-full bg-rose-200/20 dark:bg-rose-800/15 blur-3xl" />
 
         <div className="relative mx-auto max-w-5xl text-center">
-          {/* Main headline */}
+          {/* Live counts + headline */}
           <FadeInSection>
-            <h1 className="mx-auto max-w-3xl text-5xl font-extrabold tracking-tight sm:text-7xl">
+            <p className="font-mono text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              {upcomingCount.toLocaleString("en-US")} upcoming runs · {kennelCount.toLocaleString("en-US")}{" "}
+              active kennels · {regionCount.toLocaleString("en-US")} regions
+            </p>
+            <h1 className="mx-auto mt-4 max-w-3xl text-4xl font-extrabold tracking-tight sm:text-6xl">
               Find your next
               <span className="relative mx-2 inline-block">
                 <span className="relative z-10">trail</span>
@@ -91,86 +121,50 @@ export default async function HomePage() {
             </h1>
           </FadeInSection>
 
-          {/* Subhead */}
           <FadeInSection delay={100}>
-            <p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
-              HashTracks aggregates harelines from{" "}
-              <span className="font-semibold text-foreground">{kennelCount}</span>{" "}
-              kennels into one calendar. Discover runs, track your attendance,
-              and never miss circle again.
+            <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground">
+              Every hash in one place. Search a town and your dates to see which runs are on,
+              and how far away they are.
             </p>
           </FadeInSection>
 
-          {/* CTA buttons */}
-          <FadeInSection delay={200}>
-            <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
-              {userId ? (
-                <>
-                  <Link
-                    href="/hareline"
-                    className="group inline-flex h-12 items-center gap-2 rounded-full bg-orange-600 px-8 text-sm font-semibold text-white transition-all hover:gap-3 hover:bg-orange-700"
-                  >
-                    View Hareline
-                    <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                  </Link>
-                  <Link
-                    href="/logbook"
-                    className="inline-flex h-12 items-center gap-2 rounded-full border border-foreground/20 px-8 text-sm font-semibold transition-colors hover:border-foreground/40 hover:bg-foreground/[0.03]"
-                  >
-                    My Logbook
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <Link
-                    href="/sign-up"
-                    className="group inline-flex h-12 items-center gap-2 rounded-full bg-orange-600 px-8 text-sm font-semibold text-white transition-all hover:gap-3 hover:bg-orange-700"
-                  >
-                    Get Started — It&apos;s Free
-                    <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                  </Link>
-                  <Link
-                    href="/hareline"
-                    className="inline-flex h-12 items-center gap-2 rounded-full border border-foreground/20 px-8 text-sm font-semibold transition-colors hover:border-foreground/40 hover:bg-foreground/[0.03]"
-                  >
-                    Browse Events
-                  </Link>
-                </>
-              )}
-            </div>
-          </FadeInSection>
+          {/* The main action: search a place and dates → Travel results */}
+          <HomeSearch
+            guessedPlace={
+              visitorArea?.city
+                ? {
+                    label: visitorArea.city,
+                    latitude: visitorArea.latitude,
+                    longitude: visitorArea.longitude,
+                    timezone: visitorArea.timezone ?? undefined,
+                  }
+                : null
+            }
+          />
 
-          {/* Live stats bar */}
-          <FadeInSection delay={300}>
-            <div className="mx-auto mt-10 flex max-w-lg flex-wrap items-center justify-center gap-8 sm:gap-12">
-              <div className="text-center">
-                <div className="text-3xl font-bold tracking-tight sm:text-4xl">
-                  <AnimatedCounter target={upcomingCount} />
-                </div>
-                <div className="mt-1 flex items-center justify-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Upcoming Runs <PulseDot />
-                </div>
-              </div>
-              <div className="h-8 w-px bg-foreground/10" aria-hidden="true" />
-              <div className="text-center">
-                <div className="text-3xl font-bold tracking-tight sm:text-4xl">
-                  <AnimatedCounter target={kennelCount} />
-                </div>
-                <div className="mt-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Kennels
-                </div>
-              </div>
-              <div className="h-8 w-px bg-foreground/10" aria-hidden="true" />
-              <div className="text-center">
-                <div className="text-3xl font-bold tracking-tight sm:text-4xl">
-                  <AnimatedCounter target={regionCount} />
-                </div>
-                <div className="mt-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Regions
-                </div>
-              </div>
-            </div>
-          </FadeInSection>
+          <p className="mt-5 text-sm text-muted-foreground">
+            {userId ? (
+              <>
+                Or open the{" "}
+                <Link href="/hareline" className="font-medium text-foreground underline underline-offset-4 hover:text-orange-700">
+                  full hareline
+                </Link>{" "}
+                or{" "}
+                <Link href="/logbook" className="font-medium text-foreground underline underline-offset-4 hover:text-orange-700">
+                  your logbook
+                </Link>
+                .
+              </>
+            ) : (
+              <>
+                New here?{" "}
+                <Link href="/sign-up" className="font-medium text-foreground underline underline-offset-4 hover:text-orange-700">
+                  Create a free account
+                </Link>{" "}
+                to save trips and log your runs.
+              </>
+            )}
+          </p>
         </div>
       </section>
 
@@ -184,15 +178,6 @@ export default async function HomePage() {
       )}
 
       {/* ═══════════════════════════════════════════════
-          FIND RUNS NEAR YOU
-       ═══════════════════════════════════════════════ */}
-      {regionNames.length > 0 && (
-        <FadeInSection>
-          <FindRunsSection regions={regionNames} />
-        </FadeInSection>
-      )}
-
-      {/* ═══════════════════════════════════════════════
           COMING UP — LIVE EVENT FEED
        ═══════════════════════════════════════════════ */}
       <section className="px-4 py-10 sm:py-14">
@@ -201,10 +186,10 @@ export default async function HomePage() {
             <div className="mb-8 flex items-end justify-between">
               <div>
                 <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-                  Coming Up
+                  {comingUp.heading}
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Next runs across all kennels
+                  {comingUp.subheading}
                 </p>
               </div>
               <Link
@@ -218,7 +203,7 @@ export default async function HomePage() {
           </FadeInSection>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {nextEvents.map((event, i) => {
+            {comingUp.events.map((event, i) => {
               const regionColor = getRegionColor(event.kennel.region);
               const { title: displayTitle } = getDisplayTitle(event);
               const locationDisplay = getLocationDisplay(event);
@@ -258,6 +243,7 @@ export default async function HomePage() {
                           <span className="text-xs text-muted-foreground/50">
                             {formatDateShort(event.date.toISOString())}
                           </span>
+                          <ScheduleOnlyTag isScheduleOnly={event.isScheduleOnly} variant="pill" />
                         </div>
                         {event.startTime && (
                           <span
@@ -313,6 +299,78 @@ export default async function HomePage() {
               View all events <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
+        </div>
+      </section>
+
+      {/* ═══════════════════════════════════════════════
+          BROWSE — plain server-rendered links to the kennel and region hubs
+       ═══════════════════════════════════════════════ */}
+      <section className="border-t border-foreground/5 px-4 py-10 sm:py-14">
+        <div className="mx-auto max-w-5xl space-y-8">
+          {kennelsThisWeek.length > 0 && (
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight">Kennels running this week</h2>
+              <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 md:grid-cols-4">
+                {kennelsThisWeek.map((k) => (
+                  <li key={k.slug} className="truncate">
+                    <Link href={`/kennels/${k.slug}`} className="font-medium hover:underline" title={k.fullName}>
+                      {k.shortName}
+                    </Link>{" "}
+                    <span className="text-muted-foreground">{k.fullName}</span>
+                  </li>
+                ))}
+              </ul>
+              <Link
+                href="/kennels"
+                className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground"
+              >
+                All kennels <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+
+          {indexedRegions.length > 0 && (
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight">Browse by region</h2>
+              <ul className="mt-4 flex flex-wrap gap-2">
+                {indexedRegions.map((r) => (
+                  <li key={r.slug}>
+                    <Link
+                      href={regionPath(r.slug)}
+                      className="inline-block rounded-md border px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                    >
+                      {r.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ═══════════════════════════════════════════════
+          GOING SOMEWHERE? — TRAVEL BAND
+       ═══════════════════════════════════════════════ */}
+      <section className="border-t border-foreground/5 bg-foreground/[0.015] px-4 py-10 sm:py-14">
+        <div className="mx-auto max-w-5xl">
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-xl">
+              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Going somewhere?</h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                Search a city and your dates. You&apos;ll see confirmed runs, likely runs from each
+                kennel&apos;s usual schedule, and how far each one is from where you&apos;re staying.
+              </p>
+            </div>
+            <Link
+              href="/travel"
+              className="group inline-flex items-center gap-1.5 rounded-full border border-foreground/20 px-5 py-2.5 text-sm font-semibold transition-colors hover:border-foreground/40 hover:bg-foreground/[0.03]"
+            >
+              Plan a trip
+              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            </Link>
+          </div>
+          <PopularDestinationCards surface="home" animate={false} />
         </div>
       </section>
 
@@ -382,7 +440,7 @@ export default async function HomePage() {
                 <h3 className="text-xl font-bold">Connect</h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                   Subscribe to your home kennels. Find new ones when you travel.{" "}
-                  {kennelCount} kennels across {regionCount} regions and counting.
+                  {kennelCount} active kennels across {regionCount} regions and counting.
                 </p>
                 <Link
                   href="/kennels"
@@ -432,7 +490,7 @@ export default async function HomePage() {
                 <div>
                   <h3 className="font-semibold">Auto-updated harelines</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Events are scraped daily from 69 sources. No manual data entry.
+                    Events are pulled daily from {sourceCount} sources. No manual data entry.
                   </p>
                 </div>
               </div>

@@ -50,6 +50,19 @@ import {
   ScheduleRuleSource,
 } from "@/generated/prisma/client";
 import { createScriptPool } from "./lib/db-pool";
+import { ANCHOR_WEEKDAYS, ANCHOR_RULES } from "@/adapters/static-schedule/lunar";
+import { parseRRule } from "@/adapters/static-schedule/adapter";
+import { isValidTimezone } from "@/lib/timezone";
+import { KENNELS, type KennelScheduleRuleSeed } from "../prisma/seed-data/kennels";
+
+/**
+ * Source-reference strings persisted on `ScheduleRule.sourceReference`. Centralized
+ * here so the admin UI and any tooling has one place to grep for the conventions.
+ */
+const SOURCE_REF = {
+  kennelDisplay: "Kennel.scheduleDayOfWeek/Frequency",
+  kennelSeed: (code: string) => `KennelSeed.scheduleRules[${code}]`,
+} as const;
 
 interface BackfillOptions {
   verbose?: boolean;
@@ -77,10 +90,15 @@ const DAY_MAP: Record<string, string> = {
  * compilation removes both the scanner warning and per-iteration cost.
  * Inputs are hardcoded English day names — there's no untrusted text in
  * the regex source — but the precompiled form documents that intent.
+ *
+ * SonarCloud S2631 (dynamic regex injection) is a false positive here: the
+ * `name` interpolated into the pattern is keyed off the module-scope DAY_MAP
+ * literal — fully static, no user input ever reaches this construction.
  */
 const DAY_REGEXES: ReadonlyArray<{ token: string; re: RegExp }> = Object.entries(
   DAY_MAP,
-).map(([name, token]) => ({ token, re: new RegExp(String.raw`\b${name}\b`, "i") }));
+  // NOSONAR S2631 — inputs are hardcoded DAY_MAP keys, no injection surface.
+).map(([name, token]) => ({ token, re: new RegExp(String.raw`\b${name}\b`, "i") })); // NOSONAR
 
 /**
  * Parse a scheduleTime display string into HH:MM 24-hour format.
@@ -348,6 +366,20 @@ interface PlannedRule {
   sourceReference: string | null;
   lastValidatedAt: Date | null;
   notes: string | null;
+  // Multi-cadence display fields (#1390). Only Pass 3 sets these; passes 1 + 2
+  // leave them at null / 0 so existing upserts don't accidentally clobber values
+  // written by a later Pass 3 with the same (kennelId, rrule, source) key.
+  label: string | null;
+  validFrom: string | null;
+  validUntil: string | null;
+  displayOrder: number;
+  // #1492: set when a Pass 3 SEED_DATA rule absorbed an overlapping Pass 1
+  // STATIC_SCHEDULE row (same kennelId + rrule, both HIGH confidence). The
+  // Pass 1 row is dropped from `planned` so `deactivateStaleRules` marks its
+  // DB row inactive; `applyUpserts` honors this flag to keep bumping
+  // lastValidatedAt on the surviving Pass 3 row, because the scrape moment
+  // is still the validation moment for the source the Pass 1 row represented.
+  absorbsStaticSchedule?: boolean;
 }
 
 type PrismaClientLike = InstanceType<typeof PrismaClient>;
@@ -357,7 +389,48 @@ type StaticScheduleConfig = {
   anchorDate?: string;
   startTime?: string;
   kennelTag?: string;
+  /** Lunar mode (XOR with rrule). See src/adapters/static-schedule/lunar.ts. */
+  lunar?: {
+    phase?: "full" | "new";
+    timezone?: string;
+    anchorWeekday?: "SU" | "MO" | "TU" | "WE" | "TH" | "FR" | "SA";
+    anchorRule?: "nearest" | "on-or-after" | "on-or-before";
+  };
 };
+
+/**
+ * Validate the lunar block matches the adapter's contract — phase, timezone,
+ * and the anchorWeekday/anchorRule XOR pair. MUST stay in sync with
+ * `validateRruleLunarXor` in `src/adapters/static-schedule/adapter.ts`: if
+ * backfill is more permissive than the adapter, Travel Mode would surface a
+ * `FREQ=LUNAR` "possible activity" rule for a source that produces zero
+ * canonical events, masking the misconfiguration behind a synthetic schedule.
+ *
+ * Phase + anchor metadata is carried in the rule's `notes` (admin-visible)
+ * rather than the rrule string: `src/lib/travel/projections.ts` matches the
+ * sentinel via exact equality (`rrule === "FREQ=LUNAR"`), so extending the
+ * rrule with `;PHASE=…` segments would silently bypass the existing match.
+ */
+function isValidLunarConfig(lunar: NonNullable<StaticScheduleConfig["lunar"]>): boolean {
+  if (lunar.phase !== "full" && lunar.phase !== "new") return false;
+  if (typeof lunar.timezone !== "string" || !isValidTimezone(lunar.timezone)) return false;
+  const hasWeekday = lunar.anchorWeekday !== undefined && lunar.anchorWeekday !== null;
+  const hasRule = lunar.anchorRule !== undefined && lunar.anchorRule !== null;
+  if (hasWeekday !== hasRule) return false;
+  if (
+    hasWeekday &&
+    !ANCHOR_WEEKDAYS.includes(lunar.anchorWeekday as (typeof ANCHOR_WEEKDAYS)[number])
+  ) {
+    return false;
+  }
+  if (
+    hasRule &&
+    !ANCHOR_RULES.includes(lunar.anchorRule as (typeof ANCHOR_RULES)[number])
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Pass 1 of the backfill: collect HIGH-confidence rules from STATIC_SCHEDULE
@@ -389,6 +462,7 @@ function processSourceKennel(
   rrule: string,
   planned: PlannedRule[],
   options: BackfillOptions,
+  overrides?: { confidence?: ScheduleConfidence; notes?: string | null },
 ): boolean {
   if (kennel.isHidden) {
     if (options.verbose) console.log(`  ⊘ ${src.name} → ${kennel.shortName} — hidden kennel, skipping`);
@@ -400,20 +474,91 @@ function processSourceKennel(
     rrule,
     anchorDate: config.anchorDate?.trim() || null,
     startTime: config.startTime?.trim() || null,
-    confidence: "HIGH",
+    confidence: overrides?.confidence ?? "HIGH",
     source: "STATIC_SCHEDULE",
     sourceReference: src.url || src.name,
     lastValidatedAt: src.lastSuccessAt ?? src.lastScrapeAt ?? null,
-    notes: null,
+    notes: overrides?.notes ?? null,
+    label: null,
+    validFrom: null,
+    validUntil: null,
+    displayOrder: 0,
   });
   return true;
+}
+
+/**
+ * Build the `notes` string for a `FREQ=LUNAR` sentinel rule. `lunar` is
+ * pre-validated (`isValidLunarConfig`) so timezone is non-empty here.
+ */
+function buildLunarNotes(lunar: NonNullable<StaticScheduleConfig["lunar"]>): string {
+  const isAnchored = !!(lunar.anchorWeekday && lunar.anchorRule);
+  return isAnchored
+    ? `Lunar ${lunar.phase} moon, anchored to ${lunar.anchorWeekday} (${lunar.anchorRule})`
+    : `Lunar ${lunar.phase} moon, exact phase date in ${lunar.timezone}`;
+}
+
+interface PassResult {
+  count: number;
+  skipped: number;
+}
+
+/** Lunar source branch: validate, emit FREQ=LUNAR sentinel per kennel. */
+function processLunarSource(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  src: any,
+  config: StaticScheduleConfig,
+  planned: PlannedRule[],
+  options: BackfillOptions,
+): PassResult {
+  if (!config.lunar || !isValidLunarConfig(config.lunar)) {
+    if (options.verbose) {
+      console.log(`  ⊘ ${src.name} — lunar config malformed (missing or invalid phase)`);
+    }
+    return { count: 0, skipped: 1 };
+  }
+  const notes = buildLunarNotes(config.lunar);
+  let count = 0;
+  let skipped = 0;
+  for (const { kennel } of src.kennels) {
+    const ok = processSourceKennel(src, kennel, config, "FREQ=LUNAR", planned, options, {
+      confidence: "LOW",
+      notes,
+    });
+    if (ok) count++;
+    else skipped++;
+  }
+  return { count, skipped };
+}
+
+/** RRULE source branch: normalize + emit HIGH-confidence rule per kennel. */
+function processRruleSource(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  src: any,
+  config: StaticScheduleConfig,
+  rawRrule: string,
+  planned: PlannedRule[],
+  options: BackfillOptions,
+): PassResult {
+  const rrule = normalizeRRule(rawRrule);
+  if (options.verbose && rrule !== rawRrule) {
+    console.log(`  ↻ ${src.name} — normalized ${rawRrule} → ${rrule}`);
+  }
+  let count = 0;
+  let skipped = 0;
+  for (const { kennel } of src.kennels) {
+    const ok = processSourceKennel(src, kennel, config, rrule, planned, options);
+    if (ok) count++;
+    else skipped++;
+  }
+  return { count, skipped };
 }
 
 export async function runStaticSchedulePass(
   prisma: PrismaClientLike,
   planned: PlannedRule[],
   options: BackfillOptions = {},
-): Promise<{ count: number; skipped: number }> {
+): Promise<PassResult> {
   console.log("━━━ Pass 1: STATIC_SCHEDULE sources → HIGH confidence ━━━");
 
   const staticSources = await prisma.source.findMany({
@@ -432,42 +577,228 @@ export async function runStaticSchedulePass(
   for (const src of staticSources) {
     const config = (src.config ?? {}) as StaticScheduleConfig;
     const rawRrule = config.rrule?.trim();
-    if (!rawRrule) {
+
+    // XOR enforcement matching `validateRruleLunarXor` in the adapter — dual-
+    // config rows are skipped to avoid projecting HIGH-confidence rules for
+    // sources whose canonical event generation would later reject the shape.
+    if (rawRrule && config.lunar) {
       skipped++;
-      if (options.verbose) console.log(`  ⊘ ${src.name} — missing rrule in config`);
+      if (options.verbose) console.log(`  ⊘ ${src.name} — XOR violation: both rrule and lunar set`);
       continue;
     }
-    const rrule = normalizeRRule(rawRrule);
-    if (options.verbose && rrule !== rawRrule) {
-      console.log(`  ↻ ${src.name} — normalized ${rawRrule} → ${rrule}`);
+
+    let result: PassResult;
+    if (config.lunar) {
+      result = processLunarSource(src, config, planned, options);
+    } else if (rawRrule) {
+      result = processRruleSource(src, config, rawRrule, planned, options);
+    } else {
+      if (options.verbose) console.log(`  ⊘ ${src.name} — missing rrule in config`);
+      result = { count: 0, skipped: 1 };
     }
-    for (const { kennel } of src.kennels) {
-      if (processSourceKennel(src, kennel, config, rrule, planned, options)) {
-        count++;
-      } else {
-        skipped++;
-      }
-    }
+    count += result.count;
+    skipped += result.skipped;
   }
   console.log(`  ✓ ${count} rules planned (${skipped} sources skipped)\n`);
   return { count, skipped };
 }
 
 /**
+ * Shared shape for the seed-driven passes. The full `KennelSeed` interface
+ * lives in `prisma/seed-data/kennels.ts`; we only need these two fields here.
+ */
+interface KennelSeedLike {
+  kennelCode: string;
+  scheduleRules?: KennelScheduleRuleSeed[];
+}
+
+/**
  * Pass 2 of the backfill: derive MEDIUM/LOW rules from per-kennel display
  * strings (Kennel.scheduleDayOfWeek/Frequency). Mutates `planned` in place.
+ *
+ * Pass 2 SKIPS any kennel whose seed declares `scheduleRules` — those kennels
+ * are owned by Pass 3 (structured multi-cadence path), and Pass 2's parse would
+ * otherwise risk colliding on the (kennelId, rrule, source=SEED_DATA) unique key.
+ * On a re-run, a Pass 2 upsert with all-default multi-cadence fields would
+ * silently overwrite Pass 3's label/validFrom/validUntil with nulls before
+ * Pass 3's later upsert restored them — and if a seed `scheduleRules` entry is
+ * later removed, the restoration never happens and the metadata is lost.
+ * Making the opt-out structural (declare `scheduleRules` → skip Pass 2) makes
+ * the collision impossible regardless of pass ordering or apply order.
+ *
+ * The `seedKennels` parameter is injectable for testability; defaults to the
+ * exported KENNELS array.
  */
+interface DisplayKennel {
+  id: string;
+  kennelCode: string;
+  shortName: string;
+  scheduleDayOfWeek: string | null;
+  scheduleTime: string | null;
+  scheduleFrequency: string | null;
+  scheduleNotes: string | null;
+}
+
+interface DisplayRowResult {
+  emitted: number;
+  // Per-rule counter for rules suppressed because an earlier pass already
+  // emitted a HIGH/STATIC_SCHEDULE rule for the same (kennelId, rrule).
+  // Tracked at the rule grain so the outer summary catches mixed cases —
+  // a kennel with 2 parsed rules where 1 is covered + 1 emits contributes
+  // both to `count` and to `coveredByEarlierPass`. See CodeRabbit on #1491.
+  covered: number;
+  status: "emitted" | "unparseable" | "opted-out" | "covered";
+  reason?: string;
+}
+
+/**
+ * If an earlier pass (typically Pass 1, STATIC_SCHEDULE) already emitted a
+ * HIGH-confidence rule for (kennelId, rrule), return true so the caller skips
+ * the Pass 2 emit — without this guard Pass 2 produces a redundant MEDIUM
+ * SEED_DATA row with the same RRULE; the @@unique constraint on
+ * (kennelId, rrule, source) lets both rows survive (different `source` enums),
+ * and the UI then renders them as duplicate "Mondays at 6:00 PM /
+ * Mondays at 6:00 PM" via formatScheduleRules. See #1486 (HHHS symptom in
+ * #1475).
+ *
+ * Side effect: if the covering Pass 1 rule has a null startTime but Pass 2's
+ * parse produced one, fill it in on the covered entry before returning true
+ * (Codex P2 on PR #1491). STATIC_SCHEDULE source configs that omit
+ * `startTime` would otherwise lose the time-of-day inferred from
+ * Kennel.scheduleTime. Pass 1's non-null startTime is always preferred — the
+ * source config is the authoritative shape and a flat-field divergence
+ * ("18:00" vs "17:00") usually means stale flat data.
+ *
+ * Returns false if the rule is NOT covered (caller should emit).
+ *
+ * Extracted from `processDisplayKennel` to keep that function's cognitive
+ * complexity under SonarCloud's cap of 15 (S3776).
+ */
+function tryCoverPass2Rule(
+  kennelId: string,
+  kennelShortName: string,
+  rule: { rrule: string },
+  pass2StartTime: string | null,
+  coveredRules: ReadonlyMap<string, PlannedRule>,
+  options: BackfillOptions,
+): boolean {
+  const coveredRule = coveredRules.get(`${kennelId}|${rule.rrule}`);
+  if (!coveredRule) return false;
+  if (coveredRule.startTime === null && pass2StartTime !== null) {
+    coveredRule.startTime = pass2StartTime;
+    if (options.verbose) {
+      console.log(
+        `  ↻ ${kennelShortName} — ${rule.rrule} covered by Pass 1, enriching its null startTime with Pass 2's ${pass2StartTime}`,
+      );
+    }
+  } else if (options.verbose) {
+    console.log(
+      `  ⤼ ${kennelShortName} — ${rule.rrule} already covered by an earlier HIGH-confidence pass (skipping Pass 2 emit)`,
+    );
+  }
+  return true;
+}
+
+/**
+ * Process one Pass 2 kennel row. Extracted from `runKennelDisplayPass` to keep
+ * the outer function's cognitive complexity under SonarCloud's cap of 15.
+ */
+function processDisplayKennel(
+  k: DisplayKennel,
+  optedOutCodes: ReadonlySet<string>,
+  coveredRules: ReadonlyMap<string, PlannedRule>,
+  planned: PlannedRule[],
+  options: BackfillOptions,
+): DisplayRowResult {
+  if (optedOutCodes.has(k.kennelCode)) {
+    if (options.verbose) {
+      console.log(`  ⤼ ${k.shortName} — opted out of Pass 2 (declares scheduleRules in seed)`);
+    }
+    return { emitted: 0, covered: 0, status: "opted-out" };
+  }
+  const parsed = parseFrequencyDay(k.scheduleFrequency, k.scheduleDayOfWeek);
+  if (parsed.length === 0) {
+    if (options.verbose) {
+      console.log(
+        `  ⊘ ${k.shortName} — unparseable: freq=${JSON.stringify(k.scheduleFrequency)} day=${JSON.stringify(k.scheduleDayOfWeek)}`,
+      );
+    }
+    return {
+      emitted: 0,
+      covered: 0,
+      status: "unparseable",
+      reason: `${k.scheduleFrequency} / ${k.scheduleDayOfWeek ?? "null"}`,
+    };
+  }
+  const startTime = parseScheduleTime(k.scheduleTime);
+  let emitted = 0;
+  let covered = 0;
+  for (const rule of parsed) {
+    if (tryCoverPass2Rule(k.id, k.shortName, rule, startTime, coveredRules, options)) {
+      covered++;
+      continue;
+    }
+    planned.push({
+      kennelId: k.id,
+      kennelDisplay: k.shortName,
+      rrule: rule.rrule,
+      anchorDate: null,
+      startTime,
+      confidence: rule.confidence,
+      source: "SEED_DATA",
+      sourceReference: SOURCE_REF.kennelDisplay,
+      lastValidatedAt: null,
+      notes: rule.notes ?? null,
+      label: null,
+      validFrom: null,
+      validUntil: null,
+      displayOrder: 0,
+    });
+    emitted++;
+  }
+  if (emitted === 0) {
+    return { emitted: 0, covered, status: "covered" };
+  }
+  return { emitted, covered, status: "emitted" };
+}
+
 export async function runKennelDisplayPass(
   prisma: PrismaClientLike,
   planned: PlannedRule[],
   options: BackfillOptions = {},
-): Promise<{ count: number; skipped: number; total: number }> {
+  seedKennels: ReadonlyArray<KennelSeedLike> = KENNELS,
+): Promise<{ count: number; skipped: number; total: number; optedOut: number; coveredByEarlierPass: number }> {
   console.log("━━━ Pass 2: Kennel display strings → MEDIUM/LOW ━━━");
+
+  const optedOutCodes = new Set(
+    seedKennels
+      .filter((k) => Array.isArray(k.scheduleRules) && k.scheduleRules.length > 0)
+      .map((k) => k.kennelCode),
+  );
+
+  // Pre-compute (kennelId|rrule) → PlannedRule lookup for Pass 1
+  // (STATIC_SCHEDULE / HIGH) rules already planned. Pass 2 skips its own emit
+  // when the key matches (see #1486), and may also enrich the covered rule's
+  // null startTime from Pass 2's parsed value (Codex P2 on PR #1491).
+  //
+  // Restricted to `source === "STATIC_SCHEDULE"` (CodeRabbit on PR #1491):
+  // the dedup intent is specifically the Pass 1 ↔ Pass 2 collision, not
+  // "any HIGH rule blocks Pass 2". Pass 3 emits HIGH SEED_DATA rules with
+  // richer metadata (label / validFrom / validUntil) and runs AFTER Pass 2
+  // in `runBackfill`, so it shouldn't land here today — but if pass ordering
+  // ever shifts or a test caller pre-populates `planned`, this filter makes
+  // the intent explicit.
+  const coveredRules = new Map(
+    planned
+      .filter((p) => p.confidence === "HIGH" && p.source === "STATIC_SCHEDULE")
+      .map((p) => [`${p.kennelId}|${p.rrule}`, p] as const),
+  );
 
   const kennels = await prisma.kennel.findMany({
     where: { scheduleFrequency: { not: null }, isHidden: false },
     select: {
       id: true,
+      kennelCode: true,
       shortName: true,
       scheduleDayOfWeek: true,
       scheduleTime: true,
@@ -478,38 +809,26 @@ export async function runKennelDisplayPass(
 
   let count = 0;
   let skipped = 0;
+  let optedOut = 0;
+  let coveredByEarlierPass = 0;
   const skipReasons = new Map<string, number>();
   for (const k of kennels) {
-    const parsed = parseFrequencyDay(k.scheduleFrequency, k.scheduleDayOfWeek);
-    if (parsed.length === 0) {
+    const result = processDisplayKennel(k, optedOutCodes, coveredRules, planned, options);
+    count += result.emitted;
+    // Per-rule sum so mixed cases (kennel with 1 covered + 1 emitted)
+    // contribute to both counters. CodeRabbit on PR #1491.
+    coveredByEarlierPass += result.covered;
+    if (result.status === "opted-out") optedOut++;
+    else if (result.status === "unparseable" && result.reason) {
       skipped++;
-      const reason = `${k.scheduleFrequency} / ${k.scheduleDayOfWeek ?? "null"}`;
-      skipReasons.set(reason, (skipReasons.get(reason) ?? 0) + 1);
-      if (options.verbose) {
-        console.log(
-          `  ⊘ ${k.shortName} — unparseable: freq=${JSON.stringify(k.scheduleFrequency)} day=${JSON.stringify(k.scheduleDayOfWeek)}`,
-        );
-      }
-      continue;
-    }
-    const startTime = parseScheduleTime(k.scheduleTime);
-    for (const rule of parsed) {
-      planned.push({
-        kennelId: k.id,
-        kennelDisplay: k.shortName,
-        rrule: rule.rrule,
-        anchorDate: null,
-        startTime,
-        confidence: rule.confidence,
-        source: "SEED_DATA",
-        sourceReference: "Kennel.scheduleDayOfWeek/Frequency",
-        lastValidatedAt: null,
-        notes: rule.notes ?? null,
-      });
-      count++;
+      skipReasons.set(result.reason, (skipReasons.get(result.reason) ?? 0) + 1);
     }
   }
-  console.log(`  ✓ ${count} rules planned from ${kennels.length} kennels (${skipped} unparseable)`);
+  console.log(
+    `  ✓ ${count} rules planned from ${kennels.length} kennels ` +
+      `(${skipped} unparseable, ${optedOut} opted-out via scheduleRules, ` +
+      `${coveredByEarlierPass} covered by an earlier HIGH-confidence pass)`,
+  );
   if (skipped > 0) {
     console.log("  Top skip reasons:");
     const sortedReasons = [...skipReasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -518,7 +837,358 @@ export async function runKennelDisplayPass(
     }
   }
   console.log("");
-  return { count, skipped, total: kennels.length };
+  return { count, skipped, total: kennels.length, optedOut, coveredByEarlierPass };
+}
+
+/**
+ * Validate a "MM-DD" anchor used in seasonal scheduleRules. Rejects malformed
+ * strings ("13-01", "02-30", "summer") so a typo doesn't end up as opaque text
+ * in the ScheduleRule row. Returns the trimmed string on success, null otherwise.
+ */
+function validateMonthDayAnchor(raw: string | undefined): string | null {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  const match = /^(\d{2})-(\d{2})$/.exec(s);
+  if (!match) return null;
+  const month = Number.parseInt(match[1], 10);
+  const day = Number.parseInt(match[2], 10);
+  if (month < 1 || month > 12) return null;
+  // Use a leap year (2024) as the upper-bound calendar so Feb 29 is permitted
+  // — seasonal cadences span Feb and we'd rather accept "02-29" than reject it.
+  const lastDayOfMonth = new Date(Date.UTC(2024, month, 0)).getUTCDate();
+  if (day < 1 || day > lastDayOfMonth) return null;
+  return s;
+}
+
+/**
+ * Pass 3 of the backfill: kennel seed `scheduleRules` → HIGH-confidence rules
+ * with multi-cadence display metadata (label / validFrom / validUntil / displayOrder).
+ *
+ * Pass 3 is the structured-data path that supersedes Pass 2 for migrated kennels:
+ * - Pass 1 (STATIC_SCHEDULE source) provides the HIGH-confidence single-RRULE
+ *   case for kennels driven by a Source.config.rrule.
+ * - Pass 2 (Kennel display strings) provides a best-effort MEDIUM rule for the
+ *   ~190 unmigrated kennels.
+ * - Pass 3 (this) is the new authoritative path for kennels that explicitly
+ *   declare one-or-more cadences in their seed entry. Confidence is HIGH because
+ *   the seed author wrote it down explicitly.
+ *
+ * Collision handling: the upsert is keyed on (kennelId, rrule, source). If Pass 1
+ * or Pass 2 emitted the same key earlier, Pass 3's later emission wins on the
+ * second upsert pass (same source enum + same rrule string). In practice the
+ * keys rarely collide because Pass 3 emits canonical RRULE shapes (e.g.
+ * "FREQ=MONTHLY;BYDAY=1SA") while Pass 2 emits CADENCE sentinels for monthly
+ * patterns without ordinals.
+ */
+/**
+ * Validate one seed RRULE against the static-schedule adapter's parser. Returns
+ * the normalized RRULE string on success, null on failure (already logged).
+ * Fail-loud guard: better to skip at backfill time than to persist a value
+ * Travel Mode's projection engine silently falls back to "possible activity".
+ */
+/**
+ * A non-projectable cadence sentinel that Pass 3 stores verbatim at LOW
+ * confidence — `CADENCE=BIWEEKLY|MONTHLY|WEEKLY;BYDAY=XX`. These are
+ * "possible activity" markers fed past parseRRule (which would throw). Kept
+ * deliberately NARROW + aligned with `CADENCE_EXPLANATIONS` / `explainSentinel`
+ * in `src/lib/travel/projections.ts`: an unknown `CADENCE=…` value is NOT
+ * blessed here — it falls through to parseRRule and is rejected as unparseable
+ * (fail-loud) rather than silently stored with generic copy.
+ *
+ * `FREQ=LUNAR` is intentionally EXCLUDED: lunar cadences need phase + timezone
+ * metadata not representable on a seed `scheduleRules` entry, so they belong on a
+ * STATIC_SCHEDULE source (`Source.config.lunar`). Pass 3 therefore keeps
+ * rejecting `FREQ=LUNAR` from seed rules — matching the `KennelScheduleRuleSeed`
+ * doc. (Pass 1 still emits real `FREQ=LUNAR` rules from STATIC_SCHEDULE sources.)
+ */
+function isCadenceSentinel(rrule: string): boolean {
+  return /^CADENCE=(BIWEEKLY|MONTHLY|WEEKLY)\b/.test(rrule.toUpperCase());
+}
+
+function normalizeAndValidateSeedRrule(
+  rawRrule: string,
+  kennelCode: string,
+): string | null {
+  const normalized = normalizeRRule(rawRrule);
+  try {
+    parseRRule(normalized);
+    return normalized;
+  } catch (err) {
+    console.warn(
+      `  ⚠ ${kennelCode} — unparseable rrule ${JSON.stringify(rawRrule)}: ` +
+        `${err instanceof Error ? err.message : String(err)}, skipping`,
+    );
+    return null;
+  }
+}
+
+/**
+ * Validate the MM-DD season anchors on a seed rule, logging warnings for
+ * malformed values. Returns the validated anchors (null when missing/invalid).
+ */
+function resolveSeasonAnchors(
+  rule: KennelScheduleRuleSeed,
+  kennelCode: string,
+): { validFrom: string | null; validUntil: string | null } {
+  const validFrom = validateMonthDayAnchor(rule.validFrom);
+  const validUntil = validateMonthDayAnchor(rule.validUntil);
+  if (rule.validFrom && !validFrom) {
+    console.warn(`  ⚠ ${kennelCode} — invalid validFrom ${JSON.stringify(rule.validFrom)}, dropping`);
+  }
+  if (rule.validUntil && !validUntil) {
+    console.warn(`  ⚠ ${kennelCode} — invalid validUntil ${JSON.stringify(rule.validUntil)}, dropping`);
+  }
+  return { validFrom, validUntil };
+}
+
+type SeedRuleResult = "emitted" | "skipped-empty" | "skipped-unparseable";
+
+interface SeedKennelMeta {
+  id: string;
+  kennelCode: string;
+  shortName: string;
+}
+
+/**
+ * Plan one Pass 3 rule. Extracted to keep `runKennelSeedPass` under SonarCloud's
+ * cognitive-complexity cap.
+ *
+ * #1492: when Pass 1 already emitted a HIGH STATIC_SCHEDULE row for the same
+ * (kennelId, rrule), Pass 3 absorbs it — copies any null Pass-3 fields from
+ * the Pass-1 row (startTime, anchorDate), adopts the Pass 1 scrape timestamp,
+ * marks itself `absorbsStaticSchedule`, and removes the Pass 1 row from
+ * `planned`. `deactivateStaleRules` then marks the orphaned Pass-1 DB row
+ * inactive (history preserved, not deleted). Pass 3 is the authoritative
+ * shape because it carries the seed author's explicit metadata
+ * (`label`, `validFrom`/`validUntil`, `displayOrder`).
+ */
+export function planSeedRule(
+  rule: KennelScheduleRuleSeed,
+  dbKennel: SeedKennelMeta,
+  kennelCode: string,
+  planned: PlannedRule[],
+  options: BackfillOptions,
+): SeedRuleResult {
+  const rrule = rule.rrule?.trim();
+  if (!rrule) {
+    if (options.verbose) {
+      console.log(`  ⊘ ${kennelCode} — empty rrule, skipping rule`);
+    }
+    return "skipped-empty";
+  }
+  // Sentinel rrules (CADENCE=…, FREQ=LUNAR) are non-projectable "possible
+  // activity" markers. Accept them VERBATIM (never normalizeRRule — it reorders
+  // CADENCE to the tail and breaks the projection engine's startsWith() checks)
+  // and force LOW confidence. Parseable rules are validated via parseRRule and
+  // honor an explicit per-rule confidence (default HIGH — the seed author wrote
+  // a concrete RRULE). This lets a kennel carry a dominant dated day PLUS an
+  // occasional LOW secondary weekday (see docs/prediction-mixed-cadence-proposal.md).
+  let normalizedRrule: string;
+  let confidence: ScheduleConfidence;
+  if (isCadenceSentinel(rrule)) {
+    normalizedRrule = rrule.toUpperCase();
+    confidence = "LOW";
+    if (rule.confidence && rule.confidence !== "LOW") {
+      console.warn(
+        `  ⚠ ${kennelCode} — sentinel rrule ${JSON.stringify(rrule)} must be LOW confidence ` +
+          `(got ${rule.confidence}); forcing LOW`,
+      );
+    }
+  } else {
+    const validated = normalizeAndValidateSeedRrule(rrule, kennelCode);
+    if (!validated) return "skipped-unparseable";
+    normalizedRrule = validated;
+    confidence = rule.confidence ?? "HIGH";
+  }
+  const { validFrom, validUntil } = resolveSeasonAnchors(rule, kennelCode);
+  const seedRow: PlannedRule = {
+    kennelId: dbKennel.id,
+    kennelDisplay: dbKennel.shortName,
+    rrule: normalizedRrule,
+    anchorDate: rule.anchorDate?.trim() || null,
+    startTime: rule.startTime?.trim() || null,
+    confidence,
+    source: "SEED_DATA",
+    sourceReference: SOURCE_REF.kennelSeed(kennelCode),
+    // First-create timestamp. applyUpserts excludes lastValidatedAt from
+    // the UPDATE clause for SEED_DATA rules, so this `new Date()` is only
+    // written when the row is first created — re-runs preserve the
+    // original first-seen value (and admin re-validations stick).
+    // Exception (#1492): when this row absorbs a Pass 1 STATIC_SCHEDULE
+    // row, we adopt Pass 1's scrape timestamp below and applyUpserts then
+    // keeps bumping it on each scrape.
+    lastValidatedAt: new Date(),
+    notes: rule.notes ?? null,
+    label: rule.label?.trim() || null,
+    validFrom,
+    validUntil,
+    displayOrder: typeof rule.displayOrder === "number" ? rule.displayOrder : 0,
+  };
+  // Fail-loud guard: the ScheduleRule upsert key is (kennelId, rrule, source), so
+  // two SEED_DATA rules for the same kennel that share a normalized rrule collapse
+  // to a single row — the second silently OVERWRITES the first on upsert. This was
+  // the Barbados H3 footgun: two seasonal rules both `FREQ=WEEKLY;BYDAY=SA`, differing
+  // only by startTime (Summer 16:00 / Winter 15:30), so only the last-applied season
+  // survived. Keep seasonal rules DISTINCT so their rrule (and thus the upsert key)
+  // differs: by weekday (`BYDAY`, e.g. LBH3 Thu↔Sun) or by month (`BYMONTH`, e.g.
+  // Barbados H3 summer/winter Saturdays — generateOccurrences filters by BYMONTH so each
+  // still projects only its season). Carry anything a weekly rrule can't express (e.g.
+  // public-holiday times) in `scheduleNotes`. Fail rather than drop a rule on the floor.
+  const collision = planned.find(
+    (p) =>
+      p.source === "SEED_DATA" &&
+      p.kennelId === seedRow.kennelId &&
+      p.rrule === seedRow.rrule,
+  );
+  if (collision) {
+    throw new Error(
+      `${kennelCode}: two SEED_DATA scheduleRules share rrule ${JSON.stringify(seedRow.rrule)} ` +
+        `(startTimes ${JSON.stringify(collision.startTime)} vs ${JSON.stringify(seedRow.startTime)}, ` +
+        `labels ${JSON.stringify(collision.label)} vs ${JSON.stringify(seedRow.label)}). They collapse ` +
+        `to one row on the (kennelId, rrule, source) upsert key — keep seasonal rules distinct by ` +
+        `BYDAY or BYMONTH, or move the variation into scheduleNotes.`,
+    );
+  }
+  absorbOverlappingPass1Rule(seedRow, planned, options);
+  planned.push(seedRow);
+  return "emitted";
+}
+
+/**
+ * #1492: if `planned` already contains a Pass 1 HIGH STATIC_SCHEDULE row for
+ * the same (kennelId, rrule) as this Pass 3 SEED_DATA row, fold it in. Pass 3
+ * always wins on identity (its DB row stays active; the Pass 1 entry is
+ * spliced out so `deactivateStaleRules` flips its DB row inactive).
+ *
+ * Two adversarial-review hardening gates (Codex on PR #1518) decide whether
+ * the surviving row inherits Pass 1's scrape-validated semantics:
+ *
+ *  1. **Shape agreement**: if the seed declares a `startTime` or `anchorDate`
+ *     that disagrees with Pass 1's projection, the seed author has overridden
+ *     the source. Pass 1's `lastValidatedAt` was for a different shape than
+ *     the one being stored, so we refuse to claim scrape validation. The
+ *     row keeps the standard SEED_DATA first-create timestamp and travel
+ *     projections decay confidence naturally until a future scrape confirms.
+ *
+ *  2. **Pass 1 actually has a timestamp**: if Pass 1's `lastValidatedAt` is
+ *     null (scrape never succeeded), the absorbed row must not get the
+ *     synthetic `new Date()` from Pass 3's planning step bumped on every
+ *     `applyUpserts` run — that would claim "freshly validated" for a rule
+ *     no scrape has ever confirmed.
+ *
+ * When either gate fails, we still splice (Pass 3 wins on identity, as the
+ * issue specifies) but leave `absorbsStaticSchedule` unset.
+ */
+function absorbOverlappingPass1Rule(
+  seedRow: PlannedRule,
+  planned: PlannedRule[],
+  options: BackfillOptions,
+): void {
+  const idx = planned.findIndex(
+    (p) =>
+      p.kennelId === seedRow.kennelId &&
+      p.rrule === seedRow.rrule &&
+      p.source === "STATIC_SCHEDULE" &&
+      p.confidence === "HIGH",
+  );
+  if (idx === -1) return;
+  const pass1Row = planned[idx];
+
+  // Detect schedule-shape conflicts BEFORE inheritance. A "conflict" is two
+  // non-null values that differ; null on either side means one source supplies
+  // info the other lacks, not a contradiction.
+  const startTimeConflict =
+    seedRow.startTime !== null &&
+    pass1Row.startTime !== null &&
+    seedRow.startTime !== pass1Row.startTime;
+  const anchorDateConflict =
+    seedRow.anchorDate !== null &&
+    pass1Row.anchorDate !== null &&
+    seedRow.anchorDate !== pass1Row.anchorDate;
+  const hasShapeConflict = startTimeConflict || anchorDateConflict;
+
+  // Inherit Pass 1 fields the seed left null (mirrors Pass 1 ↔ Pass 2 enrichment).
+  if (seedRow.startTime === null && pass1Row.startTime !== null) {
+    seedRow.startTime = pass1Row.startTime;
+  }
+  if (seedRow.anchorDate === null && pass1Row.anchorDate !== null) {
+    seedRow.anchorDate = pass1Row.anchorDate;
+  }
+
+  // Claim scrape-validated semantics only when shapes agree AND Pass 1 has
+  // a real validation timestamp (not the synthetic `new Date()` default).
+  if (!hasShapeConflict && pass1Row.lastValidatedAt !== null) {
+    seedRow.lastValidatedAt = pass1Row.lastValidatedAt;
+    seedRow.absorbsStaticSchedule = true;
+  }
+
+  planned.splice(idx, 1);
+
+  if (options.verbose) {
+    let detail: string;
+    if (hasShapeConflict) {
+      detail = "shape conflict — Pass 3 overrides, no scrape-validation inheritance";
+    } else if (pass1Row.lastValidatedAt === null) {
+      detail = "Pass 1 has null lastValidatedAt — no scrape-validation inheritance";
+    } else {
+      detail = "scrape-validation inherited";
+    }
+    console.log(
+      `  ⤴ ${seedRow.kennelDisplay} — ${seedRow.rrule}: Pass 3 absorbs overlapping Pass 1 STATIC_SCHEDULE row (${detail}; Pass 1 will deactivate)`,
+    );
+  }
+}
+
+export async function runKennelSeedPass(
+  prisma: PrismaClientLike,
+  planned: PlannedRule[],
+  options: BackfillOptions = {},
+  seedKennels: ReadonlyArray<KennelSeedLike> = KENNELS,
+): Promise<{ count: number; skippedKennels: number; skippedRules: number }> {
+  console.log("━━━ Pass 3: Kennel seed scheduleRules → HIGH confidence ━━━");
+
+  const seedsWithRules = seedKennels.filter(
+    (k) => Array.isArray(k.scheduleRules) && k.scheduleRules.length > 0,
+  );
+  if (seedsWithRules.length === 0) {
+    console.log("  ✓ 0 kennels carry scheduleRules in the seed — nothing to plan\n");
+    return { count: 0, skippedKennels: 0, skippedRules: 0 };
+  }
+
+  const codes = seedsWithRules.map((k) => k.kennelCode);
+  const dbKennels = await prisma.kennel.findMany({
+    where: { kennelCode: { in: codes }, isHidden: false },
+    select: { id: true, kennelCode: true, shortName: true },
+  });
+  const byCode = new Map(dbKennels.map((k) => [k.kennelCode, k]));
+
+  let count = 0;
+  let skippedKennels = 0;
+  let skippedRules = 0;
+
+  for (const seed of seedsWithRules) {
+    const dbKennel = byCode.get(seed.kennelCode);
+    if (!dbKennel) {
+      skippedKennels++;
+      if (options.verbose) {
+        console.log(`  ⊘ ${seed.kennelCode} — not found in DB (or hidden)`);
+      }
+      continue;
+    }
+    for (const rule of seed.scheduleRules ?? []) {
+      const result = planSeedRule(rule, dbKennel, seed.kennelCode, planned, options);
+      if (result === "emitted") count++;
+      else skippedRules++;
+    }
+  }
+
+  console.log(`  ✓ ${count} rules planned from ${seedsWithRules.length} kennel(s) with scheduleRules`);
+  if (skippedKennels > 0) console.log(`  ⊘ ${skippedKennels} kennel(s) skipped (not in DB / hidden)`);
+  if (skippedRules > 0) {
+    console.warn(`  ⊘ ${skippedRules} rule(s) skipped (empty or unparseable rrule)`);
+  }
+  console.log("");
+  return { count, skippedKennels, skippedRules };
 }
 
 /**
@@ -586,15 +1256,38 @@ export async function applyUpserts(
           sourceReference: r.sourceReference,
           lastValidatedAt: r.lastValidatedAt,
           notes: r.notes,
+          label: r.label,
+          validFrom: r.validFrom,
+          validUntil: r.validUntil,
+          displayOrder: r.displayOrder,
         },
         update: {
           anchorDate: r.anchorDate,
           startTime: r.startTime,
           confidence: r.confidence,
           sourceReference: r.sourceReference,
-          lastValidatedAt: r.lastValidatedAt,
           notes: r.notes,
+          label: r.label,
+          validFrom: r.validFrom,
+          validUntil: r.validUntil,
+          displayOrder: r.displayOrder,
           isActive: true,
+          // Only STATIC_SCHEDULE rules bump lastValidatedAt on every run —
+          // the scrape's lastSuccessAt IS the validation moment. SEED_DATA
+          // (Pass 2 display strings + Pass 3 scheduleRules) preserves the
+          // first-create timestamp so admin re-validations and seed-author
+          // moments aren't clobbered by routine re-runs. (Codex P2 + Gemini
+          // + Claude review on PR #1405.)
+          //
+          // #1492 exception: a SEED_DATA row that absorbed an overlapping
+          // Pass 1 STATIC_SCHEDULE row inherits Pass 1's scrape-validated
+          // semantics — its predecessor row is being deactivated, so the
+          // surviving row must keep tracking the scrape moment or the
+          // kennel loses its "actively validated" signal in travel
+          // projections (see lib/travel/search.ts scoreProjections).
+          ...(r.source === "STATIC_SCHEDULE" || r.absorbsStaticSchedule
+            ? { lastValidatedAt: r.lastValidatedAt }
+            : {}),
         },
       });
       if (preExistingIds.has(result.id)) {
@@ -677,6 +1370,7 @@ export async function runScheduleRuleBackfill(
   const planned: PlannedRule[] = [];
   await runStaticSchedulePass(prisma, planned, options);
   await runKennelDisplayPass(prisma, planned, options);
+  await runKennelSeedPass(prisma, planned, options);
   const result = await applyUpserts(prisma, planned);
   await deactivateStaleRules(prisma, planned, result.errored);
   return result;
@@ -697,6 +1391,7 @@ async function main() {
   const planned: PlannedRule[] = [];
   await runStaticSchedulePass(prisma, planned, options);
   await runKennelDisplayPass(prisma, planned, options);
+  await runKennelSeedPass(prisma, planned, options);
   printPlanSummary(planned, options);
 
   if (dryRun) {

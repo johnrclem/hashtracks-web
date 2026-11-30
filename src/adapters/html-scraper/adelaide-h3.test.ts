@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAdelaideEvent, parseAdelaideDetail, adelaideWallClockToUnix } from "./adelaide-h3";
+import { parseAdelaideEvent, parseAdelaideDetail, adelaideWallClockToUnix, stripThemeFromHares } from "./adelaide-h3";
 
 const URL = "https://ah3.com.au/wp-admin/admin-ajax.php";
 
@@ -19,7 +19,7 @@ describe("adelaide-h3 parseAdelaideEvent", () => {
     expect(e!.runNumber).toBe(2645);
     expect(e!.date).toBe("2026-04-13");
     expect(e!.startTime).toBe("19:00");
-    expect(e!.kennelTag).toBe("ah3-au");
+    expect(e!.kennelTags[0]).toBe("ah3-au");
     expect(e!.hares).toBe("Crunchy Crack and Unstoppable");
   });
 
@@ -39,7 +39,33 @@ describe("adelaide-h3 parseAdelaideEvent", () => {
       URL,
     );
     expect(e).not.toBeNull();
-    expect(e!.hares).toBeUndefined();
+    expect(e!.hares).toBeNull();
+  });
+
+  it.each([
+    ["Run 2679 - HARE WANTED!", 2679],
+    ["Run 2683 - Hare Wanted", 2683],
+    ["Run 2685 - Hare wanted", 2685],
+    ["Run 2686 - TBA", 2686],
+    ["Run 2690 - Hare TBA", 2690],
+    ["Run 2691 - Hares needed", 2691],
+    ["Run 2692 - Need a hare!", 2692],
+  ])("drops the recruiting placeholder from the title: %s (#2686)", (title, run) => {
+    const e = parseAdelaideEvent({ title, start: "2026-11-30 19:00:00" }, URL);
+    expect(e!.title).toBe(`Run ${run}`);
+    expect(e!.hares).toBeNull();
+  });
+
+  it("keeps a real hare title verbatim", () => {
+    const e = parseAdelaideEvent({ title: "Run 2676 - Inherendo", start: "2026-11-09 19:00:00" }, URL);
+    expect(e!.title).toBe("Run 2676 - Inherendo");
+    expect(e!.hares).toBe("Inherendo");
+  });
+
+  it("does not treat a kennel-named event as hares", () => {
+    const e = parseAdelaideEvent({ title: "Run 2682 - Committee AH3 XMAS Show", start: "2026-12-21 19:00:00" }, URL);
+    expect(e!.title).toBe("Run 2682 - Committee AH3 XMAS Show");
+    expect(e!.hares).toBeNull();
   });
 
   it("returns null on missing title or start", () => {
@@ -81,6 +107,42 @@ describe("adelaide-h3 parseAdelaideDetail (#705)", () => {
     expect(d.locationStreet).toBeUndefined();
     expect(d.description).toBeUndefined();
     expect(d.locationUrl).toBeUndefined();
+  });
+
+  // #1059: special-run titles append the event theme to the title after a
+  // comma — the WordPress description field separately holds the theme. Strip
+  // it from hares when the two strings overlap.
+  describe("stripThemeFromHares (#1059)", () => {
+    it("removes a description that exactly matches a comma-segment of hares", () => {
+      expect(stripThemeFromHares("Nifty & MoPed, Anzac Day run", "Anzac Day run"))
+        .toBe("Nifty & MoPed");
+    });
+
+    it("works regardless of segment order (post-normalize sort)", () => {
+      // normalizeHaresField sorts alphabetically, so "Anzac…" lands first.
+      expect(stripThemeFromHares("Anzac Day run, Nifty & MoPed", "Anzac Day run"))
+        .toBe("Nifty & MoPed");
+    });
+
+    it("is case-insensitive", () => {
+      expect(stripThemeFromHares("Crunchy Crack, ONSIE RUN", "Onsie Run"))
+        .toBe("Crunchy Crack");
+    });
+
+    it("leaves hares untouched when description does not appear as a segment", () => {
+      expect(stripThemeFromHares("Crunchy Crack", "Onsie Run"))
+        .toBe("Crunchy Crack");
+    });
+
+    it("returns the original when description is empty", () => {
+      expect(stripThemeFromHares("Nifty & MoPed", undefined)).toBe("Nifty & MoPed");
+      expect(stripThemeFromHares("Nifty & MoPed", "")).toBe("Nifty & MoPed");
+    });
+
+    it("returns undefined when the only segment matches the description", () => {
+      // Defensive case — a hare named exactly the same as the theme string.
+      expect(stripThemeFromHares("Anzac Day run", "Anzac Day run")).toBeUndefined();
+    });
   });
 
   it("drops placeholder TBA venue/street + stale map URL (#705 polish)", () => {

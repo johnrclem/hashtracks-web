@@ -25,7 +25,7 @@ import type {
 } from "../types";
 import { safeFetch } from "../safe-fetch";
 import {
-  fetchHTMLPage,
+  type FetchHTMLResult,
   chronoParseDate,
   parse12HourTime,
   validateSourceConfig,
@@ -33,6 +33,7 @@ import {
   decodeEntities,
   stripHtmlTags,
 } from "../utils";
+import { generateStructureHash } from "@/pipeline/structure-hash";
 
 // ── Config shape ──
 
@@ -47,6 +48,67 @@ interface SDH3Config {
 
 /** Raw GPS coordinate string — hares sometimes enter "(lat, lng)" as the address field. */
 const GPS_COORDS_RE = /^\s*\(\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+\s*\)\s*$/;
+
+/**
+ * sdh3.com serves a UTF-8 body but advertises a non-UTF-8 charset (issue #1315),
+ * so Node's `fetch().text()` honors the lying header and decodes Latin-1 — the
+ * 🌮 emoji becomes "ðŸŒ®" by the time it reaches our DB. Read raw bytes and
+ * force UTF-8 to bypass the server's mistaken header.
+ *
+ * Local-only fix: `fetchHTMLPage` keeps its server-charset-trusting default so
+ * other adapters whose servers advertise legitimate non-UTF-8 charsets don't
+ * regress. Used by both the live adapter and the HAH3 history backfill script.
+ */
+async function decodeUtf8Body(response: Response): Promise<string> {
+  const buf = await response.arrayBuffer();
+  return new TextDecoder("utf-8").decode(buf);
+}
+
+export async function fetchSDH3Page(url: string): Promise<FetchHTMLResult> {
+  const fetchStart = Date.now();
+  try {
+    const response = await safeFetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" },
+    });
+    if (!response.ok) {
+      const message = `HTTP ${response.status}: ${response.statusText}`;
+      const errorDetails: ErrorDetails = {
+        fetch: [{ url, status: response.status, message }],
+      };
+      return { ok: false, result: { events: [], errors: [message], errorDetails } };
+    }
+    const html = await decodeUtf8Body(response);
+    return {
+      ok: true,
+      html,
+      $: cheerio.load(html),
+      structureHash: generateStructureHash(html),
+      fetchDurationMs: Date.now() - fetchStart,
+    };
+  } catch (err) {
+    const message = `Fetch failed: ${err}`;
+    const errorDetails: ErrorDetails = { fetch: [{ url, message }] };
+    return { ok: false, result: { events: [], errors: [message], errorDetails } };
+  }
+}
+
+/**
+ * Parse a `Dog friendly:` source value into a tri-state.
+ * Tri-state semantics: undefined = label not present (caller never invokes this);
+ * boolean = parsed; null = label present but value unrecognized (clears stale).
+ *
+ * Word-boundary anchored so ambiguous strings like "not sure" / "n/a" /
+ * "need to ask the hare" return null instead of being coerced to false
+ * (Codex review: the prefix-match form converted these to a hard `false`,
+ * which would clobber an existing `true` via the merge UPDATE branch).
+ */
+export function parseDogFriendly(v: string): boolean | null {
+  const t = v.toLowerCase().trim();
+  if (!t) return null;
+  if (/^(yes|y|true|sometimes|usually|welcome|always)\b/.test(t)) return true;
+  if (/^(no|nope|never|false)\b/.test(t)) return false;
+  return null;
+}
 
 // ── Exported helpers (for unit testing) ──
 
@@ -123,16 +185,28 @@ export function extractHistoryEntry(
  * Parse structured "Label: Value" fields from HTML containing
  * <strong>Label:</strong> value<br /> patterns.
  * Shared by hareline event parsing and individual event page enrichment.
+ *
+ * Issue #1316: cost / trailType / dogFriendly / prelube are returned as
+ * discrete fields rather than smashed into description. `On after:` and
+ * `Notes:` continue to flow into description (no schema column requested).
  */
 export function parseEventFields(fieldsText: string): {
   hares?: string;
   location?: string;
   locationStreet?: string;
   description?: string;
+  cost?: string | null;
+  trailType?: string | null;
+  dogFriendly?: boolean | null;
+  prelube?: string | null;
 } {
   let hares: string | undefined;
   let location: string | undefined;
   let locationStreet: string | undefined;
+  let cost: string | null | undefined;
+  let trailType: string | null | undefined;
+  let dogFriendly: boolean | null | undefined;
+  let prelube: string | null | undefined;
   const descParts: string[] = [];
 
   const lines = fieldsText.split("\n");
@@ -141,7 +215,27 @@ export function parseEventFields(fieldsText: string): {
     if (!labelMatch) continue;
 
     const label = labelMatch[1].trim().toLowerCase();
-    const value = labelMatch[2].trim();
+    let value = labelMatch[2].trim();
+    // #1068: Notes is rendered as `<strong>Notes:</strong><br />body` so after
+    // <br>→\n the value is empty on the same line and the actual Notes body
+    // sits on the following non-label line(s). Pull it forward before the
+    // empty-value bail. A single blank line is treated as a paragraph break
+    // (joined with " "), so multi-paragraph Notes blocks survive intact; only
+    // the next labeled line terminates the capture.
+    if (!value && label === "notes") {
+      const continuation: string[] = [];
+      for (let k = i + 1; k < lines.length; k++) {
+        const next = lines[k].trim();
+        if (/^(.+?):\s/.test(next)) break;
+        if (!next && continuation.length === 0) continue;
+        continuation.push(next);
+      }
+      // Drop trailing blank lines so we don't render dangling whitespace.
+      while (continuation.length > 0 && !continuation.at(-1)) {
+        continuation.pop();
+      }
+      if (continuation.length > 0) value = continuation.join(" ").replaceAll(/\s{2,}/g, " ").trim();
+    }
     if (!value) continue;
 
     switch (label) {
@@ -174,13 +268,17 @@ export function parseEventFields(fieldsText: string): {
       }
       case "run fee":
       case "hash cash":
-        descParts.push(`Hash Cash: ${value}`);
+        cost = value;
         break;
       case "trail type":
-        descParts.push(`Trail: ${value}`);
+        trailType = value;
         break;
       case "dog friendly":
-        descParts.push(`Dog Friendly: ${value}`);
+        dogFriendly = parseDogFriendly(value);
+        break;
+      case "pre-lube":
+      case "prelube":
+        prelube = value;
         break;
       case "on after":
         descParts.push(`On After: ${value}`);
@@ -196,6 +294,10 @@ export function parseEventFields(fieldsText: string): {
     location,
     locationStreet,
     description: descParts.length > 0 ? descParts.join(" | ") : undefined,
+    cost,
+    trailType,
+    dogFriendly,
+    prelube,
   };
 }
 
@@ -270,7 +372,16 @@ export function parseHarelineEvents(
     const fieldsHtml = fieldsDiv.html() ?? "";
     const fieldsText = stripHtmlTags(fieldsHtml, "\n");
 
-    const { hares, location, locationStreet, description } = parseEventFields(fieldsText);
+    const {
+      hares,
+      location,
+      locationStreet,
+      description,
+      cost,
+      trailType,
+      dogFriendly,
+      prelube,
+    } = parseEventFields(fieldsText);
 
     const locationUrl = extractMapLink(fieldsDiv, $);
     const sourceUrl = extractEventPageUrl($dt, $, baseUrl);
@@ -289,7 +400,7 @@ export function parseHarelineEvents(
 
     events.push({
       date: parsed.date,
-      kennelTag,
+      kennelTags: [kennelTag],
       startTime: parsed.startTime,
       title,
       hares,
@@ -297,6 +408,10 @@ export function parseHarelineEvents(
       locationStreet,
       locationUrl,
       description,
+      cost,
+      trailType,
+      dogFriendly,
+      prelube,
       sourceUrl,
     });
   });
@@ -345,8 +460,7 @@ export function parseHistoryEvents(
 
     events.push({
       date: entry.date,
-      kennelTag,
-      startTime: entry.startTime,
+      kennelTags: [kennelTag],      startTime: entry.startTime,
       title: entry.title,
       sourceUrl: entry.sourceUrl,
     });
@@ -402,7 +516,7 @@ export async function enrichEventsFromDetail(
         if (!response.ok) {
           throw new Error(`HTTP ${response.status} for ${event.sourceUrl}`);
         }
-        return { html: await response.text(), event };
+        return { html: await decodeUtf8Body(response), event };
       }),
     );
 
@@ -431,6 +545,10 @@ export async function enrichEventsFromDetail(
       if (fields.location) { event.location = fields.location; wasEnriched = true; }
       if (fields.locationStreet) { event.locationStreet = fields.locationStreet; wasEnriched = true; }
       if (fields.description && !event.description) { event.description = fields.description; wasEnriched = true; }
+      if (fields.cost !== undefined && event.cost === undefined) { event.cost = fields.cost; wasEnriched = true; }
+      if (fields.trailType !== undefined && event.trailType === undefined) { event.trailType = fields.trailType; wasEnriched = true; }
+      if (fields.dogFriendly !== undefined && event.dogFriendly === undefined) { event.dogFriendly = fields.dogFriendly; wasEnriched = true; }
+      if (fields.prelube !== undefined && event.prelube === undefined) { event.prelube = fields.prelube; wasEnriched = true; }
 
       const mapLink = extractMapLink(contentDiv, $);
       if (mapLink) { event.locationUrl = mapLink; wasEnriched = true; }
@@ -474,8 +592,8 @@ export class SDH3Adapter implements SourceAdapter {
     const historyUrl = `${baseUrl}/history.shtml`;
 
     const [harelinePage, historyPage] = await Promise.all([
-      fetchHTMLPage(harelineUrl),
-      config.includeHistory ? fetchHTMLPage(historyUrl) : null,
+      fetchSDH3Page(harelineUrl),
+      config.includeHistory ? fetchSDH3Page(historyUrl) : null,
     ]);
 
     let harelineEvents: RawEventData[] = [];
@@ -552,10 +670,10 @@ export class SDH3Adapter implements SourceAdapter {
     // ── Step 3: Combine and dedup ──
     // Hareline events win when both pages have the same date+kennel
     const harelineKeys = new Set(
-      harelineEvents.map((e) => `${e.date}|${e.kennelTag}`),
+      harelineEvents.map((e) => `${e.date}|${e.kennelTags[0]}`),
     );
     const dedupedHistory = historyEvents.filter(
-      (e) => !harelineKeys.has(`${e.date}|${e.kennelTag}`),
+      (e) => !harelineKeys.has(`${e.date}|${e.kennelTags[0]}`),
     );
 
     const allEvents = [...harelineEvents, ...dedupedHistory];

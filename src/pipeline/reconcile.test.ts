@@ -1,11 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { buildRawEvent } from "@/test/factories";
+import { toIsoDateString } from "@/lib/date";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
     sourceKennel: { findMany: vi.fn() },
     event: { findMany: vi.fn(), updateMany: vi.fn() },
-    rawEvent: { groupBy: vi.fn() },
+    rawEvent: { groupBy: vi.fn(), findMany: vi.fn() },
   },
 }));
 
@@ -15,12 +16,29 @@ vi.mock("./kennel-resolver", () => ({
 
 import { prisma } from "@/lib/db";
 import { resolveKennelTag } from "./kennel-resolver";
-import { reconcileStaleEvents } from "./reconcile";
+import {
+  reconcileStaleEvents,
+  shouldBlockMassCancel,
+  isPastOutsideCoverage,
+  protectedByOtherSources,
+  findMovedRuns,
+  sourcesThatFollowedMove,
+  MASS_CANCEL_MIN,
+  type RunIdentity,
+} from "./reconcile";
 
 const mockSourceKennelFind = vi.mocked(prisma.sourceKennel.findMany);
 const mockEventFindMany = vi.mocked(prisma.event.findMany);
 const mockEventUpdateMany = vi.mocked(prisma.event.updateMany);
 const mockRawEventGroupBy = vi.mocked(prisma.rawEvent.groupBy);
+const mockRawEventFindMany = vi.mocked(prisma.rawEvent.findMany);
+
+/** Backing rows: each event also has a RawEvent from another, enabled source. */
+function otherSource(...eventIds: string[]) {
+  return eventIds.map((eventId) => ({
+    eventId, sourceId: "src_other", source: { enabled: true, replacedById: null },
+  })) as never;
+}
 const mockResolve = vi.mocked(resolveKennelTag);
 
 /**
@@ -36,6 +54,8 @@ function mockEvent(
     sourceUrl?: string | null;
     startTime?: string | null;
     title?: string | null;
+    runNumber?: number | null;
+    parentEventId?: string | null;
   } = {},
 ) {
   return {
@@ -47,17 +67,43 @@ function mockEvent(
   };
 }
 
+/** `n` weekly candidates for kennel_1, `stepDays` apart from `start` (UTC noon). */
+function weeklyCandidates(n: number, start: string, stepDays = 7, idPrefix = "evt_") {
+  const startMs = new Date(`${start}T12:00:00Z`).getTime();
+  return Array.from({ length: n }, (_, i) =>
+    mockEvent(
+      `${idPrefix}${i}`,
+      "kennel_1",
+      toIsoDateString(new Date(startMs + i * stepDays * 86_400_000)),
+    ),
+  );
+}
+
+/**
+ * Pin "now" before every fixture date (all 2026) so the suite keeps testing
+ * slot matching rather than the past-side coverage guard, whatever the wall
+ * clock says. The guard has its own describe block with its own clock.
+ */
+const SUITE_NOW = new Date("2025-12-01T00:00:00Z");
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(SUITE_NOW);
   vi.clearAllMocks();
   mockSourceKennelFind.mockResolvedValue([{ kennelId: "kennel_1" }] as never);
   mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
   mockEventUpdateMany.mockResolvedValue({ count: 0 } as never);
+  mockRawEventFindMany.mockResolvedValue([] as never);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("reconcileStaleEvents", () => {
   it("cancels sole-source events not in current scrape", async () => {
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     // DB has two events for kennel_1, but scrape only returned one date
@@ -67,7 +113,6 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // No orphaned events have RawEvents from other sources
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -81,7 +126,7 @@ describe("reconcileStaleEvents", () => {
 
   it("preserves multi-source events when one source removes them", async () => {
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([
@@ -90,7 +135,7 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // evt_2 has RawEvents from another source
-    mockRawEventGroupBy.mockResolvedValueOnce([{ eventId: "evt_2" }] as never);
+    mockRawEventFindMany.mockResolvedValueOnce(otherSource("evt_2"));
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -99,10 +144,35 @@ describe("reconcileStaleEvents", () => {
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
   });
 
+  it("#2233 — a merged calendar+sheet canonical survives when one source stops emitting it", async () => {
+    // After the cross-source merge fix, a calendar stub and a sheet run collapse
+    // onto ONE canonical carrying RawEvents from BOTH sources. When the CALENDAR
+    // source's scrape no longer lists that date, reconcile sees the canonical as
+    // orphaned for the calendar — but the sheet RawEvent keeps it alive. (Without
+    // the multi-source guard a dedup change could false-cancel the shared event.)
+    const calendarScrape = [
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3"] }),
+    ];
+
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("evt_present", "kennel_1", "2026-02-14"),
+      mockEvent("evt_merged", "kennel_1", "2026-02-21"), // calendar dropped this date
+    ] as never);
+
+    // evt_merged still has a RawEvent from the hareline sheet source.
+    mockRawEventFindMany.mockResolvedValueOnce(otherSource("evt_merged"));
+
+    const result = await reconcileStaleEvents("src_calendar", calendarScrape, 90);
+
+    expect(result.cancelled).toBe(0);
+    expect(result.multiSourcePreserved).toBe(1);
+    expect(mockEventUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("does not cancel events that match scraped dates", async () => {
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
-      buildRawEvent({ date: "2026-02-21", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
+      buildRawEvent({ date: "2026-02-21", kennelTags: ["BoBBH3" ]}),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([
@@ -113,7 +183,7 @@ describe("reconcileStaleEvents", () => {
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
     expect(result.cancelled).toBe(0);
-    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
   });
 
   it("returns zero when no kennels are linked to the source", async () => {
@@ -131,7 +201,7 @@ describe("reconcileStaleEvents", () => {
     const result = await reconcileStaleEvents("src_1", [buildRawEvent()], 90);
 
     expect(result.cancelled).toBe(0);
-    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
   });
 
   it("skips events with unresolved kennel tags in scrape results", async () => {
@@ -141,8 +211,8 @@ describe("reconcileStaleEvents", () => {
       .mockResolvedValueOnce({ kennelId: "kennel_1", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "Unknown" }),
-      buildRawEvent({ date: "2026-02-21", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["Unknown" ]}),
+      buildRawEvent({ date: "2026-02-21", kennelTags: ["BoBBH3" ]}),
     ];
 
     // DB has both dates
@@ -152,7 +222,6 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // evt_1 is orphaned because the unresolved tag didn't add "kennel_1:2026-02-14" to the set
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -172,8 +241,8 @@ describe("reconcileStaleEvents", () => {
       .mockResolvedValueOnce({ kennelId: "kennel_2", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoH3" ]}),
     ];
 
     // DB has events for both kennels, plus an extra for kennel_2
@@ -184,7 +253,6 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // evt_3 has no other sources
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -202,7 +270,7 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "2026-02-14",
-        kennelTag: "BoBBH3",
+        kennelTags: ["BoBBH3"],
         sourceUrl: "https://example.com/past/detail?id=123",
       }),
     ];
@@ -218,7 +286,7 @@ describe("reconcileStaleEvents", () => {
     expect(result.cancelled).toBe(0);
     expect(result.cancelledEventIds).toEqual([]);
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
-    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
   });
 
   it("cancels one half of a double-header when only the other is returned", async () => {
@@ -234,7 +302,7 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "2026-03-08",
-        kennelTag: "BoH3",
+        kennelTags: ["BoH3"],
         sourceUrl: "https://example.com/trail-a",
       }),
     ];
@@ -245,7 +313,6 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // evt_2 has no RawEvents from other sources
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -269,7 +336,7 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "2026-03-08",
-        kennelTag: "BoH3",
+        kennelTags: ["BoH3"],
         sourceUrl: undefined,
         startTime: undefined,
         title: undefined,
@@ -286,7 +353,7 @@ describe("reconcileStaleEvents", () => {
     expect(result.cancelled).toBe(0);
     expect(result.cancelledEventIds).toEqual([]);
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
-    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
   });
 
   it("matches when adapter emits ISO timestamp instead of YYYY-MM-DD (slot-key normalization)", async () => {
@@ -301,7 +368,7 @@ describe("reconcileStaleEvents", () => {
         // Cast through unknown because the type says YYYY-MM-DD — this is the
         // adapter-bug scenario we're protecting against.
         date: "2026-02-14T15:00:00Z" as unknown as string,
-        kennelTag: "BoBBH3",
+        kennelTags: ["BoBBH3"],
       }),
     ];
 
@@ -324,7 +391,7 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "2026-2-14 15:00:00" as unknown as string,
-        kennelTag: "BoBBH3",
+        kennelTags: ["BoBBH3"],
       }),
     ];
 
@@ -348,7 +415,7 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "2026-02-14T23:30:00-05:00" as unknown as string,
-        kennelTag: "BoBBH3",
+        kennelTags: ["BoBBH3"],
       }),
     ];
 
@@ -376,7 +443,7 @@ describe("reconcileStaleEvents", () => {
         // Sole scraped row for kennel_1; date is garbage. Without the safeguard,
         // any canonical of kennel_1 would look orphaned and get cancelled.
         date: "not-a-date" as unknown as string,
-        kennelTag: "BoBBH3",
+        kennelTags: ["BoBBH3"],
       }),
     ];
 
@@ -411,11 +478,11 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "not-a-date" as unknown as string,
-        kennelTag: "BoBBH3",
+        kennelTags: ["BoBBH3"],
       }),
       buildRawEvent({
         date: "2026-02-14",
-        kennelTag: "Kennel2",
+        kennelTags: ["Kennel2"],
       }),
     ];
 
@@ -425,7 +492,6 @@ describe("reconcileStaleEvents", () => {
       mockEvent("evt_stale", "kennel_2", "2026-02-21"),
     ] as never);
 
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
@@ -457,13 +523,13 @@ describe("reconcileStaleEvents", () => {
     const scrapedEvents = [
       buildRawEvent({
         date: "2026-03-08",
-        kennelTag: "BoH3",
+        kennelTags: ["BoH3"],
         sourceUrl: "https://example.com/trail-a",
         startTime: "10:30",
       }),
       buildRawEvent({
         date: "2026-03-08",
-        kennelTag: "BoH3",
+        kennelTags: ["BoH3"],
         // URL drifted from trail-b to a per-event detail page
         sourceUrl: "https://example.com/detail?id=999",
         startTime: "14:30",
@@ -479,7 +545,7 @@ describe("reconcileStaleEvents", () => {
 
     expect(result.cancelled).toBe(0);
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
-    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
   });
 
   it("restricts candidates to canonical rows only", async () => {
@@ -499,8 +565,8 @@ describe("reconcileStaleEvents", () => {
 
   it("does not cancel same-day events when both present in scrape", async () => {
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-03-08", kennelTag: "BoH3", sourceUrl: "https://example.com/trail-a" }),
-      buildRawEvent({ date: "2026-03-08", kennelTag: "BoH3", sourceUrl: "https://example.com/trail-b" }),
+      buildRawEvent({ date: "2026-03-08", kennelTags: ["BoH3"], sourceUrl: "https://example.com/trail-a" }),
+      buildRawEvent({ date: "2026-03-08", kennelTags: ["BoH3"], sourceUrl: "https://example.com/trail-b" }),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([
@@ -511,7 +577,7 @@ describe("reconcileStaleEvents", () => {
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
     expect(result.cancelled).toBe(0);
-    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
   });
 
   it("scopes reconciliation to scrapedKennelIds subset when provided", async () => {
@@ -524,7 +590,7 @@ describe("reconcileStaleEvents", () => {
     mockResolve.mockResolvedValueOnce({ kennelId: "kennel_1", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     // DB returns events for both kennels in the window (scoped to kennel_1 only)
@@ -534,7 +600,6 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // evt_2 is orphaned and sole-source
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90, ["kennel_1"]);
 
@@ -557,7 +622,7 @@ describe("reconcileStaleEvents", () => {
 
   it("cancels multiple orphaned events in one batch", async () => {
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([
@@ -567,7 +632,6 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // Both orphaned events are sole-source (no other sources)
-    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -589,7 +653,7 @@ describe("reconcileStaleEvents", () => {
     mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     // DB has events for both kennels — kennel_2's event would be orphaned
@@ -622,7 +686,7 @@ describe("reconcileStaleEvents", () => {
     mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([] as never);
@@ -648,7 +712,7 @@ describe("reconcileStaleEvents", () => {
     mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([] as never);
@@ -675,7 +739,7 @@ describe("reconcileStaleEvents", () => {
     mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
 
     const scrapedEvents = [
-      buildRawEvent({ date: "2026-02-14", kennelTag: "BoBBH3" }),
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3" ]}),
     ];
 
     mockEventFindMany.mockResolvedValueOnce([
@@ -685,7 +749,7 @@ describe("reconcileStaleEvents", () => {
     ] as never);
 
     // evt_3 has another source
-    mockRawEventGroupBy.mockResolvedValueOnce([{ eventId: "evt_3" }] as never);
+    mockRawEventFindMany.mockResolvedValueOnce(otherSource("evt_3"));
 
     const result = await reconcileStaleEvents("src_1", scrapedEvents, 90);
 
@@ -697,41 +761,31 @@ describe("reconcileStaleEvents", () => {
   });
 
   it("preserves the days-wide past window by default", async () => {
-    vi.useFakeTimers();
-    try {
-      const now = new Date("2026-04-21T12:00:00Z");
-      vi.setSystemTime(now);
-      mockEventFindMany.mockResolvedValueOnce([] as never);
+    const now = new Date("2026-04-21T12:00:00Z");
+    vi.setSystemTime(now);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
 
-      await reconcileStaleEvents("src_1", [buildRawEvent()], 90);
+    await reconcileStaleEvents("src_1", [buildRawEvent()], 90);
 
-      const call = mockEventFindMany.mock.calls[0][0] as {
-        where: { date: { gte: Date; lte: Date } };
-      };
-      expect(call.where.date.gte).toEqual(new Date(now.getTime() - 90 * 86_400_000));
-      expect(call.where.date.lte).toEqual(new Date(now.getTime() + 90 * 86_400_000));
-    } finally {
-      vi.useRealTimers();
-    }
+    const call = mockEventFindMany.mock.calls[0][0] as {
+      where: { date: { gte: Date; lte: Date } };
+    };
+    expect(call.where.date.gte).toEqual(new Date(now.getTime() - 90 * 86_400_000));
+    expect(call.where.date.lte).toEqual(new Date(now.getTime() + 90 * 86_400_000));
   });
 
   it("restricts the past side to now when upcomingOnly is true", async () => {
-    vi.useFakeTimers();
-    try {
-      const now = new Date("2026-04-21T12:00:00Z");
-      vi.setSystemTime(now);
-      mockEventFindMany.mockResolvedValueOnce([] as never);
+    const now = new Date("2026-04-21T12:00:00Z");
+    vi.setSystemTime(now);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
 
-      await reconcileStaleEvents("src_1", [buildRawEvent()], 90, undefined, true);
+    await reconcileStaleEvents("src_1", [buildRawEvent()], 90, undefined, true);
 
-      const call = mockEventFindMany.mock.calls[0][0] as {
-        where: { date: { gte: Date; lte: Date } };
-      };
-      expect(call.where.date.gte).toEqual(now);
-      expect(call.where.date.lte).toEqual(new Date(now.getTime() + 90 * 86_400_000));
-    } finally {
-      vi.useRealTimers();
-    }
+    const call = mockEventFindMany.mock.calls[0][0] as {
+      where: { date: { gte: Date; lte: Date } };
+    };
+    expect(call.where.date.gte).toEqual(now);
+    expect(call.where.date.lte).toEqual(new Date(now.getTime() + 90 * 86_400_000));
   });
 
   it("returns empty result when scrapedKennelIds has no overlap with linked kennels", async () => {
@@ -745,5 +799,574 @@ describe("reconcileStaleEvents", () => {
     expect(result.kennelsInScope).toBe(0);
     expect(result.totalLinkedKennels).toBe(1);
     expect(mockEventFindMany).not.toHaveBeenCalled();
+  });
+
+  it("treats an empty scrapedKennelIds as no kennels, not every linked kennel", async () => {
+    mockSourceKennelFind.mockResolvedValueOnce([
+      { kennelId: "kennel_1" },
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", [buildRawEvent()], 90, []);
+
+    expect(result.cancelled).toBe(0);
+    expect(result.kennelsInScope).toBe(0);
+    expect(mockEventFindMany).not.toHaveBeenCalled();
+  });
+
+  describe("mass-cancel circuit breaker", () => {
+    /** N weekly CONFIRMED candidates for kennel_1 starting 2026-01-03. */
+    function candidates(n: number) {
+      return weeklyCandidates(n, "2026-01-03");
+    }
+    /** Scrape returning only the first `kept` candidate dates. */
+    function scrapeFirst(kept: number) {
+      return candidates(kept).map((c) =>
+        buildRawEvent({ date: toIsoDateString(c.date), kennelTags: ["BoBBH3"] }),
+      );
+    }
+    /** groupBy result: this source backs the first `n` candidates. */
+    function ownBacked(n: number) {
+      return Array.from({ length: n }, (_, i) => ({ eventId: `evt_${i}` }));
+    }
+
+    it("blocks a pass that would cancel >10 events and >30% of this source's candidates", async () => {
+      mockEventFindMany.mockResolvedValueOnce(candidates(20) as never);
+      mockRawEventGroupBy.mockResolvedValueOnce(ownBacked(20) as never); // denominator: all 20 are ours
+
+      // Scrape still returns 5 of 20 → 15 sole-source orphans (75%).
+      const result = await reconcileStaleEvents("src_1", scrapeFirst(5), 90);
+
+      expect(result.cancelled).toBe(0);
+      expect(result.cancelledEventIds).toEqual([]);
+      expect(result.massCancelBlocked).toEqual({ wouldCancel: 15, candidatesExamined: 20 });
+      expect(mockEventUpdateMany).not.toHaveBeenCalled();
+      // Denominator query is scoped to this source.
+      expect(mockRawEventGroupBy.mock.calls[0][0]).toMatchObject({ where: { sourceId: "src_1" } });
+    });
+
+    it("is not diluted by candidates only other sources supply", async () => {
+      // 100 CONFIRMED events in the kennel, but this source only backs 20 of
+      // them. Losing 15 of its own 20 is 75% — block — even though it is only
+      // 15% of everything in the kennel.
+      mockEventFindMany.mockResolvedValueOnce(candidates(100) as never);
+      // evt_15..evt_99 are backed by other sources → not sole-source orphans.
+      mockRawEventFindMany.mockResolvedValueOnce(
+        otherSource(...Array.from({ length: 85 }, (_, i) => `evt_${15 + i}`)),
+      );
+      mockRawEventGroupBy.mockResolvedValueOnce(ownBacked(20) as never);
+
+      const result = await reconcileStaleEvents("src_1", [], 90);
+
+      expect(result.massCancelBlocked).toEqual({ wouldCancel: 15, candidatesExamined: 20 });
+      expect(result.cancelled).toBe(0);
+    });
+
+    it("applies the same pass when allowMassCancel is set", async () => {
+      mockEventFindMany.mockResolvedValueOnce(candidates(20) as never);
+
+      const result = await reconcileStaleEvents(
+        "src_1", scrapeFirst(5), 90, undefined, false, { allowMassCancel: true },
+      );
+
+      expect(result.cancelled).toBe(15);
+      expect(result.massCancelBlocked).toBeUndefined();
+      expect(mockEventUpdateMany).toHaveBeenCalledTimes(1);
+      // No denominator query when the operator overrode the breaker.
+      expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    });
+
+    it("lets small passes through without the extra query", async () => {
+      mockEventFindMany.mockResolvedValueOnce(candidates(12) as never);
+
+      // 10 of 12 orphaned (83%) but at the absolute floor → not blocked.
+      const result = await reconcileStaleEvents("src_1", scrapeFirst(2), 90);
+
+      expect(result.cancelled).toBe(MASS_CANCEL_MIN);
+      expect(result.massCancelBlocked).toBeUndefined();
+      expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+    });
+
+    it("lets large passes through when they are a small share of the source", async () => {
+      mockEventFindMany.mockResolvedValueOnce(candidates(100) as never);
+      mockRawEventGroupBy.mockResolvedValueOnce(ownBacked(100) as never);
+
+      // 20 of 100 orphaned (20%) → under the fraction → applied.
+      const result = await reconcileStaleEvents("src_1", scrapeFirst(80), 90);
+
+      expect(result.cancelled).toBe(20);
+      expect(result.massCancelBlocked).toBeUndefined();
+    });
+
+    it("counts only sole-source orphans toward the breaker", async () => {
+      mockEventFindMany.mockResolvedValueOnce(candidates(20) as never);
+      // 15 orphans, but 10 have another source → only 5 would be cancelled.
+      mockRawEventFindMany.mockResolvedValueOnce(
+        otherSource(...Array.from({ length: 10 }, (_, i) => `evt_${5 + i}`)),
+      );
+
+      const result = await reconcileStaleEvents("src_1", scrapeFirst(5), 90);
+
+      expect(result.cancelled).toBe(5);
+      expect(result.multiSourcePreserved).toBe(10);
+      expect(result.massCancelBlocked).toBeUndefined();
+    });
+  });
+
+  describe("shouldBlockMassCancel", () => {
+    it.each([
+      [10, 10, false], // at the floor
+      [11, 20, true], // 55%
+      [11, 40, false], // 27.5%
+      [31, 100, true], // 31%
+      [30, 100, false], // exactly 30% is allowed
+      [0, 0, false],
+    ])("wouldCancel=%i of %i → %s", (wouldCancel, candidates, expected) => {
+      expect(shouldBlockMassCancel(wouldCancel, candidates)).toBe(expected);
+    });
+  });
+});
+
+describe("past-side coverage guard", () => {
+  // A Saturday; fixtures below are weekly Saturdays around it.
+  const NOW = new Date("2026-11-07T18:00:00Z");
+
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+    mockRawEventFindMany.mockResolvedValue([] as never);
+  });
+
+  it("preserves past runs a forward-only fetch dropped, and still cancels a removed future run", async () => {
+    // The page lists only upcoming runs. 10-31 and today's run (11-07, noon
+    // UTC, already past at 18:00) fell off after they happened; 11-28 was
+    // genuinely removed.
+    const scraped = [
+      buildRawEvent({ date: "2026-11-14", kennelTags: ["BoBBH3"] }),
+      buildRawEvent({ date: "2026-11-21", kennelTags: ["BoBBH3"] }),
+    ];
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("past_1", "kennel_1", "2026-10-31"),
+      mockEvent("today", "kennel_1", "2026-11-07"),
+      mockEvent("up_1", "kennel_1", "2026-11-14"),
+      mockEvent("up_2", "kennel_1", "2026-11-21"),
+      mockEvent("removed", "kennel_1", "2026-11-28"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["removed"]);
+    expect(result.pastOutsideCoverage).toBe(2);
+    // Only the in-coverage orphan reaches the other-source lookup.
+    expect(mockRawEventFindMany.mock.calls[0][0]).toMatchObject({
+      where: { eventId: { in: ["removed"] } },
+    });
+  });
+
+  it("still cancels a past run inside the scrape's coverage (full-history feed)", async () => {
+    const scraped = [
+      buildRawEvent({ date: "2026-10-17", kennelTags: ["BoBBH3"] }),
+      buildRawEvent({ date: "2026-11-14", kennelTags: ["BoBBH3"] }),
+    ];
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("kept_past", "kennel_1", "2026-10-17"),
+      mockEvent("removed_past", "kennel_1", "2026-10-24"),
+      mockEvent("kept_up", "kennel_1", "2026-11-14"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["removed_past"]);
+    expect(result.pastOutsideCoverage).toBe(0);
+  });
+
+  it("judges coverage per kennel on a multi-kennel source", async () => {
+    mockSourceKennelFind.mockResolvedValueOnce([
+      { kennelId: "kennel_1" },
+      { kennelId: "kennel_2" },
+    ] as never);
+    mockResolve.mockImplementation(async (tag: string) => ({
+      kennelId: tag === "K2" ? "kennel_2" : "kennel_1",
+      matched: true,
+    }));
+    // kennel_1's rows reach back to 10-03; kennel_2 only shows upcoming runs.
+    const scraped = [
+      buildRawEvent({ date: "2026-10-03", kennelTags: ["K1"] }),
+      buildRawEvent({ date: "2026-11-14", kennelTags: ["K1"] }),
+      buildRawEvent({ date: "2026-11-14", kennelTags: ["K2"] }),
+    ];
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("k1_kept", "kennel_1", "2026-10-03"),
+      mockEvent("k1_removed", "kennel_1", "2026-10-24"),
+      mockEvent("k1_up", "kennel_1", "2026-11-14"),
+      mockEvent("k2_dropped", "kennel_2", "2026-10-24"),
+      mockEvent("k2_up", "kennel_2", "2026-11-14"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["k1_removed"]);
+    expect(result.pastOutsideCoverage).toBe(1);
+  });
+
+  it("does not let protected past runs trip the mass-cancel breaker", async () => {
+    // 20 past weekly runs dropped by a forward-only page: previously a 20/22
+    // mass-cancel (blocked, alert filed); now nothing to cancel at all.
+    const past = weeklyCandidates(20, "2026-10-31", -7, "past_");
+    mockEventFindMany.mockResolvedValueOnce([
+      ...past,
+      mockEvent("up_1", "kennel_1", "2026-11-14"),
+      mockEvent("up_2", "kennel_1", "2026-11-21"),
+    ] as never);
+    const scraped = [
+      buildRawEvent({ date: "2026-11-14", kennelTags: ["BoBBH3"] }),
+      buildRawEvent({ date: "2026-11-21", kennelTags: ["BoBBH3"] }),
+    ];
+
+    const result = await reconcileStaleEvents("src_1", scraped, 180);
+
+    expect(result.cancelled).toBe(0);
+    expect(result.massCancelBlocked).toBeUndefined();
+    expect(result.pastOutsideCoverage).toBe(20);
+    expect(mockRawEventFindMany).not.toHaveBeenCalled();
+    expect(mockEventUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("past-side coverage guard: breaker denominator", () => {
+  it("leaves protected past runs out of the breaker's denominator", async () => {
+    vi.setSystemTime(new Date("2026-11-07T18:00:00Z"));
+    // 100 protected past runs + 20 future runs, of which the scrape drops 15.
+    const past = weeklyCandidates(100, "2026-10-31", -1, "past_");
+    const future = weeklyCandidates(20, "2026-11-14", 7, "up_");
+    mockEventFindMany.mockResolvedValueOnce([...past, ...future] as never);
+    mockRawEventGroupBy.mockResolvedValueOnce(future.map((c) => ({ eventId: c.id })) as never);
+    const scraped = future.slice(0, 5).map((c) =>
+      buildRawEvent({ date: toIsoDateString(c.date), kennelTags: ["BoBBH3"] }),
+    );
+
+    const result = await reconcileStaleEvents("src_1", scraped, 180);
+
+    expect(result.massCancelBlocked).toEqual({ wouldCancel: 15, candidatesExamined: 20 });
+    expect(mockRawEventGroupBy.mock.calls[0][0]).toMatchObject({
+      where: { eventId: { in: future.map((c) => c.id) } },
+    });
+    expect(mockEventUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("isPastOutsideCoverage", () => {
+  const now = new Date("2026-11-07T18:00:00Z");
+  const earliest = new Map([["k1", "2026-10-17"]]);
+  const check = (kennelId: string, date: string) =>
+    isPastOutsideCoverage(mockEvent("e", kennelId, date), earliest, now);
+
+  it("never protects future events", () => {
+    expect(check("k9", "2026-11-14")).toBe(false);
+  });
+
+  it("protects past events for a kennel the scrape returned no rows for", () => {
+    expect(check("k9", "2026-10-24")).toBe(true);
+  });
+
+  it("protects past events older than the kennel's earliest scraped row", () => {
+    expect(check("k1", "2026-10-10")).toBe(true);
+  });
+
+  it("treats the earliest scraped date itself as covered", () => {
+    expect(check("k1", "2026-10-17")).toBe(false);
+    expect(check("k1", "2026-10-24")).toBe(false);
+  });
+});
+
+describe("disabled-source protection", () => {
+  /** One RawEvent row: which event, which source, and whether that source is enabled. */
+  type Row = { eventId: string; sourceId: string; enabled: boolean; replacedBy?: string };
+
+  function fakeRawEvents(rows: Row[]) {
+    mockRawEventFindMany.mockResolvedValueOnce(
+      rows.map(({ eventId, sourceId, enabled, replacedBy }) => ({
+        eventId, sourceId, source: { enabled, replacedById: replacedBy ?? null },
+      })) as never,
+    );
+  }
+
+  beforeEach(() => {
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("kept", "kennel_1", "2026-02-14"),
+      mockEvent("dropped", "kennel_1", "2026-02-21"),
+    ] as never);
+  });
+
+  const scraped = [buildRawEvent({ date: "2026-02-14", kennelTags: ["BoBBH3"] })];
+
+  it("cancels a run this source reported and dropped, even though a disabled source also has it", async () => {
+    // Retired iCal feed or static schedule (disabled) and its replacement both
+    // ingested the run; the replacement no longer returns it.
+    fakeRawEvents([
+      { eventId: "dropped", sourceId: "src_1", enabled: true },
+      { eventId: "dropped", sourceId: "src_disabled", enabled: false },
+    ]);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["dropped"]);
+    expect(result.multiSourcePreserved).toBe(0);
+  });
+
+  it("keeps a run only a disabled source ever reported (paused primary)", async () => {
+    // Primary paused during an outage; a partial secondary never listed this run.
+    fakeRawEvents([{ eventId: "dropped", sourceId: "src_paused", enabled: false }]);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+  it.each([
+    // [rows as (sourceId, enabled, replacedById), upcoming run inside coverage?, shielded?]
+    [[["src_other", true, null]], true, true],
+    [[["src_1", true, null], ["src_other", true, null]], true, true],
+    [[["src_off", false, null]], true, true],
+    [[["src_1", true, null], ["src_off", false, null]], true, false],
+    [[["src_1", true, null]], true, false],
+    // Replaced by src_1: shields nothing for an upcoming run inside coverage…
+    [[["src_gone", false, "src_1"]], true, false],
+    [[["src_gone", false, "src_1"], ["src_off", false, null]], true, true],
+    // …and counts as disabled anywhere else,
+    [[["src_gone", false, "src_1"]], false, true],
+    [[["src_1", true, null], ["src_gone", false, "src_1"]], false, false],
+    // including when another source replaced it (src_1 is a partial feed),
+    [[["src_gone", false, "src_new"]], true, true],
+    // and protects like any live source once it is re-enabled.
+    [[["src_1", true, null], ["src_gone", true, "src_1"]], true, true],
+  ] as const)("protectedByOtherSources(%j, upcomingInCoverage=%s) → %s", (rows, inCoverage, shielded) => {
+    const backing = rows.map(([sourceId, enabled, replacedById]) => ({
+      eventId: "e", sourceId, source: { enabled, replacedById },
+    }));
+    const cannotShield = new Set(inCoverage ? ["e"] : []);
+    expect(protectedByOtherSources("src_1", backing, cannotShield).has("e")).toBe(shielded);
+  });
+
+  it("ignores RawEvents not yet linked to an event", () => {
+    expect(
+      protectedByOtherSources("src_1", [
+        { eventId: null, sourceId: "src_other", source: { enabled: true, replacedById: null } },
+      ]).size,
+    ).toBe(0);
+  });
+
+  describe("sources this one replaced", () => {
+    const retiredOnly = [{ eventId: "dropped", sourceId: "src_retired", enabled: false, replacedBy: "src_1" }];
+
+    it("no longer shield an upcoming run inside the replacement's coverage", async () => {
+      // The site removed the 02-21 run before the replacement's first scrape;
+      // the replacement lists runs on both sides of it.
+      fakeRawEvents(retiredOnly);
+      const covering = [...scraped, buildRawEvent({ date: "2026-02-28", kennelTags: ["BoBBH3"] })];
+
+      const result = await reconcileStaleEvents("src_1", covering, 90);
+
+      expect(result.cancelledEventIds).toEqual(["dropped"]);
+      expect(result.multiSourcePreserved).toBe(0);
+    });
+
+    it("still shield it from a partial feed that is not the replacement", async () => {
+      // e.g. Hash Rego reconciling nych3 after HashNYC HTML → iCal: Hash Rego's
+      // coverage says nothing about runs only the old HTML scraper listed.
+      fakeRawEvents([{ ...retiredOnly[0], replacedBy: "src_ical" }]);
+      const covering = [...scraped, buildRawEvent({ date: "2026-02-28", kennelTags: ["BoBBH3"] })];
+
+      const result = await reconcileStaleEvents("src_1", covering, 90);
+
+      expect(result.cancelledEventIds).toEqual([]);
+      expect(result.multiSourcePreserved).toBe(1);
+    });
+
+    it("still shield a run past the replacement's furthest row (not posted there yet)", async () => {
+      fakeRawEvents(retiredOnly);
+
+      const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+      expect(result.cancelledEventIds).toEqual([]);
+      expect(result.multiSourcePreserved).toBe(1);
+    });
+
+    it("still shield a past run the replacement never listed (history)", async () => {
+      vi.setSystemTime(new Date("2026-03-15T00:00:00Z"));
+      fakeRawEvents(retiredOnly);
+      const covering = [...scraped, buildRawEvent({ date: "2026-02-28", kennelTags: ["BoBBH3"] })];
+
+      const result = await reconcileStaleEvents("src_1", covering, 90);
+
+      expect(result.cancelledEventIds).toEqual([]);
+      expect(result.multiSourcePreserved).toBe(1);
+    });
+  });
+
+  it("keeps a run another enabled source still backs", async () => {
+    fakeRawEvents([
+      { eventId: "dropped", sourceId: "src_1", enabled: true },
+      { eventId: "dropped", sourceId: "src_other", enabled: true },
+      { eventId: "dropped", sourceId: "src_retired", enabled: false },
+    ]);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+});
+
+describe("moved runs", () => {
+  // sfh3.com moved 26.2H3 Run #7 from Aug 15 to Sep 12 (#3119). The iCal feed
+  // (trust 8) saw it first and couldn't move the trust-9 event, so Sep 12 got
+  // its own event; the old one was a day of a series, which merge never moves.
+  const PAGE = "https://www.sfh3.com/runs/6478";
+  const before = new Date("2026-01-20T16:00:00Z");
+  const after = new Date("2026-01-21T16:00:00Z");
+
+  function span(eventId: string, sourceId: string, first: Date, last: Date = first) {
+    return { eventId, sourceId, _min: { scrapedAt: first }, _max: { scrapedAt: last } };
+  }
+
+  beforeEach(() => {
+    // Earlier blocks leave unconsumed once-values queued on these mocks.
+    for (const mock of [mockEventFindMany, mockRawEventFindMany, mockRawEventGroupBy]) mock.mockReset();
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("old", "kennel_1", "2026-02-14", { sourceUrl: PAGE, runNumber: 7, parentEventId: "umbrella" }),
+      mockEvent("new", "kennel_1", "2026-03-07", { sourceUrl: PAGE, runNumber: 7 }),
+    ] as never);
+    mockRawEventFindMany.mockResolvedValueOnce([
+      { eventId: "old", sourceId: "src_1", source: { enabled: true, replacedById: null } },
+      { eventId: "old", sourceId: "src_other", source: { enabled: true, replacedById: null } },
+    ] as never);
+  });
+
+  const scraped = [buildRawEvent({ date: "2026-03-07", kennelTags: ["26.2H3"], sourceUrl: PAGE, runNumber: 7 })];
+
+  it("cancels the old event once every source that reported it lists the new date", async () => {
+    mockRawEventGroupBy.mockResolvedValueOnce([
+      span("old", "src_1", before), span("old", "src_other", before),
+      span("new", "src_1", after), span("new", "src_other", after),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["old"]);
+    expect(result.movedRuns).toBe(1);
+    expect(result.multiSourcePreserved).toBe(0);
+  });
+
+  it("keeps it while another source has not reported the new date", async () => {
+    mockRawEventGroupBy.mockResolvedValueOnce([
+      span("old", "src_1", before), span("old", "src_other", before), span("new", "src_1", after),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.movedRuns).toBe(1);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+  it("keeps it when another source updated the old date after listing the new one", async () => {
+    const later = new Date("2026-01-22T16:00:00Z");
+    mockRawEventGroupBy.mockResolvedValueOnce([
+      span("old", "src_1", before), span("old", "src_other", before, later),
+      span("new", "src_1", after), span("new", "src_other", after),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+  it("reports nothing and skips the query when no orphan moved", async () => {
+    const other = [buildRawEvent({ date: "2026-03-07", kennelTags: ["26.2H3"] })];
+    mockRawEventFindMany.mockReset();
+    mockRawEventFindMany.mockResolvedValue([
+      { eventId: "old", sourceId: "src_other", source: { enabled: true, replacedById: null } },
+    ] as never);
+    mockEventFindMany.mockReset();
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("old", "kennel_1", "2026-02-14", { sourceUrl: PAGE, runNumber: 7 }),
+      mockEvent("new", "kennel_1", "2026-03-07", { sourceUrl: PAGE, runNumber: 8 }),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", other, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.movedRuns).toBeUndefined();
+    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+  });
+
+  describe("findMovedRuns", () => {
+    const old: RunIdentity = {
+      id: "old", kennelId: "k", date: new Date("2026-02-14T12:00:00Z"),
+      sourceUrl: PAGE, runNumber: 7, eventLabel: null, parentEventId: null,
+    };
+    const next: RunIdentity = { ...old, id: "new", date: new Date("2026-03-07T12:00:00Z") };
+    const moves = (o: RunIdentity, n: RunIdentity, others: RunIdentity[] = []) =>
+      findMovedRuns([o], [o, n, ...others], new Set([n.id]));
+
+    it.each([
+      ["same page and run on another date", {}, true],
+      ["another kennel", { kennelId: "k2" }, false],
+      ["another page", { sourceUrl: "https://www.sfh3.com/runs/6479" }, false],
+      ["another run number", { runNumber: 8 }, false],
+      ["another sub-run label", { eventLabel: "b" }, false],
+      ["the same date (a double-header)", { date: old.date }, false],
+      ["more than 30 days away", { date: new Date("2026-03-17T12:00:00Z") }, false],
+    ] as const)("%s → moved: %s", (_name, change, isMove) => {
+      expect(moves(old, { ...next, ...change }).has("old")).toBe(isMove);
+    });
+
+    it("needs a page and a run number", () => {
+      expect(moves({ ...old, runNumber: null }, { ...next, runNumber: null }).size).toBe(0);
+      expect(moves({ ...old, sourceUrl: null }, { ...next, sourceUrl: null }).size).toBe(0);
+    });
+
+    it("ignores a page other runs use too (a fixed hareline or sheet URL)", () => {
+      // North Shore Wanderers: every run's sourceUrl is the sheet's CSV export,
+      // and renumbering left two weekly runs on #1073.
+      const otherRun = { ...old, id: "other", date: new Date("2026-02-21T12:00:00Z"), runNumber: 6 };
+      expect(moves(old, next, [otherRun]).size).toBe(0);
+    });
+
+    it("cancels every older copy of a run that moved twice", () => {
+      const first = { ...old, id: "first", date: new Date("2026-02-07T12:00:00Z") };
+      expect([...findMovedRuns([first, old], [first, old, next], new Set(["new"])).keys()]).toEqual(["first", "old"]);
+    });
+
+    it("treats two days of one series as distinct runs", () => {
+      expect(moves({ ...old, parentEventId: "p" }, { ...next, parentEventId: "p" }).size).toBe(0);
+      expect(moves({ ...old, parentEventId: "p" }, next).get("old")).toEqual(["new"]);
+    });
+  });
+
+  describe("sourcesThatFollowedMove", () => {
+    const moved = new Map([["old", ["new"]]]);
+
+    it("lists a source only when a later scrape put the run on its new date", () => {
+      const sameScrape = new Date(before.getTime() + 60_000);
+      const followed = sourcesThatFollowedMove(moved, [
+        span("old", "a", before), span("new", "a", after),
+        // updated the old date after reporting the new one
+        span("old", "b", before, after), span("new", "b", before),
+        // never reported the new date
+        span("old", "c", before),
+        // listed both dates in one scrape
+        span("old", "d", before), span("new", "d", sameScrape),
+      ]);
+      expect([...(followed.get("old") ?? [])]).toEqual(["a"]);
+    });
+
+    it("lets a source that followed the move stop protecting the old event", () => {
+      const rows = [{ eventId: "old", sourceId: "src_other", source: { enabled: true, replacedById: null } }];
+      expect(protectedByOtherSources("src_1", rows).has("old")).toBe(true);
+      expect(protectedByOtherSources("src_1", rows, new Set(), new Map([["old", new Set(["src_other"])]])).has("old")).toBe(false);
+    });
   });
 });

@@ -1,5 +1,10 @@
 /** Shared display helpers for event cards (server + client safe). */
 
+/** Tag for runs generated from a kennel's usual schedule (not a posted run). */
+export const SCHEDULE_ONLY_LABEL = "Usual schedule";
+/** The tag's explanation: its hover title, and the sentence on detail views. */
+export const SCHEDULE_ONLY_TITLE = "From the kennel's usual schedule, not a posted run";
+
 export interface DisplayTitleEvent {
   title: string | null;
   runNumber: number | null;
@@ -40,9 +45,18 @@ export interface FullLocationDisplayEvent extends LocationDisplayEvent {
   locationStreet?: string | null;
 }
 
+function cleanLocationName(name: string | null | undefined): string | null {
+  return name?.replace(/https?:\/\/\S+/g, "").trim() || null;
+}
+
+/** Comparison key: "St. Cloud" and "St Cloud, FL" share the words "st cloud". */
+function wordKey(text: string): string {
+  return ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+}
+
 /** Build location display string with city context. Strip URLs defensively. */
 export function getLocationDisplay(event: LocationDisplayEvent): string | null {
-  const name = event.locationName?.replace(/https?:\/\/\S+/g, "").trim() || null;
+  const name = cleanLocationName(event.locationName);
   const city = event.locationCity;
   if (name && city) {
     // Don't append city if it's already embedded in the location name (word-boundary match)
@@ -56,13 +70,30 @@ export function getLocationDisplay(event: LocationDisplayEvent): string | null {
     }
     // Don't append city when location already has a complete US address (ends with state + optional zip)
     if (/, [A-Za-z]{2}(?:\s+\d{5}(?:-\d{4})?)?\s*$/.test(name)) return name;
+    // Four or more comma-separated parts is already a full address: a reverse-geocoded
+    // district after the country reads backwards ("…, Philippines, Mabolo", #2815).
+    if (name.split(",").length >= 4) return name;
     return `${name}, ${city}`;
   }
   return city || name || null;
 }
 
-/** Full location for event detail page — includes street address with zip when available. */
+/**
+ * Full location for the event detail page: the venue followed by its street address.
+ * Many sources store the venue only in locationName and the address without it in
+ * locationStreet ("Fox and Duck" + "Therfield, SG8 9PN", #2859), so the street line
+ * alone would drop the pub.
+ */
 export function getFullLocationDisplay(event: FullLocationDisplayEvent): string | null {
-  if (event.locationStreet) return event.locationStreet;
-  return getLocationDisplay(event);
+  const street = event.locationStreet?.trim();
+  if (!street) return getLocationDisplay(event);
+  const name = cleanLocationName(event.locationName);
+  // A name that is itself an address ("850 Garfield Ave, …") would repeat the street line.
+  if (!name || /^\d/.test(name)) return street;
+  const nameKey = wordKey(name);
+  const streetKey = wordKey(street);
+  // Keys are space-padded, so this is a whole-word match; an all-punctuation key is "  ".
+  if (nameKey === "  " || streetKey.includes(nameKey)) return street;
+  if (streetKey === "  " || nameKey.includes(streetKey)) return getLocationDisplay(event);
+  return `${name}, ${street}`;
 }

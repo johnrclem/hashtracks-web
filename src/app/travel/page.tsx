@@ -5,9 +5,10 @@ import { prisma } from "@/lib/db";
 import { TravelSearchStatus } from "@/generated/prisma/client";
 import { getOrCreateUser } from "@/lib/auth";
 import { executeTravelSearch } from "@/lib/travel/search";
+import { selectResultsToRender } from "@/lib/travel/render-selection";
 import { findExistingSavedSearch } from "@/app/travel/actions";
 import { MAX_RADIUS_KM, snapRadiusToTier } from "@/lib/travel/limits";
-import { utcYmd } from "@/lib/travel/url";
+import { DEFAULT_SEARCH_RADIUS_KM, utcYmd } from "@/lib/travel/url";
 import {
   serializeTravelResults,
   type AttendanceMap,
@@ -19,6 +20,9 @@ import { TravelResultsSkeleton } from "@/components/travel/TravelResultsSkeleton
 import { TripSummary } from "@/components/travel/TripSummary";
 import { toExportableConfirmedEvent } from "@/lib/travel/export";
 import { EmptyStates } from "@/components/travel/EmptyStates";
+import { NearestConfirmedSection } from "@/components/travel/NearestConfirmedSection";
+import { OtherKennelsSection } from "@/components/travel/OtherKennelsSection";
+import { extractCityName } from "@/lib/travel/format";
 import { TravelHero } from "@/components/travel/TravelHero";
 import { PopularDestinations } from "@/components/travel/PopularDestinations";
 import { TravelAutoSave } from "@/components/travel/TravelAutoSave";
@@ -74,6 +78,7 @@ export default async function TravelPage({ searchParams }: TravelPageProps) {
   const q = getParam(params, "q");
   const r = getParam(params, "r");
   const tz = getParam(params, "tz");
+  const pid = getParam(params, "pid");
 
   const hasSearchParams =
     lat != null && lng != null && from != null && to != null;
@@ -101,7 +106,7 @@ export default async function TravelPage({ searchParams }: TravelPageProps) {
   // Floor to a whole number — Prisma's Int column rejects fractions.
   const requestedRadius = Math.max(
     1,
-    Math.min(MAX_RADIUS_KM, Number.parseInt(r ?? "50", 10) || 50),
+    Math.min(MAX_RADIUS_KM, Number.parseInt(r ?? "", 10) || DEFAULT_SEARCH_RADIUS_KM),
   );
   // Snap server-side so SSR and the post-mount client snap agree.
   const radiusKm = snapRadiusToTier(requestedRadius);
@@ -138,6 +143,7 @@ export default async function TravelPage({ searchParams }: TravelPageProps) {
           endDate: to,
           radiusKm,
           timezone: tz,
+          placeId: pid,
         }}
       />
 
@@ -152,6 +158,7 @@ export default async function TravelPage({ searchParams }: TravelPageProps) {
           endDate={to}
           destination={q ?? ""}
           timezone={tz}
+          placeId={pid}
           filterParams={params}
           pendingAutoSave={getParam(params, "saved") === "1"}
         />
@@ -174,6 +181,7 @@ async function TravelResultsServer({
   endDate,
   destination,
   timezone,
+  placeId,
   filterParams,
   pendingAutoSave,
 }: {
@@ -185,6 +193,7 @@ async function TravelResultsServer({
   endDate: string;
   destination: string;
   timezone?: string;
+  placeId?: string;
   filterParams: Record<string, string | string[] | undefined>;
   pendingAutoSave: boolean;
 }) {
@@ -221,6 +230,7 @@ async function TravelResultsServer({
       ? await findExistingSavedSearch({
           latitude,
           longitude,
+          placeId,
           radiusKm: radiusKm === requestedRadiusKm
             ? radiusKm
             : [radiusKm, requestedRadiusKm],
@@ -244,6 +254,7 @@ async function TravelResultsServer({
       : [
           ...results.confirmed.map((r) => r.eventId),
           ...(broaderResults?.confirmed ?? []).map((r) => r.eventId),
+          ...(stop?.nearestConfirmed?.confirmed ?? []).map((r) => r.eventId),
         ];
 
     const attendanceMap = await loadAttendanceMap(user, eventIds);
@@ -268,6 +279,7 @@ async function TravelResultsServer({
       longitude,
       radiusKm,
       requestedRadiusKm,
+      placeId,
       // When the service expanded to a broader region, surface the
       // larger radius so the hero count + summary can stop lying about
       // which radius the trails are actually within.
@@ -300,18 +312,28 @@ async function TravelResultsServer({
             longitude={longitude}
             radiusKm={radiusKm}
             timezone={timezone}
+            placeId={placeId}
           />
         )}
       </>
+    );
+
+    const otherKennelsSection = serializedResults.otherKennels && (
+      <OtherKennelsSection
+        place={extractCityName(destination)}
+        kennels={serializedResults.otherKennels}
+      />
     );
 
     if (results.emptyState !== "none") {
       // Multi-stop: skip the broader-swap since top-level arrays already
       // contain merged primary + all-stops-broader (see serialization above).
       // Single-stop: swap broader arrays in place on `no_nearby`.
-      const resultsToRender = isMultiStop
-        ? serializedResults
-        : selectResultsToRender(results.emptyState, serializedResults);
+      const resultsToRender = selectResultsToRender(
+        results.emptyState,
+        serializedResults,
+        isMultiStop,
+      );
 
       return (
         <>
@@ -319,7 +341,12 @@ async function TravelResultsServer({
           <EmptyStates
             variant={results.emptyState}
             broaderRadiusKm={stop?.broaderRadiusKm}
+            place={extractCityName(destination)}
+            horizonTier={results.meta.horizonTier}
           />
+          {serializedResults.nearestConfirmed && (
+            <NearestConfirmedSection {...serializedResults.nearestConfirmed} />
+          )}
           {resultsToRender && (
             <TravelResults
               destination={destination}
@@ -327,6 +354,7 @@ async function TravelResultsServer({
               destinations={serializedResults.destinations}
             />
           )}
+          {otherKennelsSection}
         </>
       );
     }
@@ -339,6 +367,7 @@ async function TravelResultsServer({
           results={serializedResults}
           destinations={serializedResults.destinations}
         />
+        {otherKennelsSection}
       </>
     );
   } catch (err) {
@@ -423,33 +452,6 @@ function parseFilterParams(filterParams: SearchParamsRecord): {
     confidenceFilter: confidenceFilter && confidenceFilter.length > 0 ? confidenceFilter : undefined,
     distanceFilter: distanceFilter && distanceFilter.length > 0 ? distanceFilter : undefined,
   };
-}
-
-/**
- * Pick which result set to render based on emptyState. Replaces a
- * three-level nested ternary in TravelResultsServer (SonarCloud "no
- * nested ternary"). Returns null when no result set is appropriate
- * (no_coverage / error path).
- */
-function selectResultsToRender<T extends {
-  broaderResults?: { confirmed: T["confirmed"]; likely: T["likely"]; possible: T["possible"] };
-  confirmed: unknown;
-  likely: unknown;
-  possible: unknown;
-}>(
-  emptyState: string,
-  serialized: T,
-): T | null {
-  if (emptyState === "no_confirmed") return serialized;
-  if (emptyState === "no_nearby" && serialized.broaderResults) {
-    return {
-      ...serialized,
-      confirmed: serialized.broaderResults.confirmed,
-      likely: serialized.broaderResults.likely,
-      possible: serialized.broaderResults.possible,
-    };
-  }
-  return null;
 }
 
 /**
@@ -559,15 +561,16 @@ async function SavedTripPage({
   }
 
   const isMultiStop = search.destinations.length > 1;
-  // Mirror TravelResultsServer's branch: when the primary radius came
-  // back empty (no_nearby), `selectResultsToRender` swaps in the broader
-  // arrays so single-stop saved trips still render meaningful results.
-  // Multi-stop saved trips already have broader merged into the flat
-  // arrays by `serializeTravelResults({ mergeBroader: true })`, so the
-  // swap is a no-op and we pass serializedResults through.
-  const resultsToRender = isMultiStop
-    ? serializedResults
-    : selectResultsToRender(serializedResults.emptyState, serializedResults);
+  // Same selection as TravelResultsServer, for every empty state including
+  // `none`: a trip edited down to one leg stays on `?savedTripId=`, so this
+  // page renders single-stop trips too. Hero counts and Export below read
+  // the same rows, so they always match the list.
+  const resultsToRender = selectResultsToRender(
+    serializedResults.emptyState,
+    serializedResults,
+    isMultiStop,
+  );
+  const renderedRows = resultsToRender ?? { confirmed: [], likely: [], possible: [] };
 
   const firstLeg = search.destinations[0];
   const lastLeg = search.destinations.at(-1)!;
@@ -590,17 +593,6 @@ async function SavedTripPage({
   }));
   const tripWindowStart = utcYmd(firstLeg.startDate);
   const tripWindowEnd = utcYmd(lastLeg.endDate);
-
-  // Mirror TravelResultsServer's broader-swap for single-stop
-  // `no_nearby`: hero counts + Export must reflect whatever the list
-  // below is actually rendering. Multi-stop already has broader
-  // merged into `serializedResults.confirmed` by
-  // `serializeTravelResults({ mergeBroader: true })`, so this swap
-  // is a no-op there.
-  const exportableConfirmed =
-    serializedResults.emptyState === "no_nearby" && serializedResults.broaderResults
-      ? serializedResults.broaderResults.confirmed
-      : serializedResults.confirmed;
 
   const stop0 = serializedResults.destinations[0];
 
@@ -625,12 +617,12 @@ async function SavedTripPage({
     // SavedTripPage only renders saved trips; hydrate the Saved badge
     // state from the row we just fetched.
     initialSavedId: search.id,
-    confirmedCount: exportableConfirmed.length,
-    likelyCount: serializedResults.likely.length,
-    possibleCount: serializedResults.possible.length,
+    confirmedCount: renderedRows.confirmed.length,
+    likelyCount: renderedRows.likely.length,
+    possibleCount: renderedRows.possible.length,
     noCoverage: serializedResults.emptyState === "no_coverage",
     horizonTier: serializedResults.meta.horizonTier,
-    confirmedEvents: exportableConfirmed.map(toExportableConfirmedEvent),
+    confirmedEvents: renderedRows.confirmed.map(toExportableConfirmedEvent),
     legs: isMultiStop ? heroLegs : undefined,
   };
 
@@ -655,13 +647,24 @@ async function SavedTripPage({
         <EmptyStates
           variant={serializedResults.emptyState}
           broaderRadiusKm={serializedResults.destinations[0]?.broaderRadiusKm}
+          place={extractCityName(serializedResults.destinations[0]?.label ?? search.name ?? "")}
+          horizonTier={serializedResults.meta.horizonTier}
         />
+      )}
+      {serializedResults.nearestConfirmed && (
+        <NearestConfirmedSection {...serializedResults.nearestConfirmed} />
       )}
       {resultsToRender && (
         <TravelResults
           destination={search.name ?? ""}
           results={resultsToRender}
           destinations={serializedResults.destinations}
+        />
+      )}
+      {serializedResults.otherKennels && (
+        <OtherKennelsSection
+          place={extractCityName(serializedResults.destinations[0]?.label ?? search.name ?? "")}
+          kennels={serializedResults.otherKennels}
         />
       )}
     </div>
@@ -685,7 +688,10 @@ async function buildSavedTripResults(args: {
   });
   const allConfirmed = [
     ...results.confirmed,
-    ...results.destinations.flatMap((d) => d.broaderResults?.confirmed ?? []),
+    ...results.destinations.flatMap((d) => [
+      ...(d.broaderResults?.confirmed ?? []),
+      ...(d.nearestConfirmed?.confirmed ?? []),
+    ]),
   ];
   const attendanceMap: AttendanceMap = await loadAttendanceMap(
     args.user,

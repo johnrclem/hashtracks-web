@@ -14,6 +14,15 @@ export function safeJsonLd(data: unknown): string {
   return JSON.stringify(data).replace(/<\/script/gi, "<\\/script");
 }
 
+/**
+ * Robots metadata for a kennel page. A listing-only kennel (known only from
+ * Half-Mind) is noindex so we do not rank thin pages; crawlers still follow
+ * its links. Ordinary kennels add nothing, so the site default applies.
+ */
+export function kennelRobots(listingOnly: boolean | null | undefined): { index: false; follow: true } | undefined {
+  return listingOnly ? { index: false, follow: true } : undefined;
+}
+
 // ── JSON-LD Builders ──
 
 interface KennelJsonLdInput {
@@ -58,6 +67,23 @@ export function buildRegionItemListJsonLd(
       "@type": "ListItem" as const,
       position: i + 1,
       url: `${baseUrl}/kennels/${k.slug}`,
+    })),
+  };
+}
+
+/**
+ * Build schema.org BreadcrumbList JSON-LD for SERP breadcrumb trails.
+ * Pass items in order (root → current); `url` should be absolute.
+ */
+export function buildBreadcrumbJsonLd(items: { name: string; url: string }[]) {
+  return {
+    "@context": CONTEXT,
+    "@type": "BreadcrumbList" as const,
+    itemListElement: items.map((item, i) => ({
+      "@type": "ListItem" as const,
+      position: i + 1,
+      name: item.name,
+      item: item.url,
     })),
   };
 }
@@ -154,9 +180,10 @@ export function buildEventJsonLd(
     eventStatus: mapEventStatus(event.status),
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode" as const,
     location: place,
-    // Required by Google for Event rich results carousel eligibility. Uses the
-    // site-wide dynamic OG image (src/app/opengraph-image.tsx, 1200x630).
-    image: `${baseUrl}/opengraph-image`,
+    // Required by Google for Event rich results carousel eligibility. Points at
+    // the per-event dynamic OG card (src/app/hareline/[eventId]/opengraph-image.tsx,
+    // 1200x630) so the structured-data image matches the social share image.
+    image: `${baseUrl}/hareline/${event.id}/opengraph-image`,
     organizer: {
       "@type": "SportsOrganization" as const,
       name: kennel.fullName,
@@ -174,6 +201,12 @@ export function generateRegionIntro(
   activeKennelCount: number,
   scheduleDays: string[],
 ): string {
+  // "has 0 active kennels with runs on Sundays" contradicts itself; with no
+  // running kennel, invite browsing without a count.
+  if (activeKennelCount === 0) {
+    return `Find hash house harrier kennels in ${regionName} below.`;
+  }
+
   const uniqueDays = [...new Set(scheduleDays)];
   const daysSummary = formatDaysSummary(uniqueDays);
 

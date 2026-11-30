@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    scrapeLog: { findMany: vi.fn() },
+    scrapeLog: { findMany: vi.fn(), findFirst: vi.fn() },
     alert: { findMany: vi.fn(), update: vi.fn() },
     kennel: { findMany: vi.fn() },
   },
@@ -12,6 +12,7 @@ import { prisma } from "@/lib/db";
 import { analyzeHealth, autoResolveCleared } from "./health";
 
 const mockScrapeLogFind = vi.mocked(prisma.scrapeLog.findMany);
+const mockScrapeLogFindFirst = vi.mocked(prisma.scrapeLog.findFirst);
 const mockKennelFindMany = vi.mocked(prisma.kennel.findMany);
 
 const baseFillRates = { title: 100, location: 80, hares: 50, startTime: 90, runNumber: 70 };
@@ -73,6 +74,64 @@ describe("analyzeHealth", () => {
     expect(result.alerts.some(a => a.type === "EVENT_COUNT_ANOMALY")).toBe(true);
   });
 
+  it("suppresses zero-event anomaly when adapter declares expectedZero (#2557)", async () => {
+    // Seasonal STATIC_SCHEDULE off-season window: 0 events is expected, not a break.
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 0,
+      expectedZero: true,
+    }));
+    expect(result.alerts.find(a => a.type === "EVENT_COUNT_ANOMALY")).toBeUndefined();
+    // Still marked checked so any stale prior alert auto-resolves.
+    expect(result.checkedTypes).toContain("EVENT_COUNT_ANOMALY");
+  });
+
+  it("also suppresses FIELD_FILL_DROP on a benign expected-empty scrape (#2557)", async () => {
+    // Off-season scrape: 0 events → computeFillRates([]) is all-zero. That must
+    // NOT fire FIELD_FILL_DROP against the in-season baseline (title 100% etc.) —
+    // the whole benign-empty scrape is skipped, not just the count anomaly.
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 0,
+      expectedZero: true,
+      fillRates: { title: 0, location: 0, hares: 0, startTime: 0, runNumber: 0 },
+    }));
+    expect(result.alerts.find(a => a.type === "EVENT_COUNT_ANOMALY")).toBeUndefined();
+    expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+    // Still marked checked so any stale prior alert auto-resolves.
+    expect(result.checkedTypes).toContain("FIELD_FILL_DROP");
+  });
+
+  it("suppresses zero-event anomaly for very-low-baseline sources (#2560/#2563)", async () => {
+    // A future-only feed (e.g. Harrier Central) averaging ~1 event legitimately
+    // has empty forward windows between runs — dormancy, not a scraper break.
+    // Its all-zero fill rates must not fire FIELD_FILL_DROP either.
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(
+        baselineEntries.map(e => ({ ...e, eventsFound: 1 })) as never,
+      )
+      .mockResolvedValueOnce([] as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 0,
+      fillRates: { title: 0, location: 0, hares: 0, startTime: 0, runNumber: 0 },
+    }));
+    expect(result.alerts.find(a => a.type === "EVENT_COUNT_ANOMALY")).toBeUndefined();
+    expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+  });
+
+  it("still fires zero-event anomaly for healthy-baseline sources", async () => {
+    // Guard against over-suppression: an 8-event source dropping to 0 is a real break.
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(
+        baselineEntries.map(e => ({ ...e, eventsFound: 8 })) as never,
+      )
+      .mockResolvedValueOnce([] as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 0,
+    }));
+    expect(result.alerts.some(a => a.type === "EVENT_COUNT_ANOMALY")).toBe(true);
+  });
+
   it("generates UNMATCHED_TAGS for novel tags", async () => {
     const result = await analyzeHealth("src_1", "log_1", baseInput({
       unmatchedTags: ["NewKennel"],
@@ -98,7 +157,10 @@ describe("analyzeHealth", () => {
     expect(result.checkedTypes).not.toContain("RECONCILE_SUPPRESSED");
   });
 
-  it("omits trend check types from checkedTypes when no baseline", async () => {
+  it("registers trend types in checkedTypes even when baseline is empty (#1115)", async () => {
+    // Trend types are registered as checked on any successful scrape so
+    // that stale alerts auto-resolve when a regime reset wipes the
+    // baseline. The actual checks short-circuit when there's no baseline.
     mockScrapeLogFind.mockReset();
     mockScrapeLogFind
       .mockResolvedValueOnce([] as never)  // no baseline
@@ -108,7 +170,22 @@ describe("analyzeHealth", () => {
     expect(result.checkedTypes).toContain("SCRAPE_FAILURE");
     expect(result.checkedTypes).toContain("CONSECUTIVE_FAILURES");
     expect(result.checkedTypes).toContain("SOURCE_KENNEL_MISMATCH");
-    // Trend checks not evaluated without baseline
+    expect(result.checkedTypes).toContain("EVENT_COUNT_ANOMALY");
+    expect(result.checkedTypes).toContain("FIELD_FILL_DROP");
+    expect(result.checkedTypes).toContain("STRUCTURE_CHANGE");
+    expect(result.checkedTypes).toContain("UNMATCHED_TAGS");
+    // Verify the actual check did NOT fire alerts (baseline-empty short-circuit)
+    expect(result.alerts.find((a) => a.type === "EVENT_COUNT_ANOMALY")).toBeUndefined();
+    expect(result.alerts.find((a) => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+  });
+
+  it("omits trend types from checkedTypes when scrape fails", async () => {
+    // On scrape failure, trend types must NOT be marked checked — auto-resolve
+    // would otherwise wrongly clear stale CRITICAL alerts during an outage.
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      scrapeFailed: true,
+      errors: ["timeout"],
+    }));
     expect(result.checkedTypes).not.toContain("EVENT_COUNT_ANOMALY");
     expect(result.checkedTypes).not.toContain("FIELD_FILL_DROP");
     expect(result.checkedTypes).not.toContain("STRUCTURE_CHANGE");
@@ -184,6 +261,236 @@ describe("SOURCE_KENNEL_MISMATCH alerts", () => {
     const alert = result.alerts.find(a => a.type === "SOURCE_KENNEL_MISMATCH");
     expect(alert!.title).toContain("1 kennel tag blocked");
     expect(alert!.title).not.toContain("tags");
+  });
+  it("raises the alert for events held because the host name disagrees with the account (R4)", async () => {
+    const held = {
+      mappedKennelCode: "ch3",
+      conflictingTag: "Charlotte H3",
+      accountSlug: "ChiH3",
+      kennelTags: ["ch3", "Charlotte H3"],
+      sourceUrl: "https://hashrego.com/events/chih3-trail",
+      date: "2026-12-05",
+    };
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ heldEvents: [held] }));
+
+    const alert = result.alerts.find(a => a.type === "SOURCE_KENNEL_MISMATCH");
+    expect(alert).toBeDefined();
+    expect(alert!.title).toBe("1 event held: host kennel disagrees with account mapping");
+    expect(alert!.details).toContain('ChiH3 → ch3, but host "Charlotte H3" resolves elsewhere (2026-12-05)');
+    expect(alert!.context).toEqual({ tags: [], heldEvents: [held] });
+  });
+
+  it("combines blocked tags and held events into one alert", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      blockedTags: ["BoH3"],
+      heldEvents: [{ mappedKennelCode: "ch3", conflictingTag: "Charlotte H3", accountSlug: "ChiH3", kennelTags: ["ch3", "Charlotte H3"] }],
+    }));
+    const alerts = result.alerts.filter(a => a.type === "SOURCE_KENNEL_MISMATCH");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].title).toBe("1 kennel tag blocked: not linked to source; 1 event held: host kennel disagrees with account mapping");
+  });
+});
+
+describe("regime-aware baseline (#1115)", () => {
+  it("filters baseline by configHash equality (no OR-on-null) when currentConfigHash is provided", async () => {
+    await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "abc123" }));
+
+    const baselineWhere = mockScrapeLogFind.mock.calls[0][0]?.where;
+    expect(baselineWhere).toMatchObject({
+      sourceId: "src_1",
+      status: "SUCCESS",
+      configHash: "abc123",
+    });
+    expect(baselineWhere).not.toHaveProperty("OR");
+  });
+
+  it("falls back to NULL configHash only when source has no hashed history at all", async () => {
+    // Primary empty + scrapeLog.findFirst probe finds no hashed row → fall back to NULL.
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([] as never)  // primary (hashed): empty
+      .mockResolvedValueOnce(baselineEntries as never)  // fallback (null): rows
+      .mockResolvedValueOnce([] as never);  // recentAll
+    mockScrapeLogFindFirst.mockResolvedValueOnce(null);  // no prior hashed row
+
+    await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "new-config" }));
+
+    expect(mockScrapeLogFind.mock.calls[0][0]?.where).toMatchObject({ configHash: "new-config" });
+    // Probe must exclude the current scrape's row — see "first post-deploy scrape" test below
+    expect(mockScrapeLogFindFirst).toHaveBeenCalledWith({
+      where: { sourceId: "src_1", id: { not: "log_1" }, configHash: { not: null } },
+      select: { id: true },
+    });
+    expect(mockScrapeLogFind.mock.calls[1][0]?.where).toMatchObject({ configHash: null });
+  });
+
+  it("does NOT fall back to NULL when source has hashed rows from a previous regime", async () => {
+    // Critical regression case: post-#1115 source with rows for OLD config.
+    // Config edits to NEW config. Primary (NEW) is empty. Fallback MUST NOT
+    // pull legacy NULL rows in — that would mix regimes (Codex finding).
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([] as never)  // primary (hashed: NEW): empty
+      .mockResolvedValueOnce([] as never);  // recentAll
+    mockScrapeLogFindFirst.mockResolvedValueOnce({ id: "log_old_regime" } as never);  // prior hashed row exists
+
+    await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "new-config" }));
+
+    // findFirst probe was called (current scrape excluded)
+    expect(mockScrapeLogFindFirst).toHaveBeenCalledWith({
+      where: { sourceId: "src_1", id: { not: "log_1" }, configHash: { not: null } },
+      select: { id: true },
+    });
+    // Only 2 findMany calls: primary + recentAll. No NULL fallback.
+    expect(mockScrapeLogFind).toHaveBeenCalledTimes(2);
+    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true });
+  });
+
+  it("first post-deploy scrape: NULL fallback fires even though current row already has configHash (Codex regression)", async () => {
+    // The scrape orchestrator writes configHash on the current ScrapeLog
+    // BEFORE analyzeHealth runs. The findFirst probe must exclude the
+    // current row, otherwise it sees its own just-written hash and
+    // wrongly concludes "hashed history exists" — defeating the legacy
+    // NULL fallback for every source's first post-deploy scrape.
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([] as never)  // primary (hashed: current): empty (no prior hashed)
+      .mockResolvedValueOnce(baselineEntries as never)  // fallback (null): legacy rows
+      .mockResolvedValueOnce([] as never);  // recentAll
+    // Probe with id-exclusion finds no PRIOR hashed row (the current row is excluded)
+    mockScrapeLogFindFirst.mockResolvedValueOnce(null);
+
+    await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "first-hashed" }));
+
+    // Probe excludes the current scrape's id
+    expect(mockScrapeLogFindFirst).toHaveBeenCalledWith({
+      where: { sourceId: "src_1", id: { not: "log_1" }, configHash: { not: null } },
+      select: { id: true },
+    });
+    // Fallback fired with legacy NULL rows
+    expect(mockScrapeLogFind.mock.calls[1][0]?.where).toMatchObject({ configHash: null });
+  });
+
+  it("does NOT issue the NULL fallback query once hashed rows exist", async () => {
+    // Primary query returns rows → fallback must not run, no findFirst probe needed.
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries as never)  // primary returns 3 rows
+      .mockResolvedValueOnce([] as never);  // recentAll
+
+    await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "current" }));
+
+    expect(mockScrapeLogFind).toHaveBeenCalledTimes(2);
+    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true });
+    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("filters baseline by baselineResetAt when provided", async () => {
+    const reset = new Date("2026-04-15T00:00:00Z");
+    await analyzeHealth("src_1", "log_1", baseInput({ baselineResetAt: reset }));
+
+    const baselineWhere = mockScrapeLogFind.mock.calls[0][0]?.where;
+    expect(baselineWhere).toMatchObject({
+      startedAt: { gte: reset },
+    });
+  });
+
+  it("combines configHash equality and baselineResetAt filters", async () => {
+    const reset = new Date("2026-04-15T00:00:00Z");
+    await analyzeHealth("src_1", "log_1", baseInput({
+      currentConfigHash: "xyz789",
+      baselineResetAt: reset,
+    }));
+
+    const baselineWhere = mockScrapeLogFind.mock.calls[0][0]?.where;
+    expect(baselineWhere).toMatchObject({
+      configHash: "xyz789",
+      startedAt: { gte: reset },
+    });
+  });
+
+  it("omits regime filters when neither field is provided (back-compat)", async () => {
+    await analyzeHealth("src_1", "log_1", baseInput());
+
+    const baselineWhere = mockScrapeLogFind.mock.calls[0][0]?.where;
+    expect(baselineWhere).not.toHaveProperty("configHash");
+    expect(baselineWhere).not.toHaveProperty("startedAt");
+  });
+
+  it("suppresses FIELD_FILL_DROP after a regime change wipes the baseline", async () => {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([] as never)  // primary (hashed): no rows yet for new regime
+      .mockResolvedValueOnce([] as never);  // recentAll
+    // Source has hashed history from the OLD regime → fallback is gated off
+    mockScrapeLogFindFirst.mockResolvedValueOnce({ id: "log_old" } as never);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      currentConfigHash: "new-config",
+      // Drastically different fill rates that would have triggered alerts
+      // against the original 100/80/50/90/70 baseline:
+      fillRates: { title: 50, location: 20, hares: 10, startTime: 30, runNumber: 0 },
+    }));
+
+    expect(result.alerts.find((a) => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+    expect(result.alerts.find((a) => a.type === "EVENT_COUNT_ANOMALY")).toBeUndefined();
+    // But trend types ARE marked checked so stale prior-regime alerts auto-resolve
+    expect(result.checkedTypes).toContain("FIELD_FILL_DROP");
+    expect(result.checkedTypes).toContain("EVENT_COUNT_ANOMALY");
+  });
+
+  it("suppresses EXCESSIVE_CANCELLATIONS warning when baseline is empty (post-regime-reset)", async () => {
+    // Codex finding: a legitimate first-scrape catch-up cleanup wave after a
+    // regime reset shouldn't fire EXCESSIVE_CANCELLATIONS just on the >10
+    // absolute threshold. Without baseline, we can't tell benign cleanup
+    // from a real regression — so suppress the alert entirely.
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([] as never)  // primary: empty
+      .mockResolvedValueOnce([] as never);  // recentAll
+    mockScrapeLogFindFirst.mockResolvedValueOnce({ id: "log_old" } as never);  // gate fallback off
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      currentConfigHash: "new-config",
+      cancelledCount: 25,  // would normally fire WARNING (> 10 absolute threshold)
+      reconcileEvaluated: true,
+    }));
+
+    expect(result.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS")).toBeUndefined();
+    // Still registered as checked so any stale prior-regime alert auto-resolves
+    expect(result.checkedTypes).toContain("EXCESSIVE_CANCELLATIONS");
+  });
+});
+
+describe("EXCESSIVE_CANCELLATIONS — mass-cancel circuit breaker", () => {
+  it("raises a CRITICAL blocked alert even without a baseline", async () => {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never);
+    mockScrapeLogFindFirst.mockResolvedValueOnce({ id: "log_old" } as never);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      currentConfigHash: "new-config",
+      cancelledCount: 0,
+      massCancelBlocked: { wouldCancel: 89, candidatesExamined: 120 },
+      reconcileEvaluated: true,
+    }));
+
+    const alert = result.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS");
+    expect(alert?.severity).toBe("CRITICAL");
+    expect(alert?.title).toContain("89 of 120");
+    expect(alert?.context).toEqual({ blocked: true, wouldCancel: 89, candidatesExamined: 120 });
+  });
+
+  it("does not raise the blocked alert when the breaker did not trip", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ cancelledCount: 0, reconcileEvaluated: true }));
+    expect(result.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS")).toBeUndefined();
+  });
+
+  it("does not check (so cannot auto-resolve) EXCESSIVE_CANCELLATIONS when reconcile was skipped", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ cancelledCount: 0 }));
+    expect(result.checkedTypes).not.toContain("EXCESSIVE_CANCELLATIONS");
   });
 });
 
@@ -397,5 +704,96 @@ describe("autoResolveCleared", () => {
 
     expect(count).toBe(2);
     expect(mockAlertUpdate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("analyzeHealth structure fingerprint baseline", () => {
+  const V2_A = `v2:${"a".repeat(64)}`;
+  const V2_B = `v2:${"b".repeat(64)}`;
+  // Both values really exist in prod ScrapeLog rows from before the v2 algorithm.
+  const LEGACY_SHARED_CONSTANT = `ee36fdcc51${"0".repeat(54)}`;
+  const LEGACY_OTHER = `c187175750${"0".repeat(54)}`;
+
+  function mockBaselineHash(structureHash: string | null) {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries.map((e) => ({ ...e, structureHash })) as never)
+      .mockResolvedValueOnce([] as never);
+    mockAlertFindMany.mockReset();
+    mockAlertFindMany.mockResolvedValue([] as never);
+  }
+
+  const structureAlerts = (result: Awaited<ReturnType<typeof analyzeHealth>>) =>
+    result.alerts.filter((a) => a.type === "STRUCTURE_CHANGE");
+
+  it.each([
+    ["the legacy shared constant", LEGACY_SHARED_CONSTANT],
+    ["any other legacy hash", LEGACY_OTHER],
+  ])("treats %s as no baseline on the first v2 scrape", async (_label, legacyHash) => {
+    mockBaselineHash(legacyHash);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_A }));
+
+    expect(structureAlerts(result)).toHaveLength(0);
+    expect(result.healthStatus).toBe("HEALTHY");
+    expect(result.checkedTypes).toContain("STRUCTURE_CHANGE");
+    // No baseline means no "structure stabilized" claim either.
+    expect(mockAlertFindMany).not.toHaveBeenCalled();
+  });
+
+  it("raises STRUCTURE_CHANGE when a v2 baseline differs", async () => {
+    mockBaselineHash(V2_A);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_B }));
+
+    const [alert] = structureAlerts(result);
+    expect(alert).toBeDefined();
+    expect(alert.severity).toBe("INFO");
+    expect(alert.context).toMatchObject({ previousHash: V2_A, currentHash: V2_B });
+  });
+
+  it("auto-resolves when a v2 baseline matches", async () => {
+    mockBaselineHash(V2_A);
+    mockAlertFindMany.mockResolvedValue([{ id: "alert_1", details: "Changed" }] as never);
+    mockAlertUpdate.mockReset();
+    mockAlertUpdate.mockResolvedValue({} as never);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_A }));
+
+    expect(structureAlerts(result)).toHaveLength(0);
+    expect(mockAlertFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ sourceId: "src_1", type: "STRUCTURE_CHANGE" }),
+      }),
+    );
+    expect(mockAlertUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "alert_1" },
+        data: expect.objectContaining({ status: "RESOLVED", resolvedAt: expect.any(Date) }),
+      }),
+    );
+  });
+
+  it("compares with the latest hash from the same algorithm, past any older ones", async () => {
+    mockBaselineHash(V2_A);
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([
+        { ...baselineEntries[0], structureHash: LEGACY_SHARED_CONSTANT },
+        { ...baselineEntries[1], structureHash: V2_A },
+      ] as never)
+      .mockResolvedValueOnce([] as never);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_B }));
+
+    expect(structureAlerts(result)[0]?.context).toMatchObject({ previousHash: V2_A, currentHash: V2_B });
+  });
+
+  it("stays quiet when the source reports no hash at all", async () => {
+    mockBaselineHash(V2_A);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput());
+
+    expect(structureAlerts(result)).toHaveLength(0);
   });
 });

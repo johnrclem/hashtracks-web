@@ -1,9 +1,10 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, compilePatterns, appendDescriptionSuffix, isPlaceholder } from "../utils";
+import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { safeFetch } from "../safe-fetch";
-import { enrichSFH3Events } from "../html-scraper/sfh3-detail-enrichment";
+import { isValidTimezone } from "@/lib/timezone";
+import { enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { sync as icalSync } from "node-ical";
 import type { VEvent, ParameterValue, DateWithTimeZone } from "node-ical";
@@ -12,6 +13,7 @@ import type { VEvent, ParameterValue, DateWithTimeZone } from "node-ical";
 export interface ICalSourceConfig {
   kennelPatterns?: [string, string][]; // [[regex, kennelTag], ...] — same as Google Calendar
   defaultKennelTag?: string;           // fallback for unrecognized events
+  strictKennelRouting?: boolean;       // #2355 Stockholm HHH: a shared multi-series feed (SUH3, SAH3, BASH, SPOR&DIC, LYH3…) where only some series are tracked. When set, an event whose SUMMARY matches NO kennelPattern is SKIPPED rather than falling through to defaultKennelTag — otherwise every untracked series welds onto the default kennel. Reconcile-safe: every real tracked-series event still matches its own pattern. Mirrors Google Calendar's strictKennelRouting.
   skipPatterns?: string[];             // SUMMARY patterns to skip (e.g., "Hand Pump Workday")
   harePatterns?: string[];             // regex strings to extract hares from descriptions
   runNumberPatterns?: string[];        // regex strings to extract run numbers from descriptions
@@ -21,6 +23,22 @@ export interface ICalSourceConfig {
   descriptionSuffix?: string;          // static text appended to every event description
   enrichSFH3Details?: boolean;         // fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
   enrichBerlinH3Details?: boolean;     // fetch berlin-h3.eu event pages for Hares field from wp-event-manager
+  allowEmptyBody?: boolean;            // treat an empty 200 body as an empty-success (0 events) instead of an error — The Events Calendar's ?ical=1 export returns 0 bytes when there are no upcoming events (ICH3 #1753)
+  keepNonKennelTitlePrefix?: boolean;  // #1955: only strip a "Prefix:" from the SUMMARY title when the prefix identifies the kennel (run marker or matching tag); keep event-type prefixes like "Hash Lunch:". Off by default — most feeds (e.g. the Reading regional Localendar) use full kennel-name prefixes that SHOULD be stripped.
+  coalesceEndpointDuplicates?: boolean; // collapse a same-date all-day /events/{n} VEVENT into its timed /runs/{m} twin, enriching hares/description/etc. — Oslo H3 publishes each run on both endpoints (#1828)
+  rejectTitleHareThemeSuffix?: boolean; // #2004 Perth: drop a titleHarePattern capture that ends in an event-type word ("West Coast 4 seasons run") — it's a trail theme, not a hare. Opt-in so it never touches other titleHarePattern sources whose hares can legitimately end in such words.
+  stripTitleHareSuffix?: boolean;      // #2216 Charm City: after extracting hares from the SUMMARY via titleHarePattern, remove the matched suffix (e.g. "~ <hares>") from the resolved title so hare names don't appear in both `title` and `haresText`. Opt-in (and gated on hareFromTitle) — full-line titleHarePattern sources (Perth's "^Run N - hares") would blank the whole title, and a rejected theme suffix must keep its title intact.
+  titleStripPrefixAliases?: string[];  // #2148 Reading / #2160 ICH3: kennel-label variants ("RH3"/"ReadingH3", "ICH3") to strip from the START of the resolved title together with an immediately-following run marker ("#1203:", "# 60"). Opt-in per source — the run number is already extracted into its own field, so the prefix is pure noise. See stripTitleKennelRunPrefix.
+  cleanDescriptionLocation?: boolean;  // #2159 Charm City: run a DESCRIPTION-derived location (not the VEVENT LOCATION field) through cleanLocationName — strips URLs/labels/CTA residue and rejects placeholders. Opt-in so feeds whose On-On venue path already emits clean names are untouched.
+  dropImprobablePlaceholderTime?: boolean; // #2175 Charm City: clear startTime/endTime when a `#TBD`-style placeholder run also carries a junk late-night DTSTART (23:00–03:59) — the hare entered a throwaway time before the trail was scheduled. Opt-in so a legitimately late/early-morning trail on another feed that still uses a placeholder run number keeps its time.
+  dashedTrailSummary?: boolean;        // Bicester H3: SUMMARY is "Trail # N - <hare> - <venue|TBC>", or for specials "Trail # N - 🎅 THEME 🎅Venue - <hares>". Takes the hares from the right segment and leaves the title undefined (merge synthesizes "<Kennel> Trail #N") unless the SUMMARY names a theme. See parseDashedTrailSummary.
+  summaryGridRefVenue?: boolean;       // Chichester H3: SUMMARY is "<hares / theme>  <OS grid ref> <venue>" (e.g. "Bambi & Old Faithful  SU912194 Ambersham Common") or "<text>  TBA  see …" with no title and a link-only DESCRIPTION. Splits venue off the grid ref, uses the preamble as the description, takes hares from it only when it reads as a plain hare list, and leaves the title undefined so merge synthesizes "<Kennel> Trail #N". See splitGridRefSummary / gridRefPreambleHares.
+  descriptionStripPatterns?: string[]; // #2890 Cheltenham & Cotswold H3: regexes (case-insensitive) for DESCRIPTION lines that repeat other fields ("Hare(s): …", "Map: <url>", the event's own URL). Matching lines are dropped from the stored description; when nothing is left the description is explicitly cleared (`null`). Hares/location/cost are still read from the full DESCRIPTION.
+  ignoreEndTime?: boolean;             // #2891 Cheltenham & Cotswold H3: the feed's DTEND is a generator default (always DTSTART + 2h), not a finish time. Emits an explicit `null` endTime so stored values are cleared too.
+  sourceUrlOverride?: string;          // #2892 Cheltenham & Cotswold H3: the per-event URL redirects logged-out visitors to a login page; link every event to this public page instead.
+  useResidentialProxy?: boolean;       // fetch through the NAS residential proxy. hashstats.org (Dayton H3) serves Cloudflare's "Just a moment…" 403 to Vercel's datacenter IPs but the feed itself to a residential IP.
+  timezone?: string;                   // IANA zone for DTSTART/DTEND values written in UTC ("…Z"). Not for floating values (no Z, no TZID): node-ical already reads those in the server's zone. hashstats.org's calendar.ics (Dayton H3) sends UTC times and no X-WR-TIMEZONE, so without this a 2 pm EST run reads 19:00. A TZID on the value still wins.
+  locationOmitIfMatches?: string[];    // Cheltenham & Cotswold H3: regexes (case-insensitive) for a LOCATION that is a placeholder, not a venue ("TORCHLIT"). A match drops the location AND the VEVENT's GEO, because the publisher geocoded the placeholder text into a bogus pin. Same semantics as the GenericHtml/GCal knob of the same name.
 }
 
 /**
@@ -47,7 +65,8 @@ export function parseICalSummary(
   summary: string,
   kennelPatterns?: [string, string][],
   defaultKennelTag?: string,
-): { kennelTag: string; runNumber?: number; title?: string } {
+  keepNonKennelTitlePrefix = false,
+): { kennelTag: string; runNumber?: number; title?: string; matchedPattern: boolean } {
   let kennelTag: string | undefined;
   // Match against config patterns
   if (kennelPatterns) {
@@ -60,25 +79,148 @@ export function parseICalSummary(
     }
   }
 
+  // matchedPattern tells the caller whether an explicit kennelPattern hit (vs a
+  // defaultKennelTag fallback) — strictKennelRouting uses it to drop untracked
+  // series on shared feeds (#2355).
+  const matchedPattern = kennelTag != null;
   if (!kennelTag) {
     kennelTag = defaultKennelTag ?? "UNKNOWN";
   }
 
-  // Extract run number: #1234 or #1234.56 or #1234A
-  const runMatch = summary.match(/#(\d+)/);
-  const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
+  // Extract run number via the shared helper: enforces the #1147 delimiter
+  // guard so an unconfirmed placeholder like Reading H3's "RH3: #120?"
+  // (#1785) rejects instead of parsing as a bogus 120, and accepts the
+  // fullwidth/`#:` colon variants for free.
+  const runNumber = extractHashRunNumber(summary);
 
   // Extract title: everything after "#{number}: " or "{kennel}: " or "{kennel} #{number}: "
   let title: string | undefined;
-  // Try stripping "KENNEL #NUM: TITLE" or "KENNEL: TITLE" pattern
+  // Capture the pre-colon prefix (group 1), an optional run marker (group 2),
+  // and the title (group 3). Group 1 is greedy but its char class excludes
+  // both "#" and ":", so it always stops at the first run marker or colon —
+  // the same split point a lazy quantifier would find. No `\s*` quantifier sits
+  // adjacent to another (the post-colon whitespace is trimmed below instead),
+  // so there's no super-linear backtracking shape. The prefix is stripped only
+  // when it identifies the kennel — see below.
   const titleMatch = summary.match(
-    /^[A-Za-z0-9 .'-]+(?:\s*#[\d.A-Za-z]+)?:\s*(.+)$/,
+    /^([A-Za-z0-9 .'-]+)(#[\d.A-Za-z]+)?:(.+)$/,
   );
   if (titleMatch) {
-    title = titleMatch[1].trim() || undefined;
+    // #1955: when `keepNonKennelTitlePrefix` is set, only strip the prefix
+    // when it is a kennel prefix — either it carries a "#<run>" marker
+    // ("SFH3 #2285: Title") or it matches the resolved kennel ("FHAC-U: BAWC
+    // 5", "RH3: #120? Kegs & Eggs"). An event-type prefix like "Hash Lunch:
+    // Friday 5th June" matches neither, so we leave `title` undefined and let
+    // the caller keep the full summary instead of surfacing a bare date.
+    // Default (flag off): strip any prefix — most feeds (e.g. the Reading
+    // regional Localendar) use full kennel-name prefixes that should go.
+    const prefix = titleMatch[1].trim();
+    const hasRunMarker = !!titleMatch[2];
+    const stripPrefix =
+      !keepNonKennelTitlePrefix || hasRunMarker || prefixMatchesKennel(prefix, kennelTag);
+    if (stripPrefix) {
+      // Drop a leading unconfirmed-run placeholder ("#120?") that the kennel
+      // uses in place of a real run number (#1785): "RH3: #120? Kegs & Eggs" →
+      // "Kegs & Eggs"; a bare "RH3: #120?" → undefined so the caller can
+      // synthesize a default rather than surfacing the placeholder marker.
+      // trimStart first because the regex no longer consumes post-colon space.
+      title = titleMatch[3].trimStart().replace(/^#\d+\?+\s*/, "").trim() || undefined;
+    }
   }
 
-  return { kennelTag, runNumber, title };
+  return { kennelTag, runNumber, title, matchedPattern };
+}
+
+/** Normalize a kennel token for loose comparison: lowercase, drop everything
+ *  that isn't a letter or digit ("FHAC-U" → "fhacu", "Marin H3" → "marinh3"). */
+function normalizeKennelToken(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Does the pre-colon `prefix` identify the resolved `kennelTag`? Used by
+ * `parseICalSummary` to decide whether a "Prefix: Title" summary is a kennel
+ * prefix worth stripping. Because the resolved tag derives from the kennel's
+ * name/code, a genuine kennel prefix normalizes to exactly the tag —
+ * "SFH3"→"sfh3", "FHAC-U"→"fhacu", "Marin H3"→"marinh3". An event-type phrase
+ * like "Hash Lunch"→"hashlunch" matches no kennel tag, so it's kept.
+ *
+ * Exact equality only (no prefix/substring match): a looser `startsWith` would
+ * over-strip qualifiers that happen to share the kennel code, e.g. it would
+ * reduce "RH3 Social: Pub Night" to "Pub Night", dropping the "Social"
+ * qualifier the flag exists to preserve. Run-marker prefixes ("SFH3 #2285:")
+ * are handled separately by the caller's `hasRunMarker` check.
+ */
+function prefixMatchesKennel(prefix: string, kennelTag: string): boolean {
+  const np = normalizeKennelToken(prefix);
+  const nk = normalizeKennelToken(kennelTag);
+  return np !== "" && np === nk;
+}
+
+// #2148 / #2160 — leading-prefix tokenizer for `stripTitleKennelRunPrefix`.
+// Each regex carries at most one zero-or-more quantifier over a single bounded
+// char class, so the analyzer (Sonar S5852/S5843) sees them as provably linear
+// — the same multi-pass shape the file uses elsewhere (cleanHaresValue,
+// extractOnOnVenueFromDescription) instead of one mega-regex with adjacent
+// `\s*`-after-alternation.
+const TITLE_PREFIX_CONNECTOR_RE = /^[\s:/.\-–—]+/;
+// Run marker: "#1203", "# 60" (spaced), "#1191A" (letter suffix), "#120?"
+// (unconfirmed). `[ \t]*` then `\d+` are distinct classes — no adjacency.
+const TITLE_PREFIX_RUN_MARKER_RE = /^[#＃][ \t]*\d+[A-Za-z]?\??/;
+
+/**
+ * Strip a leading kennel label + run marker from a title (#2148 Reading, #2160
+ * ICH3). The run number is already captured in its own field, so the prefix is
+ * redundant noise the source bakes into the SUMMARY:
+ *   "RH3: #1203: Deja FuckYou Hash" → "Deja FuckYou Hash"
+ *   "RH3 #1201 Some Bitches Be Getting Married Hash" → "Some Bitches…"
+ *   "RH3 Pigs' Head Social" → "Pigs' Head Social"
+ *   "RH3 #1197 / Rogue North H3 Joint Trail" → "Rogue North H3 Joint Trail"
+ *   "ICH3# 60 Plea Barkin" → "Plea Barkin"
+ *
+ * Opt-in via `titleStripPrefixAliases`: only the listed kennel labels are
+ * stripped, and only at the very start. A row from another kennel on the same
+ * feed ("Philadelphia HHH" on Reading's regional Localendar) matches no alias
+ * and is returned untouched. Returns `undefined` when nothing real remains so
+ * the caller leaves the title for the merge synthesizer.
+ *
+ * Procedural single-pass-per-token (no mega-regex) to stay ReDoS-clean.
+ */
+export function stripTitleKennelRunPrefix(
+  title: string,
+  aliases: string[],
+): string | undefined {
+  let s = title.trim();
+  // Longest alias first so "ReadingH3" wins over a hypothetical "Reading".
+  const ordered = [...aliases].sort((a, b) => b.length - a.length);
+  for (const alias of ordered) {
+    if (!alias) continue;
+    if (s.toLowerCase().startsWith(alias.toLowerCase())) {
+      // Boundary guard: the char after the alias must NOT be alphanumeric, so
+      // "RH3" never eats the "RH3" inside a sibling code like "RH3FM".
+      const next = s.charAt(alias.length);
+      if (next === "" || !/[\p{L}\p{N}]/u.test(next)) {
+        s = s.slice(alias.length);
+        break;
+      }
+    }
+  }
+  s = s.replace(TITLE_PREFIX_CONNECTOR_RE, "");
+  s = s.replace(TITLE_PREFIX_RUN_MARKER_RE, "");
+  s = s.replace(TITLE_PREFIX_CONNECTOR_RE, "");
+  return s.trim() || undefined;
+}
+
+
+// #2175 Charm City: a `#TBD` placeholder VEVENT carries a junk DTSTART time
+// (03:02) — the audit's `event-improbable-time` window is 23:00–04:00. Used
+// only in combination with hasPlaceholderRunNumber so real late/early runs with
+// a confirmed run number keep their time.
+function isImprobableHashTime(hhmm: string | null | undefined): boolean {
+  if (!hhmm) return false;
+  const hour = Number.parseInt(hhmm.slice(0, 2), 10);
+  if (Number.isNaN(hour)) return false;
+  return hour >= 23 || hour < 4;
 }
 
 // Module-level patterns for description field extraction
@@ -86,16 +228,151 @@ const HARE_PATTERNS = [
   /(?:^|\n)\s*Hares?:\s*([^\n]+)/im,
   /(?:^|\n)\s*Hare\(s\):\s*([^\n]+)/im,
 ];
+// #2312 Phoenix LBH: the whitespace AFTER the label must be horizontal-only
+// (`[^\S\n]*`, not `\s*`). Events Manager emits an empty venue as
+// "Where:\n\n\nWhy: Monday is a hashing day" — a `\s*` after "Where:" greedily
+// eats the blank lines and the capture grabs the *next* field's line ("Why:
+// Monday is a hashing day"). Horizontal-only whitespace stops at the newline, so
+// an empty label yields no capture and the venue stays unset.
 const LOCATION_PATTERNS = [
-  /(?:^|\n)\s*Where:\s*([^\n]+)/im,
-  /(?:^|\n)\s*Location:\s*([^\n]+)/im,
-  /(?:^|\n)\s*Start(?:ing)?\s*(?:Location)?:\s*([^\n]+)/im,
+  /(?:^|\n)\s*Where:[^\S\n]*([^\n]+)/im,
+  /(?:^|\n)\s*Location:[^\S\n]*([^\n]+)/im,
+  /(?:^|\n)\s*Start(?:ing)?\s*(?:Location)?:[^\S\n]*([^\n]+)/im,
 ];
 const COST_PATTERNS = [
   /(?:^|\n)\s*Hash\s*Cash:\s*([^\n]+)/im,
 ];
+const DASHED_TRAIL_RE = /^Trail\s*#\s*\d+\s+[-–]\s+(.+)$/i;
+const DASHED_TRAIL_SEPARATOR_RE = /\s[-–]\s/;
+const EMOJI_RE = /\p{Extended_Pictographic}/u;
+
+// #2004 Perth: a `titleHarePattern` capture that ends in an event-type word
+// ("West Coast 4 seasons run") is a trail theme, not a hare. "hash"/"trail" are
+// deliberately omitted so legit names like "Captain Hash" pass.
+const TITLE_HARE_THEME_SUFFIX_RE = /\b(?:run|walk|jog|ride|bike|hike)$/i;
+// `maps.app.goo.gl` is the modern Google Maps share-link host (hashnyc.com's
+// iCal feed emits these in both the DESCRIPTION "Map:" line and the URL
+// property); `goo.gl/maps` is the legacy short form. Both recognized so the
+// map pin surfaces as locationUrl.
 const MAPS_URL_PATTERN =
-  /https?:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.com|goo\.gl\/maps)\S*/i;
+  /https?:\/\/(?:www\.)?(?:google\.com\/maps|maps\.google\.(?:com|co\.[a-z]{2})|maps\.app\.goo\.gl|goo\.gl\/maps)[^\s"'<>]*/i; // stops at a quote or tag, so an <a href> URL comes out whole
+
+/**
+ * Drop a backslash left dangling at the end of a line. Malvern H3's feed
+ * double-escapes its newlines (`\\n`), which node-ical decodes to a literal
+ * backslash followed by a real newline ("Lassie\" + "\n"). A backslash at the
+ * end of a line is never meaningful text, so this is safe for every feed.
+ */
+export function stripLineEndBackslashes(text: string | undefined): string | undefined {
+  return text?.replaceAll("\\\n", "\n");
+}
+
+/** Matches a `q=loc:LAT,LNG` coordinate query (Chichester's maps.google.co.uk URLs). */
+const LOC_QUERY_RE = /[?&]q=loc:(-?\d{1,3}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/i;
+
+/** True for the 0,0 "null island" placeholder some feeds emit for venue-TBA runs. */
+function isNullIsland(lat: number, lng: number): boolean {
+  return Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6;
+}
+
+/**
+ * Rewrite a `?q=loc:LAT,LNG` map link to the canonical `query=LAT,LNG` search URL
+ * that merge's extractCoordsFromMapsUrl parses. Returns `null` for a 0,0
+ * placeholder pin (reject), and the URL unchanged when it carries no `loc:` query.
+ */
+export function normalizeLocMapUrl(url: string): string | null {
+  const m = LOC_QUERY_RE.exec(url);
+  if (!m) return url;
+  const lat = Number.parseFloat(m[1]);
+  const lng = Number.parseFloat(m[2]);
+  if (isNullIsland(lat, lng)) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+}
+
+/** UK Ordnance Survey grid reference: two letters + six digits ("SU752074"). */
+const OS_GRID_REF_RE = /\b[A-Z]{2}\d{6}\b/;
+const TBA_MARKER = "  TBA";
+
+/**
+ * Split a Chichester-style SUMMARY into its free-text preamble and the venue
+ * that follows the OS grid reference. A venue-TBA row ("<text>  TBA  see <a…>")
+ * has a preamble and no venue. HTML tags are stripped, whitespace collapsed,
+ * and underscores in venues ("Chichester_Naggs_Head") become spaces.
+ */
+export function splitGridRefSummary(summary: string): { preamble?: string; venue?: string } {
+  const tidy = (text: string): string | undefined =>
+    text.replaceAll(/<[^>]*>/g, " ").replaceAll(/\s+/g, " ").trim() || undefined;
+  const grid = OS_GRID_REF_RE.exec(summary);
+  if (grid) {
+    return {
+      preamble: tidy(summary.slice(0, grid.index)),
+      venue: tidy(summary.slice(grid.index + grid[0].length).replaceAll("_", " ")),
+    };
+  }
+  const tba = summary.indexOf(TBA_MARKER);
+  return { preamble: tidy(tba >= 0 ? summary.slice(0, tba) : summary) };
+}
+
+// Words that mark a preamble as a theme / visit / special rather than a hare list.
+// "Hash Flash" is a hasher (#2895), not the word "hash".
+const GRID_PREAMBLE_THEME_RE =
+  /\?|\b(?:hash(?!\s+flash\b)|hhh|visit|weekend|camp|joint|run|trail|bbq|christmas|hangover|party|birthday|raffle|awards|tba|volunteer|iow|venue)\b/i;
+const HARE_LABEL_RE = /\bhares?\b/i;
+const HARE_LIST_CONNECTOR_RE = /&|,|\band\b/i;
+
+/**
+ * Hares from one " - " segment of a Chichester preamble. Without a theme word the
+ * first segment is the hare list; a later segment must be a theme-free list. With one, leading theme words
+ * are dropped ("IOW HHH Beer Pump & Proppy") and the names before the next theme
+ * word or "??" are kept ("Cock Burns & Linsey Hangover Hash"), but only when they
+ * read as a list, so a lone theme fragment ("Summer" from "Summer BBQ", "Worthy
+ * Winchester" from "Worthy Winchester and IOW Weekend") never becomes a hare
+ * (#2894). A dangling "and"/"&" counts only before "??", the unnamed co-hare
+ * ("Bika and ?? ON-IN…" → "Bika").
+ */
+function gridSegmentHares(segment: string, isFirst: boolean): string | undefined {
+  let text = segment.replaceAll(/\([^)]*\)/g, " ").replaceAll(/\s+/g, " ").trim();
+  let themed = false;
+  let theme = GRID_PREAMBLE_THEME_RE.exec(text);
+  while (theme?.index === 0) {
+    themed = true;
+    text = text.slice(theme[0].length).replace(/^[\s?:,]+/, "");
+    theme = GRID_PREAMBLE_THEME_RE.exec(text);
+  }
+  const cutAtUnknownHare = theme?.[0] === "?";
+  if (theme) {
+    themed = true;
+    text = text.slice(0, theme.index);
+  }
+  const hares = text.replace(/(?:[\s,&]|\band\b)+$/i, "").trim(); // NOSONAR — anchored end-of-string strip of list connectors
+  const listEvidence = cutAtUnknownHare ? text : hares;
+  // A later segment is only a fallback, so it must be a theme-free list.
+  if (!isFirst && themed) return undefined;
+  if ((themed || !isFirst) && !HARE_LIST_CONNECTOR_RE.test(listEvidence)) return undefined;
+  return hares || undefined;
+}
+
+/**
+ * Hares from a Chichester SUMMARY preamble, or undefined when it doesn't read
+ * as a hare list. An explicit "Hare(s)" label wins ("Visit: Deepcut Hash.
+ * Hares: Yorkie & Yellow Peril"); otherwise the text before " - " is used, minus
+ * any parenthetical ("Bambi & Old Faithful - SUMMER BBQ" → "Bambi & Old Faithful").
+ * A theme-only first segment ("Hangover - Old Faithful and Bambi - chez …") falls
+ * through to the next segment that reads as a list. The preamble is kept as the
+ * description either way, so nothing is lost.
+ */
+export function gridRefPreambleHares(preamble: string | undefined): string | undefined {
+  if (!preamble) return undefined;
+  let text = preamble;
+  const label = HARE_LABEL_RE.exec(text);
+  if (label) text = text.slice(label.index + label[0].length).replace(/^[\s:]+/, "");
+  const segments = text.split(" - ");
+  for (let i = 0; i < segments.length; i++) {
+    const hares = gridSegmentHares(segments[i], i === 0);
+    if (hares) return hares;
+  }
+  return undefined;
+}
 
 /** Normalize ICS escape sequences in a description string. */
 function normalizeIcsDescription(description: string): string {
@@ -132,16 +409,55 @@ function extractFieldFromDescription(
  * Accepts pre-compiled RegExp[] or raw string[] (compiled on the fly for one-off use).
  * The adapter fetch() pre-compiles once per scrape for efficiency.
  */
-export function extractHaresFromDescription(description: string, customPatterns?: string[] | RegExp[]): string | undefined {
-  if (customPatterns && customPatterns.length > 0) {
-    const compiled = typeof customPatterns[0] === "string"
-      ? compilePatterns(customPatterns as string[])
-      : customPatterns as RegExp[];
-    if (compiled.length > 0) {
-      return extractFieldFromDescription(description, compiled);
-    }
+// Reading H3 (#1785) packs sibling fields onto the same DESCRIPTION line as
+// the hares, with no newline to terminate the `Hares:` capture: both
+// "Hares: Dances with Whores More details to cum" (a standing "details
+// coming later" notice) and "Hares: Sex Toys & Silence of the Goats On-On:
+// Reading Regional Airport Hash Cash: $5 …" (real fields running on). Clip the
+// captured hares at the earliest inline field-label boundary OR standing
+// trailer phrase, then drop any dangling separator.
+//
+// The field-label regexes are the shared set used by the GCal/HTML adapters;
+// On-On is Reading-specific and added locally. The trailer phrases are matched
+// procedurally (lowercase indexOf) to avoid the multi-`\s+` alternation shape
+// Sonar S5852 flags (memory: feedback_sonar_s5852_procedural_over_regex).
+const HARES_TRAILER_PHRASES = [
+  "more details to cum",
+  "more details to come",
+  "more details to follow",
+  "more to come",
+  "details to follow",
+];
+// No `.*$` tail — cleanHaresValue only reads `.index` (the label start), and
+// the trailing `\s*:.*$` shape trips Sonar S5852.
+const HARES_ON_ON_LABEL_RE = /On[\s-]?On\s*:/i;
+const HARES_FIELD_LABEL_RES = [EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, HARES_ON_ON_LABEL_RE];
+const HARES_TRAILER_SEPARATORS_RE = /[\s&,;-]+$/;
+function cleanHaresValue(value: string): string {
+  let cut = value.length;
+  for (const re of HARES_FIELD_LABEL_RES) {
+    // `search` is stateless (no `lastIndex`) — safe even if a shared regex
+    // ever gains the global flag; we only need the match start index.
+    const index = value.search(re);
+    if (index >= 0 && index < cut) cut = index;
   }
-  return extractFieldFromDescription(description, HARE_PATTERNS);
+  const lower = value.toLowerCase();
+  for (const phrase of HARES_TRAILER_PHRASES) {
+    const i = lower.indexOf(phrase);
+    if (i >= 0 && i < cut) cut = i;
+  }
+  return value.slice(0, cut).replace(HARES_TRAILER_SEPARATORS_RE, "").trim();
+}
+
+export function extractHaresFromDescription(description: string, customPatterns?: string[] | RegExp[]): string | undefined {
+  let patterns: RegExp[] = HARE_PATTERNS;
+  if (customPatterns && customPatterns.length > 0) {
+    patterns = typeof customPatterns[0] === "string"
+      ? compilePatterns(customPatterns as string[])
+      : (customPatterns as RegExp[]);
+  }
+  const hares = extractFieldFromDescription(description, patterns);
+  return hares ? cleanHaresValue(hares) || undefined : undefined;
 }
 
 /**
@@ -239,17 +555,30 @@ export function extractMapsUrlFromDescription(description: string): string | und
   return undefined;
 }
 
+
+/**
+ * Zone to read a timed value in: its own TZID; for a UTC value ("…Z", which
+ * node-ical tags Etc/UTC), the source's configured `timezone`; else UTC.
+ * A floating value (no Z, no TZID) has no tz and keeps the old UTC reading.
+ */
+function displayZone(dt: DateWithTimeZone, fallbackTz?: string): string {
+  if (!dt.tz) return "UTC";
+  // node-ical tags a "…Z" value Etc/UTC; an explicit TZID=UTC keeps its own zone.
+  if (dt.tz === "Etc/UTC" && fallbackTz && isValidTimezone(fallbackTz)) return fallbackTz;
+  return dt.tz;
+}
+
 /**
  * Format a DateWithTimeZone as YYYY-MM-DD date string in the event's original timezone.
  * node-ical stores dates as UTC JS Dates — we use Intl.DateTimeFormat to convert back
  * to the original TZID timezone for correct local date/time extraction.
  */
-function formatDate(dt: DateWithTimeZone): string {
+function formatDate(dt: DateWithTimeZone, fallbackTz?: string): string {
   if (dt.dateOnly) {
     return dt.toISOString().split("T")[0];
   }
-  // Use the event's original timezone (or UTC fallback) to get the correct local date
-  const tz = dt.tz || "UTC";
+  // Use the event's original timezone (or the source/UTC fallback) to get the correct local date
+  const tz = displayZone(dt, fallbackTz);
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
     year: "numeric",
@@ -266,9 +595,9 @@ function formatDate(dt: DateWithTimeZone): string {
  * Format a DateWithTimeZone as HH:MM time string in the event's original timezone.
  * Returns undefined for date-only events.
  */
-function formatTime(dt: DateWithTimeZone): string | undefined {
+function formatTime(dt: DateWithTimeZone, fallbackTz?: string): string | undefined {
   if (dt.dateOnly) return undefined;
-  const tz = dt.tz || "UTC";
+  const tz = displayZone(dt, fallbackTz);
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     hour: "2-digit",
@@ -298,11 +627,14 @@ function icalDiagnostics(overrides: {
 async function fetchAndValidateIcsContent(
   url: string,
   fetchStart: number,
+  allowEmptyBody: boolean,
+  useResidentialProxy: boolean,
 ): Promise<{ icsText: string; contentType: string | undefined } | { error: ScrapeResult }> {
   let contentType: string | undefined;
   try {
     const resp = await safeFetch(url, {
       headers: { "User-Agent": "HashTracks-Scraper" },
+      useResidentialProxy,
     });
 
     contentType = resp.headers.get("content-type") ?? undefined;
@@ -322,6 +654,12 @@ async function fetchAndValidateIcsContent(
     const icsText = await resp.text();
 
     const trimmed = icsText.trimStart().replace(/^\uFEFF/, "");
+    // The Events Calendar's ?ical=1 export returns HTTP 200 with a 0-byte body
+    // when a kennel has no upcoming events (ICH3 #1753). Treat that as an
+    // empty-success rather than a hard failure when the source opts in.
+    if (trimmed === "" && allowEmptyBody) {
+      return { icsText: "", contentType };
+    }
     if (!trimmed.startsWith("BEGIN:VCALENDAR")) {
       const preview = icsText.substring(0, 200).replace(/\n/g, "\\n");
       const message = `Response is not valid ICS (content-type: ${contentType ?? "unknown"}, starts with: "${preview}")`;
@@ -354,6 +692,9 @@ function parseIcsCalendar(
   fetchDurationMs: number,
   contentType: string | undefined,
 ): { calendar: ReturnType<typeof icalSync.parseICS> } | { error: ScrapeResult } {
+  // An allowed empty body (ICH3 #1753) parses to an empty calendar — no VEVENTs,
+  // no error. Short-circuit so we never depend on node-ical's empty-input behavior.
+  if (icsText === "") return { calendar: {} };
   try {
     return { calendar: icalSync.parseICS(icsText) };
   } catch (err) {
@@ -368,15 +709,22 @@ function parseIcsCalendar(
   }
 }
 
-/** Resolve a locationUrl from GEO field, description Maps URL, or location name search. */
+/**
+ * Resolve a locationUrl from GEO field, description Maps URL, a maps-shaped
+ * event URL property, or a location-name search — most precise first. An exact
+ * map pin (`eventMapUrl`, e.g. hashnyc's `URL:https://maps.app.goo.gl/…`) beats
+ * the name-search fallback, which is why it's threaded through here rather than
+ * left in `sourceUrl`.
+ */
 function resolveLocationUrl(
   geo: VEvent["geo"],
   location: string | undefined,
   description: string | undefined,
+  eventMapUrl?: string,
 ): string | undefined {
   if (geo) {
     const { lat, lon } = geo;
-    if (lat != null && lon != null) {
+    if (lat != null && lon != null && !isNullIsland(lat, lon)) {
       return `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
     }
   }
@@ -384,6 +732,7 @@ function resolveLocationUrl(
     const descUrl = extractMapsUrlFromDescription(description);
     if (descUrl) return descUrl;
   }
+  if (eventMapUrl) return eventMapUrl;
   if (location) return mapsUrl(location);
   return undefined;
 }
@@ -397,6 +746,8 @@ function buildRawEventFromVEvent(
   compiledTitleHarePattern?: RegExp,
   compiledLocationPatterns?: RegExp[],
   compiledCostPatterns?: RegExp[],
+  compiledLocationOmit?: RegExp[],
+  compiledDescriptionStrip?: RegExp[],
 ): RawEventData | null {
   if (vevent.status === "CANCELLED") return null;
 
@@ -408,58 +759,254 @@ function buildRawEventFromVEvent(
     summary,
     config?.kennelPatterns,
     config?.defaultKennelTag,
+    config?.keepNonKennelTitlePrefix,
   );
 
-  const dateStr = formatDate(vevent.start);
-  const startTime = formatTime(vevent.start);
+  // #2355 Stockholm HHH: on a shared multi-series feed, an event matching no
+  // kennelPattern must be dropped, not routed to defaultKennelTag — otherwise
+  // every untracked series (BASH, SPOR&DIC, LYH3…) welds onto SUH3.
+  if (config?.strictKennelRouting && !parsed.matchedPattern) return null;
+
+  // Computed once and reused across the run-number, junk-time, and title
+  // branches below (the summary doesn't change within this event).
+  const hasPlaceholderRun = hasPlaceholderRunNumber(summary);
+
+  const feedTz = config?.timezone;
+  const dateStr = formatDate(vevent.start, feedTz);
+  // Tri-state: `undefined` = preserve, `null` = explicit clear (merge.ts only
+  // writes startTime/endTime when the field is not `undefined`).
+  let startTime: string | null | undefined = formatTime(vevent.start, feedTz);
   // endTime is HH:MM only, so cross-date DTEND values (overnight runs) are dropped.
   const endDt = vevent.end as DateWithTimeZone | undefined;
-  const endTime = endDt && formatDate(endDt) === dateStr ? formatTime(endDt) : undefined;
-  const description = paramValue(vevent.description);
+  let endTime: string | null | undefined =
+    endDt && formatDate(endDt, feedTz) === dateStr ? formatTime(endDt, feedTz) : undefined;
+  if (config?.ignoreEndTime) endTime = null;
+  // endDate (#1560) — populated only for multi-day ALL-DAY VEVENTs (DTSTART
+  // and DTEND both VALUE=DATE, spanning >1 day). RFC 5545 makes all-day DTEND
+  // exclusive (an event May 14–17 has DTEND=May 18), so the inclusive last day
+  // is DTEND minus one day. Timed events that just cross midnight (overnight
+  // trails) are deliberately excluded — they're single-day events with a late
+  // end, not multi-day campouts.
+  let endDate: string | undefined;
+  if (endDt && (vevent.start as DateWithTimeZone).dateOnly && endDt.dateOnly) {
+    const startMs = (vevent.start as DateWithTimeZone).getTime();
+    const endMs = endDt.getTime();
+    const DAY_MS = 86_400_000;
+    if (endMs - startMs > DAY_MS + 60_000) {
+      const inclusiveEnd = new Date(endMs - DAY_MS) as DateWithTimeZone;
+      // Preserve dateOnly flag so formatDate takes the dateOnly branch.
+      (inclusiveEnd as { dateOnly?: boolean }).dateOnly = true;
+      endDate = formatDate(inclusiveEnd);
+    }
+  }
+  // Timely (Jacksonville H3) sends DESCRIPTION as HTML; read fields from, and
+  // store, its text. Plain-text descriptions pass through unchanged.
+  const rawIcsDescription = stripLineEndBackslashes(paramValue(vevent.description));
+  const description = stripHtmlIfTagged(rawIcsDescription);
   let hares = description ? extractHaresFromDescription(description, compiledHarePatterns) : undefined;
+  // Track whether the hare came from the SUMMARY (titleHarePattern) vs the
+  // description — the #2160 title-is-hare suppression below only fires for
+  // title-sourced hares, so a description hare can never blank a real theme.
+  let hareFromTitle = false;
 
   // Fall back to extracting hares from title when description has none
   if (!hares && compiledTitleHarePattern) {
     const titleMatch = compiledTitleHarePattern.exec(summary);
     if (titleMatch?.[1]) {
-      hares = titleMatch[1].trim() || undefined;
+      const candidate = titleMatch[1].trim();
+      // Opt-in (#2004 Perth): reject a bare event-type theme ("West Coast 4
+      // seasons run") whose capture ends in a run/walk/ride-style word. Gated
+      // by `rejectTitleHareThemeSuffix` so other titleHarePattern sources —
+      // whose hares could legitimately end in such a word — are untouched.
+      const isTheme = config?.rejectTitleHareThemeSuffix === true && TITLE_HARE_THEME_SUFFIX_RE.test(candidate);
+      hares = candidate && !isTheme ? candidate : undefined;
+      if (hares) hareFromTitle = true;
     }
   }
 
-  let location = paramValue(vevent.location);
+  // Tri-state: `undefined` = preserve, `null` = explicit clear (merge.ts #1516).
+  // A placeholder LOCATION ("TBD") is the source actively saying "no venue yet",
+  // so emit `null` to wipe a stale venue — the description fallback below still
+  // runs (null is falsy) and overwrites it when a real venue is present.
+  let location: string | null | undefined = paramValue(vevent.location);
   if (location && isPlaceholder(location)) {
-    location = undefined;
+    location = null;
+  }
+  // A configured placeholder LOCATION ("TORCHLIT") was geocoded by the publisher
+  // into a meaningless pin, so the GEO goes with it.
+  let geo = vevent.geo;
+  if (location && compiledLocationOmit?.some((re) => re.test(location as string))) {
+    location = null;
+    geo = undefined;
   }
 
   if (!location && description) {
-    location = extractLocationFromDescription(description, compiledLocationPatterns)
+    const rawDescLocation = extractLocationFromDescription(description, compiledLocationPatterns)
       ?? extractOnOnVenueFromDescription(description);
+    // #2159 Charm City: scrub a DESCRIPTION-derived venue (trailing labels,
+    // URLs, CTA residue) and reject placeholders. Opt-in so other feeds' venue
+    // paths are untouched. cleanLocationName's `null` (a "Location\nTBD" venue)
+    // is preserved as an explicit clear. Only overwrite when a venue line
+    // actually matched — otherwise leave `location` as the prior value (a `null`
+    // clear from a placeholder LOCATION, or `undefined` = preserve).
+    if (rawDescLocation) {
+      location = config?.cleanDescriptionLocation ? cleanLocationName(rawDescLocation) : rawDescLocation;
+    }
   }
 
-  const locationUrl = resolveLocationUrl(vevent.geo, location, description);
+  // A URL property that is itself a Google Maps link (hashnyc.com's feed) is a
+  // map pin, not an event page — route it to locationUrl and keep it out of
+  // sourceUrl. Real event-page URLs (EBH3 `URL:https://www.ebh3.com/runs/…`)
+  // don't match, so their sourceUrl behavior is unchanged.
+  const eventUrl = paramValue(vevent.url) ?? undefined;
+  const eventUrlIsMap = eventUrl ? MAPS_URL_PATTERN.test(eventUrl) : false;
+  // A `?q=loc:0,0` placeholder pin (Chichester venue-TBA runs) is rejected outright.
+  const eventMapUrl = eventUrlIsMap && eventUrl ? (normalizeLocMapUrl(eventUrl) ?? undefined) : undefined;
 
-  // Run number: prefer summary extraction, fall back to description with custom patterns
-  let runNumber = parsed.runNumber;
-  if (runNumber == null && description && compiledRunNumberPatterns?.length) {
-    runNumber = extractRunNumberFromDescription(description, compiledRunNumberPatterns);
+  // Chichester H3: hares/theme + venue are packed into the SUMMARY around an OS
+  // grid ref, and the DESCRIPTION is only links. Venue fills an empty LOCATION.
+  let gridPreamble: string | undefined;
+  if (config?.summaryGridRefVenue) {
+    const split = splitGridRefSummary(summary);
+    gridPreamble = split.preamble;
+    hares = gridRefPreambleHares(split.preamble);
+    // A venue-TBA row is the source saying "no venue": emit an explicit `null` so
+    // merge clears a venue (and its pin) a previous scrape stored for this run.
+    if (!location) location = split.venue ?? null;
+  }
+
+  const locationUrl = resolveLocationUrl(
+    geo,
+    location ?? undefined,
+    // The raw text keeps a maps URL that only lives in an HTML <a href>.
+    rawIcsDescription,
+    eventMapUrl,
+  );
+
+  // Run number: prefer the shared `#`-delimited summary extraction (parsed),
+  // then custom patterns.
+  let runNumber: number | null | undefined = parsed.runNumber;
+  // A placeholder marker ("OH3 #20xx", "#TBD") must emit an explicit null clear
+  // so the merge tri-state wipes a stale runNumber from a prior scrape rather
+  // than preserving it via undefined (#1824). extractHashRunNumber already
+  // rejects "#20xx" (delimiter guard); the explicit clear has to take
+  // precedence over the custom summary scan below, otherwise a loose custom
+  // pattern ("^Run #?(\d+)") would parse the "20" out of "Run #20xx" and
+  // defeat the clear.
+  if (runNumber == null && hasPlaceholderRun) {
+    runNumber = null;
+  } else if (runNumber == null && compiledRunNumberPatterns?.length) {
+    // #2003 Perth publishes "Run NNNN" (no `#`) in the SUMMARY, so scan the
+    // summary with the custom patterns before the description.
+    runNumber =
+      extractRunNumberFromDescription(summary, compiledRunNumberPatterns) ??
+      (description ? extractRunNumberFromDescription(description, compiledRunNumberPatterns) : undefined);
   }
 
   const cost = description ? extractCostFromDescription(description, compiledCostPatterns) : undefined;
 
+  // #2175 Charm City: a `#TBD` placeholder run carries a junk late-night DTSTART
+  // (03:02) the hare entered before the trail was scheduled. Drop the time when
+  // all three signals fire — opt-in flag + placeholder run + improbable window —
+  // so a confirmed-run late/early trail (or another feed's placeholder event at
+  // a real late time) keeps its time.
+  if (config?.dropImprobablePlaceholderTime && hasPlaceholderRun && isImprobableHashTime(startTime)) {
+    // `null` (not `undefined`) so the merge tri-state wipes a junk time already
+    // persisted on an existing row, instead of preserving it (#2175).
+    startTime = null;
+    endTime = null;
+  }
+
+  // A summary that is only kennel + an unconfirmed-run placeholder ("RH3: #120?")
+  // has no real title — leave it undefined so the merge pipeline synthesizes a
+  // default rather than surfacing the marker (#1785).
+  // Grid-ref SUMMARYs carry no title (merge synthesizes "<Kennel> Trail #N").
+  let title = config?.summaryGridRefVenue ? undefined : parsed.title ?? (hasPlaceholderRun ? undefined : summary);
+  // #2148 Reading / #2160 ICH3: strip a leading kennel label + run marker the
+  // source bakes into the title ("RH3: #1203:", "ICH3# 60"). Opt-in per source.
+  if (title && config?.titleStripPrefixAliases?.length) {
+    title = stripTitleKennelRunPrefix(title, config.titleStripPrefixAliases);
+  }
+  // #2216 Charm City — when the hare was pulled from the SUMMARY via
+  // `titleHarePattern`, the matched "~ <hares>" suffix is still embedded in the
+  // title ("CCH3# TBD~ MoreMen Pukes Tonight"). Strip it so the hares don't
+  // appear in both `title` and `haresText`. Opt-in (`stripTitleHareSuffix`):
+  // CCH3's pattern is a suffix match, but full-line patterns (Perth's
+  // "^Run N - hares") would blank the entire title, so other sources are left
+  // untouched. Also gated on `hareFromTitle`, so a rejected theme suffix
+  // (rejectTitleHareThemeSuffix) keeps its full title. Empty remainder falls
+  // back to `undefined` so merge synthesizes "<Kennel> Trail #N".
+  if (config?.stripTitleHareSuffix && hareFromTitle && title && compiledTitleHarePattern) {
+    title = title.replace(compiledTitleHarePattern, "").trim() || undefined;
+  }
+  const dashed = config?.dashedTrailSummary ? parseDashedTrailSummary(summary) : null;
+  if (dashed) {
+    title = dashed.title;
+    hares ??= dashed.hares;
+  }
+  // #2160 hard rule — the title must NEVER be the hare name. When the hare was
+  // pulled from the SUMMARY (titleHarePattern) and the stripped title is just
+  // that hare (ICH3 "ICH3# 60 Plea Barkin" → title "Plea Barkin" == hare), drop
+  // the title so merge synthesizes "<Kennel> Trail #N" instead.
+  if (hareFromTitle && title && hares && eqTrimLc(title, hares)) {
+    title = undefined;
+  }
+  // #2316 hard rule — the title must NEVER be the venue. Oslo "OH3: Ommen" has
+  // title "Ommen" == location "Ommen"; drop the title so merge synthesizes the
+  // default and the venue still renders from `location`.
+  if (title && location && eqTrimLc(title, location)) {
+    title = undefined;
+  }
+
+  let outDescription: string | null | undefined = config?.summaryGridRefVenue ? gridPreamble : description?.substring(0, 2000);
+  if (outDescription && compiledDescriptionStrip?.length) {
+    outDescription = stripDescriptionLines(outDescription, compiledDescriptionStrip);
+  }
+
   return {
     date: dateStr,
-    kennelTag: parsed.kennelTag,
+    kennelTags: [parsed.kennelTag],
     runNumber,
-    title: parsed.title ?? summary,
-    description: appendDescriptionSuffix(description?.substring(0, 2000) || undefined, config?.descriptionSuffix),
+    title,
+    description: outDescription === null
+      ? null
+      : appendDescriptionSuffix(outDescription || undefined, config?.descriptionSuffix),
     hares,
     location,
     locationUrl,
     startTime,
     endTime,
     cost,
-    sourceUrl: paramValue(vevent.url) ?? undefined,
+    sourceUrl: config?.sourceUrlOverride ?? (eventUrlIsMap ? undefined : eventUrl),
+    endDate,
   };
+}
+
+/**
+ * Drop every DESCRIPTION line a `descriptionStripPatterns` regex matches
+ * (#2890). Returns `null` when nothing is left, so merge clears a boilerplate
+ * description it stored earlier instead of preserving it.
+ */
+export function stripDescriptionLines(description: string, patterns: RegExp[]): string | null {
+  const kept = description.split("\n").filter((line) => !patterns.some((re) => re.test(line.trim())));
+  return kept.join("\n").replaceAll(/\n{3,}/g, "\n\n").trim() || null;
+}
+
+/**
+ * "Trail # 2709 - Clippety Cloggs - The Rose & Crown" → hares only (#2802); an
+ * emoji-marked special ("Trail # 2713 - 🎅 PARTY 🎅The Nightingale - PP & Mantis")
+ * → the theme as title and the LAST segment as hares (#2803). Null for any other
+ * shape, which then follows the normal SUMMARY path.
+ */
+export function parseDashedTrailSummary(summary: string): { title?: string; hares?: string } | null {
+  const body = DASHED_TRAIL_RE.exec(summary)?.[1];
+  if (!body) return null;
+  const parts = body.split(DASHED_TRAIL_SEPARATOR_RE).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const isSpecial = EMOJI_RE.test(parts[0]);
+  const hares = isSpecial ? parts.at(-1) : parts[0];
+  const title = isSpecial ? parts[0].split(EMOJI_RE).map((p) => p.trim()).find(Boolean) : undefined;
+  return { title, hares: hares && !isPlaceholder(hares) ? hares : undefined };
 }
 
 /** Build diagnostic context string for a VEvent parse error. */
@@ -472,28 +1019,82 @@ function buildICalDiagnosticContext(vevent: VEvent): { rawText: string; summary:
   return { rawText: rawParts.join("\n").slice(0, 2000), summary };
 }
 
+const RUNS_ENDPOINT_RE = /\/runs\/\d+/i;
+const EVENTS_ENDPOINT_RE = /\/events\/\d+/i;
+
+/**
+ * Collapse cross-endpoint duplicates within a single feed (#1828).
+ *
+ * Oslo H3 publishes the same run twice in calendar.ics: a timed `/runs/{m}`
+ * VEVENT (has the start time, the "#NNNN" run number, and a title) and an
+ * all-day `/events/{n}` VEVENT (no time/number, but a richer description and
+ * the authoritative hares). Keyed on `kennelTag|date`, each `/events/` entry
+ * that shares a date with a `/runs/` twin enriches that twin in place
+ * (hares/description/cost/location win from the events listing) and is dropped;
+ * standalone `/events/` entries with no run twin are kept untouched.
+ */
+export function coalesceEndpointDuplicates(events: RawEventData[]): RawEventData[] {
+  const runByKey = new Map<string, RawEventData>();
+  for (const e of events) {
+    if (e.sourceUrl && RUNS_ENDPOINT_RE.test(e.sourceUrl)) {
+      const key = `${e.kennelTags.join(",")}|${e.date}`;
+      if (!runByKey.has(key)) runByKey.set(key, e);
+    }
+  }
+  if (runByKey.size === 0) return events;
+
+  const dropped = new Set<RawEventData>();
+  for (const e of events) {
+    if (!e.sourceUrl || !EVENTS_ENDPOINT_RE.test(e.sourceUrl)) continue;
+    const twin = runByKey.get(`${e.kennelTags.join(",")}|${e.date}`);
+    if (!twin) continue; // standalone special event — no run duplicate to merge
+    if (e.hares) twin.hares = e.hares;
+    if (e.description) twin.description = e.description;
+    if (e.cost) twin.cost = e.cost;
+    if (e.location) twin.location = e.location;
+    // Preserve the events/ map link independently of the venue name: the twin
+    // can carry a Maps URL parsed from its description with no location name, so
+    // a name-gated copy would silently drop the only link.
+    if (e.locationUrl) twin.locationUrl = e.locationUrl;
+    dropped.add(e);
+  }
+  return dropped.size > 0 ? events.filter((e) => !dropped.has(e)) : events;
+}
+
 /** iCal feed adapter. Parses .ics feeds using node-ical, supports kennel pattern matching and multi-kennel feeds. */
 export class ICalAdapter implements SourceAdapter {
   type = "ICAL_FEED" as const;
 
   async fetch(
     source: Source,
-    _options?: { days?: number },
+    options?: { days?: number },
   ): Promise<ScrapeResult> {
-    // Fixed 90-day lookback for historical events; use source.scrapeDays for
-    // forward window — iCal feeds often publish events 6+ months in advance.
-    // Note: scrapeSource() passes source.scrapeDays as options.days, so we read
-    // source.scrapeDays directly to avoid the symmetric window that would create.
-    const lookbackDays = 90;
-    const lookforwardDays = source.scrapeDays ?? 365;
+    // Honor options.days so admin one-shot wide-window scrapes
+    // (e.g. ICH3 #1339 historical recovery) actually pick up past events.
+    // CRITICAL: scrapeSource() passes the same `days` to both fetch and
+    // reconcileStaleEvents — if fetch caps narrower than reconcile, reconcile
+    // would cancel every event in the gap as "missing from scrape". Falls
+    // back to source.scrapeDays then 90 (preserving prior default).
+    const days = options?.days ?? source.scrapeDays ?? 90;
+    const lookbackDays = days;
+    const lookforwardDays = options?.days ?? source.scrapeDays ?? 365;
     const fetchStart = Date.now();
 
     const now = new Date();
     const minDate = new Date(now.getTime() - lookbackDays * 86_400_000);
     const maxDate = new Date(now.getTime() + lookforwardDays * 86_400_000);
 
+    const config = (source.config && typeof source.config === "object" && !Array.isArray(source.config))
+      ? source.config as ICalSourceConfig
+      : null;
+
     // Step 1: Fetch the ICS content
-    const fetchResult = await fetchAndValidateIcsContent(source.url, fetchStart);
+    const fetchResult = await fetchAndValidateIcsContent(
+      source.url,
+      fetchStart,
+      config?.allowEmptyBody ?? false,
+      config?.useResidentialProxy ?? false,
+    );
     if ("error" in fetchResult) return fetchResult.error;
 
     const { icsText, contentType } = fetchResult;
@@ -506,9 +1107,6 @@ export class ICalAdapter implements SourceAdapter {
     const { calendar } = parseResult;
 
     // Step 3: Process VEVENT entries
-    const config = (source.config && typeof source.config === "object" && !Array.isArray(source.config))
-      ? source.config as ICalSourceConfig
-      : null;
     const skipPatterns = config?.skipPatterns?.length
       ? compilePatterns(config.skipPatterns, "i")
       : undefined;
@@ -527,12 +1125,19 @@ export class ICalAdapter implements SourceAdapter {
     const compiledTitleHarePattern = config?.titleHarePattern
       ? compilePatterns([config.titleHarePattern], "i")[0]
       : undefined;
+    const compiledLocationOmit = config?.locationOmitIfMatches?.length
+      ? compilePatterns(config.locationOmitIfMatches, "i")
+      : undefined;
+    const compiledDescriptionStrip = config?.descriptionStripPatterns?.length
+      ? compilePatterns(config.descriptionStripPatterns, "i")
+      : undefined;
 
-    const events: RawEventData[] = [];
+    let events: RawEventData[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     let totalVEvents = 0;
     let skippedDateRange = 0;
+    let skippedInvalidDate = 0;
     let skippedPattern = 0;
     let eventIndex = 0;
     const parseErrors: ParseError[] = [];
@@ -557,12 +1162,20 @@ export class ICalAdapter implements SourceAdapter {
         }
 
         if (!vevent.start) continue;
+        // A malformed DTSTART ("20250307to10T110000", Chichester's multi-day
+        // caravan weekend) is left by node-ical as a raw string (or an Invalid
+        // Date) — skip it rather than throw.
+        const startValue: unknown = vevent.start;
+        if (!(startValue instanceof Date) || Number.isNaN(startValue.getTime())) {
+          skippedInvalidDate++;
+          continue;
+        }
         if (vevent.start < minDate || vevent.start > maxDate) {
           skippedDateRange++;
           continue;
         }
 
-        const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns);
+        const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip);
         if (event) events.push(event);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -574,7 +1187,7 @@ export class ICalAdapter implements SourceAdapter {
           error: message,
           rawText: diag.rawText,
           partialData: {
-            kennelTag: diag.summary,
+            kennelTags: [diag.summary],
             date: vevent.start ? formatDate(vevent.start) : undefined,
           },
         });
@@ -584,6 +1197,22 @@ export class ICalAdapter implements SourceAdapter {
     if (parseErrors.length > 0) {
       errorDetails.parse = parseErrors;
     }
+
+    // Oslo H3 (#1828): the same run lands on both /runs/ and /events/ — collapse
+    // the all-day events/ duplicate into its timed runs/ twin before merge sees
+    // two RawEvents for one trail. No-op for feeds without both endpoint shapes.
+    if (config?.coalesceEndpointDuplicates) {
+      events = coalesceEndpointDuplicates(events);
+    }
+
+    // SFH3 publishes multi-day campouts as a /events/{n} umbrella VEVENT plus
+    // per-day /runs/{m} trail VEVENTs. Mark series membership in place
+    // (#1560 — replaces the pre-existing umbrella-suppression hack from
+    // #1421). The umbrella becomes the series parent so its rich description
+    // (theme, registration, lodging) lands on the canonical parent Event;
+    // trails fall under it via parentEventId after merge.
+    // No-op for feeds without sfh3.com/events URLs, so unconditional is safe.
+    markSFH3SeriesMembership(events);
 
     // SFH3-specific enrichment: the .ics SUMMARY omits "Run" and has no Comment
     // field. Pull the canonical title + Comment from /runs/{id} so the merge
@@ -633,6 +1262,7 @@ export class ICalAdapter implements SourceAdapter {
         eventsExtracted: events.length,
         skippedDateRange,
         skippedPattern,
+        skippedInvalidDate,
         fetchDurationMs,
         icsBytes: icsText.length,
         contentType,

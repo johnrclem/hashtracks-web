@@ -15,6 +15,7 @@ import {
   groupRegionsByCountry,
   expandRegionSelections,
   resolveCountryName,
+  inferCountry,
 } from "./region";
 
 describe("regionSlug", () => {
@@ -238,5 +239,352 @@ describe("resolveCountryName", () => {
   it("returns null for unknown codes or names", () => {
     expect(resolveCountryName("XX")).toBeNull();
     expect(resolveCountryName("Atlantis")).toBeNull();
+  });
+});
+
+describe("inferCountry — Victoria, BC vs Victoria, Australia", () => {
+  // The Australia rule matches `\bvictoria\b`; the BC rule must precede it so
+  // Victoria, BC isn't mis-attributed to Australia (#1980).
+  it.each([
+    ["Victoria, BC", "Canada"],
+    ["British Columbia", "Canada"],
+    ["Saanich", "Canada"],
+    ["Vancouver Island", "Canada"],
+  ])("infers %s → Canada", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    ["Melbourne, VIC", "Australia"],
+    ["Sydney, NSW", "Australia"],
+    ["Victoria, Australia", "Australia"],
+  ])("still infers %s → Australia", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Warsaw, Poland vs Warsaw, USA", () => {
+  // Bare "warsaw" must NOT infer Poland — it's a common US place name and
+  // inferCountry defaults to USA (#2234). Poland needs a qualifier.
+  it.each([
+    ["Warsaw, Poland", "Poland"],
+    ["Warszawa", "Poland"],
+    ["Polska", "Poland"],
+    ["Krakow, Poland", "Poland"],
+  ])("infers %s → Poland", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    ["Warsaw, IN", "USA"],
+    ["Warsaw, Indiana", "USA"],
+    ["Warsaw", "USA"],
+  ])("does not mis-attribute %s to Poland (→ USA)", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Cambodia (first 🇰🇭 kennel)", () => {
+  it.each([
+    ["Phnom Penh", "Cambodia"],
+    ["Phnom Penh, Cambodia", "Cambodia"],
+    ["Cambodia", "Cambodia"],
+    ["Pothiprek Pagoda, Phnom Penh", "Cambodia"],
+  ])("infers %s → Cambodia", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Oman (first 🇴🇲 kennel: Muscateers H3)", () => {
+  it.each([
+    ["Oman", "Oman"],
+    ["Muscat, Oman", "Oman"],
+    ["Bandar Khairan Viewpoint, Muscat", "Oman"],
+  ])("infers %s → Oman", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Romania (first 🇷🇴 kennel: Bucharest H3)", () => {
+  it.each([
+    ["Romania", "Romania"],
+    ["Bucharest, Romania", "Romania"],
+    ["Grozavesti Metro station, Bucharest", "Romania"],
+    ["București", "Romania"],
+  ])("infers %s → Romania", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Cebu (Philippines)", () => {
+  it.each([
+    ["Cebu City", "Philippines"],
+    ["Turning Wheels Craft Brewery, P. Almendras St, Cebu City, 6000 Cebu", "Philippines"],
+    ["Barrio Barretto, Olongapo City", "Philippines"],
+    ["Subic Bay", "Philippines"],
+    ["Sabang Beach, Puerto Galera", "Philippines"],
+  ])("infers %s → Philippines", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Cyprus (first 🇨🇾 kennel: Larnaca H3)", () => {
+  it.each([
+    ["Cyprus", "Cyprus"],
+    ["Larnaca, Cyprus", "Cyprus"],
+    ["Larnaca", "Cyprus"],
+    ["Agia Napa Nature Reserve, Cyprus", "Cyprus"],
+    ["Nicosia", "Cyprus"],
+    ["Lefkosia", "Cyprus"],
+  ])("infers %s → Cyprus", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Laos (first 🇱🇦 kennel: Vientiane H3)", () => {
+  it.each([
+    ["Laos", "Laos"],
+    ["Vientiane, Laos", "Laos"],
+    ["Ban Lao Beer Garden, Vientiane", "Laos"],
+  ])("infers %s → Laos", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Barbados (first 🇧🇧 / first Caribbean kennel)", () => {
+  it.each([
+    ["Bridgetown", "Barbados"],
+    ["Bridgetown, Barbados", "Barbados"],
+    ["Barbados", "Barbados"],
+    ["Oldbury Park, Oldbury, St Philip, Barbados", "Barbados"],
+  ])("infers %s → Barbados", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("regionSlug — apostrophes", () => {
+  it("drops apostrophes", () => {
+    expect(regionSlug("St George's")).toBe("st-georges");
+  });
+});
+
+describe("inferCountry — Guam (first 🇬🇺 kennel: Agana H3)", () => {
+  it.each([
+    ["Guam", "Guam"],
+    ["Hagåtña, Guam", "Guam"],
+    ["Hagatna", "Guam"],
+    ["Agana Heights", "Guam"],
+    // A Guam rule must not swallow mainland US places.
+    ["Atlanta, GA", "USA"],
+  ])("infers %s → %s", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Grenada (first 🇬🇩 kennel: Grenada H3)", () => {
+  it.each([
+    ["Grenada", "Grenada"],
+    ["St George's, Grenada", "Grenada"],
+    ["Carriacou", "Grenada"],
+    // Grenada, Mississippi stays USA.
+    ["Grenada, MS", "USA"],
+    ["Grenada, Mississippi", "USA"],
+  ])("infers %s → %s", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Jamaica (first 🇯🇲 kennel: Jamaica H3)", () => {
+  it.each([
+    ["Jamaica", "Jamaica"],
+    ["Kingston, Jamaica", "Jamaica"],
+    ["Stony Hill, Saint Andrew, Jamaica", "Jamaica"],
+    // US neighborhoods named Jamaica must stay USA.
+    ["Jamaica Plain, MA", "USA"],
+    ["Jamaica, Queens, NY", "USA"],
+    ["Jamaica, NY", "USA"],
+    // Bare Kingston is ambiguous (ON / NY / TN) and is not a Jamaica token.
+    ["Kingston, NY", "USA"],
+  ])("infers %s → %s", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — Serbia (first 🇷🇸 kennel: BEER H3, Belgrade)", () => {
+  it.each([
+    ["Serbia", "Serbia"],
+    ["Belgrade, Serbia", "Serbia"],
+    ["Beograd", "Serbia"],
+    ["Srbija", "Serbia"],
+  ])("infers %s → Serbia", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    // bare "belgrade" doubles as US towns (Belgrade, MT / Belgrade, ME) — it is
+    // deliberately OMITTED from the Serbia rule, so these fall through to the USA default.
+    ["Belgrade, MT"],
+    ["Belgrade, Maine"],
+  ])("does NOT misroute bare US Belgrade %s → USA", (name) => {
+    expect(inferCountry(name)).toBe("USA");
+  });
+});
+
+describe("inferCountry — Croatia (first 🇭🇷 kennel: Zagreb H4)", () => {
+  it.each([
+    ["Croatia", "Croatia"],
+    ["Zagreb, Croatia", "Croatia"],
+    ["Zagreb", "Croatia"],
+    ["Hrvatska", "Croatia"],
+  ])("infers %s → Croatia", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — France metros (Lyon H3, Heraultics H3)", () => {
+  it.each([
+    ["Lyon, France", "France"], // via the "france" token (bare "lyon" is omitted)
+    ["Montpellier, France", "France"],
+    ["Montpellier", "France"], // double-L token is unambiguously French
+    ["Hérault", "France"], // accented département anchored separately
+    ["Toulouse", "France"], // regression — pre-existing token still resolves
+  ])("infers %s → France", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    // bare "lyon" doubles as US Lyon County (KS/NV/IA/MN/KY) — it is deliberately
+    // OMITTED from the France rule, so a US-context string falls through to USA.
+    ["Lyon County, Kansas"],
+    // "Montpelier" (single-L) is the US spelling (Montpelier, VT/ID/OH) — the France
+    // rule matches only the double-L "Montpellier", so this must NOT route to France.
+    ["Montpelier, Vermont"],
+  ])("does NOT misroute US %s → USA", (name) => {
+    expect(inferCountry(name)).toBe("USA");
+  });
+});
+
+describe("inferCountry — Vietnam (first 🇻🇳 kennel)", () => {
+  it.each([
+    ["Ho Chi Minh City", "Vietnam"],
+    ["Ho Chi Minh City, Vietnam", "Vietnam"],
+    ["Saigon", "Vietnam"],
+    ["Vietnam", "Vietnam"],
+    ["Hanoi", "Vietnam"],
+    ["Hanoi, Vietnam", "Vietnam"],
+  ])("infers %s → Vietnam", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+});
+
+describe("inferCountry — India (first 🇮🇳 kennel)", () => {
+  it.each([
+    ["Mumbai", "India"],
+    ["Mumbai, India", "India"],
+    ["Bombay H3", "India"], // kennel-brand form, no "mumbai"/"india" token
+    ["Bombay Hash House Harriers", "India"],
+    ["Bombay H3, Mumbai", "India"],
+    ["India", "India"],
+  ])("infers %s → India", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    // Bare "bombay" must NOT infer India — US namesakes exist and inferCountry
+    // defaults to USA. Only the kennel-brand forms above match.
+    ["Bombay Beach", "USA"],
+    ["Bombay, NY", "USA"],
+  ])("does not mis-attribute %s to India (→ USA)", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it("resolves the ISO code IN → India (separate from region aliases)", () => {
+    expect(resolveCountryName("IN")).toBe("India");
+  });
+});
+
+describe("inferCountry — Czech Republic (first 🇨🇿 kennel: Prague H3)", () => {
+  it.each([
+    ["Czech Republic", "Czech Republic"],
+    ["Czechia", "Czech Republic"],
+    ["Prague, Czech Republic", "Czech Republic"],
+    ["Praha", "Czech Republic"],
+  ])("infers %s → Czech Republic", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it("does NOT misroute bare US Prague → USA", () => {
+    // bare "prague" doubles as US towns (Prague, OK / Prague, NE) — it is
+    // deliberately OMITTED from the Czech Republic rule.
+    expect(inferCountry("Prague, OK")).toBe("USA");
+  });
+
+  it("resolves the ISO code CZ → Czech Republic (separate from region aliases)", () => {
+    expect(resolveCountryName("CZ")).toBe("Czech Republic");
+  });
+});
+
+describe("inferCountry — Sierra Leone (first West Africa kennel: Sierra H4, Freetown)", () => {
+  it.each([
+    ["Sierra Leone", "Sierra Leone"],
+    ["Freetown, Sierra Leone", "Sierra Leone"],
+  ])("infers %s → Sierra Leone", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    // bare "sierra" doubles as US towns (Sierra Vista, AZ) and the kennel's own
+    // "Sierra H4" name — deliberately OMITTED from the Sierra Leone rule.
+    ["Sierra Vista, AZ"],
+    ["Sierra H4"],
+  ])("does NOT misroute bare Sierra %s → USA", (name) => {
+    expect(inferCountry(name)).toBe("USA");
+  });
+
+  it("resolves the ISO code SL → Sierra Leone (separate from region aliases)", () => {
+    expect(resolveCountryName("SL")).toBe("Sierra Leone");
+  });
+});
+
+describe("inferCountry — Suriname / Nigeria / Turkey (HC batch, Nov 2026)", () => {
+  it.each([
+    ["Suriname", "Suriname"],
+    ["Paramaribo, Suriname", "Suriname"],
+    ["Nigeria", "Nigeria"],
+    ["Wuse 2, Abuja", "Nigeria"],
+    ["Türkiye", "Turkey"],
+    ["Incirlik Air Base", "Turkey"],
+    ["Adana, Turkey", "Turkey"],
+    ["Hannover, Germany", "Germany"],
+  ])("infers %s → %s", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    // bare "turkey" (Turkey Creek / Turkey Trot), "lagos" (Lagos, Portugal) and
+    // single-n "hanover" (Hanover, NH/PA) are deliberately OMITTED from the rules.
+    ["Turkey Creek, TX", "USA"],
+    ["Hanover, NH", "USA"],
+    ["Lagos, Portugal", "Portugal"],
+  ])("does NOT misroute %s", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
+  });
+
+  it.each([
+    ["SR", "Suriname"],
+    ["NG", "Nigeria"],
+    ["TR", "Turkey"],
+  ])("resolves ISO code %s → %s", (code, country) => {
+    expect(resolveCountryName(code)).toBe(country);
+  });
+});
+
+describe("inferCountry — Nuremberg (Germany)", () => {
+  it.each([
+    ["Nuremberg", "Germany"],
+    ["Nürnberg Erlenstegen", "Germany"],
+    ["Springbrunnen in the Cramer-Klett-Park, 90489 Nürnberg", "Germany"],
+  ])("infers %s → Germany", (name, country) => {
+    expect(inferCountry(name)).toBe(country);
   });
 });

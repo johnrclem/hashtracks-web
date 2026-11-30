@@ -17,6 +17,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The PR merge commit plus its first parent (the base tip), for the migration check.
+          fetch-depth: 2
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -25,7 +28,22 @@ jobs:
 
       - run: npm ci
 
+      # New migrations must be wrapped in BEGIN/COMMIT with SET LOCAL lock_timeout, and existing
+      # ones are immutable. See docs/ops/system.md#migrations.
+      - name: Migration check
+        if: github.event_name == 'pull_request'
+        # The migration-recovery label allows editing a migration that failed in prod and never
+        # applied. Add the label, then re-run this job.
+        run: |
+          set -o pipefail
+          git diff --name-status --no-renames HEAD^1 HEAD -- prisma/migrations \
+            | npx tsx scripts/ci/check-migrations.ts --stdin ${{ contains(github.event.pull_request.labels.*.name, 'migration-recovery') && '--allow-modified' || '' }}
+
       - name: Type check
+        # tsc peaks near 2.5 GB, at Node's default heap limit on the runner;
+        # it OOMed twice in a row on PR #3085 with no code change.
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npx tsc --noEmit
 
       - name: Lint
@@ -34,32 +52,44 @@ jobs:
       - name: Tests
         run: npm test
 
-  # Safety check: auto-fix PRs exceeding 500 changed lines get flagged for human review
-  autofix-size-guard:
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'auto-fix')
+  # Backfill manifests (docs/onboarding-backfill-automation-design.md 6.2): recompute each
+  # manifest from its committed archive, check the Phase 2 scope against the seed data, and
+  # write the numbers the owner approves into this job's summary. Passes when the PR has no
+  # manifest, so it can be a required check.
+  backfill-manifest:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      pull-requests: write
-      issues: write
+    timeout-minutes: 10
     steps:
-      - name: Check PR size
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ADDITIONS=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json additions --jq '.additions')
-          DELETIONS=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json deletions --jq '.deletions')
-          TOTAL=$((ADDITIONS + DELETIONS))
-          echo "PR changes: +$ADDITIONS -$DELETIONS = $TOTAL total lines"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The PR merge commit plus its first parent (the base tip).
+          fetch-depth: 2
 
-          if [ "$TOTAL" -gt 500 ]; then
-            echo "::warning::Auto-fix PR exceeds 500-line limit ($TOTAL lines). Flagging for human review."
-            gh pr edit "${{ github.event.pull_request.number }}" \
-              --repo "${{ github.repository }}" \
-              --add-label "needs-human"
-            gh pr comment "${{ github.event.pull_request.number }}" \
-              --repo "${{ github.repository }}" \
-              --body "This auto-fix PR changes $TOTAL lines (limit: 500). Added **needs-human** label for manual review before merge."
+      # Most PRs carry no archive: skip the install and pass at once.
+      - name: Find backfill archives
+        id: scope
+        run: |
+          if git diff --name-only HEAD^1 HEAD | grep -qE '^scripts/data/[a-z0-9-]+-history'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "PR size ($TOTAL lines) is within the 500-line auto-fix limit."
+            echo "No backfill manifest in this PR." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.run == 'true'
+        with:
+          node-version: 20
+          cache: npm
+
+      # No install scripts: the check needs no generated Prisma client, and tsx runs without
+      # esbuild's postinstall.
+      - if: steps.scope.outputs.run == 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Check backfill manifests
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          git diff --name-status --no-renames HEAD^1 HEAD \
+            | ./node_modules/.bin/tsx scripts/ci/check-backfill-manifest.ts --stdin

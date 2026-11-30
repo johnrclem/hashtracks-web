@@ -873,6 +873,17 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: -117.16,
   },
   {
+    name: "Sacramento, CA",
+    country: "USA",
+    timezone: "America/Los_Angeles",
+    abbrev: "SAC",
+    colorClasses: "bg-cyan-100 text-cyan-700",
+    pinColor: "#06b6d4",
+    centroidLat: 38.5816,
+    centroidLng: -121.4944,
+    aliases: ["Sacramento, California"],
+  },
+  {
     name: "Santa Cruz, CA",
     country: "USA",
     timezone: "America/Los_Angeles",
@@ -1040,6 +1051,54 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: -121.32,
     aliases: ["Bend, Oregon", "Central Oregon"],
   },
+  // ── US Mountain West — Idaho ──
+  {
+    name: "Idaho",
+    country: "USA",
+    level: "STATE_PROVINCE",
+    timezone: "America/Boise",
+    abbrev: "ID",
+    colorClasses: "bg-lime-100 text-lime-700",
+    pinColor: "#65a30d",
+    centroidLat: 44.24,
+    centroidLng: -114.48,
+    aliases: ["ID"],
+  },
+  {
+    name: "Boise, ID",
+    country: "USA",
+    timezone: "America/Boise",
+    abbrev: "BOI",
+    colorClasses: "bg-lime-100 text-lime-700",
+    pinColor: "#65a30d",
+    centroidLat: 43.615,
+    centroidLng: -116.2023,
+    aliases: ["Boise, Idaho"],
+  },
+  // ── US Mountain West — Montana ──
+  {
+    name: "Montana",
+    country: "USA",
+    level: "STATE_PROVINCE",
+    timezone: "America/Denver",
+    abbrev: "MT",
+    colorClasses: "bg-teal-200 text-teal-800",
+    pinColor: "#0d9488",
+    centroidLat: 47.38,
+    centroidLng: -109.64,
+    aliases: ["MT"],
+  },
+  {
+    name: "Missoula, MT",
+    country: "USA",
+    timezone: "America/Denver",
+    abbrev: "MSO",
+    colorClasses: "bg-teal-100 text-teal-700",
+    pinColor: "#14b8a6",
+    centroidLat: 46.87,
+    centroidLng: -114,
+    aliases: ["Missoula, Montana"],
+  },
   // ── US Mountain West — Colorado ──
   {
     name: "Colorado",
@@ -1163,6 +1222,17 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLat: 27.80,
     centroidLng: -97.40,
     aliases: ["Corpus Christi, Texas"],
+  },
+  {
+    name: "Killeen, TX",
+    country: "USA",
+    timezone: "America/Chicago",
+    abbrev: "KIL",
+    colorClasses: "bg-lime-100 text-lime-700",
+    pinColor: "#65a30d",
+    centroidLat: 31.12,
+    centroidLng: -97.73,
+    aliases: ["Killeen, Texas", "Fort Cavazos"],
   },
   {
     name: "El Paso",
@@ -1524,6 +1594,17 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: -4.25,
     aliases: ["Glasgow, Scotland"],
   },
+  {
+    name: "Aberdeen",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "ABZ",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 57.1497,
+    centroidLng: -2.0943,
+    aliases: ["Aberdeen, Scotland"],
+  },
   // ── UK — England (outside London) ──
   {
     name: "Bristol",
@@ -1535,6 +1616,303 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLat: 51.45,
     centroidLng: -2.59,
     aliases: ["Bristol, England"],
+  },
+  {
+    name: "Newcastle",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "NCL",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 54.9783,
+    centroidLng: -1.6178,
+    aliases: ["Newcastle upon Tyne", "Newcastle, England"],
+  },
+  {
+    name: "Lancaster",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "LNC", // "LAN" is taken by Lansing, MI
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 54.05,
+    centroidLng: -2.8,
+    aliases: ["Lancaster, England", "Lune Valley", "South Cumbria"],
+  },
+  {
+    name: "Swindon",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "SWN",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.5558,
+    centroidLng: -1.7797,
+    aliases: ["Swindon, England", "North Wilts"],
+  },
+  {
+    name: "Plymouth",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "PLY",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 50.3755,
+    centroidLng: -4.1427,
+    aliases: ["Plymouth, England", "Plympton"],
+  },
+  {
+    name: "South Hams",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "SHM",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 50.283,
+    centroidLng: -3.777, // Kingsbridge
+    aliases: ["South Hams, Devon", "Kingsbridge"],
+  },
+  {
+    name: "Exeter",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "EXE",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 50.7184,
+    centroidLng: -3.5339,
+    aliases: ["Exeter, England", "Devon"],
+  },
+  {
+    name: "Torbay",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "TBY",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 50.4619,
+    centroidLng: -3.5253,
+    aliases: ["Torbay, England", "South Devon", "Teign Valley", "Newton Abbot", "Torquay"],
+  },
+  {
+    name: "East Midlands",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "EML",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.77,
+    centroidLng: -1.21,
+    aliases: ["East Midlands, England", "Derby"],
+  },
+  {
+    name: "Bedford",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "BDF",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.1364,
+    centroidLng: -0.4667, // Bedford town centre
+    aliases: ["Bedford, England", "Bedfordshire"],
+  },
+  {
+    name: "Hertfordshire",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "HRT",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.8098,
+    centroidLng: -0.2377,
+    aliases: ["Hertfordshire, England", "Herts", "Hertford"],
+  },
+  {
+    name: "Bicester",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "BIC",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.9007,
+    centroidLng: -1.1522,
+    aliases: ["Bicester, England", "Oxfordshire"],
+  },
+  {
+    name: "Warwick",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "WRW",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.2823,
+    centroidLng: -1.5849,
+    aliases: ["Warwick, England", "Warwickshire"],
+  },
+  {
+    name: "Aldershot",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "ALD",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.2483,
+    centroidLng: -0.7594,
+    aliases: ["Aldershot, England", "North Hampshire"],
+  },
+  {
+    name: "Oxford",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "OXF",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.752,
+    centroidLng: -1.2577,
+    aliases: ["Oxford, England"],
+  },
+  {
+    name: "Milton Keynes",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "MKY",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.04,
+    centroidLng: -0.76,
+    aliases: ["Milton Keynes, England", "Buckinghamshire"],
+  },
+  {
+    name: "High Wycombe",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "HWY",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.6287,
+    centroidLng: -0.7482, // High Wycombe town centre
+    aliases: ["High Wycombe, England"],
+  },
+  {
+    name: "Cambridge",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "CAM",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.2053,
+    centroidLng: 0.1218,
+    aliases: ["Cambridge, England", "Cambridgeshire"],
+  },
+  {
+    name: "Essex",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "ESX",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.74,
+    centroidLng: 0.47, // Chelmsford
+    aliases: ["Essex, England"],
+  },
+  {
+    name: "Shropshire",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "SHR",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.6784,
+    centroidLng: -2.4453, // Telford
+    aliases: ["Telford", "Shropshire, England"],
+  },
+  {
+    name: "Malvern",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "MAL",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.1101,
+    centroidLng: -2.3265,
+    aliases: ["Malvern, England", "Worcestershire"],
+  },
+  {
+    name: "Cotswolds",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "COT",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.8875, // Bourton-on-the-Water (central Cotswolds)
+    centroidLng: -1.7594,
+    aliases: ["Cotswolds, England", "Cheltenham"],
+  },
+  {
+    name: "Chichester",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "CIC",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 50.8365,
+    centroidLng: -0.7792,
+    aliases: ["Chichester, England", "West Sussex"],
+  },
+  {
+    name: "Cornwall",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "CWL",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 50.503,
+    centroidLng: -4.313, // Callington / Tamar valley
+    aliases: ["Cornwall, England", "Callington", "Kernow"],
+  },
+  {
+    name: "Kidderminster",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "KID",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 52.388,
+    centroidLng: -2.2497,
+    aliases: ["Kidderminster, England", "Wyre Forest", "Bewdley"],
+  },
+  {
+    name: "Sheffield",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "SHF",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 53.3811,
+    centroidLng: -1.4701,
+    aliases: ["Sheffield, England", "South Yorkshire"],
+  },
+  {
+    name: "Leeds",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "LDS",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 53.8008,
+    centroidLng: -1.5491,
+    aliases: ["Leeds, England", "West Yorkshire", "Bradford", "Saltaire"],
+  },
+  {
+    name: "Manchester",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "MCR",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 53.4808,
+    centroidLng: -2.2426,
+    aliases: ["Manchester, England", "Greater Manchester"],
   },
   {
     name: "Norfolk",
@@ -1605,6 +1983,17 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     aliases: ["Stuttgart, Germany"],
   },
   {
+    name: "Kaiserslautern",
+    country: "Germany",
+    timezone: "Europe/Berlin",
+    abbrev: "KL",
+    colorClasses: "bg-yellow-100 text-yellow-700",
+    pinColor: "#eab308",
+    centroidLat: 49.4401,
+    centroidLng: 7.7491,
+    aliases: ["Kaiserslautern, Germany", "Sembach", "KMC", "Ramstein"],
+  },
+  {
     name: "Munich",
     country: "Germany",
     timezone: "Europe/Berlin",
@@ -1625,6 +2014,39 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLat: 50.11,
     centroidLng: 8.68,
     aliases: ["Frankfurt, Germany", "Frankfurt am Main"],
+  },
+  {
+    name: "Hamburg",
+    country: "Germany",
+    timezone: "Europe/Berlin",
+    abbrev: "HAM",
+    colorClasses: "bg-yellow-100 text-yellow-700",
+    pinColor: "#eab308",
+    centroidLat: 53.55,
+    centroidLng: 9.99,
+    aliases: ["Hamburg, Germany"],
+  },
+  {
+    name: "Nuremberg",
+    country: "Germany",
+    timezone: "Europe/Berlin",
+    abbrev: "NUE",
+    colorClasses: "bg-yellow-100 text-yellow-700",
+    pinColor: "#eab308",
+    centroidLat: 49.4521,
+    centroidLng: 11.0767,
+    aliases: ["Nuremberg, Germany", "Nürnberg"],
+  },
+  {
+    name: "Hannover",
+    country: "Germany",
+    timezone: "Europe/Berlin",
+    abbrev: "HAJ",
+    colorClasses: "bg-yellow-100 text-yellow-700",
+    pinColor: "#eab308",
+    centroidLat: 52.3759,
+    centroidLng: 9.732,
+    aliases: ["Hannover, Germany", "Hanover"],
   },
   // ── Japan ──
   {
@@ -1672,6 +2094,101 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: 127.77,
     aliases: ["Okinawa, Japan", "沖縄"],
   },
+  // ── Taiwan (country → metro, like Singapore / Hong Kong / NZ; sky palette
+  // keeps it distinct from the red/orange/green East-Asian neighbors). ──
+  {
+    name: "Taiwan",
+    country: "Taiwan",
+    level: "COUNTRY",
+    timezone: "Asia/Taipei",
+    abbrev: "TW",
+    colorClasses: "bg-sky-200 text-sky-800",
+    pinColor: "#0284c7",
+    centroidLat: 23.97,
+    centroidLng: 120.97,
+    aliases: ["TW", "台灣"],
+  },
+  {
+    name: "Taipei",
+    country: "Taiwan",
+    timezone: "Asia/Taipei",
+    abbrev: "TPE",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0ea5e9",
+    centroidLat: 25.0375,
+    centroidLng: 121.5637,
+    aliases: ["Taipei, Taiwan", "台北", "New Taipei"],
+  },
+  {
+    name: "Kaohsiung",
+    country: "Taiwan",
+    timezone: "Asia/Taipei",
+    abbrev: "KHH",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0ea5e9",
+    centroidLat: 22.6273,
+    centroidLng: 120.3014,
+    aliases: ["Kaohsiung, Taiwan", "高雄"],
+  },
+  {
+    name: "Taichung",
+    country: "Taiwan",
+    timezone: "Asia/Taipei",
+    abbrev: "TXG",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0ea5e9",
+    centroidLat: 24.1477,
+    centroidLng: 120.6736,
+    aliases: ["Taichung, Taiwan", "台中", "Fengyuan", "豐原"],
+  },
+  {
+    name: "Taoyuan",
+    country: "Taiwan",
+    timezone: "Asia/Taipei",
+    abbrev: "TYN",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0ea5e9",
+    centroidLat: 24.9937,
+    centroidLng: 121.2969,
+    aliases: ["Taoyuan, Taiwan", "桃園"],
+  },
+  {
+    // Douliu (Yunlin County) is ~50 km SW of Taichung with its own county, so it gets
+    // its own METRO — unlike Fengyuan, which folds into the Taichung metro as an alias.
+    name: "Douliu",
+    country: "Taiwan",
+    timezone: "Asia/Taipei",
+    abbrev: "DOU",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0ea5e9",
+    centroidLat: 23.7075,
+    centroidLng: 120.5439,
+    aliases: ["Douliu, Taiwan", "斗六", "Yunlin"],
+  },
+  // ── China (country → metro, like Singapore / Hong Kong / Taiwan; red palette) ──
+  {
+    name: "China",
+    country: "China",
+    level: "COUNTRY",
+    timezone: "Asia/Shanghai",
+    abbrev: "CN",
+    colorClasses: "bg-red-200 text-red-800",
+    pinColor: "#dc2626",
+    centroidLat: 35.86,
+    centroidLng: 104.2,
+    aliases: ["CN", "中国", "PRC"],
+  },
+  {
+    name: "Shanghai",
+    country: "China",
+    timezone: "Asia/Shanghai",
+    abbrev: "SHA",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#ef4444",
+    centroidLat: 31.2304,
+    centroidLng: 121.4737,
+    aliases: ["Shanghai, China", "上海"],
+  },
   // ── Belgium ──
   {
     name: "Belgium",
@@ -1695,6 +2212,705 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLat: 50.85,
     centroidLng: 4.35,
     aliases: ["Brussels, Belgium", "Bruxelles"],
+  },
+  // ── Spain ──
+  {
+    name: "Spain",
+    country: "Spain",
+    level: "COUNTRY",
+    timezone: "Europe/Madrid",
+    abbrev: "ES",
+    colorClasses: "bg-rose-200 text-rose-800",
+    pinColor: "#e11d48",
+    centroidLat: 40.4,
+    centroidLng: -3.7,
+    aliases: ["ES", "España", "Espana"],
+  },
+  {
+    name: "Costa del Sol",
+    country: "Spain",
+    timezone: "Europe/Madrid",
+    abbrev: "CDS",
+    colorClasses: "bg-rose-100 text-rose-700",
+    pinColor: "#f43f5e",
+    centroidLat: 36.6,
+    centroidLng: -4.6,
+    aliases: ["Mijas", "Costa del Sol, Spain", "Málaga"],
+  },
+  {
+    name: "Madrid",
+    country: "Spain",
+    timezone: "Europe/Madrid",
+    abbrev: "MAD",
+    colorClasses: "bg-rose-100 text-rose-700",
+    pinColor: "#f43f5e",
+    centroidLat: 40.4168,
+    centroidLng: -3.7038,
+    aliases: ["Madrid, Spain"],
+  },
+  // ── France ──
+  {
+    name: "France",
+    country: "France",
+    level: "COUNTRY",
+    timezone: "Europe/Paris",
+    abbrev: "FR",
+    colorClasses: "bg-blue-200 text-blue-800",
+    pinColor: "#2563eb",
+    centroidLat: 46.6,
+    centroidLng: 2.4,
+    aliases: ["FR", "République française"],
+  },
+  {
+    name: "Paris",
+    country: "France",
+    timezone: "Europe/Paris",
+    abbrev: "PAR",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 48.8566,
+    centroidLng: 2.3522,
+    aliases: ["Paris, France", "Île-de-France"],
+  },
+  {
+    name: "Toulouse",
+    country: "France",
+    timezone: "Europe/Paris",
+    abbrev: "TLS",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 43.6047,
+    centroidLng: 1.4442,
+    aliases: ["Toulouse, France"],
+  },
+  {
+    name: "Lyon",
+    country: "France",
+    timezone: "Europe/Paris",
+    abbrev: "LYO",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 45.764,
+    centroidLng: 4.8357,
+    aliases: ["Lyon, France"],
+  },
+  {
+    name: "Montpellier",
+    country: "France",
+    timezone: "Europe/Paris", // NOT HC's Europe/Berlin quirk for Heraultics
+    abbrev: "MPL",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 43.6108,
+    centroidLng: 3.8767,
+    aliases: ["Montpellier, France", "Hérault"],
+  },
+  // ── Hungary ──
+  {
+    name: "Hungary",
+    country: "Hungary",
+    level: "COUNTRY",
+    timezone: "Europe/Budapest",
+    abbrev: "HU",
+    colorClasses: "bg-orange-200 text-orange-800",
+    pinColor: "#ea580c",
+    centroidLat: 47.16,
+    centroidLng: 19.5,
+    aliases: ["HU", "Magyarország"],
+  },
+  {
+    name: "Budapest",
+    country: "Hungary",
+    timezone: "Europe/Budapest",
+    abbrev: "BUD",
+    colorClasses: "bg-orange-100 text-orange-700",
+    pinColor: "#f97316",
+    centroidLat: 47.4979,
+    centroidLng: 19.0402,
+    aliases: ["Budapest, Hungary"],
+  },
+  // ── Romania (first 🇷🇴 kennels: Bucharest H3, est. 1986) — 2-level COUNTRY→METRO.
+  //    Indigo palette; neighbouring Hungary is orange, Serbia red. ──
+  {
+    name: "Romania",
+    country: "Romania",
+    level: "COUNTRY",
+    timezone: "Europe/Bucharest",
+    abbrev: "RO",
+    colorClasses: "bg-indigo-200 text-indigo-800",
+    pinColor: "#4f46e5",
+    centroidLat: 45.9432,
+    centroidLng: 24.9668,
+    aliases: ["România"],
+  },
+  {
+    name: "Bucharest",
+    country: "Romania",
+    timezone: "Europe/Bucharest",
+    abbrev: "BUH",
+    colorClasses: "bg-indigo-100 text-indigo-700",
+    pinColor: "#6366f1",
+    centroidLat: 44.4268,
+    centroidLng: 26.1025,
+    aliases: ["Bucharest, Romania", "București"],
+  },
+  // ── Poland ──
+  {
+    name: "Poland",
+    country: "Poland",
+    level: "COUNTRY",
+    timezone: "Europe/Warsaw",
+    abbrev: "PL",
+    colorClasses: "bg-indigo-200 text-indigo-800",
+    pinColor: "#4f46e5",
+    centroidLat: 52.07,
+    centroidLng: 19.48,
+    aliases: ["PL", "Polska"],
+  },
+  {
+    name: "Warsaw",
+    country: "Poland",
+    timezone: "Europe/Warsaw",
+    abbrev: "WAW",
+    colorClasses: "bg-indigo-100 text-indigo-700",
+    pinColor: "#6366f1",
+    centroidLat: 52.2297,
+    centroidLng: 21.0122,
+    aliases: ["Warsaw, Poland", "Warszawa"],
+  },
+  {
+    name: "Poznan",
+    country: "Poland",
+    timezone: "Europe/Warsaw",
+    abbrev: "POZ",
+    colorClasses: "bg-indigo-100 text-indigo-700",
+    pinColor: "#6366f1",
+    centroidLat: 52.4064,
+    centroidLng: 16.9252,
+    aliases: ["Poznan, Poland", "Poznań", "Poznań, Poland"],
+  },
+  // ── Nepal (first 🇳🇵 kennel: Himalayan H3, Kathmandu) — 2-level COUNTRY→METRO,
+  //    mirrors the Poland precedent (no seed.ts stateMetroLinks needed). ──
+  {
+    name: "Nepal",
+    country: "Nepal",
+    level: "COUNTRY",
+    timezone: "Asia/Kathmandu",
+    abbrev: "NP",
+    colorClasses: "bg-violet-200 text-violet-800",
+    pinColor: "#7c3aed",
+    centroidLat: 28.39,
+    centroidLng: 84.12,
+    aliases: ["NP", "नेपाल"],
+  },
+  {
+    name: "Kathmandu",
+    country: "Nepal",
+    timezone: "Asia/Kathmandu",
+    abbrev: "KTM",
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 27.7172,
+    centroidLng: 85.324,
+    aliases: ["Kathmandu, Nepal", "Kathmandu Valley"],
+  },
+  // ── Cambodia (first 🇰🇭 kennel: Phnom Penh H3) — 2-level COUNTRY→METRO,
+  //    mirrors the Poland/Nepal precedent (no seed.ts stateMetroLinks needed).
+  //    Purple palette (free: Nepal=violet, Poland=indigo). ──
+  {
+    name: "Cambodia",
+    country: "Cambodia",
+    level: "COUNTRY",
+    timezone: "Asia/Phnom_Penh",
+    abbrev: "KH",
+    colorClasses: "bg-purple-200 text-purple-800",
+    pinColor: "#9333ea",
+    centroidLat: 12.5657,
+    centroidLng: 104.991,
+    aliases: ["KH", "Kingdom of Cambodia"],
+  },
+  {
+    name: "Phnom Penh",
+    country: "Cambodia",
+    timezone: "Asia/Phnom_Penh",
+    abbrev: "PNH",
+    colorClasses: "bg-purple-100 text-purple-700",
+    pinColor: "#a855f7",
+    centroidLat: 11.5564,
+    centroidLng: 104.9282,
+    aliases: ["Phnom Penh, Cambodia"],
+  },
+  // ── Laos (first 🇱🇦 kennels: Vientiane H3, est. 1981) — 2-level COUNTRY→METRO,
+  //    mirrors Cambodia. Lime palette; neighbouring Cambodia/Thailand/Vietnam differ. ──
+  {
+    name: "Laos",
+    country: "Laos",
+    level: "COUNTRY",
+    timezone: "Asia/Vientiane",
+    abbrev: "LAO", // "LA" is already Los Angeles + Louisiana
+    colorClasses: "bg-lime-200 text-lime-800",
+    pinColor: "#65a30d",
+    centroidLat: 19.8563,
+    centroidLng: 102.4955,
+    aliases: ["Lao PDR", "Lao People's Democratic Republic"],
+  },
+  {
+    name: "Vientiane",
+    country: "Laos",
+    timezone: "Asia/Vientiane",
+    abbrev: "VTE",
+    colorClasses: "bg-lime-100 text-lime-700",
+    pinColor: "#84cc16",
+    centroidLat: 17.9757,
+    centroidLng: 102.6331,
+    aliases: ["Vientiane, Laos"],
+  },
+  // ── Barbados (first 🇧🇧 / first Caribbean kennel: Barbados H3, est. 1985) —
+  //    2-level COUNTRY→METRO, mirrors the Nepal/Cambodia precedent (no seed.ts
+  //    stateMetroLinks needed). Fuchsia palette — its other owner is the
+  //    Philippines (Pacific), nowhere near the Caribbean on the map. ──
+  {
+    name: "Barbados",
+    country: "Barbados",
+    level: "COUNTRY",
+    timezone: "America/Barbados",
+    abbrev: "BB",
+    colorClasses: "bg-fuchsia-200 text-fuchsia-800",
+    pinColor: "#c026d3",
+    centroidLat: 13.1939,
+    centroidLng: -59.5432,
+    aliases: ["Barbados, Caribbean", "Bim"],
+  },
+  {
+    name: "Bridgetown",
+    country: "Barbados",
+    timezone: "America/Barbados",
+    abbrev: "BGI",
+    colorClasses: "bg-fuchsia-100 text-fuchsia-700",
+    pinColor: "#d946ef",
+    centroidLat: 13.0975,
+    centroidLng: -59.6167,
+    aliases: ["Bridgetown, Barbados"],
+  },
+  // ── Jamaica (first 🇯🇲 kennel: Jamaica H3, est. 1998) — 2-level COUNTRY→METRO,
+  //    mirrors the Barbados precedent. Emerald palette (Jamaican flag green); the
+  //    nearest seeded Caribbean country (Barbados) is fuchsia. ──
+  {
+    name: "Jamaica",
+    country: "Jamaica",
+    level: "COUNTRY",
+    timezone: "America/Jamaica",
+    abbrev: "JM",
+    colorClasses: "bg-emerald-200 text-emerald-800",
+    pinColor: "#059669",
+    centroidLat: 18.1096,
+    centroidLng: -77.2975,
+    aliases: ["Jamaica, Caribbean", "Jamaica, West Indies"],
+  },
+  {
+    name: "Kingston",
+    country: "Jamaica",
+    timezone: "America/Jamaica",
+    abbrev: "KIN",
+    colorClasses: "bg-emerald-100 text-emerald-700",
+    pinColor: "#10b981",
+    centroidLat: 18.0179,
+    centroidLng: -76.8099,
+    aliases: ["Kingston, Jamaica"],
+  },
+  // ── Grenada (first 🇬🇩 kennel: Grenada H3, est. 1985) — 2-level COUNTRY→METRO,
+  //    mirrors Barbados/Jamaica. Red palette (Grenadian flag); Barbados is fuchsia,
+  //    Jamaica emerald. ──
+  {
+    name: "Grenada",
+    country: "Grenada",
+    level: "COUNTRY",
+    timezone: "America/Grenada",
+    abbrev: "GD",
+    colorClasses: "bg-red-200 text-red-800",
+    pinColor: "#dc2626",
+    centroidLat: 12.1165,
+    centroidLng: -61.679,
+    aliases: ["Grenada, Caribbean", "Spice Isle"],
+  },
+  {
+    name: "St George's",
+    country: "Grenada",
+    timezone: "America/Grenada",
+    abbrev: "GND",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#ef4444",
+    centroidLat: 12.0561,
+    centroidLng: -61.7488,
+    aliases: ["St George's, Grenada", "St. George's, Grenada"],
+  },
+  // ── Serbia (first 🇷🇸 kennel: BEER H3, Belgrade) — 2-level COUNTRY→METRO,
+  //    mirrors the Barbados/Cambodia precedent (no seed.ts stateMetroLinks). Red
+  //    palette (Serbian flag) — no adjacent seeded country uses red (Germany=yellow,
+  //    Austria=teal, Hungary=orange). tz Europe/Belgrade (HC feed's Europe/Warsaw
+  //    is a data quirk — same offset, canonical zone must be Belgrade). ──
+  {
+    name: "Serbia",
+    country: "Serbia",
+    level: "COUNTRY",
+    timezone: "Europe/Belgrade",
+    abbrev: "RS",
+    colorClasses: "bg-red-200 text-red-800",
+    pinColor: "#dc2626",
+    centroidLat: 44.02,
+    centroidLng: 21.01,
+    aliases: ["Serbia", "Srbija"],
+  },
+  {
+    name: "Belgrade",
+    country: "Serbia",
+    timezone: "Europe/Belgrade",
+    abbrev: "BEG",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#ef4444",
+    centroidLat: 44.8125,
+    centroidLng: 20.4612,
+    aliases: ["Belgrade, Serbia", "Beograd"],
+  },
+  // ── Croatia (first 🇭🇷 kennel: Zagreb H4) — 2-level COUNTRY→METRO, mirrors the
+  //    Serbia/Belgrade precedent (no seed.ts stateMetroLinks). Blue palette —
+  //    neighbours use red (Serbia), orange (Hungary), teal (Austria); blue's other
+  //    owners (France, Scotland) aren't adjacent. ──
+  {
+    name: "Croatia",
+    country: "Croatia",
+    level: "COUNTRY",
+    timezone: "Europe/Zagreb",
+    abbrev: "HR",
+    colorClasses: "bg-blue-200 text-blue-800",
+    pinColor: "#2563eb",
+    centroidLat: 45.1,
+    centroidLng: 15.2,
+    aliases: ["Croatia", "Hrvatska"],
+  },
+  {
+    name: "Zagreb",
+    country: "Croatia",
+    timezone: "Europe/Zagreb",
+    abbrev: "ZAG",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 45.815,
+    centroidLng: 15.982,
+    aliases: ["Zagreb, Croatia"],
+  },
+  // ── Vietnam (first 🇻🇳 kennel: Saigon H3, Ho Chi Minh City) — 2-level
+  //    COUNTRY→METRO, mirrors the Poland/Nepal/Cambodia precedent (no seed.ts
+  //    stateMetroLinks needed). Cyan palette — distinct from every SE-Asia
+  //    neighbour (Thailand=orange, Cambodia=purple, Nepal=violet, Malaysia=green,
+  //    Indonesia=teal, Taiwan=sky, Singapore/HK/Japan=red, Philippines=fuchsia);
+  //    cyan's other owners (Hawaii, US-east, NZ) are nowhere near it on the map. ──
+  {
+    name: "Vietnam",
+    country: "Vietnam",
+    level: "COUNTRY",
+    timezone: "Asia/Ho_Chi_Minh",
+    abbrev: "VN",
+    colorClasses: "bg-cyan-200 text-cyan-800",
+    pinColor: "#0e7490",
+    centroidLat: 16.16,
+    centroidLng: 107.84,
+    aliases: ["VN", "Việt Nam"],
+  },
+  {
+    name: "Ho Chi Minh City",
+    country: "Vietnam",
+    timezone: "Asia/Ho_Chi_Minh",
+    abbrev: "SGN",
+    colorClasses: "bg-cyan-100 text-cyan-700",
+    pinColor: "#0891b2",
+    centroidLat: 10.7769,
+    centroidLng: 106.7009,
+    aliases: ["Ho Chi Minh City, Vietnam", "Saigon"],
+  },
+  // Hanoi METRO — Vietnam's second metro (Hanoi H3, #2271 sibling of Saigon H3
+  // #2269). Cyan family to match the Vietnam COUNTRY, lighter -100 shade; pin
+  // distinct from the HCMC metro's #0891b2 so the two metros differ on the map.
+  {
+    name: "Hanoi",
+    country: "Vietnam",
+    timezone: "Asia/Ho_Chi_Minh",
+    abbrev: "HAN",
+    colorClasses: "bg-cyan-100 text-cyan-700",
+    pinColor: "#06b6d4",
+    centroidLat: 21.0278,
+    centroidLng: 105.8342,
+    aliases: ["Hanoi, Vietnam", "Hà Nội"],
+  },
+  // ── Sri Lanka (first Sri Lankan country; country → metro, no state-province
+  //    intermediate, mirroring Cambodia/Vietnam/Nepal). Rose palette — distinct
+  //    from every Asian neighbour (Vietnam=cyan, Nepal=violet, Cambodia=purple,
+  //    Thailand=orange, Malaysia=green, Indonesia=teal, Taiwan=sky,
+  //    Singapore/HK/Japan=red, Philippines=fuchsia); rose's other owners (UK,
+  //    US-east) are nowhere near it on the map. ──
+  {
+    name: "Sri Lanka",
+    country: "Sri Lanka",
+    level: "COUNTRY",
+    timezone: "Asia/Colombo",
+    abbrev: "LK",
+    colorClasses: "bg-rose-200 text-rose-800",
+    pinColor: "#e11d48",
+    centroidLat: 7.8731,
+    centroidLng: 80.7718,
+    aliases: ["LK", "Ceylon", "Democratic Socialist Republic of Sri Lanka"],
+  },
+  {
+    name: "Colombo",
+    country: "Sri Lanka",
+    timezone: "Asia/Colombo",
+    abbrev: "CMB",
+    colorClasses: "bg-rose-100 text-rose-700",
+    pinColor: "#f43f5e",
+    centroidLat: 6.9271,
+    centroidLng: 79.8612,
+    aliases: ["Colombo, Sri Lanka", "Colombo, LK"],
+  },
+  // ── India (first India country: Bombay H3, Mumbai's hash since 1983). 2-level
+  //    COUNTRY → METRO, no state-province intermediate, mirroring Sri Lanka /
+  //    Nepal / UAE. Blue palette — distinct from every Asian neighbour on the map
+  //    (Nepal=violet, Sri Lanka=rose, Thailand=orange, Malaysia=green,
+  //    Indonesia=teal, Taiwan=sky, Vietnam=cyan, UAE=amber, Singapore/HK/Japan=red,
+  //    Philippines=fuchsia); blue's other owners (US/Europe) are nowhere near it. ──
+  {
+    name: "India",
+    country: "India",
+    level: "COUNTRY",
+    timezone: "Asia/Kolkata",
+    abbrev: "IN",
+    colorClasses: "bg-blue-200 text-blue-800",
+    pinColor: "#2563eb",
+    centroidLat: 22.5937,
+    centroidLng: 78.9629,
+    // "IN" intentionally omitted as a region alias — it collides with Indiana's
+    // abbrev and findCanonicalRegionName is first-match by seed order. ISO-code
+    // "IN" → India is handled separately in COUNTRY_CODE_TO_NAME.
+    aliases: ["Republic of India", "भारत"],
+  },
+  {
+    name: "Mumbai",
+    country: "India",
+    timezone: "Asia/Kolkata",
+    abbrev: "BOM",
+    colorClasses: "bg-blue-100 text-blue-700",
+    pinColor: "#3b82f6",
+    centroidLat: 19.076,
+    centroidLng: 72.8777,
+    aliases: ["Mumbai, India", "Bombay", "Bombay, India"],
+  },
+  // ── United Arab Emirates (first UAE country: Desert H3, Dubai's oldest hash,
+  //    est. 1979). 2-level COUNTRY → METRO, no state-province intermediate,
+  //    mirroring Nepal/Sri Lanka/Cambodia. Amber palette — distinct from every
+  //    Asian/Gulf neighbour (Nepal=violet, Sri Lanka=rose, Thailand=orange,
+  //    Malaysia=green); amber's other owners (Belgium, Kenya, Colorado, Nevada,
+  //    New Mexico, US-east) are nowhere near the Gulf on the map. ──
+  {
+    name: "United Arab Emirates",
+    country: "United Arab Emirates",
+    level: "COUNTRY",
+    timezone: "Asia/Dubai",
+    abbrev: "AE",
+    colorClasses: "bg-amber-200 text-amber-800",
+    pinColor: "#d97706",
+    centroidLat: 23.42,
+    centroidLng: 53.85,
+    aliases: ["AE", "UAE", "الإمارات"],
+  },
+  {
+    name: "Dubai",
+    country: "United Arab Emirates",
+    timezone: "Asia/Dubai",
+    abbrev: "DXB",
+    colorClasses: "bg-amber-100 text-amber-700",
+    pinColor: "#f59e0b",
+    centroidLat: 25.2048,
+    centroidLng: 55.2708,
+    aliases: ["Dubai, UAE", "Dubai, United Arab Emirates"],
+  },
+  // ── Oman (first 🇴🇲 kennel: Muscateers H3) — 2-level COUNTRY→METRO, mirrors UAE.
+  //    Rose palette — distinct from UAE (amber) and Saudi Arabia (teal). ──
+  {
+    name: "Oman",
+    country: "Oman",
+    level: "COUNTRY",
+    timezone: "Asia/Muscat",
+    abbrev: "OM",
+    colorClasses: "bg-rose-200 text-rose-800",
+    pinColor: "#e11d48",
+    centroidLat: 21.4735,
+    centroidLng: 55.9754,
+    aliases: ["Sultanate of Oman"],
+  },
+  {
+    name: "Muscat",
+    country: "Oman",
+    timezone: "Asia/Muscat",
+    abbrev: "MCT",
+    colorClasses: "bg-rose-100 text-rose-700",
+    pinColor: "#f43f5e",
+    centroidLat: 23.588,
+    centroidLng: 58.3829,
+    aliases: ["Muscat, Oman"],
+  },
+  // ── Saudi Arabia (first KSA country: Riyadh H3 / R3H4). 2-level COUNTRY → METRO,
+  //    no state-province intermediate, mirroring UAE/Nepal/Sri Lanka. Teal palette —
+  //    distinct from UAE (amber) and every Asian/Gulf neighbour; teal's other owners
+  //    (Austria, Indonesia, Christchurch, US metros) are nowhere near the Gulf. NOTE:
+  //    abbrev is "KSA" not "SA" — South Australia owns the bare "SA" alias. ──
+  {
+    name: "Saudi Arabia",
+    country: "Saudi Arabia",
+    level: "COUNTRY",
+    timezone: "Asia/Riyadh",
+    abbrev: "KSA",
+    colorClasses: "bg-teal-200 text-teal-800",
+    pinColor: "#0d9488",
+    centroidLat: 24,
+    centroidLng: 45,
+    aliases: ["KSA", "Saudi Arabia", "السعودية"], // no bare "SA" — collides with South Australia
+  },
+  {
+    name: "Riyadh",
+    country: "Saudi Arabia",
+    timezone: "Asia/Riyadh",
+    abbrev: "RUH",
+    colorClasses: "bg-teal-100 text-teal-700",
+    pinColor: "#14b8a6",
+    centroidLat: 24.7136,
+    centroidLng: 46.6753,
+    aliases: ["Riyadh, Saudi Arabia", "Riyadh, KSA"],
+  },
+  // ── Portugal ──
+  {
+    name: "Portugal",
+    country: "Portugal",
+    level: "COUNTRY",
+    timezone: "Europe/Lisbon",
+    abbrev: "PT",
+    colorClasses: "bg-green-200 text-green-800",
+    pinColor: "#16a34a",
+    centroidLat: 39.5,
+    centroidLng: -8,
+    aliases: ["PT", "Portuguesa"],
+  },
+  {
+    name: "Lisbon",
+    country: "Portugal",
+    timezone: "Europe/Lisbon",
+    abbrev: "LIS",
+    colorClasses: "bg-green-100 text-green-700",
+    pinColor: "#22c55e",
+    centroidLat: 38.7223,
+    centroidLng: -9.1393,
+    aliases: ["Lisboa", "Lisbon, Portugal"],
+  },
+  {
+    name: "Porto",
+    country: "Portugal",
+    timezone: "Europe/Lisbon",
+    abbrev: "OPO",
+    colorClasses: "bg-green-100 text-green-700",
+    pinColor: "#22c55e",
+    centroidLat: 41.1579,
+    centroidLng: -8.6291,
+    aliases: ["Porto, Portugal", "Oporto"],
+  },
+  {
+    name: "Algarve",
+    country: "Portugal",
+    timezone: "Europe/Lisbon", // real city tz — NOT the HC feed's incorrect "Europe/London"
+    abbrev: "FAO",
+    colorClasses: "bg-green-100 text-green-700",
+    pinColor: "#22c55e",
+    centroidLat: 37.1,
+    centroidLng: -8,
+    aliases: ["Faro", "Algarve, Portugal"],
+  },
+  // ── Switzerland ──
+  {
+    name: "Switzerland",
+    country: "Switzerland",
+    level: "COUNTRY",
+    timezone: "Europe/Zurich",
+    abbrev: "CH",
+    colorClasses: "bg-red-200 text-red-800",
+    pinColor: "#dc2626",
+    centroidLat: 46.8,
+    centroidLng: 8.23,
+    aliases: ["CH", "Schweiz", "Suisse", "Svizzera"],
+  },
+  {
+    name: "Zürich",
+    country: "Switzerland",
+    timezone: "Europe/Zurich",
+    abbrev: "ZRH",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#ef4444",
+    centroidLat: 47.37,
+    centroidLng: 8.54,
+    aliases: ["Zurich", "Zürich, Switzerland"],
+  },
+  {
+    name: "Winterthur",
+    country: "Switzerland",
+    timezone: "Europe/Zurich",
+    abbrev: "WIN",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#f87171",
+    centroidLat: 47.5,
+    centroidLng: 8.72,
+    aliases: ["Winterthur, Switzerland", "Schaffhausen"],
+  },
+  {
+    name: "Basel",
+    country: "Switzerland",
+    timezone: "Europe/Zurich",
+    abbrev: "BSL",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#b91c1c",
+    centroidLat: 47.5596,
+    centroidLng: 7.5886,
+    aliases: ["Basel, Switzerland", "Basel-Stadt"],
+  },
+  {
+    name: "Geneva",
+    country: "Switzerland",
+    timezone: "Europe/Zurich",
+    abbrev: "GVA",
+    colorClasses: "bg-red-100 text-red-700",
+    pinColor: "#fca5a5",
+    centroidLat: 46.2044,
+    centroidLng: 6.1432,
+    aliases: ["Geneva, Switzerland", "Genève"],
+  },
+  // ── Austria ──
+  {
+    name: "Austria",
+    country: "Austria",
+    level: "COUNTRY",
+    timezone: "Europe/Vienna",
+    abbrev: "AT",
+    colorClasses: "bg-teal-200 text-teal-800",
+    pinColor: "#0d9488",
+    centroidLat: 47.6,
+    centroidLng: 14.55,
+    aliases: ["AT", "Österreich"],
+  },
+  {
+    name: "Vienna",
+    country: "Austria",
+    timezone: "Europe/Vienna",
+    abbrev: "VIE",
+    colorClasses: "bg-teal-100 text-teal-700",
+    pinColor: "#14b8a6",
+    centroidLat: 48.21,
+    centroidLng: 16.37,
+    aliases: ["Wien", "Vienna, Austria"],
   },
   // ── Louisiana ──
   {
@@ -1927,7 +3143,11 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     pinColor: "#ef4444",
     centroidLat: 33.52,
     centroidLng: -86.81,
-    aliases: ["Birmingham"],
+    // Bare "Birmingham" alias collides with the UK Birmingham region (canonical
+    // name "Birmingham") and was overwriting the regionMap entry, mis-routing
+    // Bull Moon kennel and its 435 events to America/Chicago. See issue #984
+    // and the feedback_state_abbrev_collisions memory for the pattern.
+    aliases: [],
   },
   {
     name: "Enterprise, AL",
@@ -2189,6 +3409,30 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: -113.49,
     aliases: ["Edmonton"],
   },
+  // British Columbia (green — distinct from Quebec/Ontario/Alberta blue/red)
+  {
+    name: "British Columbia",
+    country: "Canada",
+    level: "STATE_PROVINCE",
+    timezone: "America/Vancouver",
+    abbrev: "BC",
+    colorClasses: "bg-green-200 text-green-800",
+    pinColor: "#16a34a",
+    centroidLat: 53.73,
+    centroidLng: -127.65,
+    aliases: ["BC"],
+  },
+  {
+    name: "Victoria, BC",
+    country: "Canada",
+    timezone: "America/Vancouver",
+    abbrev: "YYJ",
+    colorClasses: "bg-green-100 text-green-700",
+    pinColor: "#22c55e",
+    centroidLat: 48.43,
+    centroidLng: -123.37,
+    aliases: ["Victoria", "Saanich"],
+  },
   // ── Netherlands ──
   {
     name: "Netherlands",
@@ -2309,6 +3553,21 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: 103.82,
     aliases: ["SG", "Republic of Singapore"],
   },
+  // ── Guam (first 🇬🇺 kennel: Agana H3, est. 1981) — single COUNTRY-level region,
+  //    mirrors the Singapore precedent (no METRO, no STATE_GROUP_MAP entry). Pink
+  //    palette: Japan/Singapore/HK are red, Philippines fuchsia, Taiwan sky. ──
+  {
+    name: "Guam",
+    country: "Guam",
+    level: "COUNTRY",
+    timezone: "Pacific/Guam",
+    abbrev: "GU",
+    colorClasses: "bg-pink-100 text-pink-700",
+    pinColor: "#db2777",
+    centroidLat: 13.4443,
+    centroidLng: 144.7937,
+    aliases: ["GU", "Territory of Guam", "Guam, USA"],
+  },
   // ── Thailand ──
   {
     name: "Thailand",
@@ -2388,6 +3647,87 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: 99.83,
     aliases: ["Chiang Rai, Thailand", "Chiang Rai, TH"],
   },
+  // ── Philippines (first 🇵🇭 kennel: Manila H3) ──
+  {
+    name: "Philippines",
+    country: "Philippines",
+    level: "COUNTRY",
+    timezone: "Asia/Manila",
+    abbrev: "PH",
+    colorClasses: "bg-fuchsia-200 text-fuchsia-800",
+    pinColor: "#c026d3",
+    centroidLat: 12.8797,
+    centroidLng: 121.774,
+    aliases: ["PH", "Republic of the Philippines"],
+  },
+  {
+    name: "Manila",
+    country: "Philippines",
+    timezone: "Asia/Manila",
+    abbrev: "MNL",
+    colorClasses: "bg-fuchsia-100 text-fuchsia-700",
+    pinColor: "#d946ef",
+    centroidLat: 14.5995,
+    centroidLng: 120.9842,
+    aliases: ["Manila, Philippines", "Metro Manila", "Maynila"],
+  },
+  {
+    name: "Cebu",
+    country: "Philippines",
+    timezone: "Asia/Manila",
+    abbrev: "CEB",
+    colorClasses: "bg-fuchsia-100 text-fuchsia-700",
+    pinColor: "#a21caf",
+    centroidLat: 10.3157,
+    centroidLng: 123.8854,
+    aliases: ["Cebu, Philippines", "Cebu City", "Metro Cebu"],
+  },
+  {
+    name: "Subic Bay",
+    country: "Philippines",
+    timezone: "Asia/Manila",
+    abbrev: "SFS",
+    colorClasses: "bg-fuchsia-100 text-fuchsia-700",
+    pinColor: "#c026d3",
+    centroidLat: 14.8639,
+    centroidLng: 120.2586,
+    aliases: ["Subic Bay, Philippines", "Olongapo", "Olongapo City", "Barrio Barretto"],
+  },
+  {
+    name: "Puerto Galera",
+    country: "Philippines",
+    timezone: "Asia/Manila",
+    abbrev: "PGA",
+    colorClasses: "bg-fuchsia-100 text-fuchsia-700",
+    pinColor: "#e879f9",
+    centroidLat: 13.5167,
+    centroidLng: 120.9667,
+    aliases: ["Puerto Galera, Philippines", "Sabang, Puerto Galera", "Oriental Mindoro"],
+  },
+  // ── South Korea (first 🇰🇷 kennel: Seoul H3) ──
+  {
+    name: "South Korea",
+    country: "South Korea",
+    level: "COUNTRY",
+    timezone: "Asia/Seoul",
+    abbrev: "KR",
+    colorClasses: "bg-emerald-200 text-emerald-800",
+    pinColor: "#059669",
+    centroidLat: 36.5,
+    centroidLng: 127.85,
+    aliases: ["KR", "Korea", "Republic of Korea"],
+  },
+  {
+    name: "Seoul",
+    country: "South Korea",
+    timezone: "Asia/Seoul",
+    abbrev: "SEL",
+    colorClasses: "bg-emerald-100 text-emerald-700",
+    pinColor: "#10b981",
+    centroidLat: 37.5665,
+    centroidLng: 126.978,
+    aliases: ["Seoul, South Korea", "Seoul, Korea", "서울"],
+  },
   // ── Hong Kong ──
   {
     name: "Hong Kong",
@@ -2458,6 +3798,18 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     aliases: ["ACT", "Federal Capital Territory"],
   },
   {
+    name: "Tasmania",
+    country: "Australia",
+    level: "STATE_PROVINCE",
+    timezone: "Australia/Hobart",
+    abbrev: "TAS",
+    colorClasses: "bg-yellow-100 text-yellow-700",
+    pinColor: "#713f12",
+    centroidLat: -42,
+    centroidLng: 146.6,
+    aliases: ["Tasmania, Australia"],
+  },
+  {
     name: "Perth, WA",
     country: "Australia",
     timezone: "Australia/Perth",
@@ -2467,6 +3819,17 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLat: -31.9523,
     centroidLng: 115.8613,
     aliases: ["Perth", "Perth, Australia"],
+  },
+  {
+    name: "Devonport, TAS",
+    country: "Australia",
+    timezone: "Australia/Hobart",
+    abbrev: "DPO",
+    colorClasses: "bg-yellow-200 text-yellow-800",
+    pinColor: "#eab308",
+    centroidLat: -41.1789,
+    centroidLng: 146.351,
+    aliases: ["Devonport, Tasmania"], // NO bare "Devonport" (Plymouth UK / Auckland NZ collide)
   },
   {
     name: "Darwin, NT",
@@ -2744,6 +4107,396 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     centroidLng: 100.3649,
     aliases: ["Butterworth", "Butterworth, Malaysia"],
   },
+  // ── New Zealand (Phase 1: Auckland + Christchurch + Hamilton/Waikato + Wellington founder kennels) ──
+  // Follows the Singapore/Hong Kong pattern: country → metro, no state-province
+  // intermediate. NZ regions map cleanly to metros tied to a single timezone.
+  {
+    name: "New Zealand",
+    country: "New Zealand",
+    level: "COUNTRY",
+    timezone: "Pacific/Auckland",
+    abbrev: "NZ",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0284c7",
+    centroidLat: -41,
+    centroidLng: 173,
+    aliases: ["NZ", "Aotearoa"],
+  },
+  {
+    name: "Auckland, NZ",
+    country: "New Zealand",
+    timezone: "Pacific/Auckland",
+    abbrev: "AKL",
+    colorClasses: "bg-sky-200 text-sky-800",
+    pinColor: "#0369a1",
+    centroidLat: -36.8485,
+    centroidLng: 174.7633,
+    aliases: ["Auckland", "Auckland, New Zealand"],
+  },
+  {
+    name: "Wellington, NZ",
+    country: "New Zealand",
+    timezone: "Pacific/Auckland",
+    abbrev: "WLG",
+    colorClasses: "bg-cyan-200 text-cyan-800",
+    pinColor: "#0e7490",
+    centroidLat: -41.2866,
+    centroidLng: 174.7756,
+    aliases: ["Wellington", "Wellington, New Zealand"],
+  },
+  {
+    name: "Christchurch, NZ",
+    country: "New Zealand",
+    timezone: "Pacific/Auckland",
+    abbrev: "CHC",
+    colorClasses: "bg-teal-200 text-teal-800",
+    pinColor: "#0f766e",
+    centroidLat: -43.5321,
+    centroidLng: 172.6362,
+    aliases: ["Christchurch", "Christchurch, New Zealand", "ChCh"],
+  },
+  {
+    name: "Hamilton, NZ",
+    country: "New Zealand",
+    timezone: "Pacific/Auckland",
+    abbrev: "HLZ",
+    colorClasses: "bg-emerald-100 text-emerald-700",
+    pinColor: "#047857",
+    centroidLat: -37.787,
+    centroidLng: 175.2793,
+    aliases: ["Hamilton", "Waikato", "Hamilton, New Zealand", "Hamilton/Waikato"],
+  },
+  // ── Africa — Kenya (first African country; country → metro, no state-province
+  // intermediate, mirroring the New Zealand/Singapore pattern). Amber palette
+  // keeps Africa visually distinct from existing continents. ──
+  {
+    name: "Kenya",
+    country: "Kenya",
+    level: "COUNTRY",
+    timezone: "Africa/Nairobi",
+    abbrev: "KE",
+    colorClasses: "bg-amber-200 text-amber-800",
+    pinColor: "#d97706",
+    centroidLat: -0.024,
+    centroidLng: 37.906,
+    aliases: ["KE"],
+  },
+  {
+    name: "Nairobi",
+    country: "Kenya",
+    timezone: "Africa/Nairobi",
+    abbrev: "NBO",
+    colorClasses: "bg-amber-100 text-amber-700",
+    pinColor: "#f59e0b",
+    centroidLat: -1.286,
+    centroidLng: 36.817,
+    aliases: ["Nairobi, Kenya"],
+  },
+  // ── Indonesia (first Indonesian country; country → metro, no state-province
+  // intermediate). Teal palette stays distinct from the red (Japan/Singapore)
+  // and orange (Thailand) used by other Asian regions. ──
+  {
+    name: "Indonesia",
+    country: "Indonesia",
+    level: "COUNTRY",
+    timezone: "Asia/Jakarta",
+    abbrev: "ID",
+    colorClasses: "bg-teal-200 text-teal-800",
+    pinColor: "#0d9488",
+    centroidLat: -2.55,
+    centroidLng: 118.01,
+    aliases: ["ID", "Republic of Indonesia"],
+  },
+  {
+    name: "Bali",
+    country: "Indonesia",
+    timezone: "Asia/Makassar",
+    abbrev: "DPS",
+    colorClasses: "bg-teal-100 text-teal-700",
+    pinColor: "#14b8a6",
+    centroidLat: -8.41,
+    centroidLng: 115.19,
+    aliases: ["Bali, Indonesia", "Denpasar", "Denpasar, Bali", "Bali, ID"],
+  },
+  {
+    name: "Bandung",
+    country: "Indonesia",
+    timezone: "Asia/Jakarta", // WIB / UTC+7 — NOT Asia/Makassar (that's Bali) and NOT the HC quirk Asia/Bangkok
+    abbrev: "BDO",
+    colorClasses: "bg-teal-100 text-teal-700",
+    pinColor: "#2dd4bf", // teal-400, distinct from Bali's #14b8a6
+    centroidLat: -6.9175,
+    centroidLng: 107.6191,
+    aliases: ["Bandung, Indonesia", "Bandung, ID", "Lembang"],
+  },
+  // ── South America — Paraguay (first South American country; country → metro,
+  // no state-province intermediate, mirroring Kenya/Indonesia). Purple palette
+  // keeps South America visually distinct from every other continent. ──
+  {
+    name: "Paraguay",
+    country: "Paraguay",
+    level: "COUNTRY",
+    timezone: "America/Asuncion",
+    abbrev: "PY",
+    colorClasses: "bg-purple-200 text-purple-800",
+    pinColor: "#9333ea",
+    centroidLat: -23.442,
+    centroidLng: -58.444,
+    aliases: ["PY"],
+  },
+  {
+    name: "Asunción",
+    country: "Paraguay",
+    timezone: "America/Asuncion",
+    abbrev: "ASU",
+    colorClasses: "bg-purple-100 text-purple-700",
+    pinColor: "#a855f7",
+    centroidLat: -25.264,
+    centroidLng: -57.576,
+    aliases: ["Asuncion", "Asunción, Paraguay"],
+  },
+  // ── South America — Suriname (first 🇸🇷 kennel: Paramaribo H3, est. 1989).
+  //    Country → metro, no state-province intermediate (mirrors Paraguay). Sky
+  //    palette. tz America/Paramaribo (HC's America/Cayenne is a same-offset quirk). ──
+  {
+    name: "Suriname",
+    country: "Suriname",
+    level: "COUNTRY",
+    timezone: "America/Paramaribo",
+    abbrev: "SR",
+    colorClasses: "bg-sky-200 text-sky-800",
+    pinColor: "#0284c7",
+    centroidLat: 3.9193,
+    centroidLng: -56.0278,
+    aliases: ["Surinam"],
+  },
+  {
+    name: "Paramaribo",
+    country: "Suriname",
+    timezone: "America/Paramaribo",
+    abbrev: "PBM",
+    colorClasses: "bg-sky-100 text-sky-700",
+    pinColor: "#0ea5e9",
+    centroidLat: 5.852,
+    centroidLng: -55.2038,
+    aliases: ["Paramaribo, Suriname"],
+  },
+  // ── South America — Brazil (first Brazilian country; country → metro, no
+  // state-province intermediate, mirroring Paraguay). Emerald palette keeps it
+  // visually distinct from Paraguay's purple within South America. ──
+  {
+    name: "Brazil",
+    country: "Brazil",
+    level: "COUNTRY",
+    timezone: "America/Sao_Paulo",
+    abbrev: "BR",
+    colorClasses: "bg-emerald-200 text-emerald-800",
+    pinColor: "#059669",
+    centroidLat: -14.235,
+    centroidLng: -51.925,
+    aliases: ["BR", "Brasil"],
+  },
+  {
+    name: "Brasília",
+    country: "Brazil",
+    timezone: "America/Sao_Paulo",
+    abbrev: "BSB",
+    colorClasses: "bg-emerald-100 text-emerald-700",
+    pinColor: "#10b981",
+    centroidLat: -15.793,
+    centroidLng: -47.882,
+    aliases: ["Brasilia", "Brasília, Brazil"],
+  },
+  {
+    name: "São Paulo",
+    country: "Brazil",
+    timezone: "America/Sao_Paulo",
+    abbrev: "SAO",
+    colorClasses: "bg-emerald-100 text-emerald-700",
+    pinColor: "#10b981",
+    centroidLat: -23.5558,
+    centroidLng: -46.6396,
+    aliases: ["Sao Paulo", "São Paulo, Brazil"],
+  },
+  {
+    name: "Rio de Janeiro",
+    country: "Brazil",
+    timezone: "America/Sao_Paulo",
+    abbrev: "RIO",
+    colorClasses: "bg-emerald-100 text-emerald-700",
+    pinColor: "#10b981",
+    centroidLat: -22.9068,
+    centroidLng: -43.1729,
+    aliases: ["Rio de Janeiro, Brazil", "Rio"],
+  },
+  // ── North America — Mexico (first Mexican country; country → metro, no
+  // state-province intermediate, mirroring Kenya/Indonesia/Paraguay). Fuchsia
+  // palette keeps it distinct from South-America purple and the US/Canada hues. ──
+  {
+    name: "Mexico",
+    country: "Mexico",
+    level: "COUNTRY",
+    timezone: "America/Mexico_City",
+    abbrev: "MX",
+    colorClasses: "bg-fuchsia-200 text-fuchsia-800",
+    pinColor: "#c026d3", // fuchsia-600
+    centroidLat: 23.6345,
+    centroidLng: -102.5528,
+    aliases: ["MX"],
+  },
+  {
+    name: "Mexico City",
+    country: "Mexico",
+    timezone: "America/Mexico_City",
+    abbrev: "CDMX",
+    colorClasses: "bg-fuchsia-100 text-fuchsia-700",
+    pinColor: "#d946ef", // fuchsia-500
+    centroidLat: 19.4326,
+    centroidLng: -99.1332,
+    aliases: ["CDMX", "Ciudad de México"],
+  },
+  // ── Czech Republic (first 🇨🇿 kennel: Prague H3, est. 1984 — oldest hash in
+  //    the former Czechoslovakia) — 2-level COUNTRY→METRO, mirrors the
+  //    Serbia/Poland precedent (no seed.ts stateMetroLinks). Pink palette
+  //    (free among neighbours: Germany=yellow, Poland=indigo, Austria=teal,
+  //    Serbia=red). tz Europe/Prague (HC feed's Europe/Warsaw is a data
+  //    quirk — same offset, canonical zone must be Prague). ──
+  {
+    name: "Czech Republic",
+    country: "Czech Republic",
+    level: "COUNTRY",
+    timezone: "Europe/Prague",
+    abbrev: "CZ",
+    colorClasses: "bg-pink-200 text-pink-800",
+    pinColor: "#db2777",
+    centroidLat: 49.82,
+    centroidLng: 15.47,
+    aliases: ["Czechia", "Česko"],
+  },
+  {
+    name: "Prague",
+    country: "Czech Republic",
+    timezone: "Europe/Prague",
+    abbrev: "PRG",
+    colorClasses: "bg-pink-100 text-pink-700",
+    pinColor: "#ec4899",
+    centroidLat: 50.0755,
+    centroidLng: 14.4378,
+    aliases: ["Prague, Czech Republic", "Praha"],
+  },
+  // ── Cyprus (first 🇨🇾 kennel: Larnaca H3, est. 1987) — 2-level COUNTRY→METRO,
+  //    mirrors the Czech/Serbia precedent (no seed.ts stateMetroLinks). Amber
+  //    palette (the copper of the Cypriot flag); its other owner, Kenya, is far away. ──
+  {
+    name: "Cyprus",
+    country: "Cyprus",
+    level: "COUNTRY",
+    timezone: "Asia/Nicosia",
+    abbrev: "CY",
+    colorClasses: "bg-amber-200 text-amber-800",
+    pinColor: "#d97706",
+    centroidLat: 35.1264,
+    centroidLng: 33.4299,
+    aliases: ["Republic of Cyprus"],
+  },
+  {
+    name: "Larnaca",
+    country: "Cyprus",
+    timezone: "Asia/Nicosia",
+    abbrev: "LCA",
+    colorClasses: "bg-amber-100 text-amber-700",
+    pinColor: "#f59e0b",
+    centroidLat: 34.9167,
+    centroidLng: 33.6333,
+    aliases: ["Larnaca, Cyprus"],
+  },
+  {
+    name: "Nicosia",
+    country: "Cyprus",
+    timezone: "Asia/Nicosia",
+    abbrev: "NIC",
+    colorClasses: "bg-amber-100 text-amber-700",
+    pinColor: "#b45309",
+    centroidLat: 35.1856,
+    centroidLng: 33.3823,
+    aliases: ["Nicosia, Cyprus", "Lefkosia"],
+  },
+  // ── Turkey (first 🇹🇷 kennel: Big Lik H3, Incirlik Air Base / Adana) —
+  //    country → metro. Cyan palette. ──
+  {
+    name: "Turkey",
+    country: "Turkey",
+    level: "COUNTRY",
+    timezone: "Europe/Istanbul",
+    abbrev: "TR",
+    colorClasses: "bg-cyan-200 text-cyan-800",
+    pinColor: "#0891b2",
+    centroidLat: 39,
+    centroidLng: 35,
+    aliases: ["Türkiye"],
+  },
+  {
+    name: "Adana",
+    country: "Turkey",
+    timezone: "Europe/Istanbul",
+    abbrev: "ADA",
+    colorClasses: "bg-cyan-100 text-cyan-700",
+    pinColor: "#06b6d4",
+    centroidLat: 37.0017,
+    centroidLng: 35.4259,
+    aliases: ["Adana, Turkey", "Incirlik"],
+  },
+  // ── Africa — Sierra Leone (2nd African country after Kenya; first West
+  //    Africa; country → metro, no state-province intermediate). Lime
+  //    palette keeps it distinct from Kenya's amber. ──
+  {
+    name: "Sierra Leone",
+    country: "Sierra Leone",
+    level: "COUNTRY",
+    timezone: "Africa/Freetown",
+    abbrev: "SL",
+    colorClasses: "bg-lime-200 text-lime-800",
+    pinColor: "#65a30d",
+    centroidLat: 8.46,
+    centroidLng: -11.78,
+    aliases: ["SL"],
+  },
+  {
+    name: "Freetown",
+    country: "Sierra Leone",
+    timezone: "Africa/Freetown",
+    abbrev: "FNA",
+    colorClasses: "bg-lime-100 text-lime-700",
+    pinColor: "#84cc16",
+    centroidLat: 8.484,
+    centroidLng: -13.2299,
+    aliases: ["Freetown, Sierra Leone"],
+  },
+  // ── Africa — Nigeria (first 🇳🇬 kennel: Abuja H3) — country → metro.
+  //    Rose palette keeps it distinct from Kenya amber / Sierra Leone lime. ──
+  {
+    name: "Nigeria",
+    country: "Nigeria",
+    level: "COUNTRY",
+    timezone: "Africa/Lagos",
+    abbrev: "NG",
+    colorClasses: "bg-rose-200 text-rose-800",
+    pinColor: "#e11d48",
+    centroidLat: 9.082,
+    centroidLng: 8.6753,
+    aliases: ["NG"],
+  },
+  {
+    name: "Abuja",
+    country: "Nigeria",
+    timezone: "Africa/Lagos",
+    abbrev: "ABV",
+    colorClasses: "bg-rose-100 text-rose-700",
+    pinColor: "#f43f5e",
+    centroidLat: 9.0765,
+    centroidLng: 7.3986,
+    aliases: ["Abuja, Nigeria", "Federal Capital Territory"],
+  },
 ];
 
 // ── Sync fallback map (built from REGION_SEED_DATA at module load) ──
@@ -2763,7 +4516,7 @@ export interface RegionLookup {
 export function regionSlug(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[()]/g, "")
+    .replace(/[()'’]/g, "") // drop parens + apostrophes ("St George's" → "st-georges")
     .replace(/[,.\s]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
@@ -2811,6 +4564,26 @@ function resolveRegion(key: string): RegionLookup | undefined {
 /** Look up full region data by slug. Returns null for unknown slugs. */
 export function regionBySlug(slug: string): RegionLookup | null {
   return REGION_SLUG_MAP.get(slug) ?? null;
+}
+
+/**
+ * Look up a region from a route param. Some slugs are non-ASCII ("zürich"),
+ * and the param can arrive still percent-encoded ("z%C3%BCrich"), so try the
+ * decoded form when the raw one misses.
+ */
+export function regionFromParam(param: string): RegionLookup | null {
+  const direct = regionBySlug(param);
+  if (direct) return direct;
+  try {
+    return regionBySlug(decodeURIComponent(param));
+  } catch {
+    return null; // malformed escape sequence
+  }
+}
+
+/** Site-relative region page path, percent-encoding non-ASCII slugs. */
+export function regionPath(slug: string): string {
+  return `/kennels/region/${encodeURIComponent(slug)}`;
 }
 
 /** Convert a region name (or alias) to its canonical slug. Returns null for unknown names. */
@@ -2925,28 +4698,178 @@ export function regionNameToData(name: string): RegionData {
   };
 }
 
+/**
+ * Country inference table. Order-sensitive: the first match wins, so more
+ * specific suffix-gated rules (e.g. NZ's `, nz` matcher for ambiguous city
+ * names) precede broader country/city lists.
+ *
+ * Naming conventions baked into these patterns:
+ *   - Avoid short abbreviations that collide with US state codes (\bwa\b vs
+ *     Washington State, \bsa\b for South Australia, \bnt\b for Northern
+ *     Territory, \bnz\b for New Zealand).
+ *   - Stick to full names and city names so "Seattle, WA" still resolves
+ *     to USA, not Australia.
+ *   - For ambiguous NZ city names (Auckland/Wellington/Hamilton/...) that
+ *     collide with US cities, require a `, nz` suffix.
+ */
+const COUNTRY_INFERENCE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(ireland|dublin|cork|galway|limerick)\b/, "IE"],
+  [/\b(uk|england|scotland|wales|london|surrey|sussex)\b/, "UK"],
+  // MUST precede the Australia rule: that rule matches `\bvictoria\b`, so
+  // without this qualified rule first, "Victoria, BC" would infer Australia
+  // (the Victoria/Melbourne analog of the Mexico-City "New Mexico" guard).
+  [/\b(british columbia|victoria,? bc|saanich|vancouver island)\b/, "Canada"],
+  [/\b(australia|sydney|melbourne|brisbane|perth|adelaide|canberra|darwin|hobart|gold coast|newcastle|wollongong|geelong|tasmania|queensland|victoria|western australia|northern territory|australian capital territory|new south wales)\b/, "Australia"],
+  [/\b(canada|toronto|vancouver|montreal|calgary|edmonton|ottawa|winnipeg)\b/, "Canada"],
+  [/\b(germany|berlin|munich|münchen|muenchen|hamburg|stuttgart|frankfurt|kaiserslautern|sembach|hannover|nuremberg|nürnberg|nurnberg)\b/, "Germany"],
+  [/\b(japan|tokyo|osaka)\b/, "Japan"],
+  [/\b(belgium|brussels|bruxelles|antwerp|ghent)\b/, "Belgium"],
+  [/\b(spain|españa|espana|costa del sol|mijas|malaga|málaga|marbella|fuengirola|andalucia|andalucía|madrid|barcelona)\b/, "Spain"],
+  [/\b(switzerland|schweiz|suisse|svizzera|zurich|zürich|geneva|bern|basel|winterthur|schaffhausen)\b/, "Switzerland"],
+  // `\b` is ASCII-only, so a leading `\bösterreich` boundary never matches the
+  // non-ASCII `ö`; anchor the diacritic form explicitly (mirrors île-de-france).
+  [/\b(austria|osterreich|vienna|wien|vindobona)\b|(?:^|\W)österreich\b/, "Austria"],
+  // "montpellier" (double-L) and "herault" (the département) are unambiguously French —
+  // "montpellier" does NOT collide with US "Montpelier" (single-L, VT/ID/OH). Bare "lyon"
+  // is intentionally EXCLUDED — it doubles as US Lyon County (KS/NV/IA/MN/KY) and
+  // inferCountry() is first-match with USA as the default fallthrough; "Lyon, France"
+  // still resolves via the "france" token. Accented "hérault" is anchored separately
+  // (\b is ASCII-only, so it can't bound the é — mirrors île-de-france/österreich).
+  [/\b(france|paris|ile-de-france|toulouse|montpellier|herault)\b|(?:^|\W)(?:île-de-france|hérault)\b/, "France"],
+  [/\b(hungary|budapest|magyar|magyarorszag|magyarország)\b/, "Hungary"],
+  // Romania — country + capital (English and Romanian ASCII spellings); no US
+  // namesakes. The accented "românia"/"bucurești" ride bare native tokens.
+  [/\b(romania|bucharest|bucuresti)\b|românia|bucurești/, "Romania"],
+  // NB: bare "warsaw" is intentionally excluded — it's also a common US place
+  // name (Warsaw, IN/NY/MO), and inferCountry() is first-match with USA as the
+  // default fallthrough. "Warsaw, Poland" still matches via the "poland" token;
+  // the Polish-only "warszawa"/"polska" are unambiguous. (#2234, Codex review)
+  // `poznan` is unambiguous (no US collision), so unlike bare `warsaw` it is safe to include.
+  // The accented `poznań` can't ride the trailing `\b` (ń is a non-word char, so `pozna[nń]\b`
+  // never matches the "poznań" spelling) — add it as a bare native token, mirroring `loulé` below.
+  [/\b(poland|warszawa|polska|poznan)\b|poznań/, "Poland"],
+  [/\b(portugal|lisbon|lisboa|estoril|cascais|oporto|invicta|algarve|faro|loule|almancil)\b/, "Portugal"],
+  // Accented "loulé" can't ride the \b-anchored ASCII group above (é is a
+  // non-word char, so the literal "loule" never matches the "loulé" spelling) —
+  // add it as a bare native token. Input is lowercased before matching, no `i` flag.
+  [/loulé/, "Portugal"],
+  [/\b(netherlands|amsterdam|rotterdam|den haag|the hague|holland)\b/, "Netherlands"],
+  [/\b(denmark|copenhagen|københavn|aarhus)\b/, "Denmark"],
+  [/\b(sweden|stockholm|göteborg|gothenburg|malmö)\b/, "Sweden"],
+  [/\b(norway|oslo|bergen|stavanger)\b/, "Norway"],
+  [/\b(singapore)\b/, "Singapore"],
+  // Guam — territory + its capital (Hagåtña, formerly Agana). Required: Guam is a US
+  // territory and inferCountry() falls through to USA. "Micronesia" is omitted (the
+  // Federated States of Micronesia is a separate country).
+  [/\bguam\b|\baga[nñ]a\b|\bhag[aå]t[nñ]a\b/, "Guam"],
+  // Nepal — country + the two unambiguous Nepali cities. Bare "himalayan" is
+  // excluded: the Himalaya span India/Bhutan/Tibet too, and inferCountry() is
+  // first-match with USA as the default fallthrough.
+  [/\b(nepal|kathmandu|katmandu|pokhara)\b/, "Nepal"],
+  // Cambodia — country + capital. Both tokens are unambiguous; inferCountry() is
+  // first-match with USA as the default fallthrough.
+  [/\b(cambodia|phnom\s*penh)\b/, "Cambodia"],
+  // Laos — country + capital. Both unambiguous (no US namesakes).
+  [/\b(laos|lao pdr|vientiane)\b/, "Laos"],
+  // Barbados — country + capital. Both tokens are unambiguous; inferCountry() is
+  // first-match with USA as the default fallthrough.
+  [/\b(barbados|bridgetown)\b/, "Barbados"],
+  // Jamaica — country name only, with the US "Jamaica Plain, MA" / "Jamaica, Queens,
+  // NY" neighborhoods excluded. "kingston" is OMITTED (Kingston, ON / NY / TN).
+  // inferCountry() is first-match with USA as the default fallthrough.
+  [/\bjamaica\b(?! plain)(?!,? (?:ny|queens|new york)\b)/, "Jamaica"],
+  // Grenada — country + Carriacou. "Grenada" is also a town in Mississippi
+  // (Grenada, MS), so that US form is excluded; "st george's" is omitted (common
+  // worldwide). inferCountry() is first-match with USA as the default fallthrough.
+  [/\bgrenada\b(?!,? (?:ms|mississippi)\b)|\bcarriacou\b/, "Grenada"],
+  // Serbia — country name + native spelling only. "belgrade" is OMITTED because it
+  // doubles as US place names (Belgrade, MT / Belgrade, ME); "serbia"/"beograd" are
+  // unambiguous. inferCountry() is first-match with USA as the default fallthrough.
+  [/\b(serbia|srbija|beograd)\b/, "Serbia"],
+  // Croatia — "zagreb" is kept: unlike "belgrade"/"prague" it names no US or
+  // other-country place, so it can't misroute. Native spelling "hrvatska" too.
+  [/\b(croatia|hrvatska|zagreb)\b/, "Croatia"],
+  // Czech Republic — country-name tokens only. "prague" is OMITTED because it
+  // doubles as US place names (Prague, OK / Prague, NE); "czech"/"czechia"/"praha"
+  // are unambiguous. inferCountry() is first-match with USA as the default fallthrough.
+  [/\b(czech|czechia|praha)\b/, "Czech Republic"],
+  // Cyprus — country + Larnaca / Nicosia (Lefkosia). All tokens are unambiguous (no US namesakes);
+  // inferCountry() is first-match with USA as the default fallthrough.
+  [/\b(cyprus|larnaca|nicosia|lefkosia)\b/, "Cyprus"],
+  // Sierra Leone — country-name token only. "freetown" is OMITTED (Freetown, MA/IN
+  // collisions) and bare "sierra" is OMITTED (Sierra Vista, AZ + the kennel's own
+  // "Sierra H4" name). "sierra leone" is unambiguous; inferCountry() is first-match
+  // with USA as the default fallthrough.
+  [/\bsierra leone\b/, "Sierra Leone"],
+  // Nigeria — "lagos" is OMITTED (collides with Lagos, Portugal in the Algarve);
+  // "nigeria"/"abuja" are unambiguous.
+  [/\b(nigeria|abuja)\b/, "Nigeria"],
+  // Turkey — bare "turkey" is OMITTED (the bird / "Turkey Creek" / "Turkey Trot"
+  // trail names); "türkiye"/"turkiye"/"incirlik"/"adana" are unambiguous.
+  [/\b(t[üu]rkiye|incirlik|adana)\b/, "Turkey"],
+  // Vietnam — country (+ native) + the two unambiguous metros. None collide with
+  // common US place names; inferCountry() is first-match with USA as the default
+  // fallthrough. Including "hanoi" also serves the Hanoi H3 sibling onboarding.
+  [/\b(vietnam|viet\s*nam|saigon|ho\s*chi\s*minh|hanoi)\b/, "Vietnam"],
+  // Sri Lanka — country + capital. Both tokens are unambiguous (no notable US
+  // "Colombo"); inferCountry() is first-match with USA as the default fallthrough.
+  // "Ceylon" deliberately excluded — Ceylon, MN collides; kept only as a region alias.
+  [/\b(sri\s*lanka|colombo)\b/, "Sri Lanka"],
+  // India — country + Mumbai. "india"/"mumbai" have no US namesake. Bare "bombay"
+  // is NOT matched (Bombay Beach, CA / Bombay, NY would mis-resolve since
+  // inferCountry defaults to USA); only the kennel-brand forms "Bombay H3" /
+  // "Bombay Hash" do. inferCountry() is first-match with USA as the fallthrough.
+  [/\b(india|mumbai)\b|\bbombay\s+(?:h3|hash|hhh)\b/, "India"],
+  // United Arab Emirates — country + emirates. All tokens are unambiguous (no
+  // notable US "Dubai"/"Emirates"); inferCountry() is first-match with USA as
+  // the default fallthrough. Maps to the canonical country NAME, not "AE".
+  [/\b(united arab emirates|uae|dubai|abu dhabi|emirates)\b/, "United Arab Emirates"],
+  // Oman — country + capital. "muscat" alone could be the grape, but there is no US
+  // place of that name; inferCountry() is first-match with USA as the fallthrough.
+  [/\b(oman|muscat)\b/, "Oman"],
+  [/\b(saudi arabia|saudi|riyadh|ksa)\b/, "Saudi Arabia"], // unambiguous tokens only — NOT bare "sa" (South Australia)
+  // CJK branch: `\b` is ASCII-only, so Chinese-only location text (e.g. the
+  // "新北市, 台灣" venue field on TwH3 events) needs explicit token matching.
+  // `[台臺]` unifies the common/formal Tai- forms (台灣/臺灣, 台北/臺北, etc.).
+  // `douliu`/`yunlin` are unambiguous; the CJK 斗六 must ride the CJK alternation
+  // (\b is ASCII-only and can't bound CJK characters).
+  [/\b(taiwan|taipei|new taipei|formosa|kaohsiung|taichung|tainan|taoyuan|douliu|yunlin)\b|[台臺][灣北中南]|新北|高雄|桃園|斗六/, "Taiwan"],
+  [/\b(thailand|bangkok|pattaya|chiang mai|chiang rai|phuket|hua hin|samui|krabi)\b/, "Thailand"],
+  // Include the venue city (Parañaque) so venue-derived inference resolves;
+  // without this, "Manila"/"Philippines" text falls through to "USA".
+  [/\b(philippines|manila|maynila|para[ñn]aque|cebu|olongapo|subic|puerto galera|mindoro)\b/, "Philippines"],
+  // seoulhash.com is all-English so the ASCII rule suffices; the Hangul branch
+  // (서울/한국/대한민국) is defensive (`\b` is ASCII-only, can't bound CJK). No
+  // North Korea kennels, so the bare "korea" token is safe.
+  [/\b(south korea|korea|seoul)\b|서울|한국|대한민국/, "South Korea"],
+  [/\b(hong kong|kowloon|lantau|new territories|wan\s?chai|sai kung|sek kong)\b/, "Hong Kong"],
+  // Placed AFTER Hong Kong / Taiwan so HK and Taiwan tokens resolve to their own
+  // regions first. "Republic of China" (=Taiwan) contains "China" and would match
+  // here, but real Taiwan events carry "Taiwan"/台 tokens and resolve via the earlier
+  // Taiwan rule. Bare CJK tokens (no \W boundaries) match the adjacent Taiwan rule's
+  // convention; \b is ASCII-only so it can't bound CJK anyway.
+  [/\b(china|shanghai|beijing|guangzhou|shenzhen)\b|上海|中国/, "China"],
+  [/\b(malaysia|kuala lumpur|\bkl\b|petaling|penang|pulau pinang|george town|selangor|johor|sabah|sarawak|melaka|malacca|ipoh|kuching|kota kinabalu|miri|kelana jaya|butterworth|kluang)\b/, "Malaysia"],
+  [/\b(new zealand|aotearoa|christchurch|otepoti|tokoroa|whangarei|whakatane|invercargill|dunedin|tauranga|rotorua|hibiscus coast|coromandel|manawat[uū])\b/, "New Zealand"],
+  [/\b(auckland|wellington|hamilton|nelson|napier|hastings|palmerston north|new plymouth),\s*nz\b/, "New Zealand"],
+  [/\b(kenya|nairobi|mombasa|kisumu)\b/, "Kenya"],
+  [/\b(bali|indonesia|denpasar|bandung|lembang)\b/, "Indonesia"],
+  [/\b(paraguay|asuncion|asunción|luque)\b/, "Paraguay"],
+  [/\b(suriname|surinam|paramaribo)\b/, "Suriname"],
+  // "rio de janeiro" only — bare `rio` would misroute US places (Rio WI / Rio Grande / Rio Rancho NM).
+  [/\b(brazil|brasil|bras[ií]lia|são paulo|sao paulo|rio de janeiro)\b/, "Brazil"],
+  // Mexico — guard "New Mexico" (US state, Albuquerque) to USA BEFORE the Mexico rule
+  // fires (first-match-wins), since \bmexico\b would otherwise match "New Mexico".
+  [/\bnew mexico\b/, "USA"],
+  [/\bm[eé]xico\b|\bcdmx\b|\bciudad de m[eé]xico\b/, "Mexico"],
+];
+
 /** Infer country from region name heuristics. Defaults to "USA". */
 export function inferCountry(name: string): string {
   const lower = name.toLowerCase();
-  if (/\b(ireland|dublin|cork|galway|limerick)\b/.test(lower)) return "IE";
-  if (/\b(uk|england|scotland|wales|london|surrey|sussex)\b/.test(lower)) return "UK";
-  // NOTE: avoid short abbreviations that collide with US state codes —
-  // \bwa\b collides with Washington, \bsa\b with South America-related
-  // strings, \bnt\b is ambiguous. Stick to full names and city names so
-  // "Seattle, WA" still resolves to USA, not Australia.
-  if (/\b(australia|sydney|melbourne|brisbane|perth|adelaide|canberra|darwin|hobart|gold coast|newcastle|wollongong|geelong|tasmania|queensland|victoria|western australia|northern territory|australian capital territory|new south wales)\b/.test(lower)) return "Australia";
-  if (/\b(canada|toronto|vancouver|montreal|calgary|edmonton|ottawa|winnipeg)\b/.test(lower)) return "Canada";
-  if (/\b(germany|berlin|munich|münchen|muenchen|hamburg|stuttgart|frankfurt)\b/.test(lower)) return "Germany";
-  if (/\b(japan|tokyo|osaka)\b/.test(lower)) return "Japan";
-  if (/\b(belgium|brussels|bruxelles|antwerp|ghent)\b/.test(lower)) return "Belgium";
-  if (/\b(netherlands|amsterdam|rotterdam|den haag|the hague|holland)\b/.test(lower)) return "Netherlands";
-  if (/\b(denmark|copenhagen|københavn|aarhus)\b/.test(lower)) return "Denmark";
-  if (/\b(sweden|stockholm|göteborg|gothenburg|malmö)\b/.test(lower)) return "Sweden";
-  if (/\b(norway|oslo|bergen|stavanger)\b/.test(lower)) return "Norway";
-  if (/\b(singapore)\b/.test(lower)) return "Singapore";
-  if (/\b(thailand|bangkok|pattaya|chiang mai|chiang rai|phuket|hua hin|samui|krabi)\b/.test(lower)) return "Thailand";
-  if (/\b(hong kong|kowloon|lantau|new territories|wan\s?chai|sai kung|sek kong)\b/.test(lower)) return "Hong Kong";
-  if (/\b(malaysia|kuala lumpur|\bkl\b|petaling|penang|pulau pinang|george town|selangor|johor|sabah|sarawak|melaka|malacca|ipoh|kuching|kota kinabalu|miri|kelana jaya|butterworth|kluang)\b/.test(lower)) return "Malaysia";
+  for (const [pattern, country] of COUNTRY_INFERENCE_RULES) {
+    if (pattern.test(lower)) return country;
+  }
   return "USA";
 }
 
@@ -3037,6 +4960,7 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "Dallas-Fort Worth, TX": "Texas",
   "San Antonio, TX": "Texas",
   "Corpus Christi, TX": "Texas",
+  "Killeen, TX": "Texas",
   "El Paso": "Texas",
   // Illinois / Chicagoland
   "Chicago, IL": "Illinois + NW Indiana",
@@ -3047,6 +4971,7 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "San Jose, CA": "California",
   "Marin County, CA": "California",
   "San Diego, CA": "California",
+  "Sacramento, CA": "California",
   "Santa Cruz, CA": "California",
   "Los Angeles, CA": "California",
   "Long Beach, CA": "California",
@@ -3068,6 +4993,10 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "Salem, OR": "Oregon",
   "Eugene, OR": "Oregon",
   "Bend, OR": "Oregon",
+  // Idaho
+  "Boise, ID": "Idaho",
+  // Montana
+  "Missoula, MT": "Montana",
   "Denver, CO": "Colorado",
   "Boulder, CO": "Colorado",
   "Fort Collins, CO": "Colorado",
@@ -3092,8 +5021,36 @@ const STATE_GROUP_MAP: Record<string, string> = {
   // Scotland
   "Edinburgh": "Scotland",
   "Glasgow": "Scotland",
+  "Aberdeen": "Scotland",
   // England (outside London)
   "Bristol": "United Kingdom",
+  "Newcastle": "United Kingdom",
+  "Plymouth": "United Kingdom",
+  "South Hams": "United Kingdom",
+  "Exeter": "United Kingdom",
+  "Torbay": "United Kingdom",
+  "East Midlands": "United Kingdom",
+  "Bedford": "United Kingdom",
+  "Hertfordshire": "United Kingdom",
+  "Bicester": "United Kingdom",
+  "Essex": "United Kingdom",
+  "Shropshire": "United Kingdom",
+  "Cambridge": "United Kingdom",
+  "Milton Keynes": "United Kingdom",
+  "High Wycombe": "United Kingdom",
+  "Oxford": "United Kingdom",
+  "Aldershot": "United Kingdom",
+  "Warwick": "United Kingdom",
+  "Malvern": "United Kingdom",
+  "Cotswolds": "United Kingdom",
+  "Chichester": "United Kingdom",
+  "Lancaster": "United Kingdom",
+  "Swindon": "United Kingdom",
+  "Cornwall": "United Kingdom",
+  "Kidderminster": "United Kingdom",
+  "Sheffield": "United Kingdom",
+  "Leeds": "United Kingdom",
+  "Manchester": "United Kingdom",
   "Norfolk": "United Kingdom",
   "Liverpool": "United Kingdom",
   "Birmingham": "United Kingdom",
@@ -3102,12 +5059,24 @@ const STATE_GROUP_MAP: Record<string, string> = {
   // Germany
   "Berlin": "Germany",
   "Stuttgart": "Germany",
+  "Kaiserslautern": "Germany",
   "Munich": "Germany",
   "Frankfurt": "Germany",
+  "Hamburg": "Germany",
+  "Nuremberg": "Germany",
+  "Hannover": "Germany",
   // Japan
   "Tokyo": "Japan",
   "Kansai": "Japan",
   "Okinawa": "Japan",
+  // Taiwan (country → metro)
+  "Taipei": "Taiwan",
+  "Kaohsiung": "Taiwan",
+  "Taichung": "Taiwan",
+  "Taoyuan": "Taiwan",
+  "Douliu": "Taiwan",
+  // China (country → metro)
+  "Shanghai": "China",
   // Thailand
   "Bangkok": "Thailand",
   "Pattaya": "Thailand",
@@ -3117,8 +5086,67 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "Chiang Rai": "Thailand",
   "Koh Samui": "Thailand",
   "Krabi": "Thailand",
+  // Philippines
+  "Manila": "Philippines",
+  "Cebu": "Philippines",
+  "Subic Bay": "Philippines",
+  "Puerto Galera": "Philippines",
+  // South Korea
+  "Seoul": "South Korea",
   // Belgium
   "Brussels": "Belgium",
+  // Spain
+  "Costa del Sol": "Spain",
+  "Madrid": "Spain",
+  // France
+  "Paris": "France",
+  "Toulouse": "France",
+  "Lyon": "France",
+  "Montpellier": "France",
+  // Hungary
+  "Budapest": "Hungary",
+  "Bucharest": "Romania",
+  "Warsaw": "Poland",
+  "Poznan": "Poland",
+  // Nepal
+  "Kathmandu": "Nepal",
+  // Cambodia
+  "Phnom Penh": "Cambodia",
+  // Laos
+  "Vientiane": "Laos",
+  // Barbados
+  "Bridgetown": "Barbados",
+  // Jamaica
+  "Kingston": "Jamaica",
+  // Grenada
+  "St George's": "Grenada",
+  // Serbia
+  "Belgrade": "Serbia",
+  // Croatia
+  "Zagreb": "Croatia",
+  "Prague": "Czech Republic",
+  // Cyprus
+  "Larnaca": "Cyprus",
+  "Nicosia": "Cyprus",
+  "Freetown": "Sierra Leone",
+  "Abuja": "Nigeria",
+  "Adana": "Turkey",
+  // Vietnam
+  "Ho Chi Minh City": "Vietnam",
+  "Hanoi": "Vietnam",
+  // Sri Lanka
+  "Colombo": "Sri Lanka",
+  // India — metro "Mumbai" resolves via STATE_GROUP_MAP first (2-level
+  // COUNTRY → METRO), so the country-group key "India" is reachable below.
+  "Mumbai": "India",
+  // United Arab Emirates
+  "Dubai": "United Arab Emirates",
+  "Muscat": "Oman",
+  "Riyadh": "Saudi Arabia",
+  // Portugal
+  "Lisbon": "Portugal",
+  "Porto": "Portugal",
+  "Algarve": "Portugal",
   // Louisiana
   "New Orleans, LA": "Louisiana",
   // Tennessee
@@ -3158,6 +5186,7 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "Toronto, ON": "Ontario",
   "Calgary, AB": "Alberta",
   "Edmonton, AB": "Alberta",
+  "Victoria, BC": "British Columbia",
   // Netherlands
   "Amsterdam": "Netherlands",
   "The Hague": "Netherlands",
@@ -3167,6 +5196,13 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "Stockholm": "Sweden",
   // Norway
   "Oslo": "Norway",
+  // Switzerland
+  "Zürich": "Switzerland",
+  "Winterthur": "Switzerland",
+  "Basel": "Switzerland",
+  "Geneva": "Switzerland",
+  // Austria
+  "Vienna": "Austria",
   // Malaysia — Kuala Lumpur is a Federal Territory (state-equivalent),
   // NOT part of Selangor. Penang Island is a metro under Penang state.
   "Kuala Lumpur, MY": "Kuala Lumpur, MY",
@@ -3193,12 +5229,34 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "South Australia": "South Australia",
   "Queensland": "Queensland",
   "Victoria": "Victoria",
+  "Tasmania": "Tasmania",
   "Perth, WA": "Western Australia",
   "Darwin, NT": "Northern Territory",
   "Sydney, NSW": "New South Wales",
   "Adelaide, SA": "South Australia",
   "Gold Coast, QLD": "Queensland",
   "Melbourne, VIC": "Victoria",
+  "Devonport, TAS": "Tasmania",
+  // New Zealand — country → metro (Singapore/Hong Kong pattern; no state-province intermediate)
+  "Auckland, NZ": "New Zealand",
+  "Wellington, NZ": "New Zealand",
+  "Christchurch, NZ": "New Zealand",
+  "Hamilton, NZ": "New Zealand",
+  // Kenya — country → metro (no state-province intermediate)
+  "Nairobi": "Kenya",
+  // Indonesia — country → metro (no state-province intermediate)
+  "Bali": "Indonesia",
+  "Bandung": "Indonesia",
+  // Paraguay — country → metro (no state-province intermediate)
+  "Asunción": "Paraguay",
+  // Suriname — country → metro (no state-province intermediate)
+  "Paramaribo": "Suriname",
+  // Brazil — country → metro (no state-province intermediate)
+  "Brasília": "Brazil",
+  "São Paulo": "Brazil",
+  "Rio de Janeiro": "Brazil",
+  // Mexico — country → metro (no state-province intermediate)
+  "Mexico City": "Mexico",
 };
 
 /** Get the state/country group for a region name (for kennel directory grouping). */
@@ -3277,6 +5335,8 @@ const COUNTRY_GROUP_MAP: Record<string, string> = {
   "Ohio": "United States",
   "Washington": "United States",
   "Oregon": "United States",
+  "Idaho": "United States",
+  "Montana": "United States",
   "Colorado": "United States",
   "Minnesota": "United States",
   "Michigan": "United States",
@@ -3296,8 +5356,10 @@ const COUNTRY_GROUP_MAP: Record<string, string> = {
   "Utah": "United States",
   // Canada
   "Alberta": "Canada",
+  "British Columbia": "Canada",
   "Ontario": "Canada",
   "Quebec": "Canada",
+  "Victoria, BC": "Canada",
   // International (state group name = country name)
   "United Kingdom": "United Kingdom",
   "Scotland": "United Kingdom",
@@ -3305,11 +5367,72 @@ const COUNTRY_GROUP_MAP: Record<string, string> = {
   "Germany": "Germany",
   "Japan": "Japan",
   "Belgium": "Belgium",
+  "Spain": "Spain",
+  // France — metro "Paris" resolves via STATE_GROUP_MAP first, so only the
+  // state-group key "France" is reachable here (mirrors the Spain precedent).
+  "France": "France",
+  // Hungary — metro "Budapest" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Hungary" is reachable here (mirrors the Portugal precedent).
+  "Hungary": "Hungary",
+  "Romania": "Romania",
+  // Poland — metro "Warsaw" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Poland" is reachable here (mirrors the Hungary precedent).
+  "Poland": "Poland",
+  // Nepal — metro "Kathmandu" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Nepal" is reachable here (mirrors the Poland precedent).
+  "Nepal": "Nepal",
+  // Cambodia — metro "Phnom Penh" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Cambodia" is reachable here (mirrors the Nepal precedent).
+  "Cambodia": "Cambodia",
+  "Laos": "Laos",
+  // Barbados — metro "Bridgetown" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Barbados" is reachable here (mirrors the Cambodia precedent).
+  "Barbados": "Barbados",
+  "Jamaica": "Jamaica",
+  "Grenada": "Grenada",
+  // Serbia — metro "Belgrade" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Serbia" is reachable here (mirrors the Barbados precedent).
+  "Serbia": "Serbia",
+  // Croatia — metro "Zagreb" resolves via STATE_GROUP_MAP first (Serbia precedent).
+  "Croatia": "Croatia",
+  // Czech Republic / Sierra Leone — metro "Prague"/"Freetown" resolves via
+  // STATE_GROUP_MAP first, so only the country-group key is reachable here
+  // (mirrors the Serbia precedent; a metro-name key would be a dead no-op —
+  // see hc-batch-4/-6 retros).
+  "Czech Republic": "Czech Republic",
+  "Cyprus": "Cyprus",
+  "Sierra Leone": "Sierra Leone",
+  "Nigeria": "Nigeria",
+  "Turkey": "Turkey",
+  // Vietnam — metro "Ho Chi Minh City" resolves via STATE_GROUP_MAP first, so only
+  // the country-group key "Vietnam" is reachable here (mirrors the Cambodia precedent).
+  "Vietnam": "Vietnam",
+  // Sri Lanka — metro "Colombo" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Sri Lanka" is reachable here (mirrors the Vietnam precedent).
+  "Sri Lanka": "Sri Lanka",
+  // India — metro "Mumbai" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "India" is reachable here (mirrors the Sri Lanka precedent).
+  "India": "India",
+  // United Arab Emirates — metro "Dubai" resolves via STATE_GROUP_MAP first, so
+  // only the country-group key is reachable here (mirrors the Sri Lanka precedent).
+  "United Arab Emirates": "United Arab Emirates",
+  "Oman": "Oman",
+  "Saudi Arabia": "Saudi Arabia", // metro "Riyadh" resolves via STATE_GROUP_MAP first, so only the country key is needed
+  // Portugal — metro "Lisbon" resolves via STATE_GROUP_MAP first, so only the
+  // country-group key "Portugal" is reachable here (mirrors the Spain/France precedent).
+  "Portugal": "Portugal",
   "Netherlands": "Netherlands",
   "Denmark": "Denmark",
   "Sweden": "Sweden",
   "Norway": "Norway",
+  "Switzerland": "Switzerland",
+  "Austria": "Austria",
   "Singapore": "Singapore",
+  "Guam": "Guam",
+  "Taiwan": "Taiwan",
+  // China — country → metro (both names map to the China group)
+  "China": "China",
+  "Shanghai": "China",
   "Thailand": "Thailand",
   "Bangkok": "Thailand",
   "Pattaya": "Thailand",
@@ -3319,6 +5442,10 @@ const COUNTRY_GROUP_MAP: Record<string, string> = {
   "Chiang Rai": "Thailand",
   "Koh Samui": "Thailand",
   "Krabi": "Thailand",
+  "Philippines": "Philippines",
+  "Manila": "Philippines",
+  "South Korea": "South Korea",
+  "Seoul": "South Korea",
   "Hong Kong": "Hong Kong",
   // Malaysia — state groups (per feedback_country_group_map memory: both
   // state names AND metro names need explicit entries).
@@ -3345,12 +5472,38 @@ const COUNTRY_GROUP_MAP: Record<string, string> = {
   "South Australia": "Australia",
   "Queensland": "Australia",
   "Victoria": "Australia",
+  "Tasmania": "Australia",
   "Perth, WA": "Australia",
   "Darwin, NT": "Australia",
   "Sydney, NSW": "Australia",
   "Adelaide, SA": "Australia",
   "Gold Coast, QLD": "Australia",
   "Melbourne, VIC": "Australia",
+  "Devonport, TAS": "Australia",
+  // New Zealand — country → metro (Singapore/Hong Kong pattern; no state-province intermediate)
+  "New Zealand": "New Zealand",
+  "Auckland, NZ": "New Zealand",
+  "Wellington, NZ": "New Zealand",
+  "Christchurch, NZ": "New Zealand",
+  "Hamilton, NZ": "New Zealand",
+  // Kenya — both the country-level region and its metro map to "Kenya"
+  "Kenya": "Kenya",
+  "Nairobi": "Kenya",
+  // Indonesia — both the country-level region and its metro map to "Indonesia"
+  "Indonesia": "Indonesia",
+  "Bali": "Indonesia",
+  "Bandung": "Indonesia",
+  // Paraguay — both the country-level region and its metro map to "Paraguay"
+  "Paraguay": "Paraguay",
+  "Asunción": "Paraguay",
+  // Suriname — country-group key (metro "Paramaribo" resolves via STATE_GROUP_MAP first)
+  "Suriname": "Suriname",
+  // Brazil — both the country-level region and its metro map to "Brazil"
+  "Brazil": "Brazil",
+  "Brasília": "Brazil",
+  // Mexico — both the country-level region and its metro map to "Mexico"
+  "Mexico": "Mexico",
+  "Mexico City": "Mexico",
 };
 
 /** Get the country for a state group name (for 3-level region hierarchy). */
@@ -3390,16 +5543,55 @@ const COUNTRY_CODE_TO_NAME: Record<string, string> = {
   DE: "Germany",
   JP: "Japan",
   BE: "Belgium",
+  ES: "Spain",
+  FR: "France",
+  HU: "Hungary",
+  RO: "Romania",
+  PL: "Poland",
+  NP: "Nepal",
+  KH: "Cambodia",
+  LA: "Laos",
+  BB: "Barbados",
+  JM: "Jamaica",
+  GD: "Grenada",
+  RS: "Serbia",
+  HR: "Croatia",
+  CZ: "Czech Republic",
+  CY: "Cyprus",
+  VN: "Vietnam",
+  LK: "Sri Lanka",
+  IN: "India",
+  AE: "United Arab Emirates",
+  OM: "Oman",
+  SA: "Saudi Arabia",
+  PT: "Portugal",
   NL: "Netherlands",
   DK: "Denmark",
   SE: "Sweden",
   NO: "Norway",
+  CH: "Switzerland",
+  AT: "Austria",
   AU: "Australia",
   CA: "Canada",
   SG: "Singapore",
+  GU: "Guam",
+  TW: "Taiwan",
+  CN: "China",
   TH: "Thailand",
+  PH: "Philippines",
+  KR: "South Korea",
   HK: "Hong Kong",
   MY: "Malaysia",
+  NZ: "New Zealand",
+  KE: "Kenya",
+  SL: "Sierra Leone",
+  NG: "Nigeria",
+  TR: "Turkey",
+  ID: "Indonesia",
+  PY: "Paraguay",
+  BR: "Brazil",
+  SR: "Suriname",
+  MX: "Mexico",
 };
 
 /** All canonical country names used in COUNTRY_GROUP_MAP values. */

@@ -4,7 +4,7 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "..
 import { hasAnyErrors } from "../types";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import { fetchBloggerPosts } from "../blogger-api";
-import { applyDateWindow, chronoParseDate, decodeEntities, isPlaceholder, stripHtmlTags } from "../utils";
+import { applyDateWindow, chronoParseDate, decodeEntities, extractHashRunNumber, isPlaceholder, stripHtmlTags } from "../utils";
 
 /**
  * Parse a date string from OFH3 content.
@@ -13,7 +13,7 @@ import { applyDateWindow, chronoParseDate, decodeEntities, isPlaceholder, stripH
  * Tries dot-separated format first (specific to OFH3) to avoid chrono picking
  * up a stray month name before the dot-separated date in title text.
  */
-export function parseOfh3Date(text: string): string | null {
+export function parseOfh3Date(text: string, referenceDate?: Date): string | null {
   // Try dot-separated format first: "3.14.26" or "03.14.2026"
   const dotMatch = text.match(/(\d{1,2})\.(\d{1,2})\.(\d{2,4})/);
   if (dotMatch) {
@@ -25,8 +25,11 @@ export function parseOfh3Date(text: string): string | null {
       return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
     }
   }
-  // Fall back to chrono-node for standard date formats
-  return chronoParseDate(text, "en-US");
+  // Fall back to chrono-node for standard date formats. `referenceDate`
+  // anchors year-less inputs ("June 1st") to the post's publication month
+  // (#1643) — chronoParseDate defaults to `forwardDate: false` so the
+  // anchor's literal year wins.
+  return chronoParseDate(text, "en-US", referenceDate);
 }
 
 /**
@@ -42,7 +45,7 @@ export function parseOfh3Date(text: string): string | null {
  *   Shiggy rating (1-10): 5
  *   On-After: Venue Name
  */
-export function parseOfh3Body(text: string): {
+export function parseOfh3Body(text: string, referenceDate?: Date): {
   date?: string;
   hares?: string;
   cost?: string;
@@ -65,7 +68,7 @@ export function parseOfh3Body(text: string): {
   const shiggyMatch = text.match(/Shiggy\s*(?:rating)?\s*(?:\(1-10\))?\s*:\s*(.+?)(?=(?:Hares?|When|Cost|Where|Trail Type|Distances?|On[- ]?After)|\n|$)/i);
   const onAfterMatch = text.match(new RegExp(`On[- ]?After:\\s*(.+?)${stopPattern}`, "i"));
 
-  const date = whenMatch ? parseOfh3Date(whenMatch[1].trim()) : undefined;
+  const date = whenMatch ? parseOfh3Date(whenMatch[1].trim(), referenceDate) : undefined;
 
   return {
     date: date ?? undefined,
@@ -83,13 +86,39 @@ export function parseOfh3Body(text: string): {
  * Process a single OFH3 blog post into a RawEventData.
  * Returns null if the post cannot be parsed (e.g., missing date).
  */
-/** Resolve the event date from body fields or title text. Returns null if unresolvable. */
+/**
+ * Extract the year anchor from a Blogspot post URL: `/YYYY/MM/...` → Date.
+ * Returns null if the URL doesn't carry the standard Blogger path shape.
+ *
+ * Used to anchor chrono's reference date when the post body/title carries a
+ * bare month+day (e.g. "June 1") with no explicit year. Without an anchor
+ * chrono parses against the *current* date so a 2025 post seen in 2026
+ * rescheduled to 2026-06-01 — the #1643 phantom.
+ */
+export function extractBloggerYearAnchor(postUrl: string): Date | null {
+  const match = /\/(\d{4})\/(\d{1,2})\//.exec(postUrl);
+  if (!match) return null;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  if (year < 2000 || year > 2100) return null;
+  if (month < 1 || month > 12) return null;
+  return new Date(Date.UTC(year, month - 1, 1, 12, 0, 0));
+}
+
+/**
+ * Resolve the event date from body fields or title text. Returns null if
+ * unresolvable. Both code paths are anchored to the post's publication
+ * month (via the referenceDate threaded through `parseOfh3Body` /
+ * `parseOfh3Date`) so a 2025 post's bare "June 1" resolves to 2025-06-01,
+ * not 2026-06-01 (#1643).
+ */
 function resolveOfh3EventDate(
   bodyFields: ReturnType<typeof parseOfh3Body>,
   titleText: string,
+  referenceDate?: Date,
 ): string | null {
   if (bodyFields.date) return bodyFields.date;
-  return parseOfh3Date(titleText);
+  return parseOfh3Date(titleText, referenceDate);
 }
 
 /** Build a description string from OFH3 body fields. */
@@ -104,20 +133,37 @@ function buildOfh3Description(bodyFields: ReturnType<typeof parseOfh3Body>): str
 }
 
 /**
- * Strip date portion from OFH3 titles that include trail number + date + actual title.
- * Pattern: "OFH3 Trail #386 - June 1, 2025 - Tour Duh Hash Trail" → "Tour Duh Hash Trail"
- * Also handles: "OFH3 Trail #396 - March Trail 3.14.26" → "March Trail"
+ * Clean an OFH3 post title down to its descriptive theme, preserving the theme
+ * verbatim (#1821). The run number is captured separately into the dedicated
+ * `runNumber` column via `extractHashRunNumber`, so here we only strip the
+ * boilerplate `OFH3 Trail #NNN -` prefix and the date token(s):
+ *
+ *   "OFH3 Trail #398 - May Trail 5.9.26"                 → "May Trail"
+ *   "OFH3 Trail #399 - June Trail 6.7.26 Tour duh Hash!" → "June Trail Tour duh Hash!"
+ *   "OFH3 Trail #386 - June 1, 2025 - Tour Duh Hash Trail" → "Tour Duh Hash Trail"
+ *   "OFH3 Trail #393 - December Annual White Elephant Trail 12.20.25"
+ *                                                        → "December Annual White Elephant Trail"
+ *
+ * Titles without the OFH3 prefix pass through trimmed.
  */
 export function cleanOfh3Title(title: string): string {
-  // Strip "OFH3 Trail #NNN - <date> - <title>" → "<title>"
-  const match = /^OFH3\s+Trail\s+#\d+\s*-\s*(?:\w+\s+\d{1,2},?\s+\d{4}|\d{1,2}\.\d{1,2}\.\d{2,4})\s*-\s*(.+)$/i.exec(title);
-  if (match) return match[1].trim();
-
-  // Strip trailing date: "OFH3 Trail #396 - March Trail 3.14.26" → "March Trail"
-  const trailingDate = /^OFH3\s+Trail\s+#\d+\s*-\s*(.+?)\s+\d{1,2}\.\d{1,2}\.\d{2,4}$/i.exec(title);
-  if (trailingDate) return trailingDate[1].trim();
-
-  return title;
+  let t = title.trim();
+  // Strip the "OFH3 Trail #NNN -" boilerplate prefix.
+  t = t.replace(/^OFH3\s+Trail\s+#\d+\s*-\s*/i, "");
+  // Strip a leading long-form date ("June 1, 2025" / "July 12, 2025"). Any
+  // dangling separator it leaves is cleaned by the trailing/leading-dash tidy
+  // below — kept out of this regex to avoid an `\s*-?\s*` ReDoS shape (S5852).
+  t = t.replace(/^[A-Za-z]+\s+\d{1,2},?\s+\d{4}/, "");
+  // Strip dot-form dates ("5.9.26", "12.20.25") wherever they appear. No
+  // surrounding `\s*` (S5852) — the whitespace collapse below tidies the gap.
+  t = t.replace(/\d{1,2}\.\d{1,2}\.\d{2,4}/g, " ");
+  // Tidy: collapse internal whitespace, then drop any dangling leading/trailing
+  // separator left behind ("- Foo" / "Foo - " after a stripped date). Done with
+  // string ops rather than an `\s*`-adjacent regex (Sonar S5852).
+  t = t.replace(/\s{2,}/g, " ").trim();
+  if (t.startsWith("-")) t = t.slice(1).trim();
+  if (t.endsWith("-")) t = t.slice(0, -1).trim();
+  return t;
 }
 
 function processPost(
@@ -129,9 +175,13 @@ function processPost(
   errors: string[],
   errorDetails: ErrorDetails,
 ): RawEventData | null {
-  const bodyFields = parseOfh3Body(bodyText);
+  // Anchor chrono to the post's publication month (extracted from the
+  // canonical Blogspot URL) so a year-less "June 1" in body/title resolves
+  // against the post's own year, not the scraper's clock (#1643).
+  const referenceDate = extractBloggerYearAnchor(postUrl) ?? undefined;
+  const bodyFields = parseOfh3Body(bodyText, referenceDate);
 
-  const eventDate = resolveOfh3EventDate(bodyFields, titleText);
+  const eventDate = resolveOfh3EventDate(bodyFields, titleText, referenceDate);
   if (!eventDate) {
     if (bodyText.trim().length > 0) {
       const dateError = `No date found in post: ${titleText || "(untitled)"}`;
@@ -141,7 +191,7 @@ function processPost(
         error: dateError,
         rawText: `Title: ${titleText}\n\n${bodyText}`.slice(0, 2000),
         partialData: {
-          kennelTag: "ofh3",
+          kennelTags: ["ofh3"],
           title: titleText || undefined,
           hares: bodyFields.hares,
           location: bodyFields.location,
@@ -163,7 +213,10 @@ function processPost(
 
   return {
     date: eventDate,
-    kennelTag: "ofh3",
+    kennelTags: ["ofh3"],
+    // The OFH3 post title always carries an explicit "#NNN" — capture it into
+    // the dedicated runNumber column (#1821).
+    runNumber: extractHashRunNumber(titleText),
     title: cleanedTitle || undefined,
     hares: bodyFields.hares,
     location: bodyFields.location && !isPlaceholder(bodyFields.location) ? bodyFields.location : undefined,

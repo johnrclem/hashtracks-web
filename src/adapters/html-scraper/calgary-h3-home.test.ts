@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
 import {
   parseCalgaryRunNumber,
@@ -51,6 +51,16 @@ describe("parseCalgaryTitle", () => {
   it("handles em-dash separator", () => {
     expect(parseCalgaryTitle("#2455 \u2014 Trail Name")).toBe("Trail Name");
   });
+
+  // #896: TBA upcoming runs have a bare "#NNNN \u2013" title (run number + dash + nothing).
+  // Stripping the prefix would leave an empty string, and the merge pipeline then
+  // synthesizes "Calgary H3 Trail #N" \u2014 burying the source's verbatim TBA marker.
+  // Preserve the raw title in that case.
+  it("preserves bare '#NNNN \u2013' for TBA upcoming runs (#896)", () => {
+    expect(parseCalgaryTitle("#2460 \u2013")).toBe("#2460 \u2013");
+    expect(parseCalgaryTitle("#2460 -")).toBe("#2460 -");
+    expect(parseCalgaryTitle("#2460 \u2014")).toBe("#2460 \u2014");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -83,8 +93,15 @@ describe("CalgaryH3HomeAdapter", () => {
     url: "https://home.onon.org/upcumming-runs",
   } as Parameters<typeof adapter.fetch>[0];
 
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("parses events from Events Manager HTML", async () => {
@@ -119,7 +136,7 @@ describe("CalgaryH3HomeAdapter", () => {
     expect(run2455.date).toBe("2026-04-02");
     expect(run2455.startTime).toBe("19:00");
     expect(run2455.location).toBe("Kensington Pub");
-    expect(run2455.kennelTag).toBe("ch3-ab");
+    expect(run2455.kennelTags[0]).toBe("ch3-ab");
     expect(run2455.sourceUrl).toBe("https://home.onon.org/events/2455/");
 
     const badThursday = result.events[1];

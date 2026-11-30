@@ -5,11 +5,27 @@ import { KennelForm } from "@/components/admin/KennelForm";
 import { KennelMergeDialog } from "@/components/admin/KennelMergeDialog";
 import { BackfillCoordsButton } from "@/components/admin/BackfillCoordsButton";
 import { Button } from "@/components/ui/button";
+import { serializeKennelEvidence, type KennelEvidence } from "@/lib/kennel-status";
 
-export default async function AdminKennelsPage() {
-  const [kennels, regions] = await Promise.all([
+function pickEvidence(k: KennelEvidence) {
+  return {
+    lastRunSeenAt: k.lastRunSeenAt,
+    nextRunPostedAt: k.nextRunPostedAt,
+    lastConfirmedAt: k.lastConfirmedAt,
+    lastConfirmedVia: k.lastConfirmedVia,
+    stoppedAt: k.stoppedAt,
+  };
+}
+
+export default async function AdminKennelsPage({
+  searchParams,
+}: Readonly<{ searchParams: Promise<{ q?: string }> }>) {
+  const { q } = await searchParams;
+  const [kennels, regions, openStops] = await Promise.all([
     prisma.kennel.findMany({
       orderBy: [{ region: "asc" }, { shortName: "asc" }],
+      // Evidence columns are scalars, so they are already on each row; the
+      // select constant documents (and type-checks) which ones the table reads.
       include: {
         aliases: { select: { alias: true } },
         _count: { select: { members: true, aliases: true } },
@@ -19,7 +35,15 @@ export default async function AdminKennelsPage() {
       orderBy: [{ country: "asc" }, { name: "asc" }],
       select: { id: true, name: true, country: true, abbrev: true },
     }),
+    // Kennels with an un-reverted STOPPED confirmation keep a Restart action even
+    // after newer evidence cleared stoppedAt, so their disabled sources/rules stay recoverable.
+    prisma.kennelConfirmation.findMany({
+      where: { kind: "STOPPED", revertedAt: null },
+      distinct: ["kennelId"],
+      select: { kennelId: true },
+    }),
   ]);
+  const openStopIds = new Set(openStops.map((s) => s.kennelId));
 
   const regionOptions = regions.map((r) => ({
     id: r.id,
@@ -30,6 +54,7 @@ export default async function AdminKennelsPage() {
 
   const serialized = kennels.map((k) => ({
     id: k.id,
+    slug: k.slug,
     shortName: k.shortName,
     fullName: k.fullName,
     region: k.region,
@@ -49,8 +74,15 @@ export default async function AdminKennelsPage() {
     twitterHandle: k.twitterHandle,
     discordUrl: k.discordUrl,
     mailingListUrl: k.mailingListUrl,
+    whatsappUrl: k.whatsappUrl,
     contactEmail: k.contactEmail,
     contactName: k.contactName,
+    // Profile fields (#1415)
+    gm: k.gm,
+    hareRaiser: k.hareRaiser,
+    signatureEvent: k.signatureEvent,
+    founder: k.founder,
+    parentKennelCode: k.parentKennelCode,
     hashCash: k.hashCash,
     paymentLink: k.paymentLink,
     foundedYear: k.foundedYear,
@@ -60,6 +92,8 @@ export default async function AdminKennelsPage() {
     isHidden: k.isHidden,
     latitude: k.latitude,
     longitude: k.longitude,
+    hasOpenStop: openStopIds.has(k.id),
+    evidence: serializeKennelEvidence(pickEvidence(k)),
   }));
 
   const missingCoordsCount = serialized.filter(isMissingCoords).length;
@@ -91,7 +125,7 @@ export default async function AdminKennelsPage() {
       </div>
 
       <div className="rounded-xl border border-border/50 bg-card overflow-hidden">
-        <KennelTable kennels={serialized} regions={regionOptions} />
+        <KennelTable kennels={serialized} regions={regionOptions} initialSearch={q ?? ""} />
       </div>
     </div>
   );

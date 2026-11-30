@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fetchWordPressPosts, fetchWordPressComPosts } from "./wordpress-api";
+import {
+  fetchAllWordPressPosts,
+  fetchWordPressComPosts,
+  fetchWordPressPosts,
+  fetchWordPressRunPosts,
+} from "./wordpress-api";
 
 describe("fetchWordPressPosts", () => {
   beforeEach(() => {
@@ -238,6 +243,93 @@ describe("fetchWordPressPosts", () => {
   });
 });
 
+// Extracted from the near-identical error-shaping block SonarCloud flagged
+// as duplicated between cah3.ts and klj-h3.ts (#2668 PR review) — see the
+// helper's own docstring for the full history.
+describe("fetchWordPressRunPosts", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("returns ok:true with the posts on success", async () => {
+    const apiResponse = [
+      {
+        title: { rendered: "Run 534: Songkran" },
+        content: { rendered: "<p>Hare: Someone</p>" },
+        link: "https://cah3.net/run-534/",
+        date: "2026-04-10T09:00:00",
+      },
+    ];
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify(apiResponse), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }) as never,
+    );
+
+    const result = await fetchWordPressRunPosts("https://cah3.net", {
+      noPostsMessage: "no posts",
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.posts).toHaveLength(1);
+      expect(result.fetchDurationMs).toBeDefined();
+    }
+  });
+
+  it("returns ok:false with a ready-to-return ScrapeResult when zero posts come back", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(JSON.stringify([]), { status: 200 }) as never,
+    );
+
+    const result = await fetchWordPressRunPosts("https://cah3.net", {
+      noPostsMessage: "CAH3 WordPress API returned no posts",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.result.events).toEqual([]);
+      expect(result.result.errors).toEqual(["CAH3 WordPress API returned no posts"]);
+      expect(result.result.errorDetails?.fetch?.[0]).toMatchObject({
+        url: "https://cah3.net",
+        message: "CAH3 WordPress API returned no posts",
+      });
+    }
+  });
+
+  it("returns ok:false using the upstream error message when the fetch itself fails", async () => {
+    vi.mocked(fetch).mockRejectedValue(new Error("network down"));
+
+    const result = await fetchWordPressRunPosts("https://cah3.net", {
+      noPostsMessage: "fallback message",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.result.errors[0]).toContain("WordPress API fetch error");
+    }
+  });
+
+  it("respects the perPage option", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify([]), { status: 200 }) as never,
+    );
+
+    await fetchWordPressRunPosts("https://cah3.net", {
+      noPostsMessage: "no posts",
+      perPage: 5,
+    });
+
+    const calledUrl = vi.mocked(fetch).mock.calls[0][0] as string;
+    expect(calledUrl).toContain("per_page=5");
+  });
+});
+
 describe("fetchWordPressComPosts", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn());
@@ -298,5 +390,166 @@ describe("fetchWordPressComPosts", () => {
     expect(result.posts).toEqual([]);
     expect(result.found).toBe(0);
     expect(result.error?.status).toBe(404);
+  });
+});
+
+describe("fetchAllWordPressPosts", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const makePost = (n: number) => ({
+    title: { rendered: `Post ${n}` },
+    content: { rendered: "<p>body</p>" },
+    link: `https://example.com/post-${n}/`,
+    date: `2026-01-${String(n).padStart(2, "0")}T00:00:00`,
+  });
+
+  it("walks pages until a short final batch", async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => makePost(i + 1));
+    const page2 = Array.from({ length: 35 }, (_, i) => makePost(i + 101));
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(page1), { status: 200 }) as never)
+      .mockResolvedValueOnce(new Response(JSON.stringify(page2), { status: 200 }) as never);
+
+    const posts = await fetchAllWordPressPosts("https://example.com");
+
+    expect(posts).toHaveLength(135);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops once a full page predates stopBefore, without appending it", async () => {
+    const datedPost = (label: string, date: string) => ({
+      title: { rendered: label },
+      content: { rendered: "<p>body</p>" },
+      link: `https://example.com/${label}/`,
+      date,
+    });
+    const inWindow = Array.from({ length: 100 }, (_, i) =>
+      datedPost(`New-${i}`, "2026-02-15T00:00:00"),
+    );
+    const outOfWindow = Array.from({ length: 100 }, (_, i) =>
+      datedPost(`Old-${i}`, "2020-01-01T00:00:00"),
+    );
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(inWindow), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(outOfWindow), { status: 200 }));
+
+    const posts = await fetchAllWordPressPosts("https://example.com", {
+      stopBefore: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    // Page 2 is entirely before the floor → fetched but neither appended nor
+    // walked past.
+    expect(posts).toHaveLength(100);
+    expect(posts.every((p) => p.title.startsWith("New-"))).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats an invalid stopBefore Date as no bound (walks normally)", async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => makePost(i + 1));
+    const page2 = Array.from({ length: 10 }, (_, i) => makePost(i + 101));
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(page1), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(page2), { status: 200 }));
+
+    const posts = await fetchAllWordPressPosts("https://example.com", {
+      stopBefore: new Date("not-a-date"),
+    });
+
+    expect(posts).toHaveLength(110);
+  });
+
+
+  // Bodies the WP REST API (or a misconfigured WAF in front of it) might
+  // return alongside HTTP 400.
+  const EXHAUSTED_BODY = JSON.stringify({
+    code: "rest_post_invalid_page_number",
+    message: "The page number requested is larger than the number of pages available.",
+    data: { status: 400 },
+  });
+  const WAF_BODY = JSON.stringify({
+    code: "rest_forbidden",
+    message: "Sorry, you are not allowed to do that.",
+    data: { status: 400 },
+  });
+  const HTML_BODY = "<html><body>Bad Request</body></html>";
+
+  it.each([
+    {
+      name: "stops on legitimate rest_post_invalid_page_number 400",
+      priorFullPages: 2,
+      finalBody: EXHAUSTED_BODY,
+      expectPosts: 200,
+    },
+    {
+      // WAF / rate-limit / auth-plugin failure mid-walk: old code silently
+      // returned the posts so far and pretended the archive ended.
+      name: "throws on non-end-of-archive 400 mid-walk (does NOT silently truncate)",
+      priorFullPages: 2,
+      finalBody: WAF_BODY,
+      expectError: /HTTP 400.*code=rest_forbidden/,
+    },
+    {
+      // Documents intentional fail-loud behavior: if a CDN/WAF rewrites
+      // the terminal 400 body on an exact-multiple-of-perPage archive,
+      // the walk throws even though all posts were already fetched.
+      // We deliberately prefer this over any silent-truncation hazard
+      // from being permissive about non-canonical 400 bodies.
+      name: "throws on 400 with non-JSON body (e.g. HTML error page from CDN)",
+      priorFullPages: 1,
+      finalBody: HTML_BODY,
+      expectError: /HTTP 400.*body:/,
+    },
+    {
+      // First-page rest_post_invalid_page_number is almost certainly a
+      // misconfigured perPage or wrong base URL, not an empty archive.
+      name: "throws on first-page 400 even with rest_post_invalid_page_number",
+      priorFullPages: 0,
+      finalBody: EXHAUSTED_BODY,
+      expectError: /page 1.*HTTP 400/,
+    },
+  ])("$name", async ({ priorFullPages, finalBody, expectPosts, expectError }) => {
+    for (let i = 0; i < priorFullPages; i++) {
+      const page = Array.from({ length: 100 }, (_, j) => makePost(j + i * 100 + 1));
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(JSON.stringify(page), { status: 200 }) as never,
+      );
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(finalBody, { status: 400 }) as never,
+    );
+
+    if (expectPosts !== undefined) {
+      const posts = await fetchAllWordPressPosts("https://example.com");
+      expect(posts).toHaveLength(expectPosts);
+      expect(fetch).toHaveBeenCalledTimes(priorFullPages + 1);
+    } else {
+      await expect(fetchAllWordPressPosts("https://example.com")).rejects.toThrow(
+        expectError,
+      );
+    }
+  });
+
+  it("throws when maxPages is hit with a full final batch", async () => {
+    const fullBatch = JSON.stringify(
+      Array.from({ length: 100 }, (_, i) => makePost(i + 1)),
+    );
+
+    // mockImplementation so each page gets a fresh Response (body is single-use).
+    vi.mocked(fetch).mockImplementation(
+      async () => new Response(fullBatch, { status: 200 }) as never,
+    );
+
+    await expect(
+      fetchAllWordPressPosts("https://example.com", { maxPages: 2 }),
+    ).rejects.toThrow(/exhausted maxPages=2/);
   });
 });

@@ -18,6 +18,7 @@ import type {
 import { hasAnyErrors } from "../types";
 import {
   chronoParseDate,
+  compilePatterns,
   fetchHTMLPage,
   parse12HourTime,
   validateSourceConfig,
@@ -74,6 +75,32 @@ const UK_POSTCODE_RE = /([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})/i;
 
 const SIX_MONTHS_MS = 6 * 30 * 24 * 60 * 60 * 1000;
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Resolve a `YYYY-MM-DD` cutoff `days` from now. `direction` is `-1` for a
+ * past cutoff (maxPastDays) or `1` for a future cutoff (maxFutureDays).
+ * Returns undefined when the bound is not configured.
+ */
+function resolveCutoff(
+  days: number | null | undefined,
+  direction: 1 | -1,
+): string | undefined {
+  if (days == null) return undefined;
+  return new Date(Date.now() + direction * days * DAY_MS).toISOString().split("T")[0];
+}
+
+/** True when `date` (YYYY-MM-DD) falls outside the optional [past, future] window. */
+function isOutsideDateWindow(
+  date: string,
+  pastCutoff: string | undefined,
+  futureCutoff: string | undefined,
+): boolean {
+  if (pastCutoff && date < pastCutoff) return true;
+  if (futureCutoff && date > futureCutoff) return true;
+  return false;
+}
+
 /**
  * Fix year-resolution errors caused by `forwardDate: true` on year-less dates.
  * Uses run-number ordering as a monotonicity constraint: if ascending run numbers
@@ -116,12 +143,17 @@ export function fixYearMonotonicity(events: RawEventData[]): RawEventData[] {
 /**
  * Parse a single row element into RawEventData using the column config.
  * Exported for unit testing.
+ *
+ * `omitPatterns` is the compiled form of `config.locationOmitIfMatches` —
+ * the adapter hoists compilation outside the row loop. When undefined, the
+ * row parser compiles inline (slower but convenient for tests).
  */
 export function parseEventRow(
   $: CheerioAPI,
   $row: Cheerio<AnyNode>,
   config: GenericHtmlConfig,
   sourceUrl: string,
+  omitPatterns?: RegExp[],
 ): RawEventData | null {
   const { columns, defaultKennelTag, dateLocale = "en-US" } = config;
 
@@ -134,15 +166,33 @@ export function parseEventRow(
 
   // Extract optional fields
   const kennelTag = extractText($, $row, columns.kennelTag) || defaultKennelTag;
+  if (config.skipKennelTags?.some((t) => t.toLowerCase() === kennelTag.toLowerCase())) return null;
   const title = extractText($, $row, columns.title);
   const rawHares = extractText($, $row, columns.hares);
   const hares = rawHares && !CTA_HARES_RE.test(rawHares) ? rawHares : undefined;
-  let location = extractText($, $row, columns.location);
+  let location: string | null | undefined = extractText($, $row, columns.location);
   // UK postcode truncation: strip driving directions after postcode
   if (config.locationTruncateAfter === "uk-postcode" && location) {
     const postcodeMatch = UK_POSTCODE_RE.exec(location);
     if (postcodeMatch) {
       location = location.slice(0, postcodeMatch.index! + postcodeMatch[0].length).trim();
+    } else if (config.locationRequiresPostcode) {
+      // No postcode → the cell is theme/day-name/CTA text rather than a
+      // geocodable venue (e.g. BOGS col 3 "T.B.A. World Orienteering Day",
+      // "World Brain Day Hare wanted" — #1259). Real venues on these sources
+      // always carry a UK postcode, so clear it. `null` = explicit clear so a
+      // previously-stored venue is overwritten, not preserved.
+      location = null;
+    }
+  }
+  // Drop placeholder/CTA location strings (e.g., "T.B.A.", "Contact X to set this run")
+  if (location) {
+    const patterns = omitPatterns ?? compilePatterns(config.locationOmitIfMatches ?? [], "i");
+    if (patterns.length) {
+      const trimmed = location.trim();
+      if (patterns.some((re) => re.test(trimmed))) {
+        location = undefined;
+      }
     }
   }
   const locationUrl = extractHref($, $row, columns.locationUrl) ?? extractHref($, $row, columns.location);
@@ -171,15 +221,21 @@ export function parseEventRow(
       }
     }
   }
-  // Fall back to config default when no per-event time extracted
-  if (!startTime && config.defaultStartTime) {
-    startTime = config.defaultStartTime;
+  // Fall back to config default when no per-event time extracted.
+  // Per-kennel map (e.g., bristolhash legend "BRIS=11am, GREY=7pm, BOGS=7:15pm")
+  // wins over the single defaultStartTime when the row's kennelTag matches.
+  if (!startTime) {
+    const perKennel = config.defaultStartTimeByKennel?.[kennelTag];
+    if (perKennel) {
+      startTime = perKennel;
+    } else if (config.defaultStartTime) {
+      startTime = config.defaultStartTime;
+    }
   }
 
   return {
     date,
-    kennelTag,
-    title,
+    kennelTags: [kennelTag],    title,
     hares,
     location,
     locationUrl,
@@ -227,21 +283,28 @@ export class GenericHtmlAdapter implements SourceAdapter {
       ? container.find(config.rowSelector)
       : $(config.rowSelector); // fallback: try rowSelector directly
 
-    // Pre-compute past-date cutoff if maxPastDays is configured
-    const pastCutoff = config.maxPastDays != null
-      ? new Date(Date.now() - config.maxPastDays * 86_400_000).toISOString().split("T")[0]
-      : undefined;
+    // Pre-compute optional date-window cutoffs. maxFutureDays bounds a short
+    // rolling hareline so a stale source's future-dated rows (e.g. last year's
+    // December table still served in June, which year-less parsing resolves to
+    // this December) can't be inserted as phantom future runs — GenericHtmlAdapter
+    // has no implicit future window. See #1533.
+    const pastCutoff = resolveCutoff(config.maxPastDays, -1);
+    const futureCutoff = resolveCutoff(config.maxFutureDays, 1);
 
     let lastRunNumber: number | undefined;
     let stopParsing = false;
 
+    // Compile location-omit regexes once per fetch (large hareline pages can
+    // exceed several hundred rows; per-row compile would be wasted work).
+    const omitPatterns = compilePatterns(config.locationOmitIfMatches ?? [], "i");
+
     rows.each((i, el) => {
       if (stopParsing) return;
       try {
-        const event = parseEventRow($, $(el), config, sourceUrl);
+        const event = parseEventRow($, $(el), config, sourceUrl, omitPatterns);
         if (event) {
-          // Skip events too far in the past
-          if (pastCutoff && event.date < pastCutoff) return;
+          // Skip events outside the configured [past, future] date window
+          if (isOutsideDateWindow(event.date, pastCutoff, futureCutoff)) return;
           // Stop when run numbers decrease (e.g., Cape Fear receding hareline)
           if (config.stopWhenRunNumberDecreases && event.runNumber != null) {
             if (lastRunNumber != null && event.runNumber < lastRunNumber) {
@@ -269,10 +332,9 @@ export class GenericHtmlAdapter implements SourceAdapter {
 
     // Fix year-resolution errors from forwardDate before returning
     if (config.forwardDate) {
-      events = fixYearMonotonicity(events);
-      if (pastCutoff) {
-        events = events.filter(e => e.date >= pastCutoff);
-      }
+      events = fixYearMonotonicity(events).filter(
+        e => !isOutsideDateWindow(e.date, pastCutoff, futureCutoff),
+      );
     }
 
     const hasErrors = hasAnyErrors(errorDetails);

@@ -7,32 +7,44 @@ import type {
 } from "../types";
 import { hasAnyErrors } from "../types";
 import { chronoParseDate, buildDateWindow, stripPlaceholder, fetchBrowserRenderedPage } from "../utils";
+import { formatTimeInZone, formatYmdInTimezone } from "@/lib/timezone";
+
+/** BCH3 is Milwaukee, WI. */
+const BCH3_TIMEZONE = "America/Chicago";
 
 /**
- * Parse time from the Wix date heading, e.g. "Friday, April 3, 2026 AT 8 PM"
- * Returns HH:MM string or undefined.
+ * Parse the Wix date heading, e.g. "Friday, November 13, 2026 AT 1 AM".
+ *
+ * Wix SERVER-renders this string in UTC, whatever zone the renderer runs in
+ * (#960: timezoneId on the headless browser had no effect; Central-time
+ * visitors see "Thursday … 7 PM" via client JS). So the heading is the event's
+ * UTC instant: "Friday AT 1 AM" (CST) or "Friday AT 12 AM" (CDT) is a Thursday
+ * 7 PM Milwaukee run. Convert to America/Chicago for the local date + "HH:MM"
+ * (#2658/#2678). The old reading treated "12 AM" as a date-only placeholder and
+ * shifted Friday→Thursday at a guessed 20:00, which missed the post-DST "1 AM".
  */
 export function parseDateTime(text: string): { date: string | null; startTime: string | undefined } {
-  // Match: "DayOfWeek, Month Day, Year AT Hour AM/PM"
-  const match = /(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*(\w+\s+\d{1,2},\s*\d{4})\s+AT\s+(\d{1,2})\s*(AM|PM)/i.exec(text);
+  // Match: "DayOfWeek, Month Day, Year AT Hour[:MM] AM/PM"
+  const match = /(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*(\w+\s+\d{1,2},\s*\d{4})\s+AT\s+(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i.exec(text);
   if (!match) {
     return { date: null, startTime: undefined };
   }
 
-  const dateStr = match[2]; // e.g., "April 3, 2026"
-  const date = chronoParseDate(dateStr, "en-US");
+  const utcDate = chronoParseDate(match[1], "en-US"); // e.g. "2026-11-13"
+  if (!utcDate) return { date: null, startTime: undefined };
 
-  let hours = Number.parseInt(match[3], 10);
+  let hours = Number.parseInt(match[2], 10);
+  const minutes = match[3] ? Number.parseInt(match[3], 10) : 0;
   const ampm = match[4].toUpperCase();
   if (ampm === "PM" && hours !== 12) hours += 12;
   if (ampm === "AM" && hours === 12) hours = 0;
 
-  // 12 AM is a Wix placeholder meaning "date only, no real time"
-  const startTime = (hours === 0)
-    ? undefined
-    : `${hours.toString().padStart(2, "0")}:00`;
-
-  return { date, startTime };
+  const [y, m, d] = utcDate.split("-").map(Number);
+  const instant = new Date(Date.UTC(y, m - 1, d, hours, minutes));
+  return {
+    date: formatYmdInTimezone(instant, BCH3_TIMEZONE),
+    startTime: formatTimeInZone(instant, BCH3_TIMEZONE, "HH:mm"),
+  };
 }
 
 /**
@@ -147,9 +159,13 @@ export class BrewCityH3Adapter implements SourceAdapter {
   ): Promise<ScrapeResult> {
     const calendarUrl = source.url || "https://www.brewcityh3.com/calendar";
 
+    // Wix server-renders the date heading in UTC (#960); pin the renderer to
+    // UTC too so a future client-side re-render can't switch the heading to
+    // another zone underneath parseDateTime's UTC → Chicago conversion.
     const page = await fetchBrowserRenderedPage(calendarUrl, {
       waitFor: '[role="listitem"]',
       timeout: 20000,
+      timezoneId: "UTC",
     });
 
     if (!page.ok) return page.result;
@@ -234,7 +250,7 @@ export class BrewCityH3Adapter implements SourceAdapter {
 
         const event: RawEventData = {
           date,
-          kennelTag: "bch3",
+          kennelTags: ["bch3"],
           title,
           runNumber,
           hares: details.hares,

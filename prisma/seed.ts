@@ -6,6 +6,12 @@ import type { KennelSeed } from "./seed-data/kennels";
 import { KENNEL_ALIASES } from "./seed-data/aliases";
 import { SOURCES } from "./seed-data/sources";
 import { runScheduleRuleBackfill } from "../scripts/backfill-schedule-rules";
+import { composeUtcStart } from "../src/lib/timezone";
+import { toSlug } from "./seed-utils";
+// Re-exported so any historical caller of `prisma/seed.ts`'s `toSlug` keeps working;
+// the helper itself now lives in `./seed-utils` so tests can import it without
+// triggering this file's top-level `main()`.
+export { toSlug };
 
 /** JSON.stringify with sorted keys — prevents false diffs from key ordering differences between seed objects and DB-returned JSON. */
 function stableStringify(obj: unknown): string {
@@ -16,20 +22,13 @@ function stableStringify(obj: unknown): string {
   );
 }
 
-function toSlug(shortName: string): string {
-  return shortName
-    .toLowerCase()
-    .replace(/[()]/g, "")    // Remove parens
-    .replace(/\s+/g, "-")    // Spaces to hyphens
-    .replace(/-+/g, "-")     // Collapse multiple hyphens
-    .replace(/^-|-$/g, "");  // Trim leading/trailing hyphens
-}
-
 const PROFILE_FIELDS = new Set([
   "website", "scheduleDayOfWeek", "scheduleTime", "scheduleFrequency",
-  "scheduleNotes", "hashCash", "facebookUrl", "instagramHandle",
-  "twitterHandle", "discordUrl", "mailingListUrl", "contactEmail", "foundedYear", "description",
-  "logoUrl", "latitude", "longitude",
+  "scheduleNotes", "hashCash", "paymentLink", "facebookUrl", "instagramHandle",
+  "twitterHandle", "discordUrl", "mailingListUrl", "whatsappUrl", "contactEmail",
+  "contactName", "gm", "hareRaiser", "signatureEvent", "founder", "parentKennelCode",
+  "foundedYear", "description", "logoUrl", "latitude", "longitude",
+  "walkersWelcome", "dogFriendly", "isHidden",
 ]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -155,6 +154,7 @@ async function ensureRegionRecords(prisma: any) {
     "Utah": ["Salt Lake City, UT"],
     "Arizona": ["Phoenix, AZ", "Tucson, AZ"],
     "Colorado": ["Denver, CO", "Boulder, CO", "Fort Collins, CO", "Colorado Springs, CO"],
+    "Idaho": ["Boise, ID"],
     // ── US West Coast ──
     "Washington": ["Seattle, WA", "Tacoma, WA", "Olympia, WA", "Bremerton, WA"],
     "Oregon": ["Portland, OR", "Salem, OR", "Eugene, OR", "Bend, OR"],
@@ -168,6 +168,7 @@ async function ensureRegionRecords(prisma: any) {
     "Quebec": ["Montreal, QC"],
     "Ontario": ["Ottawa, ON", "Toronto, ON"],
     "Alberta": ["Calgary, AB", "Edmonton, AB"],
+    "British Columbia": ["Victoria, BC"],
     // ── UK ──
     "Scotland": ["Edinburgh", "Glasgow"],
     // ── Australia (Phase 1a: Perth + Darwin + Canberra) ──
@@ -283,11 +284,13 @@ async function ensureKennelRecords(prisma: any, kennels: KennelSeed[], toSlugFn:
         );
         const regionId = regionMap.get(kennel.region) ?? null;
         const updates: Record<string, unknown> = {};
-        // Update region if it changed or regionId is missing
+        // Update region if it changed, regionId is missing, OR regionId points
+        // at a stale row (can happen when an alias collision earlier mapped the
+        // string region name to the wrong Region — see issue #984 Bull Moon).
         if (regionId && record.region !== kennel.region) {
           updates.region = kennel.region;
           updates.regionId = regionId;
-        } else if (regionId && !record.regionId) {
+        } else if (regionId && record.regionId !== regionId) {
           updates.regionId = regionId;
         } else if (!regionId && kennel.region && record.region !== kennel.region) {
           console.warn(`  ⚠ Cannot update region for "${kennel.shortName}": no region found for "${kennel.region}"`);
@@ -301,6 +304,21 @@ async function ensureKennelRecords(prisma: any, kennels: KennelSeed[], toSlugFn:
         // Explicit slug override: update slug if seed specifies a different one
         if (kennel.slug && record.slug !== kennel.slug) {
           updates.slug = kennel.slug;
+        }
+        // Propagate a shortName rename — the seed is the source of truth for it.
+        // The NULL-fill loop above only touches PROFILE_FIELDS, so without this a
+        // rename like "H7" → "Hamburg H7" (#1895) would never reach an existing
+        // row. Preserve the old value as an alias so resolution by the prior name
+        // survives; kennelCode is immutable and unaffected. (fullName is left
+        // alone deliberately — several rows carry admin-curated fullNames that
+        // diverge from seed and shouldn't be clobbered.)
+        if (kennel.shortName && record.shortName !== kennel.shortName) {
+          updates.shortName = kennel.shortName;
+          await prisma.kennelAlias.upsert({
+            where: { kennelId_alias: { kennelId: record.id, alias: record.shortName } },
+            update: {},
+            create: { kennelId: record.id, alias: record.shortName },
+          });
         }
         if (Object.keys(updates).length > 0) {
           record = await prisma.kennel.update({
@@ -370,6 +388,7 @@ async function ensureSources(prisma: any, sources: any[], kennelRecords: Map<str
     const existingSource = matchingSources[0] ?? null;
 
     let activeSource;
+    let updates: Record<string, unknown> | null = null;
     try {
       if (!existingSource) {
         activeSource = await prisma.source.create({ data: sourceData });
@@ -378,7 +397,7 @@ async function ensureSources(prisma: any, sources: any[], kennelRecords: Map<str
       } else {
         activeSource = existingSource;
         // Sync mutable fields (config, name, trustLevel) so seed changes get applied
-        const updates: Record<string, unknown> = {};
+        updates = {};
         if (sourceData.trustLevel && sourceData.trustLevel > (existingSource.trustLevel ?? 0)) {
           updates.trustLevel = sourceData.trustLevel;
         }
@@ -394,6 +413,11 @@ async function ensureSources(prisma: any, sources: any[], kennelRecords: Map<str
             updates[field] = sourceData[field];
           }
         }
+        // `enabled` needs explicit handling: the truthy-guard above would skip
+        // `enabled: false`. Sync only when the seed explicitly sets the field.
+        if (sourceData.enabled !== undefined && sourceData.enabled !== existingSource.enabled) {
+          updates.enabled = sourceData.enabled;
+        }
         if (Object.keys(updates).length > 0) {
           await prisma.source.update({
             where: { id: existingSource.id },
@@ -406,9 +430,53 @@ async function ensureSources(prisma: any, sources: any[], kennelRecords: Map<str
       await linkKennelsToSource(prisma, activeSource.id, kennelCodes, kennelRecords, kennelSlugMap);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
+      const code = e != null && typeof e === "object" && "code" in e ? (e as { code: unknown }).code : undefined;
       const meta = e != null && typeof e === "object" && "meta" in e ? (e as { meta: unknown }).meta : undefined;
       console.error(`  ✗ FAILED to seed source "${sourceData.name}" (${sourceData.type}): ${msg}`);
+      if (code) console.error(`    Prisma code: ${code}`);
       if (meta) console.error(`    Prisma meta:`, JSON.stringify(meta));
+      // Log the full seed entry (including kennelCodes / kennelSlugMap) so failures inside
+      // linkKennelsToSource still record the association context that caused them.
+      console.error(`    Seed row:`, stableStringify(source));
+      // Prefer the just-created row when the create path succeeded but linkKennelsToSource
+      // then failed — existingSource is still null in that window.
+      const dbRow = activeSource ?? existingSource;
+      console.error(
+        `    Matched DB row:`,
+        dbRow
+          ? stableStringify({
+              id: dbRow.id,
+              name: dbRow.name,
+              type: dbRow.type,
+              url: dbRow.url,
+              enabled: dbRow.enabled,
+            })
+          : "<none — create-path failure>",
+      );
+      if (updates && Object.keys(updates).length > 0) {
+        console.error(`    Update payload:`, stableStringify(updates));
+      }
+      if (code === "P2002") {
+        try {
+          const conflicts = await prisma.source.findMany({
+            where: {
+              OR: [
+                { name: sourceData.name, type: sourceData.type },
+                ...(sourceData.url ? [{ url: sourceData.url }] : []),
+              ],
+            },
+            select: { id: true, name: true, type: true, url: true, enabled: true },
+            take: 10,
+          });
+          console.error(`    Rows colliding on (name,type) or url:`);
+          for (const row of conflicts) {
+            console.error(`      - ${stableStringify(row)}`);
+          }
+        } catch (lookupErr) {
+          const lookupMsg = lookupErr instanceof Error ? lookupErr.message : String(lookupErr);
+          console.error(`    (conflict lookup failed: ${lookupMsg})`);
+        }
+      }
       throw e;
     }
   }
@@ -514,6 +582,62 @@ async function ensureAllKennelsHaveGroup(prisma: any, kennelRecords: Map<string,
   }
 }
 
+// Post-seed timezone reconciliation: every Event whose stored timezone differs
+// from its kennel's region.timezone is recomputed using composeUtcStart so the
+// dateUtc reflects the corrected zone. Targets the Bull Moon mass mis-tag
+// (issue #984 — 435 events stamped America/Chicago instead of Europe/London)
+// and protects against future drift across all kennels.
+//
+// Implementation: a single Event⇄Kennel⇄Region join finds drifted rows in one
+// query (Prisma's where can't compare columns from different tables, so the
+// raw SQL is the only N+1-free option). Per-event updates remain because
+// composeUtcStart needs each row's date + startTime to recompute dateUtc.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function reconcileEventTimezones(prisma: any) {
+  console.log("Reconciling Event timezones against kennel region tz...");
+  const stale: Array<{
+    id: string;
+    kennelCode: string;
+    date: Date;
+    startTime: string | null;
+    expectedTz: string;
+  }> = await prisma.$queryRaw`
+    SELECT e.id, k."kennelCode", e.date, e."startTime", r.timezone AS "expectedTz"
+    FROM "Event" e
+    JOIN "Kennel" k ON e."kennelId" = k.id
+    JOIN "Region" r ON k."regionId" = r.id
+    WHERE e.timezone IS NOT NULL AND e.timezone <> r.timezone
+  `;
+  if (stale.length === 0) {
+    console.log("  ✓ No timezone drift detected");
+    return;
+  }
+  const byKennel = new Map<string, number>();
+  for (const e of stale) byKennel.set(e.kennelCode, (byKennel.get(e.kennelCode) ?? 0) + 1);
+  for (const [code, count] of byKennel) {
+    console.log(`  ⚠ ${code}: ${count} events with wrong timezone`);
+  }
+  let updated = 0;
+  let skipped = 0;
+  for (const e of stale) {
+    const newDateUtc = e.startTime ? composeUtcStart(e.date, e.startTime, e.expectedTz) : null;
+    // Refuse to update only `timezone` when the row has a startTime but
+    // dateUtc recompute failed — that would leave the stored UTC moment
+    // inconsistent with the new local zone. Better to log and retry next seed.
+    if (e.startTime && !newDateUtc) {
+      console.error(`  ✗ Failed to recompute dateUtc for event ${e.id} (${e.kennelCode}); skipping to preserve consistency`);
+      skipped++;
+      continue;
+    }
+    await prisma.event.update({
+      where: { id: e.id },
+      data: { timezone: e.expectedTz, ...(newDateUtc ? { dateUtc: newDateUtc } : {}) },
+    });
+    updated++;
+  }
+  console.log(`  ✓ ${updated} events reconciled${skipped > 0 ? ` (${skipped} skipped — see errors above)` : ""}`);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function seedKennels(prisma: any, kennels: KennelSeed[], kennelAliases: Record<string, string[]>, sources: any[], toSlugFn: (s: string) => string) {
   // Pre-flight: detect duplicate kennelCodes in seed data
@@ -582,9 +706,10 @@ async function seedKennels(prisma: any, kennels: KennelSeed[], kennelAliases: Re
   const kennelRecords = await ensureKennelRecords(prisma, kennels, toSlugFn, regionMap);
   await ensureAliases(prisma, kennelAliases, kennelRecords);
   await ensureSources(prisma, sources, kennelRecords);
+  await reconcileEventTimezones(prisma);
 
   const rosterGroups = [
-    { name: "NYC Metro", kennelCodes: ["nych3", "brh3", "nah3", "knick", "qbk", "si", "columbia", "harriettes-nyc", "ggfm", "nawwh3"] },
+    { name: "NYC Metro", kennelCodes: ["nych3", "brh3", "nah3", "knick", "qbk", "queens-h3", "si", "columbia", "harriettes-nyc", "ggfm", "nawwh3"] },
     { name: "Philly Area", kennelCodes: ["bfm", "philly-h3"] },
   ];
   await upsertRosterGroups(prisma, rosterGroups, kennelRecords);
@@ -639,7 +764,17 @@ async function main() {
   await prisma.$disconnect();
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+// Only run the full seed when this file is executed directly (via the Prisma
+// seed command `npx tsx prisma/seed.ts`), NOT when it is imported. Without this
+// guard, any `import { seedKennels, toSlug } from "./prisma/seed"` — e.g. a
+// scoped post-merge one-shot reusing seedKennels — silently fires the ENTIRE
+// full seed as an import side effect (overwriting every kennel/source + running
+// the global schedule-rule backfill). tsx sets process.argv[1] to the absolute
+// path of the invoked script. Mirrors the guard in scripts/backfill-schedule-rules.ts.
+const entryPoint = (process.argv[1] ?? "").replaceAll("\\", "/");
+if (entryPoint.endsWith("/seed.ts") || entryPoint.endsWith("prisma/seed.ts")) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

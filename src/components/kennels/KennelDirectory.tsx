@@ -16,8 +16,13 @@ import { groupRegionsByState, expandRegionSelections, regionAbbrev, resolveCount
 import { LocationPrompt } from "@/components/hareline/LocationPrompt";
 import { RegionQuickChips } from "@/components/hareline/RegionQuickChips";
 import { getLocationPref, resolveLocationDefault, clearLocationPref } from "@/lib/location-pref";
-import { parseList, parseRegionParam } from "@/lib/format";
-import { getActivityStatus } from "@/lib/activity-status";
+import {
+  parseList,
+  parseRegionParam,
+  collectKennelWeekdays,
+  collectKennelFrequencies,
+} from "@/lib/format";
+import { getKennelState, toKennelEvidence } from "@/lib/kennel-status";
 
 const KennelMapView = dynamic(() => import("./KennelMapView"), {
   ssr: false,
@@ -230,15 +235,22 @@ export function KennelDirectory({ kennels }: KennelDirectoryProps) {
       if (selectedRegions.length > 0 && !expandedRegions.has(k.region)) {
         return false;
       }
-      // Run day (match on scheduleDayOfWeek)
+      // Run day (#1390: match the legacy flat field OR any active scheduleRule's
+      // BYDAY token. A kennel migrated to scheduleRules-only must still answer
+      // day filters; a kennel with both keeps working via either path.)
       if (fullDaySet) {
-        if (!k.scheduleDayOfWeek || !fullDaySet.has(k.scheduleDayOfWeek)) {
+        const daysOnKennel = collectKennelWeekdays(k);
+        if (!daysOnKennel.some((d) => fullDaySet.has(d))) {
           return false;
         }
       }
-      // Frequency
-      if (selectedFrequency && k.scheduleFrequency !== selectedFrequency) {
-        return false;
+      // Frequency (#1390: same OR-semantics — legacy flat field OR any rule's
+      // derived frequency label.)
+      if (selectedFrequency) {
+        const freqsOnKennel = collectKennelFrequencies(k);
+        if (!freqsOnKennel.includes(selectedFrequency)) {
+          return false;
+        }
       }
       // Upcoming only
       if (showUpcomingOnly && !k.nextEvent) {
@@ -246,8 +258,8 @@ export function KennelDirectory({ kennels }: KennelDirectoryProps) {
       }
       // Active only
       if (showActiveOnly) {
-        const status = getActivityStatus(k.lastEventDate ? new Date(k.lastEventDate) : null, !!k.nextEvent);
-        if (status !== "active") return false;
+        const state = getKennelState(toKennelEvidence(k.evidence));
+        if (state !== "running" && state !== "quiet") return false;
       }
       // Near me distance filter
       if (nearMeDistance != null && geoState.status === "granted") {
@@ -555,6 +567,24 @@ export function KennelDirectory({ kennels }: KennelDirectoryProps) {
           ))}
         </div>
       )}
+
+      {/* SEO: crawlable links to every kennel, independent of `displayView`
+          and the active filters above. The default view is the map
+          (client-only, `ssr: false`), and the default filters hide inactive
+          kennels — either way, a crawler landing on this page with no query
+          params would otherwise never see a real `<a href="/kennels/{slug}">`
+          for most kennels. Real users already reach every kennel via the
+          visible grid/map, so this list is `hidden` (display:none): the
+          hrefs stay in the SSR HTML for crawlers to follow, while it's
+          naturally out of the tab order and a11y tree (no aria-hidden /
+          tabIndex needed). Purely an SSR crawl signal, not a UI surface. */}
+      <div className="hidden">
+        {kennels.map((kennel) => (
+          <Link key={kennel.id} href={`/kennels/${kennel.slug}`}>
+            {kennel.shortName}
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }

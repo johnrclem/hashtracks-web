@@ -1,12 +1,26 @@
-import type { DeepDiveCandidate } from "@/app/admin/audit/actions";
+import type { DeepDiveCandidate } from "./deep-dive-queue";
+import {
+  SCHEMA_GAP_FIELDS_MD,
+  renderAuthorizationPreamble,
+  renderFilingInstructions,
+  renderSubmitEndpoint,
+  suppressionsUrlFor,
+  type AuditPromptOptions,
+} from "./audit-prompt-shared";
 
 const HASHTRACKS_KENNEL_BASE = "https://www.hashtracks.xyz/kennels";
 
+/** Half-Mind's community-verified kennel directory (rebuilt 2026, with per-listing verification dates). */
+const HALF_MIND_DIRECTORY_URL = "https://half-mind.com/regionalwebsite/";
+
 /**
- * Build a self-contained Claude in Chrome prompt for a kennel deep dive.
+ * Build a self-contained prompt for a kennel deep dive.
  * Pure function — safe to call from a server component or copied to clipboard verbatim.
  */
-export function buildDeepDivePrompt(kennel: DeepDiveCandidate): string {
+export function buildDeepDivePrompt(
+  kennel: DeepDiveCandidate,
+  { transport = "browser" }: AuditPromptOptions = {},
+): string {
   const sourceLines = kennel.sources
     .map(s => `- **${s.name}** (${s.type}): ${s.url}`)
     .join("\n");
@@ -25,7 +39,9 @@ export function buildDeepDivePrompt(kennel: DeepDiveCandidate): string {
 
   return `# HashTracks Kennel Deep Dive — ${kennel.shortName}
 
-You are auditing a single kennel end-to-end. Compare what HashTracks has stored against the live source pages and file findings as GitHub issues.
+You are auditing a single kennel end-to-end. Compare what HashTracks has stored against the live source pages and submit verified findings to HashTracks' internal review queue (a trusted server job files the reviewed ones later).
+
+${renderAuthorizationPreamble(transport)}
 
 **Kennel:** ${kennel.shortName} (${kennel.kennelCode})
 **Region:** ${kennel.region}
@@ -36,6 +52,11 @@ You are auditing a single kennel end-to-end. Compare what HashTracks has stored 
 ## Sources to verify
 
 ${sourceLines || "_(no enabled sources — flag this as a finding)_"}
+
+## Active suppressions
+
+Before flagging anything, open this list — kennel+rule combos here are accepted behavior, not findings:
+**${suppressionsUrlFor(transport)}**
 
 ## What to check
 
@@ -50,36 +71,52 @@ ${sourceLines || "_(no enabled sources — flag this as a finding)_"}
    - **Logo / branding** — does the source page expose a direct logo URL we can embed? Look for a \`<meta property="og:image">\` tag, the favicon in \`<link rel="icon">\`, or any \`<img>\` in the site header. Paste the **full URL** (not a description of what the logo looks like) so we can set \`Kennel.logoUrl\` without a round-trip. Prefer stable, publicly fetchable URLs. **Avoid Facebook CDN links** (\`fbcdn.net\`) and other URLs that contain expiring session tokens — they'll 404 within hours.
    - **Description / "about us"** — short paragraph capturing the kennel's vibe
 2. **Source accuracy** — visit each source URL and compare what it shows to the HashTracks kennel page. Are all visible events also on HashTracks? Are dates/times/locations correct?
-3. **Missing event fields** — does the source provide event details that HashTracks isn't capturing? **Important:** only flag fields that have a visible home on a HashTracks event card. Look at an existing event page for a similar kennel to see which fields are displayed (title, date, start time, hares, location, description, run number, cost are all user-visible today). Fields like \`trail type\`, \`shiggy level\`, \`beer meister\`, \`on-after venue\`, \`what to bring\` are real data but have **no visible home on HashTracks event cards today** — tag those as **schema gap** findings, not extraction bugs, so they route to a PRD decision instead of an adapter PR.
+3. **Missing event fields** — does the source provide event details that HashTracks isn't capturing? **Important:** only flag fields that have a visible home on a HashTracks event card. Look at an existing event page for a similar kennel to see which fields are displayed (title, date, start time, hares, location, description, run number are user-visible today). The fields below do **not** have a column on the Event model yet — tag those as **schema gap** findings, not extraction bugs, so they route to a PRD decision instead of an adapter PR:
+${SCHEMA_GAP_FIELDS_MD}
 4. **Historical events** — does the source list past events that aren't in HashTracks? The right path depends on the source type:
    - **For API-backed sources that enumerate a complete window** (\`GOOGLE_CALENDAR\`, \`ICAL_FEED\`, \`MEETUP\`, \`HARRIER_CENTRAL\`, \`HASHREGO\`): note the event count and date range, and an admin can trigger a wide-window scrape via the per-source cron endpoint to pull them through the normal merge pipeline. Don't try to run the cron yourself — it's auth-protected.
    - **For partial-enumeration sources** (\`HTML_SCRAPER\`, \`GOOGLE_SHEETS\`, anywhere the adapter paginates, tops out at a row limit, or only shows an upcoming window): a wider scrape window is **unsafe** because the reconcile step cancels events the adapter didn't return. For those, propose a **one-shot DB insert** that adds the historical rows without touching the adapter. Count the events and summarize the available fields (title, date, start time, hares, location, description, run number, cost).
+   - File history that was never loaded with ruleSlug \`historical-events-gap\`. A run missing from inside a date range we already scrape is an adapter bug, not a history gap: give it a descriptive slug such as \`source-event-missing\`.
 5. **Stale defaults** — does the HashTracks page show default placeholder titles like "${kennel.shortName} Trail" instead of event-specific titles from the source?
 6. **Cross-reference** — does this kennel appear on aggregator sites (Harrier Central, Hash Rego, hashruns.org) with extra data we don't have?
-7. **Source coverage gap** — are there other source pages for this kennel (e.g. Facebook events, additional calendars, blog) that we don't already track?
+7. **Source coverage gap** — are there other source pages for this kennel (e.g. Facebook events, additional calendars, blog) that we don't already track? File each with ruleSlug \`source-coverage-gap\`, the page URL, and what it has that we lack (upcoming runs, history, fields).
 
-## Filing findings
+Findings filed with \`source-coverage-gap\` or \`historical-events-gap\` go to the kennel-onboarding automation, which adds sources and loads history. Use those two slugs exactly so they get there.
+8. **Half-Mind directory cross-check.**
+   - **Find the listing:** search the kennel on Half-Mind's directory (${HALF_MIND_DIRECTORY_URL}) by club name and country, or open a country list such as \`${HALF_MIND_DIRECTORY_URL}p_list1.php?country=Ireland\`. The site rejects scripted requests (HTTP 406), so open it in the browser.
+   - **Compare** the listing with the HashTracks kennel page: status (Alive, Sleeping or Dead, plus the last-verified date), usual schedule, website, contact, founder, first-run date and parent hash.
+   - **File a finding** when they disagree on something HashTracks shows: schedule, website, founded year, or active vs dead. Cite the listing number and its last-verified date.
+   - **When sources conflict,** the kennel's own website wins over Half-Mind; say which source you trusted.
+   - **Missing data:** if HashTracks lacks a field the listing has (for example founder or first-run date), add it to the profile bundle.
+   - **No listing:** note that in your completion summary; it is not a finding.
 
-For each issue you find, file a GitHub issue:
+## Filing findings — bundle by root cause, not by symptom
 
-**Option 1 (preferred):** Open this URL in a new tab with title and body URL-encoded. The labels list is pre-baked with \`audit:chrome-kennel\` (stream attribution) and \`kennel:${kennel.kennelCode}\` (kennel attribution) so the dashboard's "Findings by stream" panel can route the issue correctly:
-\`\`\`text
-https://github.com/johnrclem/hashtracks-web/issues/new?labels=audit,alert,audit:chrome-kennel,kennel:${kennel.kennelCode}&title={URL-ENCODED TITLE}&body={URL-ENCODED BODY}
-\`\`\`
+**Profile bundle rule:** if you find ≥2 missing kennel-profile fields (founded year, logo, social links, hash cash, etc.), file ONE issue titled \`${kennel.shortName} — Profile bundle: <comma-separated fields>\`. Don't open separate issues per field — recent rounds (PR #1116, PR #974, issues #1029/#1019/#1011) consolidated 5–7 micro-issues into single bundles, so file in the bundled shape from the start.
 
-**Option 2 (fallback):** Output the finding in this format and the admin will file it:
+**Root-cause bundle rule:** if the same artifact (trailing-dash title, leaked CTA text, mis-extracted field) shows up across N events, file ONE issue with a sample event link plus a count — not N issues. Examples to mirror: #756 (Moooouston trailing-dash, 1 issue covered all events), #1060 (Space City trailing-colon).
 
-### [Kennel] — [Issue Category]
-* **HashTracks Event URL:** [link]
-* **Source URL:** [link]
-* **Suspected Adapter:** [source type]
-* **Field(s) Affected:** [field name]
-* **Current Extracted Value:** "[exact text from the HashTracks page, verbatim]"
-* **Expected Value:** "[verbatim text from the source — **not** a synthesized cleanup or inference. If the source says \"2FC Takes Fenton\", that's the expected value; don't 'clean it up' to \"2FC\" unless the source literally shows that string somewhere.]"
-* **Fix Hypothesis:** [brief guess on root cause]
+For each distinct root-cause finding:
+
+${renderFilingInstructions({ stream: "chrome-kennel", kennelLabel: kennel.kennelCode, transport })}
 
 ## When done
 
-Return to https://hashtracks.xyz/admin/audit and click **Mark deep dive complete** with a count of findings filed and a one-line summary.
+Submit a completion marker to the internal queue — the same non-publishing endpoint you used for findings. You do **not** need to visit \`/admin/audit\` or click anything in the UI. Replace the example \`findingsCount\` (3) and \`summary\` below with the real count you submitted for ${kennel.shortName} and a one-line summary.
+
+${renderSubmitEndpoint(transport)}
+
+\`\`\`json
+{
+  "kind": "completion",
+  "kennelCode": "${kennel.kennelCode}",
+  "findingsCount": 3,
+  "summary": "Checked sources; 3 findings submitted (2 missing hares, 1 stale title)."
+}
+\`\`\`
+
+Submit the completion even if you could not finish (for example, a source was unreachable): set \`findingsCount\` to what you actually submitted and start the summary with \`PARTIAL:\` and the reason. Otherwise the rotation stays stuck on this kennel. A full completion later the same day replaces a partial one.
+
+A \`{ "data": { "recorded": true } }\` response means the deep dive is recorded server-side and ${kennel.shortName} advances in the rotation. (A \`"deepDive": "already-recorded"\` response just means it was already credited today — that's fine, don't resubmit.)
 `;
 }

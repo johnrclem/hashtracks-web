@@ -1,15 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { buildRawEvent } from "@/test/factories";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { buildRawEvent, buildPrismaUniqueViolation } from "@/test/factories";
+import { composeUtcStart } from "@/lib/timezone";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
     source: { findUnique: vi.fn(), update: vi.fn() },
     sourceKennel: { findMany: vi.fn() },
-    rawEvent: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
-    event: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    eventLink: { upsert: vi.fn() },
-    kennel: { findUnique: vi.fn() },
+    rawEvent: { findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    event: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    eventKennel: { create: vi.fn(), upsert: vi.fn() },
+    eventLink: { upsert: vi.fn(), createMany: vi.fn() },
+    kennel: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn() },
     $executeRaw: vi.fn().mockResolvedValue(0),
+    $queryRaw: vi.fn().mockResolvedValue([]),
     $transaction: vi.fn(),
   },
 }));
@@ -18,17 +21,26 @@ vi.mock("./fingerprint", () => ({
   generateFingerprint: vi.fn(() => "fp_abc123"),
 }));
 
-vi.mock("./kennel-resolver", () => ({
-  resolveKennelTag: vi.fn(),
-  clearResolverCache: vi.fn(),
-}));
+vi.mock("./kennel-resolver", () => {
+  const resolveKennelTag = vi.fn();
+  return {
+    resolveKennelTag,
+    // Route through the mocked single-tag resolver so per-test
+    // mockResolve.mockImplementation() drives both code paths.
+    resolveKennelTags: vi.fn(async (tags: string[], sourceId?: string) =>
+      Promise.all(tags.map((t) => resolveKennelTag(t, sourceId))),
+    ),
+    clearResolverCache: vi.fn(),
+    describeUnmatched: vi.fn((tag: string) => `Create kennel or alias for "${tag}"`),
+  };
+});
 
 vi.mock("@/lib/geo", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/geo")>();
   return {
     ...actual,
     extractCoordsFromMapsUrl: vi.fn(() => null),
-    geocodeAddress: vi.fn(async () => null),
+    geocodeVenue: vi.fn(async () => null),
     resolveShortMapsUrl: vi.fn(async () => null),
     reverseGeocode: vi.fn(async () => null),
     parseDMSFromLocation: vi.fn(() => null),
@@ -37,14 +49,48 @@ vi.mock("@/lib/geo", async (importOriginal) => {
 });
 
 import { prisma } from "@/lib/db";
+import { Prisma } from "@/generated/prisma/client";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag } from "./kennel-resolver";
-import { processRawEvents, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds } from "./merge";
+import { processRawEvents, simulateBackfillMerge, prepareRowForMerge, CreateOnlyViolation, BackfillRowRejected, type MatchPath, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, resolveUpdatedTitle, isReplaceableDefaultTitle, isDayNumberFallbackTitle, normalizeThemeTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds, isAdminLocked, isImplausibleEndTime, hasConflictingRunNumber, venueTextChanged } from "./merge";
 
 const mockSourceFind = vi.mocked(prisma.source.findUnique);
 const _mockSourceUpdate = vi.mocked(prisma.source.update);
-const mockSourceKennelFind = vi.mocked(prisma.sourceKennel.findMany);
-const mockRawEventFind = vi.mocked(prisma.rawEvent.findFirst);
+// Compat shim: tests historically seeded the per-event dedup query by mocking
+// `prisma.rawEvent.findFirst`. The N+1 fix in `merge.ts` collapsed that into a
+// single per-batch `prisma.rawEvent.findMany` prefetch (Sentry JAVASCRIPT-NEXTJS-3).
+// This shim preserves the legacy `mockResolvedValueOnce({...})` interface by
+// translating each seeded value into a one-element findMany result keyed by the
+// mocked fingerprint. `null` (no dedup hit) translates to an empty array.
+type DedupSeed = { id: string; processed: boolean; eventId?: string | null } | null;
+// The mocked `generateFingerprint` returns "fp_abc123" by default (see vi.mock above);
+// tests that override that don't seed the dedup map, so this constant is safe.
+const DEFAULT_MOCK_FINGERPRINT = "fp_abc123";
+function seedDedup(value: DedupSeed): unknown[] {
+  if (!value) return [];
+  return [{ fingerprint: DEFAULT_MOCK_FINGERPRINT, eventId: null, ...value }];
+}
+const mockRawEventFind = {
+  mockResolvedValueOnce(value: DedupSeed) {
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce(seedDedup(value) as never);
+    return this;
+  },
+  mockResolvedValue(value: DedupSeed) {
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValue(seedDedup(value) as never);
+    return this;
+  },
+  // NOTE: rejection now aborts the entire `processRawEvents` call (the
+  // prefetch runs once, before the per-event try/catch), not a single
+  // iteration. To simulate per-event failure use `mockRawEventCreate`.
+  mockRejectedValueOnce(err: Error) {
+    vi.mocked(prisma.rawEvent.findMany).mockRejectedValueOnce(err);
+    return this;
+  },
+  mockRejectedValue(err: Error) {
+    vi.mocked(prisma.rawEvent.findMany).mockRejectedValue(err);
+    return this;
+  },
+};
 const mockRawEventCreate = vi.mocked(prisma.rawEvent.create);
 const mockRawEventUpdate = vi.mocked(prisma.rawEvent.update);
 const mockEventFindMany = vi.mocked(prisma.event.findMany);
@@ -53,13 +99,89 @@ const mockEventUpdate = vi.mocked(prisma.event.update);
 const mockResolve = vi.mocked(resolveKennelTag);
 const mockFingerprint = vi.mocked(generateFingerprint);
 
+// Typed factories for new tests — let call sites pass `eventRow("evt_x")`
+// instead of `eventRow("evt_x")`. The cast inside is structurally
+// necessary (Event has 30+ fields the mock doesn't populate); isolating it
+// here keeps each call site cast-free and quiets Sonar S4325.
+type EventCreateReturn = Awaited<ReturnType<typeof prisma.event.create>>;
+type SourceFindReturn = Awaited<ReturnType<typeof prisma.source.findUnique>>;
+type RawEventFindUniqueReturn = Awaited<ReturnType<typeof prisma.rawEvent.findUnique>>;
+type EventFindUniqueReturn = Awaited<ReturnType<typeof prisma.event.findUnique>>;
+type RawEventCreateReturn = Awaited<ReturnType<typeof prisma.rawEvent.create>>
+
+function eventRow(id: string, overrides?: Record<string, unknown>): EventCreateReturn {
+  return { id, ...overrides } as unknown as EventCreateReturn;
+}
+
+function sourceRow(overrides: Record<string, unknown>): SourceFindReturn {
+  return overrides as unknown as SourceFindReturn;
+}
+
+/** Mock return for `prisma.rawEvent.findUnique` in race-window tests. The
+ *  full Prisma payload has dozens of columns; the race-window catch only
+ *  reads `id`, `fingerprint`, `processed`, `eventId` via
+ *  `RAW_EVENT_DEDUP_SELECT`, so a partial row is sufficient. Factory keeps
+ *  the `as unknown as` cast on a single line (Sonar S4325). */
+function rawEventWinner(overrides: {
+  id: string;
+  fingerprint: string;
+  processed: boolean;
+  eventId: string | null;
+}): RawEventFindUniqueReturn {
+  return overrides as unknown as RawEventFindUniqueReturn;
+}
+
+/** Mock return for `prisma.event.findUnique` in race-window tests — the
+ *  caller only reads `id`, `kennelId`, `trustLevel`. Same shape rationale
+ *  as `rawEventWinner`. */
+function eventWinner(overrides: {
+  id: string;
+  kennelId: string;
+  trustLevel: number;
+}): EventFindUniqueReturn {
+  return overrides as unknown as EventFindUniqueReturn;
+}
+
+/** Mock return for `prisma.rawEvent.create()` in race-window tests — the
+ *  caller only reads `id` from the resolved row (see merge.ts:`rawEvent.id`
+ *  usage). Same shape rationale as `rawEventWinner`. */
+function rawEventCreated(id: string): RawEventCreateReturn {
+  return { id } as unknown as RawEventCreateReturn;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mockSourceFind.mockResolvedValue({ trustLevel: 5, type: "HTML_SCRAPER" } as never);
-  mockSourceKennelFind.mockResolvedValue([{ kennelId: "kennel_1" }] as never);
+  // `vi.clearAllMocks()` clears call history but does NOT drain `mockResolvedValueOnce`
+  // queues. Drain `prisma.rawEvent.findMany` explicitly because the dedup-prefetch
+  // path (Sentry JAVASCRIPT-NEXTJS-3 fix) added a new findMany call inside
+  // `processRawEvents` that would consume any leftover Once entry from a
+  // preceding test, scrambling the ordering for tests that seed multiple Onces.
+  vi.mocked(prisma.rawEvent.findMany).mockReset();
+  // Same Once-queue hygiene for `event.findMany` — `ensureKennelEventCache`
+  // (issue #1287) added a per-kennel prefetch that runs before the
+  // disambiguation lookup, so any leftover `mockResolvedValueOnce` from a
+  // preceding test would now be consumed by the prefetch instead of the
+  // intended caller.
+  vi.mocked(prisma.event.findMany).mockReset();
+  // Fingerprint mock impl can leak across tests because `vi.clearAllMocks()`
+  // clears call history but does NOT restore the factory's default. A test
+  // that swaps in a per-event `mockImplementation` (e.g. unique fingerprints
+  // for batch-size assertions) would otherwise poison every subsequent test
+  // that relies on the "fp_abc123" default.
+  mockFingerprint.mockReset();
+  mockFingerprint.mockReturnValue(DEFAULT_MOCK_FINGERPRINT);
+  mockSourceFind.mockResolvedValue({
+    trustLevel: 5,
+    type: "HTML_SCRAPER",
+    kennels: [{ kennelId: "kennel_1" }],
+  } as never);
   mockRawEventCreate.mockResolvedValue({ id: "raw_1" } as never);
   mockRawEventUpdate.mockResolvedValue({} as never);
+  // Default fuzzy probe's same-source RawEvent lookup to empty so existing
+  // tests are unaffected; per-test overrides exercise the same-source guard.
+  vi.mocked(prisma.rawEvent.findMany).mockResolvedValue([] as never);
   vi.mocked(prisma.eventLink.upsert).mockResolvedValue({} as never);
+  vi.mocked(prisma.eventLink.createMany).mockResolvedValue({ count: 0 });
   mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
   // recomputeCanonical calls findMany once per successful upsert AFTER the
   // existing disambiguation findMany. Tests queue responses for the first
@@ -67,10 +189,107 @@ beforeEach(() => {
   // recomputeCanonical early-exits on length 0 and doesn't consume the
   // next test's queued response.
   mockEventFindMany.mockResolvedValue([] as never);
-  vi.mocked(prisma.$transaction).mockResolvedValue([] as never);
+  // Same-sourceUrl date-correction probe (#1613 / #1648) defaults to "no match"
+  // so existing tests are unaffected; per-test overrides exercise the
+  // correction path itself.
+  vi.mocked(prisma.event.findFirst).mockResolvedValue(null);
+  vi.mocked(prisma.eventKennel.create).mockResolvedValue({} as never);
+  // $transaction supports two call shapes: array of ops (returns Promise.all)
+  // and callback (invoked with the tx client). The dual-write helper added
+  // in #1023 step 2 uses the callback form, so we route through to the
+  // top-level prisma mock for tests that assert on prisma.event.create etc.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  vi.mocked(prisma.$transaction).mockImplementation((input: any) => {
+    if (typeof input === "function") return input(prisma);
+    return Promise.all(input);
+  });
 });
 
 describe("processRawEvents", () => {
+  it("dedup prefetch issues exactly one rawEvent.findMany for the whole batch (Sentry JAVASCRIPT-NEXTJS-3)", async () => {
+    // Regression test: the merge loop previously called `prisma.rawEvent.findFirst`
+    // once per incoming event (Sentry flagged this as N+1). The fix collapses the
+    // dedup into a single `rawEvent.findMany({ fingerprint: { in: [...] } })`
+    // before the loop. Lock that in so no future change reintroduces the N+1.
+    const findManyMock = vi.mocked(prisma.rawEvent.findMany);
+    findManyMock.mockReset();
+    // Default empty return covers the prefetch and any in-loop fuzzy probes.
+    findManyMock.mockResolvedValue([] as never);
+    mockEventFindMany.mockResolvedValue([] as never);
+    mockEventCreate.mockResolvedValue({ id: "evt" } as never);
+    // Queue exactly N=3 one-shot returns so no leftover Once entries can bleed
+    // into the next test — `vi.clearAllMocks()` does not drain queues.
+    mockFingerprint
+      .mockReturnValueOnce("fp_a")
+      .mockReturnValueOnce("fp_b")
+      .mockReturnValueOnce("fp_c");
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-02" }),
+      buildRawEvent({ date: "2026-04-03" }),
+    ]);
+
+    // Find the prefetch call — it's the one keyed by `fingerprint: { in: [...] }`.
+    const dedupCalls = findManyMock.mock.calls.filter(
+      ([args]) => (args as { where?: { fingerprint?: { in?: unknown } } })?.where?.fingerprint?.in !== undefined,
+    );
+    expect(dedupCalls).toHaveLength(1);
+    expect(dedupCalls[0][0]).toMatchObject({
+      where: { sourceId: "src_1", fingerprint: { in: ["fp_a", "fp_b", "fp_c"] } },
+    });
+  });
+
+  it("isolates fingerprint-precompute errors per event (one bad event does not abort the batch)", async () => {
+    // Regression for the Codex P1 in PR #1280: precomputing fingerprints
+    // outside the per-event try/catch must not abort the whole batch when
+    // one event throws. The bad event records a merge error; the good one
+    // proceeds.
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_good"));
+    mockRawEventCreate.mockResolvedValueOnce({ id: "raw_good" } as never);
+    // First event: fingerprint throws. Second event: fingerprint succeeds.
+    mockFingerprint
+      .mockImplementationOnce(() => { throw new Error("malformed event"); })
+      .mockReturnValueOnce("fp_good");
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-02" }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.eventErrors).toBe(1);
+    expect(result.mergeErrorDetails).toEqual([
+      { fingerprint: "<fingerprint-error>", reason: "malformed event" },
+    ]);
+  });
+
+  it("treats a duplicate fingerprint within the same batch as a dedup hit (in-memory write-back)", async () => {
+    // Two events fingerprint to the same value. The first creates a new RawEvent;
+    // the second iteration must see the just-created row via the in-memory map
+    // and treat it as a duplicate — no second canonical Event is created.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_first"));
+    // mockReturnValueOnce (not mockReturnValue) so the implementation override
+    // doesn't persist into the next test's default fingerprint.
+    mockFingerprint.mockReturnValueOnce("fp_dup").mockReturnValueOnce("fp_dup");
+    mockRawEventCreate.mockResolvedValueOnce({ id: "raw_first" } as never);
+    // refreshExistingEvent on the dup-iter path reads the canonical event;
+    // returning null short-circuits the refresh so the test focuses on dedup.
+    vi.mocked(prisma.event.findUnique).mockResolvedValue(null as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-01" }),
+    ]);
+    expect(result.created).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(mockRawEventCreate).toHaveBeenCalledTimes(1);
+  });
+
   it("skips event when fingerprint already exists (processed)", async () => {
     mockRawEventFind.mockResolvedValueOnce({ id: "existing", processed: true, eventId: "evt_1" } as never);
     const result = await processRawEvents("src_1", [buildRawEvent()]);
@@ -81,7 +300,7 @@ describe("processRawEvents", () => {
   it("re-processes orphaned RawEvent (processed=false, eventId=null) after admin delete", async () => {
     mockRawEventFind.mockResolvedValueOnce({ id: "existing", processed: false, eventId: null } as never);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_new" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
     const result = await processRawEvents("src_1", [buildRawEvent()]);
     expect(result.created).toBe(1);
     expect(result.skipped).toBe(0);
@@ -90,16 +309,92 @@ describe("processRawEvents", () => {
   it("creates new canonical event", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     const result = await processRawEvents("src_1", [buildRawEvent()]);
     expect(result.created).toBe(1);
     expect(mockEventCreate).toHaveBeenCalledTimes(1);
-    expect(mockRawEventUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ processed: true, eventId: "evt_1" }),
+    // The mark-processed write is now batched into one raw SQL after the
+    // loop (see the "batches the mark-processed flush" describe block at
+    // the bottom of this file).
+  });
+
+  it("dual-writes primary EventKennel alongside the new Event (#1023 step 2)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce({ id: "evt_dw", kennelId: "kennel_1" } as never);
+
+    await processRawEvents("src_1", [buildRawEvent()]);
+
+    // Nested write: event.create receives an `eventKennels: { create: ... }`
+    // payload so Prisma writes both rows in one round-trip.
+    expect(mockEventCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        kennelId: "kennel_1",
+        eventKennels: { create: { kennelId: "kennel_1", isPrimary: true } },
       }),
-    );
+    });
+  });
+
+  describe("secondary co-host EventKennel writes (#1023 step 3)", () => {
+    // The current adapter codemod emits `kennelTags: [singleTag]` everywhere
+    // — multi-tag emission is gated to step 4's `matchConfigPatterns`
+    // arrayification. These tests synthesize multi-tag input directly via
+    // buildRawEvent to lock in the secondary-write behavior NOW so step 4
+    // doesn't have to be the first real exercise of the path.
+    beforeEach(() => {
+      vi.mocked(prisma.eventKennel.upsert).mockResolvedValue({} as never);
+    });
+
+    it("writes secondary EventKennel rows for each additional resolved tag", async () => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([] as never);
+      mockEventCreate.mockResolvedValueOnce({ id: "evt_co", kennelId: "kennel_1" } as never);
+      // Primary "primary" → kennel_1; secondary "co-host" → kennel_2
+      mockResolve.mockReset();
+      mockResolve.mockImplementation(async (tag: string) => {
+        if (tag === "co-host") return { kennelId: "kennel_2", matched: true };
+        return { kennelId: "kennel_1", matched: true };
+      });
+
+      await processRawEvents("src_1", [buildRawEvent({ kennelTags: ["primary", "co-host"] })]);
+
+      expect(vi.mocked(prisma.eventKennel.upsert)).toHaveBeenCalledWith({
+        where: { eventId_kennelId: { eventId: "evt_co", kennelId: "kennel_2" } },
+        create: { eventId: "evt_co", kennelId: "kennel_2", isPrimary: false },
+        update: {},
+      });
+    });
+
+    it("skips a secondary tag that resolves to the primary kennel (no duplicate)", async () => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([] as never);
+      mockEventCreate.mockResolvedValueOnce({ id: "evt_dup", kennelId: "kennel_1" } as never);
+      // Both tags resolve to the same kennel_1 — secondary upsert must NOT fire.
+      mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
+
+      await processRawEvents("src_1", [buildRawEvent({ kennelTags: ["alias-a", "alias-b"] })]);
+
+      expect(vi.mocked(prisma.eventKennel.upsert)).not.toHaveBeenCalled();
+    });
+
+    it("skips an unresolved secondary tag without failing the event", async () => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([] as never);
+      mockEventCreate.mockResolvedValueOnce({ id: "evt_unmatched", kennelId: "kennel_1" } as never);
+      mockResolve.mockReset();
+      mockResolve.mockImplementation(async (tag: string) => {
+        if (tag === "unknown") return { kennelId: null, matched: false };
+        return { kennelId: "kennel_1", matched: true };
+      });
+
+      const result = await processRawEvents("src_1", [
+        buildRawEvent({ kennelTags: ["primary", "unknown"] }),
+      ]);
+
+      expect(result.created).toBe(1);
+      expect(vi.mocked(prisma.eventKennel.upsert)).not.toHaveBeenCalled();
+    });
   });
 
   it("updates existing event when trust level is >=", async () => {
@@ -112,35 +407,558 @@ describe("processRawEvents", () => {
     expect(mockEventUpdate).toHaveBeenCalled();
   });
 
+  it("persists locationStreet on its own when adapter emits address-only (#1579 OKissMe)", async () => {
+    // OKissMe H3 has rows where `Location` (col D) is blank but `Address`
+    // (col E) is populated — and vice versa. The merge UPDATE path must
+    // accept `locationStreet` independently of `location`. Pre-fix the
+    // locationStreet write was nested inside the `event.location !== undefined`
+    // branch, so address-only updates silently dropped the street.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_addr_only",
+      trustLevel: 5,
+      locationName: "Orlando",
+      locationStreet: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    // Address-only update: `location` undefined (preserve existing
+    // locationName), but `locationStreet` defined.
+    await processRawEvents("src_1", [buildRawEvent({
+      location: undefined,
+      locationStreet: "215 Chapin St, Ann Arbor, MI, 48103",
+    })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_addr_only",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    expect(data).toHaveProperty(
+      "locationStreet",
+      "215 Chapin St, Ann Arbor, MI, 48103",
+    );
+    // locationName must NOT have been touched — `location: undefined` means
+    // preserve.
+    expect(data.locationName).toBeUndefined();
+  });
+
+  it("explicit-clears stale locationName / haresText / coords / city when adapter emits null (#1516/#1521 WS6)", async () => {
+    // Pre-WS6, an adapter passing `location: undefined` made the merge UPDATE
+    // skip the field — so a previously stored "Monday night - 4pm" (Auckland
+    // Hussies #1516) or "Hare required!" (Capital H3 #1521) survived
+    // indefinitely. WS6 lets adapters emit `null` to force a clear. The clear
+    // must also propagate to lat/lng + locationCity so a row that lost its
+    // venue doesn't keep a stale pin pointing at the old address (Codex
+    // round-2 finding).
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_clear",
+      trustLevel: 5,
+      locationName: "stale annotation",
+      locationStreet: "6 Stale Street",
+      locationAddress: "https://maps.example.com/stale",
+      haresText: "Hare required!",
+      latitude: -36.85,
+      longitude: 174.77,
+      locationCity: "Auckland",
+    }] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ location: null, hares: null })]);
+
+    expect(mockEventUpdate).toHaveBeenCalled();
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_clear",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    // Text fields cleared (the original Codex round-1 finding).
+    expect(data).toHaveProperty("locationName", null);
+    expect(data).toHaveProperty("locationStreet", null);
+    expect(data).toHaveProperty("haresText", null);
+    // Coords + city must also clear (Codex round-2 finding) so the event
+    // doesn't render a stale pin against the deleted address.
+    expect(data).toHaveProperty("latitude", null);
+    expect(data).toHaveProperty("longitude", null);
+    expect(data).toHaveProperty("locationCity", null);
+    // Map URL must also clear (Codex round-3 finding) so the UI can't link to
+    // the stale pin via `locationAddress`.
+    expect(data).toHaveProperty("locationAddress", null);
+  });
+
   it("does not full-update when trust level is lower, but enriches NULL fields", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     // Existing event has trust 8; source trust is 5. All user-facing fields
     // are null/undefined so the lower-trust enrichment path fills them.
     mockEventFindMany.mockResolvedValueOnce([{ id: "evt_1", trustLevel: 8 }] as never);
-    mockEventUpdate.mockResolvedValue({ id: "evt_1" } as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_1"));
 
     const result = await processRawEvents("src_1", [buildRawEvent()]);
     // updated is 1 (the matched-event counter at line 850). The enrichment
     // path fires an update call but doesn't double-count.
     expect(result.updated).toBe(1);
-    // The enrichment update should contain description/hares/location/startTime
-    // but NOT title, runNumber, or other full-update-only fields.
+    // The enrichment update fills NULL canonical fields: description/hares/
+    // location/startTime, and — since #2130 — title + runNumber when the
+    // canonical lacks them (the existing event here has null title/runNumber).
+    // It must still NOT do a full-update write like `trustLevel`.
     const enrichCall = mockEventUpdate.mock.calls.find(
       (call: unknown[]) => (call[0] as { data?: { description?: string } })?.data?.description,
     );
     expect(enrichCall).toBeDefined();
     const enrichData = (enrichCall![0] as { data: Record<string, unknown> }).data;
     expect(enrichData).toHaveProperty("description");
-    expect(enrichData).not.toHaveProperty("title");
-    expect(enrichData).not.toHaveProperty("runNumber");
+    // #2130 — title + runNumber backfill when the canonical's are null.
+    expect(enrichData).toHaveProperty("title", "Valentine's Day Trail");
+    expect(enrichData).toHaveProperty("runNumber", 2100);
     expect(enrichData).not.toHaveProperty("trustLevel");
+  });
+
+  it("higher-trust enrichment source writes coords onto a no-coords canonical event (NSWHHH dual-source)", async () => {
+    // NSWHHH ships two sources: the hareline sheet (trust 7, no venue/coords)
+    // and the website (trust 8, venue + map coords). When the higher-trust
+    // website merges, it takes the full-update path and writes lat/lng. (As of
+    // the enrichment-coords fix the lower-trust path also backfills coords — see
+    // the "lower-trust enrichment backfills coords" test below — but the
+    // higher-trust write is still exercised here.)
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 8,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_nsw",
+      trustLevel: 7,
+      locationName: null,
+      locationAddress: null,
+      latitude: null,
+      longitude: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_nsw"));
+
+    await processRawEvents("src_web", [buildRawEvent({
+      location: "Bay Road Reserve, Bay Rd, Waverton",
+      locationUrl: "https://maps.app.goo.gl/iiY2q5avvkBvBchS6",
+      latitude: -33.837524,
+      longitude: 151.196929,
+    })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_nsw",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    // Coords + map URL land (the whole point of the website source).
+    expect(data).toHaveProperty("latitude", -33.837524);
+    expect(data).toHaveProperty("longitude", 151.196929);
+    expect(data.locationAddress).toContain("maps.app.goo.gl");
+    // locationName lands too (sanitizeLocation may trim street fragments).
+    expect(data.locationName).toContain("Bay Road Reserve");
+  });
+
+  it("lower-trust enrichment backfills coords/map URL onto a coordless canonical event", async () => {
+    // The enrichment branch fills NULL canonical fields from a lower-trust source.
+    // Coords + map URL must enrich like locationName: a coord-bearing secondary
+    // (trust 5) should fill lat/lng/locationAddress when the higher-trust primary
+    // (trust 8) created the event without them — so dual-source kennels no longer
+    // have to make the coord source out-trust the other (the #1917 workaround).
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_coordless",
+      trustLevel: 8,
+      locationName: null,
+      locationAddress: null,
+      locationCity: null,
+      latitude: null,
+      longitude: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_coordless"));
+
+    await processRawEvents("src_low", [buildRawEvent({
+      location: "Bay Road Reserve, Waverton",
+      locationUrl: "https://maps.app.goo.gl/iiY2q5avvkBvBchS6",
+      latitude: -33.837524,
+      longitude: 151.196929,
+    })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_coordless",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    expect(data).toHaveProperty("latitude", -33.837524);
+    expect(data).toHaveProperty("longitude", 151.196929);
+    expect(data.locationAddress).toContain("maps.app.goo.gl");
+    // reverseGeocode is mocked to null in this file → locationCity not asserted.
+  });
+
+  it("lower-trust enrichment does NOT overwrite existing coords / map URL", async () => {
+    // Fill-only: when the canonical Event already has coords (from a higher-trust
+    // source), a lower-trust source with *different* coords must not clobber them
+    // — but it may still fill a genuinely-null field (here, description).
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_hascoords",
+      trustLevel: 8,
+      locationName: "Existing Venue",
+      locationAddress: "https://maps.example.com/existing",
+      locationCity: "Sydney",
+      latitude: -10,
+      longitude: 20,
+      description: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_hascoords"));
+
+    await processRawEvents("src_low", [buildRawEvent({
+      description: "A fresh write-up",
+      location: "Different Place",
+      locationUrl: "https://maps.app.goo.gl/different",
+      latitude: 51.5,
+      longitude: -0.12,
+    })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_hascoords",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    // The fillable null field is enriched...
+    expect(data).toHaveProperty("description", "A fresh write-up");
+    // ...but the existing higher-trust coords / map URL are NOT touched.
+    expect(data).not.toHaveProperty("latitude");
+    expect(data).not.toHaveProperty("longitude");
+    expect(data).not.toHaveProperty("locationAddress");
+  });
+
+  // #1950 — endTime + cost were the last two enrichable fields the lower-trust
+  // enrich branch omitted (the higher-trust full-update branch always wrote
+  // them). A lower-trust co-covering source must fill them when the higher-trust
+  // owner left them NULL — EWH3 #1521: Hash Rego (trust 8) carried cost "$10"
+  // but the trust-9 WordPress source owned the canonical with cost=null, so the
+  // $10 never surfaced. Fill-only: a non-NULL canonical value is never clobbered.
+  it.each([
+    ["cost", { cost: "$10" } as const, "$10"],
+    ["endTime", { endTime: "21:30" } as const, "21:30"],
+  ])("lower-trust enrichment fills a NULL canonical %s (#1950)", async (field, override, expected) => {
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Higher-trust owner (trust 8) left cost + endTime NULL; source is trust 5.
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_fill",
+      trustLevel: 8,
+      cost: null,
+      endTime: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_fill"));
+
+    await processRawEvents("src_low", [buildRawEvent(override)]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_fill",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    expect(data).toHaveProperty(field, expected);
+  });
+
+  it.each([
+    ["cost", { cost: "$10" } as const],
+    ["endTime", { endTime: "21:30" } as const],
+  ])("lower-trust enrichment does NOT override a non-NULL canonical %s (#1950)", async (field, override) => {
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Higher-trust owner (trust 8) already set cost + endTime; a NULL description
+    // guarantees the enrich update still fires so we can inspect its payload.
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_keep",
+      trustLevel: 8,
+      cost: "$5",
+      endTime: "20:00",
+      description: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_keep"));
+
+    await processRawEvents("src_low", [buildRawEvent(override)]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_keep",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    // The fillable NULL field (description) enriches, proving the update fired...
+    expect(data).toHaveProperty("description");
+    // ...but the non-NULL higher-trust value is left untouched.
+    expect(data).not.toHaveProperty(field);
+  });
+
+  // #2395 / Codex review — when a lower-trust source backfills BOTH a missing
+  // startTime and an endTime in one pass, the endTime guard must screen against
+  // the just-enriched start (13:30), not the still-null existing start. An
+  // inverted 13:30 → 09:00 pair must be rejected for endTime while startTime fills.
+  it("rejects an enriched endTime that inverts the same-pass enriched startTime (#2395)", async () => {
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Higher-trust owner left BOTH startTime and endTime NULL.
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_inv",
+      trustLevel: 8,
+      startTime: null,
+      endTime: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_inv"));
+
+    await processRawEvents("src_low", [buildRawEvent({ startTime: "13:30", endTime: "09:00" })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_inv",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    // startTime backfills, but the inverted endTime is rejected.
+    expect(data).toHaveProperty("startTime", "13:30");
+    expect(data).not.toHaveProperty("endTime");
+  });
+
+  it("lower-trust enrichment does NOT clobber an earlier same-batch fill (#1950 shared-cache patch)", async () => {
+    // Two lower-trust raws in ONE batch both match the same canonical (shared
+    // runNumber + startTime → the matcher re-matches the second onto the first).
+    // The first fills cost+endTime onto the NULL canonical; the second carries
+    // DIFFERENT values. Without patching the shared per-batch cache after the
+    // enrich UPDATE, the second raw reads the stale pre-fill row and clobbers
+    // the value — patchSharedEventCaches keeps the fill-only invariant honest.
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+    mockRawEventFind.mockResolvedValue(null);
+    // Higher-trust owner (trust 8) left cost + endTime NULL.
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_batch",
+      trustLevel: 8,
+      cost: null,
+      endTime: null,
+      startTime: "14:00",
+      runNumber: 2100,
+      sourceUrl: "https://example.com/#past",
+      title: "Trail",
+      description: null,
+      parentEventId: null,
+      isSeriesParent: false,
+    }] as never);
+    // Echo each enrich UPDATE back as the merged row so the shared-cache patch
+    // carries the filled value into the second raw's match.
+    mockEventUpdate.mockImplementation(((args: unknown) => {
+      const { where, data } = args as { where: { id: string }; data: Record<string, unknown> };
+      return eventRow(where.id, {
+        trustLevel: 8,
+        startTime: "14:00",
+        runNumber: 2100,
+        sourceUrl: "https://example.com/#past",
+        title: "Trail",
+        parentEventId: null,
+        isSeriesParent: false,
+        cost: null,
+        endTime: null,
+        description: null,
+        ...data,
+      });
+    }) as never);
+
+    await processRawEvents("src_low", [
+      buildRawEvent({ date: "2026-03-08", runNumber: 2100, startTime: "14:00", cost: "$10", endTime: "21:30", sourceUrl: "https://example.com/#past" }),
+      buildRawEvent({ date: "2026-03-08", runNumber: 2100, startTime: "14:00", cost: "$20", endTime: "22:30", sourceUrl: "https://example.com/#future" }),
+    ]);
+
+    const costWrites = mockEventUpdate.mock.calls.map(
+      (c: unknown[]) => (c[0] as { data: { cost?: unknown } }).data.cost,
+    );
+    // The first raw fills $10; the second's $20 must never reach the DB.
+    expect(costWrites).toContain("$10");
+    expect(costWrites).not.toContain("$20");
+  });
+
+  it("does NOT backfill coords/map URL when the lower-trust venue differs from the existing name (#1919)", async () => {
+    // Venue-compatibility gate: a fuzzy/stale lower-trust match carrying a
+    // DIFFERENT venue must not pin its coords under the higher-trust venue name
+    // (silent map/name mismatch — Codex adversarial review). Coords are null
+    // here, so ONLY the venue gate can block the backfill.
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_named",
+      trustLevel: 8,
+      locationName: "Higher-Trust Venue",
+      locationAddress: null,
+      locationCity: null,
+      latitude: null,
+      longitude: null,
+      description: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_named"));
+
+    await processRawEvents("src_low", [buildRawEvent({
+      description: "fresh writeup",
+      location: "A Totally Different Place",
+      locationUrl: "https://maps.app.goo.gl/different",
+      latitude: 51.5,
+      longitude: -0.12,
+    })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_named",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    // Other null fields still enrich...
+    expect(data).toHaveProperty("description", "fresh writeup");
+    // ...but the mismatched venue's coords / map URL are NOT attached, and the
+    // higher-trust venue name is left untouched.
+    expect(data).not.toHaveProperty("latitude");
+    expect(data).not.toHaveProperty("longitude");
+    expect(data).not.toHaveProperty("locationAddress");
+    expect(data).not.toHaveProperty("locationName");
+  });
+
+  it("resolves coords by geocoding the venue (not direct lat/lng) + fills map URL & locationCity", async () => {
+    // Exercises the resolveCoords path that derives coords from the venue string
+    // via geocodeVenue (not raw lat/lng), the map-URL backfill, and the
+    // reverse-geocode locationCity fill (CodeRabbit nitpick). Venue is null on
+    // the canonical → venue-compatible, so name + pin fill from this source.
+    // (extractCoordsFromMapsUrl is stubbed to null in this file, so the goo.gl
+    // URL yields no coords — coords must come from geocodeVenue.)
+    const { geocodeVenue, reverseGeocode } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce({ lat: 51.5, lng: -0.12, formattedAddress: "London, UK" } as never);
+    vi.mocked(reverseGeocode).mockResolvedValueOnce("London");
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_urlcoords",
+      trustLevel: 8,
+      locationName: null,
+      locationAddress: null,
+      locationCity: null,
+      latitude: null,
+      longitude: null,
+    }] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_urlcoords"));
+
+    await processRawEvents("src_low", [buildRawEvent({
+      location: "Some Venue",
+      locationUrl: "https://maps.app.goo.gl/somewhere",
+    })]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_urlcoords",
+    );
+    expect(update).toBeDefined();
+    const data = (update![0] as { data: Record<string, unknown> }).data;
+    expect(data).toHaveProperty("latitude", 51.5);
+    expect(data).toHaveProperty("longitude", -0.12);
+    expect(data.locationAddress).toContain("goo.gl");
+    expect(data).toHaveProperty("locationCity", "London");
+  });
+
+  it("lower-trust enrichment recomposes dateUtc when backfilling startTime (#1654)", async () => {
+    // SeaMon Trail #556 shape: higher-trust GSheets created the row without a
+    // startTime (so dateUtc = eventDate = UTC noon). Lower-trust GCal later
+    // enriches startTime="17:30" — pre-fix the enrichData included only
+    // startTime, leaving dateUtc stale at noon-UTC and producing the
+    // card/detail mismatch in the renderer. The fix recomposes dateUtc here.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Existing event: trust 8, no startTime, no timezone yet (timezone is set
+    // alongside dateUtc on the recompose so we exercise the timezone-write).
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_seamon", trustLevel: 8, startTime: null, timezone: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue({ id: "evt_seamon" } as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({
+        date: "2026-05-25",
+        startTime: "17:30",
+        // The test's source mock has trustLevel: 5, lower than the existing 8,
+        // forcing the enrichment branch.
+      }),
+    ]);
+    expect(result.updated).toBe(1);
+
+    const enrichCall = mockEventUpdate.mock.calls.find(
+      (call: unknown[]) => (call[0] as { data?: { startTime?: string } })?.data?.startTime === "17:30",
+    );
+    expect(enrichCall).toBeDefined();
+    const enrichData = (enrichCall![0] as { data: Record<string, unknown> }).data;
+    expect(enrichData.startTime).toBe("17:30");
+    expect(enrichData.dateUtc).toBeInstanceOf(Date);
+    // Composed UTC should NOT equal noon-UTC of the event date (the stale
+    // fallback). The exact value depends on the kennel's timezone; the
+    // critical assertion is "not equal to noon-UTC of the date".
+    const noonUtc = new Date("2026-05-25T12:00:00.000Z").getTime();
+    expect((enrichData.dateUtc as Date).getTime()).not.toBe(noonUtc);
+    // Timezone is written alongside dateUtc when existingEvent.timezone was null.
+    expect(enrichData).toHaveProperty("timezone");
+  });
+
+  it("lower-trust enrichment leaves dateUtc untouched when the existing row already has a startTime (#1654)", async () => {
+    // Don't trample a previously-correct dateUtc: when the canonical row
+    // already carries a startTime, enrichment must NOT backfill startTime
+    // (the `!existingEvent.startTime` guard) and therefore must NOT touch
+    // dateUtc either.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_existing", trustLevel: 8, startTime: "17:30", timezone: "America/Los_Angeles" },
+    ] as never);
+    mockEventUpdate.mockResolvedValue({ id: "evt_existing" } as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-05-25", startTime: "10:00" }),
+    ]);
+
+    // The startTime enrichment path should NOT fire (existing.startTime is
+    // already set), and consequently no dateUtc rewrite should be queued.
+    const dateUtcCall = mockEventUpdate.mock.calls.find(
+      (call: unknown[]) => "dateUtc" in ((call[0] as { data?: Record<string, unknown> })?.data ?? {}),
+    );
+    expect(dateUtcCall).toBeUndefined();
   });
 
   it("tracks unmatched kennel tags", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockResolve.mockResolvedValueOnce({ kennelId: null, matched: false });
 
-    const result = await processRawEvents("src_1", [buildRawEvent({ kennelTag: "UNKNOWN" })]);
+    const result = await processRawEvents("src_1", [buildRawEvent({ kennelTags: ["UNKNOWN" ]})]);
     expect(result.unmatched).toEqual(["UNKNOWN"]);
   });
 
@@ -149,20 +967,24 @@ describe("processRawEvents", () => {
     mockResolve.mockResolvedValue({ kennelId: null, matched: false });
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "UNKNOWN" }),
-      buildRawEvent({ kennelTag: "UNKNOWN" }),
+      buildRawEvent({ kennelTags: ["UNKNOWN" ]}),
+      buildRawEvent({ kennelTags: ["UNKNOWN" ]}),
     ]);
     expect(result.unmatched).toEqual(["UNKNOWN"]);
   });
 
   it("continues processing after individual event error", async () => {
-    // First event: fingerprint lookup throws
-    mockRawEventFind.mockRejectedValueOnce(new Error("DB error"));
-    // Second event: succeeds
-    mockRawEventFind.mockResolvedValueOnce(null);
+    // Dedup prefetch returns no matches for either fingerprint — both events
+    // are new and pass into `processNewRawEvent`. The first iteration's
+    // RawEvent insert throws; the per-event try/catch in `processRawEvents`
+    // must swallow it and let the second iteration proceed. (The pre-N+1-fix
+    // version of this test threw from `findFirst` per iteration; that path no
+    // longer exists — dedup is now a single batch prefetch outside the loop.)
+    mockRawEventFind.mockResolvedValue(null);
+    mockRawEventCreate.mockRejectedValueOnce(new Error("DB error"));
+    mockRawEventCreate.mockResolvedValueOnce({ id: "raw_2" } as never);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
-    // Need unique fingerprints
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
     mockFingerprint.mockReturnValueOnce("fp_1").mockReturnValueOnce("fp_2");
 
     const result = await processRawEvents("src_1", [
@@ -178,13 +1000,14 @@ describe("processRawEvents", () => {
       created: 0, createdEventIds: [], updated: 0, skipped: 0, blocked: 0, restored: 0,
       unmatched: [], blockedTags: [], eventErrors: 0, eventErrorMessages: [],
       mergeErrorDetails: [], sampleBlocked: [], sampleSkipped: [],
+      archiveCutoffDropped: 0, archiveCorrectionSkipped: 0,
     });
   });
 
   it("parses date correctly as UTC noon", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     await processRawEvents("src_1", [buildRawEvent({ date: "2026-02-14" })]);
 
@@ -200,22 +1023,23 @@ describe("processRawEvents", () => {
     mockEventFindMany.mockResolvedValueOnce([{ id: "evt_existing", trustLevel: 3 }] as never);
     mockEventUpdate.mockResolvedValueOnce({} as never);
 
-    await processRawEvents("src_1", [buildRawEvent()]);
-    expect(mockRawEventUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ processed: true, eventId: "evt_existing" }),
-      }),
-    );
+    const result = await processRawEvents("src_1", [buildRawEvent()]);
+    expect(result.updated).toBe(1);
+    // The mark-processed write is now batched (see the dedicated test below).
   });
 
   it("never writes locationCity for HARRIER_CENTRAL sources on create (#471)", async () => {
-    mockSourceFind.mockResolvedValue({ trustLevel: 5, type: "HARRIER_CENTRAL" } as never);
+    mockSourceFind.mockResolvedValue({
+      trustLevel: 5,
+      type: "HARRIER_CENTRAL",
+      kennels: [{ kennelId: "kennel_1" }],
+    } as never);
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_new" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
 
     await processRawEvents("src_1", [
-      buildRawEvent({ location: "Sobu line, West exit", kennelTag: "tokyo-h3" }),
+      buildRawEvent({ location: "Sobu line, West exit", kennelTags: ["tokyo-h3" ]}),
     ]);
 
     expect(mockEventCreate).toHaveBeenCalledWith(
@@ -262,7 +1086,11 @@ describe("processRawEvents", () => {
     // On UPDATE we never touch locationCity for canonical-location sources. If a non-HC
     // source previously populated city for this canonical event (cross-source merge),
     // an HC scrape must not wipe it.
-    mockSourceFind.mockResolvedValue({ trustLevel: 5, type: "HARRIER_CENTRAL" } as never);
+    mockSourceFind.mockResolvedValue({
+      trustLevel: 5,
+      type: "HARRIER_CENTRAL",
+      kennels: [{ kennelId: "kennel_1" }],
+    } as never);
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
       { id: "evt_existing", trustLevel: 5, locationCity: "Tokyo" },
@@ -270,7 +1098,7 @@ describe("processRawEvents", () => {
     mockEventUpdate.mockResolvedValueOnce({} as never);
 
     await processRawEvents("src_1", [
-      buildRawEvent({ location: "Sobu line, West exit", kennelTag: "tokyo-h3" }),
+      buildRawEvent({ location: "Sobu line, West exit", kennelTags: ["tokyo-h3" ]}),
     ]);
 
     const updateCall = mockEventUpdate.mock.calls[0]?.[0] as { data: Record<string, unknown> };
@@ -285,7 +1113,7 @@ describe("source-kennel guard", () => {
     mockResolve.mockResolvedValueOnce({ kennelId: "kennel_other", matched: true });
     // Source is only linked to kennel_1 (default mock)
 
-    const result = await processRawEvents("src_1", [buildRawEvent({ kennelTag: "OtherH3" })]);
+    const result = await processRawEvents("src_1", [buildRawEvent({ kennelTags: ["OtherH3" ]})]);
     expect(result.blocked).toBe(1);
     expect(result.blockedTags).toEqual(["OtherH3"]);
     expect(result.created).toBe(0);
@@ -295,7 +1123,7 @@ describe("source-kennel guard", () => {
   it("allows event when resolved kennel IS linked to source", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
     // kennel_1 is in the linked set (default mock)
 
     const result = await processRawEvents("src_1", [buildRawEvent()]);
@@ -309,35 +1137,52 @@ describe("source-kennel guard", () => {
     mockFingerprint.mockReturnValueOnce("fp_1").mockReturnValueOnce("fp_2");
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "OtherH3" }),
-      buildRawEvent({ kennelTag: "OtherH3" }),
+      buildRawEvent({ kennelTags: ["OtherH3" ]}),
+      buildRawEvent({ kennelTags: ["OtherH3" ]}),
     ]);
     expect(result.blocked).toBe(2);
     expect(result.blockedTags).toEqual(["OtherH3"]);
   });
 
-  it("fetches SourceKennel links only once per batch", async () => {
+  it("fetches source metadata + linked kennels in a single query per batch", async () => {
+    // Issue #1288: source + sourceKennel reads were collapsed via Prisma
+    // `include`. The merge pipeline must hit the database once for source
+    // metadata regardless of batch size, and the request must pull the
+    // linked `kennels` relation in the same round-trip.
     mockRawEventFind.mockResolvedValue(null);
     mockEventFindMany.mockResolvedValue([] as never);
-    mockEventCreate.mockResolvedValue({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValue(eventRow("evt_1"));
     mockFingerprint.mockReturnValueOnce("fp_1").mockReturnValueOnce("fp_2");
 
     await processRawEvents("src_1", [
       buildRawEvent({ date: "2026-02-14" }),
       buildRawEvent({ date: "2026-02-15" }),
     ]);
-    expect(mockSourceKennelFind).toHaveBeenCalledTimes(1);
+    expect(mockSourceFind).toHaveBeenCalledTimes(1);
+    expect(mockSourceFind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "src_1" },
+        select: expect.objectContaining({
+          kennels: { select: { kennelId: true } },
+        }),
+      }),
+    );
   });
 });
 
 describe("mergeErrorDetails", () => {
   it("populates mergeErrorDetails with fingerprint and reason on error", async () => {
-    mockRawEventFind.mockRejectedValueOnce(new Error("DB connection lost"));
-    // generateFingerprint is called twice: once at line 53, once in catch block at line 200
+    // Dedup prefetch returns empty (event is new), then `rawEvent.create` inside
+    // `processNewRawEvent` throws — exercises the per-event try/catch in
+    // `processRawEvents` that records mergeErrorDetails. (Pre-N+1-fix this test
+    // simulated a per-event `findFirst` rejection; that query path is gone now.)
+    mockRawEventFind.mockResolvedValue(null);
+    mockRawEventCreate.mockRejectedValueOnce(new Error("DB connection lost"));
+    // generateFingerprint is called twice: once during prefetch, once in the loop
     mockFingerprint.mockReturnValueOnce("fp_error_event").mockReturnValueOnce("fp_error_event");
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ date: "2026-03-01", kennelTag: "TestH3" }),
+      buildRawEvent({ date: "2026-03-01", kennelTags: ["TestH3" ]}),
     ]);
 
     expect(result.eventErrors).toBe(1);
@@ -347,11 +1192,14 @@ describe("mergeErrorDetails", () => {
   });
 
   it("caps mergeErrorDetails at 50 entries", async () => {
-    // Create 55 events that all fail
+    // Create 55 events that all fail. With the dedup prefetch outside the loop,
+    // we simulate per-iteration failure by rejecting `rawEvent.create` instead
+    // of the (now batched) dedup query.
     const events = Array.from({ length: 55 }, (_, i) =>
       buildRawEvent({ date: `2026-03-${String(i + 1).padStart(2, "0")}` }),
     );
-    mockRawEventFind.mockRejectedValue(new Error("Repeated failure"));
+    mockRawEventFind.mockResolvedValue(null);
+    mockRawEventCreate.mockRejectedValue(new Error("Repeated failure"));
 
     const result = await processRawEvents("src_1", events);
     expect(result.mergeErrorDetails!.length).toBe(50);
@@ -364,8 +1212,8 @@ describe("mergeErrorDetails", () => {
     mockFingerprint.mockReturnValueOnce("fp_1").mockReturnValueOnce("fp_2");
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "UnknownH3", date: "2026-03-01" }),
-      buildRawEvent({ kennelTag: "UnknownH3", date: "2026-03-02" }),
+      buildRawEvent({ kennelTags: ["UnknownH3"], date: "2026-03-01" }),
+      buildRawEvent({ kennelTags: ["UnknownH3"], date: "2026-03-02" }),
     ]);
 
     expect(result.sampleSkipped!.length).toBe(2);
@@ -380,7 +1228,7 @@ describe("mergeErrorDetails", () => {
     vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({ shortName: "OtherH3" } as never);
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "OtherH3" }),
+      buildRawEvent({ kennelTags: ["OtherH3" ]}),
     ]);
 
     expect(result.sampleBlocked!.length).toBe(1);
@@ -395,7 +1243,7 @@ describe("mergeErrorDetails", () => {
     mockResolve.mockResolvedValueOnce({ kennelId: null, matched: false });
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "UnknownH3", date: "2026-03-01" }),
+      buildRawEvent({ kennelTags: ["UnknownH3"], date: "2026-03-01" }),
     ]);
 
     // Event is re-processed but fails kennel resolution
@@ -409,7 +1257,7 @@ describe("mergeErrorDetails", () => {
     vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({ shortName: "OtherH3" } as never);
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "OtherH3", date: "2026-03-01" }),
+      buildRawEvent({ kennelTags: ["OtherH3"], date: "2026-03-01" }),
     ]);
 
     // Event is re-processed but blocked by source-kennel guard — counts as blocked
@@ -421,7 +1269,7 @@ describe("mergeErrorDetails", () => {
     mockRawEventFind.mockResolvedValueOnce({ id: "raw_existing", processed: true } as never);
 
     const result = await processRawEvents("src_1", [
-      buildRawEvent({ kennelTag: "NYCH3", date: "2026-03-01" }),
+      buildRawEvent({ kennelTags: ["NYCH3"], date: "2026-03-01" }),
     ]);
 
     expect(result.skipped).toBe(1);
@@ -438,13 +1286,13 @@ describe("double-header support", () => {
     // First event: no fingerprint match, no existing events → create
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
     // Second event: no fingerprint match, one existing with different sourceUrl → create new (double-header)
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
       { id: "evt_1", trustLevel: 5, sourceUrl: "https://example.com/trail-a", startTime: "10:30", title: "Trail A" },
     ] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_2" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_2"));
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({ date: "2026-03-08", sourceUrl: "https://example.com/trail-a", startTime: "10:30", title: "Trail A" }),
@@ -463,7 +1311,7 @@ describe("double-header support", () => {
       { id: "evt_1", trustLevel: 5, sourceUrl: "https://example.com/trail-a", startTime: "10:30", title: "Trail A" },
       { id: "evt_2", trustLevel: 5, sourceUrl: "https://example.com/trail-b", startTime: "14:30", title: "Trail B" },
     ] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_3" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_3"));
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({ date: "2026-03-08", sourceUrl: "https://example.com/trail-c", startTime: "18:00", title: "Trail C" }),
@@ -563,7 +1411,7 @@ describe("double-header support", () => {
     mockEventFindMany.mockResolvedValueOnce([
       { id: "evt_1", trustLevel: 5, sourceUrl: "https://example.com/a", startTime: "10:30", runNumber: 100, title: "Morning Trail" },
     ] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_2" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_2"));
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({ date: "2026-03-08", startTime: "10:30", runNumber: 100, sourceUrl: "https://example.com/a", title: "Morning Trail" }),
@@ -572,6 +1420,58 @@ describe("double-header support", () => {
 
     expect(result.created).toBe(2);
     expect(result.updated).toBe(0);
+  });
+
+  it("#2656: same-batch Walkers/Runners split with distinct runNumbers at the SAME startTime stays two canonicals", async () => {
+    mockFingerprint.mockReturnValueOnce("fp_1").mockReturnValueOnce("fp_2");
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce({ id: "evt_39", startTime: "09:30", runNumber: 39 } as never);
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_39", trustLevel: 5, sourceUrl: "https://hc.example/39", startTime: "09:30", runNumber: 39, title: "Divahhh #39 - Walkers" },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_40"));
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-18", startTime: "09:30", runNumber: 39, sourceUrl: "https://hc.example/39", title: "Divahhh #39 - Walkers" }),
+      buildRawEvent({ date: "2026-04-18", startTime: "09:30", runNumber: 40, sourceUrl: "https://hc.example/40", title: "Divahhh #40 - Runners" }),
+    ]);
+
+    expect(result.created).toBe(2);
+    expect(result.updated).toBe(0);
+  });
+
+  it("#2656: multi-row startTime fallback never lands on a sibling with a conflicting runNumber", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_39", trustLevel: 5, sourceUrl: "https://hc.example/39", startTime: "09:30", runNumber: 39, title: "Walkers" },
+      { id: "evt_x", trustLevel: 5, sourceUrl: "https://hc.example/x", startTime: "14:00", runNumber: null, title: "Afternoon" },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_40"));
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-18", startTime: "09:30", runNumber: 40, sourceUrl: "https://hc.example/40", title: "Runners" }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(mockEventUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: "evt_39" } }));
+  });
+
+  it("#2656: multi-row startTime fallback still matches a sibling with NO runNumber", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_a", trustLevel: 5, sourceUrl: "https://a.example/1", startTime: "09:30", runNumber: null, title: "Morning" },
+      { id: "evt_b", trustLevel: 5, sourceUrl: "https://a.example/2", startTime: "14:00", runNumber: null, title: "Afternoon" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-18", startTime: "09:30", runNumber: 40, sourceUrl: "https://b.example/40", title: "Morning run" }),
+    ]);
+
+    expect(result.updated).toBe(1);
+    expect(mockEventUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "evt_a" } }));
   });
 
   it("cross-source: matches single existing event with different sourceUrl and creates EventLink", async () => {
@@ -588,9 +1488,76 @@ describe("double-header support", () => {
     // Cross-source: first time seeing this kennel+date in batch → match existing + create EventLink
     expect(result.updated).toBe(1);
     expect(result.created).toBe(0);
-    expect(vi.mocked(prisma.eventLink.upsert)).toHaveBeenCalledWith(
+    // Batched via end-of-loop createMany (Sentry JAVASCRIPT-NEXTJS-3 follow-up):
+    // exactly one flush call carrying the alternate-source EventLink.
+    expect(vi.mocked(prisma.eventLink.upsert)).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.eventLink.createMany)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prisma.eventLink.createMany)).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { eventId_url: { eventId: "evt_1", url: "https://source-b.com/event" } },
+        skipDuplicates: true,
+        data: expect.arrayContaining([
+          expect.objectContaining({ eventId: "evt_1", url: "https://source-b.com/event" }),
+        ]),
+      }),
+    );
+  });
+
+  it("batches EventLink inserts across the batch into a single createMany call (Sentry JAVASCRIPT-NEXTJS-3)", async () => {
+    // 10 fresh events, each carrying 2 unique externalLinks. The pre-fix
+    // path issued one `eventLink.upsert` per link per event (20 round-trips).
+    // The post-fix path queues them all and flushes a single
+    // `eventLink.createMany({ skipDuplicates: true })` after the loop.
+    const N = 10;
+    // Each event gets its own fingerprint so they're all "new" (not dedup
+    // hits), exercising the create-path queueEventLinks call site at
+    // upsertCanonicalEvent. The dedup prefetch (mocked findMany) returns
+    // [] so none of them collide with existing RawEvents.
+    mockFingerprint.mockImplementation((e) => `fp_${e.title ?? "blank"}`);
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValue([] as never);
+    // `ensureKennelEventCache` returns no existing events on this kennel +
+    // dates so each event takes the create path in `upsertCanonicalEvent`.
+    mockEventFindMany.mockResolvedValue([] as never);
+    const events = Array.from({ length: N }, (_, i) =>
+      buildRawEvent({
+        date: `2026-04-${String(i + 1).padStart(2, "0")}`,
+        title: `Trail ${i}`,
+        sourceUrl: `https://source-a.com/event-${i}`,
+        externalLinks: [
+          { url: `https://meetup.com/event-${i}`, label: "Meetup" },
+          { url: `https://hashrego.com/event-${i}`, label: "Hash Rego" },
+        ],
+      }),
+    );
+    const expectedLinkCount = events.flatMap((e) => e.externalLinks ?? []).length;
+    // Each `event.create` returns a unique id AND its own date so subsequent
+    // events in the batch see a populated cache but `getSameDayEvents`
+    // filters them out by strict Date equality. Omitting the date triggers
+    // the loose-mode filter (test-mock compat) and would silently route 9
+    // of 10 through the update path instead of create.
+    for (let i = 0; i < N; i++) {
+      const eventDate = new Date(`${events[i].date}T12:00:00.000Z`);
+      mockEventCreate.mockResolvedValueOnce({ id: `evt_${i + 1}`, date: eventDate } as never); // NOSONAR S4325
+      mockRawEventCreate.mockResolvedValueOnce({ id: `raw_${i + 1}` } as never); // NOSONAR S4325
+    }
+
+    const result = await processRawEvents("src_1", events);
+
+    expect(result.created).toBe(N);
+    expect(vi.mocked(prisma.eventLink.upsert)).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.eventLink.createMany)).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(prisma.eventLink.createMany).mock.calls[0][0] as {
+      data: { eventId: string; url: string; label: string; sourceId: string }[];
+      skipDuplicates: boolean;
+    };
+    expect(call.skipDuplicates).toBe(true);
+    expect(call.data).toHaveLength(expectedLinkCount);
+    // Spot-check one entry to confirm shape.
+    expect(call.data).toContainEqual(
+      expect.objectContaining({
+        eventId: "evt_1",
+        url: "https://meetup.com/event-0",
+        label: "Meetup",
+        sourceId: "src_1",
       }),
     );
   });
@@ -668,7 +1635,7 @@ describe("double-header support", () => {
       { id: "part_b", trustLevel: 5, sourceUrl: "https://meetup.com/a", startTime: "10:00", runNumber: 786, title: "AVLH3 #786 Part B" },
       { id: "part_c", trustLevel: 5, sourceUrl: "https://meetup.com/b", startTime: "18:00", runNumber: 786, title: "AVLH3 #786 Part C" },
     ] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_new" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
@@ -695,6 +1662,7 @@ describe("double-header support", () => {
         id: "evt_restored",
         trustLevel: 9, // higher than ctx.trustLevel=5 → takes restore path only
         status: "CANCELLED",
+        adminCancelledAt: null, // not admin-locked; auto-restore path applies
         sourceUrl: "https://source-a.com/event",
         startTime: "19:00",
         title: "Trail",
@@ -716,6 +1684,40 @@ describe("double-header support", () => {
     );
   });
 
+  it("does NOT restore an admin-locked CANCELLED row via upsertCanonicalEvent (admin override)", async () => {
+    // Site-2 admin-lock guard: a same-date Event matched via the sameDayEvents
+    // path stays CANCELLED on source re-emission when adminCancelledAt is set.
+    // Complements the site-1 (refreshExistingEvent) guard tested above.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      {
+        id: "evt_admin_locked",
+        trustLevel: 9, // higher than ctx.trustLevel=5 → would take restore path
+        status: "CANCELLED",
+        adminCancelledAt: new Date("2026-05-01T10:00:00Z"),
+        adminCancelledBy: "user_admin",
+        adminCancellationReason: "City bridge run",
+        sourceUrl: "https://source-a.com/event",
+        startTime: "19:00",
+        title: "Trail",
+        runNumber: 42,
+      },
+    ] as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42 }),
+    ]);
+
+    expect(result.restored).toBe(0);
+    // The lower-trust restore branch must not write status: CONFIRMED.
+    expect(mockEventUpdate).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "evt_admin_locked" },
+        data: expect.objectContaining({ status: "CONFIRMED" }),
+      }),
+    );
+  });
+
   it("restores a CANCELLED row via refreshExistingEvent even when scraped row has no startTime (#874)", async () => {
     // Dublin Nash Hash regression: the hareline row "3–5 July 2026" has no
     // time, so composeUtcStart returns null. Without this fix, the early
@@ -732,6 +1734,7 @@ describe("double-header support", () => {
       dateUtc: null,
       timezone: "Europe/Dublin",
       status: "CANCELLED",
+      adminCancelledAt: null,
     } as never);
     mockEventUpdate.mockResolvedValueOnce({} as never);
 
@@ -741,9 +1744,44 @@ describe("double-header support", () => {
 
     expect(result.restored).toBe(1);
     expect(mockEventUpdate).toHaveBeenCalledWith({
-      where: { id: "evt_cancelled" },
+      where: { id: "evt_cancelled", adminCancelledAt: null },
       data: { status: "CONFIRMED" },
     });
+  });
+
+  it("does NOT restore an admin-locked CANCELLED row via refreshExistingEvent (admin override)", async () => {
+    // Admin lock: an event with non-null adminCancelledAt is exempt from
+    // auto-restore even when the source re-emits the same fingerprint.
+    // This is the duplicate-fingerprint path that fires on every weekly
+    // STATIC_SCHEDULE re-scrape — without this guard, the override would
+    // be silently undone on the next scrape.
+    mockRawEventFind.mockResolvedValueOnce({
+      id: "raw_existing",
+      processed: true,
+      eventId: "evt_admin_cancelled",
+    } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      trustLevel: 5,
+      dateUtc: null,
+      timezone: "America/New_York",
+      status: "CANCELLED",
+      adminCancelledAt: new Date("2026-05-01T10:00:00Z"),
+    } as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-06", startTime: undefined }),
+    ]);
+
+    expect(result.restored).toBe(0);
+    // event.update is only called for refresh actions; with no shouldRestore
+    // and no shouldRefreshDateUtc (composedUtc is null, see #874), it must
+    // not be called at all.
+    expect(mockEventUpdate).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "evt_admin_cancelled" },
+        data: expect.objectContaining({ status: "CONFIRMED" }),
+      }),
+    );
   });
 });
 
@@ -753,7 +1791,7 @@ describe("empty event guard", () => {
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
-        kennelTag: "",
+        kennelTags: [""],
         title: undefined,
         location: undefined,
         hares: undefined,
@@ -770,7 +1808,7 @@ describe("empty event guard", () => {
   it("generates default title using kennel display name (not raw tag)", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
     vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
       shortName: "DUHHH", fullName: "DUHHH", region: "Dallas-Fort Worth, TX",
       latitude: null, longitude: null, country: "US", regionRef: null,
@@ -778,7 +1816,7 @@ describe("empty event guard", () => {
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
-        kennelTag: "duhhh",
+        kennelTags: ["duhhh"],
         title: undefined,
         location: undefined,
         hares: undefined,
@@ -797,7 +1835,7 @@ describe("empty event guard", () => {
   it("uses friendlyKennelName for short kennel codes in default title", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
     vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
       shortName: "H5", fullName: "Harrisburg-Hershey Hash House Harriers", region: "Harrisburg, PA",
       latitude: null, longitude: null, country: "US", regionRef: null,
@@ -805,7 +1843,7 @@ describe("empty event guard", () => {
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
-        kennelTag: "h5-hash",
+        kennelTags: ["h5-hash"],
         title: undefined,
         location: undefined,
         hares: undefined,
@@ -821,10 +1859,37 @@ describe("empty event guard", () => {
     );
   });
 
+  it("synthesizes 'Bristol Greyhound H3 Trail' for empty-title GREY events", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_grey_1"));
+    vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
+      shortName: "GREY", fullName: "Bristol Greyhound Hash House Harriers", region: "Bristol",
+      latitude: null, longitude: null, country: "UK", regionRef: null,
+    } as never);
+
+    const result = await processRawEvents("src_grey", [
+      buildRawEvent({
+        kennelTags: ["bristol-grey"],
+        title: undefined,
+        location: undefined,
+        hares: undefined,
+        runNumber: undefined,
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(mockEventCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ title: "Bristol Greyhound H3 Trail" }),
+      }),
+    );
+  });
+
   it("includes run number in default title when available", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
     vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
       shortName: "Houston H3", fullName: "Houston Hash House Harriers", region: "Houston, TX",
       latitude: null, longitude: null, country: "US", regionRef: null,
@@ -832,7 +1897,7 @@ describe("empty event guard", () => {
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
-        kennelTag: "h4-tx",
+        kennelTags: ["h4-tx"],
         title: undefined,
         location: undefined,
         hares: undefined,
@@ -851,11 +1916,11 @@ describe("empty event guard", () => {
   it("preserves adapter-provided title over default", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
-        kennelTag: "NYCH3",
+        kennelTags: ["NYCH3"],
         title: "Valentine's Day Trail",
         location: undefined,
         hares: undefined,
@@ -874,7 +1939,7 @@ describe("empty event guard", () => {
   it("processes events that have at least a runNumber", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({
@@ -921,6 +1986,57 @@ describe("location preservation on update", () => {
     expect(updateCall.data).not.toHaveProperty("haresText");
   });
 
+  it("preserves existing haresText when a LOWER-trust source emits null hares (trust-gated clear, #2032)", async () => {
+    // The shared hare extractor now emits `null` (explicit clear) when a hare
+    // line is a recognized non-hare (bare kennel code, placeholder). The clear
+    // must be trust-gated: a lower-trust source's null must NOT wipe a hare set
+    // by a higher-trust source. Existing event trust 8; incoming source default
+    // trust 5 → enrich branch, which only fills NULL fields and can never clear.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 8, haresText: "Mudflap" },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_1"));
+
+    await processRawEvents("src_1", [
+      // description present so the enrich path fires an update call we can
+      // inspect; hares: null must be ignored (not cleared) on this path.
+      buildRawEvent({ hares: null }),
+    ]);
+
+    // The enrich path ran (it backfills the NULL description)...
+    const enrichCall = mockEventUpdate.mock.calls.find(
+      (call: unknown[]) => (call[0] as { data?: { description?: string } })?.data?.description,
+    );
+    expect(enrichCall).toBeDefined();
+    // ...but no update call may touch haresText — the higher-trust hare survives.
+    for (const call of mockEventUpdate.mock.calls) {
+      const data = (call[0] as { data: Record<string, unknown> }).data;
+      expect(data).not.toHaveProperty("haresText");
+    }
+  });
+
+  it("explicit null hares survives the 'Hared by X' title fallback and clears stale haresText (#2032)", async () => {
+    // sanitizeRawFields runs BEFORE the merge update and lifts "Hared by X" out
+    // of the title into event.hares. It must NOT do that when the adapter sent
+    // an explicit `hares: null` (a recognized non-hare clear) — otherwise the
+    // generic title fallback resurrects a hare and reintroduces the exact stale
+    // value the clear is meant to scrub. Trust-winning source (equal trust 5).
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, haresText: "Stale Kennel Code" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ hares: null, title: "NYCH3 Trail Hared by Ghost Rider" }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    // The clear survives: haresText is set to null, NOT "Ghost Rider".
+    expect(updateCall.data).toHaveProperty("haresText", null);
+  });
+
   it("preserves existing description when new source has undefined description", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -934,6 +2050,91 @@ describe("location preservation on update", () => {
 
     const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
     expect(updateCall.data).not.toHaveProperty("description");
+  });
+
+  // #1624 — eventLabel propagation. Tri-state contract mirrors `description`:
+  // undefined = preserve existing, string = overwrite, null = explicit clear.
+  it("writes eventLabel on the UPDATE when adapter emits a value (#1624)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, eventLabel: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ eventLabel: "Bayern Nash Hash" }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data).toHaveProperty("eventLabel", "Bayern Nash Hash");
+  });
+
+  it("preserves existing eventLabel when adapter emits undefined (#1624)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, eventLabel: "Birthday" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ eventLabel: undefined }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data).not.toHaveProperty("eventLabel");
+  });
+
+  it("clears eventLabel when adapter emits explicit null (#1624)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, eventLabel: "Birthday" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ eventLabel: null }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data).toHaveProperty("eventLabel");
+    expect(updateCall.data.eventLabel).toBeNull();
+  });
+
+  it("#1624 lower-trust source backfills eventLabel when canonical row has none (Codex review hardening)", async () => {
+    // Concrete scenario: a Google Calendar source (trust 8) creates the
+    // canonical event without eventLabel; a Google Sheets source (trust 5,
+    // the default mock) later supplies the shared-sheet badge ("Bayern Nash
+    // Hash"). Without the enrichment branch the badge would never render
+    // even though the signal exists on a secondary source.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 8, eventLabel: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ eventLabel: "Bayern Nash Hash" }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data).toHaveProperty("eventLabel", "Bayern Nash Hash");
+  });
+
+  it("#1624 lower-trust source does NOT overwrite an existing eventLabel (Codex review hardening)", async () => {
+    // The enrichment must be strictly fill-when-null. A secondary source
+    // that says "Pink Moon" cannot displace the primary's "Bayern Nash Hash".
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 8, eventLabel: "Bayern Nash Hash" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ eventLabel: "Pink Moon" }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data).not.toHaveProperty("eventLabel");
   });
 
   it("clears locationName when source explicitly provides empty location", async () => {
@@ -950,6 +2151,581 @@ describe("location preservation on update", () => {
     const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
     expect(updateCall.data).toHaveProperty("locationName");
     expect(updateCall.data.locationName).toBeNull();
+  });
+});
+
+describe("dropCachedCoords signal (#957)", () => {
+  it("re-geocodes and overwrites stale coords when adapter signals dropCachedCoords", async () => {
+    // Canonical event currently stores HC's bad fallback pin (Imperial Palace).
+    // Adapter emits no coords, no locationUrl, but signals the cache is stale.
+    // Without dropCachedCoords, resolveCoords' existingCoords short-circuit
+    // would return the stored bad pin and the geocode would never run.
+    const { geocodeVenue } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce({
+      lat: 35.7295, lng: 139.7109, formattedAddress: "Ikebukuro, Toshima, Tokyo, Japan",
+    } as never);
+
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      {
+        id: "evt_1",
+        trustLevel: 5,
+        latitude: 35.685,
+        longitude: 139.751,
+        locationAddress: null,
+        locationCity: "Chiyoda",
+      },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({
+        location: "Ikebukuro (Yamanote) Metropolitan exit",
+        latitude: undefined,
+        longitude: undefined,
+        dropCachedCoords: true,
+      }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data.latitude).toBe(35.7295);
+    expect(updateCall.data.longitude).toBe(139.7109);
+  });
+
+  it("geocodes the venue together with its street line (town + postcode)", async () => {
+    // A bare pub name matches a same-named pub elsewhere (H5 "The Pheasant" →
+    // Great Chishill, 35 km from Bedford); the street line disambiguates it.
+    const { geocodeVenue } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+    geoSpy.mockResolvedValueOnce({ lat: 52.155, lng: -0.448 } as never);
+
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, latitude: 52.03, longitude: 0.07, locationAddress: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({
+        location: "The Pheasant",
+        locationStreet: "Bedford, MK41 8YR",
+        latitude: undefined,
+        longitude: undefined,
+        dropCachedCoords: true,
+      }),
+    ]);
+
+    expect(geoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ location: "The Pheasant", street: "Bedford, MK41 8YR" }),
+      expect.anything(),
+    );
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data.latitude).toBe(52.155);
+  });
+
+  it("clears stored coords + city when dropCachedCoords is set and re-geocode returns null", async () => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce(null as never);
+
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      {
+        id: "evt_1",
+        trustLevel: 5,
+        latitude: 35.685,
+        longitude: 139.751,
+        locationAddress: null,
+        locationCity: "Chiyoda",
+      },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({
+        location: "Some unresolvable place",
+        latitude: undefined,
+        longitude: undefined,
+        dropCachedCoords: true,
+      }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data.latitude).toBeNull();
+    expect(updateCall.data.longitude).toBeNull();
+    expect(updateCall.data.locationCity).toBeNull();
+  });
+
+  it("preserves stored coords when dropCachedCoords is unset (cache short-circuit still wins)", async () => {
+    // Sanity check: without the signal, the existingCoords cache must continue
+    // to short-circuit so we don't burn a Google Geocoding API call on every
+    // scrape of an unchanged event.
+    const { geocodeVenue } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      {
+        id: "evt_1",
+        trustLevel: 5,
+        latitude: 40.7,
+        longitude: -74.0,
+        locationAddress: null,
+        locationName: "central  park",
+        locationStreet: null,
+      },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({
+        location: "Central Park",
+        latitude: undefined,
+        longitude: undefined,
+      }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    // Cache short-circuit returns existing coords, which get rewritten — but
+    // crucially the geocoder was never invoked (no Google API call burned).
+    expect(updateCall.data.latitude).toBe(40.7);
+    expect(updateCall.data.longitude).toBe(-74.0);
+    expect(geoSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("venue change drops the cached pin (Herts #2244)", () => {
+  const storedPlough = {
+    id: "evt_1",
+    trustLevel: 5,
+    latitude: 51.8495,
+    longitude: -0.1616,
+    locationAddress: null,
+    locationName: "The Plough",
+    locationStreet: "5 Datchworth Green, Dathworth",
+    locationCity: "Datchworth, England",
+  };
+
+  it("re-geocodes when the venue text changes", async () => {
+    const { geocodeVenue, reverseGeocode } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+    geoSpy.mockResolvedValueOnce({ lat: 51.979, lng: -0.229 } as never);
+    vi.mocked(reverseGeocode).mockResolvedValueOnce("Letchworth Garden City, England");
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([storedPlough] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ location: "Chez No Eye Deer", locationStreet: "Aubreys, Letchworth Garden City, SG6 3TU" }),
+    ]);
+
+    expect(geoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ location: "Chez No Eye Deer", street: "Aubreys, Letchworth Garden City, SG6 3TU" }),
+      expect.anything(),
+    );
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ latitude: 51.979, longitude: -0.229, locationCity: "Letchworth Garden City, England" });
+  });
+
+  it("clears the old pin and city when the new venue doesn't geocode", async () => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce(null as never);
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([storedPlough] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ location: "Somewhere new" })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ latitude: null, longitude: null, locationCity: null });
+  });
+});
+
+describe("street-only venues", () => {
+  it("geocodes the street line when the row has no venue", async () => {
+    const { geocodeVenue, reverseGeocode } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+    geoSpy.mockResolvedValueOnce({ lat: 42.28, lng: -83.74 } as never);
+    vi.mocked(reverseGeocode).mockResolvedValueOnce("Ann Arbor, MI");
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_street"));
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ location: undefined, locationStreet: "215 Chapin St, Ann Arbor, MI, 48103" }),
+    ]);
+
+    expect(geoSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ location: undefined, street: "215 Chapin St, Ann Arbor, MI, 48103" }),
+      expect.anything(),
+    );
+    const data = (mockEventCreate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ latitude: 42.28, longitude: -83.74, locationCity: "Ann Arbor, MI" });
+  });
+
+  it("doesn't pin a leftover street line when the venue is explicitly cleared (WS6 #1516)", async () => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([{
+      id: "evt_clear_street",
+      trustLevel: 5,
+      locationName: "The Plough",
+      locationStreet: "5 Datchworth Green",
+      locationAddress: null,
+      latitude: 51.8495,
+      longitude: -0.1616,
+      locationCity: "Datchworth, England",
+    }] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ location: null, locationStreet: "5 Datchworth Green" })]);
+
+    expect(geoSpy).not.toHaveBeenCalled();
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ latitude: null, longitude: null, locationCity: null, locationName: null });
+  });
+});
+
+describe("street-only enrichment from a lower-trust source", () => {
+  const canonical = {
+    id: "evt_street",
+    trustLevel: 8,
+    locationName: null,
+    locationStreet: "5 Datchworth Green, Datchworth",
+    locationAddress: null,
+    locationCity: null,
+    latitude: null,
+    longitude: null,
+  };
+
+  it.each([
+    { case: "a different street", street: "High St, Ashwell", geocodes: false },
+    { case: "the stored street", street: "5 Datchworth green, Datchworth.", geocodes: true },
+  ])("pins $case only when it matches the stored street", async ({ street, geocodes }) => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+    if (geocodes) geoSpy.mockResolvedValueOnce({ lat: 51.85, lng: -0.16 } as never);
+    mockSourceFind.mockResolvedValueOnce(sourceRow({ trustLevel: 5, type: "HTML_SCRAPER", kennels: [{ kennelId: "kennel_1" }] }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([canonical] as never);
+    mockEventUpdate.mockResolvedValueOnce(eventRow("evt_street"));
+
+    await processRawEvents("src_low", [buildRawEvent({ location: undefined, locationStreet: street })]);
+
+    expect(geoSpy).toHaveBeenCalledTimes(geocodes ? 1 : 0);
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_street",
+    );
+    const data = (update?.[0] as { data: Record<string, unknown> } | undefined)?.data ?? {};
+    expect(data.latitude).toBe(geocodes ? 51.85 : undefined);
+  });
+});
+
+describe("per-batch geocode cache", () => {
+  it("hands one cache to every geocode and reverse-geocode in a batch", async () => {
+    const { geocodeVenue, reverseGeocode } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    const revSpy = vi.mocked(reverseGeocode);
+    geoSpy.mockClear();
+    revSpy.mockClear();
+    geoSpy.mockResolvedValueOnce({ lat: 40.78, lng: -73.97 } as never).mockResolvedValueOnce({ lat: 40.78, lng: -73.97 } as never);
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_a")).mockResolvedValueOnce(eventRow("evt_b"));
+    mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-08" }),
+    ]);
+
+    expect(geoSpy).toHaveBeenCalledTimes(2);
+    expect(revSpy).toHaveBeenCalledTimes(2);
+    const [[, firstCache], [, secondCache]] = geoSpy.mock.calls;
+    expect(firstCache).toBeDefined();
+    expect(secondCache).toBe(firstCache);
+    expect(revSpy.mock.calls.map((c) => c[2])).toEqual([firstCache, firstCache]);
+  });
+
+  it("starts each batch with an empty cache", async () => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    const geoSpy = vi.mocked(geocodeVenue);
+    geoSpy.mockClear();
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_x")).mockResolvedValueOnce(eventRow("evt_y"));
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-04-01" })]);
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-04-01" })]);
+
+    const [[, firstCache], [, secondCache]] = geoSpy.mock.calls;
+    expect(secondCache).not.toBe(firstCache);
+  });
+});
+
+describe("venueTextChanged", () => {
+  const stored = { locationName: "The Plough", locationStreet: "5 Datchworth Green, Dathworth" };
+
+  it.each([
+    { case: "same venue, other case and spacing", event: { location: "the  plough", locationStreet: "5 Datchworth Green,  Dathworth" }, expected: false },
+    { case: "venue omitted", event: { location: undefined }, expected: false },
+    { case: "street-only row, same street", event: { location: undefined, locationStreet: "5 Datchworth green, Dathworth." }, expected: false },
+    { case: "street-only row, new street", event: { location: undefined, locationStreet: "High St, Ashwell" }, expected: true },
+    { case: "street-only row, street cleared", event: { location: undefined, locationStreet: null }, expected: false },
+    { case: "venue cleared, new street (explicit clear wins)", event: { location: null, locationStreet: "High St, Ashwell" }, expected: false },
+    { case: "same venue, punctuation and abbreviations", event: { location: "The Plough.", locationStreet: "5 Datchworth Green Dathworth" }, expected: false },
+    { case: "explicit clear (handled elsewhere)", event: { location: null }, expected: false },
+    { case: "new venue", event: { location: "Chez No Eye Deer", locationStreet: "5 Datchworth Green, Dathworth" }, expected: true },
+    { case: "same venue, new street", event: { location: "The Plough", locationStreet: "High St, Ashwell" }, expected: true },
+    { case: "street omitted (no claim)", event: { location: "The Plough" }, expected: false },
+    { case: "street explicitly cleared", event: { location: "The Plough", locationStreet: null }, expected: true },
+    { case: "venue now a placeholder", event: { location: "TBD", locationStreet: "5 Datchworth Green, Dathworth" }, expected: true },
+    { case: "non-English venue (stored as an English address)", event: { location: "Frankfurt, Bundesland Hessen" }, expected: false },
+  ])("$case", ({ event, expected }) => {
+    expect(venueTextChanged(event, stored)).toBe(expected);
+  });
+});
+
+describe("dateUtc follows the start time the event keeps (noon-reset bug, 2026-11-20)", () => {
+  // An update with no startTime keeps the stored time, so dateUtc must be
+  // composed from that time, not reset to UTC noon (215 prod events showed
+  // morning times for evening runs).
+  const noon = (date: string) => new Date(`${date}T12:00:00Z`);
+
+  it("keeps dateUtc on the stored time when the higher-trust update has no startTime", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, startTime: "18:45" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: undefined })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data).not.toHaveProperty("startTime");
+    const expected = composeUtcStart(noon("2026-07-02"), "18:45", data.timezone as string);
+    expect(expected).not.toBeNull();
+    expect((data.dateUtc as Date).getTime()).toBe(expected!.getTime());
+    expect((data.dateUtc as Date).getTime()).not.toBe(noon("2026-07-02").getTime());
+  });
+
+  it("composes dateUtc from the new startTime when the update provides one", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, startTime: "18:45" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: "13:00" })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    const expected = composeUtcStart(noon("2026-07-02"), "13:00", data.timezone as string);
+    expect((data.dateUtc as Date).getTime()).toBe(expected!.getTime());
+  });
+
+  it("falls back to UTC noon when the update explicitly clears startTime", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, startTime: "18:45" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: null })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.startTime).toBeNull();
+    expect((data.dateUtc as Date).getTime()).toBe(noon("2026-07-02").getTime());
+  });
+
+  it("reads every duplicate's canonical Event in one event.findMany (Sentry JAVASCRIPT-NEXTJS-3)", async () => {
+    // Regression: refreshExistingEvent used one event.findUnique per unchanged
+    // event (~150 queries for a 127-event calendar).
+    mockFingerprint
+      .mockReturnValueOnce("fp_a")
+      .mockReturnValueOnce("fp_b")
+      .mockReturnValueOnce("fp_c");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_a" },
+      { id: "raw_b", fingerprint: "fp_b", processed: true, eventId: "evt_b" },
+      { id: "raw_c", fingerprint: "fp_c", processed: true, eventId: "evt_c" },
+    ] as never);
+    const snapshot = (id: string, date: string) => ({
+      id, trustLevel: 5, date: noon(date), dateUtc: null, timezone: null,
+      startTime: null, status: "CONFIRMED", adminCancelledAt: null,
+    });
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in
+        ? [snapshot("evt_a", "2026-04-01"), snapshot("evt_b", "2026-04-02"), snapshot("evt_c", "2026-04-03")]
+        : []) as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-02" }),
+      buildRawEvent({ date: "2026-04-03" }),
+    ]);
+
+    expect(result.skipped).toBe(3);
+    const idCalls = mockEventFindMany.mock.calls.filter(
+      ([args]) => (args as { where?: { id?: { in?: unknown } } })?.where?.id?.in !== undefined,
+    );
+    expect(idCalls).toHaveLength(1);
+    expect(idCalls[0][0]).toMatchObject({ where: { id: { in: ["evt_a", "evt_b", "evt_c"] } } });
+    expect(prisma.event.findUnique).not.toHaveBeenCalled();
+    expect(mockEventUpdate).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a duplicate's Event once this batch has written it", async () => {
+    // Two raws point at one CANCELLED event: the first restores it, so the
+    // second must not act on the stale prefetched status.
+    mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_1" },
+      { id: "raw_b", fingerprint: "fp_b", processed: true, eventId: "evt_1" },
+    ] as never);
+    const row = {
+      id: "evt_1", trustLevel: 5, date: noon("2026-04-01"), dateUtc: null, timezone: null,
+      startTime: null, status: "CANCELLED", adminCancelledAt: null,
+    };
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in ? [row] : []) as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({ ...row, status: "CONFIRMED" } as never);
+    mockEventUpdate.mockResolvedValue({} as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-01", title: "variant" }),
+    ]);
+
+    expect(result.restored).toBe(1);
+    expect(mockEventUpdate).toHaveBeenCalledTimes(1);
+    expect(prisma.event.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a duplicate's Event fresh when the batch snapshot has no row for it", async () => {
+    mockFingerprint.mockReturnValueOnce("fp_a");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_missing" },
+    ] as never);
+    mockEventFindMany.mockResolvedValue([] as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      id: "evt_missing", trustLevel: 5, date: noon("2026-04-01"), dateUtc: null, timezone: null,
+      startTime: null, status: "CONFIRMED", adminCancelledAt: null,
+    } as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-04-01" })]);
+
+    expect(prisma.event.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "evt_missing" } }),
+    );
+  });
+
+  it("skips the restore when an admin cancelled the event after the batch snapshot", async () => {
+    // The snapshot says CANCELLED with no lock; by the time of the write an
+    // admin has locked it, so the guarded update matches nothing (P2025).
+    mockFingerprint.mockReturnValueOnce("fp_a");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_1" },
+    ] as never);
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in
+        ? [{
+            id: "evt_1", trustLevel: 5, date: noon("2026-04-01"), dateUtc: null, timezone: null,
+            startTime: null, status: "CANCELLED", adminCancelledAt: null,
+          }]
+        : []) as never);
+    mockEventUpdate.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("No record found", { code: "P2025", clientVersion: "test" }),
+    );
+
+    const result = await processRawEvents("src_1", [buildRawEvent({ date: "2026-04-01" })]);
+
+    expect(mockEventUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "evt_1", adminCancelledAt: null } }),
+    );
+    expect(result.restored).toBe(0);
+    expect(result.eventErrors).toBe(0);
+  });
+
+  it("refreshExistingEvent composes from the stored startTime, not the duplicate raw's", async () => {
+    // h5-hi: the stored time came from another source, and a refresh from this
+    // raw's own time made dateUtc disagree with the time the event shows.
+    mockRawEventFind.mockResolvedValueOnce({ id: "raw_existing", processed: true, eventId: "evt_1" } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      trustLevel: 5,
+      dateUtc: noon("2026-07-02"),
+      timezone: null,
+      startTime: "17:30",
+      status: "CONFIRMED",
+      adminCancelledAt: null,
+    } as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: "17:15" })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    const expected = composeUtcStart(noon("2026-07-02"), "17:30", data.timezone as string);
+    expect((data.dateUtc as Date).getTime()).toBe(expected!.getTime());
+  });
+
+  it("refreshExistingEvent composes on the event's date when a cross-window match moved it", async () => {
+    // The raw is dated 07-02, but another source moved the event to 07-03.
+    mockRawEventFind.mockResolvedValueOnce({ id: "raw_existing", processed: true, eventId: "evt_1" } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      trustLevel: 5,
+      date: noon("2026-07-03"),
+      dateUtc: noon("2026-07-03"),
+      timezone: "America/New_York",
+      startTime: "17:30",
+      status: "CONFIRMED",
+      adminCancelledAt: null,
+    } as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: "17:30" })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    const expected = composeUtcStart(noon("2026-07-03"), "17:30", data.timezone as string);
+    expect((data.dateUtc as Date).getTime()).toBe(expected!.getTime());
+  });
+
+  it("refreshExistingEvent does not touch dateUtc from a lower-trust duplicate", async () => {
+    mockRawEventFind.mockResolvedValueOnce({ id: "raw_existing", processed: true, eventId: "evt_1" } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      trustLevel: 10,
+      date: noon("2026-07-02"),
+      dateUtc: noon("2026-07-02"),
+      timezone: "America/New_York",
+      startTime: "17:30",
+      status: "CONFIRMED",
+      adminCancelledAt: null,
+    } as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: "17:30" })]);
+
+    expect(mockEventUpdate).not.toHaveBeenCalled();
+  });
+
+  it("refreshExistingEvent leaves dateUtc alone when the event stores no startTime", async () => {
+    mockRawEventFind.mockResolvedValueOnce({ id: "raw_existing", processed: true, eventId: "evt_1" } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      trustLevel: 5,
+      dateUtc: noon("2026-07-02"),
+      timezone: null,
+      startTime: null,
+      status: "CONFIRMED",
+      adminCancelledAt: null,
+    } as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-07-02", startTime: "17:15" })]);
+
+    const dateUtcWrite = mockEventUpdate.mock.calls.find(
+      (call: unknown[]) => "dateUtc" in ((call[0] as { data?: Record<string, unknown> })?.data ?? {}),
+    );
+    expect(dateUtcWrite).toBeUndefined();
   });
 });
 
@@ -1048,6 +2824,27 @@ describe("time/cost field clearing on update (#530)", () => {
     expect(updateCall.data.endTime).toBeNull();
   });
 
+  // #2395 — an implausibly-inverted incoming endTime is bad source data: it must
+  // be treated as no-signal (skip the write), NOT written as a bad range AND NOT
+  // clearing an existing valid endTime (Codex adversarial review).
+  it("preserves an existing valid endTime when the incoming endTime is implausibly inverted", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, startTime: "13:30", endTime: "16:00" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    // Incoming 13:30 → 09:00 is a >12h inverted span (SWH3 #1791 shape).
+    await processRawEvents("src_1", [
+      buildRawEvent({ startTime: "13:30", endTime: "09:00" }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    // The bad end is neither stored nor cleared — the field is left untouched so
+    // the existing valid "16:00" survives.
+    expect(updateCall.data).not.toHaveProperty("endTime");
+  });
+
   // cost
   it("preserves existing cost when new source has undefined cost", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
@@ -1094,13 +2891,140 @@ describe("time/cost field clearing on update (#530)", () => {
     expect(updateCall.data).toHaveProperty("cost");
     expect(updateCall.data.cost).toBeNull();
   });
+
+  // #1316 — trailType / dogFriendly / prelube atomic-bundle semantics on UPDATE
+  it.each([
+    ["trailType", "A to A", "A to B"],
+    ["dogFriendly", true, false],
+    ["prelube", "Old Pub 5pm", "New Pub 6pm"],
+  ] as const)(
+    "preserves existing %s when new source has undefined %s",
+    async (field, existingValue, _newValue) => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([
+        { id: "evt_1", trustLevel: 5, [field]: existingValue },
+      ] as never);
+      mockEventUpdate.mockResolvedValueOnce({} as never);
+
+      await processRawEvents("src_1", [buildRawEvent({ [field]: undefined })]);
+
+      const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+      expect(updateCall.data).not.toHaveProperty(field);
+    },
+  );
+
+  it.each([
+    ["trailType", "A to A", "A to B"],
+    ["dogFriendly", true, false],
+    ["prelube", "Old Pub 5pm", "New Pub 6pm"],
+  ] as const)(
+    "overwrites existing %s when new source provides a value",
+    async (field, existingValue, newValue) => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([
+        { id: "evt_1", trustLevel: 5, [field]: existingValue },
+      ] as never);
+      // NOSONAR S4325 — vi.mocked typed mock requires Event; `{}` doesn't
+      // type-check without the cast (Sonar's "receiver accepts original type"
+      // claim is wrong here; matches the pre-existing pattern at line 1526).
+      mockEventUpdate.mockResolvedValueOnce({} as never);
+
+      await processRawEvents("src_1", [buildRawEvent({ [field]: newValue })]);
+
+      const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+      expect(updateCall.data[field]).toBe(newValue);
+    },
+  );
+
+  it.each([
+    ["trailType", "A to A"],
+    ["dogFriendly", true],
+    ["prelube", "Old Pub 5pm"],
+  ] as const)(
+    "clears existing %s when source explicitly provides null",
+    async (field, existingValue) => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([
+        { id: "evt_1", trustLevel: 5, [field]: existingValue },
+      ] as never);
+      mockEventUpdate.mockResolvedValueOnce({} as never); // NOSONAR S4325
+
+      await processRawEvents("src_1", [buildRawEvent({ [field]: null })]);
+
+      const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+      expect(updateCall.data).toHaveProperty(field);
+      expect(updateCall.data[field]).toBeNull();
+    },
+  );
+
+  it.each([
+    ["trailType", "A to A"],
+    ["dogFriendly", true],
+    ["prelube", "Old Pub 5pm"],
+  ] as const)(
+    "lower-trust enrichment fills %s when canonical row has it null",
+    async (field, newValue) => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([
+        // existing event has higher trust → lower-trust enrichment branch
+        { id: "evt_1", trustLevel: 9, [field]: null },
+      ] as never);
+      mockEventUpdate.mockResolvedValueOnce({} as never); // NOSONAR S4325
+
+      await processRawEvents("src_1", [buildRawEvent({ [field]: newValue })]);
+
+      const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+      expect(updateCall.data[field]).toBe(newValue);
+    },
+  );
+
+  it.each([
+    ["trailType", "A to A"],
+    ["dogFriendly", true],
+    ["prelube", "Old Pub 5pm"],
+  ] as const)(
+    "create path forwards %s when no existing event",
+    async (field, newValue) => {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([] as never);
+      mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+      await processRawEvents("src_1", [buildRawEvent({ [field]: newValue })]);
+
+      const createCall = mockEventCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+      expect(createCall.data[field]).toBe(newValue);
+    },
+  );
+});
+
+describe("literal <br> in text fields", () => {
+  it("becomes a space in the title, a comma in hares and venue, and a line break in the description", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_br"));
+
+    await processRawEvents("src_1", [
+      buildRawEvent({
+        title: "Hill Country H3<br>Trail 294",
+        hares: "Tums &amp; Tater<br>Blackout<br>",
+        location: "GROTESK Cafe<br />Teglholmsgade 36",
+        description: "Hares out 11:15<br>Pack out 11:30&lt;br&gt;On-after TBD",
+      }),
+    ]);
+
+    const data = (mockEventCreate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.title).toBe("Hill Country H3 Trail 294");
+    expect(data.haresText).toBe("Tums & Tater, Blackout");
+    expect(data.locationName).toBe("GROTESK Cafe, Teglholmsgade 36");
+    expect(data.description).toBe("Hares out 11:15\nPack out 11:30\nOn-after TBD");
+  });
 });
 
 describe("sanitizeLocationUrl", () => {
   it("filters Google My Maps viewer URLs from locationAddress on create", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     await processRawEvents("src_1", [
       buildRawEvent({ locationUrl: "https://www.google.com/maps/d/u/0/viewer?mid=abc123" }),
@@ -1128,7 +3052,7 @@ describe("sanitizeLocationUrl", () => {
   it("filters Google My Maps URLs with multi-part TLDs (google.co.uk)", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     await processRawEvents("src_1", [
       buildRawEvent({ locationUrl: "https://www.google.co.uk/maps/d/viewer?mid=abc123" }),
@@ -1141,7 +3065,7 @@ describe("sanitizeLocationUrl", () => {
   it("passes through valid Google Maps URLs", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
-    mockEventCreate.mockResolvedValueOnce({ id: "evt_1" } as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
 
     const mapsUrl = "https://www.google.com/maps/search/?api=1&query=The+Pub";
     await processRawEvents("src_1", [
@@ -1158,6 +3082,15 @@ describe("sanitizeLocationUrl", () => {
 describe("sanitizeTitle", () => {
   it("passes through normal titles", () => {
     expect(sanitizeTitle("The Pre-Saint Patrick's Day Trail")).toBe("The Pre-Saint Patrick's Day Trail");
+  });
+
+  // #2393 Tacoma H3 — a "TH3 #653" whose run number was pulled out can leave a
+  // dangling "TH3 #". Strip the orphan "#" but keep a real "#653".
+  it("strips a trailing orphan '#' (#2393)", () => {
+    expect(sanitizeTitle("TH3 #")).toBe("TH3");
+    expect(sanitizeTitle("TH3 # ")).toBe("TH3");
+    expect(sanitizeTitle("TH3 #653")).toBe("TH3 #653");
+    expect(sanitizeTitle("C# Jam Session")).toBe("C# Jam Session");
   });
 
   it("returns null for 'hares needed' admin text", () => {
@@ -1178,6 +3111,18 @@ describe("sanitizeTitle", () => {
 
   it("strips embedded email addresses", () => {
     expect(sanitizeTitle("Trail Name <foo@bar.com> details")).toBe("Trail Name details");
+  });
+
+  // #1647 — SWH3 WordPress headings are "SWH3 #NNNN- Sunday, Month DD". The
+  // trailing-day-of-week strip in sanitizeTitle removes the date portion but
+  // previously left the connector dash orphaned. Followup strip sweeps it.
+  it.each([
+    ["SWH3 #1792- Sunday, May 24", "SWH3 #1792"],
+    ["SWH3 #1782- Saturday, March 14", "SWH3 #1782"],
+    ["SWH3 #1779, Sunday, Feb 22", "SWH3 #1779"],
+    ["Trail Name - Sunday, May 24", "Trail Name"],
+  ])("strips orphan connector punct after trailing date: %j → %j (#1647)", (input, expected) => {
+    expect(sanitizeTitle(input)).toBe(expected);
   });
 
   it("returns null for undefined", () => {
@@ -1314,6 +3259,14 @@ describe("sanitizeTitle", () => {
 // ── sanitizeHares ──
 
 describe("sanitizeHares", () => {
+  it("#3158: clears a pick-up hash, which has no set hare", () => {
+    expect(sanitizeHares("Pick-Up Hash!")).toBeNull();
+    expect(sanitizeHares("pickup hash")).toBeNull();
+    expect(sanitizeHares("Pick Up Hash - it's you!")).toBeNull();
+    expect(sanitizeHares("Pick-up Hash (unless someone volunteers before next Wednesday)")).toBeNull();
+    expect(sanitizeHares("Pick-Up Hash Hounds")).toBe("Pick-Up Hash Hounds");
+  });
+
   it("passes through normal hare names", () => {
     expect(sanitizeHares("Mudflap & Trail Blazer")).toBe("Mudflap & Trail Blazer");
   });
@@ -1329,6 +3282,47 @@ describe("sanitizeHares", () => {
     expect(sanitizeHares("TBD")).toBeNull();
     expect(sanitizeHares("TBA")).toBeNull();
     expect(sanitizeHares("Needed")).toBeNull();
+  });
+
+  // #2392 Tacoma H3 — a bare 4-digit year ("1987") leaked from the
+  // "TH3 Analversary (1987)" title parenthetical is never a hare.
+  it("returns null for a bare 4-digit year (#2392)", () => {
+    expect(sanitizeHares("1987")).toBeNull();
+    expect(sanitizeHares("2011")).toBeNull();
+    // A year embedded in a real name is preserved.
+    expect(sanitizeHares("Class of 1987")).toBe("Class of 1987");
+  });
+
+  it("returns null for hare-needed phrasings ('Hare required!', 'Hares wanted') — WS6 #1521/#1523", () => {
+    // Capital H3 emits "Hare required!" for unstaffed runs. Without WS6, this
+    // text persisted in `haresText` because sanitizeHares didn't recognize it
+    // as a placeholder. WS6 extended PLACEHOLDER_HARES_NEEDED_RE so the merge
+    // pipeline clears these on the next scrape.
+    expect(sanitizeHares("Hare required!")).toBeNull();
+    expect(sanitizeHares("Hare required")).toBeNull();
+    expect(sanitizeHares("Hares required")).toBeNull();
+    expect(sanitizeHares("Hare wanted")).toBeNull();
+    expect(sanitizeHares("Hares wanted!")).toBeNull();
+  });
+
+  it("returns null for sentence-shaped CTAs (#963)", () => {
+    // Live City H3 #1920 case: the source description starts "Hare - We need
+    // a Hare, Contact Full Load!" and the adapter passes the value through
+    // verbatim. sanitizeHares must catch the embedded "need a Hare" phrase
+    // (via CTA_EMBEDDED_PATTERNS) and return null so the merge UPDATE path
+    // writes haresText: null and clears any stale "real" hare value (#949).
+    expect(sanitizeHares("We need a Hare, Contact Full Load!")).toBeNull();
+    expect(sanitizeHares("Need a hare for this trail")).toBeNull();
+    expect(sanitizeHares("Hare needed — please volunteer")).toBeNull();
+    expect(sanitizeHares("Looking for a hare")).toBeNull();
+  });
+
+  it("does NOT clear legitimate hare names that contain the word 'need' (no false positives)", () => {
+    // Defensive: a hare name like "Need For Speed" or "Needled" should not
+    // be misclassified as a CTA. CTA_EMBEDDED_PATTERNS requires "need" to
+    // be followed by "(a) hare(s)", so these pass through.
+    expect(sanitizeHares("Need For Speed")).toBe("Need For Speed");
+    expect(sanitizeHares("Needled")).toBe("Needled");
   });
 
   it("truncates at boilerplate marker 'WHAT TIME'", () => {
@@ -1434,6 +3428,77 @@ describe("sanitizeHares", () => {
   it("does not filter names containing 'sign' as substring", () => {
     expect(sanitizeHares("Stop Sign Steve")).toBe("Stop Sign Steve");
   });
+
+  // ── mid-string PII scrubbing (#2227, generalized to every adapter) ──
+
+  it("strips a mid-string international phone, keeping co-hares", () => {
+    expect(sanitizeHares("EM Blank Space +82 10-7152-6362, EM Seoul Ultraman")).toBe(
+      "EM Blank Space, EM Seoul Ultraman",
+    );
+    expect(sanitizeHares("Slippery +44 7911 123456")).toBe("Slippery");
+  });
+
+  it("strips a Korean domestic mobile from the hare field", () => {
+    expect(sanitizeHares("ASBO 010-2354-1741")).toBe("ASBO");
+  });
+
+  it("strips a North American phone (dashed and parenthesized)", () => {
+    expect(sanitizeHares("Captain Hash 415-555-1212")).toBe("Captain Hash");
+    // Co-hare after a mid-string phone is rescued — the boilerplate "(\\d{3})"
+    // truncation would otherwise drop "Bob".
+    expect(sanitizeHares("Alice (415) 555-1212 & Bob")).toBe("Alice & Bob");
+    // No separator after the area-code paren — covered by PAREN_NA_PHONE_RE
+    // (the audit's PHONE_NUMBER_RE misses it). Codex review on #2248.
+    expect(sanitizeHares("Captain Hash (415)555-1212")).toBe("Captain Hash");
+  });
+
+  it("strips an email embedded in the hare field", () => {
+    expect(sanitizeHares("Hymen hymen@example.com")).toBe("Hymen");
+  });
+
+  it("returns null when the hare field is only PII", () => {
+    expect(sanitizeHares("+82 10-9397-6199")).toBeNull();
+    expect(sanitizeHares("415-555-1212")).toBeNull();
+  });
+
+  it("leaves non-PII hares byte-identical — no separator normalization (gate)", () => {
+    // The containsHarePii gate means a hare with no phone/email never hits the
+    // scrub's tidy pass, so its separators (here a semicolon) survive unchanged.
+    // This is what keeps the corpus from churning on every merge.
+    expect(sanitizeHares("Just Tip; Slippery When Wet")).toBe("Just Tip; Slippery When Wet");
+    expect(sanitizeHares("Mudflap & Trail Blazer")).toBe("Mudflap & Trail Blazer");
+  });
+
+  it("does not strip legit numerics that look phone-ish (no false positives)", () => {
+    expect(sanitizeHares("GM Over There (1995-1996) Memorial Run")).toBe(
+      "GM Over There (1995-1996) Memorial Run",
+    );
+    expect(sanitizeHares("3-5 milers welcome")).toBe("3-5 milers welcome");
+  });
+});
+
+// ── isImplausibleEndTime (#2395) ──
+
+describe("isImplausibleEndTime", () => {
+  it("rejects an inverted afternoon→morning range (SWH3 #1791)", () => {
+    expect(isImplausibleEndTime("13:30", "09:00")).toBe(true);
+  });
+
+  it("keeps a normal forward range", () => {
+    expect(isImplausibleEndTime("13:30", "16:00")).toBe(false);
+    expect(isImplausibleEndTime("18:30", "21:00")).toBe(false);
+  });
+
+  it("preserves a genuine short cross-midnight overnight trail", () => {
+    expect(isImplausibleEndTime("22:00", "01:00")).toBe(false);
+    expect(isImplausibleEndTime("23:30", "00:30")).toBe(false);
+  });
+
+  it("returns false when either time is missing or unparseable", () => {
+    expect(isImplausibleEndTime(undefined, "09:00")).toBe(false);
+    expect(isImplausibleEndTime("13:30", null)).toBe(false);
+    expect(isImplausibleEndTime("13:30", "garbage")).toBe(false);
+  });
 });
 
 // ── friendlyKennelName ──
@@ -1479,6 +3544,26 @@ describe("friendlyKennelName", () => {
     expect(friendlyKennelName("HHH", "Hash House Harriers")).toBe("HHH");
   });
 
+  // Mid-string "Hash House Harriers" (not just suffix) must still be stripped —
+  // the old suffix-only regex left these fully verbose. (H7 follow-up)
+  it.each([
+    // shortName, fullName, expected
+    ["RH3C", "Renegade Hash House Harriers Columbus", "Renegade Columbus H3"],
+    ["HHHS", "Hash House Harriers Singapore", "Singapore H3"],
+    ["SOH4", "Syracuse On-On-Dog-A Hash House Harriers & Harriettes", "Syracuse On-On-Dog-A H3"],
+    ["SLH3", "SLASH (South London Hash House Harriers)", "SLASH H3"],
+    // Single-t "Harriets" trailing co-name (Gemini review #1895).
+    ["LH4", "Hong Kong Ladies Hash House Harriers & Harriets", "Hong Kong Ladies H3"],
+  ])("strips mid-string HHH: %s", (short, full, expected) => {
+    expect(friendlyKennelName(short, full as string)).toBe(expected);
+  });
+
+  it("returns the >4-char shortName verbatim for H7 (Hamburg H7), bypassing the verbose fullName", () => {
+    expect(
+      friendlyKennelName("Hamburg H7", "Hansestadt Hamburg Hash House Harriers Hummel Hummel"),
+    ).toBe("Hamburg H7");
+  });
+
   it("handles 'Hash House Harriers and Harriettes' suffix (DH4)", () => {
     expect(friendlyKennelName("DH4", "Dayton Hash House Harriers and Harriettes")).toBe("Dayton H3");
   });
@@ -1521,11 +3606,198 @@ describe("rewriteStaleDefaultTitle", () => {
     expect(rewriteStaleDefaultTitle("Something Else", "kwh3", "Key West H3", null))
       .toBe("Something Else");
   });
+
+  // ── alias rewriting (#884 Bristol H3 — "BRIS Trail" stale prefix) ──
+
+  it("rewrites alias-prefixed stale titles to display name (#884)", () => {
+    // Bristol H3's source page emits the kennel code "BRIS" in column 1.
+    // Old DB rows landed with title "BRIS Trail" before the kennel was renamed
+    // to shortName="Bristol H3". The kennelCode rewrite alone wouldn't match
+    // because "bristolh3" isn't a prefix of "BRIS Trail" — but "BRIS" is in
+    // the alias list, so the rewrite catches it.
+    expect(
+      rewriteStaleDefaultTitle("BRIS Trail", "bristolh3", "Bristol H3", "Bristol Hash House Harriers", ["Bristol Hash", "BH3", "Bristol HHH", "BRIS"]),
+    ).toBe("Bristol H3 Trail");
+  });
+
+  it("rewrites alias-prefixed title with run number suffix", () => {
+    expect(
+      rewriteStaleDefaultTitle("BRIS Trail #1357", "bristolh3", "Bristol H3", "Bristol Hash House Harriers", ["BRIS"]),
+    ).toBe("Bristol H3 Trail #1357");
+  });
+
+  it("prefers longer alias matches over shorter (no partial-prefix collision)", () => {
+    // "Bristol HHH" (longer) and "Bristol" (hypothetical shorter) — must match
+    // the longer one first so the suffix " HHH Trail" doesn't survive.
+    expect(
+      rewriteStaleDefaultTitle("Bristol HHH Trail", "bristolh3", "Bristol H3", "Bristol Hash House Harriers", ["Bristol", "Bristol HHH"]),
+    ).toBe("Bristol H3 Trail");
+  });
+
+  it("skips aliases that equal the current display name (no-op rewrite)", () => {
+    // "Bristol H3" alias would just rebuild the same string — should be filtered.
+    expect(
+      rewriteStaleDefaultTitle("Bristol H3 Trail", "bristolh3", "Bristol H3", "Bristol Hash House Harriers", ["Bristol H3", "BRIS"]),
+    ).toBe("Bristol H3 Trail");
+  });
+
+  it("does not rewrite when no alias or kennelCode prefix matches", () => {
+    expect(
+      rewriteStaleDefaultTitle("The Posset Cup", "bristolh3", "Bristol H3", "Bristol Hash House Harriers", ["BRIS"]),
+    ).toBe("The Posset Cup");
+  });
+
+  it("rewrites when only aliases are stale (kennelCode === displayName)", () => {
+    // For kennels where kennelCode = displayName, the old behavior returned
+    // immediately without rewriting any aliases. The fix lets aliases
+    // continue to drive rewrites.
+    expect(
+      rewriteStaleDefaultTitle("OldName Trail", "currentname", "currentname", "Current Name H3", ["OldName"]),
+    ).toBe("currentname Trail");
+  });
+
+  it("ignores empty/whitespace aliases", () => {
+    expect(
+      rewriteStaleDefaultTitle("BRIS Trail", "bristolh3", "Bristol H3", "Bristol Hash House Harriers", ["", "  ", "BRIS"]),
+    ).toBe("Bristol H3 Trail");
+  });
+
+  it("aliases parameter is optional (back-compat with existing callers)", () => {
+    // Existing call sites that don't pass aliases must keep working.
+    expect(rewriteStaleDefaultTitle("kwh3 Trail #42", "kwh3", "Key West H3", "Key West Hash House Harriers"))
+      .toBe("Key West H3 Trail #42");
+  });
+
+  it("sorts equal-length aliases deterministically (insertion order independent)", () => {
+    // Two equal-length aliases ("AAA" and "BBB", both length 3). The internal
+    // sort uses length desc then localeCompare, so the compiled regex (and
+    // its cache key) must be identical regardless of which order callers
+    // pass the aliases in. We assert stable rewrite behavior on both inputs
+    // for both orderings — if the tiebreaker were missing, the Set's
+    // insertion order would leak into the regex alternation order. While
+    // the resulting regex is functionally equivalent under simple prefix
+    // matching, the cache key would diverge and fragment the cache.
+    const display = "Foo H3";
+    const long = "Foo Hash House Harriers";
+    const order1 = rewriteStaleDefaultTitle("AAA Trail #1", "fooh3", display, long, ["AAA", "BBB"]);
+    const order2 = rewriteStaleDefaultTitle("AAA Trail #1", "fooh3", display, long, ["BBB", "AAA"]);
+    expect(order1).toBe("Foo H3 Trail #1");
+    expect(order2).toBe(order1);
+
+    const order3 = rewriteStaleDefaultTitle("BBB Trail #2", "fooh3", display, long, ["AAA", "BBB"]);
+    const order4 = rewriteStaleDefaultTitle("BBB Trail #2", "fooh3", display, long, ["BBB", "AAA"]);
+    expect(order3).toBe("Foo H3 Trail #2");
+    expect(order4).toBe(order3);
+  });
+
+  // ── Bristol GREY canonical-form regression ──
+  //
+  // Locks in the chosen canonical default-title format for short-coded
+  // kennels: `<friendlyKennelName(shortName, fullName)> Trail [#N]`.
+  // friendlyKennelName("GREY", "Bristol Greyhound Hash House Harriers")
+  // returns "Bristol Greyhound H3", so both the legacy `"GREY Trail"` and
+  // the kennelCode-prefixed `"bristol-grey Trail"` rewrite to the same form.
+  describe("Bristol GREY canonical title", () => {
+    const greyAliases = ["Bristol Greyhound Hash", "Greyhound Hash", "GREY"];
+    const rewriteGrey = (title: string) =>
+      rewriteStaleDefaultTitle(title, "bristol-grey", "GREY", "Bristol Greyhound Hash House Harriers", greyAliases);
+
+    it("expands GREY/bristol-grey to 'Bristol Greyhound H3' via friendlyKennelName", () => {
+      expect(friendlyKennelName("GREY", "Bristol Greyhound Hash House Harriers"))
+        .toBe("Bristol Greyhound H3");
+    });
+
+    it.each([
+      ["alias-prefixed default title", "GREY Trail", "Bristol Greyhound H3 Trail"],
+      ["kennelCode-prefixed default title", "bristol-grey Trail", "Bristol Greyhound H3 Trail"],
+      ["alias-prefixed default title with run number", "GREY Trail #42", "Bristol Greyhound H3 Trail #42"],
+      ["non-default real title (left alone)", "Le Caniveau's Birthday Hash", "Le Caniveau's Birthday Hash"],
+    ])("rewrites %s", (_label, input, expected) => {
+      expect(rewriteGrey(input)).toBe(expected);
+    });
+
+    it("regression — kwh3 still rewrites correctly (no drift)", () => {
+      expect(rewriteStaleDefaultTitle("KWH3 Trail", "kwh3", "Key West H3", "Key West Hash House Harriers"))
+        .toBe("Key West H3 Trail");
+    });
+  });
+});
+
+// ── resolveUpdatedTitle (#2065 — heal stale placeholder titles on update) ──
+
+describe("resolveUpdatedTitle", () => {
+  const sh3 = { kennelCode: "sh3-wa", shortName: "SH3", fullName: "Seattle Hash House Harriers", aliases: [] };
+
+  it("re-synthesizes the default when incoming is empty and existing is a stale placeholder", () => {
+    // The #2065 adapter clears "SH3 #? (TBD)" to "". On update the old logic
+    // preserved the stale placeholder via `?? existingEvent.title`; now it heals.
+    expect(resolveUpdatedTitle("", "SH3 #? (TBD)", sh3, null, "sh3-wa")).toBe("Seattle H3 Trail");
+    expect(resolveUpdatedTitle("", "SH3 #? (TBD)", sh3, 1011, "sh3-wa")).toBe("Seattle H3 Trail #1011");
+  });
+
+  it("rebuilds a synthesized default when the run number changed (#2811)", () => {
+    expect(resolveUpdatedTitle("Seattle H3 Trail #2544", "Seattle H3 Trail #2543", sh3, 2544, "sh3-wa")).toBe("Seattle H3 Trail #2544");
+  });
+
+  it("keeps a synthesized default when the incoming row has no run number", () => {
+    expect(resolveUpdatedTitle(undefined, "Seattle H3 Trail #2543", sh3, null, "sh3-wa")).toBe("Seattle H3 Trail #2543");
+  });
+
+  it("preserves a real existing title when incoming is empty", () => {
+    expect(resolveUpdatedTitle("", "Catholic School Girl", sh3, 1011, "sh3-wa")).toBe("Catholic School Girl");
+  });
+
+  it("uses a real incoming title over the existing one", () => {
+    expect(resolveUpdatedTitle("Operation Dickcheese", "SH3 #? (TBD)", sh3, null, "sh3-wa")).toBe("Operation Dickcheese");
+  });
+
+  it("rewrites a stale kennelCode prefix on the incoming title", () => {
+    expect(resolveUpdatedTitle("sh3-wa Trail #5", null, sh3, 5, "sh3-wa")).toBe("Seattle H3 Trail #5");
+  });
+
+  it("synthesizes when both incoming and existing are absent", () => {
+    expect(resolveUpdatedTitle(undefined, null, sh3, 7, "sh3-wa")).toBe("Seattle H3 Trail #7");
+  });
+
+  // #2233 — a higher-trust source's placeholder title must NOT clobber a real
+  // theme already on the canonical. The WA Hash Google Calendar (trust 7) emits
+  // "SH3 #?" / "Seattle H3 Trail" stubs on the same date as the sheet's themed
+  // run; pre-fix the stub took the full-update branch and overwrote the theme.
+  it("does not let a themeless placeholder incoming clobber a real existing title", () => {
+    expect(resolveUpdatedTitle("SH3 #?", "Gender Blender", sh3, 1020, "sh3-wa")).toBe("Gender Blender");
+    expect(resolveUpdatedTitle("SH3 #? (TBD)", "Hashmas", sh3, 1025, "sh3-wa")).toBe("Hashmas");
+  });
+
+  it("does not let a synthesized-default incoming clobber a real existing title", () => {
+    expect(resolveUpdatedTitle("Seattle H3 Trail", "Gender Blender", sh3, 1020, "sh3-wa")).toBe("Gender Blender");
+    expect(resolveUpdatedTitle("sh3-wa Trail #1020", "Gender Blender", sh3, 1020, "sh3-wa")).toBe("Gender Blender");
+  });
 });
 
 // ── sanitizeLocation ──
 
 describe("sanitizeLocation", () => {
+  it("#3124: drops a link in parentheses or markdown, keeping the place", () => {
+    expect(sanitizeLocation("Montgomery Park (https://maps.app.goo.gl/KT3Ku8dFiBg54tuc8)")).toBe("Montgomery Park");
+    expect(sanitizeLocation("Vessel NOLA, [3835 Iberville St New Orleans, LA](https://maps.google.com/x)"))
+      .toBe("Vessel NOLA, 3835 Iberville St New Orleans, LA");
+    // Rows stored before the fix still end in " (" or a half link.
+    expect(sanitizeLocation("Montgomery Park (")).toBe("Montgomery Park");
+    expect(sanitizeLocation("Annunciation Rec Center, [800 Race St, New Orleans, LA 70130]("))
+      .toBe("Annunciation Rec Center, 800 Race St, New Orleans, LA 70130");
+    expect(sanitizeLocation("Trailhead, Renton (47.541007, -122.096222 (")).toBe("Trailhead, Renton");
+    expect(sanitizeLocation("Café (Bar) Mitte")).toBe("Café (Bar) Mitte");
+  });
+
+  it("drops 'Start Location TBA' / 'Location TBD' placeholders (plan 5.6, PR A)", () => {
+    expect(sanitizeLocation("Start Location TBA")).toBeNull();
+    expect(sanitizeLocation("Location TBD")).toBeNull();
+    expect(sanitizeLocation("location tba.")).toBeNull();
+    expect(sanitizeLocation("Maps, Location TBD")).toBeNull();
+    expect(sanitizeLocation("Maps, The Pub")).toBe("The Pub");
+    expect(sanitizeLocation("Location of start TBA")).toBe("Location of start TBA");
+  });
+
   it("passes through normal locations", () => {
     expect(sanitizeLocation("The Pub")).toBe("The Pub");
   });
@@ -1548,6 +3820,13 @@ describe("sanitizeLocation", () => {
 
   it("returns null for undefined", () => {
     expect(sanitizeLocation(undefined)).toBeNull();
+  });
+
+  it("returns null for null — explicit-clear signal from adapters (#1516)", () => {
+    // Auckland Hussies #1516 classifier emits `location: null` for joint-run
+    // annotation rows so the merge UPDATE path overwrites stale `locationName`
+    // from previous scrapes (e.g. "With the men on a Monday night - 4pm").
+    expect(sanitizeLocation(null)).toBeNull();
   });
 
   it("returns null for empty/whitespace", () => {
@@ -1770,9 +4049,19 @@ describe("NON_ENGLISH_GEO_RE", () => {
     expect(NON_ENGLISH_GEO_RE.test("123 Main St, Springfield, IL")).toBe(false);
   });
 
-  // Note: French patterns starting with É (État, États-Unis) don't match due to
-  // \b word boundary not firing on non-ASCII characters. This is a known limitation
-  // — the geocoder's language=en param handles French locations at the API level.
+  it("matches French terms that start with É after a space or comma", () => {
+    expect(NON_ENGLISH_GEO_RE.test("Rochester, État de New York")).toBe(true);
+    expect(NON_ENGLISH_GEO_RE.test("New York, États-Unis")).toBe(true);
+    expect(NON_ENGLISH_GEO_RE.test("Austin, Texas, État-Unis")).toBe(true);
+    expect(NON_ENGLISH_GEO_RE.test("États Unis")).toBe(true);
+  });
+
+  it("does not match a term inside a longer word", () => {
+    expect(NON_ENGLISH_GEO_RE.test("Hauptstraße 5")).toBe(false);
+    expect(NON_ENGLISH_GEO_RE.test("Straßenfest")).toBe(false);
+    expect(NON_ENGLISH_GEO_RE.test("Réétat de lieux")).toBe(false);
+    expect(NON_ENGLISH_GEO_RE.test("Bundeslandkreis")).toBe(false);
+  });
 });
 
 // ── suppressRedundantCity ──
@@ -1899,6 +4188,11 @@ const EMPTY_DISPLAY_FIELDS = {
   sourceUrl: null,
   runNumber: null,
   description: null,
+  eventLabel: null,
+  trailType: null,
+  dogFriendly: null,
+  prelube: null,
+  endDate: null,
 };
 
 type Candidate = Parameters<typeof pickCanonicalEventId>[0][number];
@@ -1947,6 +4241,36 @@ describe("completenessScore", () => {
     ).toBe(0);
     expect(
       completenessScore({ ...EMPTY_DISPLAY_FIELDS, latitude: 33.75, longitude: -84.39 }),
+    ).toBe(1);
+  });
+
+  // #1624 — eventLabel must count toward completeness so equal-trust
+  // tiebreaks (recomputeCanonical / dedup-event-rows script) prefer the
+  // row that carries the shared-sheet badge (Gemini + claude[bot] review
+  // on PR #1721).
+  it("counts eventLabel as populated (#1624)", () => {
+    expect(
+      completenessScore({ ...EMPTY_DISPLAY_FIELDS, eventLabel: "Bayern Nash Hash" }),
+    ).toBe(1);
+  });
+
+  // #1316 — the new structured hareline fields must count toward
+  // completeness so an equal-trust sibling that carries them wins the
+  // canonical tiebreak (Codex review on PR #1366).
+  it("counts trailType / dogFriendly / prelube as one each", () => {
+    expect(
+      completenessScore({
+        ...EMPTY_DISPLAY_FIELDS,
+        trailType: "A to A",
+        dogFriendly: true,
+        prelube: "SRO 5pm",
+      }),
+    ).toBe(3);
+  });
+
+  it("counts dogFriendly=false as populated (explicit No is useful display data)", () => {
+    expect(
+      completenessScore({ ...EMPTY_DISPLAY_FIELDS, dogFriendly: false }),
     ).toBe(1);
   });
 });
@@ -2378,5 +4702,2434 @@ describe("pickCanonicalEventId", () => {
     };
     // Completeness now beats the sibling (4 vs 2).
     expect(pickCanonicalEventId([postUpdate, sibling])).toBe("updating");
+  });
+});
+
+// ── Fuzzy ±48h cross-source dedup (#990) ──
+
+describe("fuzzy ±48h cross-source dedup (#990)", () => {
+  const FUZZY_FLAG = "MERGE_FUZZY_DEDUP";
+  let prevFlag: string | undefined;
+
+  beforeEach(() => {
+    prevFlag = process.env[FUZZY_FLAG];
+    process.env[FUZZY_FLAG] = "true";
+  });
+
+  afterEach(() => {
+    if (prevFlag === undefined) delete process.env[FUZZY_FLAG];
+    else process.env[FUZZY_FLAG] = prevFlag;
+  });
+
+  function existingFuzzyRow(overrides?: Record<string, unknown>) {
+    return {
+      id: "evt_existing",
+      trustLevel: 5,
+      sourceUrl: "https://kennel-site.com/event",
+      title: "Invihash 2026: The Drunk Ages",
+      runNumber: null,
+      startTime: "14:00",
+      locationName: "Richmond, VT",
+      date: new Date("2026-08-13T12:00:00Z"),
+      ...overrides,
+    };
+  }
+
+  it("creates new row when feature flag is OFF (regression: existing behavior preserved)", async () => {
+    process.env[FUZZY_FLAG] = "false";
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never); // same-day empty
+    // No second findMany — fuzzy probe MUST NOT run.
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        sourceUrl: "https://hashrego.com/event/123",
+        startTime: "15:00",
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+    // 1 same-day cache prefetch + 1 same-title-cluster linker scan (PR I).
+    expect(mockEventFindMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges into ±24h row with fuzzy-matching title (the BurlyH3 Invihash case from #886)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // After #1287, the per-kennel ensureKennelEventCache fetches one batch
+    // covering ±48h around the union of batchDates and serves both same-day
+    // and fuzzy lookups in memory. Old-bucket recanonicalize still issues
+    // its own findMany after the cross-window date update + cache invalidate.
+    mockEventFindMany.mockResolvedValueOnce([existingFuzzyRow()] as never); // cache prefetch
+    mockEventFindMany.mockResolvedValueOnce([] as never); // old-bucket recanonicalize refetch
+    mockEventUpdate.mockResolvedValueOnce(eventRow("evt_existing"));
+
+    const result = await processRawEvents("src_hashrego", [
+      buildRawEvent({
+        date: "2026-08-14", // 1 day off from existing's 2026-08-13
+        title: "Invihash 2026: The Drunk Ages",
+        sourceUrl: "https://hashrego.com/event/123",
+        startTime: "15:00", // within 120 min of existing 14:00
+        location: "Richmond, VT",
+      }),
+    ]);
+
+    expect(result.updated).toBe(1);
+    expect(result.created).toBe(0);
+    // EventLink for the cross-source URL — batched via createMany (Sentry
+    // JAVASCRIPT-NEXTJS-3 follow-up).
+    expect(vi.mocked(prisma.eventLink.upsert)).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.eventLink.createMany)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipDuplicates: true,
+        data: expect.arrayContaining([
+          expect.objectContaining({ eventId: "evt_existing", url: "https://hashrego.com/event/123" }),
+        ]),
+      }),
+    );
+
+    // Verify the cache prefetch used a ±48h date-range predicate (not just
+    // kennelId) — this is what makes the fuzzy candidate visible in memory.
+    const cacheCall = mockEventFindMany.mock.calls[0];
+    const cacheWhere = (cacheCall[0] as { where: { date: { gte?: Date; lte?: Date } } }).where;
+    expect(cacheWhere.date.gte).toBeInstanceOf(Date);
+    expect(cacheWhere.date.lte).toBeInstanceOf(Date);
+
+    // Cross-window match physically MOVES the row to the incoming source's
+    // date so display paths render the correct day. Old bucket gets
+    // recanonicalized via the second findMany above (after the cache is
+    // invalidated by the cross-window update).
+    const updateCall = mockEventUpdate.mock.calls.find(c => (c[0] as { where: { id: string } }).where.id === "evt_existing");
+    expect(updateCall).toBeDefined();
+    const updateData = (updateCall![0] as { data: Record<string, unknown> }).data;
+    expect(updateData.date).toEqual(new Date("2026-08-14T12:00:00.000Z"));
+    expect(updateData).toHaveProperty("dateUtc");
+    expect(updateData).toHaveProperty("timezone");
+  });
+
+  it("promotes a single non-canonical row to canonical after move (#1040 review)", async () => {
+    // If the moved row was non-canonical in its old bucket (e.g. a sibling
+    // had higher trust), it lands alone in the new bucket and would stay
+    // invisible without a length-1 promotion path in recomputeCanonical.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Cache prefetch returns the fuzzy candidate; getSameDayEvents filters
+    // it out of the incoming bucket (different date) and the fuzzy probe
+    // picks it up from the in-memory pool (#1287).
+    mockEventFindMany.mockResolvedValueOnce([
+      existingFuzzyRow({ id: "evt_was_noncanonical", isCanonical: false }),
+    ] as never);
+    mockEventFindMany.mockResolvedValueOnce([] as never); // old-bucket refetch
+
+    mockEventUpdate.mockResolvedValue(eventRow("evt_was_noncanonical"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        startTime: "15:00",
+        location: "Richmond, VT",
+      }),
+    ]);
+
+    expect(result.updated).toBe(1);
+    // Look for the dedicated isCanonical-promotion update from
+    // recomputeCanonical's length-1 branch.
+    const canonicalPromotion = mockEventUpdate.mock.calls.find(
+      c => (c[0] as { data: Record<string, unknown> }).data.isCanonical === true,
+    );
+    expect(canonicalPromotion).toBeDefined();
+  });
+
+  it("does NOT merge when candidate already has a RawEvent from the same source (#1040 review)", async () => {
+    // Single source emitting back-to-back trails on adjacent days (e.g.
+    // generic-titled weekend bash with no run numbers) must not collapse —
+    // fuzzy dedup is only for cross-source dedup. The same-source guard
+    // catches this via a RawEvent join even when title/time/location all
+    // pass.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Cache prefetch returns the candidate; getSameDayEvents filters it
+    // out of the incoming bucket (different date) and the fuzzy probe
+    // picks it up from the in-memory pool (#1287). The wide ±48h prefetch
+    // window (MERGE_FUZZY_DEDUP=true in beforeEach) keeps it visible.
+    mockEventFindMany.mockResolvedValueOnce([
+      existingFuzzyRow({ id: "evt_same_source_yesterday" }),
+    ] as never);
+    // Candidate already has a RawEvent from the incoming source — same-
+    // source guard should reject the match.
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { eventId: "evt_same_source_yesterday" },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        sourceUrl: "https://kennel-site.com/different-event",
+        startTime: "14:00",
+        location: "Richmond, VT",
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+  });
+
+  it("does NOT merge when runNumber differs (double-header on consecutive days)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Cache prefetch returns the candidate; getSameDayEvents filters it
+    // out of the incoming bucket (different date) and the fuzzy probe
+    // picks it up from the in-memory pool (#1287). The wide ±48h prefetch
+    // window (MERGE_FUZZY_DEDUP=true in beforeEach) keeps it visible.
+    mockEventFindMany.mockResolvedValueOnce([
+      existingFuzzyRow({ runNumber: 786, title: "Annual Bash Trail" }),
+    ] as never); // fuzzy probe candidate, but runNumber will conflict
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Annual Bash Trail",
+        runNumber: 787, // different from existing 786 → reject
+        startTime: "14:00",
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+  });
+
+  it("does NOT run fuzzy probe when incoming event has seriesId (multi-day series)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never); // same-day empty
+    // No second findMany — fuzzy probe MUST NOT run for series events.
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        seriesId: "invihash-2026", // adapter signaled this is part of a series
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    // 1 same-day cache prefetch + 1 same-title-cluster linker scan (PR I).
+    expect(mockEventFindMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("does NOT merge when locationName diverges sharply (different venues)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Cache prefetch returns the candidate; getSameDayEvents filters it
+    // out of the incoming bucket (different date) and the fuzzy probe
+    // picks it up from the in-memory pool (#1287). The wide ±48h prefetch
+    // window (MERGE_FUZZY_DEDUP=true in beforeEach) keeps it visible.
+    mockEventFindMany.mockResolvedValueOnce([
+      existingFuzzyRow({ locationName: "Central Park" }),
+    ] as never); // fuzzy probe candidate, location will conflict
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        location: "Prospect Park Brooklyn", // Levenshtein > 8 vs "Central Park"
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+  });
+
+  it("does NOT merge when startTime daypart conflicts (morning vs evening)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Cache prefetch returns the candidate; getSameDayEvents filters it
+    // out of the incoming bucket (different date) and the fuzzy probe
+    // picks it up from the in-memory pool (#1287). The wide ±48h prefetch
+    // window (MERGE_FUZZY_DEDUP=true in beforeEach) keeps it visible.
+    mockEventFindMany.mockResolvedValueOnce([
+      existingFuzzyRow({ startTime: "10:00" }),
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    const result = await processRawEvents("src_b", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        startTime: "18:00", // 8h later → reject (>120 min threshold)
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+  });
+});
+
+// Issue #1287: three previously per-new-event Prisma queries (sameDayEvents,
+// fuzzy ±48h, lastEventDate UPDATE) collapsed into per-kennel/per-batch
+// patterns. The `event.findMany` from `ensureKennelEventCache` runs at most
+// once per kennel touched in a batch (regardless of how many events that
+// kennel sees), and `kennel.updateMany` runs at most once per kennel after
+// the loop (regardless of new-event count).
+describe("processRawEvents — per-kennel read batching (#1287)", () => {
+  it("issues at most one event.findMany per distinct kennel across a multi-event batch (fuzzy off)", async () => {
+    mockRawEventFind.mockResolvedValue(null); // every event is new
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+    mockFingerprint
+      .mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b").mockReturnValueOnce("fp_c");
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-08", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-15", kennelTags: ["TestH3"] }),
+    ]);
+
+    // Pre-#1287: 3 same-day findMany calls (one per new event).
+    // Post-#1287 (fuzzy off): 1 cache prefetch with `date IN [batchDates]`
+    // — narrow query, never pulls non-batch events for the kennel (avoids
+    // the SDH3-backfill pathology where one scrape would otherwise load 7K+
+    // historical rows because batchDates spans a year).
+    // PR I: +1 same-title-cluster linker scan at end of processRawEvents.
+    expect(mockEventFindMany).toHaveBeenCalledTimes(2);
+    const cacheCall = mockEventFindMany.mock.calls[0];
+    const cacheWhere = (cacheCall[0] as { where: { kennelId: string; date: { in: Date[] } } }).where;
+    expect(cacheWhere.kennelId).toBe("kennel_1");
+    expect(cacheWhere.date.in).toEqual([
+      new Date("2026-04-01T12:00:00.000Z"),
+      new Date("2026-04-08T12:00:00.000Z"),
+      new Date("2026-04-15T12:00:00.000Z"),
+    ]);
+  });
+
+  it("widens the cache prefetch to ±48h around batch dates when MERGE_FUZZY_DEDUP is on", async () => {
+    const prevFlag = process.env.MERGE_FUZZY_DEDUP;
+    process.env.MERGE_FUZZY_DEDUP = "true";
+    try {
+      mockRawEventFind.mockResolvedValue(null);
+      mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+      mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+
+      await processRawEvents("src_1", [
+        buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+        buildRawEvent({ date: "2026-04-08", kennelTags: ["TestH3"] }),
+      ]);
+
+      // 1 cache prefetch + 1 same-title-cluster linker scan (PR I).
+      expect(mockEventFindMany).toHaveBeenCalledTimes(2);
+      const cacheCall = mockEventFindMany.mock.calls[0];
+      const cacheWhere = (cacheCall[0] as { where: { date: { gte: Date; lte: Date } } }).where;
+      // ±48h around 2026-04-01 (min) and 2026-04-08 (max)
+      expect(cacheWhere.date.gte).toEqual(new Date("2026-03-30T12:00:00.000Z"));
+      expect(cacheWhere.date.lte).toEqual(new Date("2026-04-10T12:00:00.000Z"));
+    } finally {
+      if (prevFlag === undefined) delete process.env.MERGE_FUZZY_DEDUP;
+      else process.env.MERGE_FUZZY_DEDUP = prevFlag;
+    }
+  });
+
+  it("issues at most one kennel.updateMany per distinct kennel across a multi-event batch", async () => {
+    const mockKennelUpdateMany = vi.mocked(prisma.kennel.updateMany);
+    mockKennelUpdateMany.mockResolvedValue({ count: 1 } as never);
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+    mockFingerprint
+      .mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b").mockReturnValueOnce("fp_c");
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-08", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-15", kennelTags: ["TestH3"] }),
+    ]);
+
+    // Pre-#1287: 3 per-event `$executeRaw UPDATE "Kennel"` (one per new event).
+    // Post-#1287: 1 batched `kennel.updateMany` for kennel_1.
+    expect(mockKennelUpdateMany).toHaveBeenCalledTimes(1);
+    const updateCall = mockKennelUpdateMany.mock.calls[0];
+    const updateData = (updateCall[0] as {
+      where: { id: string; OR: Array<{ lastEventDate: null | { lt: Date } }> };
+      data: { lastEventDate: Date };
+    });
+    expect(updateData.where.id).toBe("kennel_1");
+    // Max event date in the batch is 2026-04-15.
+    expect(updateData.data.lastEventDate.toISOString()).toBe("2026-04-15T12:00:00.000Z");
+    // Guard preserves "only update if newer" semantic.
+    expect(updateData.where.OR).toEqual([
+      { lastEventDate: null },
+      { lastEventDate: { lt: updateData.data.lastEventDate } },
+    ]);
+  });
+
+  it("does not reject the whole batch when one kennel.updateMany flush fails", async () => {
+    // Pre-#1287 the equivalent `$executeRaw UPDATE "Kennel"` fired inside
+    // the per-event try/catch — a single failure was recorded as
+    // `eventErrors` while the batch still completed. The batched flush
+    // moves these writes outside the try/catch boundary, so we use
+    // `Promise.allSettled` (not `Promise.all`) to keep the same semantics:
+    // a `lastEventDate` cache-write rejection logs but does not throw.
+    const mockKennelUpdateMany = vi.mocked(prisma.kennel.updateMany);
+    mockKennelUpdateMany.mockRejectedValueOnce(new Error("transient DB error"));
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      processRawEvents("src_1", [
+        buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+      ]),
+    ).resolves.toBeDefined();
+
+    expect(consoleSpy).toHaveBeenCalledWith(
+      expect.stringContaining("[merge] lastEventDate flush failed for kennel kennel_1"),
+      expect.any(Error),
+    );
+    consoleSpy.mockRestore();
+  });
+
+  it("writes a high-trust UPDATE back into the per-batch cache so later events see post-update state", async () => {
+    // Cross-source same-day match: source A updates the canonical row in
+    // the high-trust branch, source B (later in the batch, different
+    // sourceUrl) must see the post-update row when it consults the cache.
+    // Pre-fix: getSameDayEvents returned a freshly-filtered array, so
+    // sameDayEvents[idx] = updated only patched the local slice; the
+    // shared cache still held the pre-update reference, leaving source
+    // B's lookup looking at stale (pre-update) startTime/runNumber/etc.
+    // and falling through to a spurious CREATE.
+    mockRawEventFind.mockResolvedValue(null);
+    // Cache prefetch returns one existing canonical row with empty fields
+    // so the high-trust UPDATE has something to fill.
+    mockEventFindMany.mockResolvedValueOnce([
+      {
+        id: "evt_canonical",
+        kennelId: "kennel_1",
+        date: new Date("2026-04-01T12:00:00.000Z"),
+        trustLevel: 5,
+        sourceUrl: "https://source-a.example/event/1",
+        startTime: null,
+        runNumber: null,
+        title: null,
+        locationName: null,
+        parentEventId: null,
+        isSeriesParent: false,
+        isCanonical: true,
+        status: "CONFIRMED",
+      },
+    ] as never);
+    // The UPDATE returns the post-update row (startTime now set).
+    mockEventUpdate.mockResolvedValue({
+      id: "evt_canonical",
+      kennelId: "kennel_1",
+      date: new Date("2026-04-01T12:00:00.000Z"),
+      trustLevel: 5,
+      sourceUrl: "https://source-a.example/event/1",
+      startTime: "18:00",
+      runNumber: 42,
+      title: "Trail #42",
+      locationName: null,
+      parentEventId: null,
+      isSeriesParent: false,
+      isCanonical: true,
+      status: "CONFIRMED",
+    } as never);
+    mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+
+    await processRawEvents("src_1", [
+      buildRawEvent({
+        date: "2026-04-01",
+        kennelTags: ["TestH3"],
+        sourceUrl: "https://source-a.example/event/1",
+        startTime: "18:00",
+        runNumber: 42,
+      }),
+      // Source B emits a different sourceUrl but the same logical event
+      // (same kennel + date + startTime + runNumber). It should match the
+      // canonical row via the post-A-update cache, NOT create a new row.
+      buildRawEvent({
+        date: "2026-04-01",
+        kennelTags: ["TestH3"],
+        sourceUrl: "https://source-b.example/event/2",
+        startTime: "18:00",
+        runNumber: 42,
+      }),
+    ]);
+
+    // No second canonical row was created — both events resolve to evt_canonical.
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("does not call kennel.updateMany when no new events are processed (all duplicates)", async () => {
+    const mockKennelUpdateMany = vi.mocked(prisma.kennel.updateMany);
+    // Pre-seed dedup map so the event takes the duplicate-fingerprint path.
+    // The seedDedup shim keys the prefetch result by the default fingerprint
+    // ("fp_abc123" — matches the default `mockFingerprint` return), so the
+    // event's fingerprint must NOT be overridden here.
+    mockRawEventFind.mockResolvedValue({ id: "raw_seen", processed: true, eventId: "evt_seen" });
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(mockKennelUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("batches every per-event RawEvent.update into one raw SQL after the loop", async () => {
+    // Sentry JAVASCRIPT-NEXTJS-3 regressed after #1287 because the
+    // `prisma.rawEvent.update({ where: { id }, data: { processed: true,
+    // eventId } })` write was still firing per new event. Now collapsed
+    // into one `$executeRaw` with a `FROM (VALUES …)` correlated update
+    // — N events → 1 query, regardless of new vs. updated split.
+    const mockExecuteRaw = vi.mocked(prisma.$executeRaw);
+    mockRawEventFind.mockResolvedValue(null); // every event is new
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+    mockFingerprint
+      .mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b").mockReturnValueOnce("fp_c");
+    mockRawEventCreate
+      .mockResolvedValueOnce({ id: "raw_a" } as never)
+      .mockResolvedValueOnce({ id: "raw_b" } as never)
+      .mockResolvedValueOnce({ id: "raw_c" } as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-08", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-15", kennelTags: ["TestH3"] }),
+    ]);
+
+    // Exactly one $executeRaw call for the mark-processed flush.
+    // (No other $executeRaw call sites remain in merge.ts after #1287.)
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+    const execCall = mockExecuteRaw.mock.calls[0];
+    // Stringify-search across the full call args avoids coupling to
+    // `Prisma.sql`'s internal `{ strings, values }` shape, which isn't a
+    // public API. Every (rawEventId, eventId) value must appear somewhere
+    // in the SQL fragment Prisma builds.
+    const serialized = JSON.stringify(execCall);
+    expect(serialized).toContain("raw_a");
+    expect(serialized).toContain("raw_b");
+    expect(serialized).toContain("raw_c");
+    expect(serialized).toContain("evt_new");
+  });
+
+  it("rethrows when the mark-processed flush fails so QStash retries on schedule", async () => {
+    // Pre-#1287 a per-event `rawEvent.update` failure landed as
+    // `eventErrors` inside the per-event try/catch while the batch
+    // continued. The batched flush moved outside that boundary —
+    // swallowing the error here would leave the affected RawEvents
+    // unprocessed until the next scheduled scrape (hours away).
+    // Letting it throw surfaces the failure to Sentry and hands recovery
+    // to QStash's auto-retry within minutes. Canonical Events already
+    // committed; the retry sees them via dedup and only repairs the
+    // unprocessed-RawEvent state via the #1286 adopt-orphan path.
+    const mockExecuteRaw = vi.mocked(prisma.$executeRaw);
+    mockExecuteRaw.mockRejectedValueOnce(new Error("transient DB error"));
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+
+    await expect(
+      processRawEvents("src_1", [
+        buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+      ]),
+    ).rejects.toThrow("transient DB error");
+  });
+
+  it("does not call $executeRaw when no new events are processed", async () => {
+    const mockExecuteRaw = vi.mocked(prisma.$executeRaw);
+    mockRawEventFind.mockResolvedValue({ id: "raw_seen", processed: true, eventId: "evt_seen" });
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(mockExecuteRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe("isAdminLocked", () => {
+  it("returns false for an event with adminCancelledAt = null", () => {
+    expect(isAdminLocked({ adminCancelledAt: null })).toBe(false);
+  });
+
+  it("returns true for an event with a non-null adminCancelledAt", () => {
+    expect(isAdminLocked({ adminCancelledAt: new Date("2026-05-01T10:00:00Z") })).toBe(true);
+  });
+});
+
+// Issue #1286: cross-worker race window. The dedup prefetch (PR #1280) is
+// per-batch and not transactional with the create, so two concurrent QStash
+// workers can both miss the prefetch and both reach `prisma.rawEvent.create`.
+// The new `@@unique([sourceId, fingerprint])` constraint makes the loser
+// raise P2002; `processNewRawEvent` catches it, re-fetches the winning row,
+// and routes the event through the duplicate-fingerprint path so it's
+// counted as `skipped` instead of bubbling as `eventErrors`.
+describe("processNewRawEvent — P2002 race-window fall-through (#1286)", () => {
+  it("routes through the duplicate path when the racing winner is processed + linked", async () => {
+    mockRawEventCreate.mockRejectedValueOnce(buildPrismaUniqueViolation(["sourceId", "fingerprint"]));
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce({
+      id: "raw_winner",
+      fingerprint: "fp_abc123",
+      processed: true,
+      eventId: "evt_winner",
+    } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      id: "evt_winner",
+      kennelId: "kennel_1",
+      trustLevel: 5,
+    } as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.created).toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(result.eventErrors).toBe(0);
+    expect(result.mergeErrorDetails).toEqual([]);
+    expect(vi.mocked(prisma.rawEvent.findUnique)).toHaveBeenCalledWith({
+      where: { sourceId_fingerprint: { sourceId: "src_1", fingerprint: "fp_abc123" } },
+      select: expect.any(Object),
+    });
+  });
+
+  it("adopts the orphan and processes it when the racing winner is unprocessed + unlinked", async () => {
+    // The winner row exists but the racing worker hasn't linked it to a
+    // canonical Event yet. Pre-#1286 the caller would have created its
+    // own RawEvent and a fresh canonical Event (leaving the orphan as a
+    // tombstone); the unique constraint blocks that. We adopt the
+    // orphan and run the rest of `processNewRawEvent` against winner.id,
+    // so a crashed-mid-processing worker doesn't permanently drop the
+    // event.
+    mockRawEventCreate.mockRejectedValueOnce(buildPrismaUniqueViolation(["sourceId", "fingerprint"]));
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce({
+      id: "raw_orphan",
+      fingerprint: "fp_abc123",
+      processed: false,
+      eventId: null,
+    } as never);
+    mockEventFindMany.mockResolvedValue([] as never);
+    mockEventCreate.mockResolvedValue(eventRow("evt_adopted"));
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.skipped).toBe(0);
+    expect(result.eventErrors).toBe(0);
+    // The orphan's id (not a freshly-created RawEvent id) flowed into the
+    // batched mark-processed flush. Stringify-search avoids coupling to
+    // `Prisma.sql`'s internal `{ strings, values }` shape, which isn't a
+    // public API.
+    const execCall = vi.mocked(prisma.$executeRaw).mock.calls.at(-1);
+    expect(JSON.stringify(execCall)).toContain("raw_orphan");
+  });
+
+  it("re-throws if the winner row vanishes between P2002 and the re-fetch", async () => {
+    // Microsecond-window TOCTOU: the racing worker's row gets deleted
+    // (e.g. concurrent admin cleanup) between the P2002 and our findUnique.
+    // Should surface, not silently drop the event.
+    mockRawEventCreate.mockRejectedValueOnce(buildPrismaUniqueViolation(["sourceId", "fingerprint"]));
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce(null);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.eventErrors).toBe(1);
+    expect(result.created).toBe(0);
+    expect(result.skipped).toBe(0);
+  });
+
+  it("re-throws P2002 errors targeting different columns when no row exists for our fingerprint (defensive)", async () => {
+    // Future schema changes could add other unique constraints on RawEvent.
+    // Under the target-shape-agnostic catch (#1699), we always look up the
+    // row by (sourceId, fingerprint) — if absent, the P2002 fired on a
+    // different constraint and must surface so it's not silently masked.
+    mockRawEventCreate.mockRejectedValueOnce(buildPrismaUniqueViolation(["someOtherColumn"]));
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce(null);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    // The per-event try/catch in `processRawEvents` records this as an
+    // `eventErrors` entry rather than letting it crash the batch.
+    expect(result.eventErrors).toBe(1);
+    expect(result.created).toBe(0);
+    expect(result.skipped).toBe(0);
+    expect(vi.mocked(prisma.rawEvent.findUnique)).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-throws non-P2002 PrismaClientKnownRequestError without consulting findUnique (e.g. P2003 FK violation)", async () => {
+    // The P2002 gate (#1699 — tightened after the original shape-agnostic
+    // catch was found to mask write-path outages) means non-unique-violation
+    // Prisma errors short-circuit before the row lookup. Even if a stale row
+    // existed for our fingerprint, an FK violation must surface.
+    mockRawEventCreate.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("FK violation", {
+        code: "P2003",
+        clientVersion: "0.0.0",
+      }),
+    );
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.eventErrors).toBe(1);
+    expect(vi.mocked(prisma.rawEvent.findUnique)).not.toHaveBeenCalled();
+  });
+
+  it("routes string-shaped meta.target through the duplicate path + emits branch-trace log (#1464)", async () => {
+    // Issue #1464: HashNYC was leaking 9 eventErrors per scrape because
+    // the production Postgres driver emits `meta.target` as the constraint
+    // NAME string ("RawEvent_sourceId_fingerprint_key"), not the column
+    // tuple. Pre-fix `isUniqueConstraintViolation` array-only check
+    // returned false and the race-window catch re-threw. Lock the
+    // string-shape path so a future helper regression surfaces here.
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    mockRawEventCreate.mockRejectedValueOnce(
+      buildPrismaUniqueViolation("RawEvent_sourceId_fingerprint_key"),
+    );
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce({
+      id: "raw_winner",
+      fingerprint: "fp_abc123",
+      processed: true,
+      eventId: "evt_winner",
+    } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      id: "evt_winner",
+      kennelId: "kennel_1",
+      trustLevel: 5,
+    } as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.created).toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(result.eventErrors).toBe(0);
+    expect(result.mergeErrorDetails).toEqual([]);
+    // Operator-facing trace: one log per handled race with the branch label.
+    // Post-#1699: the log line uses "race-window resolved" and includes the
+    // meta.target so future engine shape drift is observable in Vercel logs.
+    const raceLog = logSpy.mock.calls
+      .map((call) => String(call[0]))
+      .find((s) => s.includes("[merge] race-window resolved"));
+    expect(raceLog).toBeDefined();
+    expect(raceLog).toContain("branch=use-existing-event");
+    expect(raceLog).toContain("RawEvent_sourceId_fingerprint_key");
+    logSpy.mockRestore();
+  });
+
+  it("does not double-count: a successful create after a P2002 in the same batch counts as 1 created + 1 skipped", async () => {
+    // Two events. First hits P2002, falls through to duplicate path. Second
+    // creates normally. Verifies the per-event try/catch boundary doesn't
+    // leak state between iterations.
+    mockFingerprint.mockReturnValueOnce("fp_p2002").mockReturnValueOnce("fp_normal");
+    mockRawEventCreate
+      .mockRejectedValueOnce(buildPrismaUniqueViolation(["sourceId", "fingerprint"]))
+      .mockResolvedValueOnce({ id: "raw_normal" } as never);
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce({
+      id: "raw_winner",
+      fingerprint: "fp_p2002",
+      processed: true,
+      eventId: "evt_winner",
+    } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      id: "evt_winner",
+      kennelId: "kennel_1",
+      trustLevel: 5,
+    } as never);
+    mockEventFindMany.mockResolvedValue([] as never);
+    mockEventCreate.mockResolvedValue(eventRow("evt_normal"));
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+      buildRawEvent({ date: "2026-04-02", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(result.eventErrors).toBe(0);
+  });
+
+  // #1699 — production P2002 leaks persisted despite the #1286 + #1464 guards.
+  // The old gate parsed `meta.target` to decide whether to take the duplicate
+  // path; any shape the parser didn't recognize silently re-threw. The new
+  // catch is shape-agnostic — it looks the row up first and uses the DB state
+  // as the source of truth. These tests lock that contract in.
+  it("#1699 routes via duplicate path for any P2002 shape when the winner row exists", async () => {
+    // Simulate a future Prisma engine variant where meta.target is an unknown
+    // shape (e.g. an opaque object). Pre-#1699 isUniqueConstraintViolation
+    // would have returned false for this shape and the error would have
+    // surfaced as an eventError. Post-#1699 the catch consults the DB.
+    const opaqueErr = new Prisma.PrismaClientKnownRequestError("Unique violation", {
+      code: "P2002",
+      clientVersion: "0.0.0",
+      meta: { target: { someFutureShape: true } as unknown as string },
+    });
+    mockRawEventCreate.mockRejectedValueOnce(opaqueErr);
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce(
+      rawEventWinner({
+        id: "raw_winner",
+        fingerprint: "fp_abc123",
+        processed: true,
+        eventId: "evt_winner",
+      }),
+    );
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce(
+      eventWinner({ id: "evt_winner", kennelId: "kennel_1", trustLevel: 5 }),
+    );
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.created).toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(result.eventErrors).toBe(0);
+    expect(result.mergeErrorDetails).toEqual([]);
+  });
+
+  it("#1699 re-throws non-Prisma errors WITHOUT masking them as a race-resolution (Codex review hardening)", async () => {
+    // The original PR widened the catch to "any error" + DB lookup; Codex's
+    // adversarial review caught that a connection reset / timeout could find
+    // a stale row from an earlier successful insert and be reported as a
+    // clean duplicate skip, hiding the real write-path outage. The fix is to
+    // gate on Prisma P2002 only — non-Prisma errors must rethrow regardless
+    // of whether a stale row happens to exist for our fingerprint.
+    mockRawEventCreate.mockRejectedValueOnce(new Error("connection reset by peer"));
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] }),
+    ]);
+
+    expect(result.eventErrors).toBe(1);
+    expect(result.created).toBe(0);
+    expect(result.skipped).toBe(0);
+    expect(vi.mocked(prisma.rawEvent.findUnique)).not.toHaveBeenCalled();
+  });
+
+  it("#1699 concurrent processRawEvents call for the same fingerprint resolves to 1 created + 1 skipped", async () => {
+    // Two parallel batches racing on the same fingerprint. The first reaches
+    // `create()` and succeeds; the second's `create()` rejects with P2002 and
+    // the shape-agnostic catch resolves it via the duplicate path. Combined
+    // result should be exactly one created event and zero leaked errors.
+    mockEventFindMany.mockResolvedValue([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_winner"));
+
+    // Worker A wins the race: create() resolves to the winning row.
+    mockRawEventCreate
+      .mockResolvedValueOnce(rawEventCreated("raw_winner"))
+      .mockRejectedValueOnce(buildPrismaUniqueViolation(["sourceId", "fingerprint"]));
+
+    // Worker B's catch path: the winner row is now visible.
+    vi.mocked(prisma.rawEvent.findUnique).mockResolvedValueOnce(
+      rawEventWinner({
+        id: "raw_winner",
+        fingerprint: "fp_abc123",
+        processed: true,
+        eventId: "evt_winner",
+      }),
+    );
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce(
+      eventWinner({ id: "evt_winner", kennelId: "kennel_1", trustLevel: 5 }),
+    );
+
+    const sameEvent = buildRawEvent({ date: "2026-04-01", kennelTags: ["TestH3"] });
+    const [resultA, resultB] = await Promise.all([
+      processRawEvents("src_1", [sameEvent]),
+      processRawEvents("src_1", [sameEvent]),
+    ]);
+    const combined = {
+      created: resultA.created + resultB.created,
+      skipped: resultA.skipped + resultB.skipped,
+      eventErrors: resultA.eventErrors + resultB.eventErrors,
+    };
+
+    expect(combined.created).toBe(1);
+    expect(combined.skipped).toBe(1);
+    expect(combined.eventErrors).toBe(0);
+  });
+});
+
+/**
+ * Shape the EVENT_CACHE_SELECT contract expects post-create: every column
+ * recomputeCanonical / rememberCreatedEvent reads must be present, or the
+ * second event's ensureKennelEventCache hit on the in-memory pool crashes.
+ * Lifted to module scope (Sonar S7721) so it's not re-allocated per describe
+ * invocation; tests pull it via `primeFreshCreate`.
+ */
+function buildCanonicalEventRow(id: string): Record<string, unknown> {
+  return {
+    id,
+    kennelId: "kennel_1",
+    date: new Date("2026-01-16T12:00:00Z"),
+    dateUtc: new Date("2026-01-16T12:00:00Z"),
+    timezone: "America/New_York",
+    runNumber: null,
+    title: "Stub Trail",
+    description: null,
+    haresText: null,
+    locationName: null,
+    locationStreet: null,
+    locationCity: null,
+    locationAddress: null,
+    latitude: null,
+    longitude: null,
+    startTime: null,
+    endTime: null,
+    cost: null,
+    trailLengthText: null,
+    trailLengthMinMiles: null,
+    trailLengthMaxMiles: null,
+    difficulty: null,
+    trailType: null,
+    dogFriendly: null,
+    prelube: null,
+    sourceUrl: null,
+    trustLevel: 5,
+    isSeriesParent: false,
+    parentEventId: null,
+    endDate: null,
+    status: "CONFIRMED",
+    adminCancelledAt: null,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    isCanonical: true,
+  };
+}
+
+/**
+ * Prime `processRawEvents` to land each incoming raw as a fresh canonical
+ * Event. The merge loop reads via `prisma.event.findMany` through TWO
+ * distinct query shapes — `ensureKennelEventCache` uses `where.kennelId/date`,
+ * and `linkMultiDaySeries` uses `where.id.in`. We route by inspecting the
+ * where clause so post-link `Once` seeds aren't eaten by the per-event
+ * ensureKennelEventCache call.
+ *
+ * Lifted to module scope (Sonar S7721) so the closure isn't re-allocated
+ * per `describe` invocation; reads from the module-level mock handles.
+ */
+function primeFreshCreate(eventIds: string[], postLinkStatuses?: Array<{ id: string; status: string }>) {
+  mockEventFindMany.mockReset();
+  // Loose typing on the impl — Prisma's generated client types are too
+  // strict for a router-style mock; the actual call shapes we route on
+  // are stable enough (the merge pipeline drives them).
+  (mockEventFindMany.mockImplementation as unknown as (fn: (args?: unknown) => Promise<unknown>) => unknown)(
+    async (args?: unknown) => {
+      const w = (args as { where?: { id?: { in?: string[] } } } | undefined)?.where;
+      if (w?.id && typeof w.id === "object" && Array.isArray(w.id.in) && postLinkStatuses) {
+        return postLinkStatuses;
+      }
+      return [];
+    },
+  );
+  for (const id of eventIds) {
+    // The `as never` casts are required: Prisma's generated mock types
+    // demand the FULL row shape (37+ fields including JsonValue rawData),
+    // but our stubs only carry the EVENT_CACHE_SELECT-shaped subset and
+    // a synthetic raw-id. Sonar's S4325 misfires here because it doesn't
+    // see Prisma's generated overload set.
+    mockEventCreate.mockResolvedValueOnce(buildCanonicalEventRow(id) as never); // NOSONAR S4325
+    mockRawEventCreate.mockResolvedValueOnce({ id: `raw_${id}` } as never); // NOSONAR S4325
+  }
+  // Stub event.update to echo the row back so post-update cache patching
+  // doesn't lose the EVENT_CACHE_SELECT-shaped fields recomputeCanonical needs.
+  (mockEventUpdate.mockImplementation as unknown as (fn: (args?: unknown) => Promise<unknown>) => unknown)(
+    async (args?: unknown) => {
+      const a = args as { where?: { id?: string }; data?: Record<string, unknown> } | undefined;
+      const row = buildCanonicalEventRow(a?.where?.id ?? "evt_unknown");
+      return { ...row, ...a?.data };
+    },
+  );
+  // Fingerprints distinct so dedup never short-circuits.
+  mockFingerprint.mockReset();
+  eventIds.forEach((id, i) => mockFingerprint.mockReturnValueOnce(`fp_${id}_${i}`));
+}
+
+describe("linkMultiDaySeries (#1560)", () => {
+
+  it("picks earliest event as parent when no raw is marked seriesParent", async () => {
+    primeFreshCreate(["evt_fri", "evt_sat", "evt_sun"], [
+      { id: "evt_fri", status: "CONFIRMED" },
+      { id: "evt_sat", status: "CONFIRMED" },
+      { id: "evt_sun", status: "CONFIRMED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-01-16", seriesId: "5boro-2026", title: "Day 1" }),
+      buildRawEvent({ date: "2026-01-17", seriesId: "5boro-2026", title: "Day 2" }),
+      buildRawEvent({ date: "2026-01-18", seriesId: "5boro-2026", title: "Day 3" }),
+    ]);
+
+    // Parent is the first (earliest) event; it gets isSeriesParent set.
+    const parentUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_fri"
+        && (args as { data?: { isSeriesParent?: boolean } }).data?.isSeriesParent === true,
+    );
+    expect(parentUpdate).toBeDefined();
+    // Children get parentEventId via the batched updateMany.
+    const childUpdateMany = vi.mocked(prisma.event.updateMany).mock.calls.find(
+      ([args]) => (args as { data?: { parentEventId?: string } }).data?.parentEventId === "evt_fri",
+    );
+    expect(childUpdateMany).toBeDefined();
+    expect((childUpdateMany![0] as { where: { id: { in: string[] } } }).where.id.in).toEqual(
+      expect.arrayContaining(["evt_sat", "evt_sun"]),
+    );
+    // Gemini review #2 regression guard — child updateMany must clear
+    // `isSeriesParent` so events demoted from parent in a prior scrape lose
+    // the UI's tent-glyph + "+ N trails" badge treatment.
+    expect((childUpdateMany![0] as { data: { isSeriesParent?: boolean } }).data.isSeriesParent).toBe(false);
+  });
+
+  it("honors explicit seriesParent:true even when it's not the earliest by date", async () => {
+    // SFH3 umbrella case: umbrella DTSTART is May 14 (earliest), and that IS
+    // also the explicit parent. But if a series ever emitted the umbrella
+    // mid-window (defensive), the explicit flag must still win.
+    primeFreshCreate(["evt_child", "evt_umbrella", "evt_child2"], [
+      // post-link findMany returns rows sorted by date asc; evt_child (5/14)
+      // is earliest, but the seriesParent flag must override that pick.
+      { id: "evt_child", status: "CONFIRMED" },
+      { id: "evt_umbrella", status: "CONFIRMED" },
+      { id: "evt_child2", status: "CONFIRMED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-05-14", seriesId: "sfh3-event-99", title: "Friday trail" }),
+      buildRawEvent({
+        date: "2026-05-15",
+        seriesId: "sfh3-event-99",
+        seriesParent: true,
+        endDate: "2026-05-17",
+        title: "Bay 2 Blackout 2026",
+        startTime: undefined,
+      }),
+      buildRawEvent({ date: "2026-05-16", seriesId: "sfh3-event-99", title: "Saturday trail" }),
+    ]);
+
+    // Parent should be the explicit one (evt_umbrella), NOT evt_child (earliest).
+    const parentUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_umbrella"
+        && (args as { data?: { isSeriesParent?: boolean } }).data?.isSeriesParent === true,
+    );
+    expect(parentUpdate).toBeDefined();
+    const childUpdateMany = vi.mocked(prisma.event.updateMany).mock.calls.find(
+      ([args]) => (args as { data?: { parentEventId?: string } }).data?.parentEventId === "evt_umbrella",
+    );
+    expect(childUpdateMany).toBeDefined();
+    expect((childUpdateMany![0] as { where: { id: { in: string[] } } }).where.id.in).toEqual(
+      expect.arrayContaining(["evt_child", "evt_child2"]),
+    );
+  });
+
+  it("cascades CANCELLED to parent when every child is cancelled", async () => {
+    primeFreshCreate(["evt_p", "evt_c1", "evt_c2"], [
+      { id: "evt_p", status: "CONFIRMED" },
+      { id: "evt_c1", status: "CANCELLED" },
+      { id: "evt_c2", status: "CANCELLED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-01", seriesId: "campout-x" }),
+      buildRawEvent({ date: "2026-06-02", seriesId: "campout-x" }),
+      buildRawEvent({ date: "2026-06-03", seriesId: "campout-x" }),
+    ]);
+
+    const cancelUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_p"
+        && (args as { data?: { status?: string } }).data?.status === "CANCELLED",
+    );
+    expect(cancelUpdate).toBeDefined();
+  });
+
+  it("does NOT cascade-cancel an admin-locked parent (Codex P0 review)", async () => {
+    // Admin used the UI to cancel the parent (adminCancelledAt set). Next
+    // scrape comes back with all children CONFIRMED — pre-Codex-fix the
+    // linker would clobber the admin lock back to CONFIRMED.
+    primeFreshCreate(["evt_p", "evt_c1", "evt_c2"], [
+      { id: "evt_p", status: "CANCELLED", adminCancelledAt: new Date("2026-06-01") } as never,
+      { id: "evt_c1", status: "CONFIRMED" },
+      { id: "evt_c2", status: "CONFIRMED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-01", seriesId: "campout-locked" }),
+      buildRawEvent({ date: "2026-06-02", seriesId: "campout-locked" }),
+      buildRawEvent({ date: "2026-06-03", seriesId: "campout-locked" }),
+    ]);
+
+    const restoreUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_p"
+        && (args as { data?: { status?: string } }).data?.status === "CONFIRMED",
+    );
+    expect(restoreUpdate).toBeUndefined();
+  });
+
+  it("does NOT cascade-cancel an admin-locked CONFIRMED parent (mirror case)", async () => {
+    // Admin un-cancelled but the lock stays set (lock survives uncancel by
+    // design). All children cancelled — without the admin-lock guard the
+    // linker would still flip to CANCELLED here.
+    primeFreshCreate(["evt_p", "evt_c1", "evt_c2"], [
+      { id: "evt_p", status: "CONFIRMED", adminCancelledAt: new Date("2026-06-01") } as never,
+      { id: "evt_c1", status: "CANCELLED" },
+      { id: "evt_c2", status: "CANCELLED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-01", seriesId: "campout-locked-2" }),
+      buildRawEvent({ date: "2026-06-02", seriesId: "campout-locked-2" }),
+      buildRawEvent({ date: "2026-06-03", seriesId: "campout-locked-2" }),
+    ]);
+
+    const cancelUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_p"
+        && (args as { data?: { status?: string } }).data?.status === "CANCELLED",
+    );
+    expect(cancelUpdate).toBeUndefined();
+  });
+
+  it("does NOT cascade-cancel parent when at least one child is live", async () => {
+    primeFreshCreate(["evt_p", "evt_c1", "evt_c2"], [
+      { id: "evt_p", status: "CONFIRMED" },
+      { id: "evt_c1", status: "CANCELLED" },
+      { id: "evt_c2", status: "CONFIRMED" }, // one survivor → series stays alive
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-01", seriesId: "campout-y" }),
+      buildRawEvent({ date: "2026-06-02", seriesId: "campout-y" }),
+      buildRawEvent({ date: "2026-06-03", seriesId: "campout-y" }),
+    ]);
+
+    const cancelUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_p"
+        && (args as { data?: { status?: string } }).data?.status === "CANCELLED",
+    );
+    expect(cancelUpdate).toBeUndefined();
+  });
+
+  it("restores parent from CANCELLED → CONFIRMED when a child comes back alive", async () => {
+    // Mirrors auto-restore semantic in upsertCanonicalEvent: if any child is
+    // live, the parent shouldn't be stuck CANCELLED from a previous cascade.
+    primeFreshCreate(["evt_p", "evt_c1", "evt_c2"], [
+      { id: "evt_p", status: "CANCELLED" }, // previously cascaded
+      { id: "evt_c1", status: "CONFIRMED" }, // back from the dead
+      { id: "evt_c2", status: "CANCELLED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-01", seriesId: "campout-z" }),
+      buildRawEvent({ date: "2026-06-02", seriesId: "campout-z" }),
+      buildRawEvent({ date: "2026-06-03", seriesId: "campout-z" }),
+    ]);
+
+    const restoreUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_p"
+        && (args as { data?: { status?: string } }).data?.status === "CONFIRMED",
+    );
+    expect(restoreUpdate).toBeDefined();
+  });
+
+  it("standalone umbrella with explicit seriesParent: true gets isSeriesParent: true (PR D follow-up)", async () => {
+    // PR D validation finding: prod showed 5 events with `endDate` set but
+    // 0 series parents. Root cause was `linkOneSeries` early-returning on
+    // size-1 groups, dropping the `seriesParent: true` flag on the floor.
+    // MadisonH3-style standalone weekend campouts + SFH3 umbrellas with no
+    // in-window sibling trails both need this promotion path.
+    primeFreshCreate(["evt_alone"]);
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-07-04", seriesId: "lonely-umbrella", seriesParent: true }),
+    ]);
+
+    // No child linking — there are no children.
+    const childLinking = vi.mocked(prisma.event.updateMany).mock.calls.find(
+      ([args]) => (args as { data?: { parentEventId?: unknown } }).data?.parentEventId !== undefined,
+    );
+    expect(childLinking).toBeUndefined();
+
+    // BUT the umbrella itself gets `isSeriesParent: true` so the UI renders
+    // the parent-card treatment (tent glyph + date-range marquee).
+    const parentFlip = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_alone"
+        && (args as { data?: { isSeriesParent?: boolean } }).data?.isSeriesParent === true,
+    );
+    expect(parentFlip).toBeDefined();
+  });
+
+  it("single-child group WITHOUT an explicit parent stays unlinked (no spurious promotion)", async () => {
+    // Hash Rego-style fallback: per-day rows from a single registration
+    // with seriesId but no `seriesParent` flag. If only one such raw lands
+    // (a one-day "weekend" — adapter bug or first-day-of-multiday race),
+    // we must NOT promote it. Earliest-by-date promotion requires ≥2.
+    primeFreshCreate(["evt_orphan"]);
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-07-04", seriesId: "lonely-no-flag" }),
+    ]);
+
+    const parentFlip = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { data?: { isSeriesParent?: boolean } }).data?.isSeriesParent === true,
+    );
+    expect(parentFlip).toBeUndefined();
+  });
+
+  it("deduplicates members that resolved to the same canonical event (cross-source absorption)", async () => {
+    // Scenario: hashrego Friday raw lands first → creates evt_fri.
+    // hashrego Saturday raw lands → creates evt_sat.
+    // Hypothetical re-emission of Friday raw lands on the SAME canonical event
+    // (dedup via fingerprint OR cross-source same-day match). seriesGroups
+    // captures both entries pointing to evt_fri; linker should dedup before
+    // picking parent so the eventCount-2 guard still fires correctly.
+    primeFreshCreate(["evt_fri", "evt_sat"], [
+      { id: "evt_fri", status: "CONFIRMED" },
+      { id: "evt_sat", status: "CONFIRMED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-01-16", seriesId: "5boro-dup" }),
+      buildRawEvent({ date: "2026-01-17", seriesId: "5boro-dup" }),
+    ]);
+
+    // Parent = earliest (evt_fri); child (evt_sat) gets parentEventId.
+    const parentUpdate = mockEventUpdate.mock.calls.find(
+      ([args]) => (args as { where?: { id?: string } }).where?.id === "evt_fri"
+        && (args as { data?: { isSeriesParent?: boolean } }).data?.isSeriesParent === true,
+    );
+    expect(parentUpdate).toBeDefined();
+  });
+});
+
+// Builds the EventRow shape EVENT_CACHE_SELECT returns from the same-sourceUrl
+// correction probe (#1613 / #1648). Date defaults to MarinH3's pre-correction
+// date so the +14d shape is the natural call site. Hoisted to module scope
+// per Sonar S7721; returns the typed findFirst result so call sites can drop
+// their own `as never` (Sonar S4325).
+type EventFindFirstReturn = Awaited<ReturnType<typeof prisma.event.findFirst>>;
+function buildCorrectionCandidate(overrides?: Record<string, unknown>): EventFindFirstReturn {
+  return {
+    id: "evt_phantom",
+    kennelId: "kennel_1",
+    date: new Date("2026-05-23T12:00:00.000Z"),
+    trustLevel: 5,
+    sourceUrl: "https://www.sfh3.com/runs/6443",
+    title: "Marin H3 Run #291",
+    runNumber: 291,
+    startTime: "13:00",
+    locationName: null,
+    parentEventId: null,
+    isSeriesParent: false,
+    isCanonical: true,
+    status: "CONFIRMED",
+    adminCancelledAt: null,
+    ...overrides,
+  } as unknown as EventFindFirstReturn;
+}
+
+describe("same-sourceUrl date-correction dedup (#1613 / #1648)", () => {
+  it("MarinH3-shape: +14d sourceUrl match moves canonical, does not create phantom (#1613)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    // Cache prefetch: empty same-day pool for the corrected date.
+    mockEventFindMany.mockResolvedValueOnce([]);
+    // Old-bucket recanonicalize refetch.
+    mockEventFindMany.mockResolvedValueOnce([]);
+    // Same-sourceUrl correction probe returns the phantom from May 23.
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(buildCorrectionCandidate());
+    mockEventUpdate.mockResolvedValueOnce(eventRow("evt_phantom"));
+
+    const result = await processRawEvents("src_sfh3_html", [
+      buildRawEvent({
+        date: "2026-05-09", // 14 days earlier than existing 2026-05-23
+        kennelTags: ["marinh3"],
+        sourceUrl: "https://www.sfh3.com/runs/6443",
+        runNumber: 291,
+        title: "Marin H3 Run #291",
+      }),
+    ]);
+
+    expect(result.updated).toBe(1);
+    expect(result.created).toBe(0);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+
+    // The update writes the corrected date back to the existing canonical
+    // (crossWindowMatch plumbing reused — #990).
+    const updateCall = mockEventUpdate.mock.calls.find(
+      c => (c[0] as { where: { id: string } }).where.id === "evt_phantom",
+    );
+    expect(updateCall).toBeDefined();
+    const updateData = (updateCall![0] as { data: Record<string, unknown> }).data;
+    expect(updateData.date).toEqual(new Date("2026-05-09T12:00:00.000Z"));
+
+    // The probe was actually issued with the expected window + filters.
+    const probeCall = vi.mocked(prisma.event.findFirst).mock.calls[0];
+    const probeWhere = (probeCall[0] as {
+      where: {
+        sourceUrl: string;
+        runNumber: number;
+        date: { gte: Date; lte: Date; not: Date };
+        eventKennels: { some: { kennelId: string } };
+        parentEventId: null;
+        isSeriesParent: false;
+        status: { not: string };
+      };
+    }).where;
+    expect(probeWhere.sourceUrl).toBe("https://www.sfh3.com/runs/6443");
+    expect(probeWhere.runNumber).toBe(291); // required second signal — protects shared-URL adapters
+    expect(probeWhere.eventKennels.some.kennelId).toBe("kennel_1");
+    expect(probeWhere.date.not).toEqual(new Date("2026-05-09T12:00:00.000Z"));
+    // ±30d window
+    const expectedLo = new Date("2026-05-09T12:00:00.000Z").getTime() - 30 * 86_400_000;
+    const expectedHi = new Date("2026-05-09T12:00:00.000Z").getTime() + 30 * 86_400_000;
+    expect(probeWhere.date.gte.getTime()).toBe(expectedLo);
+    expect(probeWhere.date.lte.getTime()).toBe(expectedHi);
+  });
+
+  it("does NOT run probe when incoming event has no runNumber (protects shared-URL adapters)", async () => {
+    // Codex review on PR #1696: many adapters (BFM, OCH3, SHITH3, Bangkok,
+    // STATIC_SCHEDULE, HashPhilly) emit a single baseUrl as sourceUrl for
+    // every event. Probing by sourceUrl alone would falsely merge distinct
+    // adjacent events for those adapters. runNumber acts as a required
+    // second signal — when an event lacks it, the probe MUST be skipped.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_no_runnumber"));
+
+    const result = await processRawEvents("src_baseurl_adapter", [
+      buildRawEvent({
+        date: "2026-05-09",
+        kennelTags: ["TestH3"],
+        sourceUrl: "https://www.bfmh3.com/", // baseUrl reused across events
+        runNumber: undefined,
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    // The findFirst correction probe MUST NOT have been called.
+    expect(vi.mocked(prisma.event.findFirst)).not.toHaveBeenCalled();
+  });
+
+  it("does NOT match when runNumber differs (SHITH3-style: distinct events share baseUrl)", async () => {
+    // SHITH3 emits `${BASE_URL}/events.php` as sourceUrl for every event.
+    // A new event with runNumber=43 must not match an existing canonical
+    // with the same baseUrl but runNumber=42, even though everything else
+    // (kennel, ±30d window) lines up. The DB-side runNumber filter
+    // enforces this; we assert that filter is in the WHERE clause so it
+    // can't regress to a sourceUrl-only probe.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    // Mock returns null because the WHERE includes runNumber=43 and no
+    // candidate matches — but the probe MUST have been issued with that
+    // filter for the DB constraint to do its job.
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(null);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_runnumber_distinct"));
+
+    const result = await processRawEvents("src_shith3", [
+      buildRawEvent({
+        date: "2026-05-09",
+        kennelTags: ["TestH3"],
+        sourceUrl: "https://shith3.com/events.php", // shared across events
+        runNumber: 43, // a different run from the canonical at /events.php
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+    const probeCall = vi.mocked(prisma.event.findFirst).mock.calls[0];
+    const probeWhere = (probeCall[0] as { where: { runNumber: number } }).where;
+    expect(probeWhere.runNumber).toBe(43);
+  });
+
+  it("Narwhal-shape: +4d sourceUrl match moves canonical, does not create phantom (#1648)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]); // cache prefetch empty
+    mockEventFindMany.mockResolvedValueOnce([]); // old-bucket refetch
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(
+      buildCorrectionCandidate({
+        id: "evt_narwhal_phantom",
+        date: new Date("2023-06-21T12:00:00.000Z"), // Wednesday phantom
+        sourceUrl: "https://www.meetup.com/narwhal-h3/events/293000000",
+        title: "Trail #53 - Spawning Narwhals",
+        runNumber: 53,
+      }),
+    );
+    mockEventUpdate.mockResolvedValueOnce(eventRow("evt_narwhal_phantom"));
+
+    const result = await processRawEvents("src_meetup", [
+      buildRawEvent({
+        date: "2023-06-25", // 4 days later than phantom
+        kennelTags: ["narwhal-h3"],
+        sourceUrl: "https://www.meetup.com/narwhal-h3/events/293000000",
+        runNumber: 53,
+        title: "Trail #53 - Spawning Narwhals",
+      }),
+    ]);
+
+    expect(result.updated).toBe(1);
+    expect(result.created).toBe(0);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("OFH3-shape: year-rollover gap (>30d) does NOT match — leaves the adapter fix to resolve (#1643)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    // Probe returns null because the gap (365d) exceeds the ±30d window
+    // when applied as a DB-level date filter. We assert no correction
+    // happens, even if the mock would otherwise allow it.
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(null);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new_2025"));
+
+    const result = await processRawEvents("src_ofh3", [
+      buildRawEvent({
+        date: "2025-06-01", // correct year (after adapter fix lands)
+        kennelTags: ["ofh3"],
+        sourceUrl: "https://www.ofh3.com/2025/05/ofh3-trail-387-june-tour-duh-hash-trail.html",
+        runNumber: 387,
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+    // The probe ran — but its result was null, so the regular CREATE path took over.
+    expect(vi.mocked(prisma.event.findFirst)).toHaveBeenCalled();
+  });
+
+  it("does NOT dedup when sourceUrls differ — distinct events stay split", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    // Probe finds nothing because sourceUrl is unique per event.
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(null);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_distinct"));
+
+    const result = await processRawEvents("src_a", [
+      buildRawEvent({
+        date: "2026-05-09",
+        kennelTags: ["TestH3"],
+        sourceUrl: "https://example.com/runs/A",
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+  });
+
+  it("does NOT run probe when incoming event has seriesId (multi-day series share parent URLs)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_series"));
+
+    const result = await processRawEvents("src_a", [
+      buildRawEvent({
+        date: "2026-05-09",
+        kennelTags: ["TestH3"],
+        sourceUrl: "https://example.com/series/X",
+        seriesId: "series-x",
+      }),
+    ]);
+
+    expect(result.created).toBe(1);
+    // The findFirst correction probe must NOT have been called — the
+    // seriesId guard short-circuits before the DB query.
+    expect(vi.mocked(prisma.event.findFirst)).not.toHaveBeenCalled();
+  });
+
+  it("does NOT dedup when ctx.trustLevel < correction.trustLevel — protects higher-trust canonical", async () => {
+    // Source has trust 3 but the existing canonical was written by trust 9 —
+    // a low-trust re-emission of the high-trust URL with a wrong date must
+    // NOT shift the canonical date. Falls through to current behavior.
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 3,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(
+      buildCorrectionCandidate({ trustLevel: 9 }),
+    );
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new_phantom"));
+
+    const result = await processRawEvents("src_low_trust", [
+      buildRawEvent({
+        date: "2026-05-09",
+        kennelTags: ["marinh3"],
+        sourceUrl: "https://www.sfh3.com/runs/6443",
+      }),
+    ]);
+
+    // Low-trust source falls through to the regular CREATE path.
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+    // Verify no update against the higher-trust canonical's date.
+    const phantomUpdate = mockEventUpdate.mock.calls.find(
+      c => (c[0] as { where: { id: string } }).where.id === "evt_phantom",
+    );
+    expect(phantomUpdate).toBeUndefined();
+  });
+
+  it("Mijas-shape: distinct eventLabel prevents collapse of two same-run-number sub-runs (#1848)", async () => {
+    // 1999a (label "a") and 1999b (label "b") share a fixed hareline sourceUrl
+    // and base runNumber 1999 on dates 7d apart. The probe must filter on the
+    // incoming label so 1999a never date-corrects (moves) a 1999b canonical.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]); // cache prefetch empty
+    // Probe finds no candidate sharing label "a" (the only canonical is "b").
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(null);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_1999a"));
+
+    const result = await processRawEvents("src_mijas", [
+      buildRawEvent({
+        date: "2026-01-04",
+        kennelTags: ["mijash3"],
+        sourceUrl: "https://www.mijash3.com/hareline",
+        runNumber: 1999,
+        eventLabel: "a",
+      }),
+    ]);
+
+    // No collapse — 1999a is created as its own event.
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(0);
+    const probeWhere = (vi.mocked(prisma.event.findFirst).mock.calls[0][0] as {
+      where: { eventLabel: string | null; runNumber: number };
+    }).where;
+    expect(probeWhere.runNumber).toBe(1999);
+    expect(probeWhere.eventLabel).toBe("a"); // same-label only
+  });
+
+  it("non-regression: a label-less event probes eventLabel:null (matches existing canonicals)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(buildCorrectionCandidate());
+    mockEventUpdate.mockResolvedValueOnce(eventRow("evt_phantom"));
+
+    await processRawEvents("src_sfh3_html", [
+      buildRawEvent({
+        date: "2026-05-09",
+        kennelTags: ["marinh3"],
+        sourceUrl: "https://www.sfh3.com/runs/6443",
+        runNumber: 291,
+        // no eventLabel
+      }),
+    ]);
+
+    const probeWhere = (vi.mocked(prisma.event.findFirst).mock.calls[0][0] as {
+      where: { eventLabel: string | null };
+    }).where;
+    expect(probeWhere.eventLabel).toBeNull(); // undefined → null preserves legacy match
+  });
+});
+
+// ── #2130 / #2145 — lower-trust enrichment can replace a generic default/
+// placeholder title and backfill a missing run number, so a hareline sheet's
+// Theme/Headline + run # surface even when a higher-trust GCal owns the canonical.
+describe("isReplaceableDefaultTitle (#2130 / #2145)", () => {
+  const rcKennel = {
+    kennelCode: "rch3-wa",
+    shortName: "Rain City H3",
+    fullName: "Rain City Hash House Harriers",
+    aliases: ["RCH3"],
+  };
+
+  it("treats empty / placeholder / synthesized-default titles as replaceable", () => {
+    expect(isReplaceableDefaultTitle(null, rcKennel)).toBe(true);
+    expect(isReplaceableDefaultTitle("", rcKennel)).toBe(true);
+    expect(isReplaceableDefaultTitle("   ", rcKennel)).toBe(true);
+    // Themeless placeholder shell (kennel-independent).
+    expect(isReplaceableDefaultTitle("PSH3 #? (TBD)", rcKennel)).toBe(true);
+    // Synthesized "<Kennel> Trail [#N]" default.
+    expect(isReplaceableDefaultTitle("Rain City H3 Trail", rcKennel)).toBe(true);
+    expect(isReplaceableDefaultTitle("Rain City H3 Trail #371", rcKennel)).toBe(true);
+    // Stale kennelCode/alias-prefixed default normalizes to the same default.
+    expect(isReplaceableDefaultTitle("RCH3 Trail #371", rcKennel)).toBe(true);
+  });
+
+  it("treats real human-authored titles as NOT replaceable", () => {
+    expect(isReplaceableDefaultTitle("Green Riverhash XIV", rcKennel)).toBe(false);
+    expect(isReplaceableDefaultTitle("RCH3 #369 - Better than One", rcKennel)).toBe(false);
+    // Not a "Trail"-suffixed default — a real venue/theme that merely contains the word.
+    expect(isReplaceableDefaultTitle("The Posset Cup", rcKennel)).toBe(false);
+  });
+});
+
+describe("lower-trust enrichment title/runNumber backfill (#2130 / #2145)", () => {
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5,
+      type: "GOOGLE_SHEETS",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+  });
+
+  it("backfills title + runNumber when the canonical holds only a placeholder", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_psh3", trustLevel: 7, title: "PSH3 #? (TBD)", runNumber: null, haresText: null, locationName: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_psh3"));
+
+    await processRawEvents("src_sheet", [
+      buildRawEvent({ title: "West Seattle", runNumber: 1228, hares: "Where's & Corn on the Cock" }),
+    ]);
+
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_psh3",
+    );
+    expect(call).toBeDefined();
+    const data = (call![0] as { data: Record<string, unknown> }).data;
+    expect(data.title).toBe("West Seattle");
+    expect(data.runNumber).toBe(1228);
+  });
+
+  it("does NOT overwrite a real canonical title during enrichment", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_real", trustLevel: 7, title: "RCH3 #369 - Better than One", runNumber: 369, haresText: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_real"));
+
+    await processRawEvents("src_sheet", [
+      buildRawEvent({ title: "Spam Theme", runNumber: 369, hares: "Cougar Rican" }),
+    ]);
+
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_real",
+    );
+    // The enrich update still fires (haresText was null) but must not touch title.
+    expect(call).toBeDefined();
+    const data = (call![0] as { data: Record<string, unknown> }).data;
+    expect(data).not.toHaveProperty("title");
+    // runNumber already present on the canonical → not backfilled.
+    expect(data).not.toHaveProperty("runNumber");
+  });
+});
+
+// ── PR A (plan 5.6) — Hash Rego's "(Day N)" fallback title for later days of a
+// multi-day event. It is the day's only name until a real one arrives: a new
+// event keeps it, it never replaces a real title, and a real title replaces it.
+describe("Hash Rego (Day N) fallback titles", () => {
+  const wh4 = { kennelCode: "wh4", shortName: "WH4", fullName: "White House Hash House Harriers", aliases: [] };
+
+  it("recognizes only the ' (Day N)' suffix", () => {
+    expect(isDayNumberFallbackTitle("WH4 Campout (Day 2)")).toBe(true);
+    expect(isDayNumberFallbackTitle("Party Gras! 2027 (Day 12)")).toBe(true);
+    expect(isDayNumberFallbackTitle("(Day 2)")).toBe(false);
+    expect(isDayNumberFallbackTitle("Campout (Day Two)")).toBe(false);
+    expect(isDayNumberFallbackTitle("Campout (Day 2) Recap")).toBe(false);
+    expect(isReplaceableDefaultTitle("WH4 Campout (Day 2)", wh4)).toBe(true);
+  });
+
+  it("a fallback never replaces a real stored title", () => {
+    expect(resolveUpdatedTitle("WH4 Campout (Day 2)", "Saturday Shiggy Trail", wh4, null, "wh4"))
+      .toBe("Saturday Shiggy Trail");
+  });
+
+  it("a newer fallback replaces an older one, and fills an empty or default title", () => {
+    expect(resolveUpdatedTitle("WH4 Big Campout (Day 2)", "WH4 Campout (Day 2)", wh4, null, "wh4"))
+      .toBe("WH4 Big Campout (Day 2)");
+    expect(resolveUpdatedTitle("WH4 Campout (Day 2)", null, wh4, null, "wh4")).toBe("WH4 Campout (Day 2)");
+    expect(resolveUpdatedTitle("WH4 Campout (Day 2)", "WH4 Trail", wh4, null, "wh4")).toBe("WH4 Campout (Day 2)");
+  });
+
+  it("a stored fallback with a run number is kept, not rebuilt as '<Kennel> Trail #N'", () => {
+    expect(resolveUpdatedTitle("WH4 Campout (Day 2)", "WH4 Campout (Day 2)", wh4, 2101, "wh4"))
+      .toBe("WH4 Campout (Day 2)");
+  });
+
+  it("a new event keeps the fallback as its title", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    await processRawEvents("src_1", [buildRawEvent({ title: "WH4 Campout (Day 2)", hares: "Nail" })]);
+
+    const data = (mockEventCreate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.title).toBe("WH4 Campout (Day 2)");
+  });
+
+  it("a higher-trust fallback keeps the real title another source stored", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, title: "Saturday Shiggy Trail", hares: "Nail" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ title: "WH4 Campout (Day 2)", hares: "Nail" })]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.title).toBe("Saturday Shiggy Trail");
+  });
+
+  it("a lower-trust real title replaces a stored fallback during enrichment", async () => {
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5,
+      type: "GOOGLE_CALENDAR",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_day2", trustLevel: 8, title: "WH4 Campout (Day 2)", runNumber: null, haresText: "Nail", locationName: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_day2"));
+
+    await processRawEvents("src_cal", [buildRawEvent({ title: "Saturday Shiggy Trail", hares: "Nail" })]);
+
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_day2",
+    );
+    expect(call).toBeDefined();
+    expect((call![0] as { data: Record<string, unknown> }).data.title).toBe("Saturday Shiggy Trail");
+  });
+
+  it("a hare-less (Day N) row is not a content-free stub for Tier B matching", async () => {
+    // Two unrelated same-day rows from another source, one numbered. Before the
+    // review fix the incoming "(Day 2)" counted as a stub and was absorbed into
+    // the numbered row; it must create its own event instead.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_run", trustLevel: 5, title: "WH4 #2240: Shiggy Trail", runNumber: 2240, haresText: "Nail", sourceUrl: "https://example.com/a" },
+      { id: "evt_other", trustLevel: 5, title: "Hash Happy Hour", runNumber: null, haresText: "Bolt", sourceUrl: "https://example.com/b" },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_new"));
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ title: "WH4 Campout (Day 2)", hares: undefined, runNumber: undefined, sourceUrl: "https://hashrego.com/events/wh4-campout" }),
+    ]);
+
+    const updatedIds = mockEventUpdate.mock.calls.map((c: unknown[]) => (c[0] as { where: { id: string } }).where.id);
+    expect(updatedIds).not.toContain("evt_run");
+  });
+
+  it("a higher-trust raw that omits hares, location and cost keeps the stored values", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, title: "Pride Party", haresText: "Nail", locationName: "Stonewall Inn", cost: "$10" },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ title: "Pride Party", hares: undefined, location: undefined, cost: undefined }),
+    ]);
+
+    const data = (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data).not.toHaveProperty("haresText");
+    expect(data).not.toHaveProperty("locationName");
+    expect(data).not.toHaveProperty("cost");
+  });
+});
+
+// ── #2233 — cross-source duplicate events. A kennel fed by BOTH a calendar and
+// a hareline sheet got 2–3 cards per Saturday: the calendar's content-free stubs
+// ("SH3 #?", "Seattle H3 Trail") and kennel-prefixed themed entries
+// ("SH3/NBH3 Gender Blender") never merged with the sheet's numbered themed run.
+describe("normalizeThemeTitle (#2233)", () => {
+  const sh3 = { kennelCode: "sh3-wa", shortName: "SH3", fullName: "Seattle Hash House Harriers", aliases: [] };
+
+  it("returns the bare lowercased theme for a plain title", () => {
+    expect(normalizeThemeTitle("Gender Blender", sh3)).toBe("gender blender");
+  });
+
+  it("strips a leading kennel-code prefix", () => {
+    expect(normalizeThemeTitle("SH3 Hashmas", sh3)).toBe("hashmas");
+    expect(normalizeThemeTitle("SH3 Red Dress Run", sh3)).toBe("red dress run");
+  });
+
+  it("strips a leading co-host kennel-code run", () => {
+    // "NBH3" is a different kennel (co-host); the digit-bearing code-token
+    // heuristic strips it even though it isn't one of sh3-wa's identifiers.
+    expect(normalizeThemeTitle("SH3/NBH3 Gender Blender", sh3)).toBe("gender blender");
+  });
+
+  it("returns '' for content-free stubs (placeholder tier owns them)", () => {
+    expect(normalizeThemeTitle("SH3 #? (TBD)", sh3)).toBe("");
+    expect(normalizeThemeTitle("SH3 #?", sh3)).toBe("");
+    expect(normalizeThemeTitle("", sh3)).toBe("");
+    expect(normalizeThemeTitle(null, sh3)).toBe("");
+  });
+
+  it("does NOT strip a plain leading theme word that merely looks capitalized", () => {
+    // "Gender" has no digit and isn't a known identifier → never a kennel code.
+    expect(normalizeThemeTitle("Gender Blender", sh3)).toBe("gender blender");
+    // The synthesized default normalizes to itself (Tier B, not C, handles it).
+    expect(normalizeThemeTitle("Seattle H3 Trail", sh3)).toBe("seattle h3 trail");
+  });
+
+  it("does NOT strip a leading ordinal token (starts with a digit, not a kennel code)", () => {
+    // Kennel codes start with a letter; ordinals start with a digit. Stripping
+    // "2nd"/"3rd" would let distinct "Nth Annual" events collapse (claude review).
+    expect(normalizeThemeTitle("2nd Annual Red Dress Run", sh3)).toBe("2nd annual red dress run");
+    expect(normalizeThemeTitle("3rd Annual Red Dress Run", sh3)).not.toBe(
+      normalizeThemeTitle("2nd Annual Red Dress Run", sh3),
+    );
+  });
+});
+
+describe("cross-source same-day merge (#2233)", () => {
+  // resolveKennelData reads prisma.kennel.findUnique; the Seattle identity makes
+  // isReplaceableDefaultTitle recognize the synthesized "Seattle H3 Trail" default.
+  beforeEach(() => {
+    vi.mocked(prisma.kennel.findUnique).mockResolvedValue({
+      kennelCode: "sh3-wa",
+      shortName: "SH3",
+      fullName: "Seattle Hash House Harriers",
+      region: "Seattle, WA",
+      latitude: null,
+      longitude: null,
+      country: "United States",
+      regionRef: null,
+      aliases: [],
+    } as unknown as Awaited<ReturnType<typeof prisma.kennel.findUnique>>);
+  });
+
+  it("Tier B: absorbs a content-free calendar stub into the same-day numbered run", async () => {
+    // Calendar (trust 7) publishes a generic "SH3 #? (TBD)" stub AND a themed
+    // special; the sheet (trust 5) carries the real numbered run. The stub must
+    // merge into the run, not survive as its own card — and must NOT clobber the
+    // run's theme (Fix A).
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 7, type: "GOOGLE_CALENDAR", kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_run", trustLevel: 5, runNumber: 1020, title: "Gender Blender", haresText: "NB H3", sourceUrl: "https://sheet", status: "CONFIRMED", createdAt: new Date("2026-01-01") },
+      { id: "evt_special", trustLevel: 7, runNumber: null, title: "SH3/NBH3 Gender Blender", haresText: null, sourceUrl: "https://cal/special", status: "CONFIRMED", createdAt: new Date("2026-01-02") },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_run"));
+
+    const result = await processRawEvents("src_cal", [
+      buildRawEvent({ kennelTags: ["sh3-wa"], runNumber: undefined, title: "SH3 #? (TBD)", hares: undefined, location: undefined, startTime: undefined, sourceUrl: "https://cal/stub" }),
+    ]);
+
+    expect(result.created).toBe(0);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_run",
+    );
+    expect(call).toBeDefined();
+    const data = (call![0] as { data: Record<string, unknown> }).data;
+    expect(data.title).toBe("Gender Blender"); // stub did not clobber the theme
+    // The stub's URL is recorded as an EventLink on the run.
+    expect(vi.mocked(prisma.eventLink.createMany)).toHaveBeenCalled();
+  });
+
+  it("Tier B: works regardless of order — sheet run incoming absorbs an existing calendar stub", async () => {
+    // Reverse order: the calendar stub canonical exists first; the sheet's
+    // numbered themed run arrives and must absorb the stub rather than fork.
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_stub", trustLevel: 7, runNumber: null, title: "Seattle H3 Trail", haresText: null, sourceUrl: "https://cal/stub", status: "CONFIRMED", createdAt: new Date("2026-01-01") },
+      { id: "evt_special", trustLevel: 7, runNumber: null, title: "SH3 Red Dress Run", haresText: null, sourceUrl: "https://cal/special", status: "CONFIRMED", createdAt: new Date("2026-01-02") },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_stub"));
+
+    const result = await processRawEvents("src_sheet", [
+      buildRawEvent({ kennelTags: ["sh3-wa"], runNumber: 1028, title: "Erections", hares: "HFU", sourceUrl: "https://sheet", startTime: undefined }),
+    ]);
+
+    expect(result.created).toBe(0);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+    // The real run merged into the stub canonical (evt_stub), backfilling title +
+    // run number via the lower-trust enrich branch (#2130 / #2145).
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_stub",
+    );
+    expect(call).toBeDefined();
+    const data = (call![0] as { data: Record<string, unknown> }).data;
+    expect(data.title).toBe("Erections");
+    expect(data.runNumber).toBe(1028);
+  });
+
+  it("Tier C: merges a kennel-prefixed themed calendar entry into the sheet run by normalized theme", async () => {
+    // Calendar "SH3 Hashmas" ↔ sheet "Hashmas" #1025 are the same trail; they
+    // collapse to one card once the kennel-code prefix is normalized away.
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 7, type: "GOOGLE_CALENDAR", kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_run", trustLevel: 5, runNumber: 1025, title: "Hashmas", haresText: null, sourceUrl: "https://sheet", status: "CONFIRMED", createdAt: new Date("2026-01-01") },
+      { id: "evt_stub", trustLevel: 7, runNumber: null, title: "Seattle H3 Trail", haresText: null, sourceUrl: "https://cal/stub", status: "CONFIRMED", createdAt: new Date("2026-01-02") },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_run"));
+
+    const result = await processRawEvents("src_cal", [
+      buildRawEvent({ kennelTags: ["sh3-wa"], runNumber: undefined, title: "SH3 Hashmas", hares: undefined, location: undefined, startTime: undefined, sourceUrl: "https://cal/hashmas" }),
+    ]);
+
+    expect(result.created).toBe(0);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+    expect(mockEventUpdate.mock.calls.some(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_run",
+    )).toBe(true);
+  });
+
+  it("does NOT merge a genuine distinct same-day run (no placeholder, no theme match)", async () => {
+    // Three real runs on one Saturday: the new #940 shares neither a theme nor a
+    // run number with #938/#939, and none is a content-free placeholder — so it
+    // must create its own canonical (Tier B/C must not weld real runs together).
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_938", trustLevel: 5, runNumber: 938, title: "Trail A", haresText: "Y", sourceUrl: "https://sheet", status: "CONFIRMED", createdAt: new Date("2026-01-01") },
+      { id: "evt_939", trustLevel: 5, runNumber: 939, title: "Trail B", haresText: "Z", sourceUrl: "https://sheet", status: "CONFIRMED", createdAt: new Date("2026-01-02") },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_940"));
+
+    const result = await processRawEvents("src_sheet", [
+      buildRawEvent({ kennelTags: ["sh3-wa"], runNumber: 940, title: "Third Trail", hares: "Q", location: undefined, startTime: undefined, sourceUrl: "https://sheet" }),
+    ]);
+
+    expect(result.created).toBe(1);
+    expect(mockEventCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("Tier C does NOT merge a same-theme sibling that carries a conflicting run number", async () => {
+    // Recurring "Red Dress Run": existing #939 vs incoming #940 share a normalized
+    // theme but are distinct runs. The run-number conflict guard must keep them
+    // split — without it, Tier C would weld #940 onto #939 and a higher/equal-trust
+    // update could overwrite #939's run number (Codex review on #2233).
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1" }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_939", trustLevel: 5, runNumber: 939, title: "SH3 Red Dress Run", haresText: null, sourceUrl: "https://cal", status: "CONFIRMED", createdAt: new Date("2026-01-01") },
+      { id: "evt_other", trustLevel: 5, runNumber: 7, title: "Some Other Trail", haresText: "Q", sourceUrl: "https://cal2", status: "CONFIRMED", createdAt: new Date("2026-01-02") },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_940"));
+
+    const result = await processRawEvents("src_sheet", [
+      buildRawEvent({ kennelTags: ["sh3-wa"], runNumber: 940, title: "Red Dress Run", hares: undefined, location: undefined, startTime: undefined, sourceUrl: "https://sheet" }),
+    ]);
+
+    // #940 must create its own canonical, not merge onto #939.
+    expect(result.created).toBe(1);
+    expect(mockEventCreate).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── #2157 — a hareline sheet emitting two runs on one date (Munich #938 + #939)
+// makes every row share the source's URL. The matcher must co-match runNumber so
+// one run's location can't bleed onto the other's canonical via the wrong match.
+describe("same-date multi-run matcher (#2157)", () => {
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 7,
+      type: "GOOGLE_SHEETS",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+  });
+
+  it("routes a same-date raw to its OWN run's canonical when several share the sourceUrl", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_938", trustLevel: 7, sourceUrl: "https://sheet/pub", runNumber: 938, locationName: null },
+      { id: "evt_939", trustLevel: 7, sourceUrl: "https://sheet/pub", runNumber: 939, locationName: "Gerlaser Forsthaus, 95138 Bad Steben" },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_939"));
+
+    await processRawEvents("src_sheet", [
+      buildRawEvent({ date: "2026-06-20", runNumber: 939, location: "Gerlaser Forsthaus, 95138 Bad Steben", sourceUrl: "https://sheet/pub" }),
+    ]);
+
+    // Lands on evt_939 (runNumber co-match) — never evt_938.
+    expect(mockEventUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "evt_939" } }),
+    );
+    expect(
+      mockEventUpdate.mock.calls.every(
+        (c: unknown[]) => (c[0] as { where: { id: string } }).where.id !== "evt_938",
+      ),
+    ).toBe(true);
+  });
+
+  it("a blank-location raw stays on its own run and never borrows the sibling's location", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_938", trustLevel: 7, sourceUrl: "https://sheet/pub", runNumber: 938, locationName: null },
+      { id: "evt_939", trustLevel: 7, sourceUrl: "https://sheet/pub", runNumber: 939, locationName: "Gerlaser Forsthaus, 95138 Bad Steben" },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_938"));
+
+    await processRawEvents("src_sheet", [
+      // #938's Location cell is blank → location undefined.
+      buildRawEvent({ date: "2026-06-20", runNumber: 938, location: undefined, sourceUrl: "https://sheet/pub" }),
+    ]);
+
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_938",
+    );
+    expect(call).toBeDefined();
+    // A blank incoming location must not write locationName at all (preserve null),
+    // and the match must be evt_938, never evt_939.
+    const data = (call![0] as { data: Record<string, unknown> }).data;
+    expect(data).not.toHaveProperty("locationName");
+    expect(
+      mockEventUpdate.mock.calls.every(
+        (c: unknown[]) => (c[0] as { where: { id: string } }).where.id !== "evt_939",
+      ),
+    ).toBe(true);
+  });
+
+  it("a NEW same-date run whose runNumber matches nothing creates its own canonical, not welded onto a sibling (#2157 Codex review)", async () => {
+    // Two existing same-URL canonicals on the date; a third run (#940) arrives.
+    // Its runNumber matches neither existing row — it must NOT fall back to
+    // welding onto urlMatches[0] (which would re-open the cross-run bleed); it
+    // creates its own canonical instead.
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_938", trustLevel: 7, sourceUrl: "https://sheet/pub", runNumber: 938, locationName: null },
+      { id: "evt_939", trustLevel: 7, sourceUrl: "https://sheet/pub", runNumber: 939, locationName: "Gerlaser Forsthaus, 95138 Bad Steben" },
+    ] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_940"));
+
+    const result = await processRawEvents("src_sheet", [
+      // No startTime/title signal either → only runNumber 940 to go on.
+      buildRawEvent({ date: "2026-06-20", runNumber: 940, startTime: undefined, title: undefined, location: "New Venue", sourceUrl: "https://sheet/pub" }),
+    ]);
+
+    expect(result.created).toBe(1);
+    // Never welded onto an existing sibling.
+    expect(
+      mockEventUpdate.mock.calls.every(
+        (c: unknown[]) => {
+          const id = (c[0] as { where: { id: string } }).where.id;
+          return id !== "evt_938" && id !== "evt_939";
+        },
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("hasConflictingRunNumber (#2656)", () => {
+  it("conflicts only when both run numbers are present and differ", () => {
+    expect(hasConflictingRunNumber({ runNumber: 39 }, { runNumber: 40 })).toBe(true);
+    expect(hasConflictingRunNumber({ runNumber: 39 }, { runNumber: 39 })).toBe(false);
+    expect(hasConflictingRunNumber({ runNumber: null }, { runNumber: 40 })).toBe(false);
+    expect(hasConflictingRunNumber({ runNumber: 39 }, { runNumber: undefined })).toBe(false);
+    expect(hasConflictingRunNumber({ runNumber: 39 }, {})).toBe(false);
+  });
+});
+
+
+// ── Onboarding backfill: matcher paths in both modes, archive cutoff (design 6.5, 9.1) ──
+
+const SAT = "2026-02-14";
+const satNoon = new Date(Date.UTC(2026, 1, 14, 12));
+const sunNoon = new Date(Date.UTC(2026, 1, 15, 12));
+const archiveSource = { trustLevel: 5, type: "GOOGLE_SHEETS", archiveOnly: true, enabled: false, kennels: [{ kennelId: "kennel_1" }] };
+const liveSource = { trustLevel: 5, type: "GOOGLE_SHEETS", archiveOnly: false, enabled: true, kennels: [{ kennelId: "kennel_1" }] };
+
+type PoolRow = Record<string, unknown> & { id: string };
+function poolRow(id: string, overrides: Record<string, unknown> = {}): PoolRow {
+  return { id, kennelId: "kennel_1", trustLevel: 5, runNumber: null, title: null, haresText: null, startTime: null, sourceUrl: null, eventLabel: null, status: "CONFIRMED", isCanonical: true, parentEventId: null, isSeriesParent: false, adminCancelledAt: null, createdAt: new Date("2026-01-01"), ...overrides };
+}
+
+interface MatchScenario {
+  path: MatchPath | "duplicate-fingerprint";
+  /** The existing row the incoming row lands on in ordinary mode. */
+  target: string;
+  pool?: PoolRow[];
+  rows: Array<Partial<import("@/adapters/types").RawEventData>>;
+  setup?: () => void;
+}
+
+const MATCH_SCENARIOS: MatchScenario[] = [
+  {
+    path: "same-day",
+    target: "evt_sole",
+    pool: [poolRow("evt_sole", { runNumber: 41, sourceUrl: "https://other" })],
+    rows: [{ runNumber: undefined, sourceUrl: "https://sheet" }],
+  },
+  {
+    path: "same-day-url",
+    target: "evt_url",
+    pool: [poolRow("evt_url", { sourceUrl: "https://sheet/1" }), poolRow("evt_other", { sourceUrl: "https://sheet/2" })],
+    rows: [{ sourceUrl: "https://sheet/1" }],
+  },
+  {
+    path: "same-day-run",
+    target: "evt_run",
+    pool: [poolRow("evt_run", { runNumber: 2100, sourceUrl: "https://a" }), poolRow("evt_other", { runNumber: 2099, sourceUrl: "https://b" })],
+    rows: [{ runNumber: 2100, sourceUrl: "https://c" }],
+  },
+  {
+    path: "same-day-time",
+    target: "evt_time",
+    pool: [poolRow("evt_time", { startTime: "14:00", sourceUrl: "https://a" }), poolRow("evt_other", { startTime: "19:00", sourceUrl: "https://b" })],
+    rows: [{ runNumber: undefined, startTime: "14:00", sourceUrl: "https://c" }],
+  },
+  {
+    path: "same-day-title",
+    target: "evt_title",
+    pool: [poolRow("evt_title", { title: "Valentine's Day Trail", sourceUrl: "https://a" }), poolRow("evt_other", { title: "Other", sourceUrl: "https://b" })],
+    rows: [{ runNumber: undefined, startTime: undefined, sourceUrl: "https://c" }],
+  },
+  {
+    path: "theme",
+    target: "evt_run",
+    pool: [
+      poolRow("evt_run", { runNumber: 1025, title: "Hashmas", sourceUrl: "https://sheet" }),
+      poolRow("evt_stub", { title: "Seattle H3 Trail", sourceUrl: "https://cal/stub" }),
+    ],
+    rows: [{ kennelTags: ["sh3-wa"], runNumber: undefined, title: "SH3 Hashmas", hares: undefined, location: undefined, startTime: undefined, sourceUrl: "https://cal/hashmas" }],
+  },
+  {
+    path: "placeholder",
+    target: "evt_stub",
+    pool: [
+      poolRow("evt_stub", { title: "Seattle H3 Trail", sourceUrl: "https://cal/stub" }),
+      poolRow("evt_special", { title: "SH3 Red Dress Run", sourceUrl: "https://cal/special" }),
+    ],
+    rows: [{ kennelTags: ["sh3-wa"], runNumber: 1028, title: "Erections", hares: "HFU", sourceUrl: "https://sheet", startTime: undefined }],
+  },
+  {
+    path: "fuzzy-window",
+    target: "evt_sun",
+    pool: [poolRow("evt_sun", { date: sunNoon, title: "Valentine's Day Trail", runNumber: 2100, startTime: "14:00", sourceUrl: "https://other" })],
+    rows: [{}],
+    setup: () => vi.stubEnv("MERGE_FUZZY_DEDUP", "true"),
+  },
+  {
+    path: "date-correction",
+    target: "evt_moved",
+    pool: [],
+    rows: [{ runNumber: 2100, sourceUrl: "https://sheet/run-2100" }],
+    setup: () => {
+      vi.mocked(prisma.event.findFirst).mockResolvedValue(
+        poolRow("evt_moved", { date: sunNoon, runNumber: 2100, sourceUrl: "https://sheet/run-2100" }) as never,
+      );
+    },
+  },
+  {
+    // Two rows of one batch on one date with the same run number: the second
+    // lands on the event the first just created.
+    path: "same-day",
+    target: "evt_new",
+    pool: [],
+    rows: [{ runNumber: 2100 }, { runNumber: 2100, sourceUrl: "https://hashnyc.com/2" }],
+    setup: () => mockFingerprint.mockImplementation((e) => `fp_${e.sourceUrl}`),
+  },
+  {
+    path: "duplicate-fingerprint",
+    target: "evt_dup",
+    pool: [],
+    rows: [{}],
+    setup: () => mockRawEventFind.mockResolvedValueOnce({ id: "raw_dup", processed: true, eventId: "evt_dup" }),
+  },
+];
+
+function stageScenario(sc: MatchScenario, source: typeof archiveSource): void {
+  mockSourceFind.mockResolvedValue(source as never);
+  // A fresh copy per test: the merge patches its per-batch pool in place.
+  if (sc.pool) mockEventFindMany.mockResolvedValueOnce(sc.pool.map((r) => ({ ...r })) as never);
+  mockEventCreate.mockResolvedValue(eventRow("evt_new", { date: satNoon, runNumber: 2100, sourceUrl: "https://hashnyc.com", startTime: "14:00", trustLevel: 5, isCanonical: true }));
+  mockEventUpdate.mockImplementation((async (args: { where: { id: string } }) => eventRow(args.where.id)) as never);
+  sc.setup?.();
+}
+
+function scenarioRows(sc: MatchScenario) {
+  return sc.rows.map((r) => buildRawEvent({ date: SAT, ...r }));
+}
+
+describe("onboarding backfill: every match path", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  describe.each(MATCH_SCENARIOS.map((sc, i) => [`${sc.path} #${i}`, sc] as const))("%s", (_label, sc) => {
+    it("ordinary mode lands the row on the existing event", async () => {
+      stageScenario(sc, liveSource);
+      const result = await processRawEvents("src_live", scenarioRows(sc));
+      if (sc.path === "duplicate-fingerprint") {
+        expect(result.skipped).toBe(1);
+        expect(mockRawEventCreate).not.toHaveBeenCalled();
+        return;
+      }
+      const lastRowCreates = sc.rows.length > 1 ? 1 : 0; // the batch-duplicate case creates its first row
+      expect(mockEventCreate).toHaveBeenCalledTimes(lastRowCreates);
+      expect(mockEventUpdate.mock.calls.some(
+        (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === sc.target,
+      )).toBe(true);
+    });
+
+    it("backfill mode throws CreateOnlyViolation before writing that row", async () => {
+      stageScenario(sc, archiveSource);
+      const writesBefore = sc.rows.length - 1; // rows before the matching one are created
+      const err = await processRawEvents("src_archive", scenarioRows(sc), { backfill: {} }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(CreateOnlyViolation);
+      expect((err as CreateOnlyViolation).path).toBe(sc.path);
+      expect((err as CreateOnlyViolation).index).toBe(sc.rows.length - 1);
+      expect(mockEventCreate).toHaveBeenCalledTimes(writesBefore);
+      expect(mockEventUpdate).not.toHaveBeenCalled();
+      expect(mockRawEventCreate).not.toHaveBeenCalled();
+    });
+
+    it("simulation reports the same path and writes nothing", async () => {
+      stageScenario(sc, archiveSource);
+      const sim = await simulateBackfillMerge("src_archive", scenarioRows(sc));
+      expect(sim.rows.at(-1)).toMatchObject({ outcome: "MATCH", path: sc.path });
+      expect(mockEventCreate).not.toHaveBeenCalled();
+      expect(mockEventUpdate).not.toHaveBeenCalled();
+      expect(mockRawEventCreate).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("onboarding backfill mode: creates", () => {
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(archiveSource as never);
+    mockEventCreate.mockImplementation((async (args: { data: { runNumber?: number } }) =>
+      eventRow(`evt_${args.data.runNumber}`, { date: satNoon, runNumber: args.data.runNumber, trustLevel: 5, isCanonical: true, createdAt: new Date() })) as never);
+  });
+
+  it("writes RawEvent, Event and primary kennel link in one nested create", async () => {
+    const row = buildRawEvent({ date: SAT, runNumber: 7 });
+    const result = await processRawEvents("src_archive", [row], { backfill: { scheduleOnly: new Map([[row, true]]) } });
+    expect(result.created).toBe(1);
+    expect(mockRawEventCreate).not.toHaveBeenCalled();
+    const data = (mockEventCreate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.isScheduleOnly).toBe(true);
+    expect(data.eventKennels).toEqual({ create: { kennelId: "kennel_1", isPrimary: true } });
+    expect(data.rawEvents).toMatchObject({
+      create: { sourceId: "src_archive", fingerprint: DEFAULT_MOCK_FINGERPRINT, processed: true, rawData: expect.objectContaining({ runNumber: 7 }) },
+    });
+    // No post-loop flush is needed: the RawEvent is born processed and linked.
+    expect(vi.mocked(prisma.$executeRaw)).not.toHaveBeenCalled();
+  });
+
+  it("stores the row as sanitized, before the kennel-title rewrite", async () => {
+    const row = buildRawEvent({ date: SAT, title: undefined, hares: "A &amp; B", runNumber: 8 });
+    await processRawEvents("src_archive", [row], { backfill: {} });
+    const raw = (mockEventCreate.mock.calls[0][0] as { data: { rawEvents: { create: { rawData: Record<string, unknown> } } } }).data.rawEvents.create.rawData;
+    expect(raw.hares).toBe("A & B");
+    expect(raw.title).toBeUndefined();
+  });
+
+  it("creates same-date rows with different run numbers as separate events", async () => {
+    mockFingerprint.mockImplementation((e) => `fp_${e.runNumber}`);
+    const result = await processRawEvents("src_archive", [
+      buildRawEvent({ date: SAT, runNumber: 2059 }),
+      buildRawEvent({ date: SAT, runNumber: 2060 }),
+    ], { backfill: {} });
+    expect(result.created).toBe(2);
+    expect(mockEventUpdate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a source that isn't a disabled archive source", async () => {
+    mockSourceFind.mockResolvedValue(liveSource as never);
+    await expect(processRawEvents("src_live", [buildRawEvent()], { backfill: {} })).rejects.toThrow(/archive source/);
+    mockSourceFind.mockResolvedValue({ ...archiveSource, enabled: true } as never);
+    await expect(processRawEvents("src_x", [buildRawEvent()], { backfill: {} })).rejects.toThrow(/archive source/);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["series", { seriesId: "s1" }],
+    ["series", { seriesParent: true }],
+    ["multi-kennel", { kennelTags: ["a", "b"] }],
+    ["external-links", { externalLinks: [{ url: "https://x", label: "x" }] }],
+  ] satisfies Array<[string, Partial<import("@/adapters/types").RawEventData>]>)("rejects a %s row before writing any row of the batch", async (reason, overrides) => {
+    const err = await processRawEvents("src_archive", [
+      buildRawEvent({ date: SAT, runNumber: 1 }),
+      buildRawEvent({ date: SAT, runNumber: 2, ...overrides }),
+    ], { backfill: {} }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BackfillRowRejected);
+    expect(err).toMatchObject({ index: 1, reason });
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects unresolved and unlinked kennels", async () => {
+    mockResolve.mockResolvedValueOnce({ kennelId: null, matched: false } as never);
+    await expect(processRawEvents("src_archive", [buildRawEvent()], { backfill: {} })).rejects.toMatchObject({ reason: "unresolved-kennel" });
+    mockResolve.mockResolvedValueOnce({ kennelId: "kennel_2", matched: true });
+    await expect(processRawEvents("src_archive", [buildRawEvent()], { backfill: {} })).rejects.toMatchObject({ reason: "unlinked-kennel" });
+  });
+
+  it("skips the same-title cluster linker", async () => {
+    await processRawEvents("src_archive", [buildRawEvent({ date: SAT })], { backfill: {} });
+    // The linker's first read is an event.findMany with a `date: { gte }` window
+    // over the source's kennels; backfill mode never issues it.
+    const linkerCalls = mockEventFindMany.mock.calls.filter(
+      ([args]) => (args as { where?: { date?: { gte?: unknown } } })?.where?.date?.gte !== undefined,
+    );
+    expect(linkerCalls).toHaveLength(0);
+  });
+
+  it("simulation predicts CREATE for distinct runs and flags a canonical demotion", async () => {
+    mockFingerprint.mockImplementation((e) => `fp_${e.runNumber}_${e.title}`);
+    const ok = await simulateBackfillMerge("src_archive", [
+      buildRawEvent({ date: SAT, runNumber: 1 }),
+      buildRawEvent({ date: SAT, runNumber: 2 }),
+    ]);
+    expect(ok.rows.map((r) => r.outcome)).toEqual(["CREATE", "CREATE"]);
+    expect(ok.canonicalChangeSlots).toEqual([]);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("prepareRowForMerge normalises a copy the way the merge stores it", () => {
+    const row = buildRawEvent({ title: "Run Hared by Alice", hares: undefined });
+    const { event, fingerprint } = prepareRowForMerge(row);
+    expect(event.hares).toBe("Alice");
+    expect(event.title).toBe("Run");
+    expect(row.title).toBe("Run Hared by Alice"); // the input is untouched
+    expect(fingerprint).toBe(DEFAULT_MOCK_FINGERPRINT);
+  });
+});
+
+describe("archive cutoff and correction skip (every source)", () => {
+  const cutoff = new Date(Date.UTC(2026, 1, 10, 12)); // rows before 2026-02-10 are the archive's
+  afterEach(() => vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never));
+
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(liveSource as never);
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([{ id: "kennel_1", archiveCutoffDate: cutoff }] as never);
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+  });
+
+  it("drops a live row dated before the kennel's cutoff before storing anything", async () => {
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-01" })]);
+    expect(result.archiveCutoffDropped).toBe(1);
+    expect(result.archiveDropsByKennel).toEqual({ kennel_1: { cutoff: 1, correction: 0 } });
+    expect(mockRawEventCreate).not.toHaveBeenCalled();
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("drops it even when its fingerprint already exists (no refresh of the old event)", async () => {
+    mockRawEventFind.mockResolvedValueOnce({ id: "raw_old", processed: true, eventId: "evt_old" });
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-01" })]);
+    expect(result.archiveCutoffDropped).toBe(1);
+    expect(result.skipped).toBe(0);
+    expect(vi.mocked(prisma.event.findUnique)).not.toHaveBeenCalled();
+  });
+
+  it("keeps rows on or after the cutoff", async () => {
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-10" })]);
+    expect(result.archiveCutoffDropped).toBe(0);
+    expect(result.created).toBe(1);
+  });
+
+  it("keeps the kennel's own archive source's rows (backfill mode)", async () => {
+    mockSourceFind.mockResolvedValue(archiveSource as never);
+    const result = await processRawEvents("src_archive", [buildRawEvent({ date: "2026-02-01" })], { backfill: {} });
+    expect(result.created).toBe(1);
+  });
+
+  it("leaves kennels without a cutoff alone", async () => {
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([{ id: "kennel_9", archiveCutoffDate: cutoff }] as never);
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-01" })]);
+    expect(result.archiveCutoffDropped).toBe(0);
+    expect(result.created).toBe(1);
+  });
+
+  it("doesn't add a kennel as a co-host on a date before its cutoff", async () => {
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([{ id: "kennel_2", archiveCutoffDate: cutoff }] as never);
+    mockResolve.mockImplementation((async (tag: string) =>
+      tag === "COHOST" ? { kennelId: "kennel_2", matched: true } : { kennelId: "kennel_1", matched: true }) as never);
+    await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-01", kennelTags: ["NYCH3", "COHOST"] })]);
+    expect(vi.mocked(prisma.eventKennel.upsert)).not.toHaveBeenCalled();
+    await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-12", kennelTags: ["NYCH3", "COHOST"] })]);
+    expect(vi.mocked(prisma.eventKennel.upsert)).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a live row carrying an archive-only event's run number within 30 days", async () => {
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ kennelId: "kennel_1", date: satNoon, runNumber: 2100 }] as never);
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-03-01", runNumber: 2100 })]);
+    expect(result.archiveCorrectionSkipped).toBe(1);
+    expect(mockRawEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("processes a live row whose run number matches an archive event more than 30 days away", async () => {
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ kennelId: "kennel_1", date: satNoon, runNumber: 2100 }] as never);
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-04-01", runNumber: 2100 })]);
+    expect(result.archiveCorrectionSkipped).toBe(0);
+    expect(result.created).toBe(1);
+  });
+
+  it("the date-correction query never moves an archive-only event", async () => {
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never);
+    await processRawEvents("src_live", [buildRawEvent({ date: SAT, runNumber: 2100 })]);
+    const where = (vi.mocked(prisma.event.findFirst).mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where.NOT).toEqual({
+      AND: [{ rawEvents: { some: {} } }, { rawEvents: { every: { source: { archiveOnly: true } } } }],
+    });
+  });
+});
+
+describe("onboarding backfill mode: review fixes", () => {
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(archiveSource as never);
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never);
+  });
+
+  it("date correction matches in backfill mode even when the candidate out-trusts the archive", async () => {
+    mockSourceFind.mockResolvedValue({ ...archiveSource, trustLevel: 3 } as never);
+    vi.mocked(prisma.event.findFirst).mockResolvedValue(
+      poolRow("evt_live", { date: sunNoon, runNumber: 2100, trustLevel: 8, sourceUrl: "https://sheet/x" }) as never,
+    );
+    const err = await processRawEvents("src_archive", [buildRawEvent({ date: SAT, runNumber: 2100, sourceUrl: "https://sheet/x" })], { backfill: {} }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ path: "date-correction" });
+    // ...and the query looks at cancelled and archive-backed candidates too.
+    const where = (vi.mocked(prisma.event.findFirst).mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where).not.toHaveProperty("status");
+    expect(where).not.toHaveProperty("NOT");
+  });
+
+  it("rejects a row dated on or after its kennel's archive cutoff", async () => {
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([{ id: "kennel_1", archiveCutoffDate: satNoon }] as never);
+    await expect(processRawEvents("src_archive", [buildRawEvent({ date: SAT })], { backfill: {} }))
+      .rejects.toMatchObject({ reason: "after-cutoff" });
+    expect(mockEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unparseable date before writing, and simulation reports it", async () => {
+    await expect(processRawEvents("src_archive", [buildRawEvent({ date: "2014-13-45" })], { backfill: {} }))
+      .rejects.toMatchObject({ reason: "bad-date" });
+    const sim = await simulateBackfillMerge("src_archive", [buildRawEvent({ date: "not-a-date" })]);
+    expect(sim.rows).toEqual([{ index: 0, outcome: "REJECTED", reason: "bad-date" }]);
+  });
+
+  it("simulation predicts a canonical change over the create's whole slot, existing rows included", async () => {
+    // Two existing runs the incoming row matches on no tier; one of them is
+    // (wrongly) non-canonical, so the apply's recompute over the slot would promote it.
+    mockEventFindMany.mockResolvedValueOnce([
+      poolRow("evt_9", { runNumber: 9, sourceUrl: "https://a" }),
+      poolRow("evt_10", { runNumber: 10, sourceUrl: "https://b", isCanonical: false }),
+    ] as never);
+    const sim = await simulateBackfillMerge("src_archive", [buildRawEvent({ date: SAT, runNumber: 2100, sourceUrl: "https://mine" })]);
+    expect(sim.rows[0]).toMatchObject({ outcome: "CREATE" });
+    expect(sim.canonicalChangeSlots).toEqual([`kennel_1:${SAT}`]);
+  });
+
+  it("the correction skip keys on the sub-run label too (#1848)", async () => {
+    mockSourceFind.mockResolvedValue(liveSource as never);
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ kennelId: "kennel_1", date: satNoon, runNumber: 1999, eventLabel: "a" }] as never);
+    mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+    const result = await processRawEvents("src_live", [buildRawEvent({ date: "2026-02-20", runNumber: 1999, eventLabel: "b" })]);
+    expect(result.archiveCorrectionSkipped).toBe(0);
+    expect(result.created).toBe(1);
+  });
+});
+
+describe("simulation matches apply on the run's own earlier rows", () => {
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(archiveSource as never);
+    vi.mocked(prisma.kennel.findMany).mockResolvedValue([] as never);
+  });
+
+  it("predicts the date-correction match onto an earlier simulated row (Codex review on #3040)", async () => {
+    mockFingerprint.mockImplementation((e) => `fp_${e.date}`);
+    const sim = await simulateBackfillMerge("src_archive", [
+      buildRawEvent({ date: "2026-02-07", runNumber: 2100, sourceUrl: "https://sheet/x" }),
+      buildRawEvent({ date: SAT, runNumber: 2100, sourceUrl: "https://sheet/x" }),
+    ]);
+    expect(sim.rows.map((r) => r.outcome === "MATCH" ? r.path : r.outcome)).toEqual(["CREATE", "date-correction"]);
   });
 });

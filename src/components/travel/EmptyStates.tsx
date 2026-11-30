@@ -1,10 +1,30 @@
-import { Globe, CalendarX, Compass, AlertTriangle, Clock } from "lucide-react";
+import { Globe, CalendarX, CalendarOff, Compass, AlertTriangle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
+import { CoverageNote } from "./CoverageNote";
+import type { EmptyStateKind } from "@/lib/travel/search";
+import type { ProjectionHorizonTier } from "@/lib/travel/projections";
 
 interface EmptyStatesProps {
-  variant: "no_coverage" | "no_confirmed" | "no_nearby" | "out_of_horizon" | "error";
+  variant: Exclude<EmptyStateKind, "none"> | "error";
   broaderRadiusKm?: number;
+  /** Destination city, for the coverage note. */
+  place?: string;
+  /** How far ahead the search projects schedules; `no_runs` hedges past "all". */
+  horizonTier?: ProjectionHorizonTier;
+}
+
+/**
+ * `no_runs` body. Past the 6-month mark the search drops medium-confidence
+ * schedules (`filterProjectionsByHorizon`), so it can't say a kennel's usual
+ * run misses the dates, only that none was posted.
+ */
+export function noRunsBody(place: string | undefined, horizonTier: ProjectionHorizonTier | undefined): string {
+  const nonePosted = `None of the kennels we track near ${place || "here"} has a trail posted for these dates`;
+  if (horizonTier && horizonTier !== "all") {
+    return `${nonePosted}. This far ahead we only project fixed schedules, so a kennel with a looser one may still run. Check back closer to your trip.`;
+  }
+  return `${nonePosted}, and their usual schedules don't land on them either. Try other dates or a wider radius.`;
 }
 
 const STATES: Record<
@@ -15,6 +35,8 @@ const STATES: Record<
     body: (props: EmptyStatesProps) => string;
     cta?: { label: string; href: string };
     secondary?: string;
+    /** A run might exist at a kennel HashTracks doesn't track yet: say so. */
+    coverageNote?: true;
   }
 > = {
   no_coverage: {
@@ -30,6 +52,7 @@ const STATES: Record<
     headline: "No posted trails for your exact dates.",
     body: () =>
       "These kennels usually run during your stay — but you'll want to check directly to confirm.",
+    coverageNote: true,
   },
   no_nearby: {
     icon: Compass,
@@ -38,6 +61,13 @@ const STATES: Record<
       props.broaderRadiusKm != null
         ? `We expanded the search to ${props.broaderRadiusKm} km. Worth a drive?`
         : "We expanded the search to a wider area. Worth a drive?",
+    coverageNote: true,
+  },
+  no_runs: {
+    icon: CalendarOff,
+    headline: "No runs posted or expected for your dates.",
+    body: (props) => noRunsBody(props.place, props.horizonTier),
+    coverageNote: true,
   },
   out_of_horizon: {
     icon: Clock,
@@ -89,6 +119,8 @@ export function EmptyStates(props: Readonly<EmptyStatesProps>) {
           {state.secondary}
         </p>
       )}
+
+      {state.coverageNote && <CoverageNote place={props.place} />}
     </div>
   );
 }

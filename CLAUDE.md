@@ -8,11 +8,11 @@ logbook + kennel directory.
 ## Quick Commands
 - `npm run dev` — Start local dev server (http://localhost:3000)
 - `npm run build` — Production build
-- `npm test` — Run test suite (Vitest, 115 test files)
+- `npm test` — Run test suite (Vitest, 300+ test files)
 - `npx prisma studio` — Visual database browser
 - `npm run prisma -- db push` — Push schema changes to dev DB (**local only** — wrapper refuses to run against non-local hosts; Vercel runs `migrate deploy`)
 - `npm run prisma -- migrate dev --name <change>` — Author a new versioned migration (wrapper refuses to run against prod `DATABASE_URL`; review SQL before committing)
-- `npx prisma migrate deploy` — Apply pending migrations (runs automatically in Vercel build)
+- `npx prisma migrate deploy` — Apply pending migrations (runs automatically in Vercel **production** builds only — see `buildCommand` in `vercel.json`)
 - `npx prisma db seed` — Seed launch kennels and aliases
 
 ## Architecture
@@ -20,15 +20,15 @@ logbook + kennel directory.
 - **Database:** PostgreSQL via Prisma ORM (Railway hosted)
 - **Auth:** Clerk (Google OAuth + email/password)
 - **UI:** Tailwind CSS + shadcn/ui components
-- **Scraping:** HTTP fetch + Cheerio for static HTML; NAS-hosted headless Chrome (Playwright on external NAS, not in the app) for JS-rendered sites (Wix, Google Sites) via `browserRender()`; Blogger API v3 for Blogspot-hosted sites; GenericHtmlAdapter for config-driven CSS selector scraping; STATIC_SCHEDULE adapter for RRULE-based event generation; Meetup public REST API adapter; Harrier Central public REST API adapter (hashruns.org, config-driven)
+- **Scraping:** HTTP fetch + Cheerio for static HTML; NAS-hosted stealth headless Chrome (Playwright + `playwright-extra`/`puppeteer-extra-plugin-stealth` on external NAS, not in the app) for JS-rendered sites (Wix, Google Sites) and Cloudflare-protected sites via `browserRender()` — auto-clears Cloudflare "Just a moment…" Bot Fight Mode challenges with a per-hostname `cf_clearance` cookie cache; Blogger API v3 for Blogspot-hosted sites; GenericHtmlAdapter for config-driven CSS selector scraping; STATIC_SCHEDULE adapter for RRULE-based event generation; Meetup public REST API adapter; Harrier Central public REST API adapter (hashruns.org, config-driven); FACEBOOK_HOSTED_EVENTS adapter for public FB Pages with `/upcoming_hosted_events` tab (SSR'd inline GraphQL)
 - **Residential Proxy:** Optional NAS-based forward proxy for WAF-blocked targets
 - **NAS Infrastructure:** Synology DS423+ at `nas-tailscale` (via Tailscale). Hosts browser render service and residential proxy relay.
 - **AI:** Gemini 2.0 Flash for complex HTML parsing, parse error recovery, column auto-detection, kennel pattern suggestions
 - **Kennel geocoding:** lat/lng on Kennel model, backfill via Google Geocoding API, Near Me distance filter (client-side Haversine)
 - **Region hierarchy:** RegionLevel enum (COUNTRY/STATE_PROVINCE/METRO), parent-child linking
 - **Analytics:** PostHog (client + server), Sentry error tracking (client + server + edge), Vercel Speed Insights
-- **CI/CD:** GitHub Actions (type check + lint + tests on all PRs); Claude Code automation for issue triage + auto-fix
-- **Self-healing:** Alert pipeline auto-files GitHub issues → Claude triages → high-confidence fixes auto-PR'd → CI validates
+- **CI/CD:** GitHub Actions (type check + lint + tests on all PRs); Claude Code workflows for interactive `@claude` mentions and PR review
+- **Self-healing:** paused. The 2026 loop (alert → GitHub issue → Claude triage → auto-fix PR) never produced a fix; its alert-filing code and its three triage/autofix/post-merge workflows were removed in Nov 2026. The replacement is in `docs/self-healing-v2-plan.md`.
 - **Deployment:** Vercel (auto-deploy from main branch)
 
 ## Data Flow
@@ -50,7 +50,7 @@ logbook + kennel directory.
 - Use `cuid()` for all IDs (Prisma default)
 - Dates stored as UTC noon to avoid DST issues (see PRD Appendix F.4)
 - `startTime` is a string "HH:MM" not a DateTime (many sources lack full timestamps)
-- Kennel resolution: kennelCode exact match → shortName exact match → alias match → pattern match (retries kennelCode + shortName + alias) → flag for admin
+- Kennel resolution: kennelCode exact match → shortName exact match → alias match → full name (source-linked kennels only) → the source's own `config.kennelPatterns` (retries kennelCode + shortName + alias) → flag for admin. Each lookup is source-scoped first, then global; a lookup that finds 2+ kennels never picks one, so the tag goes unmatched as "ambiguous" with the candidates in the alert sample
 - Source-kennel guard: merge pipeline blocks events for kennels not linked via `SourceKennel` → generates `SOURCE_KENNEL_MISMATCH` alert
 - EventLink: extensible link table (Hash Rego, Meetup, etc.) — created by merge pipeline from `RawEventData.externalLinks` or when a second source provides a different sourceUrl
 - Multi-day events: split into separate Event records linked via `parentEventId` + `isSeriesParent`, grouped by `RawEventData.seriesId`
@@ -66,33 +66,45 @@ logbook + kennel directory.
 - NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 - GEMINI_API_KEY=         # Google AI API key (Sprint 10+)
 - CRON_SECRET=            # Secret for cron auth (Bearer token fallback)
+- HALF_MIND_SYNC_ENABLED= # Weekly Half-Mind refresh cron; off unless exactly "true". Set it after Half-Mind's maintainer is OK with weekly reads.
+- AUDIT_QUEUE_TOKEN_SECRET= # HMAC secret for deep-dive queue-snapshot tokens (issue #1160). 32+ random bytes; rotate independently from CRON_SECRET.
+- AUDIT_AGENT_TOKEN=      # Bearer token for the scheduled audit agent (`/api/audit/agent/*`: next deep-dive kennel, hareline prompt, suppressions, submit-finding). 32+ chars; unset = agent API disabled. Also in the local `.env` the scheduled task reads.
+- BACKFILL_AUTOMATION=    # Onboarding backfill kill switch (G16): `off` (default, every agent call refused), `shadow` (plan/preview/verify only), `apply`. See docs/onboarding-backfill-automation-design.md.
+- BACKFILL_AGENT_TOKEN=   # Bearer token for `/api/agent/backfill/*`. 32+ chars; unset = backfill agent API disabled. Production only.
+- GITHUB_APPROVAL_READ_TOKEN= # Fine-grained read-only PAT for the backfill approval checks (pull requests, contents, commit statuses, issues for label events and search). Production only.
+- OWNER_CLERK_USER_ID=    # The owner's Clerk user id: the only account that may step up on /admin/backfills (unset = every step-up refused), and the digest's second-factor check.
 - QSTASH_TOKEN=           # Upstash QStash API token (fan-out job dispatch)
 - QSTASH_CURRENT_SIGNING_KEY= # QStash signature verification (current key)
 - QSTASH_NEXT_SIGNING_KEY=    # QStash signature verification (next key for rotation)
 - GOOGLE_CALENDAR_API_KEY= # For Google Calendar + Sheets APIs
 - NEXT_PUBLIC_GOOGLE_MAPS_API_KEY= # For MapView (interactive) + EventLocationMap (static) — browser-exposed by design
 - GOOGLE_WEATHER_API_KEY= # Server-only (NOT NEXT_PUBLIC_) — same GCP project as Maps
-- GITHUB_TOKEN=           # GitHub PAT with repo scope (for filing issues from alerts, user feedback, auto-issue dedup + rate limiting)
+- GITHUB_APP_ID=          # "HashTracks Server" GitHub App (Production only): files and mirrors issues, reads PRs. See infra/github-apps/README.md
+- GITHUB_APP_INSTALLATION_ID= # Its installation on the repo (optional: looked up when unset)
+- GITHUB_APP_PRIVATE_KEY= # Its PEM private key (real newlines or \n escapes). Once any GITHUB_APP_* is set, GITHUB_TOKEN is never used
+- GITHUB_TOKEN=           # Cutover fallback only: the owner's PAT, used while no GITHUB_APP_* is set (src/lib/github-app.ts). Remove after the App is live
 - STRAVA_CLIENT_ID=      # Strava OAuth app client ID
 - STRAVA_CLIENT_SECRET=  # Strava OAuth app client secret
-- NEXT_PUBLIC_APP_URL=    # Base URL for invite links (e.g., https://hashtracks.com)
+- NEXT_PUBLIC_APP_URL=    # Base URL for invite links (production: https://www.hashtracks.xyz)
 - RESIDENTIAL_PROXY_URL=  # NAS residential proxy URL (for WAF-blocked scrape targets)
 - RESIDENTIAL_PROXY_KEY=  # API key for residential proxy auth
 - BROWSER_RENDER_URL=    # NAS browser render service URL (for JS-rendered sites + iframe extraction via frameUrl)
 - BROWSER_RENDER_KEY=    # API key for browser render service auth
+- RIYADH_H3_SUPABASE_ANON_KEY= # Riyadh H3 (R3H4) Supabase publishable `anon` JWT (role:anon, RLS-gated — server-only, kept out of code). Re-extract from riyadhhash.com /assets/*.js if it rotates; required for the Riyadh H3 scrape + history backfill.
 - NEXT_PUBLIC_POSTHOG_KEY= # PostHog project API key (browser-exposed, used by client SDK)
 - POSTHOG_API_KEY=       # PostHog project API key (server-side event capture)
 - NEXT_PUBLIC_SENTRY_DSN= # Sentry DSN (client + server error tracking)
 - SENTRY_AUTH_TOKEN=     # Sentry auth token (build-time only, source map upload to Vercel)
 - SENTRY_ORG=            # Sentry organization slug (build-time)
 - SENTRY_PROJECT=        # Sentry project slug (build-time)
+- BLOB_READ_WRITE_TOKEN= # Vercel Blob store token — server-only, powers the kennel logo upload route (`/api/admin/kennels/logo/upload`, #1414). Without it the admin logo *URL* field still works; only the file-upload button is inert.
 - INDEXNOW_KEY=           # IndexNow API key (production only) — also served at /<key>.txt for ownership verification
 - BING_SITE_VERIFICATION= # Bing Webmaster Tools msvalidate.01 token (optional, fallback if not DNS-verified)
 - GOOGLE_SITE_VERIFICATION= # Google Search Console verification token (optional, fallback if not DNS-verified)
 
 ## Important Files
-- `prisma/schema.prisma` — Full data model, 27 models + 20 enums (THE source of truth for types)
-- `prisma/seed.ts` — 193 kennels, 600 aliases, 111 sources, 97 regions (first-class model with hierarchy)
+- `prisma/schema.prisma` — Full data model, 38 models + 29 enums (THE source of truth for types)
+- `prisma/seed.ts` — ~465 kennels, ~2000 aliases, ~373 enabled sources (390 total), ~279 regions (first-class model with hierarchy)
 - `prisma.config.ts` — Prisma 7 config (datasource URL, seed command)
 - `src/lib/db.ts` — PrismaClient singleton (PrismaPg adapter + SSL)
 - `src/lib/auth.ts` — `getOrCreateUser()` + `getAdminUser()` + `getMismanUser()` + `getRosterGroupId()` (Clerk→DB sync + admin/misman role checks)
@@ -147,6 +159,7 @@ logbook + kennel directory.
 - `src/adapters/html-scraper/generic.ts` — Generic config-driven HTML scraper (CSS selector-based, AI-assisted setup)
 - `src/adapters/html-scraper/examples.ts` — Static adapter pattern catalog for AI few-shot learning (7 layout examples)
 - `src/adapters/static-schedule/adapter.ts` — STATIC_SCHEDULE adapter (RRULE-based event generation, no external fetch)
+- `src/adapters/facebook-hosted-events/adapter.ts` + `parser.ts` — FACEBOOK_HOSTED_EVENTS adapter (logged-out scrape of `/upcoming_hosted_events`, SSR'd GraphQL JSON-island parser, ID-merged time + rich nodes)
 - `src/adapters/utils.ts` — Shared adapter utilities (date parsing, field extraction)
 - `src/pipeline/merge.ts` — Raw→Canonical merge pipeline (fingerprint dedup + source-kennel guard)
 - `src/pipeline/kennel-resolver.ts` — Alias-based kennel name resolution (with pattern fallback)
@@ -155,10 +168,12 @@ logbook + kennel directory.
 - `src/pipeline/reconcile.ts` — Stale event reconciliation (cancels removed source events)
 - `src/pipeline/fill-rates.ts` — Per-field fill rate computation for RawEvents
 - `src/pipeline/structure-hash.ts` — HTML structural fingerprinting (SHA-256)
-- `src/pipeline/auto-issue.ts` — Auto-file GitHub issues from alerts (adapter resolution, rate limiting, cooldown, dedup, AGENT_CONTEXT)
-- `src/pipeline/verify-fixes.ts` — Post-merge fix verification (removes pending-verification label, posts confirmation comment)
 - `src/pipeline/html-analysis.ts` — Reusable HTML event analysis + Gemini column mapping (no auth, used by research pipeline)
 - `src/pipeline/source-research.ts` — Autonomous source research pipeline (URL discovery, classification, analysis, proposal persistence)
+- `src/pipeline/prediction-ledger.ts` — Travel Mode prospective prediction ledger: snapshots forward HIGH/MEDIUM predictions weekly, scores matured ones HIT/MISS/PRECONFIRMED/UNOBSERVED against real events (frozen-source, drift-proof)
+- `src/pipeline/rule-drift.ts` — Weekly schedule-rule drift detector: flags kennels whose active rule projects a different weekday than recent independent events (season-aware via projectTrails); files one deduped GitHub issue
+- `src/lib/travel/projections.ts` — Travel Mode projection engine (`projectTrails` + `scoreConfidence`); `scoreConfidence` takes an optional `now` for backtesting
+- `src/lib/event-eligibility.ts` — `isEligibleActual`/`EVENT_ELIGIBILITY_SELECT`: a canonical CONFIRMED event backed by ≥1 non-STATIC_SCHEDULE RawEvent (independent ground truth for prediction scoring)
 - `src/app/admin/alerts/actions.ts` — Alert repair actions (re-scrape, create alias/kennel, link kennel to source, file GitHub issue)
 - `src/app/admin/regions/actions.ts` — Region CRUD, merge, AI suggestions (rule-based + Gemini), hierarchy validation
 - `src/app/admin/regions/page.tsx` — Admin region management page (RegionTable + RegionSuggestionsPanel)
@@ -236,21 +251,25 @@ logbook + kennel directory.
 - `src/app/admin/analytics/actions.ts` — Server actions for community health, user engagement, operational metrics
 - `src/app/admin/analytics/page.tsx` — Admin analytics dashboard (recharts)
 - `src/components/admin/AnalyticsDashboard.tsx` — Dashboard UI: charts, stat cards, tables (community/engagement/operational)
-- `vercel.json` — Vercel Cron config (triggers QStash dispatch at 6:00 AM UTC)
+- `vercel.json` — Vercel Cron config (QStash scrape dispatch 06:00 UTC; daily audit + audit-issue sync + travel-draft GC; weekly Mon prediction-ledger 08:00 + rule-drift 09:00 + half-mind-sync 10:00 UTC)
 - `src/lib/qstash.ts` — QStash Client + Receiver singletons (Upstash fan-out queue)
 - `src/lib/cron-auth.ts` — Dual auth: QStash signature verification → Bearer CRON_SECRET fallback
 - `src/pipeline/schedule.ts` — Shared scheduling logic (shouldScrape, frequency intervals)
 - `src/app/api/cron/dispatch/route.ts` — Fan-out dispatcher: queries due sources, publishes QStash messages
 - `src/app/api/cron/scrape/[sourceId]/route.ts` — Per-source scrape endpoint (called by QStash)
+- `src/app/api/cron/audit/route.ts` — Daily (12:00 UTC) data-quality audit run
+- `src/app/api/cron/sync-audit-issues/route.ts` — Daily (12:30 UTC) sync of the AuditIssue mirror with GitHub
+- `src/app/api/cron/travel-draft-gc/route.ts` — Daily (03:00 UTC) garbage collection of expired travel drafts
+- `src/app/api/cron/prediction-ledger/route.ts` — Weekly (Mon 08:00 UTC) prediction-ledger run (snapshot + score matured predictions)
+- `src/app/api/cron/rule-drift/route.ts` — Weekly (Mon 09:00 UTC) rule-drift check; files a deduped GitHub issue (label `rule-drift`) on wrong-weekday predictions
+- `src/app/api/cron/half-mind-sync/route.ts` — Weekly (Mon 10:00 UTC) Half-Mind refresh; no-op unless `HALF_MIND_SYNC_ENABLED=true`
 - `vitest.config.ts` — Test runner config (globals, path aliases)
 - `src/test/factories.ts` — Shared test data builders
 - `.github/workflows/ci.yml` — CI gate: type check, lint, tests on all PRs + push to main
 - `.github/workflows/claude.yml` — Claude Code interactive (issue/PR @claude mentions, label_trigger: claude-fix)
-- `.github/workflows/claude-issue-triage.yml` — AI triage: reads alert issue, posts confidence-scored diagnosis, labels claude-autofix or needs-human
-- `.github/workflows/claude-autofix.yml` — AI fix: implements code changes, runs tests, creates PR (safe zone: adapters, seed.ts, test files only; rate-limited to 5 PRs/day)
-- `.github/workflows/claude-post-merge.yml` — Post-merge: adds pending-verification label + tracking comment on linked issue
 
 ## Documentation
+- `docs/ops/system.md` — Ops system: the three loops (scraper health, data quality, coverage), automations, prod-write gates, measures, migration template + dry run + failed-migration runbook
 - `docs/source-onboarding-playbook.md` — Step-by-step guide for adding new data sources
 - `docs/roadmap.md` — Implementation roadmap for source scaling, historical import, monitoring
 - `docs/competitive-analysis.md` — Harrier Central competitor analysis and strategic positioning
@@ -260,7 +279,8 @@ logbook + kennel directory.
 - `docs/misman-implementation-plan.md` — Sprint plan for misman feature (8a-8f)
 - `docs/config-driven-onboarding-plan.md` — Config-driven source onboarding design (6-phase admin wizard)
 - `docs/test-coverage-analysis.md` — Test coverage gap analysis and priorities
-- `docs/self-healing-automation-plan.md` — Self-healing automation loop architecture, confidence scoring rubric, implementation roadmap
+- `docs/self-healing-automation-plan.md` — Original 2026 self-healing design (superseded)
+- `docs/self-healing-v2-plan.md` — Self-healing v2: review of the old loop and the scraper-doctor redesign
 - `infra/proxy-relay/` — NAS-deployed residential proxy (Cloudflare Tunnel + Node.js forwarder)
 - `infra/browser-render/` — NAS-hosted Playwright rendering service (Dockerfile + server.js). Part of proxy-relay Docker Compose stack.
 - `docs/residential-proxy-spec.md` — Architecture and deployment guide for residential proxy
@@ -268,7 +288,7 @@ logbook + kennel directory.
 ## Active Sources (155)
 
 ### NYC / NJ / Philly (8 sources)
-- **hashnyc.com** → HTML_SCRAPER → 11 NYC-area kennels
+- **hashnyc.com** → ICAL_FEED → 12 NYC-area kennels (moved off HTML_SCRAPER after the 2026 site relaunch — see `docs/hashnyc-ical-cutover.md`)
 - **Summit H3 Spreadsheet** → GOOGLE_SHEETS → 3 NJ kennels (Summit, SFM, ASSSH3)
 - **Rumson H3 Static Schedule** → STATIC_SCHEDULE → Rumson H3
 - **BFM Google Calendar** → GOOGLE_CALENDAR → BFM, Philly H3
@@ -374,7 +394,7 @@ logbook + kennel directory.
 - **West of England Hash Run List** → HTML_SCRAPER (GenericHtml) → Bristol H3, GREY, BOGS (3 kennels)
 
 ### Ireland (1 source)
-- **Dublin H3 Website Hareline** → HTML_SCRAPER → DH3
+- **Dublin H3 Website Hareline** → HTML_SCRAPER → DH3, I ♥ Monday, Shed Hash (routed per row by the Hash label)
 
 ### Germany (4 sources)
 - **Berlin H3 iCal Feed** → ICAL_FEED → BH3, BH3FM (2 Berlin kennels)
@@ -421,7 +441,8 @@ logbook + kennel directory.
 - **Palmetto H3 Static Schedule** → STATIC_SCHEDULE → PalH3
 - **Upstate H3 Static Schedule** → STATIC_SCHEDULE → UH3
 - **GOTH3 Static Schedule** → STATIC_SCHEDULE → GOTH3
-- **Grand Strand H3 Static Schedule** → STATIC_SCHEDULE → GSH3
+- **Grand Strand H3 Static Schedule** → STATIC_SCHEDULE → GSH3 (low-trust fallback)
+- **Grand Strand H3 Facebook Hosted Events** → FACEBOOK_HOSTED_EVENTS → GSH3 (primary)
 
 ### Texas (10 sources)
 - **Austin H3 Calendar** → GOOGLE_CALENDAR → AH3
@@ -461,7 +482,7 @@ logbook + kennel directory.
 - **BDSM H3 Meetup** → MEETUP → BDSMH3 (Hampton Roads)
 - **cHARLOTtesville H3 Meetup** → MEETUP → CvilleH3 (Charlottesville)
 - **FUH3 Static Schedule** → STATIC_SCHEDULE → FUH3 (Fredericksburg)
-- **Tidewater H3 Static Schedule** → STATIC_SCHEDULE → TH3 (Hampton Roads)
+- **Tidewater H3 Website Calendar** → HTML_SCRAPER → TWH3 + 5 sub-kennels (T3H3-VA, HOBOH3, VBFMH3, MoSH3, TKDH3) via tidewaterh3.org/calendar JSON feed (Hampton Roads; STATIC_SCHEDULE retired #2416)
 - **Seven Hills H3 Static Schedule** → STATIC_SCHEDULE → 7H4 (Lynchburg)
 
 ### North Carolina (6 sources)
@@ -485,7 +506,7 @@ See `docs/roadmap.md` for implementation roadmap.
 ## Testing
 - **Framework:** Vitest with `globals: true` (no explicit imports needed)
 - **Config:** `vitest.config.ts` — path alias `@/` maps to `./src`
-- **Run:** `npm test` (115 test files)
+- **Run:** `npm test` (300+ test files)
 - **Factories:** `src/test/factories.ts` — shared builders (`buildRawEvent`, `buildCalendarEvent`, `mockUser`)
 - **Mocking pattern:** `vi.mock("@/lib/db")` + `vi.mocked(prisma.model.method)` with `as never` for partial returns
 - **Convention:** Test files live next to source files as `*.test.ts`
@@ -500,7 +521,7 @@ See `docs/roadmap.md` for implementation roadmap.
 
 ## On-Demand Context
 Large reference lists are in `.claude/rules/`. They load automatically when you touch matching files:
-- `rules/active-sources.md` — 146 active data sources by region (loads for adapter/pipeline work)
+- `rules/active-sources.md` — 330 enabled data sources grouped by country and region (loads for adapter/pipeline work)
 - `rules/important-files.md` — 200+ file references by domain area
 - `rules/database.md` — Railway DB connection and Prisma workflow (loads for `prisma/*` and `.env*`)
 - `rules/nas-deployment.md` — NAS Docker deployment commands (loads for `infra/*`)
@@ -508,14 +529,15 @@ Large reference lists are in `.claude/rules/`. They load automatically when you 
 - `rules/testing-coverage.md` — Detailed test coverage areas (loads for test files)
 - `rules/documentation-index.md` — Docs directory index (loads for `docs/*`)
 - `rules/live-verification.md` — Mandatory live adapter verification (loads for adapter work)
+- `rules/prod-data-ops.md` — Prod data writes: dry-run + counts, routing-aware backfill previews, reconcile past-coverage guard + when upcomingOnly is still needed, restore rules, tx timeouts (loads for scripts/migrations/seed)
 
 ## Schema Changes (Versioned Migrations)
-Vercel builds run `prisma migrate deploy` — only committed, checksummed migration files under `prisma/migrations/` ever touch prod. Workflow:
+Vercel builds with `VERCEL_ENV=production` run `prisma migrate deploy` (the `buildCommand` conditional in `vercel.json`, mirrored by `npm run vercel-build`); only committed, checksummed migration files under `prisma/migrations/` ever touch prod. Preview builds share the prod `DATABASE_URL`, so they run only read-only `prisma migrate status`: a migration on an unmerged branch does not apply from its preview build (before this guard, pushing a branch applied its migration immediately — see PR #2675). The gate is the environment, not merge status — any build Vercel runs as *production* applies pending migrations, so keep `main` as the only production branch. Consequence: a preview of a schema-changing PR runs against the un-migrated schema. Workflow:
 1. Edit `prisma/schema.prisma`
 2. `npm run prisma -- migrate dev --name <descriptive_name>` — generates `prisma/migrations/<ts>_<name>/migration.sql`. **Always go through `npm run prisma`** for `migrate dev` / `migrate reset` / `db push`; the wrapper (`scripts/safe-prisma.mjs`) refuses to invoke them when `DATABASE_URL` points at the Railway prod host.
 3. Review the generated SQL in the PR diff alongside the schema change
 4. Commit the migration dir + schema together
-5. Merge → Vercel runs `migrate deploy` automatically
+5. Merge → the production build runs `migrate deploy` automatically
 
 **Rules:**
 - Migration files are **immutable** once applied — editing them breaks the checksum and blocks deploys. To undo a change, add a new migration.

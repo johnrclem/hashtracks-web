@@ -58,7 +58,7 @@ export function parseBikersNextRide(
 
   return {
     date,
-    kennelTag: KENNEL_TAG,
+    kennelTags: [KENNEL_TAG],
     runNumber,
     hares: normalizeHaresField(hares),
     location: location || undefined,
@@ -73,7 +73,7 @@ export class BangkokBikersAdapter implements SourceAdapter {
     source: Source,
     options?: { days?: number },
   ): Promise<ScrapeResult> {
-    const baseUrl = source.url || "http://www.bangkokbikehash.org";
+    const baseUrl = source.url || "https://www.bangkokbikehash.org";
 
     // Fetch the /hash_weekends/upcoming page (the canonical ride list),
     // NOT just the homepage which only shows the single next ride.
@@ -106,7 +106,7 @@ export class BangkokBikersAdapter implements SourceAdapter {
 
         events.push({
           date: dateMatch,
-          kennelTag: KENNEL_TAG,
+          kennelTags: [KENNEL_TAG],
           runNumber: runMatch ? Number.parseInt(runMatch[1], 10) : undefined,
           hares: normalizeHaresField(hareMatch?.[1]?.trim()),
           sourceUrl: baseUrl,

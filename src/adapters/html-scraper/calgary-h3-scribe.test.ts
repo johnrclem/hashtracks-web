@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   parseScribeTitle,
   parseScribeBody,
@@ -134,7 +134,7 @@ Attendance: 35
     );
     expect(result).not.toBeNull();
     expect(result!.date).toBe("2026-03-29");
-    expect(result!.kennelTag).toBe("ch3-ab");
+    expect(result!.kennelTags[0]).toBe("ch3-ab");
     expect(result!.runNumber).toBe(2453);
     expect(result!.title).toBe("A Hot Slippy Thong in the Cheeks");
     expect(result!.hares).toBe("Boner and Chips");
@@ -175,8 +175,15 @@ describe("CalgaryH3ScribeAdapter", () => {
     url: "https://scribe.onon.org/",
   } as Parameters<typeof adapter.fetch>[0];
 
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-15T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("returns events from WordPress API", async () => {
@@ -204,7 +211,7 @@ Attendance: 35</p>`,
     const result = await adapter.fetch(mockSource);
     expect(result.events).toHaveLength(2);
     expect(result.events[0].runNumber).toBe(2453);
-    expect(result.events[0].kennelTag).toBe("ch3-ab");
+    expect(result.events[0].kennelTags[0]).toBe("ch3-ab");
     expect(result.events[1].runNumber).toBe(2452);
     expect(result.errors).toHaveLength(0);
   });

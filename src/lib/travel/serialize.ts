@@ -12,7 +12,9 @@
  *     `selectResultsToRender` swap on `no_nearby` works unchanged.
  */
 
-import type { executeTravelSearch } from "./search";
+import type { executeTravelSearch, NearestConfirmed } from "./search";
+import { serializeKennelEvidence, type ConfirmationVia, type SerializedKennelEvidence } from "@/lib/kennel-status";
+import type { OtherKennel } from "./other-kennels";
 
 type SearchResults = Awaited<ReturnType<typeof executeTravelSearch>>;
 type ConfirmedRow = SearchResults["confirmed"][number];
@@ -36,8 +38,9 @@ export interface SerializedConfirmed extends Omit<ConfirmedRow, "date"> {
   attendance: AttendanceEntry | null;
 }
 
-export interface SerializedLikely extends Omit<LikelyRow, "date"> {
+export interface SerializedLikely extends Omit<LikelyRow, "date" | "checkedRunningAt"> {
   date: string;
+  checkedRunningAt: { date: string; via: ConfirmationVia } | null;
 }
 
 export interface SerializedPossible
@@ -45,6 +48,10 @@ export interface SerializedPossible
   date: string | null;
   lastConfirmedAt: string | null;
 }
+
+export type SerializedOtherKennel = Omit<OtherKennel, "evidence"> & {
+  evidence: SerializedKennelEvidence;
+};
 
 export interface SerializedTravelResults {
   emptyState: SearchResults["emptyState"];
@@ -58,6 +65,10 @@ export interface SerializedTravelResults {
     likely: SerializedLikely[];
     possible: SerializedPossible[];
   };
+  /** Single-stop only (the search computes it only then): nearest confirmed runs outside the radius. */
+  nearestConfirmed?: NearestConfirmed<SerializedConfirmed>;
+  /** Single-stop only: quiet kennels in range that the results don't show. */
+  otherKennels?: SerializedOtherKennel[];
 }
 
 function serializeConfirmed(
@@ -72,7 +83,13 @@ function serializeConfirmed(
 }
 
 function serializeLikely(r: LikelyRow): SerializedLikely {
-  return { ...r, date: r.date.toISOString() };
+  return {
+    ...r,
+    date: r.date.toISOString(),
+    checkedRunningAt: r.checkedRunningAt
+      ? { date: r.checkedRunningAt.date.toISOString(), via: r.checkedRunningAt.via }
+      : null,
+  };
 }
 
 function serializePossible(r: PossibleRow): SerializedPossible {
@@ -81,6 +98,10 @@ function serializePossible(r: PossibleRow): SerializedPossible {
     date: r.date?.toISOString() ?? null,
     lastConfirmedAt: r.lastConfirmedAt?.toISOString() ?? null,
   };
+}
+
+function serializeOtherKennel(k: OtherKennel): SerializedOtherKennel {
+  return { ...k, evidence: serializeKennelEvidence(k.evidence) };
 }
 
 function serializeDestinations(
@@ -128,6 +149,8 @@ export function serializeTravelResults(
   // into its own `broaderResults` key so the selectResultsToRender swap
   // on `no_nearby` keeps working as it does on main today.
   const stopBroader = results.destinations[0]?.broaderResults;
+  const stopNearest = results.destinations[0]?.nearestConfirmed;
+  const stopOtherKennels = results.destinations[0]?.otherKennels;
   return {
     emptyState: results.emptyState,
     meta: results.meta,
@@ -144,5 +167,12 @@ export function serializeTravelResults(
           possible: stopBroader.possible.map(serializePossible),
         }
       : undefined,
+    nearestConfirmed: stopNearest
+      ? {
+          radiusKm: stopNearest.radiusKm,
+          confirmed: stopNearest.confirmed.map((r) => serializeConfirmed(r, attendanceMap)),
+        }
+      : undefined,
+    otherKennels: stopOtherKennels?.map(serializeOtherKennel),
   };
 }

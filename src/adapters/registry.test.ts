@@ -1,8 +1,12 @@
 import { describe, it, expect } from "vitest";
+import { NewTaipeiHashAdapter } from "./html-scraper/new-taipei-hash";
+import { TaipeiHashAdapter } from "./html-scraper/taipei-hash";
 import { getAdapter } from "./registry";
+import { GoHashAdapter } from "./html-scraper/gohash";
 import { GenericHtmlAdapter } from "./html-scraper/generic";
 import { HashNYCAdapter } from "./html-scraper/hashnyc";
 import { BFMAdapter } from "./html-scraper/bfm";
+import { BfmSpecialEventsAdapter } from "./html-scraper/bfm-special-events";
 import { HashPhillyAdapter } from "./html-scraper/hashphilly";
 import { GoogleCalendarAdapter } from "./google-calendar/adapter";
 import { GoogleSheetsAdapter } from "./google-sheets/adapter";
@@ -15,10 +19,35 @@ import { OCH3Adapter } from "./html-scraper/och3";
 import { SlashHashAdapter } from "./html-scraper/slash-hash";
 import { EnfieldHashAdapter } from "./html-scraper/enfield-hash";
 import { SFH3Adapter } from "./html-scraper/sfh3";
+import { HHHSAdapter } from "./html-scraper/hhhs";
+import { SquarespaceEventsAdapter } from "./html-scraper/squarespace-events";
+import { TribeEventsAdapter } from "./html-scraper/tribe-events-adapter";
+import { LarrikinsAdapter } from "./html-scraper/larrikins";
 import { RssAdapter } from "./rss/adapter";
 import { StaticScheduleAdapter } from "./static-schedule/adapter";
+import { BoiseH3Adapter } from "./html-scraper/boiseh3";
+import { Eh3EdmontonAdapter } from "./html-scraper/eh3-edmonton";
 
 describe("getAdapter", () => {
+  it("routes a Tribe-config HTML_SCRAPER source to TribeEventsAdapter (config wins over URL)", () => {
+    // Same host as the URL-routed LarrikinsAdapter — the config discriminator
+    // must take priority so the two sources coexist on sydney.larrikins.org (#2391).
+    const adapter = getAdapter("HTML_SCRAPER", "https://sydney.larrikins.org", {
+      tribeEvents: true,
+      kennelTag: "larrikins-au",
+    });
+    expect(adapter).toBeInstanceOf(TribeEventsAdapter);
+  });
+
+  it("keeps the URL-routed LarrikinsAdapter when no Tribe config is present", () => {
+    const adapter = getAdapter(
+      "HTML_SCRAPER",
+      "https://sydney.larrikins.org/sydney-south-habour-hhh-tuesday-beers/upcoming-larrikin-runs/",
+    );
+    expect(adapter).toBeInstanceOf(LarrikinsAdapter);
+    expect(adapter).not.toBeInstanceOf(TribeEventsAdapter);
+  });
+
   it("returns HashNYCAdapter for HTML_SCRAPER (default)", () => {
     expect(getAdapter("HTML_SCRAPER")).toBeInstanceOf(HashNYCAdapter);
   });
@@ -29,6 +58,27 @@ describe("getAdapter", () => {
 
   it("returns BFMAdapter for benfranklinmob.com URL", () => {
     expect(getAdapter("HTML_SCRAPER", "https://benfranklinmob.com")).toBeInstanceOf(BFMAdapter);
+  });
+
+  it("routes the /bfm-special-events/ page to BfmSpecialEventsAdapter (more-specific wins)", () => {
+    const adapter = getAdapter("HTML_SCRAPER", "https://benfranklinmob.com/bfm-special-events/");
+    expect(adapter).toBeInstanceOf(BfmSpecialEventsAdapter);
+    expect(adapter).not.toBeInstanceOf(BFMAdapter);
+  });
+
+  it("routes motherhash.org (goHash.app since Nov 2026) to GoHashAdapter", () => {
+    expect(getAdapter("HTML_SCRAPER", "https://www.motherhash.org")).toBeInstanceOf(GoHashAdapter);
+  });
+
+  it("routes New Taipei's nth3.taipeihash.com.tw apart from Taipei H3's www host", () => {
+    expect(getAdapter("HTML_SCRAPER", "https://nth3.taipeihash.com.tw/")).toBeInstanceOf(NewTaipeiHashAdapter);
+    expect(getAdapter("HTML_SCRAPER", "https://www.taipeihash.com.tw/run_site.php")).toBeInstanceOf(TaipeiHashAdapter);
+    expect(getAdapter("HTML_SCRAPER", "https://taipeihash.com.tw/run_site.php")).toBeInstanceOf(TaipeiHashAdapter);
+  });
+
+  it("routes boiseh3.org to BoiseH3Adapter, not the Edmonton eh3.org adapter (substring collision)", () => {
+    expect(getAdapter("HTML_SCRAPER", "https://www.boiseh3.org")).toBeInstanceOf(BoiseH3Adapter);
+    expect(getAdapter("HTML_SCRAPER", "https://www.eh3.org/wp-json/wp/v2/pages/437")).toBeInstanceOf(Eh3EdmontonAdapter);
   });
 
   it("returns HashPhillyAdapter for hashphilly.com URL", () => {
@@ -51,6 +101,20 @@ describe("getAdapter", () => {
     expect(getAdapter("HTML_SCRAPER", "https://www.sfh3.com/runs?kennels=all")).toBeInstanceOf(SFH3Adapter);
   });
 
+  it("returns HHHSAdapter for hhhs.org.sg URL (not the HashNYCAdapter default)", () => {
+    const adapter = getAdapter("HTML_SCRAPER", "https://www.hhhs.org.sg/hareline");
+    expect(adapter).toBeInstanceOf(HHHSAdapter);
+    expect(adapter).not.toBeInstanceOf(HashNYCAdapter);
+  });
+
+  it("returns SquarespaceEventsAdapter for vontramph3.com (VTH3 #1941, not the default)", () => {
+    // Guards the new route from being silently darkened by a future import or
+    // ordering change — HTML_SCRAPER otherwise falls back to HashNYCAdapter.
+    const adapter = getAdapter("HTML_SCRAPER", "https://www.vontramph3.com");
+    expect(adapter).toBeInstanceOf(SquarespaceEventsAdapter);
+    expect(adapter).not.toBeInstanceOf(HashNYCAdapter);
+  });
+
   it("returns GoogleCalendarAdapter for GOOGLE_CALENDAR", () => {
     expect(getAdapter("GOOGLE_CALENDAR")).toBeInstanceOf(GoogleCalendarAdapter);
   });
@@ -64,7 +128,7 @@ describe("getAdapter", () => {
   });
 
   it("returns BarnesHashAdapter for barnesh3.com URL", () => {
-    expect(getAdapter("HTML_SCRAPER", "http://www.barnesh3.com/HareLine.htm")).toBeInstanceOf(BarnesHashAdapter);
+    expect(getAdapter("HTML_SCRAPER", "https://barnesh3.com/hareline/")).toBeInstanceOf(BarnesHashAdapter);
   });
 
   it("returns OCH3Adapter for och3.org.uk URL", () => {

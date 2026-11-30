@@ -4,6 +4,9 @@ Living document tracking what's been built, what's next, and where we're headed.
 
 Last updated: 2026-03-29
 
+> **Stale.** This roadmap hasn't been updated since March 2026. For how the site is kept running
+> today (audits, fixes, onboarding, prod-write gates), see [`docs/ops/system.md`](ops/system.md).
+
 **Competitive context:** See [competitive-analysis.md](competitive-analysis.md) for detailed analysis of Harrier Central (the primary competitor), user pain points from their GitHub issues, and strategic positioning rationale behind these priorities.
 
 **User research:** See [facebook-user-research.md](facebook-user-research.md) for analysis of the 16.6K-member Hash House Harriers Facebook group. Key finding: the #1 post type is "Is there a hash in [location]?" — validating Discovery & Travel UX as the next highest-priority feature area.
@@ -275,9 +278,9 @@ See [misman-attendance-requirements.md](misman-attendance-requirements.md) and [
 - [x] Self-healing actions: re-scrape, create alias/kennel, file GitHub issue — all from alert card
 - [x] Repair history timeline, auto-resolve for stable structure changes
 - [x] **CI gate:** GitHub Actions enforces type check + lint + tests on all PRs (`.github/workflows/ci.yml`)
-- [x] **Auto-issue filing:** Critical/warning alerts auto-create GitHub issues with structured AGENT_CONTEXT (`src/pipeline/auto-issue.ts`)
-- [x] **AI triage:** Claude Sonnet analyzes issues, posts confidence-scored diagnosis, labels for auto-fix or human review
-- [x] **AI auto-fix:** Claude Opus implements fixes for high-confidence issues (adapters, seed.ts, test files), creates PRs validated by CI
+- [x] **Auto-issue filing:** Critical/warning alerts auto-create GitHub issues with structured AGENT_CONTEXT (retired Nov 2026: it never produced a fix; see `docs/self-healing-v2-plan.md`)
+- [x] **AI triage:** Claude Sonnet analyzes issues, posts confidence-scored diagnosis, labels for auto-fix or human review (workflow retired Nov 2026)
+- [x] **AI auto-fix:** Claude Opus implements fixes for high-confidence issues (adapters, seed.ts, test files), creates PRs validated by CI (workflow retired Nov 2026)
 - [x] Architecture plan with confidence scoring rubric: see [self-healing-automation-plan.md](self-healing-automation-plan.md)
 
 ### Scrape Logging — COMPLETE
@@ -437,7 +440,7 @@ See [config-driven-onboarding-plan.md](config-driven-onboarding-plan.md) for ful
 - [x] Config: `rrule`, `defaultTitle`, `defaultLocation`, `defaultStartTime`, `defaultKennelTag`
 - [x] Supports complex RRULE patterns (1st/3rd Sunday, every other Saturday, etc.)
 - [x] Moon-phase gap: lunar recurrence (full/new moon kennels) cannot be expressed as RRULE — added as kennel-only records
-- [ ] Seasonal schedule switching: many kennels change day/time seasonally (e.g., SAH3: Friday 6:30 PM summer / Sunday 3:30 PM winter) — needs RRULE enhancement or `seasonalSchedule` config with date ranges
+- [x] Seasonal schedule switching: kennels that change day/time by season author two-slot (or monthly-ordinal) `scheduleRules[]` with `validFrom`/`validUntil` MM-DD windows; `projectTrails` honors the active season. Shipped for ~9 kennels (Summit, FH3, Beantown, Boston, Copenhagen, Brew City, Canberra, Reading, PSH3). The weekly rule-drift cron self-surfaces new switchers.
 
 ### Meetup Adapter Live — COMPLETE
 - [x] 17+ live Meetup sources across FL, GA, SC, NY, VA, NC, VT, CT
@@ -534,10 +537,10 @@ See [config-driven-onboarding-plan.md](config-driven-onboarding-plan.md) for ful
 - [x] Admin event deletion now properly cascades to orphaned RawEvent records
 
 ### Current Stats
-- 290 kennels (with rich profiles), ~950 aliases, 185 sources, 137 regions (4 countries: US, UK, Ireland, Germany)
-- 9 live adapter types: STATIC_SCHEDULE, HTML_SCRAPER, GOOGLE_CALENDAR, MEETUP, ICAL_FEED, GOOGLE_SHEETS, HASHREGO, BLOGGER_API, RSS_ICAL
-- 27 models, 20 enums in Prisma schema
-- 128 test files
+- ~465 kennels (with rich profiles), ~2000 aliases, ~373 enabled sources (390 total), ~279 regions across 31 countries
+- 9 live adapter types (enabled SourceTypes): HTML_SCRAPER, GOOGLE_CALENDAR, GOOGLE_SHEETS, ICAL_FEED, MEETUP, HASHREGO, HARRIER_CENTRAL, STATIC_SCHEDULE, FACEBOOK_HOSTED_EVENTS
+- 38 models, 29 enums in Prisma schema
+- 300+ test files
 
 ---
 
@@ -679,6 +682,17 @@ See "Source Onboarding Wizard" in What's Built section above. The wizard support
 - [ ] **Phase 7:** Saved trips dashboard (`/travel/saved` + SavedTripCard)
 - [ ] **Phase 8:** Public route registration + analytics events + sign-in banner
 - [ ] Pairs with Log Unlisted Run for runs found while traveling (separate effort)
+
+### Travel Mode prediction quality (SHIPPED)
+
+A layered system that measures and self-heals the confidence-scored projections that power Travel Mode (engine: `src/lib/travel/projections.ts`).
+
+- [x] **Evaluation harness** — `scripts/audit-travel-predictions.ts`: per-kennel × horizon coverage census + backtest precision/recall per confidence tier (excludes STATIC_SCHEDULE-generated events as circular). `scoreConfidence` gained an optional `now` for as-of-past backtesting.
+- [x] **Phase 1 rule fixes** — `scripts/propose-rule-fixes.ts` derives corrected rules from independent history (holds out the recent 4 weeks); fixed 25 kennels (biweekly anchors, weekday corrections).
+- [x] **Phase 2 prospective ledger** — `PredictionSnapshot` model + `src/pipeline/prediction-ledger.ts` + weekly cron: freezes forward HIGH/MEDIUM predictions at 180/90/30-day bands and scores them HIT/MISS/PRECONFIRMED/UNOBSERVED against real events as dates mature (frozen-source, drift-proof). Scorecard: `scripts/score-prediction-ledger.ts`. Precision accrues over weeks; recall is a deferred follow-up.
+- [x] **Rule-drift self-healing** — `src/pipeline/rule-drift.ts` + weekly cron flags kennels whose active rule projects a different weekday than recent independent events (season-aware) and files one deduped GitHub issue. Authoring guardrail in `propose-rule-fixes.ts` blocks confident flat rules derived from <1yr of history.
+- [x] **Seasonal scheduling** — see the checked "Seasonal schedule switching" item above; `scripts/validate-seasonal-candidates.ts` confirms a season split before authoring.
+- [ ] **Recall metric** in the ledger scorecard (deferred until cohorts mature, ~weeks out).
 
 ### Travel Mode follow-ups (deferred from polish passes)
 
@@ -914,7 +928,7 @@ Surfaced by browser audits + adversarial reviews during the Travel Mode build. C
 - [x] **Meetup adapter** (`MEETUP`): 17+ live sources across 8 states, zero-code onboarding via admin wizard
 - [x] **WordPress REST API** (`WORDPRESS_API`): Shared utility for blog-based sources (EWH3, DCH4)
 - [ ] **RSS/Atom adapter** (`RSS_FEED`): For kennels with blog-style event posts (WordPress blog scrapers already cover some of this)
-- [ ] **Facebook Events adapter** (`FACEBOOK_EVENTS`): Scrape public Facebook page events via NAS headless browser with authenticated session. Would unlock dozens of Facebook-only kennels (e.g., CT: SBH3, Rotten Groton; many small-market kennels). Requires: cookie/session persistence in browser render service, anti-detection measures, periodic re-auth. High-value capability — many kennels have no web presence outside Facebook.
+- [ ] **Facebook Events adapter** (`FACEBOOK_EVENTS`): **Deferred design — see [`facebook-integration-strategy.md`](facebook-integration-strategy.md) for the framework.** Direct scraping (O4) is out of scope. The active path is the T2f Claude dispatch pilot (public Pages, log-only output, kill-switch armed); promotion to a real adapter is gated on 60 days of N≥5 clean runs plus an explicit decision on logged-in scope and write path. Graph API admin OAuth (O3) is a parallel option whose capability is being audited (T2c). The page-accessible subset of the blocked-kennel list below is the realistic unlock target for either path; private Groups in the list (e.g. #656 B2BH3, #697 BCH3) only clear if T2d returns a usable Groups path or if the kennel admin uses O7. The strategy doc explicitly does not claim a single winner clears the whole list.
   - **Kennels blocked on this (audit references — confirm current list via `gh issue list --search "facebook group" --label audit --state all` before implementation):**
     - ASS H3 — Las Vegas; lvh3.org category is sparse (18-month gap), FB group is primary (#734)
     - B2BH3 — #656 (closed as deferred)
@@ -1138,6 +1152,7 @@ Surfaced by browser audits + adversarial reviews during the Travel Mode build. C
 - [Source Onboarding Playbook](source-onboarding-playbook.md) — step-by-step guide for adding sources
 - [Competitive Analysis](competitive-analysis.md) — Harrier Central analysis and strategic positioning
 - [Facebook User Research](facebook-user-research.md) — HHH Facebook group (16.6K members) pain points and location demand analysis
+- [Facebook Integration Strategy](facebook-integration-strategy.md) — use cases, options matrix, tiered strategy, and decision log for FB-as-data-source (read this before suggesting any FB scraping work)
 - [Kennel Page Redesign Spec](kennel-page-redesign-spec.md) — kennel profile enrichment and page redesign spec
 - [Kennel Research](kennel-research/) — regional research for DC, Chicago, SF Bay, London kennels
 - [Misman Attendance Requirements](misman-attendance-requirements.md) — kennel attendance management tool requirements and decisions

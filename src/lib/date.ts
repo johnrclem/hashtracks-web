@@ -3,8 +3,7 @@
  * Used for attendance date comparisons — events are stored as UTC noon
  * to avoid DST issues (PRD Appendix F.4).
  */
-export function getTodayUtcNoon(): number {
-  const now = new Date();
+export function getTodayUtcNoon(now: Date = new Date()): number {
   return Date.UTC(
     now.getUTCFullYear(),
     now.getUTCMonth(),
@@ -58,4 +57,9 @@ export function toIsoDateString(input: string | Date): string {
   const d = parseUtcNoonDate(input);
   if (!Number.isNaN(d.getTime())) return d.toISOString().split("T")[0];
   throw new Error(`Invalid date format: ${input}`);
+}
+
+/** Epoch ms of the UTC calendar midnight that starts `d`'s day (normalizes away time-of-day). */
+export function utcMidnightMs(d: Date): number {
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }

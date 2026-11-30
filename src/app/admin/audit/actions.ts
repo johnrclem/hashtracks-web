@@ -1,10 +1,41 @@
 "use server";
 
-import { Prisma, AuditStream, AuditIssueEventType } from "@/generated/prisma/client";
+import * as Sentry from "@sentry/nextjs";
+import { revalidatePath } from "next/cache";
+import {
+  AuditStream,
+  AuditIssueEventType,
+  AuditDraftStatus,
+} from "@/generated/prisma/client";
+import { isUniqueConstraintViolation } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/db";
 import { getAdminUser } from "@/lib/auth";
-import { KNOWN_AUDIT_RULES, type AuditFinding } from "@/pipeline/audit-checks";
+import type { AuditFinding } from "@/pipeline/audit-checks";
+import { RULE_SLUG_RE } from "@/lib/audit-rule-slug";
+import { syncAuditIssues, type SyncResult } from "@/pipeline/audit-issue-sync";
+import {
+  promoteAuditDrafts,
+  type PromotionSummary,
+} from "@/pipeline/audit-draft-promoter";
 import { DASHBOARD_STREAMS } from "@/lib/audit-stream-meta";
+import { computeStaleness, daysAgo, easternDate } from "@/lib/admin/audit-dates";
+import { AUDIT_AGENT_SUBMITTER_ID } from "@/lib/audit-agent-auth";
+import { loadHarelinePromptInputs } from "@/lib/admin/hareline-prompt-inputs";
+import { discardQueuedDraft, loadQueuedDrafts } from "@/lib/admin/audit-draft-queue";
+import { DISCARD_REASON_MAX } from "@/lib/admin/audit-discard-reason";
+import {
+  ACTIVE_EVENT_WINDOW_DAYS,
+  loadDeepDiveQueue,
+  type DeepDiveCandidate,
+} from "@/lib/admin/deep-dive-queue";
+import type { HarelinePromptInputs } from "@/lib/admin/hareline-prompt";
+import {
+  computeQueueSnapshotId,
+  computeQueueTokenExpiresAt,
+  signQueueToken,
+  verifyQueueToken,
+  QUEUE_TOKEN_TTL_MS,
+} from "@/lib/queue-snapshot-token";
 
 /** All audit dashboard actions are admin-only — server actions are POST endpoints anyone can hit. */
 async function requireAdmin(): Promise<void> {
@@ -17,20 +48,11 @@ function suppressionKey(kennelCode: string | null, rule: string): string {
   return `${kennelCode ?? ""}::${rule}`;
 }
 
-const TZ = "America/New_York";
 const TREND_DAYS = 30;
 const OFFENDER_DAYS = 14; // TODO(phase3): move to materialized aggregate when deep-dive runs land
 const RECENT_RUNS_DAYS = 14;
 const TOP_OFFENDERS_LIMIT = 20;
 
-/** Bucket a date into `YYYY-MM-DD` in America/New_York. */
-function easternDate(d: Date): string {
-  return d.toLocaleDateString("en-CA", { timeZone: TZ });
-}
-
-function daysAgo(days: number): Date {
-  return new Date(Date.now() - days * 86_400_000);
-}
 
 // ── Trends ──────────────────────────────────────────────────────────
 
@@ -205,8 +227,10 @@ export async function createSuppression(input: {
   const admin = await getAdminUser();
   if (!admin) throw new Error("Unauthorized");
 
-  if (!(KNOWN_AUDIT_RULES as readonly string[]).includes(input.rule)) {
-    throw new Error(`Unknown audit rule: ${input.rule}`);
+  // Any well-formed rule slug: built-in rules and the free-form slugs agents
+  // submit with their findings share the same shape (RULE_SLUG_RE).
+  if (!RULE_SLUG_RE.test(input.rule)) {
+    throw new Error(`Invalid audit rule slug: ${input.rule}`);
   }
   if (input.reason.trim().length < 10) {
     throw new Error("Reason must be at least 10 characters");
@@ -232,7 +256,7 @@ export async function createSuppression(input: {
       },
     });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+    if (isUniqueConstraintViolation(err)) {
       throw new Error("A suppression for this kennel and rule already exists");
     }
     throw err;
@@ -277,30 +301,36 @@ export async function getSuppressionImpact(
 
 // ── Deep Dive ────────────────────────────────────────────────────────
 
-const ACTIVE_EVENT_WINDOW_DAYS = 90;
+export type { DeepDiveSource, DeepDiveCandidate } from "@/lib/admin/deep-dive-queue";
 
-export interface DeepDiveSource {
-  type: string;
-  url: string;
-  name: string;
-}
+/**
+ * Default page size for the deep-dive queue display. Centralized so
+ * `getDeepDiveQueue` and the snapshot-bound token endpoints all
+ * capture the same window — drift would let a token mint against a
+ * larger queue than the dashboard shows, weakening the snapshot
+ * binding.
+ *
+ * NOT exported: Next.js 16's `"use server"` directive rejects modules
+ * that export anything other than async functions. Callers that need
+ * the constant should import from a non-server module; today, all
+ * usage is internal to this file.
+ */
+const DEEP_DIVE_QUEUE_DEFAULT_LIMIT = 20;
 
-export interface DeepDiveCandidate {
-  kennelCode: string;
-  shortName: string;
-  slug: string;
-  region: string;
-  lastDeepDiveAt: Date | null;
-  eventCount90d: number;
-  sources: DeepDiveSource[];
-}
-
-/** Active kennels ranked oldest-deep-dive-first (nulls first). Active = ≥1 source + ≥1 event in last 90d. */
-export async function getDeepDiveQueue(limit = 20): Promise<DeepDiveCandidate[]> {
-  await requireAdmin();
-
+/**
+ * Lightweight queue snapshot — just the kennelCodes in the same
+ * ranking order `getDeepDiveQueue` returns. Used by the
+ * snapshot-bound token endpoints; avoids the heavy joins that
+ * `getDeepDiveQueue` does for sources / event counts.
+ *
+ * Both `getDeepDiveQueueToken` and `recordDeepDive` call this so the
+ * snapshot recomputed at consume time matches what the dialog saw at
+ * mint time (Gemini PR #1203 review).
+ */
+async function getDeepDiveQueueKennelCodes(
+  limit: number = DEEP_DIVE_QUEUE_DEFAULT_LIMIT,
+): Promise<string[]> {
   const activeSince = daysAgo(ACTIVE_EVENT_WINDOW_DAYS);
-
   const [kennels, lastDives] = await Promise.all([
     prisma.kennel.findMany({
       where: {
@@ -308,19 +338,7 @@ export async function getDeepDiveQueue(limit = 20): Promise<DeepDiveCandidate[]>
         sources: { some: { source: { enabled: true } } },
         events: { some: { date: { gte: activeSince } } },
       },
-      select: {
-        kennelCode: true,
-        shortName: true,
-        slug: true,
-        region: true,
-        sources: {
-          where: { source: { enabled: true } },
-          select: {
-            source: { select: { type: true, url: true, name: true } },
-          },
-        },
-        _count: { select: { events: { where: { date: { gte: activeSince } } } } },
-      },
+      select: { kennelCode: true, shortName: true },
     }),
     prisma.auditLog.groupBy({
       by: ["kennelCode"],
@@ -328,30 +346,20 @@ export async function getDeepDiveQueue(limit = 20): Promise<DeepDiveCandidate[]>
       _max: { createdAt: true },
     }),
   ]);
-
   const lastDiveByKennel = new Map<string, Date>();
   for (const row of lastDives) {
     if (row.kennelCode && row._max.createdAt) {
       lastDiveByKennel.set(row.kennelCode, row._max.createdAt);
     }
   }
-
-  const candidates: DeepDiveCandidate[] = kennels.map(k => ({
+  // Mirrors `getDeepDiveQueue`'s sort: never-dived first, then
+  // oldest dive first.
+  const sortable = kennels.map((k) => ({
     kennelCode: k.kennelCode,
     shortName: k.shortName,
-    slug: k.slug,
-    region: k.region,
     lastDeepDiveAt: lastDiveByKennel.get(k.kennelCode) ?? null,
-    eventCount90d: k._count.events,
-    sources: k.sources.map(sk => ({
-      type: sk.source.type,
-      url: sk.source.url,
-      name: sk.source.name,
-    })),
   }));
-
-  // Sort: never-dived first, then oldest dive first
-  candidates.sort((a, b) => {
+  sortable.sort((a, b) => {
     if (a.lastDeepDiveAt === null && b.lastDeepDiveAt === null) {
       return a.shortName.localeCompare(b.shortName);
     }
@@ -359,13 +367,15 @@ export async function getDeepDiveQueue(limit = 20): Promise<DeepDiveCandidate[]>
     if (b.lastDeepDiveAt === null) return 1;
     return a.lastDeepDiveAt.getTime() - b.lastDeepDiveAt.getTime();
   });
-
-  return candidates.slice(0, limit);
+  return sortable.slice(0, limit).map((k) => k.kennelCode);
 }
 
-export async function getNextDeepDiveKennel(): Promise<DeepDiveCandidate | null> {
-  const queue = await getDeepDiveQueue(1);
-  return queue[0] ?? null;
+/** Active kennels ranked oldest-deep-dive-first (nulls first). Active = ≥1 source + ≥1 event in last 90d. */
+export async function getDeepDiveQueue(
+  limit: number = DEEP_DIVE_QUEUE_DEFAULT_LIMIT,
+): Promise<DeepDiveCandidate[]> {
+  await requireAdmin();
+  return loadDeepDiveQueue(limit);
 }
 
 export interface DeepDiveCoverage {
@@ -375,45 +385,188 @@ export interface DeepDiveCoverage {
   projectedFullCycleDate: string | null;
 }
 
-/** Counts how many active kennels have at least one deep dive on record. */
+/** Window for the deep-dive run rate behind the full-cycle projection. */
+const DEEP_DIVE_RATE_WINDOW_DAYS = 7;
+
+/**
+ * Counts how many active kennels have at least one deep dive on record, and
+ * projects the full-cycle date from the last week's run rate: kennels whose
+ * first deep dive fell in that week. Re-dives of covered kennels don't move
+ * coverage, so they don't count. With none, there is no rate to project from,
+ * so the date is null rather than a guess.
+ */
 export async function getDeepDiveCoverage(): Promise<DeepDiveCoverage> {
   await requireAdmin();
-  const activeSince = daysAgo(ACTIVE_EVENT_WINDOW_DAYS);
-  const activeWhere = {
-    isHidden: false,
-    sources: { some: { source: { enabled: true } } },
-    events: { some: { date: { gte: activeSince } } },
-  };
-
-  const [total, audited] = await Promise.all([
-    prisma.kennel.count({ where: activeWhere }),
-    prisma.kennel.count({
+  const [activeKennels, firstDives] = await Promise.all([
+    prisma.kennel.findMany({
       where: {
-        ...activeWhere,
-        auditLogs: { some: { type: "KENNEL_DEEP_DIVE" } },
+        isHidden: false,
+        sources: { some: { source: { enabled: true } } },
+        events: { some: { date: { gte: daysAgo(ACTIVE_EVENT_WINDOW_DAYS) } } },
       },
+      select: { kennelCode: true },
+    }),
+    prisma.auditLog.groupBy({
+      by: ["kennelCode"],
+      where: { type: "KENNEL_DEEP_DIVE", kennelCode: { not: null } },
+      _min: { createdAt: true },
     }),
   ]);
 
+  const firstDiveAt = new Map(firstDives.map(r => [r.kennelCode, r._min.createdAt]));
+  const rateSince = daysAgo(DEEP_DIVE_RATE_WINDOW_DAYS);
+  let audited = 0;
+  let newlyCovered = 0;
+  for (const { kennelCode } of activeKennels) {
+    const first = firstDiveAt.get(kennelCode);
+    if (!first) continue;
+    audited += 1;
+    if (first >= rateSince) newlyCovered += 1;
+  }
+
+  const total = activeKennels.length;
   const percent = total > 0 ? Math.round((audited / total) * 100) : 0;
-  const remaining = Math.max(0, total - audited);
+  const remaining = total - audited;
+  const coveredPerDay = newlyCovered / DEEP_DIVE_RATE_WINDOW_DAYS;
   const projectedDate =
-    remaining > 0
-      ? new Date(Date.now() + remaining * 86_400_000).toISOString().split("T")[0]
+    remaining > 0 && coveredPerDay > 0
+      ? easternDate(daysAgo(-Math.ceil(remaining / coveredPerDay)))
       : null;
 
   return { audited, total, percent, projectedFullCycleDate: projectedDate };
 }
 
-/** Record that a deep dive has been completed for a kennel. */
+// ── Deep-dive queue snapshot tokens (issue #1160) ───────────────────
+//
+// The completion dialog binds a kennel at open-time via a signed
+// snapshot token; submit fails closed if the queue has shifted in a
+// way that would change which kennel gets credit.
+
+/**
+ * Mint an HMAC-signed token for the deep-dive completion dialog.
+ * Caller passes the kennelCode the admin clicked; we verify it's
+ * actually in the current queue and return a token bound to
+ * `(kennelCode, queueSnapshotId, expiresAt)`. The dialog includes
+ * this token in the submit payload; `recordDeepDive` recomputes the
+ * snapshot from the live queue and rejects mismatches.
+ *
+ * Returns null when the kennel isn't in the current queue (404
+ * shape). Throws on auth failure (admin requirement).
+ */
+export async function getDeepDiveQueueToken(
+  kennelCode: string,
+): Promise<{ token: string; expiresAt: number } | null> {
+  try {
+    await requireAdmin();
+    if (!kennelCode) return null;
+
+    const kennelCodes = await getDeepDiveQueueKennelCodes();
+    if (!kennelCodes.includes(kennelCode)) return null;
+
+    const expiresAt = computeQueueTokenExpiresAt();
+    const queueSnapshotId = computeQueueSnapshotId(kennelCodes);
+    const token = signQueueToken({ kennelCode, queueSnapshotId, expiresAt });
+    return { token, expiresAt };
+  } catch (err) {
+    // Production-sanitized "Server Components render" error hides the
+    // root cause from the dialog. Capture before rethrowing so the
+    // actual digest stays diagnosable in Sentry (issues #1207 / #1216).
+    Sentry.captureException(err, { extra: { kennelCode } });
+    throw err;
+  }
+}
+
+/** Result shape for `recordDeepDive`. Discriminated union on `ok`
+ *  so the dialog can branch on the failure mode (refetch token vs
+ *  hard error). */
+export type RecordDeepDiveResult =
+  | { ok: true; id: string }
+  | {
+      ok: false;
+      error:
+        | "invalidToken" // tampered, expired, or mismatched kennel
+        | "kennelGone"; // kennel no longer in queue
+    };
+
+/** Record that a deep dive has been completed for a kennel. Requires
+ *  a valid queue token from `getDeepDiveQueueToken` so a queue change
+ *  between dialog-open and submit can't misattribute the credit
+ *  (issue #1160).
+ *
+ *  The anti-misattribution guarantee is the signed `kennelCode`
+ *  binding: the token cryptographically pins which kennel gets credit,
+ *  we verify `token.kennelCode === input.kennelCode`, and the row is
+ *  written with `input.kennelCode`. We do NOT additionally gate on a
+ *  full-queue snapshot match: a benign churn of the *other* top-20
+ *  kennels (a daily cron ingest, a parallel admin) between dialog-open
+ *  and submit can't change which kennel is credited, so rejecting it
+ *  only stranded legitimate completions as a silent no-op (#2261). The
+ *  snapshot id stays in the signed payload as tamper-proofing but no
+ *  longer blocks the write. */
 export async function recordDeepDive(input: {
   kennelCode: string;
   findingsCount: number;
   summary: string;
-}): Promise<{ id: string }> {
+  /** HMAC-signed token from `getDeepDiveQueueToken`. Required. */
+  queueToken: string;
+}): Promise<RecordDeepDiveResult> {
   await requireAdmin();
   if (!input.kennelCode) throw new Error("kennelCode is required");
   if (input.findingsCount < 0) throw new Error("findingsCount must be ≥ 0");
+  if (!input.queueToken) {
+    return { ok: false, error: "invalidToken" };
+  }
+
+  const verification = verifyQueueToken(input.queueToken);
+  if (
+    !verification.ok ||
+    verification.payload.kennelCode !== input.kennelCode
+  ) {
+    return { ok: false, error: "invalidToken" };
+  }
+
+  // The kennel must still exist. We deliberately do NOT re-check live
+  // top-20 deep-dive-queue membership here (#2282): a benign churn of the
+  // *other* queued kennels (a daily ingest, a parallel admin, a kennel
+  // ranked at the #20 boundary) between dialog-open and submit could drop
+  // this kennel out of the displayed window while it remains a perfectly
+  // valid dive target — and rejecting the write then stranded a legitimate
+  // completion as a silent no-op (the same churn-fragility #2261 removed for
+  // the snapshot gate, reintroduced as a position gate). The signed
+  // kennelCode binding already supplies the anti-misattribution guarantee,
+  // so an existence check is sufficient — matching `recordDeepDiveManual`.
+  const kennel = await prisma.kennel.findUnique({
+    where: { kennelCode: input.kennelCode },
+    select: { id: true },
+  });
+  if (!kennel) {
+    return { ok: false, error: "kennelGone" };
+  }
+
+  // Idempotent token consumption (Codex adversarial review, #2261).
+  // A signed token represents ONE dialog-open completion. Without the
+  // old snapshot gate, a still-valid token could otherwise be replayed
+  // (network retry, React double-fire, double-click) to write duplicate
+  // KENNEL_DEEP_DIVE rows — corrupting history and advancing
+  // lastDeepDiveAt without a real second review. If a row for this
+  // kennel already exists at or after this token was minted, the same
+  // completion already landed: return it instead of writing again.
+  // mintedAt is derived from expiresAt — both mint paths
+  // (getDeepDiveQueueToken, mintQueueTokens) use the default TTL, so
+  // `expiresAt - QUEUE_TOKEN_TTL_MS` is exactly the mint time.
+  const mintedAt = new Date(verification.payload.expiresAt - QUEUE_TOKEN_TTL_MS);
+  const existing = await prisma.auditLog.findFirst({
+    where: {
+      type: "KENNEL_DEEP_DIVE",
+      kennelCode: input.kennelCode,
+      createdAt: { gte: mintedAt },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  if (existing) {
+    return { ok: true, id: existing.id };
+  }
 
   const log = await prisma.auditLog.create({
     data: {
@@ -428,7 +581,80 @@ export async function recordDeepDive(input: {
     },
     select: { id: true },
   });
-  return log;
+  // Refresh the dashboard so the completed kennel leaves the never-dived queue
+  // and coverage advances without a hard reload (#2282).
+  revalidatePath("/admin/audit");
+  return { ok: true, id: log.id };
+}
+
+/** Resolve a kennelCode to its display identity so the manual
+ *  deep-dive dialog can echo the kennel ("SFFMH3 — San Francisco, CA")
+ *  for last-chance confirmation before a write. Returns null when no
+ *  kennel matches. Admin-only. */
+export async function lookupKennelForDeepDive(
+  kennelCode: string,
+): Promise<{ kennelCode: string; shortName: string; region: string } | null> {
+  await requireAdmin();
+  const trimmed = kennelCode.trim();
+  if (!trimmed) return null;
+  const kennel = await prisma.kennel.findUnique({
+    where: { kennelCode: trimmed },
+    select: { kennelCode: true, shortName: true, region: true },
+  });
+  return kennel ?? null;
+}
+
+/** Result shape for `recordDeepDiveManual`. */
+export type RecordDeepDiveManualResult =
+  | { ok: true; id: string; shortName: string }
+  | { ok: false; error: "kennelNotFound" };
+
+/** Admin-only manual backfill for a deep-dive completion the normal
+ *  token-bound flow missed — e.g. #2261, where a benign queue churn
+ *  stranded the SFFMH3 completion as a silent no-op.
+ *
+ *  Unlike `recordDeepDive`, this takes an EXPLICIT kennelCode and no
+ *  queue token. The #1160 anti-misattribution property is preserved a
+ *  different way: the caller supplies (and the dialog echoes back) the
+ *  exact kennelCode, so there is no position-based dropdown index that
+ *  can go stale between selection and submit. Fails loud with
+ *  `kennelNotFound` rather than writing a dangling row. */
+export async function recordDeepDiveManual(input: {
+  kennelCode: string;
+  findingsCount: number;
+  summary: string;
+}): Promise<RecordDeepDiveManualResult> {
+  await requireAdmin();
+  const kennelCode = input.kennelCode.trim();
+  if (!kennelCode) throw new Error("kennelCode is required");
+  if (input.findingsCount < 0) throw new Error("findingsCount must be ≥ 0");
+
+  const kennel = await prisma.kennel.findUnique({
+    where: { kennelCode },
+    select: { shortName: true },
+  });
+  if (!kennel) {
+    return { ok: false, error: "kennelNotFound" };
+  }
+
+  const log = await prisma.auditLog.create({
+    data: {
+      type: "KENNEL_DEEP_DIVE",
+      kennelCode,
+      eventsScanned: 0,
+      findingsCount: input.findingsCount,
+      groupsCount: 0,
+      issuesFiled: input.findingsCount,
+      findings: [],
+      // `manual: true` marks the provenance so a backfilled completion
+      // is distinguishable from a normal token-bound one in the row's
+      // JSON summary (useful when auditing #2261 cleanup later).
+      summary: { note: input.summary, manual: true },
+    },
+    select: { id: true },
+  });
+  revalidatePath("/admin/audit");
+  return { ok: true, id: log.id, shortName: kennel.shortName };
 }
 
 // ── Stream Trends (audit-issue mirror) ──────────────────────────────
@@ -462,6 +688,13 @@ function emptyStreamPoint(date: string): StreamTrendPoint {
 }
 
 /**
+ * The mirror also holds issues that carry only a lane label (an Alerts-page
+ * incident, a watchdog `lane:ops` issue). They mirror as stream UNKNOWN, so every
+ * per-stream audit stat below counts only issues labelled `audit`.
+ */
+const AUDIT_LABELED = { hasAuditLabel: true } as const;
+
+/**
  * Daily opened/closed/reopened counts per stream over the trailing window.
  * Source of truth is AuditIssueEvent (append-only) so reopen cycles and
  * manual relabels are reflected truthfully. Returns a continuous timeline
@@ -471,7 +704,7 @@ function emptyStreamPoint(date: string): StreamTrendPoint {
 export async function getStreamTrends(days = STREAM_TREND_DAYS): Promise<StreamTrendPoint[]> {
   await requireAdmin();
   const events = await prisma.auditIssueEvent.findMany({
-    where: { occurredAt: { gte: daysAgo(days) } },
+    where: { occurredAt: { gte: daysAgo(days) }, issue: AUDIT_LABELED },
     select: { type: true, stream: true, fromStream: true, occurredAt: true },
   });
 
@@ -537,11 +770,11 @@ export async function getOpenIssueCountsByStream(): Promise<StreamOpenCounts[]> 
   const [snapshot, recentEvents] = await Promise.all([
     prisma.auditIssue.groupBy({
       by: ["stream"],
-      where: { state: "open", delistedAt: null },
+      where: { state: "open", delistedAt: null, ...AUDIT_LABELED },
       _count: { _all: true },
     }),
     prisma.auditIssueEvent.findMany({
-      where: { occurredAt: { gte: daysAgo(7) } },
+      where: { occurredAt: { gte: daysAgo(7) }, issue: AUDIT_LABELED },
       select: { type: true, stream: true, fromStream: true },
     }),
   ]);
@@ -577,6 +810,99 @@ export async function getOpenIssueCountsByStream(): Promise<StreamOpenCounts[]> 
   });
 }
 
+// ── Closed-not-planned ratio (P2) ───────────────────────────────────
+
+export interface StreamCloseReasonRatio {
+  stream: AuditStream;
+  /** Days of closure history this row covers. Echoed in the payload
+   *  so the UI can render the window length without keeping its own
+   *  hardcoded "14d" string in sync with the server constant. */
+  windowDays: number;
+  /** All closures in window — known + unknown. */
+  closedTotal: number;
+  /** Closures with `state_reason="not_planned"`. */
+  closedNotPlanned: number;
+  /** Closures with `closeReason IS NULL` — legacy rows the sync
+   *  hasn't re-upserted yet, or rows where GitHub returned a value
+   *  outside our literal union. The ratio panel shows this so
+   *  operators can see when the metric is mid-rollout. */
+  closedUnknown: number;
+  /** 0–100 rounded over `closedTotal - closedUnknown`. Null when
+   *  the known-reason denominator is below the noise floor. The
+   *  unknown bucket is excluded so partially-backfilled data
+   *  doesn't dilute the signal toward 0. */
+  notPlannedPct: number | null;
+}
+
+const CLOSE_REASON_WINDOW_DAYS = 14;
+/** Below this many *known-reason* closures the ratio noise
+ *  dominates the signal. */
+const RATIO_MIN_DENOMINATOR = 5;
+
+/**
+ * Fraction of recent closures per stream that GitHub recorded as
+ * `state_reason="not_planned"`. A high ratio is the strongest signal
+ * we have that the audit prompt over-flagged — operators close those
+ * issues by picking "Close as not planned" rather than fixing them.
+ *
+ * `closeReason` is populated by `audit-issue-sync.ts`. Legacy rows
+ * stay `null` until the next sync cycle catches them; their count is
+ * surfaced via `closedUnknown` so the ratio panel can show rollout
+ * state honestly.
+ */
+export async function getCloseReasonRatiosByStream(
+  days = CLOSE_REASON_WINDOW_DAYS,
+): Promise<StreamCloseReasonRatio[]> {
+  await requireAdmin();
+
+  const rows = await prisma.auditIssue.groupBy({
+    by: ["stream", "closeReason"],
+    where: {
+      state: "closed",
+      delistedAt: null,
+      ...AUDIT_LABELED,
+      githubClosedAt: { gte: daysAgo(days) },
+    },
+    _count: { _all: true },
+  });
+
+  const totals = new Map<
+    AuditStream,
+    { total: number; notPlanned: number; unknown: number }
+  >();
+  for (const stream of DASHBOARD_STREAMS) {
+    totals.set(stream, { total: 0, notPlanned: 0, unknown: 0 });
+  }
+
+  for (const row of rows) {
+    const bucket = totals.get(row.stream);
+    if (!bucket) continue;
+    bucket.total += row._count._all;
+    if (row.closeReason === "not_planned") {
+      bucket.notPlanned += row._count._all;
+    } else if (row.closeReason === null) {
+      bucket.unknown += row._count._all;
+    }
+  }
+
+  return DASHBOARD_STREAMS.map((stream) => {
+    const bucket = totals.get(stream) ?? { total: 0, notPlanned: 0, unknown: 0 };
+    const knownDenominator = bucket.total - bucket.unknown;
+    const pct =
+      knownDenominator >= RATIO_MIN_DENOMINATOR
+        ? Math.round((bucket.notPlanned / knownDenominator) * 100)
+        : null;
+    return {
+      stream,
+      windowDays: days,
+      closedTotal: bucket.total,
+      closedNotPlanned: bucket.notPlanned,
+      closedUnknown: bucket.unknown,
+      notPlannedPct: pct,
+    };
+  });
+}
+
 export interface RecentOpenIssue {
   githubNumber: number;
   title: string;
@@ -590,7 +916,7 @@ export interface RecentOpenIssue {
 export async function getRecentOpenIssues(limit = 30): Promise<RecentOpenIssue[]> {
   await requireAdmin();
   return prisma.auditIssue.findMany({
-    where: { state: "open", delistedAt: null },
+    where: { state: "open", delistedAt: null, ...AUDIT_LABELED },
     select: {
       githubNumber: true,
       title: true,
@@ -602,4 +928,216 @@ export async function getRecentOpenIssues(limit = 30): Promise<RecentOpenIssue[]
     orderBy: { githubCreatedAt: "desc" },
     take: limit,
   });
+}
+
+// ── Hareline prompt inputs (chrome-event auto-rotated sections) ─────
+
+/** Admin-gated wrapper; the loader itself lives in `@/lib/admin/hareline-prompt-inputs`. */
+export async function getHarelinePromptInputs(): Promise<HarelinePromptInputs> {
+  await requireAdmin();
+  return loadHarelinePromptInputs();
+}
+
+// ── Sync freshness + manual re-sync (issue #1958) ───────────────────
+//
+// Every dashboard widget reads live from the AuditIssue / AuditIssueEvent
+// mirror, which a daily cron (`/api/cron/sync-audit-issues`, 12:30 UTC)
+// repopulates from GitHub. When that cron fails — e.g. an expired
+// GITHUB_TOKEN makes `fetchAllAuditIssues` throw a 401 before any write
+// (#1958) — the mirror silently freezes and the whole dashboard serves
+// stale snapshots with no visible signal. These two actions make the
+// freeze loud (freshness probe → banner) and one-click recoverable
+// (manual re-sync) without waiting for the next cron.
+
+/** Warn once the last sync write is older than this. Keep in step with
+ *  the cron cadence in `vercel.json` (`/api/cron/sync-audit-issues`,
+ *  `30 12 * * *` = daily 12:30 UTC): 24h interval + 6h slack for cron
+ *  jitter + render time, so a healthy daily cron never false-alarms but
+ *  a single missed run trips the banner. */
+const SYNC_STALENESS_WARN_HOURS = 30;
+
+export interface AuditSyncFreshness {
+  /** Timestamp of the most recent mirror write (max `AuditIssue.syncedAt`),
+   *  or null when the mirror is empty. `syncedAt` is `@updatedAt`, so the
+   *  full-pull sync bumps it across every row on each run — but the
+   *  recurrence-escalation / file-finding paths also write individual
+   *  rows. In practice both paths depend on a live GITHUB_TOKEN, so the
+   *  #1958 token-expiry freeze (sync throws before any write) still
+   *  surfaces here; a dedicated "last full sync" marker is a tracked
+   *  follow-up if finer accuracy is ever needed. */
+  lastSyncAt: Date | null;
+  /** Hours since `lastSyncAt`, or null when the mirror is empty. */
+  ageHours: number | null;
+  /** True when the mirror is older than the warn threshold, or empty. */
+  stale: boolean;
+}
+
+export async function getAuditSyncFreshness(): Promise<AuditSyncFreshness> {
+  await requireAdmin();
+  const agg = await prisma.auditIssue.aggregate({ _max: { syncedAt: true } });
+  const lastSyncAt = agg._max.syncedAt ?? null;
+  // An empty mirror counts as stale, so a never-run sync is surfaced rather
+  // than mistaken for a quiet-but-healthy day.
+  return { lastSyncAt, ...computeStaleness(lastSyncAt, SYNC_STALENESS_WARN_HOURS) };
+}
+
+// ── Audit automation heartbeat ───────────────────────────────────────
+//
+// The scheduled deep-dive agent records a KENNEL_DEEP_DIVE AuditLog row per
+// kennel (via /api/audit/agent/submit-finding). The Chrome deep dive stopped
+// on 2026-07-10 and nobody noticed for four months; this probe makes a
+// stalled agent visible on the dashboard.
+
+/** The agent runs about every 5h, so 12h without a deep dive means at least two missed runs. */
+const DEEP_DIVE_STALE_HOURS = 12;
+
+/** Only completions the token agent recorded; manual Mark-complete clicks don't count. */
+const AGENT_DEEP_DIVE_WHERE = {
+  type: "KENNEL_DEEP_DIVE" as const,
+  summary: { path: ["submitter"], equals: AUDIT_AGENT_SUBMITTER_ID },
+};
+
+export interface AuditAutomationHeartbeat {
+  lastDeepDiveAt: Date | null;
+  deepDivesLast24h: number;
+  stale: boolean;
+  /** The warning threshold, so the banner text can't drift from it. */
+  staleAfterHours: number;
+}
+
+export async function getAuditAutomationHeartbeat(): Promise<AuditAutomationHeartbeat> {
+  await requireAdmin();
+  const [agg, deepDivesLast24h] = await Promise.all([
+    prisma.auditLog.aggregate({
+      where: AGENT_DEEP_DIVE_WHERE,
+      _max: { createdAt: true },
+    }),
+    prisma.auditLog.count({
+      where: { ...AGENT_DEEP_DIVE_WHERE, createdAt: { gte: daysAgo(1) } },
+    }),
+  ]);
+  const lastDeepDiveAt = agg._max.createdAt ?? null;
+  const { stale } = computeStaleness(lastDeepDiveAt, DEEP_DIVE_STALE_HOURS);
+  return { lastDeepDiveAt, deepDivesLast24h, stale, staleAfterHours: DEEP_DIVE_STALE_HOURS };
+}
+
+/** Discriminated result for the manual re-sync trigger. The error string
+ *  is surfaced verbatim in the UI so a 401 (dead token) is diagnosable
+ *  without a log dive. */
+export type ResyncAuditIssuesResult =
+  | { ok: true; result: SyncResult }
+  | { ok: false; error: string };
+
+/**
+ * Reduce a sync error to a short, body-free message safe to render in
+ * the browser. `fetchAllAuditIssues` embeds GitHub's raw response body
+ * (`await res.text()`) in its error — echoing that verbatim to the
+ * client would leak response headers/HTML. Keep the diagnostic
+ * `GitHub API <status> on page <n>` prefix and drop the body; cap any
+ * other message as a backstop. Full detail goes to Sentry.
+ */
+const GITHUB_API_ERROR_PREFIX_RE = /^GitHub API \d+ on page \d+/;
+function sanitizeResyncError(message: string): string {
+  const githubPrefix = GITHUB_API_ERROR_PREFIX_RE.exec(message);
+  if (githubPrefix) return githubPrefix[0];
+  return message.length > 200 ? `${message.slice(0, 200)}…` : message;
+}
+
+/**
+ * Manually run the GitHub→mirror sync from the dashboard. The operator's
+ * catch-up path after a sync outage (e.g. a rotated GITHUB_TOKEN) —
+ * avoids waiting for the next 12:30 UTC cron. Also a live diagnostic:
+ * while the token is invalid, the returned error surfaces `GitHub API
+ * 401` directly in the UI so the operator knows exactly what to fix.
+ * `result.errors` is preserved on success so the UI can distinguish a
+ * clean sync from a partial one (mirrors the cron's 207 semantics).
+ */
+export async function resyncAuditIssues(): Promise<ResyncAuditIssuesResult> {
+  await requireAdmin();
+  try {
+    const result = await syncAuditIssues();
+    revalidatePath("/admin/audit");
+    return { ok: true, result };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { action: "resyncAuditIssues" } });
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: sanitizeResyncError(message) };
+  }
+}
+
+// ── Chrome audit finding queue (decoupled filing) ───────────────────
+
+/** One reviewable draft row for the admin queue (PENDING awaiting promotion,
+ *  or ERROR stuck after the retry cap). */
+export interface PendingDraftRow {
+  id: string;
+  stream: AuditStream;
+  status: AuditDraftStatus;
+  kennelCode: string | null;
+  kennelShortName: string | null;
+  ruleSlug: string;
+  title: string;
+  errorReason: string | null;
+  submittedAt: string; // ISO
+}
+
+const PENDING_DRAFTS_LIMIT = 100;
+
+/**
+ * Every rule slug agents have submitted, so a filed (and recurring) agent rule
+ * stays suppressible after its draft leaves the queue.
+ */
+export async function getAgentRuleSlugs(): Promise<string[]> {
+  await requireAdmin();
+  const rows = await prisma.auditFindingDraft.findMany({
+    distinct: ["ruleSlug"],
+    select: { ruleSlug: true },
+  });
+  return rows.map(r => r.ruleSlug);
+}
+
+/** Reviewable chrome-stream findings: PENDING (awaiting promotion) + ERROR
+ *  (stuck after the retry cap, so they don't accumulate invisibly). Admin-only. */
+export async function getPendingDrafts(): Promise<PendingDraftRow[]> {
+  await requireAdmin();
+  const drafts = await loadQueuedDrafts({ limit: PENDING_DRAFTS_LIMIT });
+  return drafts.map((d) => ({
+    id: d.id,
+    stream: d.stream,
+    status: d.status,
+    kennelCode: d.kennelCode,
+    kennelShortName: d.kennel?.shortName ?? null,
+    ruleSlug: d.ruleSlug,
+    title: d.title,
+    errorReason: d.errorReason,
+    submittedAt: d.submittedAt.toISOString(),
+  }));
+}
+
+/**
+ * Discard a queued draft so it's never filed, recording why (for example
+ * "stale: the history backfill was applied on 2026-11-12"). Works on PENDING or
+ * stuck-ERROR rows. Admin-only.
+ */
+export async function rejectDraft(
+  id: string,
+  reason: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireAdmin();
+  const outcome = await discardQueuedDraft(id, reason, "admin");
+  if (outcome === "invalid-reason") {
+    return { ok: false, error: `Give a reason (1–${DISCARD_REASON_MAX} characters).` };
+  }
+  revalidatePath("/admin/audit");
+  return outcome === "discarded"
+    ? { ok: true }
+    : { ok: false, error: "That finding already left the queue." };
+}
+
+/** Promote all eligible queued drafts to GitHub issues now (same path the cron runs). Admin-only. */
+export async function promoteDraftsNow(): Promise<PromotionSummary> {
+  await requireAdmin();
+  const summary = await promoteAuditDrafts();
+  revalidatePath("/admin/audit");
+  return summary;
 }

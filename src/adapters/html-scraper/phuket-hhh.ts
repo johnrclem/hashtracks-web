@@ -4,6 +4,8 @@ import { hasAnyErrors } from "../types";
 import {
   applyDateWindow,
   chronoParseDate,
+  cleanLocationName,
+  CTA_EMBEDDED_PATTERNS,
   decodeEntities,
   fetchHTMLPage,
   normalizeHaresField,
@@ -66,7 +68,81 @@ export function parsePhuketDateCell(text: string): { date: string | null; startT
   return { date, startTime };
 }
 
-/** Parse a single hareline table row. Exported for testing. */
+/** Split a `<br>`-segmented cell string (`\n`-delimited) into non-empty trimmed segments. */
+function splitCellSegments(raw: string): string[] {
+  return raw
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Driving-directions / GPS noise we strip from the venue segment if present. */
+const PHUKET_DIRECTIONS_RE =
+  /(?:Coming from|From the|Heading|Head toward|Turn (?:left|right)|Go past|Continue|Follow|The run|GPS\s*:)[\s\S]*/i;
+
+/** The source occasionally labels the venue cell "Location: <venue>" — strip the
+ * leading label so the cleaner sees the bare venue (and so a "Location: Tbc"
+ * placeholder resolves to a clear, not a literal string). */
+const PHUKET_LOCATION_LABEL_RE = /^location\s*:\s*/i;
+
+/**
+ * Hare-recruitment CTA the source drops into the HARES column when no hare has
+ * signed up (#1411), e.g. "Want to hare? Contact the Runmaster". The shared
+ * `CTA_EMBEDDED_PATTERNS` cover the "hares needed / wanted" family; this adds the
+ * verb-form "want to hare" phrasing specific to this source.
+ */
+const PHUKET_HARE_CTA_RE = /\bwant\s+to\s+hare\b/i;
+
+/** True when a hares-cell segment is a recruitment CTA rather than a real hare name. */
+function isHareRecruitmentCta(segment: string): boolean {
+  return (
+    PHUKET_HARE_CTA_RE.test(segment) ||
+    CTA_EMBEDDED_PATTERNS.some((re) => re.test(segment))
+  );
+}
+
+/** Hares cell → comma-joined sorted list (stable fingerprint per project rule).
+ *  Recruitment CTAs (#1411) are dropped. Tri-state per the merge contract
+ *  (RawEventData.hares — `null` overwrites stale haresText, `undefined` preserves):
+ *    - nullish / blank cell        → undefined (no signal; keep any existing value)
+ *    - cell that is ONLY a CTA     → null (explicit clear, so a previously stored
+ *                                    CTA / now-stale hare text is overwritten)
+ *    - real hare names present     → normalized list */
+function parsePhuketHares(cell: string | undefined): string | null | undefined {
+  if (!cell) return undefined;
+  const all = splitCellSegments(cell);
+  if (all.length === 0) return undefined;
+  const real = all.filter((s) => !isHareRecruitmentCta(s));
+  if (real.length === 0) return null;
+  return normalizeHaresField([...real].sort((a, b) => a.localeCompare(b)).join(", ")) ?? null;
+}
+
+/** Location cell → venue (first <br>-segment, directions stripped) + description (remaining segments).
+ *  The venue is run through the shared `cleanLocationName` (#1240): it strips
+ *  CTA/URL/emoji residue and returns `null` for placeholder-only values
+ *  (TBC/TBD/"Location: Tbc"), which the merge pipeline treats as an explicit
+ *  clear. The remaining <br>-segments (OnOn / theme / bus schedule) go to the
+ *  description. */
+function parsePhuketLocationCell(cell: string | undefined): {
+  location?: string | null;
+  description?: string;
+} {
+  if (!cell) return {};
+  const segments = splitCellSegments(cell);
+  if (segments.length === 0) return {};
+  const venueRaw = segments[0]
+    .replace(PHUKET_DIRECTIONS_RE, "")
+    .replace(PHUKET_LOCATION_LABEL_RE, "")
+    .trim();
+  const location = cleanLocationName(venueRaw);
+  const rest = segments.slice(1).filter(Boolean);
+  const description = rest.length > 0 ? rest.join("\n") : undefined;
+  return { location, description };
+}
+
+/** Parse a single hareline table row. Cell strings are expected to encode
+ *  `<br>` boundaries as `\n` (see the adapter's cell extraction). Exported
+ *  for testing. */
 export function parsePhuketRow(
   cells: string[],
   rowClass: string,
@@ -84,32 +160,32 @@ export function parsePhuketRow(
   const runNumberMatch = /(\d+)/.exec(cells[2] ?? "");
   const runNumber = runNumberMatch ? Number.parseInt(runNumberMatch[1], 10) : undefined;
 
-  // Cell 3 = hares (raw text from column), Cell 4 = location
-  const haresRaw = cells.length > 3 ? cells[3].trim() : undefined;
-  const locationRaw = cells.length > 4 ? cells[4].trim() : undefined;
-
-  // Clean up location: extract location name, strip driving directions
-  let location: string | undefined;
-  if (locationRaw) {
-    // Truncate at direction prefixes (driving instructions follow the location name)
-    let cleaned = locationRaw
-      .replace(/(?:Coming from|From the|Heading|Head toward|Turn (?:left|right)|Go past|Continue|Follow|The run|GPS\s*:)[\s\S]*/i, "")
-      .trim();
-    // Also truncate at common patterns
-    if (!cleaned) cleaned = locationRaw.slice(0, 100).trim();
-    if (/^(?:location:\s*tbc|tbc|tbd)$/i.test(cleaned)) {
-      location = undefined;
-    } else if (cleaned.length > 0) {
-      location = cleaned;
-    }
+  // #1410: the source row carries the kennel name + run number ("Iron Pussy 265")
+  // and has no separate "Trail" word. Emit that source-faithful title explicitly so
+  // the merge pipeline does NOT synthesize its default "<Kennel> Trail #N" suffix.
+  // When the name cell is blank, leave title undefined and let merge fall back.
+  const kennelName = decodeEntities(cells[1] ?? "").trim();
+  let title: string | undefined;
+  if (kennelName) {
+    title = runNumber === undefined ? kennelName : `${kennelName} ${runNumber}`;
   }
+
+  // Hares column (#1327): one hare per <br>-delimited line; sort + comma-join
+  // for stable fingerprint per project rule.
+  const hares = parsePhuketHares(cells[3]);
+
+  // Location column (#1327): <venue><br>ON-ON: …<br>Theme: …<br>Bus: …
+  // First segment → locationName, rest → description.
+  const { location, description } = parsePhuketLocationCell(cells[4]);
 
   return {
     date,
-    kennelTag,
+    kennelTags: [kennelTag],
+    title,
     runNumber,
-    hares: haresRaw ? normalizeHaresField(haresRaw) : undefined,
+    hares,
     location,
+    description,
     startTime: startTime ?? undefined,
     sourceUrl,
   };
@@ -122,7 +198,7 @@ export class PhuketHHHAdapter implements SourceAdapter {
     source: Source,
     options?: { days?: number },
   ): Promise<ScrapeResult> {
-    const baseUrl = source.url || "http://www.phuket-hhh.com/hareline.php";
+    const baseUrl = source.url || "https://www.phuket-hhh.com/hareline.php";
     const config = (source.config ?? {}) as Record<string, unknown>;
     const kennelMap = (config.kennelMap as Record<string, string>) ?? DEFAULT_KENNEL_MAP;
 
@@ -146,10 +222,15 @@ export class PhuketHHHAdapter implements SourceAdapter {
       // Skip header rows
       if (rowClass === "head" || !rowClass) continue;
 
-      // Extract cell texts
+      // Extract cell texts, encoding `<br>` boundaries as `\n` so multi-row
+      // cells (venue + OnOn + theme + bus schedule on the location column;
+      // multi-hare lists on the hares column — #1327) don't collapse into
+      // a single run-on string.
       const cells: string[] = [];
       $row.find("td").each((_j, cell) => {
-        cells.push($(cell).text().trim());
+        const $cell = $(cell).clone();
+        $cell.find("br").replaceWith("\n");
+        cells.push($cell.text().trim());
       });
 
       if (cells.length < 3) continue;
@@ -184,7 +265,7 @@ export class PhuketHHHAdapter implements SourceAdapter {
           fetchMethod: "fetchHTMLPage",
           rowsFound: rowsParsed,
           eventsParsed: events.length,
-          kennelsFound: [...new Set(events.map((e) => e.kennelTag))],
+          kennelsFound: [...new Set(events.map((e) => e.kennelTags[0]))],
           fetchDurationMs,
         },
       },

@@ -17,7 +17,13 @@ import {
   parseRRule,
   generateOccurrences,
 } from "@/adapters/static-schedule/adapter";
-import { formatTime } from "@/lib/format";
+import { formatTime, ordinal } from "@/lib/format";
+import {
+  isWithinSeason,
+  windowOverlapsSeason,
+  formatSeasonHint,
+} from "@/lib/schedule-season";
+import { utcMidnightMs } from "@/lib/date";
 import type { ScheduleConfidence } from "@/generated/prisma/client";
 
 // ============================================================================
@@ -32,6 +38,14 @@ export interface ScheduleRuleInput {
   startTime: string | null;
   confidence: ScheduleConfidence;
   notes: string | null;
+  // #1390: multi-cadence seasonality. When `validFrom`/`validUntil` are set,
+  // the projection engine emits dates only inside that MM-DD window (with
+  // wrap-around support for winter spans). `label` becomes part of the
+  // explanation so the user sees e.g. "Wednesdays at 6:30 PM (Summer)" on a
+  // July search, not just "Wednesdays at 6:30 PM".
+  label: string | null;
+  validFrom: string | null;
+  validUntil: string | null;
 }
 
 export interface KennelContext {
@@ -40,10 +54,38 @@ export interface KennelContext {
   scheduleDayOfWeek: string | null;
   scheduleTime: string | null;
   scheduleFrequency: string | null;
-  lastEventDate: Date | null;
+  /** Later of the kennel's lastRunSeenAt and lastConfirmedAt; null when neither is set. */
+  lastEvidenceAt: Date | null;
+}
+
+/** Days without evidence after which a kennel reads as inactive. */
+const INACTIVITY_DAYS = 90;
+
+/**
+ * The inactivity rule: evidence older than 90 days. Null evidence (never seen)
+ * is no signal, so it is never inactive (Ruling 21). Shared by the projection
+ * downgrade (`scoreConfidence`) and Travel's generated-run rows.
+ */
+export function isKennelInactive(lastEvidenceAt: Date | null, now: number): boolean {
+  return lastEvidenceAt !== null && now - lastEvidenceAt.getTime() > INACTIVITY_DAYS * 24 * 60 * 60 * 1000;
+}
+
+/** The later of a kennel's last real run seen and its last admin confirmation. */
+export function latestEvidenceAt(k: {
+  lastRunSeenAt: Date | null;
+  lastConfirmedAt: Date | null;
+}): Date | null {
+  if (k.lastRunSeenAt && k.lastConfirmedAt) {
+    return k.lastRunSeenAt > k.lastConfirmedAt ? k.lastRunSeenAt : k.lastConfirmedAt;
+  }
+  return k.lastRunSeenAt ?? k.lastConfirmedAt;
 }
 
 export interface ConfirmedEventRef {
+  /** The kennel the confirmed event renders under. May be a CO-HOST pivot
+   *  kennel (set by the caller via `matchedNearbyKennelIds` in search.ts),
+   *  not necessarily the event's primary `kennelId` — so dedup suppresses
+   *  projections for the kennel the card actually shows under. */
   kennelId: string;
   date: Date; // UTC noon
   startTime?: string | null;
@@ -142,15 +184,31 @@ function projectScheduledRule(
       ? "Based on a known schedule source"
       : "Based on known schedule pattern";
 
-    return dateStrings.map((dateStr) => ({
-      kennelId: rule.kennelId,
-      date: new Date(dateStr + "T12:00:00Z"),
-      startTime: rule.startTime,
-      confidence,
-      scheduleRuleId: rule.id,
-      explanation,
-      evidenceWindow,
-    }));
+    // #1390: seasonal gating. When the rule carries `validFrom`/`validUntil`
+    // MM-DD anchors, drop any generated date that falls outside the season
+    // (with wrap-around support for winter spans). Without this, a July search
+    // would project Hockessin's winter-Saturday cadence as well as its
+    // summer-Wednesday cadence, double-listing the kennel with the wrong
+    // season's run text. We materialize the Date once, filter, then map — vs.
+    // the previous filter→map which built `new Date(dateStr + "T12:00:00Z")`
+    // twice per occurrence.
+    const hasSeasonality = !!(rule.validFrom || rule.validUntil);
+    return dateStrings
+      .map((dateStr) => new Date(dateStr + "T12:00:00Z"))
+      .filter(
+        (date) =>
+          !hasSeasonality ||
+          isWithinSeason(date, rule.validFrom, rule.validUntil),
+      )
+      .map((date) => ({
+        kennelId: rule.kennelId,
+        date,
+        startTime: rule.startTime,
+        confidence,
+        scheduleRuleId: rule.id,
+        explanation,
+        evidenceWindow,
+      }));
   } catch {
     // Unparseable rrule — surface as possible activity rather than crashing.
     return [projectAsLowConfidence(rule)];
@@ -162,15 +220,30 @@ function projectScheduledRule(
  *
  * HIGH/MEDIUM rules produce date-specific projections via the RRULE engine.
  * LOW rules produce a single "possible activity" entry with `date: null`.
+ *
+ * By default overlapping projections (same kennel/date/time from several rules) collapse to
+ * the highest BASE confidence. Callers that re-score per rule (the agreement gate can demote
+ * the base winner below a sibling rule) pass `{ dedupe: false }`, score every projection, then
+ * call `selectBestProjections` on the scored list.
  */
 export function projectTrails(
   rules: ScheduleRuleInput[],
   windowStart: Date,
   windowEnd: Date,
+  { dedupe = true }: { dedupe?: boolean } = {},
 ): ProjectedTrail[] {
   const results: ProjectedTrail[] = [];
   for (const rule of rules) {
     if (!rule.rrule) continue;
+    // #1390 (Codex review): rule-level season gate. Without this, LOW-confidence
+    // rules (CADENCE sentinels, interval-without-anchor demotions, parse-error
+    // fallbacks) emit a date-null "possible activity" entry regardless of
+    // season — so a winter-only biweekly-without-anchor would show up as
+    // possible in a July search. Gating at the rule level catches every path
+    // before any ProjectedTrail is emitted.
+    if (!windowOverlapsSeason(windowStart, windowEnd, rule.validFrom, rule.validUntil)) {
+      continue;
+    }
     if (rule.confidence === "LOW") {
       results.push(projectAsLowConfidence(rule));
     } else {
@@ -178,14 +251,16 @@ export function projectTrails(
     }
   }
 
-  // Deduplicate by (kennelId, date): when multiple rules generate projections
-  // for the same kennel on the same date (e.g. STATIC_SCHEDULE + SEED_DATA both
-  // produce "Saturday"), keep only the highest-confidence one. This prevents
-  // duplicate travel result cards for the same trail.
-  const deduped = deduplicateProjectionsByKennelDate(results);
+  return dedupe ? selectBestProjections(results) : results;
+}
 
-  // Sort: date-specific results first (by date asc), then null-date results
-  return deduped.sort((a, b) => {
+/**
+ * Keep the highest-confidence projection per (kennelId, date, startTime) — e.g. STATIC_SCHEDULE
+ * + SEED_DATA rules both producing "Saturday" — so Travel never shows duplicate cards for one
+ * trail, then sort: dated results first (by date asc), then null-date results.
+ */
+export function selectBestProjections<T extends ProjectedTrail>(projections: T[]): T[] {
+  return deduplicateProjectionsByKennelDate(projections).sort((a, b) => {
     if (a.date && b.date) return a.date.getTime() - b.date.getTime();
     if (a.date && !b.date) return -1;
     if (!a.date && b.date) return 1;
@@ -201,11 +276,16 @@ const CONFIDENCE_RANK: Record<string, number> = { high: 3, medium: 2, low: 1 };
  * key so legitimate same-day double trails (e.g., morning and evening runs) are
  * preserved. Null-date entries (possible activity) are deduped by kennelId alone.
  */
-function deduplicateProjectionsByKennelDate(
-  projections: ProjectedTrail[],
-): ProjectedTrail[] {
-  const best = new Map<string, ProjectedTrail>();
+function deduplicateProjectionsByKennelDate<T extends ProjectedTrail>(projections: T[]): T[] {
+  const best = new Map<string, T>();
   for (const proj of projections) {
+    // KNOWN LIMITATION: all date-null ("possible activity") projections for a
+    // kennel share the `__possible__` key, so a kennel with TWO distinct LOW
+    // sentinels (e.g. CADENCE=BIWEEKLY;BYDAY=SA + CADENCE=MONTHLY;BYDAY=SU)
+    // collapses to one blurb (first by confidence/insertion order). No seeded
+    // kennel hits this today (mixed-cadence kennels carry one LOW sentinel); if
+    // that changes, widen the null-date key (e.g. include the rrule) so distinct
+    // occasional days each surface.
     const key = proj.date
       ? `${proj.kennelId}:${proj.date.toISOString().slice(0, 10)}:${proj.startTime ?? ""}`
       : `${proj.kennelId}:__possible__`;
@@ -227,28 +307,33 @@ function deduplicateProjectionsByKennelDate(
  * Scoring inputs (per PRD §10.3):
  * - Base confidence from ScheduleRule
  * - Historical consistency: confirmed event count in last 90 days
- * - Kennel activity: lastEventDate recency
+ * - Kennel activity: lastEvidenceAt recency
  * - Rule validation recency: lastValidatedAt on the rule
+ * - Rule agreement: the rule's own hit rate against independent events over the
+ *   last 12 weeks (`applyAgreementGate`) — optional; omitted ⇒ gate abstains
  *
  * Returns the final confidence level. Can upgrade MEDIUM→HIGH or degrade
  * MEDIUM→LOW / HIGH→MEDIUM based on evidence.
  */
 export function scoreConfidence(
-  baseConfidence: "high" | "medium" | "low",
+  baseConfidence: ConfidenceTier,
   kennel: KennelContext,
   confirmedEventCount: number,
   lastValidatedAt: Date | null,
-): "high" | "medium" | "low" {
+  // Reference "now" in epoch ms. Defaults to the wall clock so production
+  // callers are unaffected; the prediction-evaluation harness injects a past
+  // reference date to backtest the model as-of that point in time.
+  now: number = Date.now(),
+  agreement?: RuleAgreement | null,
+): ConfidenceTier {
   // LOW is terminal — never upgrade possible-activity rules
   if (baseConfidence === "low") return "low";
 
-  const now = Date.now();
-  const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
   const ONE_EIGHTY_DAYS_MS = 180 * 24 * 60 * 60 * 1000;
 
   // Explicitly typed to allow degradation to "low" in extreme cases
-  let score: "high" | "medium" | "low" = baseConfidence;
+  let score: ConfidenceTier = baseConfidence;
 
   // Boost MEDIUM → HIGH if strong evidence
   if (
@@ -267,9 +352,12 @@ export function scoreConfidence(
   }
 
   // Degrade if kennel appears inactive
-  if (kennel.lastEventDate && now - kennel.lastEventDate.getTime() > NINETY_DAYS_MS) {
+  if (isKennelInactive(kennel.lastEvidenceAt, now)) {
     if (score === "high") score = "medium";
   }
+
+  // The rule's own recent track record against independent history (see applyAgreementGate).
+  score = applyAgreementGate(score, agreement);
 
   // PRD §Confidence Model: Medium requires ≥1 evidence event.
   if (score === "medium" && confirmedEventCount === 0) score = "low";
@@ -278,17 +366,122 @@ export function scoreConfidence(
 }
 
 // ============================================================================
+// Rule agreement (evidence gate)
+// ============================================================================
+//
+// Re-ranks a dated rule by its own track record: how often its projected dates over the last
+// 12 weeks matched the kennel's INDEPENDENT (non-STATIC_SCHEDULE) events. Rule provenance alone
+// (STATIC_SCHEDULE source, seed `scheduleRules`) proved a poor accuracy signal. Thin evidence ⇒
+// the gate abstains, so kennels with only a static schedule keep their base tier.
+
+export type ConfidenceTier = "high" | "medium" | "low";
+
+/** Prediction-scoring tolerances, shared with the prospective ledger (prediction-ledger.ts). */
+export const PREDICTION_MATCH_TOL_DAYS = 1; // a run within ±1d of the date is a HIT
+export const PREDICTION_OBSERVE_TOL_DAYS = 14; // any run within ±14d means the date was observed
+
+const AGREEMENT_WINDOW_DAYS = 84;
+/** How far back a caller must load independent events for `measureRuleAgreement`. */
+export const AGREEMENT_LOOKBACK_DAYS = AGREEMENT_WINDOW_DAYS + PREDICTION_OBSERVE_TOL_DAYS + 1;
+const AGREEMENT_MIN_OBSERVED = 4;
+const AGREEMENT_DEMOTE_HIGH_BELOW = 0.75;
+const AGREEMENT_DEMOTE_MEDIUM_BELOW = 0.5;
+const AGREEMENT_PROMOTE_AT = 0.9;
+const AGREEMENT_PROMOTE_MIN_OBSERVED = 6;
+
+/** How a rule's recent projected dates fared against independent events. */
+export interface RuleAgreement {
+  /** Past projected dates with an independent event within ±PREDICTION_OBSERVE_TOL_DAYS. */
+  observed: number;
+  /** …of which an independent event landed within ±PREDICTION_MATCH_TOL_DAYS. */
+  hits: number;
+}
+
+/**
+ * Replay one dated rule over the AGREEMENT_WINDOW_DAYS before `now` and score it against
+ * independent events. Only events strictly before `now` count, so an as-of backtest can pass a
+ * full event list without leaking the future. LOW rules project no dates ⇒ `{0, 0}`.
+ */
+export function measureRuleAgreement(
+  rule: ScheduleRuleInput,
+  independentEvents: readonly { date: Date }[],
+  now: Date,
+): RuleAgreement {
+  const today = utcMidnightMs(now);
+  const windowStart = new Date(today - AGREEMENT_WINDOW_DAYS * DAY_MS);
+  const predicted = new Set<number>();
+  // End 1 ms before today's midnight: occurrences are dated at UTC noon and the window end is
+  // inclusive, so ending at yesterday's midnight would drop yesterday's run.
+  for (const p of projectTrails([rule], windowStart, new Date(today - 1))) {
+    if (p.date) predicted.add(utcMidnightMs(p.date));
+  }
+  if (predicted.size === 0) return { observed: 0, hits: 0 };
+
+  const earliest = windowStart.getTime() - PREDICTION_OBSERVE_TOL_DAYS * DAY_MS;
+  const actual = independentEvents.map((e) => utcMidnightMs(e.date)).filter((t) => t >= earliest && t < today);
+
+  let observed = 0;
+  let hits = 0;
+  for (const p of predicted) {
+    let nearest = Infinity;
+    for (const t of actual) nearest = Math.min(nearest, Math.abs(t - p) / DAY_MS);
+    if (nearest <= PREDICTION_OBSERVE_TOL_DAYS) observed++;
+    if (nearest <= PREDICTION_MATCH_TOL_DAYS) hits++;
+  }
+  return { observed, hits };
+}
+
+/**
+ * Agreement for every dated (HIGH/MEDIUM) rule whose kennel has independent events, keyed by
+ * rule id. `independentEventsFor` must return only independent (non-STATIC_SCHEDULE) events —
+ * a rule's own STATIC_SCHEDULE-generated events always agree (circular).
+ */
+export function buildRuleAgreementMap(
+  rules: readonly ScheduleRuleInput[],
+  independentEventsFor: (kennelId: string) => readonly { date: Date }[] | undefined,
+  now: Date,
+): Map<string, RuleAgreement> {
+  const out = new Map<string, RuleAgreement>();
+  for (const rule of rules) {
+    if (rule.confidence === "LOW") continue;
+    const events = independentEventsFor(rule.kennelId);
+    if (events?.length) out.set(rule.id, measureRuleAgreement(rule, events, now));
+  }
+  return out;
+}
+
+/** Re-rank a scored tier by the rule's agreement (abstains on thin evidence). */
+export function applyAgreementGate(
+  score: ConfidenceTier,
+  agreement: RuleAgreement | null | undefined,
+): ConfidenceTier {
+  if (score === "low" || !agreement || agreement.observed < AGREEMENT_MIN_OBSERVED) return score;
+  const rate = agreement.hits / agreement.observed;
+  if (rate < AGREEMENT_DEMOTE_MEDIUM_BELOW) return "low";
+  if (score === "high") return rate < AGREEMENT_DEMOTE_HIGH_BELOW ? "medium" : "high";
+  if (rate >= AGREEMENT_PROMOTE_AT && agreement.observed >= AGREEMENT_PROMOTE_MIN_OBSERVED) return "high";
+  return "medium";
+}
+
+// ============================================================================
 // Deduplication
 // ============================================================================
 
 /**
  * Remove projected trails where a CONFIRMED event already exists for the
- * same kennel + date (+ startTime when available).
+ * same kennel.
  *
- * Strategy: when BOTH the confirmed event and the projection have a startTime,
- * use (kennelId, date, startTime) so a confirmed afternoon run doesn't suppress
- * a projected evening run. When either side lacks a startTime, fall back to
- * (kennelId, date) — conservative, since we can't distinguish time slots.
+ * Two granularities:
+ *   - DATED projections (HIGH/MEDIUM, and LOW projections that carry a date):
+ *     dedup by (kennelId, date, startTime) when BOTH sides have a startTime —
+ *     so a confirmed afternoon run doesn't suppress a projected evening run —
+ *     falling back to (kennelId, date) when either side lacks a startTime.
+ *   - CADENCE projections (`date: null` — e.g. "Full moon schedule",
+ *     biweekly/monthly sentinels): these are a vague "this kennel usually
+ *     runs" hint with no specific occurrence, so suppress them whenever the
+ *     kennel has ANY confirmed event in the window. A concrete confirmed run
+ *     makes the hint redundant (e.g. a confirmed Strawberry Moon GGFM run
+ *     should hide the "GGFM — Full moon schedule" possible).
  *
  * Only deduplicates against events with status=CONFIRMED (not TENTATIVE).
  */
@@ -299,7 +492,11 @@ export function deduplicateAgainstConfirmed(
   // Two key sets: one with startTime for precise matching, one date-only for fallback
   const confirmedWithTime = new Set<string>();
   const confirmedDateOnly = new Set<string>();
+  // Kennel-level set: any kennel with ≥1 confirmed event in the window, used to
+  // suppress its dateless cadence projections.
+  const confirmedKennelIds = new Set<string>();
   for (const evt of confirmedEvents) {
+    confirmedKennelIds.add(evt.kennelId);
     const dateKey = evt.date.toISOString().slice(0, 10);
     if (evt.startTime) {
       confirmedWithTime.add(`${evt.kennelId}:${dateKey}:${evt.startTime}`);
@@ -310,7 +507,9 @@ export function deduplicateAgainstConfirmed(
   }
 
   return projections.filter((proj) => {
-    if (!proj.date) return true;
+    // Cadence sentinel (no specific date): redundant once the kennel has a
+    // concrete confirmed run anywhere in the window.
+    if (!proj.date) return !confirmedKennelIds.has(proj.kennelId);
     const dateKey = proj.date.toISOString().slice(0, 10);
     const kennelDate = `${proj.kennelId}:${dateKey}`;
 
@@ -383,24 +582,69 @@ function timeSuffix(startTime: string | null | undefined): string {
   return startTime ? ` at ${formatTime(startTime)}` : "";
 }
 
+/**
+ * Extract the lunar phase ("full" | "new") from a backfill-emitted notes
+ * string. Format produced by `runStaticSchedulePass`:
+ *   "Lunar full moon, exact phase date in <tz>"
+ *   "Lunar new moon, anchored to SA (nearest)"
+ *
+ * Returns null when the notes don't follow that pattern (older rules with
+ * only the FREQ=LUNAR sentinel and no notes).
+ */
+function parseLunarPhaseFromNotes(notes: string | null | undefined): "full" | "new" | null {
+  if (!notes) return null;
+  if (/\blunar\s+new\s+moon\b/i.test(notes)) return "new";
+  if (/\blunar\s+full\s+moon\b/i.test(notes)) return "full";
+  return null;
+}
+
+/**
+ * Per-cadence explanation templates for the non-parseable CADENCE sentinels.
+ * `withDay` is used when the BYDAY token resolves to a weekday name; `withoutDay`
+ * is the generic fallback. Data-driven so `explainSentinel` stays one branch per
+ * sentinel family (keeps cognitive complexity low). The WEEKLY entry is the
+ * occasional SECONDARY weekday (e.g. Desert H3's cooler-months Sunday) alongside
+ * a dominant dated day — surfaced as possible activity, never a specific date.
+ */
+const CADENCE_EXPLANATIONS: Record<
+  "BIWEEKLY" | "MONTHLY" | "WEEKLY",
+  { withDay: (dayName: string, ts: string) => string; withoutDay: string }
+> = {
+  BIWEEKLY: {
+    withDay: (d, ts) => `Usually runs on alternating ${d}s${ts} — verify closer to your trip`,
+    withoutDay: "Alternating schedule — verify closer to your trip",
+  },
+  MONTHLY: {
+    withDay: (d, ts) => `Monthly on a ${d}${ts} — specific week unknown`,
+    withoutDay: "Monthly schedule — timing varies",
+  },
+  WEEKLY: {
+    withDay: (d, ts) => `Sometimes runs on ${d}s${ts} — verify closer to your trip`,
+    withoutDay: "Occasional additional runs — verify closer to your trip",
+  },
+};
+
 /** Explanation strings for the non-parseable CADENCE / LUNAR sentinels. */
-function explainSentinel(rrule: string, startTime: string | null | undefined): string | null {
+function explainSentinel(
+  rrule: string,
+  startTime: string | null | undefined,
+  notes?: string | null,
+): string | null {
   if (rrule === "FREQ=LUNAR") {
-    return "Full moon schedule — check kennel sources for exact dates";
+    // Phase + anchor metadata is carried in the rule's notes (set by
+    // backfill-schedule-rules.ts). Default to "Full" if notes are missing
+    // or unrecognized, since `phase: "full"` is by far the more common case
+    // in the seed (there's no `phase: "new"` kennel as of this writing).
+    const phase = parseLunarPhaseFromNotes(notes);
+    const phaseLabel = phase === "new" ? "New moon" : "Full moon";
+    return `${phaseLabel} schedule — check kennel sources for exact dates`;
   }
-  if (rrule.startsWith("CADENCE=BIWEEKLY")) {
+  const cadence = /^CADENCE=(BIWEEKLY|MONTHLY|WEEKLY)\b/.exec(rrule);
+  const template = cadence ? CADENCE_EXPLANATIONS[cadence[1] as keyof typeof CADENCE_EXPLANATIONS] : undefined;
+  if (template) {
     const day = extractDayFromSentinel(rrule);
     const dayName = day ? RRULE_DAY_TO_NAME[day] : null;
-    return dayName
-      ? `Usually runs on alternating ${dayName}s${timeSuffix(startTime)} — verify closer to your trip`
-      : "Alternating schedule — verify closer to your trip";
-  }
-  if (rrule.startsWith("CADENCE=MONTHLY")) {
-    const day = extractDayFromSentinel(rrule);
-    const dayName = day ? RRULE_DAY_TO_NAME[day] : null;
-    return dayName
-      ? `Monthly on a ${dayName}${timeSuffix(startTime)} — specific week unknown`
-      : "Monthly schedule — timing varies";
+    return dayName ? template.withDay(dayName, timeSuffix(startTime)) : template.withoutDay;
   }
   return null;
 }
@@ -433,9 +677,23 @@ export function generateExplanationFromRule(
   // skipping it is free.
   parsed?: ReturnType<typeof parseRRule>,
 ): string {
+  const base = buildExplanationBody(rule, parsed);
+  // #1390: append a "(Summer, Mar–Oct)" hint when the rule carries seasonality
+  // anchors. Lives outside buildExplanationBody so every explanation path
+  // (sentinel, parsed-rrule, generic-fallback) picks up the hint uniformly.
+  const seasonHint = formatSeasonHint(rule.label, rule.validFrom, rule.validUntil);
+  return seasonHint ? `${base} (${seasonHint})` : base;
+}
+
+/** Internal body of generateExplanationFromRule — split out so the season-hint
+ *  append logic stays out of every branch's tail. */
+function buildExplanationBody(
+  rule: ScheduleRuleInput,
+  parsed?: ReturnType<typeof parseRRule>,
+): string {
   const { rrule, startTime, notes, confidence } = rule;
 
-  const sentinelExplanation = explainSentinel(rrule, startTime);
+  const sentinelExplanation = explainSentinel(rrule, startTime, notes);
   if (sentinelExplanation) return sentinelExplanation;
 
   try {
@@ -466,12 +724,7 @@ function dayNumberToName(dayNum: number): string {
   return names[dayNum] ?? "day";
 }
 
-/** Ordinal suffix: 1st, 2nd, 3rd, 4th, ... */
-function ordinal(n: number): string {
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
+// ordinal moved to @/lib/format (shared with format.ts's RRULE display path).
 
 /**
  * Projection horizon tiers — how far ahead each confidence level can be

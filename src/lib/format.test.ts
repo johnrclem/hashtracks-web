@@ -9,6 +9,8 @@ import {
   regionAbbrev,
   regionColorClasses,
   formatDateShort,
+  formatDateMedium,
+  formatDateRange,
   formatSchedule,
   instagramUrl,
   twitterUrl,
@@ -19,6 +21,8 @@ import {
   formatRelativeTime,
   parseList,
   parseRegionParam,
+  collectKennelWeekdays,
+  collectKennelFrequencies,
 } from "./format";
 
 describe("formatTime", () => {
@@ -114,6 +118,75 @@ describe("formatDateShort", () => {
   });
 });
 
+describe("formatDateMedium", () => {
+  it("formats UTC noon date with the year", () => {
+    expect(formatDateMedium("2026-02-18T12:00:00.000Z")).toBe("Feb 18, 2026");
+  });
+  it("uses UTC to avoid date shift", () => {
+    expect(formatDateMedium("2026-01-01T00:30:00.000Z")).toBe("Jan 1, 2026");
+  });
+});
+
+describe("formatDateRange (#1560)", () => {
+  // Table-driven per memory feedback_it_each_for_sonar_cpd.md — same shape
+  // shows up 5×, so a single it() with shared boilerplate would trip CPD.
+  it.each([
+    {
+      label: "single day (no endIso)",
+      start: "2026-05-14T12:00:00.000Z",
+      end: undefined,
+      expected: "Thu, May 14",
+    },
+    {
+      label: "single day (endIso null)",
+      start: "2026-05-14T12:00:00.000Z",
+      end: null,
+      expected: "Thu, May 14",
+    },
+    {
+      label: "single day (endIso === startIso)",
+      start: "2026-05-14T12:00:00.000Z",
+      end: "2026-05-14T12:00:00.000Z",
+      expected: "Thu, May 14",
+    },
+    {
+      label: "same month — SFH3 Bay 2 Blackout",
+      start: "2026-05-14T12:00:00.000Z",
+      end: "2026-05-17T12:00:00.000Z",
+      expected: "May 14 – 17",
+    },
+    {
+      label: "cross-month",
+      start: "2026-05-30T12:00:00.000Z",
+      end: "2026-06-01T12:00:00.000Z",
+      expected: "May 30 – Jun 1",
+    },
+    {
+      label: "cross-year (NYE campout)",
+      start: "2026-12-30T12:00:00.000Z",
+      end: "2027-01-02T12:00:00.000Z",
+      expected: "Dec 30, 2026 – Jan 2, 2027",
+    },
+  ])("$label → $expected", ({ start, end, expected }) => {
+    expect(formatDateRange(start, end)).toBe(expected);
+  });
+
+  it("uses en-dash (U+2013), never a hyphen", () => {
+    const result = formatDateRange("2026-05-14T12:00:00.000Z", "2026-05-17T12:00:00.000Z");
+    expect(result).toContain("–"); // en-dash
+    expect(result).not.toContain(" - "); // hyphen-as-separator
+  });
+
+  it("falls back to formatDateShort on malformed endIso (defensive)", () => {
+    expect(formatDateRange("2026-05-14T12:00:00.000Z", "not-a-date")).toBe("Thu, May 14");
+  });
+
+  it("collapses to single-day when endIso is earlier than startIso (defensive)", () => {
+    // Adapter bug or upstream data corruption shouldn't surface as "May 14 – 10".
+    expect(formatDateRange("2026-05-14T12:00:00.000Z", "2026-05-10T12:00:00.000Z")).toBe("Thu, May 14");
+  });
+});
+
 describe("formatSchedule", () => {
   it("returns null when no fields populated", () => {
     expect(formatSchedule({})).toBeNull();
@@ -151,6 +224,209 @@ describe("formatSchedule", () => {
     for (const day of days) {
       expect(formatSchedule({ scheduleDayOfWeek: day })).toBe(day + "s");
     }
+  });
+  it("does not pluralize non-weekday day text (e.g. KLFMH3 'Varies' #1538)", () => {
+    expect(
+      formatSchedule({
+        scheduleDayOfWeek: "Varies",
+        scheduleTime: "6:00 PM",
+        scheduleFrequency: "Monthly",
+      }),
+    ).toBe("Varies at 6:00 PM · Monthly");
+  });
+
+  // Multi-cadence path (#1390): scheduleRules overrides the flat fields.
+  describe("scheduleRules (multi-cadence path)", () => {
+    it("renders a single weekly slot with label hint", () => {
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=WE", startTime: "18:30", label: "Summer" },
+          ],
+        }),
+      ).toBe("Wednesdays at 6:30 PM (Summer)");
+    });
+
+    it("renders seasonal hint with month range", () => {
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=WE", startTime: "18:30", label: "Summer", validFrom: "03-01", validUntil: "10-31" },
+          ],
+        }),
+      ).toBe("Wednesdays at 6:30 PM (Summer, Mar–Oct)");
+    });
+
+    it("joins two cadences with ' / ' in displayOrder", () => {
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "15:00", label: "Winter", validFrom: "11-01", validUntil: "02-28", displayOrder: 1 },
+            { rrule: "FREQ=WEEKLY;BYDAY=WE", startTime: "18:30", label: "Summer", validFrom: "03-01", validUntil: "10-31", displayOrder: 0 },
+          ],
+        }),
+      ).toBe("Wednesdays at 6:30 PM (Summer, Mar–Oct) / Saturdays at 3:00 PM (Winter, Nov–Feb)");
+    });
+
+    it("renders monthly nth-weekday RRULE (Hebe-style 1st Saturday)", () => {
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=MONTHLY;BYDAY=1SA", startTime: "15:00", label: "Monthly" },
+          ],
+        }),
+      ).toBe("1st Saturday at 3:00 PM (Monthly)");
+    });
+
+    it("renders monthly by-month-day RRULE", () => {
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=MONTHLY;BYMONTHDAY=15", startTime: "19:00" },
+          ],
+        }),
+      ).toBe("15th of the month at 7:00 PM");
+    });
+
+    it("dedupes identical rendered display strings before joining (#1486)", () => {
+      // Two ScheduleRule rows with the same RRULE + startTime but different
+      // `source` enums (STATIC_SCHEDULE from Pass 1 + SEED_DATA from Pass 2)
+      // render identically. Without the dedupe, the join produces
+      // "Mondays at 6:00 PM / Mondays at 6:00 PM" (the HHHS symptom in #1475).
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=MO", startTime: "18:00", displayOrder: 0 },
+            { rrule: "FREQ=WEEKLY;BYDAY=MO", startTime: "18:00", displayOrder: 1 },
+          ],
+        }),
+      ).toBe("Mondays at 6:00 PM");
+    });
+
+    it("drops bare-day fragment subsumed by a peer with the same day + time (#1552 LRH3)", () => {
+      // LRH3 symptom: 3 ScheduleRule rows render as "Wednesdays at 7:00 PM /
+      // Sundays at 3:00 PM / Sundays". The bare-day "Sundays" peer comes from
+      // a stale row with `startTime: null` and is redundant. Drop it.
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=WE", startTime: "19:00", displayOrder: 0 },
+            { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: "15:00", displayOrder: 1 },
+            { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: null, displayOrder: 2 },
+          ],
+        }),
+      ).toBe("Wednesdays at 7:00 PM / Sundays at 3:00 PM");
+    });
+
+    it("keeps standalone bare-day fragment when no peer with that day has a time (#1552 boundary)", () => {
+      // Defensive: if "Sundays" is the only Sunday slot, keep it. The dedupe
+      // only fires when a more-specific peer subsumes the bare-day fragment.
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=WE", startTime: "19:00", displayOrder: 0 },
+            { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: null, displayOrder: 1 },
+          ],
+        }),
+      ).toBe("Wednesdays at 7:00 PM / Sundays");
+    });
+
+    it("keeps distinct cadences after dedupe (only removes exact-string duplicates)", () => {
+      // Same RRULE but different startTime → different rendered strings → both kept.
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=MO", startTime: "18:00", displayOrder: 0 },
+            { rrule: "FREQ=WEEKLY;BYDAY=MO", startTime: "19:00", displayOrder: 1 },
+          ],
+        }),
+      ).toBe("Mondays at 6:00 PM / Mondays at 7:00 PM");
+    });
+
+    it("drops a day-less sentinel-RRULE slot instead of rendering a bare 'at <time>' fragment (#2373 t3h3-nz)", () => {
+      // t3h3-nz has two ScheduleRule rows: a real STATIC_SCHEDULE rule
+      // (FREQ=MONTHLY;BYDAY=2TH → "2nd Thursday") and a CADENCE=… sentinel
+      // (Pass-2 backfill) that describeRruleDay can't summarize. The sentinel
+      // must NOT render as a standalone "at 6:30 PM" fragment appended after
+      // the real rule.
+      expect(
+        formatSchedule({
+          scheduleRules: [
+            { rrule: "FREQ=MONTHLY;BYDAY=2TH", startTime: "18:30", displayOrder: 0 },
+            { rrule: "CADENCE=MONTHLY;BYDAY=TH", startTime: "18:30", displayOrder: 1 },
+          ],
+        }),
+      ).toBe("2nd Thursday at 6:30 PM");
+    });
+
+    it("falls through to flat fields when scheduleRules is an empty array", () => {
+      expect(
+        formatSchedule({
+          scheduleDayOfWeek: "Wednesday",
+          scheduleFrequency: "Weekly",
+          scheduleRules: [],
+        }),
+      ).toBe("Wednesdays · Weekly");
+    });
+
+    it("falls through to flat fields when scheduleRules is null", () => {
+      expect(
+        formatSchedule({
+          scheduleDayOfWeek: "Wednesday",
+          scheduleFrequency: "Weekly",
+          scheduleRules: null,
+        }),
+      ).toBe("Wednesdays · Weekly");
+    });
+
+    it("scheduleRules overrides flat fields when both are present (migration path)", () => {
+      // A kennel that has Pass 3 entries AND legacy flat fields populated:
+      // scheduleRules wins. Legacy flat-field rendering is the fallback only
+      // when scheduleRules is absent.
+      expect(
+        formatSchedule({
+          scheduleDayOfWeek: "Wednesday",
+          scheduleTime: "7:00 PM",
+          scheduleFrequency: "Weekly",
+          scheduleRules: [
+            { rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "15:00", label: "Winter" },
+          ],
+        }),
+      ).toBe("Saturdays at 3:00 PM (Winter)");
+    });
+
+    it("returns null when slot has unrecognized RRULE and no other content + no flat-field fallback", () => {
+      // FREQ=LUNAR isn't a calendar-rule shape describeRruleDay handles, and
+      // there's no time/label or flat field to fall through to.
+      expect(
+        formatSchedule({
+          scheduleRules: [{ rrule: "FREQ=LUNAR" }],
+        }),
+      ).toBeNull();
+    });
+
+    it("rejects multi-day BYDAY as unrenderable (lockstep with KennelDirectory filter)", () => {
+      // `BYDAY=SA,SU` isn't a shape describeRruleDay handles. With no other
+      // content and no flat fields, the formatter returns null.
+      expect(
+        formatSchedule({
+          scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA,SU" }],
+        }),
+      ).toBeNull();
+    });
+
+    it("falls back to legacy flat fields when scheduleRules are present but unrenderable", () => {
+      // Codex review on PR #1406: a kennel with `scheduleRules` that fail to
+      // render AND valid legacy flat fields should NOT render empty. The
+      // legacy display is the safety net for that case.
+      expect(
+        formatSchedule({
+          scheduleDayOfWeek: "Saturday",
+          scheduleFrequency: "Monthly",
+          scheduleRules: [{ rrule: "FREQ=LUNAR" }],
+        }),
+      ).toBe("Saturdays · Monthly");
+    });
   });
 });
 
@@ -345,5 +621,192 @@ describe("parseRegionParam", () => {
   });
   it("returns single plain value", () => {
     expect(parseRegionParam("NYC")).toEqual(["NYC"]);
+  });
+});
+
+describe("collectKennelWeekdays", () => {
+  it("returns the flat scheduleDayOfWeek when scheduleRules is absent", () => {
+    expect(collectKennelWeekdays({ scheduleDayOfWeek: "Saturday" })).toEqual(["Saturday"]);
+  });
+
+  it("returns the union of flat field + scheduleRules BYDAY tokens", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleDayOfWeek: "Wednesday",
+        scheduleRules: [
+          { rrule: "FREQ=WEEKLY;BYDAY=SA" },
+          { rrule: "FREQ=MONTHLY;BYDAY=1SU" },
+        ],
+      }),
+    ).toEqual(["Wednesday", "Saturday", "Sunday"]);
+  });
+
+  it("deduplicates when flat field equals a scheduleRules BYDAY token", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleDayOfWeek: "Saturday",
+        scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA" }],
+      }),
+    ).toEqual(["Saturday"]);
+  });
+
+  it("rejects multi-day BYDAY (BYDAY=SA,SU) so filter/display stay in lockstep", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA,SU" }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("returns empty array when nothing is populated", () => {
+    expect(collectKennelWeekdays({})).toEqual([]);
+  });
+
+  it("includes the weekday from a LOW CADENCE sentinel (#2310 follow-up)", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "CADENCE=WEEKLY;BYDAY=SU" }],
+      }),
+    ).toEqual(["Sunday"]);
+  });
+
+  it("unions a dated MEDIUM rule with a LOW CADENCE sentinel (Desert H3 mixed cadence)", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [
+          { rrule: "FREQ=WEEKLY;BYDAY=MO" },
+          { rrule: "CADENCE=WEEKLY;BYDAY=SU" },
+        ],
+      }),
+    ).toEqual(["Monday", "Sunday"]);
+  });
+
+  it("matches BIWEEKLY/MONTHLY CADENCE sentinels too", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "CADENCE=BIWEEKLY;BYDAY=TH" }],
+      }),
+    ).toEqual(["Thursday"]);
+  });
+
+  it("matches monthly nth-weekday CADENCE sentinels (e.g. 1SA, -1FR)", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "CADENCE=MONTHLY;BYDAY=1SA" }],
+      }),
+    ).toEqual(["Saturday"]);
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "CADENCE=MONTHLY;BYDAY=-1FR" }],
+      }),
+    ).toEqual(["Friday"]);
+  });
+
+  it("ignores the FREQ=LUNAR sentinel (no BYDAY)", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "FREQ=LUNAR" }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects a multi-day CADENCE sentinel (BYDAY=SA,SU) for lockstep", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleRules: [{ rrule: "CADENCE=WEEKLY;BYDAY=SA,SU" }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("deduplicates when the flat field equals a CADENCE sentinel weekday", () => {
+    expect(
+      collectKennelWeekdays({
+        scheduleDayOfWeek: "Sunday",
+        scheduleRules: [{ rrule: "CADENCE=WEEKLY;BYDAY=SU" }],
+      }),
+    ).toEqual(["Sunday"]);
+  });
+});
+
+describe("collectKennelFrequencies", () => {
+  it("derives 'Weekly' from FREQ=WEEKLY", () => {
+    expect(
+      collectKennelFrequencies({ scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA" }] }),
+    ).toEqual(["Weekly"]);
+  });
+
+  it("derives 'Biweekly' from FREQ=WEEKLY;INTERVAL=2", () => {
+    expect(
+      collectKennelFrequencies({
+        scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA" }],
+      }),
+    ).toEqual(["Biweekly"]);
+  });
+
+  it("contributes NOTHING for intervals other than 1 or 2 (Gemini review)", () => {
+    // Triweekly / quadweekly aren't in the FilterBar's dropdown vocabulary;
+    // fabricating "Weekly" for them would silently misclassify the cadence.
+    expect(
+      collectKennelFrequencies({
+        scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=3;BYDAY=SA" }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("derives 'Monthly' from FREQ=MONTHLY", () => {
+    expect(
+      collectKennelFrequencies({
+        scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=1SA" }],
+      }),
+    ).toEqual(["Monthly"]);
+  });
+
+  it("returns the union of flat scheduleFrequency + scheduleRules-derived labels", () => {
+    expect(
+      collectKennelFrequencies({
+        scheduleFrequency: "Weekly",
+        scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=1SA" }],
+      }).sort((a, b) => a.localeCompare(b)),
+    ).toEqual(["Monthly", "Weekly"]);
+  });
+
+  it("returns empty array when nothing is populated", () => {
+    expect(collectKennelFrequencies({})).toEqual([]);
+  });
+
+  it("derives a frequency from a CADENCE sentinel so it stays in lockstep with the day facet (#2310)", () => {
+    expect(
+      collectKennelFrequencies({ scheduleRules: [{ rrule: "CADENCE=WEEKLY;BYDAY=SU" }] }),
+    ).toEqual(["Weekly"]);
+  });
+
+  it("maps each CADENCE keyword to its FilterBar frequency label", () => {
+    expect(
+      collectKennelFrequencies({ scheduleRules: [{ rrule: "CADENCE=BIWEEKLY;BYDAY=TH" }] }),
+    ).toEqual(["Biweekly"]);
+    expect(
+      collectKennelFrequencies({ scheduleRules: [{ rrule: "CADENCE=MONTHLY;BYDAY=SA" }] }),
+    ).toEqual(["Monthly"]);
+  });
+
+  it("ignores the FREQ=LUNAR sentinel (no cadence keyword)", () => {
+    expect(
+      collectKennelFrequencies({ scheduleRules: [{ rrule: "FREQ=LUNAR" }] }),
+    ).toEqual([]);
+  });
+});
+
+describe("CADENCE sentinel day + frequency stay in lockstep (#2310 adversarial-review)", () => {
+  // A sentinel-only kennel whose Saturday activity is monthly must pass BOTH the
+  // "Saturday" day filter and the "Monthly" frequency filter — otherwise
+  // "Saturday + Monthly" would drop a kennel that "Saturday" alone includes.
+  const sentinelOnlyKennel = { scheduleRules: [{ rrule: "CADENCE=MONTHLY;BYDAY=SA" }] };
+
+  it("contributes Saturday to the day facet", () => {
+    expect(collectKennelWeekdays(sentinelOnlyKennel)).toEqual(["Saturday"]);
+  });
+
+  it("contributes Monthly to the frequency facet", () => {
+    expect(collectKennelFrequencies(sentinelOnlyKennel)).toEqual(["Monthly"]);
   });
 });

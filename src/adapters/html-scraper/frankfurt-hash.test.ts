@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
 import {
+  extractHaresFromText,
   parseJEMEvent,
   parseJEMEventList,
+  stripHareSuffix,
   FrankfurtHashAdapter,
 } from "./frankfurt-hash";
 import * as cheerio from "cheerio";
@@ -135,12 +137,97 @@ const ARCHIVE_HTML = `<html><body>
 </ul>
 </body></html>`;
 
+// ── stripHareSuffix tests ──
+
+describe("stripHareSuffix (#961)", () => {
+  it("strips trailing ' Hare: <name>' from FH3-style titles", () => {
+    // Live FH3 list-page title (2026-04-25) — hare name appended after run #
+    expect(stripHareSuffix("FH3 Run #2119 Hare: Whore Durve")).toBe("FH3 Run #2119");
+  });
+
+  it("strips trailing ' Hares: <names>' (plural)", () => {
+    expect(stripHareSuffix("FH3 Run #2120 Hares: Foo, Bar")).toBe("FH3 Run #2120");
+  });
+
+  it("is case-insensitive on the Hare(s) keyword", () => {
+    expect(stripHareSuffix("FH3 Run #2121 hare: alice")).toBe("FH3 Run #2121");
+    expect(stripHareSuffix("FH3 Run #2122 HARES: bob")).toBe("FH3 Run #2122");
+  });
+
+  it("passes through titles with no Hare suffix unchanged", () => {
+    expect(stripHareSuffix("Frankfurt Hash House Harriers #2114")).toBe("Frankfurt Hash House Harriers #2114");
+    expect(stripHareSuffix("FM Run 500 Full Moon Edition")).toBe("FM Run 500 Full Moon Edition");
+  });
+
+  it("returns the original title when stripping would empty it (defensive)", () => {
+    // A malformed title that's *only* "Hare: X" should not collapse to "" —
+    // RawEventData.title is required to be present for the merge to succeed.
+    expect(stripHareSuffix("Hare: Solo")).toBe("Hare: Solo");
+  });
+
+  it("does not strip 'Hare' when not preceded by whitespace (no-op safety)", () => {
+    // "FH3-Hare: X" (no whitespace before Hare) should not match. Catches
+    // accidental over-eager regexes if someone tightens the pattern later.
+    expect(stripHareSuffix("FH3-Hare: X")).toBe("FH3-Hare: X");
+  });
+
+  it("strips trailing ' Hare - <name>' (dash separator, archive form)", () => {
+    // Live FH3 archive title (e.g. "FH3 Run #1639: Hare - Wankula") — the
+    // run-# colon is left intact, only the trailing "Hare - …" is removed.
+    expect(stripHareSuffix("FH3 Run #1639: Hare - Wankula")).toBe("FH3 Run #1639:");
+    expect(stripHareSuffix("FH3 Run #1636: Hare - The Blacks")).toBe("FH3 Run #1636:");
+  });
+
+  it("does NOT clobber themed titles where 'Hares' appears mid-string (PR #1236 review)", () => {
+    // The bare-label strip must be anchored at end-of-string so a mid-title
+    // "Hares" token (e.g. "Hares vs Hounds") survives unchanged.
+    expect(stripHareSuffix("Hares vs Hounds #2120")).toBe("Hares vs Hounds #2120");
+    expect(stripHareSuffix("FH3 Hare Raising Hell #2121")).toBe(
+      "FH3 Hare Raising Hell #2121",
+    );
+  });
+
+  it("strips trailing 'Hares:' (no name) so empty announcements don't ship the dangling label (#1228)", () => {
+    expect(stripHareSuffix("FH3 Run #2114 Hares:")).toBe("FH3 Run #2114");
+    expect(stripHareSuffix("FH3 Run #2114 Hare:")).toBe("FH3 Run #2114");
+    // With trailing whitespace.
+    expect(stripHareSuffix("FH3 Run #2115 Hares: ")).toBe("FH3 Run #2115");
+    // With dash separator + nothing after.
+    expect(stripHareSuffix("FH3 Run #2116 Hare -")).toBe("FH3 Run #2116");
+    // Bare 'Hares' word (no separator) at end.
+    expect(stripHareSuffix("FH3 Run #2117 Hares")).toBe("FH3 Run #2117");
+  });
+});
+
+describe("extractHaresFromText nav-menu denylist (#1228)", () => {
+  it("returns undefined when the captured value is a generic nav word", () => {
+    // Simulates a flattened detail-page HTML where the Hares anchor is
+    // followed by a sibling 'Home' menu link in the same line.
+    const html = `<div class="menu"><a href="/hares">Hares</a> | <a href="/home">Home</a></div>`;
+    expect(extractHaresFromText(html)).toBeUndefined();
+  });
+
+  it("rejects 'About', 'Calendar', and similar nav words", () => {
+    expect(extractHaresFromText("Hares: About")).toBeUndefined();
+    expect(extractHaresFromText("Hares: Calendar")).toBeUndefined();
+    expect(extractHaresFromText("Hare: Login")).toBeUndefined();
+  });
+
+  it("still returns real hare names that share characters with nav words", () => {
+    // "About Time" is a plausible hash name — only exact matches are
+    // suppressed, not substrings.
+    expect(extractHaresFromText("Hares: About Time")).toBe("About Time");
+    // Sanity: regular hare name unaffected.
+    expect(extractHaresFromText("Hares: Whore Durve")).toBe("Whore Durve");
+  });
+});
+
 // ── parseJEMEvent tests ──
 
 describe("parseJEMEvent", () => {
   const compiled: [RegExp, string][] = [
     [/SHITS|Shits/i, "SHITS"],
-    [/^FM\b|Full Moon|Frankfurt Full Moon/i, "FFMH3"],
+    [/(?:^FM\b)|Full Moon|Frankfurt Full Moon/i, "FFMH3"],
     [/^DOM Run/i, "DOM"],
     [/Bike Hash|Bike Bash/i, "Bike Hash"],
   ];
@@ -166,7 +253,7 @@ describe("parseJEMEvent", () => {
     expect(event!.title).toBe("Frankfurt Hash House Harriers #2114");
     expect(event!.location).toBe("Golfclub Rheinblick");
     expect(event!.runNumber).toBe(2114);
-    expect(event!.kennelTag).toBe("FH3"); // default, no pattern match
+    expect(event!.kennelTags[0]).toBe("FH3"); // default, no pattern match
     expect(event!.sourceUrl).toBe("https://frankfurt-hash.de/coming-runs/event/1234:fh3-run-2114");
   });
 
@@ -237,7 +324,7 @@ describe("parseJEMEvent", () => {
     const event = parseJEMEvent($li, $, compiled, defaultTag, baseUrl);
 
     expect(event).not.toBeNull();
-    expect(event!.kennelTag).toBe("FFMH3");
+    expect(event!.kennelTags[0]).toBe("FFMH3");
     expect(event!.startTime).toBe("19:00");
   });
 
@@ -255,7 +342,7 @@ describe("parseJEMEvent", () => {
     const event = parseJEMEvent($li, $, compiled, defaultTag, baseUrl);
 
     expect(event).not.toBeNull();
-    expect(event!.kennelTag).toBe("SHITS");
+    expect(event!.kennelTags[0]).toBe("SHITS");
   });
 
   it("matches DOM pattern for DOM Run events", () => {
@@ -272,7 +359,7 @@ describe("parseJEMEvent", () => {
     const event = parseJEMEvent($li, $, compiled, defaultTag, baseUrl);
 
     expect(event).not.toBeNull();
-    expect(event!.kennelTag).toBe("DOM");
+    expect(event!.kennelTags[0]).toBe("DOM");
     expect(event!.runNumber).toBe(42);
   });
 
@@ -290,7 +377,7 @@ describe("parseJEMEvent", () => {
     const event = parseJEMEvent($li, $, compiled, defaultTag, baseUrl);
 
     expect(event).not.toBeNull();
-    expect(event!.kennelTag).toBe("Bike Hash");
+    expect(event!.kennelTags[0]).toBe("Bike Hash");
   });
 
   it("extracts 'Run NNN' style run numbers", () => {
@@ -368,6 +455,56 @@ describe("parseJEMEvent", () => {
     expect(event!.date).toBe("2026-03-29");
     expect(event!.startTime).toBeUndefined();
   });
+
+  it("strips ' Hare: <name>' suffix from title and still extracts hares from the same <li> (#961)", () => {
+    // Live-page-shaped HTML for FH3 Run #2119: title text contains the hare
+    // name appended after the run number. extractHaresFromText() picks up the
+    // "Hare:" pattern from the same <li> HTML, so stripping the title doesn't
+    // lose the hare.
+    const html = `<li class="jem-event">
+      <time itemprop="startDate" content="2026-04-26T14:30"></time>
+      <div class="jem-event-title">
+        <h4 title="Title: FH3 Run #2119 Hare: Whore Durve">
+          <a href="/index.php/coming-runs/event/1315:fh3-run-2119-hare-whore-durve">FH3 Run #2119 Hare: Whore Durve</a>
+        </h4>
+      </div>
+      <div class="jem-event-venue"><a href="/venues/123">Flörsheim Bahnhof</a></div>
+    </li>`;
+    const $ = cheerio.load(html);
+    const $li = $("li.jem-event").first();
+
+    const event = parseJEMEvent($li, $, compiled, defaultTag, baseUrl);
+
+    expect(event).not.toBeNull();
+    expect(event!.title).toBe("FH3 Run #2119");
+    expect(event!.runNumber).toBe(2119);
+    expect(event!.hares).toBe("Whore Durve");
+    expect(event!.kennelTags[0]).toBe("FH3");
+  });
+
+  it("strips ' Hare - <name>' suffix and extracts hares (archive dash form, #961)", () => {
+    // Live FH3 archive entry: "FH3 Run #1639: Hare - Wankula" — both
+    // stripHareSuffix and extractHaresFromText must accept the dash form,
+    // otherwise the title strips but the hare is lost.
+    const html = `<li class="jem-event">
+      <time itemprop="startDate" content="2018-06-15T19:00"></time>
+      <div class="jem-event-title">
+        <h4 title="Title: FH3 Run #1639: Hare - Wankula">
+          <a href="/index.php/coming-runs/event/695:Hare%20-%20Wankula">FH3 Run #1639: Hare - Wankula</a>
+        </h4>
+      </div>
+      <div class="jem-event-venue"><a href="/venues/1">Frankfurt</a></div>
+    </li>`;
+    const $ = cheerio.load(html);
+    const $li = $("li.jem-event").first();
+
+    const event = parseJEMEvent($li, $, compiled, defaultTag, baseUrl);
+
+    expect(event).not.toBeNull();
+    expect(event!.title).toBe("FH3 Run #1639:");
+    expect(event!.runNumber).toBe(1639);
+    expect(event!.hares).toBe("Wankula");
+  });
 });
 
 // ── parseJEMEventList tests ──
@@ -375,7 +512,7 @@ describe("parseJEMEvent", () => {
 describe("parseJEMEventList", () => {
   const compiled: [RegExp, string][] = [
     [/SHITS|Shits/i, "SHITS"],
-    [/^FM\b|Full Moon|Frankfurt Full Moon/i, "FFMH3"],
+    [/(?:^FM\b)|Full Moon|Frankfurt Full Moon/i, "FFMH3"],
     [/^DOM Run/i, "DOM"],
     [/Bike Hash|Bike Bash/i, "Bike Hash"],
   ];
@@ -384,11 +521,11 @@ describe("parseJEMEventList", () => {
     const events = parseJEMEventList(UPCOMING_HTML, compiled, "FH3", "https://frankfurt-hash.de");
 
     expect(events).toHaveLength(5);
-    expect(events[0].kennelTag).toBe("FH3");
-    expect(events[1].kennelTag).toBe("FFMH3");
-    expect(events[2].kennelTag).toBe("SHITS");
-    expect(events[3].kennelTag).toBe("DOM");
-    expect(events[4].kennelTag).toBe("Bike Hash");
+    expect(events[0].kennelTags[0]).toBe("FH3");
+    expect(events[1].kennelTags[0]).toBe("FFMH3");
+    expect(events[2].kennelTags[0]).toBe("SHITS");
+    expect(events[3].kennelTags[0]).toBe("DOM");
+    expect(events[4].kennelTags[0]).toBe("Bike Hash");
   });
 
   it("extracts venues correctly including HTML entities", () => {

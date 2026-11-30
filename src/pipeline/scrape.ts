@@ -1,22 +1,24 @@
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
-import type { ErrorDetails, AiRecoverySummary, ScrapeResult, MergeResult } from "@/adapters/types";
+import type { ErrorDetails, AiRecoverySummary, PaginationOutcome, ScrapeResult, MergeResult, HeldEvent } from "@/adapters/types";
 import { hasAnyErrors } from "@/adapters/types";
 import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { reconcileStaleEvents } from "./reconcile";
+import { resolveKennelTags } from "./kennel-resolver";
+import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { computeFillRates } from "./fill-rates";
 import type { FieldFillRates } from "./fill-rates";
 import { analyzeHealth, persistAlerts, autoResolveCleared } from "./health";
-import { autoFileIssuesForAlerts } from "./auto-issue";
-import { verifyResolvedAutoFixes } from "./verify-fixes";
+import { computeConfigHash } from "./config-hash";
 import { attemptAiRecovery, isAiRecoveryAvailable } from "@/lib/ai/parse-recovery";
 import { validateSourceUrl } from "@/adapters/utils";
+import { compileSilentSkipRules, matchSilentSkip } from "@/adapters/skip-rules";
 import { after } from "next/server";
-import { revalidateTag } from "next/cache";
 import { pingIndexNow } from "@/lib/indexnow";
 import { getCanonicalSiteUrl } from "@/lib/site-url";
 import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
+import { safeRevalidateTag } from "@/lib/safe-revalidate";
 
 /** Result returned by `scrapeSource()` summarizing the full scrape-merge-reconcile cycle. */
 export interface ScrapeSourceResult {
@@ -65,8 +67,8 @@ async function runAiRecovery(
     return undefined;
   }
 
-  const defaultKennelTag = scrapeResult.events[0]?.kennelTag
-    ?? parseErrors[0]?.partialData?.kennelTag
+  const defaultKennelTag = scrapeResult.events[0]?.kennelTags?.[0]
+    ?? parseErrors[0]?.partialData?.kennelTags?.[0]
     ?? sourceName;
 
   const aiRecovery = await attemptAiRecovery(recoverableErrors, defaultKennelTag);
@@ -116,6 +118,78 @@ function buildCombinedErrorDetails(
   return { combined, hasErrors };
 }
 
+/** Group values by upper-cased external slug, the form adapters report failures in. */
+function indexBySlug<T>(links: { slug: string | null; value: T | null }[]): Map<string, T[]> {
+  const bySlug = new Map<string, T[]>();
+  for (const { slug, value } of links) {
+    if (!slug || value === null) continue;
+    const key = slug.toUpperCase();
+    bySlug.set(key, [...(bySlug.get(key) ?? []), value]);
+  }
+  return bySlug;
+}
+
+/**
+ * Map upper-cased external slug → kennelCode for slug-routed adapters (HASHREGO).
+ * A slug linked to two kennels is ambiguous, so it is left out and the adapter
+ * falls back to its display-name routing for that account.
+ */
+export function buildKennelCodesBySlug(
+  links: { slug: string; kennelCode: string }[],
+): Record<string, string> {
+  const bySlug: Record<string, string> = {};
+  for (const [slug, codes] of indexBySlug(links.map((l) => ({ slug: l.slug, value: l.kennelCode })))) {
+    const distinct = new Set(codes);
+    if (distinct.size === 1) bySlug[slug] = codes[0];
+  }
+  return bySlug;
+}
+
+/**
+ * Decide whether reconcile may run after a paginated fetch, and over which
+ * kennels. Returns null to skip it.
+ *
+ * A failed page only says something about its own kennel, so when the adapter
+ * names the kennel behind every failure, the other kennels still reconcile. A
+ * failure that can't be pinned to a linked kennel, or a walk that stopped
+ * early, skips reconcile for the whole source.
+ *
+ * Held events (an account whose host name resolves to another kennel) are
+ * missing from the scrape the same way. Their accounts sit out, and so does
+ * every kennel the held event could already be published under
+ * (`heldKennelIds`): otherwise those existing canonical events would look removed.
+ */
+function resolveReconcileScope(
+  pagination: PaginationOutcome | undefined,
+  scrapedKennelIds: string[] | undefined,
+  kennelIdsBySlug: ReadonlyMap<string, string[]>,
+  held?: { events: readonly HeldEvent[]; kennelIds: readonly string[] },
+): { kennelIds: string[] | undefined } | null {
+  if (pagination?.kennelPagesStopReason) return null;
+  const fetchErrors = pagination?.kennelPageFetchErrors ?? 0;
+  const failedSlugs = fetchErrors > 0 ? (pagination?.failedKennelSlugs ?? []) : [];
+  // Every fetch failure must be pinned to a kennel, or nothing can be narrowed.
+  if (failedSlugs.length !== fetchErrors) return null;
+  const skippedSlugs = [...failedSlugs, ...(held?.events ?? []).map((h) => h.accountSlug)];
+  if (skippedSlugs.length === 0) return { kennelIds: scrapedKennelIds };
+
+  if (!scrapedKennelIds) return null;
+  const skippedKennels = skippedSlugs.map((slug) => kennelIdsBySlug.get(slug.toUpperCase()));
+  if (skippedKennels.includes(undefined)) return null;
+
+  const excluded = new Set([...skippedKennels.flat(), ...(held?.kennelIds ?? [])]);
+  const kennelIds = scrapedKennelIds.filter((id) => !excluded.has(id));
+  // With every page failed nothing was read, so don't report a completed reconcile.
+  return kennelIds.length > 0 ? { kennelIds } : null;
+}
+
+/** Kennel IDs for every tag a held event could already be published under. */
+async function resolveHeldKennelIds(heldEvents: readonly HeldEvent[], sourceId: string): Promise<string[]> {
+  const tags = [...new Set(heldEvents.flatMap((h) => h.kennelTags))];
+  const resolved = await resolveKennelTags(tags, sourceId);
+  return resolved.flatMap((r) => (r.kennelId ? [r.kennelId] : []));
+}
+
 /** Build the diagnostic context record, including AI recovery metrics. */
 function buildDiagnosticContext(
   baseDiagnostics: Record<string, unknown> | undefined,
@@ -135,6 +209,58 @@ function buildDiagnosticContext(
     };
   }
   return diagnosticContext;
+}
+
+/** Audit summary for a source's `silentlySkipPatterns` drops (#1739). */
+interface SilentSkipSummary {
+  skipped: number;
+  /** PII-safe samples: matched field + pattern + date (+ title only for title matches). */
+  samples: Array<{ field: string; pattern: string; date: string; title?: string }>;
+}
+
+/**
+ * Filter `scrapeResult.events` in place, dropping events matched by the
+ * source's configured `silentlySkipPatterns` (#1739). Mutating the array here —
+ * before `processRawEvents` and `reconcileStaleEvents` — means matched events
+ * never become RawEvents, never raise SOURCE_KENNEL_MISMATCH, and aren't seen
+ * as "removed from source" by the reconciler. Returns a PII-safe audit summary.
+ */
+function applySilentSkipPatterns(
+  source: { config: unknown; name: string },
+  scrapeResult: ScrapeResult,
+  sourceId: string,
+): SilentSkipSummary {
+  const rules = compileSilentSkipRules(
+    (source.config as Record<string, unknown> | null)?.silentlySkipPatterns,
+  );
+  if (rules.length === 0) return { skipped: 0, samples: [] };
+
+  const samples: SilentSkipSummary["samples"] = [];
+  let skipped = 0;
+  scrapeResult.events = scrapeResult.events.filter((ev) => {
+    const hit = matchSilentSkip(ev, rules);
+    if (!hit) return true;
+    skipped++;
+    if (samples.length < 5) {
+      // PII hygiene (memory: adapter PII filter): never log a raw location /
+      // hares value. Title is safe to surface; for other fields log only the
+      // matched field name + pattern.
+      samples.push({
+        field: hit.field,
+        pattern: hit.pattern,
+        date: ev.date,
+        ...(hit.field === "title" && ev.title ? { title: ev.title } : {}),
+      });
+    }
+    return false;
+  });
+
+  if (skipped > 0) {
+    console.warn(
+      `[scrape] silentlySkipPatterns dropped ${skipped} event(s) for source "${source.name}" (${sourceId})`,
+    );
+  }
+  return { skipped, samples };
 }
 
 /** Parameters for the ScrapeLog update after merge completes. */
@@ -198,7 +324,7 @@ async function updateScrapeLogWithResults(params: ScrapeLogUpdateParams): Promis
   });
 }
 
-/** Run health analysis, update source health, persist alerts, and auto-file GitHub issues. */
+/** Run health analysis, update source health, persist alerts, and auto-resolve cleared ones. */
 async function runHealthAndAlerts(
   sourceId: string,
   scrapeLogId: string,
@@ -216,23 +342,7 @@ async function runHealthAndAlerts(
     },
   });
 
-  const newAlertIds = new Set<string>();
-
-  if (health.alerts.length > 0) {
-    const alertIds = await persistAlerts(sourceId, scrapeLogId, health.alerts);
-
-    for (const id of alertIds) newAlertIds.add(id);
-
-    // Auto-file GitHub issues for newly created alerts (self-healing pipeline)
-    if (alertIds.length > 0) {
-      try {
-        await autoFileIssuesForAlerts(sourceId, alertIds);
-      } catch (err) {
-        // Non-fatal: don't break the scrape pipeline if issue filing fails
-        console.error("[auto-issue] Failed to auto-file issues:", err);
-      }
-    }
-  }
+  await persistAlerts(sourceId, scrapeLogId, health.alerts);
 
   // Auto-resolve alerts whose condition has cleared on this scrape
   try {
@@ -242,39 +352,12 @@ async function runHealthAndAlerts(
     if (healthInput.unmatchedTags.length > 0) {
       candidateTypes.add("UNMATCHED_TAGS");
     }
-    if (healthInput.blockedTags && healthInput.blockedTags.length > 0) {
+    if ((healthInput.blockedTags?.length ?? 0) > 0 || (healthInput.heldEvents?.length ?? 0) > 0) {
       candidateTypes.add("SOURCE_KENNEL_MISMATCH");
     }
     await autoResolveCleared(sourceId, candidateTypes, healthInput.scrapeFailed, health.checkedTypes);
   } catch (err) {
     console.error("[auto-resolve] Failed to auto-resolve cleared alerts:", err);
-  }
-
-  // Retry filing for existing OPEN alerts that were never filed (e.g., previous GITHUB_TOKEN missing)
-  try {
-    const unfiledAlerts = await prisma.alert.findMany({
-      where: {
-        sourceId,
-        status: "OPEN",
-        repairLog: { equals: Prisma.DbNull },
-      },
-      select: { id: true },
-    });
-    const unfiledIds = unfiledAlerts
-      .map((a) => a.id)
-      .filter((id) => !newAlertIds.has(id));
-    if (unfiledIds.length > 0) {
-      await autoFileIssuesForAlerts(sourceId, unfiledIds);
-    }
-  } catch (err) {
-    console.error("[auto-issue] Failed to retry unfiled alerts:", err);
-  }
-
-  // Verify resolved auto-fixes: remove "pending-verification" labels from confirmed fixes
-  try {
-    await verifyResolvedAutoFixes(sourceId);
-  } catch (err) {
-    console.error("[verify-fixes] Failed to verify resolved auto-fixes:", err);
   }
 }
 
@@ -284,7 +367,17 @@ async function runHealthAndAlerts(
  */
 export async function scrapeSource(
   sourceId: string,
-  options?: { days?: number; force?: boolean },
+  options?: {
+    days?: number;
+    force?: boolean;
+    /**
+     * Apply reconcile cancellations even if they trip the mass-cancel circuit
+     * breaker (see `shouldBlockMassCancel` in reconcile.ts). Operator-only
+     * escape hatch for a genuine mass removal; cron scrapes never set it.
+     * (`force` is unrelated — it skips reconcile entirely.)
+     */
+    allowMassCancel?: boolean;
+  },
 ): Promise<ScrapeSourceResult> {
   const force = options?.force ?? false;
 
@@ -295,8 +388,23 @@ export async function scrapeSource(
   if (!source) {
     throw new Error(`Source not found: ${sourceId}`);
   }
+  // An archive source holds a backfill's rows and nothing else (onboarding
+  // backfill design 6.5). A scrape, and above all a forced one, which
+  // hard-deletes the source's RawEvents, would destroy that history.
+  if (source.archiveOnly) {
+    throw new Error(`Source ${sourceId} is an archive source; archive sources are never scraped`);
+  }
 
   const days = options?.days ?? source.scrapeDays ?? 90;
+
+  // Snapshot config-hash on the ScrapeLog so health checks can detect
+  // regime boundaries (#1115). Set at scrape start so even FAILED scrapes
+  // preserve which config they ran under.
+  const configHash = computeConfigHash(source.config);
+  const regimeContext = {
+    currentConfigHash: configHash,
+    baselineResetAt: source.baselineResetAt ?? undefined,
+  };
 
   // Create ScrapeLog record
   const startedAt = new Date();
@@ -304,6 +412,7 @@ export async function scrapeSource(
     data: {
       sourceId,
       forced: force,
+      configHash,
     },
   });
 
@@ -346,62 +455,83 @@ export async function scrapeSource(
 
     const adapter = getAdapter(source.type, source.url, source.config as Record<string, unknown> | null);
 
-    // For HASHREGO, load SourceKennel externalSlugs and pass to adapter.
-    // Falls back to KennelDiscovery matched slugs (scoped to linked kennels) if SourceKennel has none.
+    // For HASHREGO, the scraped accounts are the SourceKennel externalSlugs
+    // (set by the seed's kennelSlugMap). Discovery rows record identity only and
+    // are never a fallback: with no slugs the adapter fails loudly instead.
     // Also capture kennel IDs to scope reconciliation to scraped kennels only.
     let kennelSlugs: string[] | undefined;
     let scrapedKennelIds: string[] | undefined;
+    let kennelIdsBySlug = new Map<string, string[]>();
+    let kennelCodesBySlug: Record<string, string> | undefined;
     if (source.type === "HASHREGO") {
       const sks = await prisma.sourceKennel.findMany({
-        where: { sourceId },
-        select: { externalSlug: true, kennelId: true },
+        where: { sourceId, externalSlug: { not: null } },
+        select: { externalSlug: true, kennelId: true, kennel: { select: { kennelCode: true } } },
         orderBy: { externalSlug: "asc" },
       });
-      const dbSlugs = sks
-        .map((sk) => sk.externalSlug)
-        .filter((slug): slug is string => slug !== null);
+      const slugged = sks.filter(
+        (sk): sk is typeof sk & { externalSlug: string } => !!sk.externalSlug,
+      );
+      kennelSlugs = slugged.map((sk) => sk.externalSlug);
+      scrapedKennelIds = slugged.map((sk) => sk.kennelId);
+      kennelIdsBySlug = indexBySlug(
+        slugged.map((sk) => ({ slug: sk.externalSlug, value: sk.kennelId })),
+      );
+      // R4: route each event by its account, not its host display name.
+      kennelCodesBySlug = buildKennelCodesBySlug(
+        slugged.map((sk) => ({ slug: sk.externalSlug, kennelCode: sk.kennel.kennelCode })),
+      );
+    }
 
-      if (dbSlugs.length > 0) {
-        kennelSlugs = dbSlugs;
+    // Config-driven slug-map sources (HashStats) scope their fetch to the
+    // kennels named in `config.kennelSlugMap`. Reconcile must be scoped the
+    // same way: without this, scrapedKennelIds stays undefined and reconcile
+    // evaluates EVERY linked kennel, so a map that omits a linked kennel would
+    // let reconcile false-cancel that kennel's sole-source events. HASHREGO is
+    // excluded explicitly (not just via `!scrapedKennelIds`) because its block
+    // above can legitimately leave scrapedKennelIds undefined — the
+    // zero-discoveries fallback path — so a HASHREGO source that also carried a
+    // kennelSlugMap must not fall through into this slug-map scoping. (#1771)
+    let slugMapScopeMismatch = false;
+    if (!scrapedKennelIds && source.type !== "HASHREGO") {
+      const slugMap = (source.config as { kennelSlugMap?: Record<string, string> } | null)
+        ?.kennelSlugMap;
+      if (slugMap && Object.keys(slugMap).length > 0) {
+        const mappedCodes = new Set(Object.keys(slugMap));
+        const sks = await prisma.sourceKennel.findMany({
+          where: { sourceId },
+          select: { kennelId: true, kennel: { select: { kennelCode: true } } },
+        });
         scrapedKennelIds = sks
-          .filter((sk) => sk.externalSlug !== null)
+          .filter((sk) => mappedCodes.has(sk.kennel.kennelCode))
           .map((sk) => sk.kennelId);
-      } else {
-        // Safety fallback: use KennelDiscovery matched slugs scoped to linked kennels
-        const linkedKennelIds = sks.map((sk) => sk.kennelId);
-        if (linkedKennelIds.length > 0) {
-          const discoveries = await prisma.kennelDiscovery.findMany({
-            where: {
-              externalSource: "HASHREGO",
-              matchedKennelId: { in: linkedKennelIds },
-            },
-            select: { externalSlug: true, matchedKennelId: true },
-          });
-          const slugSet = new Set<string>();
-          const kennelIdSet = new Set<string>();
-          for (const d of discoveries) {
-            slugSet.add(d.externalSlug as string);
-            if (d.matchedKennelId != null) {
-              kennelIdSet.add(d.matchedKennelId);
-            }
-          }
-          if (slugSet.size > 0) {
-            console.warn(
-              `[scrape] HASHREGO: 0 SourceKennel slugs, falling back to ${slugSet.size} KennelDiscovery slugs`,
-            );
-            kennelSlugs = Array.from(slugSet);
-            scrapedKennelIds = Array.from(kennelIdSet);
-          }
+        // Fail closed on scope drift: if the map matched no linked SourceKennel
+        // (typo, missing link, stale seed), there is nothing to reconcile. Skip
+        // it and surface the mismatch rather than report a clean pass. (#1771)
+        if (scrapedKennelIds.length === 0) {
+          slugMapScopeMismatch = true;
+          console.warn(
+            `[scrape] ${source.name}: kennelSlugMap matched no linked SourceKennel rows — ` +
+              `skipping reconcile to avoid false cancellations (check seed config/links)`,
+          );
         }
       }
     }
 
     const fetchStart = Date.now();
-    const scrapeResult = await adapter.fetch(source, { days, kennelSlugs });
+    const scrapeResult = await adapter.fetch(source, { days, kennelSlugs, kennelCodesBySlug });
     const fetchDurationMs = Date.now() - fetchStart;
 
     // AI Recovery
     const aiRecovery = await runAiRecovery(scrapeResult, source.name);
+
+    // Silently drop known source pollution (#1739) — admin notes, "no run"
+    // holiday rows, sister-kennel events with their own source — BEFORE events
+    // become RawEvents and BEFORE the reconciler sees them. No
+    // SOURCE_KENNEL_MISMATCH alert is raised; the drops are audited in the
+    // scrape diagnostics below (PII-safe: field + title + date only, never the
+    // raw location/hares value).
+    const silentSkip = applySilentSkipPatterns(source, scrapeResult, sourceId);
 
     const fillRates = computeFillRates(scrapeResult.events);
 
@@ -414,16 +544,23 @@ export async function scrapeSource(
     let reconcileContext: Record<string, unknown> | undefined;
     let reconcileEvaluated = false;
     let reconcileSuppressedKennels: string[] = [];
-    const rawKennelPageErrors = scrapeResult.diagnosticContext?.kennelPageFetchErrors;
-    const kennelPageErrors = typeof rawKennelPageErrors === "number" && Number.isFinite(rawKennelPageErrors) ? rawKennelPageErrors : 0;
-    const kennelPagesStopReason = scrapeResult.diagnosticContext?.kennelPagesStopReason;
-    const kennelPagesIncomplete = typeof kennelPagesStopReason === "string" && kennelPagesStopReason !== "";
+    let massCancelBlocked: { wouldCancel: number; candidatesExamined: number } | undefined;
+    const heldEvents = scrapeResult.heldEvents ?? [];
+    const heldKennelIds = heldEvents.length > 0
+      ? await resolveHeldKennelIds(heldEvents, sourceId)
+      : [];
+    const reconcileScope = resolveReconcileScope(
+      scrapeResult.pagination, scrapedKennelIds, kennelIdsBySlug, { events: heldEvents, kennelIds: heldKennelIds },
+    );
+    // A zero-event scrape normally skips reconcile (an empty page is far more
+    // often breakage than a real "everything was removed"). allowMassCancel is
+    // the operator saying the removal is genuine, so it opts the empty case in.
     if (
       !force &&
-      scrapeResult.events.length > 0 &&
+      (scrapeResult.events.length > 0 || options?.allowMassCancel === true) &&
       scrapeResult.errors.length === 0 &&
-      kennelPageErrors === 0 &&
-      !kennelPagesIncomplete
+      reconcileScope &&
+      !slugMapScopeMismatch
     ) {
       const upcomingOnly =
         (source.config as Record<string, unknown> | null)?.upcomingOnly === true;
@@ -431,10 +568,20 @@ export async function scrapeSource(
         sourceId,
         scrapeResult.events,
         days,
-        scrapedKennelIds,
+        reconcileScope.kennelIds,
         upcomingOnly,
+        { allowMassCancel: options?.allowMassCancel === true },
       );
       reconcileEvaluated = true;
+      massCancelBlocked = reconciled.massCancelBlocked;
+      if (massCancelBlocked) {
+        console.warn(
+          `[scrape] Mass-cancel circuit breaker tripped for source "${source.name}" (${sourceId}): ` +
+          `reconcile wanted to cancel ${massCancelBlocked.wouldCancel} of ` +
+          `${massCancelBlocked.candidatesExamined} in-window events; nothing was cancelled. ` +
+          `Fix the adapter/config, or re-scrape with allowMassCancel if the removal is genuine.`,
+        );
+      }
       const { cancelledEventIds: _, ...reconDiag } = reconciled;
       cancelledCount = reconciled.cancelled;
       reconcileContext = reconDiag;
@@ -461,8 +608,19 @@ export async function scrapeSource(
     const { combined: combinedErrorDetails, hasErrors: hasErrorDetails } =
       buildCombinedErrorDetails(scrapeResult.errorDetails, mergeResult.mergeErrorDetails);
     const diagnosticContext = buildDiagnosticContext(scrapeResult.diagnosticContext, aiRecovery);
+    diagnosticContext.scrapeDays = days;
     if (reconcileContext) diagnosticContext.reconciliation = reconcileContext;
+    if (slugMapScopeMismatch) diagnosticContext.slugMapScopeMismatch = true;
     if (mergeResult.restored > 0) diagnosticContext.eventsRestored = mergeResult.restored;
+    if (silentSkip.skipped > 0) diagnosticContext.silentlySkipped = silentSkip;
+    if ((mergeResult.archiveCutoffDropped ?? 0) + (mergeResult.archiveCorrectionSkipped ?? 0) > 0) {
+      // Rows dropped by a kennel's archive cutoff (design 6.5), for the digest.
+      diagnosticContext.archiveCutoff = {
+        dropped: mergeResult.archiveCutoffDropped ?? 0,
+        correctionSkipped: mergeResult.archiveCorrectionSkipped ?? 0,
+        byKennel: mergeResult.archiveDropsByKennel ?? {},
+      };
+    }
 
     await updateScrapeLogWithResults({
       scrapeLogId: scrapeLog.id, startedAt, scrapeResult, mergeResult,
@@ -477,32 +635,68 @@ export async function scrapeSource(
       errors: allErrors,
       unmatchedTags: mergeResult.unmatched,
       blockedTags: mergeResult.blockedTags,
+      heldEvents: scrapeResult.heldEvents,
       fillRates,
       structureHash: scrapeResult.structureHash,
       aiRecovery: aiRecovery && aiRecovery.attempted > 0
         ? { attempted: aiRecovery.attempted, succeeded: aiRecovery.succeeded, failed: aiRecovery.failed }
         : undefined,
       cancelledCount,
+      massCancelBlocked,
       reconcileEvaluated,
       reconcileSuppressedKennels,
+      // Adapter-declared expected-empty scrape (e.g. seasonal STATIC_SCHEDULE
+      // off-season window) — suppresses the zero-event anomaly alert (#2557).
+      expectedZero: scrapeResult.diagnosticContext?.expectedZero === true,
+      ...regimeContext,
     });
 
-    // Run IndexNow ping after the response is sent, so the serverless function
-    // doesn't get killed mid-request. No-op when key is unset or non-prod.
-    if (mergeResult.createdEventIds.length > 0) {
-      const baseUrl = getCanonicalSiteUrl();
-      const urls = mergeResult.createdEventIds.map((id) => `${baseUrl}/hareline/${id}`);
-      after(() => pingIndexNow(urls));
+    // Refresh the cached schedule-only flags and kennel evidence this scrape
+    // may have changed. Flags first: evidence reads them. Non-blocking.
+    try {
+      // A forced scrape deleted this source's older RawEvents, so an event it
+      // didn't return again is outside the since-scope: refresh every flag.
+      await refreshScheduleOnlyFlags(force ? "all" : { sourceId, since: startedAt });
+      const links = await prisma.sourceKennel.findMany({
+        where: { sourceId },
+        select: { kennelId: true },
+      });
+      await refreshKennelEvidence([...new Set(links.map((l) => l.kennelId))]);
+    } catch (err) {
+      console.error(
+        `[scrape] kennel evidence refresh failed for ${sourceId}:`,
+        err instanceof Error ? err.message : err,
+      );
     }
 
-    // Bust the Hareline `unstable_cache` entries so the next request re-pulls
-    // from Postgres. Conditional on something actually changing: a scrape
-    // that found zero new/updated/cancelled events has no effect on what
-    // /hareline would display, so there's no reason to burn a warm cache.
-    // Single tag — all (mode, date) entries are invalidated at once. Cheap
-    // because the cache is small and naturally re-warms on the next visit.
+    // Post-merge housekeeping is best-effort: a Next.js request-scope error
+    // here must not roll back an already-persisted scrape. The Hareline
+    // cache has a natural TTL and other mutation paths also invalidate it.
+    const logHousekeepingError = (op: string, err: unknown) => {
+      console.error(`[scrape] post-merge ${op} failed for ${sourceId}:`, err);
+    };
+
+    // IndexNow ping deferred via `after()` so it runs post-response.
+    if (mergeResult.createdEventIds.length > 0) {
+      try {
+        const baseUrl = getCanonicalSiteUrl();
+        const urls = mergeResult.createdEventIds.map((id) => `${baseUrl}/hareline/${id}`);
+        after(() => pingIndexNow(urls));
+      } catch (err) {
+        logHousekeepingError("IndexNow ping", err);
+      }
+    }
+
+    // Bust the Hareline `unstable_cache` only when something actually changed.
+    // safeRevalidateTag handles the E263 "outside request scope" case for CLI
+    // callers; the outer try/catch keeps the rest of the call best-effort so
+    // an unexpected revalidation failure can't roll back a successful scrape.
     if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored > 0) {
-      revalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
+      try {
+        safeRevalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
+      } catch (err) {
+        logHousekeepingError(`revalidateTag(${HARELINE_EVENTS_TAG})`, err);
+      }
     }
 
     return {
@@ -543,6 +737,7 @@ export async function scrapeSource(
       errors: [errorMsg],
       unmatchedTags: [],
       fillRates: { title: 0, location: 0, hares: 0, startTime: 0, runNumber: 0 },
+      ...regimeContext,
     });
 
     return {

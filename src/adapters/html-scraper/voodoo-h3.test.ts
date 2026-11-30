@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   parseVoodooTitle,
   parseVoodooBody,
@@ -175,7 +175,7 @@ On-After: JB's Fuel Dock.
     const result = processVoodooPost(title, body, "https://www.voodoohash.com/2026/03/29/trail-1035/");
     expect(result).not.toBeNull();
     expect(result!.date).toBe("2026-04-02");
-    expect(result!.kennelTag).toBe("voodoo-h3");
+    expect(result!.kennelTags[0]).toBe("voodoo-h3");
     expect(result!.runNumber).toBe(1035);
     expect(result!.title).toBe("The Egg-Stra Dirty Spring Scramble");
     expect(result!.hares).toBe("Steven with a D and Surprise Co Hare.");
@@ -240,8 +240,15 @@ describe("VoodooH3Adapter", () => {
     url: "https://www.voodoohash.com/",
   } as Parameters<typeof adapter.fetch>[0];
 
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("returns events from WordPress API", async () => {
@@ -263,7 +270,7 @@ Hare &amp; Co-Hares: Steven with a D</p>`,
     const result = await adapter.fetch(mockSource);
     expect(result.events).toHaveLength(1);
     expect(result.events[0].date).toBe("2026-04-02");
-    expect(result.events[0].kennelTag).toBe("voodoo-h3");
+    expect(result.events[0].kennelTags[0]).toBe("voodoo-h3");
     expect(result.events[0].runNumber).toBe(1035);
     expect(result.events[0].startTime).toBe("18:30");
     expect(result.errors).toHaveLength(0);

@@ -1,5 +1,6 @@
 "use server";
 
+import type { Prisma } from "@/generated/prisma/client";
 import { getAdminUser, getRosterGroupId } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { revalidatePath, revalidateTag } from "next/cache";
@@ -7,13 +8,40 @@ import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
 import { fuzzyMatch } from "@/lib/fuzzy";
 import { toSlug, toKennelCode } from "@/lib/kennel-utils";
 import { generateAliases } from "@/lib/auto-aliases";
+import { safeUrl } from "@/lib/safe-url";
 import { ensureKennelLabel, deleteKennelLabel } from "@/pipeline/kennel-label-sync";
+import { regionNameToSlug, regionSlug } from "@/lib/region";
+import { checkLogoUrl } from "@/lib/logo-url";
+import { refreshAfterWrite } from "@/lib/kennel-confirmations";
+import { ARCHIVE_KENNEL_LOCKED, kennelHasArchiveSource } from "@/lib/archive-source";
+import { HALF_MIND_EXTERNAL_SOURCE } from "@/lib/half-mind";
+
+/**
+ * Bust the ISR-cached region landing page (`/kennels/region/[slug]`, which sets
+ * `revalidate = 3600`) for a kennel's region. Without this, creating, editing,
+ * hiding, deleting, or moving a kennel between regions left both region pages
+ * stale for up to an hour (#1461). No-op for a null/unknown region name.
+ */
+function revalidateRegion(name?: string | null) {
+  if (!name) return;
+  revalidatePath(`/kennels/region/${regionNameToSlug(name) ?? regionSlug(name)}`);
+}
 
 function extractProfileFields(formData: FormData) {
   const result: Record<string, string | number | boolean | null> = {};
   const str = (name: string) => {
     if (!formData.has(name)) return;
     result[name] = (formData.get(name) as string)?.trim() || null;
+  };
+  // For URL fields rendered as an `href` on the public profile: protocol-validate
+  // so an admin can't persist a `javascript:` (or other non-http) scheme that
+  // SocialLinks would render as a live link. NOTE: do not use this for logoUrl —
+  // that field legitimately accepts relative paths like "/kennel-logos/x.png",
+  // which safeUrl rejects (logoUrl renders as an <img src>, where a relative
+  // path is both valid and same-origin-safe).
+  const url = (name: string) => {
+    if (!formData.has(name)) return;
+    result[name] = safeUrl(formData.get(name) as string);
   };
   const triState = (name: string) => {
     if (!formData.has(name)) return;
@@ -34,13 +62,26 @@ function extractProfileFields(formData: FormData) {
   str("scheduleTime");
   str("scheduleFrequency");
   str("scheduleNotes");
-  str("facebookUrl");
+  url("facebookUrl");
   str("instagramHandle");
   str("twitterHandle");
-  str("discordUrl");
-  str("mailingListUrl");
+  url("discordUrl");
+  url("mailingListUrl");
+  url("whatsappUrl");
   str("contactEmail");
   str("contactName");
+  // #1415: Profile fields surfaced from chrome-kennel audits.
+  str("gm");
+  str("hareRaiser");
+  str("signatureEvent");
+  str("founder");
+  // Normalize to the canonical lowercase-hyphenated kennelCode shape. Lookup
+  // on the public profile is exact-match, so short names like "Memphis H3"
+  // (whose real code is "mh3-tn") still fall back to plain text.
+  str("parentKennelCode");
+  if (typeof result.parentKennelCode === "string") {
+    result.parentKennelCode = toKennelCode(result.parentKennelCode) || null;
+  }
   str("hashCash");
   str("paymentLink");
   int("foundedYear");
@@ -51,6 +92,25 @@ function extractProfileFields(formData: FormData) {
   result.isHidden = formData.get("isHidden") === "true";
 
   return result;
+}
+
+/**
+ * Validate a kennel `logoUrl` (#1414). Empty is fine (cleared). Otherwise it
+ * must be a site-relative `/path` or a full `https://` URL — `http://` and other
+ * schemes are rejected so the public profile (served over https) never shows a
+ * mixed-content/broken logo. Returns an error message, or null when valid.
+ * Shares the underlying rule with the admin form via `checkLogoUrl`.
+ */
+function validateLogoUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  switch (checkLogoUrl(value)) {
+    case "ok":
+      return null;
+    case "unparseable":
+      return "Logo URL must be a full https:// URL or a site-relative /path";
+    default:
+      return "Logo URL must use https:// (http is blocked to avoid mixed-content warnings)";
+  }
 }
 
 /** Resolve region name from regionId, falling back to the raw form value. */
@@ -174,6 +234,8 @@ export async function createKennel(formData: FormData, force: boolean = false) {
   }
 
   const profileFields = extractProfileFields(formData);
+  const logoError = validateLogoUrl(profileFields.logoUrl);
+  if (logoError) return { error: logoError };
 
   // Parse kennel coordinates
   const latRaw = (formData.get("latitude") as string)?.trim();
@@ -214,6 +276,7 @@ export async function createKennel(formData: FormData, force: boolean = false) {
 
   revalidatePath("/admin/kennels");
   revalidatePath("/kennels");
+  revalidateRegion(region);
   return { success: true };
 }
 
@@ -262,7 +325,7 @@ export async function updateKennel(kennelId: string, formData: FormData) {
   // If shortName changed, auto-add the old name as an alias so the resolver can still match it
   const current = await prisma.kennel.findUnique({
     where: { id: kennelId },
-    select: { shortName: true },
+    select: { shortName: true, region: true },
   });
 
   const newAliases = aliasesRaw
@@ -279,6 +342,8 @@ export async function updateKennel(kennelId: string, formData: FormData) {
   }
 
   const profileFields = extractProfileFields(formData);
+  const logoError = validateLogoUrl(profileFields.logoUrl);
+  if (logoError) return { error: logoError };
 
   // Parse kennel coordinates (only update if form provided values)
   const latRaw = (formData.get("latitude") as string)?.trim();
@@ -312,6 +377,9 @@ export async function updateKennel(kennelId: string, formData: FormData) {
 
   revalidatePath("/admin/kennels");
   revalidatePath("/kennels");
+  // Bust both the new region page and — if the kennel moved — the old one (#1461).
+  revalidateRegion(region);
+  if (current?.region && current.region !== region) revalidateRegion(current.region);
   // Kennel display fields (shortName/fullName/slug/region/country) are
   // denormalized into the cached Hareline event list via a nested
   // `kennel` select, so any mutation here can leave stale labels/routes
@@ -323,6 +391,7 @@ export async function updateKennel(kennelId: string, formData: FormData) {
 export async function deleteKennel(kennelId: string) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Not authorized" };
+  if (await kennelHasArchiveSource(kennelId)) return { error: ARCHIVE_KENNEL_LOCKED };
 
   // Check for events, members, or attendance
   const kennel = await prisma.kennel.findUnique({
@@ -346,9 +415,25 @@ export async function deleteKennel(kennelId: string) {
     };
   }
 
-  // Check for attendance records via events (events belong to kennels)
+  // _count.events covers events where this kennel is the primary
+  // (Event.kennelId). Co-host EventKennel rows aren't covered by that count
+  // — guard against them separately so the FK RESTRICT on EventKennel.kennelId
+  // doesn't surface as a confusing 'foreign key violation' deep in the cascade.
+  const coHostCount = await prisma.eventKennel.count({
+    where: { kennelId },
+  });
+  if (coHostCount > 0) {
+    return {
+      error: `Cannot delete: kennel is a co-host on ${coHostCount} event(s). Remove from those events first.`,
+    };
+  }
+
+  // Check for attendance records via events. #1023 step 5: scope by
+  // EventKennel set so co-hosted events are also covered (the prior
+  // co-host guard already short-circuits when any exist, but using the
+  // join here keeps semantics consistent).
   const attendanceCount = await prisma.kennelAttendance.count({
-    where: { event: { kennelId } },
+    where: { event: { eventKennels: { some: { kennelId } } } },
   });
   if (attendanceCount > 0) {
     return {
@@ -394,6 +479,7 @@ export async function deleteKennel(kennelId: string) {
 
   revalidatePath("/admin/kennels");
   revalidatePath("/kennels");
+  revalidateRegion(kennel.region);
   revalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
   return { success: true };
 }
@@ -541,24 +627,130 @@ async function deduplicateHashers(sourceKennelId: string, targetKennelId: string
   }
 }
 
-/** Handle SourceKennel deduplication: delete source links that already exist on target. */
+/**
+ * Handle EventKennel deduplication during kennel merge (#1023 step 2).
+ * Runs inside the merge's interactive transaction so it shares a snapshot
+ * with the subsequent reassignment + delete steps.
+ *
+ * For each source EventKennel row:
+ *   - Target already has a row on the same event: collapse to one row.
+ *     If source was primary and target wasn't, the source row must be
+ *     deleted *first* — the partial unique index `(eventId) WHERE
+ *     isPrimary = true` rejects two-primaries-at-once states even
+ *     transiently. Then promote target.
+ *   - Target has no row on the event: re-point sourceRow.kennelId → target.
+ */
+export async function deduplicateEventKennels(
+  tx: Prisma.TransactionClient,
+  sourceKennelId: string,
+  targetKennelId: string,
+): Promise<void> {
+  const sourceRows = await tx.eventKennel.findMany({
+    where: { kennelId: sourceKennelId },
+    select: { eventId: true, isPrimary: true },
+  });
+
+  for (const sourceRow of sourceRows) {
+    const targetRow = await tx.eventKennel.findUnique({
+      where: { eventId_kennelId: { eventId: sourceRow.eventId, kennelId: targetKennelId } },
+      select: { isPrimary: true },
+    });
+
+    if (targetRow) {
+      const needsPromotion = sourceRow.isPrimary && !targetRow.isPrimary;
+      // Always delete source first — promoting target while source is still
+      // primary would briefly violate the partial unique index and raise P2002.
+      await tx.eventKennel.delete({
+        where: { eventId_kennelId: { eventId: sourceRow.eventId, kennelId: sourceKennelId } },
+      });
+      if (needsPromotion) {
+        await tx.eventKennel.update({
+          where: { eventId_kennelId: { eventId: sourceRow.eventId, kennelId: targetKennelId } },
+          data: { isPrimary: true },
+        });
+      }
+    } else {
+      await tx.eventKennel.update({
+        where: { eventId_kennelId: { eventId: sourceRow.eventId, kennelId: sourceKennelId } },
+        data: { kennelId: targetKennelId },
+      });
+    }
+  }
+}
+
+/**
+ * Handle SourceKennel deduplication: when both kennels link the same source,
+ * delete the merged kennel's link. A Hash Rego link carries the account slug to
+ * scrape (`externalSlug`): if the target's link has none, it takes the merged
+ * kennel's slug first, so the account keeps being scraped. A target that already
+ * holds a different slug keeps its own (one slug per kennel and source).
+ */
 async function deduplicateSourceKennels(sourceKennelId: string, targetKennelId: string): Promise<void> {
   const sourceLinks = await prisma.sourceKennel.findMany({
     where: { kennelId: sourceKennelId },
-    select: { sourceId: true },
+    select: { sourceId: true, externalSlug: true },
   });
 
   for (const link of sourceLinks) {
     const existingLink = await prisma.sourceKennel.findUnique({
       where: { sourceId_kennelId: { sourceId: link.sourceId, kennelId: targetKennelId } },
+      select: { externalSlug: true },
     });
 
     if (existingLink) {
+      if (link.externalSlug && !existingLink.externalSlug) {
+        await prisma.sourceKennel.update({
+          where: { sourceId_kennelId: { sourceId: link.sourceId, kennelId: targetKennelId } },
+          data: { externalSlug: link.externalSlug },
+        });
+      }
       await prisma.sourceKennel.delete({
         where: { sourceId_kennelId: { sourceId: link.sourceId, kennelId: sourceKennelId } },
       });
     }
   }
+}
+
+/**
+ * Carry the merged kennel's directory identity to the target, inside the merge
+ * transaction. Without this the kennel delete nulls `matchedKennelId` and leaves
+ * LINKED discovery rows pointing at nothing.
+ *
+ * - The Half-Mind listing moves when the target has none (`halfMindListingId`
+ *   is unique, so it is cleared on the source first).
+ * - Discovery rows move to the target, except Half-Mind rows for a listing the
+ *   target does not hold (it already has a different one): those are unlinked
+ *   back to NEW, as `unlinkHalfMindListing` does. Half-Mind review only acts on
+ *   NEW rows, and the next sync re-ranks them, so an admin decides.
+ */
+async function repointDirectoryIdentity(
+  tx: Prisma.TransactionClient,
+  source: { id: string; halfMindListingId: string | null },
+  target: { id: string; halfMindListingId: string | null },
+): Promise<void> {
+  // The listing the target holds after the merge. With none on either kennel,
+  // every LINKED/ADDED Half-Mind row is a link without a listing behind it, so
+  // all of them go back to review.
+  const targetListing = target.halfMindListingId ?? source.halfMindListingId;
+  if (source.halfMindListingId) {
+    await tx.kennel.update({ where: { id: source.id }, data: { halfMindListingId: null } });
+    if (!target.halfMindListingId) {
+      await tx.kennel.update({ where: { id: target.id }, data: { halfMindListingId: source.halfMindListingId } });
+    }
+  }
+  await tx.kennelDiscovery.updateMany({
+    where: {
+      matchedKennelId: source.id,
+      externalSource: HALF_MIND_EXTERNAL_SOURCE,
+      status: { in: ["LINKED", "ADDED"] },
+      NOT: targetListing ? { externalSlug: targetListing } : undefined,
+    },
+    data: { status: "NEW", matchedKennelId: null, processedBy: null, processedAt: null },
+  });
+  await tx.kennelDiscovery.updateMany({
+    where: { matchedKennelId: source.id },
+    data: { matchedKennelId: target.id },
+  });
 }
 
 /**
@@ -574,6 +766,8 @@ export async function mergeKennels(
 ): Promise<MergeResult> {
   const admin = await getAdminUser();
   if (!admin) return { error: "Not authorized" };
+  // Merging would move an archive source's single link to another kennel (design 6.5).
+  if (await kennelHasArchiveSource(sourceKennelId)) return { error: ARCHIVE_KENNEL_LOCKED };
 
   // 1. Load both kennels with counts
   const sourceKennel = await prisma.kennel.findUnique({
@@ -594,7 +788,7 @@ export async function mergeKennels(
 
   const targetKennel = await prisma.kennel.findUnique({
     where: { id: targetKennelId },
-    select: { id: true, shortName: true, slug: true },
+    select: { id: true, shortName: true, slug: true, region: true, halfMindListingId: true },
   });
 
   if (!sourceKennel) return { error: "Source kennel not found" };
@@ -662,44 +856,74 @@ export async function mergeKennels(
     return { error: "Cannot proceed with merge due to conflicts. Please resolve manually." };
   }
 
-  // 5-7. Handle duplicates for UserKennel, KennelHasher, SourceKennel
+  // 5-7. Pre-merge dedup for UserKennel/Hasher/SourceKennel runs outside
+  //      the merge transaction (pre-existing pattern; #1023 spec doesn't
+  //      change these). EventKennel dedup runs INSIDE the transaction below
+  //      so it shares a snapshot with the reassignment + delete steps and
+  //      no concurrent EventKennel insert can leave us with a stale primary
+  //      pointing at the now-deleted source kennel.
   await deduplicateUserKennels(sourceKennel.id, targetKennel.id);
   await deduplicateHashers(sourceKennel.id, targetKennel.id);
   await deduplicateSourceKennels(sourceKennel.id, targetKennel.id);
 
-  // 8. Execute transaction for remaining reassignments
+  // 8. Execute reassignment + delete in one interactive transaction. Any
+  //    concurrent Event/EventKennel insert that races us either commits
+  //    before our snapshot (we see it and re-point it correctly) or after
+  //    our delete (its FK to the deleted source kennel fails cleanly via
+  //    RESTRICT, rolling back just the racing tx). Either way, the merge
+  //    leaves the DB consistent.
   const targetRosterGroupId = await getRosterGroupId(targetKennel.id);
-  await prisma.$transaction([
-    prisma.event.updateMany({
-      where: { kennelId: sourceKennel.id },
-      data: { kennelId: targetKennel.id },
-    }),
-    prisma.userKennel.updateMany({
-      where: { kennelId: sourceKennel.id },
-      data: { kennelId: targetKennel.id },
-    }),
-    prisma.kennelHasher.updateMany({
-      where: { kennelId: sourceKennel.id },
-      data: { kennelId: targetKennel.id, rosterGroupId: targetRosterGroupId },
-    }),
-    prisma.mismanRequest.updateMany({
-      where: { kennelId: sourceKennel.id },
-      data: { kennelId: targetKennel.id },
-    }),
-    prisma.sourceKennel.updateMany({
-      where: { kennelId: sourceKennel.id },
-      data: { kennelId: targetKennel.id },
-    }),
-    prisma.kennelAlias.deleteMany({
-      where: { kennelId: sourceKennel.id },
-    }),
-    prisma.rosterGroupKennel.deleteMany({
-      where: { kennelId: sourceKennel.id },
-    }),
-    prisma.kennel.delete({
-      where: { id: sourceKennel.id },
-    }),
-  ]);
+  // Prisma's default interactive-tx timeout is 5s. The per-row dedup loop
+  // for a kennel with thousands of EventKennel rows can blow past that and
+  // roll back the whole merge — bump the timeout. Admin-triggered, infrequent.
+  await prisma.$transaction(
+    async (tx) => {
+      await deduplicateEventKennels(tx, sourceKennel.id, targetKennel.id);
+      await tx.event.updateMany({
+        where: { kennelId: sourceKennel.id },
+        data: { kennelId: targetKennel.id },
+      });
+      await tx.userKennel.updateMany({
+        where: { kennelId: sourceKennel.id },
+        data: { kennelId: targetKennel.id },
+      });
+      await tx.kennelHasher.updateMany({
+        where: { kennelId: sourceKennel.id },
+        data: { kennelId: targetKennel.id, rosterGroupId: targetRosterGroupId },
+      });
+      await tx.mismanRequest.updateMany({
+        where: { kennelId: sourceKennel.id },
+        data: { kennelId: targetKennel.id },
+      });
+      // Never move an archive link, even one created after the check above: it
+      // stays on the source kennel, so the kennel.delete below fails on its
+      // foreign key and the whole merge rolls back (design 6.5).
+      await tx.sourceKennel.updateMany({
+        where: { kennelId: sourceKennel.id, source: { archiveOnly: false } },
+        data: { kennelId: targetKennel.id },
+      });
+      // Confirmations would cascade-delete with the kennel. An open STOPPED one
+      // records the sources it disabled (now the target's), so keep it restartable.
+      await tx.kennelConfirmation.updateMany({
+        where: { kennelId: sourceKennel.id },
+        data: { kennelId: targetKennel.id },
+      });
+      await repointDirectoryIdentity(tx, sourceKennel, targetKennel);
+      await tx.kennelAlias.deleteMany({
+        where: { kennelId: sourceKennel.id },
+      });
+      await tx.rosterGroupKennel.deleteMany({
+        where: { kennelId: sourceKennel.id },
+      });
+      await tx.kennel.delete({
+        where: { id: sourceKennel.id },
+      });
+    },
+    { timeout: 120_000, maxWait: 10_000 },
+  );
+  // The target now holds the merged-away kennel's events and any open stop.
+  // Refresh after the commit: the refresh reads outside the transaction.
+  await refreshAfterWrite(targetKennel.id, new Date());
 
   console.log("[admin-audit] mergeKennels", JSON.stringify({
     adminId: admin.id,
@@ -715,6 +939,12 @@ export async function mergeKennels(
   revalidatePath("/admin/kennels");
   revalidatePath("/kennels");
   revalidatePath(`/kennels/${targetKennel.slug}`);
+  // The source kennel is deleted and its events move to the target — bust both
+  // region landing pages (#1461).
+  revalidateRegion(sourceKennel.region);
+  if (targetKennel.region && targetKennel.region !== sourceKennel.region) {
+    revalidateRegion(targetKennel.region);
+  }
   // Merge reassigns events to the target kennel, so their cached kennel
   // display fields (shortName/slug/region) go stale until tag bust.
   revalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
@@ -730,7 +960,7 @@ export async function toggleKennelVisibility(kennelId: string) {
 
   const kennel = await prisma.kennel.findUnique({
     where: { id: kennelId },
-    select: { isHidden: true, shortName: true, slug: true },
+    select: { isHidden: true, shortName: true, slug: true, region: true },
   });
   if (!kennel) return { error: "Kennel not found" };
 
@@ -752,6 +982,7 @@ export async function toggleKennelVisibility(kennelId: string) {
   revalidatePath("/admin/sources/coverage");
   revalidatePath("/kennels");
   revalidatePath(`/kennels/${kennel.slug}`);
+  revalidateRegion(kennel.region);
   revalidatePath("/hareline");
   revalidatePath("/misman");
   // Hareline's cached event list filters on `kennel.isHidden`; without a

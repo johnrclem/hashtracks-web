@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
 import {
   parseDetailedBlock,
@@ -65,6 +65,15 @@ Hash Cash:                   $5`;
     expect(result!.runNumber).toBe(2203);
   });
 
+  it("never takes a flowed-on 'When:' field as the title (#2492)", () => {
+    const result = parseDetailedBlock(
+      "R*n # 2238 When: Monday, 30 November 2026 @ 6:45 p.m.\nHares: Multiple Entry\nStart: The Nelson Pub",
+    );
+    expect(result!.runNumber).toBe(2238);
+    expect(result!.title).toBeUndefined();
+    expect(result!.date).toBe("2026-11-30");
+  });
+
   it("parses title from R*n line", () => {
     const result = parseDetailedBlock(fullBlock);
     expect(result!.title).toBe("Just wait until they see & hear me!");
@@ -98,7 +107,7 @@ Hash Cash:                   $5`;
 
   it("sets kennelTag to oh3-ca", () => {
     const result = parseDetailedBlock(fullBlock);
-    expect(result!.kennelTag).toBe("oh3-ca");
+    expect(result!.kennelTags[0]).toBe("oh3-ca");
   });
 
   it("returns null when no R*n pattern found", () => {
@@ -162,7 +171,7 @@ describe("parsePlanningLine", () => {
     expect(result!.runNumber).toBe(2210);
     expect(result!.date).toBe("2026-05-18");
     expect(result!.hares).toBe("Alkasleezer");
-    expect(result!.kennelTag).toBe("oh3-ca");
+    expect(result!.kennelTags[0]).toBe("oh3-ca");
     expect(result!.startTime).toBe("18:45");
   });
 
@@ -180,6 +189,35 @@ describe("parsePlanningLine", () => {
     expect(result!.runNumber).toBe(2213);
     expect(result!.date).toBe("2026-06-08");
     expect(result!.hares).toBe("Tie Me Up & Clogged Nozzle");
+  });
+
+  it("routes hare names to hares only, never title (#2492)", () => {
+    const result = parsePlanningLine("2240        Monday, 14 December          2026           Beer Floaty & Dr Too Little");
+    expect(result!.hares).toBe("Beer Floaty & Dr Too Little");
+    expect(result!.title).toBeUndefined();
+  });
+
+  it.each([
+    "A River runs through it!",
+    "St David’s Day Run",
+    "Halloween Pub Crawl",
+    "27th Anniversary",
+  ])("routes a theme to title only and clears hares: %s (#2492)", (theme) => {
+    const result = parsePlanningLine(`2221        Monday, 3 August          2026           ${theme}`);
+    expect(result!.title).toBe(theme);
+    expect(result!.hares).toBeNull();
+  });
+
+  it.each([
+    "Night Rider & Trail Mix",
+    "Hash Slinging Slasher",
+    "Full Moon Fever",
+    "Mr 2 Times",
+    "CT 3 score and 10", // ambiguous: no theme signal → hares (the safe direction)
+  ])("keeps hare names that contain common hash words as hares: %s", (name) => {
+    const result = parsePlanningLine(`2230        Monday, 12 October          2026           ${name}`);
+    expect(result!.hares).toBe(name);
+    expect(result!.title).toBeUndefined();
   });
 
   it("returns null for non-planning text", () => {
@@ -205,8 +243,15 @@ describe("Oh3OttawaAdapter", () => {
     url: "https://docs.google.com/document/d/1jGyBUKxOYkxrZg8WVfpBYDP84fbacanoX_TJuyCmtAI/pub",
   } as Parameters<typeof adapter.fetch>[0];
 
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-15T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("parses detailed event blocks and planning-ahead lines", async () => {
@@ -247,12 +292,80 @@ describe("Oh3OttawaAdapter", () => {
     expect(run2203).toBeDefined();
     expect(run2203!.date).toBe("2026-03-30");
     expect(run2203!.hares).toBe("Didgeri-Do-Me");
-    expect(run2203!.kennelTag).toBe("oh3-ca");
+    expect(run2203!.kennelTags[0]).toBe("oh3-ca");
 
     const run2204 = result.events.find((e) => e.runNumber === 2204);
     expect(run2204).toBeDefined();
     expect(run2204!.date).toBe("2026-04-06");
     expect(run2204!.hares).toBe("Corkscrewer & POG");
+  });
+
+  it("parses R*n detailed blocks that share a section with the planning one-liners (#1835/#1836)", async () => {
+    // Live-doc shape: the detailed June blocks and the "Planning ahead"
+    // one-liners live in ONE section (no <hr> between them). The old
+    // planningMode gate dropped the detailed blocks (→ #2212–2216 CANCELLED).
+    // Ampersands in both block shapes must survive verbatim (#1836).
+    vi.mocked(utils.fetchHTMLPage).mockResolvedValue({
+      ok: true,
+      html: "",
+      $: cheerio.load(`
+        <div id="contents"><div class="doc-content">
+          <hr>
+          <p>Receding hare line</p>
+          <hr>
+          <p>R*n # 2213 Jakarta Me Off!</p>
+          <p>When: Monday, 8 June 2026 @ 6:45 p.m.</p>
+          <p>Hares: Tie Me Up &amp; Clogged Nozzle</p>
+          <p>Start: TBD</p>
+          <p>Hash Cash: $$</p>
+          <p>R*n # 2214 Nice and Greecey!</p>
+          <p>When: Monday, 15 June 2026 @ 6:45 p.m.</p>
+          <p>Hares: Beer Floaty &amp; Dr Too Little</p>
+          <p>Start: 42 Florence</p>
+          <p>Hash Cash: $15</p>
+          <p>Planning ahead</p>
+          <p>2217        Monday, 6 July                    2026           Tie Me Up &amp; Clogged Nozzle</p>
+          <p>2218        Monday, 13 July                 2026           Shredder</p>
+          <p>2229        Monday, 28 September         2026           Finger Lickin' Good &amp; Nipoleon</p>
+        </div></div>
+      `),
+      structureHash: "ampersand-mix",
+      fetchDurationMs: 120,
+    } satisfies FetchHTMLSuccess);
+
+    const result = await adapter.fetch(mockSource);
+    expect(result.errors).toHaveLength(0);
+
+    // Detailed R*n blocks in the planning section are now parsed, with the
+    // R*n-line title (not the hares) and ampersand hares preserved.
+    const run2213 = result.events.find((e) => e.runNumber === 2213);
+    expect(run2213).toBeDefined();
+    expect(run2213!.date).toBe("2026-06-08");
+    expect(run2213!.title).toBe("Jakarta Me Off!");
+    expect(run2213!.hares).toBe("Tie Me Up & Clogged Nozzle");
+
+    const run2214 = result.events.find((e) => e.runNumber === 2214);
+    expect(run2214).toBeDefined();
+    expect(run2214!.title).toBe("Nice and Greecey!");
+    expect(run2214!.hares).toBe("Beer Floaty & Dr Too Little");
+
+    // Planning one-liners: ampersand hare names land on the correct run (no
+    // off-by-one shift) as HARES, with the title left for merge to synthesize
+    // (#2492 — never copied into both title and hares).
+    const run2217 = result.events.find((e) => e.runNumber === 2217);
+    expect(run2217).toBeDefined();
+    expect(run2217!.date).toBe("2026-07-06");
+    expect(run2217!.hares).toBe("Tie Me Up & Clogged Nozzle");
+    expect(run2217!.title).toBeUndefined();
+
+    const run2218 = result.events.find((e) => e.runNumber === 2218);
+    expect(run2218).toBeDefined();
+    expect(run2218!.hares).toBe("Shredder");
+
+    const run2229 = result.events.find((e) => e.runNumber === 2229);
+    expect(run2229).toBeDefined();
+    expect(run2229!.hares).toBe("Finger Lickin' Good & Nipoleon");
+    expect(run2229!.title).toBeUndefined();
   });
 
   it("returns error when fetch fails", async () => {

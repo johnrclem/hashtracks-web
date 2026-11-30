@@ -3,6 +3,7 @@ import type { Source } from "@/generated/prisma/client";
 import {
   parseEventFields,
   parseHarelineDate,
+  parseDogFriendly,
   extractHistoryEntry,
   parseHarelineEvents,
   parseHistoryEvents,
@@ -50,14 +51,58 @@ function makeSource(overrides?: Partial<Source>): Source {
   } as Source;
 }
 
-function mockFetchResponse(html: string) {
-  mockedSafeFetch.mockResolvedValue({
+/**
+ * Build a fake Response covering both `text()` (legacy) and `arrayBuffer()` (the
+ * UTF-8-forced path used by fetchSDH3Page after #1315). Pass raw `bytes` to
+ * simulate a server returning non-UTF-8-encoded bytes; otherwise `html` is
+ * UTF-8-encoded and both methods agree.
+ */
+function fakeResponse(html: string, bytes?: Uint8Array): Response {
+  const encoded = bytes ?? new TextEncoder().encode(html);
+  const ab = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
+  return {
     ok: true,
     status: 200,
     statusText: "OK",
     text: () => Promise.resolve(html),
+    arrayBuffer: () => Promise.resolve(ab),
     headers: new Headers(),
-  } as Response);
+  } as Response;
+}
+
+function mockFetchResponse(html: string, bytes?: Uint8Array) {
+  mockedSafeFetch.mockResolvedValue(fakeResponse(html, bytes));
+}
+
+// Build a date relative to "now" in both the hareline display format
+// ("Weekday, Month D, YYYY") and ISO ("YYYY-MM-DD"). The date-window-filter
+// test must keep its "near-term" event inside buildDateWindow(90); pinning an
+// absolute date silently rots once the wall clock passes it (the time-bomb that
+// hit atlanta-hash-board on 2026-06-08). chrono parses the explicit numeric
+// date, so the weekday label is decorative — we still compute it correctly.
+const WEEKDAY_NAMES = [
+  "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+];
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+function relativeDate(daysFromNow: number): {
+  display: string;
+  iso: string;
+  compact: string;
+} {
+  const d = new Date();
+  d.setUTCHours(12, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + daysFromNow);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  return {
+    display: `${WEEKDAY_NAMES[d.getUTCDay()]}, ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}, ${yyyy}`,
+    iso: `${yyyy}-${mm}-${dd}`,
+    compact: `${yyyy}${mm}${dd}`,
+  };
 }
 
 // ── Inline HTML fixtures ──
@@ -216,20 +261,62 @@ describe("extractHistoryEntry", () => {
 // ── parseEventFields ──
 
 describe("parseEventFields", () => {
-  it("extracts hares and location from label/value text", () => {
-    const text = "Trail Title\nHare(s): Surf N Turf, Deep Space 69\nAddress: Pioneer Park 1521 Washington Pl, San Diego, CA 92103\nRun Fee: $10\nTrail type: A to A\nDog friendly: Yes";
+  it("extracts discrete cost / trailType / dogFriendly / prelube fields (#1316)", () => {
+    const text = "Trail Title\nHare(s): Surf N Turf, Deep Space 69\nAddress: Pioneer Park 1521 Washington Pl, San Diego, CA 92103\nRun Fee: $10\nTrail type: A to A\nDog friendly: Yes\nPre-lube: SRO Lounge 5pm";
     const result = parseEventFields(text);
     expect(result.hares).toBe("Surf N Turf, Deep Space 69");
     expect(result.location).toBe("Pioneer Park 1521 Washington Pl, San Diego, CA 92103");
-    expect(result.description).toContain("Hash Cash: $10");
-    expect(result.description).toContain("Trail: A to A");
-    expect(result.description).toContain("Dog Friendly: Yes");
+    expect(result.cost).toBe("$10");
+    expect(result.trailType).toBe("A to A");
+    expect(result.dogFriendly).toBe(true);
+    expect(result.prelube).toBe("SRO Lounge 5pm");
+  });
+
+  it("does not smash structured fields into description (#1316 regression)", () => {
+    const text = "Hare(s): Test\nRun Fee: 5\nTrail type: A to A\nDog friendly: Yes\nPre-lube: TBD\nNotes: Bring water";
+    const result = parseEventFields(text);
+    // Description should carry only the actual notes body, not labeled fields.
+    expect(result.description ?? "").not.toContain("Hash Cash:");
+    expect(result.description ?? "").not.toContain("Trail:");
+    expect(result.description ?? "").not.toContain("Dog Friendly:");
+    expect(result.description ?? "").not.toContain("Pre-lube:");
+    expect(result.description).toBe("Bring water");
+  });
+
+  it("leaves trailType / cost / prelube undefined when labels absent", () => {
+    const result = parseEventFields("Hare(s): Solo\nAddress: TBD");
+    expect(result.cost).toBeUndefined();
+    expect(result.trailType).toBeUndefined();
+    expect(result.dogFriendly).toBeUndefined();
+    expect(result.prelube).toBeUndefined();
   });
 
   it("handles singular 'Hare:' label", () => {
     const text = "Hare: Solo Runner\nAddress: Some Park";
     const result = parseEventFields(text);
     expect(result.hares).toBe("Solo Runner");
+  });
+
+  it("(#1069) extracts hare + multi-line Mexico address for the CLH3 Larrikins campout", () => {
+    // Verbatim from sdh3.com/hareline.shtml (Fri Jul 31, 2026), <br> → \n.
+    // Earlier this surfaced with no hares + a generic "CLH3 start location";
+    // the SDH3 hareline carries the real hare ("Larrikins MM") and a venue +
+    // multi-line foreign address that parseEventFields pulls through.
+    const text = [
+      "Larrikins Campout 2026 Mexican Mardi Gras",
+      "Hare(s): Larrikins MM",
+      "Address: Balneario Las Palmas",
+      "Carre. Libre Tijuana Km. 64 1/2, 22710 La Mision, B.C., Mexico",
+      "Map Link: https://maps.app.goo.gl/Nv5u9wpoDweA6nWJ7",
+      "Run Fee: $110",
+    ].join("\n");
+    const result = parseEventFields(text);
+    expect(result.hares).toBe("Larrikins MM");
+    expect(result.location).toBe("Balneario Las Palmas");
+    expect(result.locationStreet).toBe(
+      "Balneario Las Palmas, Carre. Libre Tijuana Km. 64 1/2, 22710 La Mision, B.C., Mexico",
+    );
+    expect(result.cost).toBe("$110");
   });
 
   it("returns undefined for empty/no fields", () => {
@@ -278,6 +365,40 @@ describe("parseEventFields", () => {
     expect(result.description).toContain("On After: The Pub on 5th");
   });
 
+  // #1068: SDH3's "Notes:" label is followed by `<br />` then the body text on
+  // the next line. The original parser saw the empty value after "Notes:" and
+  // bailed via `if (!value) continue;` — losing the entire freetext block.
+  // Notes content must fold the next non-label line(s) into the description.
+  it.each([
+    [
+      "captures Notes block when value follows on the next line",
+      "Hare(s): Test\nRun Fee: $5\nTrail type: A to A\nDog friendly: Yes\nNotes:\nIn honor of National Gummy Bear Day, your favorite little bear will be taking you through the deep dark streets of College area. Come dressed as your favorite bear and you will be rewarded with a special boozey prize.",
+      ["In honor of National Gummy Bear Day", "special boozey prize"],
+    ],
+    [
+      "captures inline Notes value when present on same line",
+      "Hare(s): Test\nNotes: Bring a headlamp",
+      ["Bring a headlamp"],
+    ],
+    [
+      "folds multi-line Notes paragraphs",
+      "Hare(s): Test\nNotes:\nFirst paragraph here.\nSecond paragraph follows.",
+      ["First paragraph here", "Second paragraph follows"],
+    ],
+    [
+      "preserves blank-line-separated Notes paragraphs",
+      "Hare(s): Test\nNotes:\nPara 1\n\nPara 2",
+      ["Para 1", "Para 2"],
+    ],
+  ] as const)("%s (#1068)", (_label, text, expectedFragments) => {
+    const result = parseEventFields(text);
+    for (const frag of expectedFragments) expect(result.description).toContain(frag);
+  });
+
+  // #1068 / #1316: the original first row asserted smashed `Hash Cash: ... | Trail: ... | Dog Friendly: ...`
+  // tokens in description; per #1316 those moved to discrete fields, so its expectedFragments
+  // list now mentions only the Notes body. The Notes-folding behavior is the unchanged invariant.
+
   it("drops raw GPS coordinates from location (#714)", () => {
     // Some hares enter coordinates directly as the address — not a useful venue name.
     const text = "Address: (32.7201380, -117.1179840)";
@@ -297,32 +418,33 @@ describe("parseHarelineEvents", () => {
 
   it("parses a dt with all fields", () => {
     const events = parseHarelineEvents(HARELINE_HTML, config);
-    const sdh3Event = events.find((e) => e.kennelTag === "sdh3");
+    const sdh3Event = events.find((e) => e.kennelTags[0] === "sdh3");
 
     expect(sdh3Event).toBeDefined();
     expect(sdh3Event).toMatchObject({
       date: "2026-03-20",
-      kennelTag: "sdh3",
+      kennelTags: ["sdh3"],
       startTime: "18:00",
       hares: "Trail Blazer & Lost Cause",
       location: "123 Main St, San Diego, CA",
       locationUrl: "https://maps.app.goo.gl/abc123",
       sourceUrl: "https://sdh3.com/e/event-20260320180000.shtml",
     });
-    expect(sdh3Event?.description).toContain("Hash Cash: $7");
-    expect(sdh3Event?.description).toContain("Trail: A to A");
-    expect(sdh3Event?.description).toContain("Dog Friendly: Yes");
-    expect(sdh3Event?.description).toContain("Bring a headlamp");
+    // #1316: per-label fields land on discrete columns, not in description.
+    expect(sdh3Event?.cost).toBe("$7");
+    expect(sdh3Event?.trailType).toBe("A to A");
+    expect(sdh3Event?.dogFriendly).toBe(true);
+    expect(sdh3Event?.description).toBe("Bring a headlamp");
   });
 
   it("parses a dt with minimal fields", () => {
     const events = parseHarelineEvents(HARELINE_HTML, config);
-    const irh3Event = events.find((e) => e.kennelTag === "irh3-sd");
+    const irh3Event = events.find((e) => e.kennelTags[0] === "irh3-sd");
 
     expect(irh3Event).toBeDefined();
     expect(irh3Event).toMatchObject({
       date: "2026-03-21",
-      kennelTag: "irh3-sd",
+      kennelTags: ["irh3-sd"],
       startTime: "15:00",
       hares: "Iron Mike",
     });
@@ -352,7 +474,7 @@ describe("parseHarelineEvents", () => {
 
   it("extracts kennel code from CSS class", () => {
     const events = parseHarelineEvents(HARELINE_HTML, config);
-    const tags = events.map((e) => e.kennelTag);
+    const tags = events.map((e) => e.kennelTags[0]);
     expect(tags).toContain("sdh3");
     expect(tags).toContain("irh3-sd");
   });
@@ -361,16 +483,16 @@ describe("parseHarelineEvents", () => {
     const events = parseHarelineEvents(HARELINE_HTML, config);
     // "UNKN" is not in the config, so it should be skipped
     expect(events).toHaveLength(2);
-    expect(events.every((e) => e.kennelTag !== "UNKN")).toBe(true);
+    expect(events.every((e) => e.kennelTags[0] !== "UNKN")).toBe(true);
   });
 
   it("extracts sourceUrl from the float-right span event link", () => {
     const events = parseHarelineEvents(HARELINE_HTML, config);
-    const sdh3Event = events.find((e) => e.kennelTag === "sdh3");
+    const sdh3Event = events.find((e) => e.kennelTags[0] === "sdh3");
     expect(sdh3Event?.sourceUrl).toBe(
       "https://sdh3.com/e/event-20260320180000.shtml",
     );
-    const irh3Event = events.find((e) => e.kennelTag === "irh3-sd");
+    const irh3Event = events.find((e) => e.kennelTags[0] === "irh3-sd");
     expect(irh3Event?.sourceUrl).toBe(
       "https://sdh3.com/e/event-20260321150000.shtml",
     );
@@ -404,12 +526,12 @@ describe("parseHistoryEvents", () => {
 
   it("parses an li entry with kennel in parentheses", () => {
     const events = parseHistoryEvents(HISTORY_HTML, config);
-    const sdEvent = events.find((e) => e.kennelTag === "sdh3");
+    const sdEvent = events.find((e) => e.kennelTags[0] === "sdh3");
 
     expect(sdEvent).toBeDefined();
     expect(sdEvent).toMatchObject({
       date: "2006-12-03",
-      kennelTag: "sdh3",
+      kennelTags: ["sdh3"],
       startTime: "18:30",
       title: "The Cold Moon",
       sourceUrl: "https://sdh3.com/e/event-20061203183000.shtml",
@@ -418,12 +540,12 @@ describe("parseHistoryEvents", () => {
 
   it("maps kennel name via kennelNameMap", () => {
     const events = parseHistoryEvents(HISTORY_HTML, config);
-    const irEvent = events.find((e) => e.kennelTag === "irh3-sd");
+    const irEvent = events.find((e) => e.kennelTags[0] === "irh3-sd");
 
     expect(irEvent).toBeDefined();
     expect(irEvent).toMatchObject({
       date: "2007-01-05",
-      kennelTag: "irh3-sd",
+      kennelTags: ["irh3-sd"],
       title: "New Year Hash",
     });
   });
@@ -444,7 +566,7 @@ describe("parseHistoryEvents", () => {
 
   it("constructs sourceUrl from link href", () => {
     const events = parseHistoryEvents(HISTORY_HTML, config);
-    const sdEvent = events.find((e) => e.kennelTag === "sdh3");
+    const sdEvent = events.find((e) => e.kennelTags[0] === "sdh3");
     expect(sdEvent?.sourceUrl).toBe(
       "https://sdh3.com/e/event-20061203183000.shtml",
     );
@@ -473,12 +595,52 @@ describe("SDH3Adapter", () => {
     mockFetchResponse(HARELINE_HTML);
 
     const source = makeSource();
-    const result = await adapter.fetch(source, { days: 365 });
+    // All-time window: HARELINE_HTML carries fixed March-2026 dates (pinned by the
+    // parser-direct tests above), so a finite ±N-day window would age these out and
+    // redlight CI once the wall clock passes them. The window is incidental here —
+    // this test only asserts that parsing yields events.
+    const result = await adapter.fetch(source, { days: 36500 });
 
     expect(result.events.length).toBeGreaterThan(0);
     expect(result.structureHash).toBe("mock-hash-sdh3");
     expect(result.diagnosticContext?.harelineEventsParsed).toBeGreaterThan(0);
     expect(result.diagnosticContext?.includeHistory).toBe(false);
+  });
+
+  // #1315: sdh3.com serves UTF-8 bytes under a misdeclared charset header,
+  // so `response.text()` decodes them as Latin-1 and 🌮 becomes "ðŸŒ®".
+  // fetchSDH3Page reads arrayBuffer + forces TextDecoder("utf-8"); a quick
+  // way to assert that path is to feed a malicious `text()` (returns the
+  // mojibake) alongside the correct UTF-8 `arrayBuffer()` (returns the
+  // real bytes) — only the arrayBuffer path produces the actual taco.
+  it("decodes UTF-8 bytes despite a server's lying charset header (#1315)", async () => {
+    const harelineWithEmoji = HARELINE_HTML.replace(
+      "Bring a headlamp",
+      "Bring lots of ca$h and ID 🌮 You know I love TACOS",
+    );
+    const utf8Bytes = new TextEncoder().encode(harelineWithEmoji);
+    // Mojibake string: what response.text() would return if the server lied
+    // about charset. We pass it as the `text()` value so any code path that
+    // still uses it will produce the wrong output.
+    const mojibake = harelineWithEmoji.replace("🌮", "ðŸŒ®");
+    mockedSafeFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      text: () => Promise.resolve(mojibake),
+      arrayBuffer: () => Promise.resolve(
+        utf8Bytes.buffer.slice(utf8Bytes.byteOffset, utf8Bytes.byteOffset + utf8Bytes.byteLength),
+      ),
+      headers: new Headers(),
+    } as Response);
+
+    const source = makeSource();
+    // All-time window — see "fetches and parses hareline events": the fixture's
+    // fixed March-2026 dates must not age out of a finite window.
+    const result = await adapter.fetch(source, { days: 36500 });
+    const sdh3Event = result.events.find((e) => e.kennelTags[0] === "sdh3");
+    expect(sdh3Event?.description).toContain("🌮");
+    expect(sdh3Event?.description).not.toContain("ðŸŒ®");
   });
 
   it("fetches both hareline and history when includeHistory is true", async () => {
@@ -488,27 +650,9 @@ describe("SDH3Adapter", () => {
       <strong>Address:</strong> 123 Enriched St<br />
     </span></div></body></html>`;
     mockedSafeFetch
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        text: () => Promise.resolve(HARELINE_HTML),
-        headers: new Headers(),
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        text: () => Promise.resolve(HISTORY_HTML),
-        headers: new Headers(),
-      } as Response)
-      .mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        text: () => Promise.resolve(enrichmentHtml),
-        headers: new Headers(),
-      } as Response);
+      .mockResolvedValueOnce(fakeResponse(HARELINE_HTML))
+      .mockResolvedValueOnce(fakeResponse(HISTORY_HTML))
+      .mockResolvedValue(fakeResponse(enrichmentHtml));
 
     const source = makeSource({
       config: {
@@ -548,27 +692,9 @@ describe("SDH3Adapter", () => {
 </body></html>`;
 
     mockedSafeFetch
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        text: () => Promise.resolve(harelineWithOverlap),
-        headers: new Headers(),
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        text: () => Promise.resolve(HISTORY_HTML),
-        headers: new Headers(),
-      } as Response)
-      .mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        text: () => Promise.resolve("<html><body><div style='margin-left:25px'><span></span></div></body></html>"),
-        headers: new Headers(),
-      } as Response);
+      .mockResolvedValueOnce(fakeResponse(harelineWithOverlap))
+      .mockResolvedValueOnce(fakeResponse(HISTORY_HTML))
+      .mockResolvedValue(fakeResponse("<html><body><div style='margin-left:25px'><span></span></div></body></html>"));
 
     const source = makeSource({
       config: {
@@ -582,7 +708,7 @@ describe("SDH3Adapter", () => {
 
     // Find the SDH3 event on 2006-12-03 — hareline should win with richer data
     const overlapEvents = result.events.filter(
-      (e) => e.date === "2006-12-03" && e.kennelTag === "sdh3",
+      (e) => e.date === "2006-12-03" && e.kennelTags[0] === "sdh3",
     );
     expect(overlapEvents).toHaveLength(1);
     expect(overlapEvents[0].hares).toBe("Special Hare");
@@ -595,6 +721,7 @@ describe("SDH3Adapter", () => {
       status: 503,
       statusText: "Service Unavailable",
       text: () => Promise.resolve(""),
+      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
       headers: new Headers(),
     } as Response);
 
@@ -606,7 +733,9 @@ describe("SDH3Adapter", () => {
   });
 
   it("filters events by date window", async () => {
-    // Create events spanning a wide range — only those within the window should remain
+    // Near-term date is relative to "now" so it never ages out of the ±90-day
+    // window (see relativeDate helper). Far-future (2099) row stays static.
+    const near = relativeDate(7);
     const farFutureHareline = `<html><body>
 <dl>
   <dt class="hashEvent SDH3">
@@ -620,11 +749,11 @@ describe("SDH3Adapter", () => {
   </dt>
   <dt class="hashEvent SDH3">
     <span style="float:right;margin-right:5px;white-space:nowrap">
-      <a href="/e/event-20260320180000.shtml"><img src="/site_images/event.png"></a>
+      <a href="/e/event-${near.compact}180000.shtml"><img src="/site_images/event.png"></a>
       <a href="#">View Map</a>
     </span>
     <strong>San Diego H3</strong>
-    <span style="white-space:nowrap">Friday, March 20, 2026 6:00pm</span>
+    <span style="white-space:nowrap">${near.display} 6:00pm</span>
     <div><strong>Hare(s):</strong> Current Hare</div>
   </dt>
 </dl>
@@ -640,7 +769,23 @@ describe("SDH3Adapter", () => {
     expect(futureEvent).toBeUndefined();
 
     // Near-term event should be included
-    const currentEvent = result.events.find((e) => e.date === "2026-03-20");
+    const currentEvent = result.events.find((e) => e.date === near.iso);
     expect(currentEvent).toBeDefined();
+  });
+});
+
+// ── parseDogFriendly (#1316) ──
+
+describe("parseDogFriendly", () => {
+  it.each([
+    ["Yes", true], ["yes", true], ["YES!", true], ["Y", true],
+    ["Sometimes", true], ["Welcome", true], ["always with leash", true],
+    ["No", false], ["no", false], ["Never", false], ["Nope", false],
+    ["Maybe", null], ["TBD", null], ["Ask the hare", null], ["", null],
+    // Tri-state safety: ambiguous strings that prefix-matched "n" before
+    // the word-boundary fix must NOT coerce to false (Codex review).
+    ["Not sure", null], ["n/a", null], ["N/A", null], ["need to ask venue", null],
+  ] as const)("parses %j → %s", (input, expected) => {
+    expect(parseDogFriendly(input)).toBe(expected);
   });
 });

@@ -1,9 +1,11 @@
 import {
+  buildBreadcrumbJsonLd,
   buildEventJsonLd,
   buildKennelJsonLd,
   buildRegionItemListJsonLd,
   buildWebSiteJsonLd,
   generateRegionIntro,
+  kennelRobots,
   safeJsonLd,
 } from "@/lib/seo";
 
@@ -122,7 +124,7 @@ describe("buildEventJsonLd", () => {
     expect(result.url).toBe("https://hashtracks.xyz/hareline/evt_abc");
     expect(result.organizer.name).toBe("New York City Hash House Harriers");
     expect(result.organizer.url).toBe("https://hashtracks.xyz/kennels/nych3");
-    expect(result.image).toBe("https://hashtracks.xyz/opengraph-image");
+    expect(result.image).toBe("https://hashtracks.xyz/hareline/evt_abc/opengraph-image");
     expect(result.description).toBe("Trail through Central Park.");
     expect(result.location).toMatchObject({
       "@type": "Place",
@@ -181,6 +183,27 @@ describe("buildEventJsonLd", () => {
   });
 });
 
+describe("buildBreadcrumbJsonLd", () => {
+  it("builds BreadcrumbList with positioned items", () => {
+    const result = buildBreadcrumbJsonLd([
+      { name: "Hareline", url: `${BASE_URL}/hareline` },
+      { name: "NYCH3", url: `${BASE_URL}/kennels/nych3` },
+      { name: "May 9, 2026", url: `${BASE_URL}/hareline/evt_abc` },
+    ]);
+
+    expect(result["@type"]).toBe("BreadcrumbList");
+    expect(result.itemListElement).toHaveLength(3);
+    expect(result.itemListElement[0]).toMatchObject({
+      "@type": "ListItem",
+      position: 1,
+      name: "Hareline",
+      item: "https://hashtracks.xyz/hareline",
+    });
+    expect(result.itemListElement[2].position).toBe(3);
+    expect(result.itemListElement[2].item).toBe("https://hashtracks.xyz/hareline/evt_abc");
+  });
+});
+
 describe("generateRegionIntro", () => {
   it("generates intro with active kennel count and schedule summary", () => {
     const result = generateRegionIntro("New York City, NY", 11, [
@@ -206,5 +229,31 @@ describe("generateRegionIntro", () => {
     const result = generateRegionIntro("Test Region", 2, []);
     expect(result).not.toContain("undefined");
     expect(result).toContain("2");
+  });
+
+  it("drops the count clause when no kennel is running", () => {
+    expect(generateRegionIntro("Denver, CO", 0, ["Sunday"])).toBe(
+      "Find hash house harrier kennels in Denver, CO below.",
+    );
+    expect(generateRegionIntro("Denver, CO", 0, [])).toBe(
+      "Find hash house harrier kennels in Denver, CO below.",
+    );
+  });
+
+  it("keeps the existing copy when kennels are running", () => {
+    expect(generateRegionIntro("Denver, CO", 1, ["Sunday"])).toBe(
+      "Denver, CO has 1 active kennel with runs on Sundays. Find your next trail below.",
+    );
+  });
+});
+
+describe("kennelRobots", () => {
+  it("noindexes a listing-only kennel but lets crawlers follow its links", () => {
+    expect(kennelRobots(true)).toEqual({ index: false, follow: true });
+  });
+
+  it("adds nothing for a normal kennel", () => {
+    expect(kennelRobots(false)).toBeUndefined();
+    expect(kennelRobots(null)).toBeUndefined();
   });
 });

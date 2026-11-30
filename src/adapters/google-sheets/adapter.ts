@@ -1,11 +1,41 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder } from "../utils";
+import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
 import { safeFetch } from "../safe-fetch";
 
-/** Titles starting with these verbs are instructions/notes, not event names. */
-const INSTRUCTION_TITLE_RE = /^(?:bring|check|don['\u2019]t|remember|note|pack|wear)\b/i;
+/**
+ * Titles starting with these verbs are instructions/notes, not event names.
+ * Also hare-swap notes ("Formerly <hare>…", "Covering for <hare>") that
+ * organizers type into the theme column. (#2857)
+ */
+const INSTRUCTION_TITLE_RE = /^(?:(?:bring|check|don['\u2019]t|remember|note|pack|wear|formerly)\b|covering\s+for\b)/i;
+
+/**
+ * Detects all-lowercase single-token values that look like city/area
+ * shorthands typed into a venue column. Some kennels (W3H3) use the same
+ * sheet column for both real venue names and city hints; the city-hint
+ * rows are usually short, lowercase, and unpunctuated (e.g. "sheperdstown",
+ * "harpers", "brunswick").
+ *
+ * Treating these as venue names produces double-rendered locations like
+ * "sheperdstown, Shepherdstown, WV" once the geocoder appends the resolved
+ * city. Dropping the value here (caller sets `location = undefined` when
+ * this returns `true`) leaves the geocoder with the kennel's region bias
+ * still pointing it at the right place — without the typo'd shorthand
+ * lingering in user-facing text (#893).
+ *
+ * Capitalized one-word values like "Charlestown" are intentionally NOT
+ * caught \u2014 they could be real venues (e.g. "Subway", "Roxy") and need
+ * a different signal (geocoded-city equality) handled downstream.
+ */
+function isCityShorthand(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 30) return false;
+  // Single token, all lowercase letters/apostrophes/hyphens, no whitespace
+  // or punctuation. Allows common typo'd or shorthanded city names.
+  return /^[a-z][a-z'-]+$/.test(trimmed);
+}
 
 /** Config stored in Source.config JSON for Google Sheets sources */
 export interface GoogleSheetsConfig {
@@ -13,14 +43,72 @@ export interface GoogleSheetsConfig {
   /** Optional explicit tab names. If omitted, auto-discovers year-prefixed tabs. */
   tabs?: string[];
   columns: {
-    runNumber: number;
+    /**
+     * Optional. Column index for the kennel's authentic hash run number.
+     * If your source only carries a sequential row counter (which becomes
+     * unstable when rows are inserted or deleted above), leave this
+     * undefined. `runNumber` participates in the fingerprint hash, so
+     * feeding in an unstable counter re-fingerprints unchanged events on
+     * every sheet edit. When undefined, the row's validity is gated by
+     * the date column instead (rows with empty dates are skipped upstream).
+     */
+    runNumber?: number;
     specialRun?: number;
     date: number;
     hares: number;
-    location: number;
+    /**
+     * Additional hare columns to merge with `hares` when the source splits
+     * hares across multiple columns (e.g. KH3 has separate Hare1/Hare2 cells).
+     * Non-empty cells are joined with " / ", deterministically sorted to keep
+     * fingerprints stable when the underlying API reorders columns.
+     */
+    extraHares?: number[];
+    /**
+     * Optional. Column index for the venue/location label. Most harelines
+     * carry a venue column, but some forward-schedule sheets list only
+     * date + run # + hare (e.g. NSWHHH, whose venue lives on the website
+     * source instead). When undefined, `location`/`locationStreet`/
+     * `locationUrl` are all left unset and a sibling source enriches them
+     * at merge.
+     */
+    location?: number;
+    /**
+     * Optional column index for a separate street-address column. Some sheets
+     * split the location across two cells: a short venue/city label (e.g.
+     * "Orlando") and a full street address (e.g. "215 Chapin St, Ann Arbor,
+     * MI, 48103"). When configured, the cell populates `locationStreet` on
+     * the RawEventData (and gets combined into the maps query). When blank,
+     * `location` still flows to `locationName` independently — neither
+     * column is gated on the other being populated (#1579).
+     */
+    address?: number;
     title?: number;
     description?: number;
+    /**
+     * Optional column index for an explicit start-time string ("HH:MM" or
+     * "H:MMam/pm" — both 24-hour and 12-hour formats accepted). When set
+     * and the cell is non-empty, this beats `startTimeRules`-based
+     * day-of-week inference. Empty cells fall through to the rules. (#923)
+     */
+    startTime?: number;
+    /**
+     * Optional column index for a per-row "group" / "kennel" label used by
+     * shared multi-kennel sheets (e.g. Munich H3's hareline lists MH3, MFMH3,
+     * MASS H3, and BNH rows in the same tab — #1542). When set with
+     * `groupFilter`, rows whose cell value (trimmed, case-insensitive) is not
+     * in the filter list are skipped — they belong to a sibling kennel that
+     * should be routed via its own source row.
+     */
+    group?: number;
   };
+  /**
+   * Required group-cell value(s) for rows to be ingested when `columns.group`
+   * is configured. String or string[] — first match wins. Empty cells never
+   * match (a row with no group label is treated as ambiguous and skipped to
+   * avoid silent cross-kennel conflation). Comparison is trimmed +
+   * case-insensitive so "MH3", " mh3 ", and "Mh3" all hit the same filter. (#1542)
+   */
+  groupFilter?: string | string[];
   kennelTagRules: {
     default: string;
     specialRunMap?: Record<string, string>;
@@ -32,12 +120,36 @@ export interface GoogleSheetsConfig {
   };
   /** Fallback title when title cell is empty/placeholder. Use with runNumber: "${defaultTitle} #${runNumber}" */
   defaultTitle?: string;
+  /**
+   * Opt-in: when the title cell is empty/absent, synthesize a source-anchored
+   * "Run #<N> w/ <hares>" title (falls back to "Run #<N>" when no hares) instead
+   * of letting merge.ts emit a bare "<Kennel> Trail #N". For harelines that
+   * carry only date + run # + hare (e.g. NSWHHH #1973). Takes precedence over
+   * `defaultTitle`. No-op when the row has no run number.
+   */
+  runHareTitle?: boolean;
   /** Rows to skip before the header row (title rows, notes). Default: 0 */
   skipRows?: number;
   /** Explicit Google Sheet tab gid (numeric). When set, uses export?format=csv&gid=X instead of gviz URL */
   gid?: number;
   /** Direct CSV export URL for anonymous published sheets (e.g., /d/e/.../pub?output=csv). Bypasses tab discovery. */
   csvUrl?: string;
+  /**
+   * Opt-in: skip rows with no resolvable run number instead of emitting them
+   * with `runNumber: undefined` (the #1625 default). For sheets that mix
+   * numbered trails with un-numbered social/pub-meet rows (e.g. Mickleover
+   * H3's winter "social only" rows, which lack a Run # cell entirely) — the
+   * numbered-runs-only kennel wants those dropped, not ingested as blank
+   * events. Default `false` preserves existing behavior for sheets that
+   * legitimately mix numbered and unnumbered rows (MASS H3, MFMH3).
+   */
+  requireRunNumber?: boolean;
+  /**
+   * Read two-digit-first numeric dates day-first ("04/01/2026" = 4 Jan), as UK
+   * sheets write them. Default false keeps the month-first US reading. Year-first
+   * ISO dates and month-name formats are unaffected. Newcastle H3 (#2591).
+   */
+  dayFirst?: boolean;
 }
 
 /** Month abbreviation → 1-based month number lookup. */
@@ -72,15 +184,107 @@ function parseDMonDate(cleaned: string): string | null {
 }
 
 /**
+ * Pick the year (from {today-1, today, today+1}) for which `month/day` is no
+ * more than 30 days behind today, then return the closest such date.
+ * Shared by the year-less date parsers below (`Day-name DD MonthName`,
+ * `Mon-DD`). Returns null if no candidate is valid.
+ */
+function inferYearForMonthDay(month: number, day: number, today: Date): string | null {
+  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const graceCutoff = todayUtc - 30 * 86_400_000;
+
+  let best: { date: string; distance: number } | null = null;
+  for (const yearOffset of [-1, 0, 1]) {
+    const year = today.getUTCFullYear() + yearOffset;
+    const candidate = formatValidDate(year, month, day);
+    if (!candidate) continue;
+    const candidateUtc = Date.UTC(year, month - 1, day);
+    if (candidateUtc < graceCutoff) continue;
+    const distance = Math.abs(candidateUtc - todayUtc);
+    if (best === null || distance < best.distance) {
+      best = { date: candidate, distance };
+    }
+  }
+  return best?.date ?? null;
+}
+
+/**
+ * Parse "Mon-DD" or "Mon-D" (no year, hyphen-separated) — e.g. "May-18",
+ * "Dec-5". Year is inferred via {@link inferYearForMonthDay}.
+ * Used by Hibiscus H3's hareline sheet.
+ */
+function parseMonDDate(cleaned: string, today: Date): string | null {
+  const match = /^([A-Za-z]{3})-(\d{1,2})$/.exec(cleaned);
+  if (!match) return null;
+  const month = MONTH_NAMES[match[1].toLowerCase()];
+  if (!month) return null;
+  const day = Number.parseInt(match[2], 10);
+  return inferYearForMonthDay(month, day, today);
+}
+
+/**
+ * Parse "Day-name DD MonthName" (no year) — e.g. "Thu 7 May", "Mon 14 Sep".
+ * Year is inferred via {@link inferYearForMonthDay} (same 30-day grace
+ * window). Gated by the explicit day-name prefix so we don't mis-parse
+ * generic "DD MonthName" cells from other layouts.
+ */
+function parseDayNameDMonNoYear(cleaned: string, today: Date): string | null {
+  const match = /^[A-Za-z]{3,9}\s+(\d{1,2})\s+([A-Za-z]{3,9})$/.exec(cleaned);
+  if (!match) return null;
+  const day = Number.parseInt(match[1], 10);
+  const monthKey = match[2].slice(0, 3).toLowerCase();
+  const month = MONTH_NAMES[monthKey];
+  if (!month) return null;
+  return inferYearForMonthDay(month, day, today);
+}
+
+const WEEKDAY_INDEX: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+/**
+ * Parse a weekday-prefixed two-digit-triple date: "Mon 26-06-22" (Summit H3's
+ * 2026-2027 tab writes YY-MM-DD, #2332/#2333). Two-digit triples are
+ * ambiguous, so try YY-MM-DD, then M-D-YY, then D-M-YY and accept the first
+ * valid candidate whose weekday matches the prefix. A mismatching prefix
+ * rejects the cell rather than guessing.
+ */
+function parseWeekdayPrefixedTriple(cleaned: string): string | null {
+  const match = /^([A-Za-z]{3})[A-Za-z]*\.?,?\s+(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/.exec(cleaned);
+  if (!match) return null;
+  const weekday = WEEKDAY_INDEX[match[1].toLowerCase()];
+  if (weekday === undefined) return null;
+  const [a, b, c] = [match[2], match[3], match[4]].map((n) => Number.parseInt(n, 10));
+  const candidates: Array<[number, number, number]> = [
+    [normalizeYear(a), b, c], // YY-MM-DD
+    [normalizeYear(c), a, b], // M-D-YY
+    [normalizeYear(c), b, a], // D-M-YY
+  ];
+  for (const [year, month, day] of candidates) {
+    const iso = formatValidDate(year, month, day);
+    if (iso && new Date(`${iso}T12:00:00Z`).getUTCDay() === weekday) return iso;
+  }
+  return null;
+}
+
+/**
  * Parse dates in multiple formats found across hash kennel spreadsheets:
+ * - "Mon 26-06-22" (weekday + two-digit triple, weekday-validated)
  * - "6-15-25" (M-D-YY with hyphens)
- * - "7/1/2024" (M/D/YYYY with slashes)
+ * - "7/1/2024" (M/D/YYYY with slashes; D/M/YYYY with `opts.dayFirst`)
+ * - "2.1.2026" / "11.10.2025." (D.M.YYYY, optional trailing dot — `opts.dayFirst` only)
  * - "6/13/22" (M/DD/YY with slashes)
  * - "2026-03-29" (YYYY-MM-DD ISO 8601)
  * - "2026/03/07" (YYYY/MM/DD)
  * - "2026/03/07 (Sat)" (YYYY/MM/DD with day-name suffix)
+ * - "Thu 7 May" (Day-name DD MonthName, year inferred from `today`)
+ * - "May-18" (Mon-DD, year inferred from `today`)
+ *
+ * `today` is injectable for testability; defaults to the current UTC date.
  */
-export function parseDate(dateStr: string): string | null {
+export function parseDate(
+  dateStr: string,
+  today: Date = new Date(),
+  opts: { dayFirst?: boolean } = {},
+): string | null {
   const trimmed = dateStr.trim();
   if (!trimmed) return null;
 
@@ -91,7 +295,23 @@ export function parseDate(dateStr: string): string | null {
   const dMonResult = parseDMonDate(cleaned);
   if (dMonResult) return dMonResult;
 
-  const parts = cleaned.split(/[/\-]/).map((s) => Number.parseInt(s, 10));
+  // "Mon-DD" no year: "May-18", "Dec-5" — Hibiscus H3 layout
+  const monDResult = parseMonDDate(cleaned, today);
+  if (monDResult) return monDResult;
+
+  // "Thu 7 May" / "Mon 14 Sep" — year inferred from today
+  const dayNameResult = parseDayNameDMonNoYear(cleaned, today);
+  if (dayNameResult) return dayNameResult;
+
+  const weekdayTriple = parseWeekdayPrefixedTriple(cleaned);
+  if (weekdayTriple) return weekdayTriple;
+
+  // With `dayFirst`, dots also separate ("2.1.2026", Zagreb H4) and one
+  // trailing dot is dropped ("11.10.2025."). Month-first sheets never write
+  // dotted dates, so dots stay unsupported there (unchanged behaviour).
+  const numeric = opts.dayFirst && cleaned.endsWith(".") ? cleaned.slice(0, -1) : cleaned;
+  const separator = opts.dayFirst ? /[/.\-]/ : /[/\-]/;
+  const parts = numeric.split(separator).map((s) => Number.parseInt(s, 10));
   if (parts.length !== 3 || parts.some(isNaN)) return null;
 
   let year: number, month: number, day: number;
@@ -99,6 +319,10 @@ export function parseDate(dateStr: string): string | null {
   if (parts[0] > 99) {
     // Year-first: YYYY-MM-DD or YYYY/MM/DD
     [year, month, day] = parts;
+  } else if (opts.dayFirst) {
+    // Day-first: D/M/YY or D/M/YYYY (UK sheets, `config.dayFirst`)
+    [day, month, year] = parts;
+    year = normalizeYear(year);
   } else {
     // Month-first: M/D/YY or M/D/YYYY
     [month, day, year] = parts;
@@ -106,6 +330,31 @@ export function parseDate(dateStr: string): string | null {
   }
 
   return formatValidDate(year, month, day);
+}
+
+/**
+ * Parse an explicit start-time cell from a Google Sheets row into "HH:MM"
+ * (24-hour). Accepts "15:00", "3:00 pm", "3pm", "15:00:00". Returns
+ * undefined for empty / placeholder / unparseable values so the caller can
+ * fall through to `inferStartTime` rules. See #923 (Munich H3).
+ *
+ * Exported for unit testing.
+ */
+export function parseSheetStartTimeCell(raw: string | undefined): string | undefined {
+  if (raw == null) return undefined;
+  const cleaned = stripPlaceholder(raw);
+  if (!cleaned) return undefined;
+  // 24-hour "HH:MM" or "HH:MM:SS"
+  const hm = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(cleaned);
+  if (hm) {
+    const h = Number(hm[1]); const m = Number(hm[2]);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
+    }
+    return undefined;
+  }
+  // 12-hour "H:MM am/pm" or "Ham/pm"
+  return parse12HourTime(cleaned) ?? undefined;
 }
 
 /**
@@ -205,6 +454,11 @@ export function parseCSV(text: string): string[][] {
 
 const mapsUrl = googleMapsSearchUrl;
 
+/** Cross-tab identity for de-duplicating overlapping season tabs (#2332). */
+function sheetEventKey(ev: RawEventData): string {
+  return `${ev.kennelTags[0] ?? ""}|${ev.date}|${ev.runNumber ?? ""}`;
+}
+
 /** Discover sheet tabs via Sheets API, returning year-prefixed tab names sorted newest-first. */
 async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tabNames: string[]; error?: { message: string; url?: string; status?: number } }> {
   const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties.title&key=${apiKey}`;
@@ -235,25 +489,154 @@ async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tab
   }
 }
 
+/** Read and trim the cell at the configured column index, or `undefined` if
+ *  the column isn't configured. Avoids repeated `colIdx != null ? ... : undefined`
+ *  ternaries and keeps callers free of Sonar's "negated condition" lint. */
+function cellByOptionalIndex(row: string[], colIdx: number | undefined): string | undefined {
+  if (colIdx === undefined) return undefined;
+  return row[colIdx]?.trim();
+}
+
+/**
+ * Normalize a `groupFilter` config value into a Set of lower-cased tokens, or
+ * `null` when no filter is configured. Blank / non-string entries are dropped
+ * so a misconfigured `[""]` doesn't silently disable the filter. (#1542)
+ *
+ * Exported for unit testing.
+ */
+export function normalizeGroupFilter(raw: string | string[] | undefined): Set<string> | null {
+  if (raw == null) return null;
+  const list = Array.isArray(raw) ? raw : [raw];
+  const tokens = list
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v.length > 0);
+  return tokens.length === 0 ? null : new Set(tokens);
+}
+
+/**
+ * Split a Group-column cell value into normalized lowercased tokens, splitting
+ * on `/ , ;` so co-branded cells like "MH3 / BNH" match either member. Whole-
+ * token equality (no substring) prevents "MH3FAKE" matching "MH3". (#1542)
+ *
+ * Exported for unit testing.
+ */
+export function tokenizeGroupCell(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[/,;]/)
+    .map((tok) => tok.trim().toLowerCase())
+    .filter((tok) => tok.length > 0);
+}
+
+/**
+ * Decide whether a Group-column cell value matches the configured filter set.
+ *
+ * Two-stage match:
+ *  1. Whole-token equality after splitting on `/ , ;` (#1542) — `"MH3 / BNH"`
+ *     matches either token; `"MH3FAKE"` does NOT match `"MH3"`.
+ *  2. Host-prefix relaxation (#1592) — if token equality fails on a token,
+ *     accept it when a filter token is a prefix AND the next character is NOT
+ *     a Unicode letter (`\p{L}`), digit (`\p{N}`), combining mark (`\p{M}`),
+ *     format character / ZWJ / ZWNJ (`\p{Cf}`), or underscore. Applied per
+ *     token (post-split) so co-host cells route correctly regardless of order
+ *     — `"BNH / MH3 - Birthday"` lands on the MH3 filter just like
+ *     `"MH3 - Birthday"`. Still rejects every continuation class:
+ *     `"MH3FAKE"`, `"MH3α"` (Greek), `"MH3Ａvent"` (fullwidth), `"MH3٨"`
+ *     (Arabic-Indic digit), `"MH3́FAKE"` (combining acute), `"MH3‍Birthday"`
+ *     (ZWJ).
+ *
+ * Empty / whitespace cells return false so callers can treat them as
+ * ambiguous-and-skipped without a separate check.
+ *
+ * Exported for unit testing.
+ */
+export function cellMatchesFilter(raw: string | undefined, filterSet: Set<string>): boolean {
+  if (!raw) return false;
+  const tokens = tokenizeGroupCell(raw);
+  if (tokens.length === 0) return false;
+
+  return tokens.some((token) => {
+    if (filterSet.has(token)) return true;
+    // Per-token prefix mode — applies to each split token so co-host cells
+    // like "BNH / MH3 - Birthday" route correctly via the second token.
+    for (const filterToken of filterSet) {
+      if (token.length <= filterToken.length) continue;
+      if (!token.startsWith(filterToken)) continue;
+      if (!/[\p{L}\p{N}\p{M}\p{Cf}_]/u.test(token[filterToken.length])) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Extract the trailing sub-event label from a Group cell that matched a
+ * filter via host-prefix mode (#1624). Examples (filter = "mh3"):
+ *   "MH3"                       → undefined (whole-token equality, no label)
+ *   "MH3 - Bayern Nash Hash"    → "Bayern Nash Hash"
+ *   "MH3 — Birthday"            → "Birthday" (em-dash)
+ *   "BNH / MH3 - Pink Moon"     → "Pink Moon" (co-host cell, label on matched token)
+ *
+ * Returns `undefined` when the cell doesn't match, matches via whole-token
+ * equality, or the trailing portion is empty after stripping the separator.
+ * Preserves original casing of the label (the lowercased filter is only used
+ * for matching).
+ *
+ * Exported for unit testing.
+ */
+export function extractEventLabelFromCell(
+  raw: string | undefined,
+  filterSet: Set<string>,
+): string | undefined {
+  if (!raw) return undefined;
+  // Same split as tokenizeGroupCell but preserve original casing for the label.
+  const segments = raw.split(/[/,;]/).map((s) => s.trim()).filter((s) => s.length > 0);
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    // Whole-token equality on this segment → no label here; keep looking
+    // (co-host cells may carry the label on a different segment).
+    if (filterSet.has(lower)) continue;
+    for (const filterToken of filterSet) {
+      if (lower.length <= filterToken.length) continue;
+      if (!lower.startsWith(filterToken)) continue;
+      const continuation = lower[filterToken.length];
+      if (/[\p{L}\p{N}\p{M}\p{Cf}_]/u.test(continuation)) continue;
+      // Prefix matched — slice the original-casing segment past the filter
+      // token, then strip leading separators (-, –, —, :, |) + whitespace.
+      const rest = segment.slice(filterToken.length).trimStart();
+      const stripped = rest.replace(/^[-–—:|]\s*/u, "").trim();
+      return stripped || undefined;
+    }
+  }
+  return undefined;
+}
+
+// Three-state return: undefined = no specialRunMap match (caller falls through to the
+// other resolution branches), null = matched but rejected by requireRunNumber, object = matched.
+function resolveSpecialRunMapMatch(
+  specialRunCell: string | undefined,
+  runNumberCell: string | undefined,
+  config: GoogleSheetsConfig,
+): { kennelTag: string; runNumber: number | undefined } | null | undefined {
+  if (!specialRunCell || !config.kennelTagRules.specialRunMap) return undefined;
+  const mapped = new Map(Object.entries(config.kennelTagRules.specialRunMap)).get(specialRunCell);
+  if (!mapped) return undefined;
+  const runNumber = runNumberCell ? Number.parseInt(runNumberCell, 10) || undefined : undefined;
+  if (runNumber === undefined && config.requireRunNumber) return null;
+  return { kennelTag: mapped, runNumber };
+}
+
 /** Resolve kennel tag and run number from a sheet row. Returns null if the row should be skipped. */
 function resolveKennelTagFromSheetRow(
   row: string[],
   config: GoogleSheetsConfig,
 ): { kennelTag: string; runNumber: number | undefined } | null {
-  const runNumberCell = row[config.columns.runNumber]?.trim();
-  const specialRunCell = config.columns.specialRun != null
-    ? row[config.columns.specialRun]?.trim()
-    : undefined;
+  const runNumberCell = cellByOptionalIndex(row, config.columns.runNumber);
+  const specialRunCell = cellByOptionalIndex(row, config.columns.specialRun);
 
-  if (specialRunCell && config.kennelTagRules.specialRunMap) {
-    const mapped = new Map(Object.entries(config.kennelTagRules.specialRunMap)).get(specialRunCell);
-    if (mapped) {
-      return {
-        kennelTag: mapped,
-        runNumber: runNumberCell ? Number.parseInt(runNumberCell, 10) || undefined : undefined,
-      };
-    }
-  }
+  const specialMatch = resolveSpecialRunMapMatch(specialRunCell, runNumberCell, config);
+  if (specialMatch !== undefined) return specialMatch;
+
   if (specialRunCell && /^\d+$/.test(specialRunCell) && config.kennelTagRules.numericSpecialTag) {
     return {
       kennelTag: config.kennelTagRules.numericSpecialTag,
@@ -266,26 +649,115 @@ function resolveKennelTagFromSheetRow(
       runNumber: Number.parseInt(runNumberCell, 10),
     };
   }
-  return null;
+  // Either the runNumber column is unconfigured, or it's configured but the
+  // cell is empty / non-numeric. In both cases the date column has already
+  // validated the row upstream in processRows, so emit with the default
+  // kennelTag and an undefined runNumber rather than dropping the row.
+  // (#1625) Empty-# rows like MASS H3's 5th Birthday (#1639) and MFMH3's
+  // 12-of-13 unnumbered rows (#1657) used to fall through here and get
+  // silently filtered.
+  if (config.requireRunNumber) return null;
+  return { kennelTag: config.kennelTagRules.default, runNumber: undefined };
 }
 
-/** Build a RawEventData from a sheet row. Returns null if the row should be skipped. */
+/**
+ * Resolve location/locationStreet/locationUrl from sheet row + config.
+ *
+ * Encapsulates the three-field bundle: a city-shorthand-filtered `location`
+ * (col `columns.location`), an independent `locationStreet` (col
+ * `columns.address` — optional, #1579), and a maps query built from whichever
+ * fragment is most specific (combined venue+street > street alone > venue
+ * alone). Extracted from `buildEventFromSheetRow` to keep that function under
+ * Sonar's cognitive-complexity threshold.
+ */
+function resolveLocationFields(
+  row: string[],
+  config: GoogleSheetsConfig,
+): { location: string | null | undefined; locationStreet: string | null | undefined; locationUrl: string | undefined } {
+  const locationIdx = config.columns.location;
+  // A configured-but-blank location cell emits an explicit `null` (clear stale
+  // venue) rather than `undefined` (preserve): a row that loses its venue
+  // between scrapes must scrub the canonical `locationName`, not inherit the
+  // previous value (#2237). An UNCONFIGURED column stays `undefined` so a
+  // sibling source can still enrich it (#1579).
+  let location = locationIdx == null ? undefined : (stripPlaceholder(row[locationIdx]) ?? null);
+  // Drop all-lowercase single-token "city shorthand" values (e.g. "sheperdstown")
+  // that aren't real venue names. This is a "don't use as venue but don't clear"
+  // signal, so leave it `undefined` (preserve) — the merge pipeline still has the
+  // kennel's region/country bias for geocoding. See #893.
+  if (location && isCityShorthand(location)) location = undefined;
+  const addressIdx = config.columns.address;
+  const locationStreet = addressIdx == null
+    ? undefined
+    : (stripPlaceholder(row[addressIdx]) ?? null);
+  const mapsQuery = location && locationStreet
+    ? `${location}, ${locationStreet}`
+    : (locationStreet || location);
+  return {
+    location,
+    locationStreet,
+    locationUrl: mapsQuery ? mapsUrl(mapsQuery) : undefined,
+  };
+}
+
+/** Resolve the merged hares string for a sheet row. The hares column is always
+ *  configured, so a blank/placeholder cell yields an explicit `null` (clear),
+ *  never `undefined` — a row that loses its hares must scrub the stale canonical
+ *  `haresText`, not inherit the neighbouring row's value (#2237). */
+function resolveHares(row: string[], config: GoogleSheetsConfig): string | null {
+  const primaryHare = stripPlaceholder(row[config.columns.hares]);
+  const extraHareCols = config.columns.extraHares ?? [];
+  if (extraHareCols.length === 0) return primaryHare ?? null;
+  const all = [primaryHare, ...extraHareCols.map((idx) => stripPlaceholder(row[idx]))]
+    .filter((h): h is string => Boolean(h));
+  if (all.length === 0) return null;
+  // Deterministic sort so column-order changes don't churn fingerprints.
+  all.sort((a, b) => a.localeCompare(b));
+  return all.join(" / ");
+}
+
+/** Resolve the description for a sheet row. Tri-state: an unconfigured column →
+ *  `undefined` (preserve existing); a configured-but-blank cell → `null` (clear
+ *  the stale canonical value, #2237); otherwise the trimmed cell capped at 2000
+ *  chars. */
+function resolveDescription(row: string[], config: GoogleSheetsConfig): string | null | undefined {
+  if (config.columns.description == null) return undefined;
+  const writeUp = row[config.columns.description]?.trim();
+  if (!writeUp) return null;
+  return writeUp.substring(0, 2000) || null;
+}
+
+/** Build a RawEventData from a sheet row. Returns null if the row should be skipped.
+ *
+ * `eventLabel` (#1624) is surfaced by `processRows` when the Group cell matched
+ * via host-prefix mode (see `extractEventLabelFromCell`). Passed in rather than
+ * recomputed here so the helper doesn't need to know about `groupFilterSet`.
+ * Tri-state: `undefined` = preserve existing, `null` = explicit clear (used
+ * when a groupFilter-owned row reverts from "MH3 - Birthday" to "MH3"),
+ * string = overwrite.
+ */
 export function buildEventFromSheetRow(
   row: string[],
   config: GoogleSheetsConfig,
   sourceUrl: string,
   dateStr: string,
+  eventLabel?: string | null,
 ): RawEventData | null {
   const resolved = resolveKennelTagFromSheetRow(row, config);
   if (!resolved) return null;
 
-  // Strip placeholder values (TBD, TBA, N/A, etc.)
-  const hares = stripPlaceholder(row[config.columns.hares]);
-  const location = stripPlaceholder(row[config.columns.location]);
+  const hares = resolveHares(row, config);
+  const { location, locationStreet, locationUrl } = resolveLocationFields(row, config);
   let title = config.columns.title != null ? stripPlaceholder(row[config.columns.title]) : undefined;
 
   if (title && INSTRUCTION_TITLE_RE.test(title)) {
     title = undefined;
+  }
+
+  // Synthesize "Run #<N> w/ <hares>" when opted in and no title cell (#1973).
+  // Takes precedence over defaultTitle; no-op when the row lacks a run number.
+  if (!title && config.runHareTitle) {
+    title = buildRunHareTitle(resolved.runNumber, hares);
   }
 
   // Apply defaultTitle fallback when title is empty
@@ -295,26 +767,39 @@ export function buildEventFromSheetRow(
       : config.defaultTitle;
   }
 
-  const writeUp = config.columns.description != null
-    ? row[config.columns.description]?.trim()
-    : undefined;
-  const description = writeUp
-    ? writeUp.substring(0, 2000) || undefined
-    : undefined;
-  const startTime = inferStartTime(dateStr, config.startTimeRules);
+  const description = resolveDescription(row, config);
+  // #923: prefer an explicit startTime cell when configured, fall back to
+  // day-of-week inference. Cell may be "HH:MM", "H:MM am/pm", or empty/TBD.
+  const startTimeCell = config.columns.startTime == null ? undefined : row[config.columns.startTime];
+  const startTime = parseSheetStartTimeCell(startTimeCell) ?? inferStartTime(dateStr, config.startTimeRules);
 
   return {
     date: dateStr,
-    kennelTag: resolved.kennelTag,
+    kennelTags: [resolved.kennelTag],
     runNumber: resolved.runNumber,
     title,
     description,
+    eventLabel,
     hares,
     location,
-    locationUrl: location ? mapsUrl(location) : undefined,
+    locationStreet,
+    locationUrl,
     startTime,
     sourceUrl,
   };
+}
+
+/** Per-fetch context for `processRows`. Bundled to keep the method arity
+ *  below the Sonar S107 limit (max 7 params) while still threading the
+ *  pre-normalized `groupFilterSet` through per-tab calls. */
+interface ProcessRowsCtx {
+  sourceUrl: string;
+  minISO: string;
+  maxISO: string;
+  today: Date;
+  groupFilterSet: Set<string> | null;
+  /** Tab name for diagnostic labels — omitted for single-CSV fetches. */
+  section?: string;
 }
 
 /** Google Sheets CSV adapter. Fetches published spreadsheet tabs as CSV and parses config-driven column mappings. */
@@ -334,6 +819,28 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       const message = err instanceof Error ? err.message : "Invalid source config";
       return { events: [], errors: [message], errorDetails: { fetch: [{ message }] } };
     }
+    // Fail loud rather than silently leak sibling-kennel rows: a `groupFilter`
+    // without a `columns.group` mapping cannot possibly filter anything, so the
+    // shared-multi-kennel-sheet pattern (#1542) would silently regress into the
+    // original cross-kennel conflation. Reject the scrape so the misconfig
+    // surfaces as an alert instead of as dirty data.
+    if (config.groupFilter != null && config.columns.group === undefined) {
+      const message = "groupFilter configured without columns.group — cannot route rows; fix the source config";
+      return { events: [], errors: [message], errorDetails: { fetch: [{ message }] } };
+    }
+
+    const days = options?.days ?? 90;
+    const now = new Date();
+    const minDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const maxDate = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+    const minISO = minDate.toISOString().slice(0, 10);
+    const maxISO = maxDate.toISOString().slice(0, 10);
+
+    // ── Direct CSV URL mode — skip tab discovery (and the API key check).
+    // Published-to-web `/pub?output=csv` URLs don't require an API key. ──
+    if (config.csvUrl) {
+      return this.fetchDirectCsv(config, source.url, minISO, maxISO, now);
+    }
 
     const apiKey = process.env.GOOGLE_CALENDAR_API_KEY;
     if (!apiKey) {
@@ -344,24 +851,15 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       };
     }
 
-    const days = options?.days ?? 90;
-    const now = new Date();
-    const minDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-    const maxDate = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
-    const minISO = minDate.toISOString().slice(0, 10);
-    const maxISO = maxDate.toISOString().slice(0, 10);
-
-    // ── Direct CSV URL mode — skip tab discovery entirely ──
-    if (config.csvUrl) {
-      return this.fetchDirectCsv(config, source.url, minISO, maxISO);
-    }
-
     const events: RawEventData[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     const tabsProcessed: string[] = [];
     const rowsPerTab: Record<string, number> = {};
     let sampleRows: string[][] | undefined;
+    // Materialize the group filter once per fetch — `processRows` runs per
+    // tab and would otherwise re-normalize on every iteration. (#1542)
+    const groupFilterSet = normalizeGroupFilter(config.groupFilter);
 
     // Step 1: Discover tabs via Sheets API (or use explicit tabs/gid from config)
     let tabNames: string[];
@@ -383,6 +881,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     }
 
     // Step 2: Process each tab (newest first, stop when all events are too old)
+    const seenKeys = new Set<string>();
     for (const tabName of tabNames) {
       let csvText: string;
       const csvUrl = config.gid != null
@@ -420,8 +919,20 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         sampleRows = rows.slice(0, 10);
       }
 
-      const processed = this.processRows(rows, config, source.url, minISO, maxISO, tabName);
-      events.push(...processed.events);
+      const processed = this.processRows(rows, config, { sourceUrl: source.url, minISO, maxISO, today: now, groupFilterSet, section: tabName });
+      // Tabs are processed newest-first. Season tabs often overlap: Summit H3
+      // left stale copies of the new season's first runs at the bottom of the
+      // previous tab (#2332), and emitting both made the older copy's fields
+      // bleed into the canonical event. A row already emitted by a newer tab
+      // (same kennel + date + run number) wins; same-tab duplicates are kept.
+      const tabKeys = new Set<string>();
+      for (const ev of processed.events) {
+        const key = sheetEventKey(ev);
+        if (seenKeys.has(key)) continue;
+        tabKeys.add(key);
+        events.push(ev);
+      }
+      for (const key of tabKeys) seenKeys.add(key);
       errors.push(...processed.errors);
       if (processed.parseErrors.length > 0) {
         errorDetails.parse = [...(errorDetails.parse ?? []), ...processed.parseErrors];
@@ -447,15 +958,18 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     };
   }
 
-  /** Process parsed CSV rows into events, returning results + parse errors. */
+  /** Process parsed CSV rows into events, returning results + parse errors.
+   * `ctx.today` is the reference timestamp for year-less date inference; pass
+   * a single value per fetch so a scrape spanning midnight resolves all rows
+   * against the same anchor. `ctx.groupFilterSet` is materialized once by the
+   * caller (per fetch, not per tab) so multi-tab scrapes don't re-normalize
+   * the filter on every tab. (#1542) */
   private processRows(
     rows: string[][],
     config: GoogleSheetsConfig,
-    sourceUrl: string,
-    minISO: string,
-    maxISO: string,
-    section?: string,
+    ctx: ProcessRowsCtx,
   ): { events: RawEventData[]; errors: string[]; parseErrors: ParseError[]; hasEventsInWindow: boolean } {
+    const { sourceUrl, minISO, maxISO, today, groupFilterSet, section } = ctx;
     const events: RawEventData[] = [];
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
@@ -467,13 +981,36 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         const dateCell = row[config.columns.date]?.trim();
         if (!dateCell) continue;
 
-        const dateStr = parseDate(dateCell);
+        const dateStr = parseDate(dateCell, today, { dayFirst: config.dayFirst });
         if (!dateStr) continue;
 
         if (dateStr < minISO || dateStr > maxISO) continue;
         hasEventsInWindow = true;
 
-        const event = buildEventFromSheetRow(row, config, sourceUrl, dateStr);
+        // Group-column routing: skip rows belonging to a sibling kennel on a
+        // shared sheet (#1542). Empty cells are ambiguous and skipped rather
+        // than silently leaking into the configured kennel. Host-kennel cells
+        // with free-form sub-labels (e.g. "MH3 - Birthday") stay attributed
+        // via cellMatchesFilter's prefix relaxation (#1592).
+        let eventLabel: string | null | undefined;
+        if (groupFilterSet && config.columns.group !== undefined) {
+          const groupCell = row[config.columns.group];
+          if (!cellMatchesFilter(groupCell, groupFilterSet)) continue;
+          // #1624 — surface the trailing portion of a host-prefix match (e.g.
+          // "MH3 - Bayern Nash Hash" → "Bayern Nash Hash") as the event badge
+          // label. Returns undefined on whole-token equality matches.
+          //
+          // For matched groupFilter rows, the adapter OWNS this field: a row
+          // that drops its host-prefix suffix between scrapes (e.g.
+          // "MH3 - Birthday" → "MH3") must explicit-clear the stale label,
+          // otherwise the canonical Event keeps the old badge indefinitely
+          // (Codex P2 review on #1721). Convert undefined → null so the merge
+          // pipeline writes `eventLabel = null` rather than preserving the
+          // stale value.
+          eventLabel = extractEventLabelFromCell(groupCell, groupFilterSet) ?? null;
+        }
+
+        const event = buildEventFromSheetRow(row, config, sourceUrl, dateStr, eventLabel);
         if (event) events.push(event);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -497,6 +1034,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     sourceUrl: string,
     minISO: string,
     maxISO: string,
+    today: Date,
   ): Promise<ScrapeResult> {
     const events: RawEventData[] = [];
     const errors: string[] = [];
@@ -527,8 +1065,9 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     }
 
     const sampleRows = rows.slice(0, 10);
+    const groupFilterSet = normalizeGroupFilter(config.groupFilter);
 
-    const processed = this.processRows(rows, config, sourceUrl, minISO, maxISO);
+    const processed = this.processRows(rows, config, { sourceUrl, minISO, maxISO, today, groupFilterSet });
     events.push(...processed.events);
     errors.push(...processed.errors);
     const errorDetails: ErrorDetails = {};

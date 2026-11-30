@@ -1,4 +1,6 @@
 import posthog from "posthog-js";
+import { getVisitRecency } from "@/lib/visit-recency";
+import { isInternalBrowser } from "@/lib/internal-traffic";
 
 /**
  * Custom analytics events tracked in PostHog.
@@ -21,6 +23,11 @@ interface EventDetailViewProps {
 interface KennelProfileViewProps {
   kennelSlug: string;
   region?: string;
+}
+
+interface KennelOwnPageClickedProps {
+  kennelSlug: string;
+  surface: "card" | "kennel-page" | "travel";
 }
 
 interface CheckInProps {
@@ -155,6 +162,17 @@ interface TravelCalendarExportedProps {
 
 interface TravelPopularDestinationClickedProps {
   destinationSlug: string;
+  /** Which page the card was on. */
+  surface: "travel" | "home";
+}
+
+interface HomeSearchSubmittedProps {
+  /** The date choice searched with. */
+  datePreset: "week" | "weekend" | "custom";
+  /** Searched from the browser's location ("Near me") instead of a place. */
+  usedNearMe: boolean;
+  /** Searched the place guessed from the visitor's IP, unchanged. */
+  usedLocationGuess: boolean;
 }
 
 interface TravelFilterAppliedProps {
@@ -178,6 +196,7 @@ interface AnalyticsEventMap {
   hareline_view: HarelineViewProps;
   event_detail_view: EventDetailViewProps;
   kennel_profile_view: KennelProfileViewProps;
+  kennel_own_page_clicked: KennelOwnPageClickedProps;
   check_in: CheckInProps;
   kennel_subscribe: KennelSubscribeProps;
   kennel_unsubscribe: KennelUnsubscribeProps;
@@ -217,6 +236,8 @@ interface AnalyticsEventMap {
   travel_calendar_exported: TravelCalendarExportedProps;
   travel_near_me_clicked: Record<string, never>;
   travel_popular_destination_clicked: TravelPopularDestinationClickedProps;
+  // Homepage
+  home_search_submitted: HomeSearchSubmittedProps;
   travel_filter_applied: TravelFilterAppliedProps;
   travel_multidest_view_changed: TravelMultidestViewChangedProps;
   travel_leg_added: TravelLegCountChangedProps;
@@ -235,23 +256,55 @@ export function capture<E extends keyof AnalyticsEventMap>(
   posthog.capture(event, properties);
 }
 
+// PostHog runs with `persistence: "memory"`, so identity and super properties
+// live only for the current page load. Track who was identified so repeat
+// calls (effects re-running) don't send duplicate identify events.
+let identifiedKey: string | null = null;
+
 /**
- * Identify the current user in PostHog with person properties.
+ * Tag every event on this page load with new-vs-returning (see visit-recency.ts)
+ * and, for a browser the owner opted out with `?internal=1`, with
+ * `internal_user: true` (see internal-traffic.ts).
  */
-export function identifyUser(
-  userId: string,
-  properties?: Record<string, unknown>,
-) {
+export function registerVisitRecency() {
   if (typeof window === "undefined") return;
   if (!posthog.__loaded) return;
-  posthog.identify(userId, properties);
+  posthog.register({
+    visit_recency: getVisitRecency(),
+    ...(isInternalBrowser() ? { internal_user: true } : {}),
+  });
 }
 
 /**
- * Reset PostHog identity (call on logout).
+ * Identify the signed-in user in PostHog. Safe to call repeatedly. Admins are
+ * tagged as internal traffic (PostHog's `$internal_or_test_user` person
+ * property, plus an `internal_user` event property) so they can be filtered
+ * out of visitor numbers. Pageviews sent before this call are merged into the
+ * person by PostHog's identify merge.
+ */
+export function identifyUser(userId: string, options: { isAdmin: boolean }) {
+  if (typeof window === "undefined") return;
+  if (!posthog.__loaded) return;
+  const key = `${userId}|${options.isAdmin}`;
+  if (identifiedKey === key) return;
+  posthog.identify(
+    userId,
+    options.isAdmin ? { is_admin: true, $internal_or_test_user: true } : { is_admin: false },
+  );
+  if (options.isAdmin) posthog.register({ internal_user: true });
+  identifiedKey = key;
+}
+
+/**
+ * Reset PostHog identity after a sign-out. A no-op for visitors who were never
+ * identified on this page load, so it doesn't wipe their super properties.
  */
 export function resetIdentity() {
   if (typeof window === "undefined") return;
   if (!posthog.__loaded) return;
+  if (identifiedKey === null) return;
   posthog.reset();
+  identifiedKey = null;
+  // reset() clears super properties; keep new-vs-returning and the internal flag on later events.
+  registerVisitRecency();
 }

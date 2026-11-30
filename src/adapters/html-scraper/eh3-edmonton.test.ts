@@ -84,7 +84,24 @@ describe("parseEh3EventBlock", () => {
       expect(result!.description).toContain("Hash Hold: Cherry Poppins");
     });
 
-    it("parses header without title", () => {
+    it("folds a Scribe credit into the description (#1046)", () => {
+      // Mirrors live EH3 Run #1857 (verified 2026-06-22).
+      const lines = [
+        "EH3 Run # 1857 Monday Jun 29 – 1st Whack Off Memorial Run",
+        "Hares: Free Woody, Gobble Me and PissUp",
+        "Scribe: Rearendee",
+        "Location: Old Alberta Museum parking lot – 12845 102 Ave NW",
+        "On On: Rosario's 11715 108Ave Nw",
+      ];
+      const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
+      expect(result).not.toBeNull();
+      // Scribe is not a hare and not a typed column — it folds into description.
+      expect(result!.hares).toBe("Free Woody, Gobble Me and PissUp");
+      expect(result!.description).toContain("Scribe: Rearendee");
+      expect(result!.description).toContain("On On: Rosario's");
+    });
+
+    it("emits 'EH3 Run #NNNN' title for untitled numbered runs (#1044)", () => {
       const lines = [
         "EH3 Run # 1847 Monday April 20",
         "Hares: Very Saggy Testicles and Inky Dinky",
@@ -92,7 +109,7 @@ describe("parseEh3EventBlock", () => {
       const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
       expect(result).not.toBeNull();
       expect(result!.runNumber).toBe(1847);
-      expect(result!.title).toBeUndefined();
+      expect(result!.title).toBe("EH3 Run #1847");
       expect(result!.hares).toBe("Very Saggy Testicles and Inky Dinky");
     });
 
@@ -165,6 +182,23 @@ describe("parseEh3EventBlock", () => {
       expect(result!.hares).toBe("Somebody");
       expect(result!.startTime).toBe("14:00");
     });
+
+    it("extracts location from the 'Address:' label (#1899)", () => {
+      // The live OSH3 page (425) labels the meeting point "Address : 437
+      // Butchart Drive" (note the space before the colon) — run #1061.
+      const lines = [
+        "OSH3 #1061 – Frenchie's Annual Cheap Champagne Birthday Run",
+        "Sunday, March 22, 2026, at 2 PM",
+        "Hostess: Passion Pit",
+        "Address : 437 Butchart Drive",
+        "Hares: Smurf and the Smurphettes",
+      ];
+      const result = parseEh3EventBlock(lines, "osh3-ab", "14:00");
+      expect(result).not.toBeNull();
+      expect(result!.runNumber).toBe(1061);
+      expect(result!.location).toBe("437 Butchart Drive");
+      expect(result!.hares).toBe("Smurf and the Smurphettes");
+    });
   });
 
   describe("EFMH3 (efmh3)", () => {
@@ -226,6 +260,23 @@ describe("parseEh3EventBlock", () => {
       expect(result!.date).toBe("2026-03-13");
       expect(result!.hares).toBe("Lucky Diva");
     });
+
+    it("extracts hares from the 'Hostess and hare:' label (#1178)", () => {
+      // The live DivaH3 page (437) labels the hare row "Hostess and hare: …"
+      // rather than "Hare(s):" — verbatim from www.eh3.org/divah3/ run on
+      // Friday March 13, 2026. Without the hostess label the hare was dropped.
+      const lines = [
+        "Friday, March 13, 2026 – Divas jump into Spring a bit early",
+        "Location: 437 Butchart drive",
+        "Hostess and hare: Passion Pit",
+        "Time: Gather 6:30 pm. Stroll 7 pm. Run like a March hare if you wish.",
+      ];
+      const result = parseEh3EventBlock(lines, "divah3-eh3", "19:00");
+      expect(result).not.toBeNull();
+      expect(result!.title).toBe("Divas jump into Spring a bit early");
+      expect(result!.date).toBe("2026-03-13");
+      expect(result!.hares).toBe("Passion Pit");
+    });
   });
 
   describe("RASH (rash-eh3)", () => {
@@ -245,10 +296,60 @@ describe("parseEh3EventBlock", () => {
     });
   });
 
-  it("returns null for non-matching header", () => {
-    const lines = ["AGPU (Annual General Piss Up) SATURDAY AUGUST 29"];
-    const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
-    expect(result).toBeNull();
+  describe("EH3 special events without run number (#1045)", () => {
+    it("parses 'AGPU' header with caps day-of-week", () => {
+      const lines = ["AGPU (Annual General Piss Up)  SATURDAY AUGUST 29"];
+      const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
+      expect(result).not.toBeNull();
+      expect(result!.runNumber).toBeUndefined();
+      expect(result!.title).toBe("AGPU (Annual General Piss Up)");
+      expect(result!.date).toMatch(/^\d{4}-08-29$/);
+    });
+
+    it("parses 'Special Event' header with date range", () => {
+      const lines = [
+        "Special Event: Hash in Grande Cache – May 22-24 – detrails to come",
+      ];
+      const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
+      expect(result).not.toBeNull();
+      expect(result!.runNumber).toBeUndefined();
+      expect(result!.title).toBe("Special Event: Hash in Grande Cache");
+      expect(result!.date).toMatch(/^\d{4}-05-22$/);
+    });
+
+    it("returns null when no date is parseable", () => {
+      const lines = ["Random unrelated paragraph with no date or run header"];
+      const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
+      expect(result).toBeNull();
+    });
+
+    it("returns null for vague intro prose (no certain day)", () => {
+      const lines = [
+        "Unless otherwise posted, runs from April through September are held Mondays at 6:30 pm and runs from October through March are held Saturdays at 2:00 pm.",
+      ];
+      const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
+      expect(result).toBeNull();
+    });
+
+    it("returns event with undefined title when date is at start of header (no prefix)", () => {
+      const lines = ["SATURDAY AUGUST 29 – Special Event"];
+      const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
+      expect(result).not.toBeNull();
+      expect(result!.runNumber).toBeUndefined();
+      expect(result!.title).toBeUndefined();
+      expect(result!.date).toMatch(/^\d{4}-08-29$/);
+    });
+
+    it("returns null for incidental dated prose without a special-event marker", () => {
+      // A stray sentence with a certain date but no "Special Event:" prefix
+      // or ALL-CAPS day-of-week must not be ingested as a phantom event.
+      expect(parseEh3EventBlock(["Updated April 2, 2026"], "eh3-ab", "18:30")).toBeNull();
+      expect(parseEh3EventBlock(
+        ["Email the hares by April 15 to claim a date."],
+        "eh3-ab",
+        "18:30",
+      )).toBeNull();
+    });
   });
 });
 
@@ -296,7 +397,7 @@ describe("Eh3EdmontonAdapter", () => {
 
     const firstEvent = result.events.find((e) => e.runNumber === 1845);
     expect(firstEvent).toBeDefined();
-    expect(firstEvent!.kennelTag).toBe("eh3-ab");
+    expect(firstEvent!.kennelTags[0]).toBe("eh3-ab");
     expect(firstEvent!.title).toBe("Test Run");
     expect(firstEvent!.hares).toBe("Spring Loaded and Soggy Bottom");
     expect(firstEvent!.date).toMatch(/^\d{4}-04-06$/);

@@ -6,6 +6,7 @@ import {
   parseSFH3DetailPage,
   isGenericSFH3Title,
   enrichSFH3Events,
+  markSFH3SeriesMembership,
 } from "./sfh3";
 import { SFH3Adapter } from "./sfh3";
 import type { RawEventData } from "../types";
@@ -257,6 +258,33 @@ describe("parseHarelineRows", () => {
     expect(rows[2].kennelTag).toBe("Hand Pump Workday");
   });
 
+  it("(#1291) extracts the GPH3 trail name from unquoted class= attributes (live markup)", () => {
+    // The live sfh3.com/runs?kennels=all emits UNQUOTED class attributes
+    // (`<td class=kennel>`), verified 2026-06-08. The "What" column carries the
+    // trail name the kennels=all .ics SUMMARY strips — this is the title the
+    // higher-trust hareline source surfaces on the canonical event (#1291).
+    const html = `
+      <table><tbody>
+        <tr>
+          <td class=kennel>GPH3</td>
+          <td class=number><a href="/runs/6558">#1711</a></td>
+          <td class=time>Thu, Jun 11, 6:15 pm</td>
+          <td class=hare>Udder Moron</td>
+          <td class=location>San Francisco Lawn Bowling Club parking lot Golden Gate Park</td>
+          <td class=name>Just What You'd Expect From a Moron</td>
+        </tr>
+      </tbody></table>
+    `;
+    const rows = parseHarelineRows(html);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kennelTag: "GPH3",
+      runNumber: 1711,
+      title: "Just What You'd Expect From a Moron",
+      detailUrl: "/runs/6558",
+    });
+  });
+
   it("skips rows with fewer than 5 cells", () => {
     const html = `
       <table>
@@ -307,7 +335,7 @@ describe("SFH3Adapter.fetch", () => {
     // Verify first event (SFH3)
     const sfh3Event = result.events[0];
     expect(sfh3Event.date).toBe("2026-03-03");
-    expect(sfh3Event.kennelTag).toBe("sfh3");
+    expect(sfh3Event.kennelTags[0]).toBe("sfh3");
     expect(sfh3Event.runNumber).toBe(2302);
     expect(sfh3Event.title).toBe("A Very Heated Rivalry");
     expect(sfh3Event.hares).toBe("Trail Blazer");
@@ -317,12 +345,12 @@ describe("SFH3Adapter.fetch", () => {
 
     // Verify second event (GPH3)
     const gph3Event = result.events[1];
-    expect(gph3Event.kennelTag).toBe("gph3");
+    expect(gph3Event.kennelTags[0]).toBe("gph3");
     expect(gph3Event.runNumber).toBe(1700);
 
     // Verify Marin H3 event (kennel pattern with space)
     const marinEvent = result.events[4];
-    expect(marinEvent.kennelTag).toBe("marinh3");
+    expect(marinEvent.kennelTags[0]).toBe("marinh3");
     expect(marinEvent.runNumber).toBe(292);
 
     vi.restoreAllMocks();
@@ -377,8 +405,8 @@ describe("SFH3Adapter.fetch", () => {
     } as never);
 
     expect(result.events).toHaveLength(2);
-    expect(result.events[0].kennelTag).toBe("sfh3");
-    expect(result.events[1].kennelTag).toBe("gph3");
+    expect(result.events[0].kennelTags[0]).toBe("sfh3");
+    expect(result.events[1].kennelTags[0]).toBe("gph3");
     expect(result.diagnosticContext).toMatchObject({
       rowsFound: 4,
       eventsParsed: 2,
@@ -430,7 +458,7 @@ describe("SFH3Adapter.fetch", () => {
     } as never);
 
     expect(result.events).toHaveLength(1);
-    expect(result.events[0].kennelTag).toBe("SFH3");
+    expect(result.events[0].kennelTags[0]).toBe("SFH3");
     expect(result.diagnosticContext).toMatchObject({
       rowsFound: 2,
       eventsParsed: 1,
@@ -465,7 +493,7 @@ describe("SFH3Adapter.fetch", () => {
 
     // Without skipPatterns, the row is emitted (falls back to defaultKennelTag)
     expect(result.events).toHaveLength(1);
-    expect(result.events[0].kennelTag).toBe("sfh3");
+    expect(result.events[0].kennelTags[0]).toBe("sfh3");
     expect(result.diagnosticContext).toMatchObject({ skippedPattern: 0 });
 
     vi.restoreAllMocks();
@@ -495,7 +523,7 @@ describe("SFH3Adapter.fetch", () => {
     } as never);
 
     expect(result.events).toHaveLength(1);
-    expect(result.events[0].kennelTag).toBe("sfh3");
+    expect(result.events[0].kennelTags[0]).toBe("sfh3");
 
     vi.restoreAllMocks();
   });
@@ -688,7 +716,7 @@ describe("isGenericSFH3Title", () => {
   it("does not classify `Campout #5` or other descriptive `{word} #N` titles as generic (Codex PR #557 review)", () => {
     // Without the kennelTag anchor, the earlier heuristic classified any
     // "{single-word} #N" shape as generic. The fix ties the check to the
-    // event's own kennelTag: only titles that literally begin with the tag
+    // event's own kennelTags: [only titles that literally begin with the tag]
     // are candidates for override. "Campout" is a descriptive noun, not
     // the Agnews kennel slug, so its title must survive enrichment.
     expect(isGenericSFH3Title("Campout #5", "agnews")).toBe(false);
@@ -729,7 +757,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
   function buildEvent(overrides: Partial<RawEventData>): RawEventData {
     return {
       date: "2026-04-09",
-      kennelTag: "agnews",
+      kennelTags: ["agnews"],
       sourceUrl: "https://www.sfh3.com/runs/6495",
       ...overrides,
     };
@@ -760,7 +788,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
     const events = [
       buildEvent({
         date: "2026-08-15",
-        kennelTag: "262h3",
+        kennelTags: ["262h3"],
         title: "26.2H3 #7",
         runNumber: 7,
         sourceUrl: "https://www.sfh3.com/runs/6478",
@@ -788,5 +816,208 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(events[0].title).toBe("420 Opening Day Trail, 2026 Edition!");
     vi.restoreAllMocks();
+  });
+});
+
+function buildTrail(overrides: Partial<RawEventData> = {}): RawEventData {
+  return {
+    date: "2026-05-15",
+    kennelTags: ["sfh3"],
+    title: "SFH3: Friday Turkey / Eagle Run & Pub Crawl",
+    sourceUrl: "https://www.sfh3.com/runs/6485",
+    startTime: "18:00",
+    ...overrides,
+  };
+}
+function buildUmbrella(overrides: Partial<RawEventData> = {}): RawEventData {
+  return {
+    date: "2026-05-14",
+    endDate: "2026-05-17",
+    kennelTags: ["sfh3"],
+    title: "Bay 2 Blackout 2026",
+    description: "Weekend campout — registration at sfh3.com/events/134, lodging info attached.",
+    sourceUrl: "https://www.sfh3.com/events/134",
+    ...overrides,
+  };
+}
+
+describe("markSFH3SeriesMembership (#1560)", () => {
+  it("tags umbrella + same-kennel trails in the window with shared seriesId", () => {
+    const events = [
+      buildUmbrella(),
+      buildTrail({ date: "2026-05-15" }),
+      buildTrail({ date: "2026-05-16", sourceUrl: "https://www.sfh3.com/runs/6490", startTime: "11:30" }),
+      buildTrail({ date: "2026-05-17", sourceUrl: "https://www.sfh3.com/runs/6488", startTime: "08:00" }),
+    ];
+    markSFH3SeriesMembership(events); // mutates in place; void return
+    expect(events.map((e) => e.seriesId)).toEqual([
+      "sfh3-event-134", "sfh3-event-134", "sfh3-event-134", "sfh3-event-134",
+    ]);
+    // Only the umbrella carries the explicit parent flag.
+    expect(events[0].seriesParent).toBe(true);
+    expect(events.slice(1).every((e) => e.seriesParent !== true)).toBe(true);
+    // Rich description preserved on the parent (was being dropped pre-#1560).
+    expect(events[0].description).toMatch(/registration|lodging/);
+  });
+
+  it("does not tag a trail outside the umbrella's [date, endDate] window", () => {
+    const events = [
+      buildUmbrella({ endDate: "2026-05-17" }),
+      buildTrail({ date: "2026-05-20", sourceUrl: "https://www.sfh3.com/runs/9999" }),
+    ];
+    markSFH3SeriesMembership(events);
+    expect(events[0].seriesId).toBe("sfh3-event-134");
+    expect(events[1].seriesId).toBeUndefined();
+  });
+
+  // PR D.2 (#1560) — sibling-kennel trails in window DO get linked. The SFH3
+  // iCal feed is pre-filtered to SF Bay kennels via `kennels=all`, so any
+  // `/runs/N` trail inside an umbrella's `[date, endDate]` window IS a
+  // participating sibling — regardless of kennel tag. BAWC5 (June 19–21) is
+  // the canonical real-world case: umbrella is SFH3, children are MarinH3 /
+  // SVH3 / EBH3 trails. Before PR D the `sharesKennel` filter rejected them
+  // and the trails rendered as 3 unrelated standalone cards.
+  it("tags sibling-kennel trails inside the umbrella's window (PR D.2 / BAWC5 fix)", () => {
+    const siblingTrail = buildTrail({
+      date: "2026-05-15",
+      kennelTags: ["gph3"],
+      sourceUrl: "https://www.sfh3.com/runs/6500",
+    });
+    const events = [siblingTrail, buildUmbrella()];
+    markSFH3SeriesMembership(events);
+    expect(siblingTrail.seriesId).toBe("sfh3-event-134");
+    expect(events[1].seriesId).toBe("sfh3-event-134");
+  });
+
+  it("tags BAWC5-style 3-sibling-kennel weekend (MarinH3 / SVH3 / EBH3) under SFH3 umbrella", () => {
+    const umbrella = buildUmbrella({
+      date: "2026-06-19",
+      endDate: "2026-06-21",
+      sourceUrl: "https://www.sfh3.com/events/133",
+      title: "Fifth Anal Bay Area Weekend Campout (BAWC5)",
+      kennelTags: ["sfh3"],
+    });
+    const friday = buildTrail({
+      date: "2026-06-19",
+      kennelTags: ["marinh3"],
+      sourceUrl: "https://www.sfh3.com/runs/7001",
+    });
+    const saturday = buildTrail({
+      date: "2026-06-20",
+      kennelTags: ["svh3"],
+      sourceUrl: "https://www.sfh3.com/runs/7002",
+    });
+    const sunday = buildTrail({
+      date: "2026-06-21",
+      kennelTags: ["ebh3"],
+      sourceUrl: "https://www.sfh3.com/runs/7003",
+    });
+    markSFH3SeriesMembership([friday, saturday, sunday, umbrella]);
+    expect([friday.seriesId, saturday.seriesId, sunday.seriesId]).toEqual([
+      "sfh3-event-133", "sfh3-event-133", "sfh3-event-133",
+    ]);
+    expect(umbrella.seriesParent).toBe(true);
+  });
+
+  // CodeRabbit review on PR D — overlapping umbrellas disambiguation. Live
+  // SFH3 publishes one umbrella per weekend so this branch fires ~never,
+  // but defense-in-depth: if two umbrellas' date windows overlap, the
+  // trail's kennel-tag determines which umbrella wins. No kennel overlap →
+  // null (fail loud, don't silently re-parent the wrong trail).
+  it("disambiguates overlapping umbrellas by trail's kennel overlap", () => {
+    const sfh3Umbrella = buildUmbrella({
+      date: "2026-06-19",
+      endDate: "2026-06-21",
+      sourceUrl: "https://www.sfh3.com/events/133",
+      kennelTags: ["sfh3"],
+    });
+    const barh3Umbrella = buildUmbrella({
+      date: "2026-06-19",
+      endDate: "2026-06-21",
+      sourceUrl: "https://www.sfh3.com/events/201",
+      kennelTags: ["barh3"],
+    });
+    const barTrail = buildTrail({
+      date: "2026-06-20",
+      kennelTags: ["barh3"],
+      sourceUrl: "https://www.sfh3.com/runs/7010",
+    });
+    markSFH3SeriesMembership([barTrail, sfh3Umbrella, barh3Umbrella]);
+    expect(barTrail.seriesId).toBe("sfh3-event-201");
+  });
+
+  it("leaves trail untagged when overlapping umbrellas have no kennel overlap (fail loud)", () => {
+    const sfh3Umbrella = buildUmbrella({
+      date: "2026-06-19",
+      endDate: "2026-06-21",
+      sourceUrl: "https://www.sfh3.com/events/133",
+      kennelTags: ["sfh3"],
+    });
+    const barh3Umbrella = buildUmbrella({
+      date: "2026-06-19",
+      endDate: "2026-06-21",
+      sourceUrl: "https://www.sfh3.com/events/201",
+      kennelTags: ["barh3"],
+    });
+    const marinTrail = buildTrail({
+      date: "2026-06-20",
+      kennelTags: ["marinh3"], // neither umbrella's kennel
+      sourceUrl: "https://www.sfh3.com/runs/7011",
+    });
+    markSFH3SeriesMembership([marinTrail, sfh3Umbrella, barh3Umbrella]);
+    expect(marinTrail.seriesId).toBeUndefined();
+  });
+
+  it("attaches co-hosted umbrella's trails for EACH co-host kennel", () => {
+    const cohostedUmbrella = buildUmbrella({ kennelTags: ["sfh3", "barh3"] });
+    const sfh3Trail = buildTrail({ date: "2026-05-15", kennelTags: ["sfh3"] });
+    const barh3Trail = buildTrail({
+      date: "2026-05-16",
+      kennelTags: ["barh3"],
+      sourceUrl: "https://www.sfh3.com/runs/6600",
+    });
+    markSFH3SeriesMembership([sfh3Trail, barh3Trail, cohostedUmbrella]);
+    expect(sfh3Trail.seriesId).toBe("sfh3-event-134");
+    expect(barh3Trail.seriesId).toBe("sfh3-event-134");
+  });
+
+  it("is case-insensitive on kennelTags (iCal emits 'SFH3', HTML emits 'sfh3')", () => {
+    const trail = buildTrail({ kennelTags: ["SFH3"] });
+    const umbrella = buildUmbrella({ kennelTags: ["sfh3"] });
+    markSFH3SeriesMembership([trail, umbrella]);
+    expect(trail.seriesId).toBe("sfh3-event-134");
+  });
+
+  it("leaves the input untouched when there are no /events/ umbrellas", () => {
+    const events = [buildTrail()];
+    markSFH3SeriesMembership(events);
+    expect(events[0].seriesId).toBeUndefined();
+  });
+
+  it("ignores events without sfh3.com sourceUrls", () => {
+    const otherSourced: RawEventData = {
+      date: "2026-05-14",
+      kennelTags: ["sfh3"],
+      title: "Bay 2 Blackout 2026",
+      sourceUrl: "https://example.com/events/134",
+    };
+    markSFH3SeriesMembership([buildTrail(), otherSourced]);
+    expect(otherSourced.seriesId).toBeUndefined();
+  });
+
+  it("preserves an umbrella with no in-window trails as a standalone (no children)", () => {
+    const standalone = buildUmbrella({
+      date: "2026-08-01",
+      endDate: "2026-08-03",
+      sourceUrl: "https://www.sfh3.com/events/200",
+      title: "BAWC5 Campout",
+    });
+    markSFH3SeriesMembership([buildTrail({ date: "2026-05-15" }), standalone]);
+    // Umbrella keeps its own seriesId + parent flag + endDate even with zero
+    // matched children — UI renders it as a Madison-style "weekend, no trails
+    // visible" date-range card. The May 15 trail stays untagged.
+    expect(standalone.seriesId).toBe("sfh3-event-200");
+    expect(standalone.seriesParent).toBe(true);
+    expect(standalone.endDate).toBe("2026-08-03");
   });
 });

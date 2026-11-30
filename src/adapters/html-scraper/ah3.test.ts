@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import {
@@ -22,7 +22,7 @@ vi.mock("@/pipeline/structure-hash", () => ({
 const { safeFetch } = await import("@/adapters/safe-fetch");
 const mockedSafeFetch = vi.mocked(safeFetch);
 
-const SOURCE_URL = "https://ah3.nl/nextruns/";
+const SOURCE_URL = "https://ah3.nl/nextrun/";
 const PREVIOUS_URL = "https://ah3.nl/previous/";
 
 function makeSource(overrides?: Partial<Source>): Source {
@@ -60,7 +60,7 @@ function mockFetchResponses(upcomingHtml: string, previousHtml: string) {
   });
 }
 
-// Real HTML fixture — mirrors the structure of ah3.nl/nextruns/
+// Real HTML fixture — mirrors the structure of ah3.nl/nextrun/
 const FIXTURE_HTML = `<html><body><div class="entry-content">
 <style>mark { background-color: lightgrey; color: black; }</style>
 <hr class="wp-block-separator"/>
@@ -146,7 +146,7 @@ describe("parseEventSection — DOM-based event parsing", () => {
     expect(event!.date).toBe("2026-04-12");
     expect(event!.startTime).toBe("12:45");
     expect(event!.location).toBe("Near Station Lelylaan");
-    expect(event!.kennelTag).toBe("ah3-nl");
+    expect(event!.kennelTags[0]).toBe("ah3-nl");
   });
 
   it("extracts description text between header and ___good_to_know (#563)", () => {
@@ -181,6 +181,54 @@ describe("parseEventSection — DOM-based event parsing", () => {
     expect(event!.location).toContain("Shenanigans");
     expect(event!.locationStreet).toContain("Brouwersgracht 72-2");
     expect(event!.locationStreet).toContain("1013 GX");
+  });
+});
+
+// ── #2311: teaser-banner conflation (current ah3.nl markup, no <p id>) ──
+
+describe("parseEventSection — teaser/run-block binding (#2311)", () => {
+  // A section that over-collects a teaser block (its own date + venue, NO
+  // "Run №") followed by the real numbered run, with NO <p id> (current markup).
+  const SECTION_HTML = `<div class="sec"><div>
+    <p><font size=5><b>We Have A Run Tomorrow &#8211; Just Another BirthDay Party</b></font></p>
+    <p>by <b>Dick In The Dyke</b><br/>
+    <b>Saturday 27 June, 2026</b> at <b>17:00</b> hrs<br/>
+    <b>Her Place</b><br/>24 Seranggracht, Amsterdam, 1019 PM</p>
+    <p><font size=5><b>Bubbles &#038; Beers</b></font></p>
+    <p>Run № <b>1486</b> by <b>Middle Spoon &#038; Off The Rails</b><br/>
+    <b>Sunday 28 June, 2026</b> at <b>15:00</b> hrs<br/>
+    <b>Rooseveltlaan 164, Amsterdam</b></p>
+  </div></div>`;
+
+  it("does NOT let the teaser block borrow the next run's number + hares", () => {
+    const $ = cheerio.load(SECTION_HTML);
+    const event = parseEventSection($("div.sec"), $, SOURCE_URL);
+    expect(event).not.toBeNull();
+    // Teaser owns the FIRST date/venue; it has no Run № of its own → undefined.
+    expect(event!.runNumber).toBeUndefined();
+    expect(event!.date).toBe("2026-06-27");
+    expect(event!.startTime).toBe("17:00");
+    expect(event!.location).toBe("Her Place");
+    expect(event!.hares).toBeUndefined(); // must NOT be "Middle Spoon..."
+    // Teaser banner prefix stripped from the title.
+    expect(event!.title).toBe("Just Another BirthDay Party");
+  });
+
+  it("binds title/location/start-time to the Run № block when the section starts with it", () => {
+    const RUN_HTML = `<div class="sec"><div>
+      <p><font size=5><b>Bubbles &#038; Beers</b></font></p>
+      <p>Run № <b>1486</b> by <b>Middle Spoon &#038; Off The Rails</b><br/>
+      <b>Sunday 28 June, 2026</b> at <b>15:00</b> hrs<br/>
+      <b>Rooseveltlaan 164, Amsterdam</b></p>
+    </div></div>`;
+    const $ = cheerio.load(RUN_HTML);
+    const event = parseEventSection($("div.sec"), $, SOURCE_URL);
+    expect(event!.runNumber).toBe(1486);
+    expect(event!.title).toBe("AH3 #1486 — Bubbles & Beers");
+    expect(event!.date).toBe("2026-06-28");
+    expect(event!.startTime).toBe("15:00");
+    expect(event!.location).toBe("Rooseveltlaan 164, Amsterdam");
+    expect(event!.hares).toBe("Middle Spoon & Off The Rails");
   });
 });
 
@@ -261,7 +309,7 @@ describe("extractEventsFromGallery", () => {
     expect(events[0].hares).toBe("War 'n Piece & MiaB");
     expect(events[0].description).toContain("Birthday run from Haarlem");
     expect(events[0].description).not.toContain("<b>");
-    expect(events[0].kennelTag).toBe("ah3-nl");
+    expect(events[0].kennelTags[0]).toBe("ah3-nl");
     // sourceUrl should come from the tile's per-event href, not the listing page
     expect(events[0].sourceUrl).toContain("publiceventid=abc");
   });
@@ -306,8 +354,15 @@ describe("special events without Run №", () => {
 describe("AH3Adapter", () => {
   const adapter = new AH3Adapter();
 
+  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("fetches upcoming + previous pages and deduplicates by run number", async () => {
@@ -336,6 +391,20 @@ describe("AH3Adapter", () => {
     // Run 1475 only in previous
     const run1475 = result.events.filter((e) => e.runNumber === 1475);
     expect(run1475).toHaveLength(1);
+  });
+
+  it.each([
+    { url: "https://ah3.nl/nextrun/", label: "current /nextrun/" },
+    { url: "https://ah3.nl/nextruns/", label: "legacy /nextruns/" },
+  ])("derives previousUrl → /previous/ from $label when config.previousUrl is unset", async ({ url }) => {
+    // Fallback path (no config.previousUrl). The derivation regex must be
+    // anchored + plural-aware so the legacy `/nextruns/` doesn't yield
+    // `/previous/s/` (#2573 review).
+    mockFetchResponses("<html><body></body></html>", "<html><body></body></html>");
+    await adapter.fetch(makeSource({ url, config: {} }));
+    const requestedUrls = mockedSafeFetch.mock.calls.map((c) => c[0]);
+    expect(requestedUrls[0]).toBe(url); // upcoming fetched first
+    expect(requestedUrls[1]).toBe("https://ah3.nl/previous/"); // derived previous
   });
 
   it("handles fetch failure on upcoming page", async () => {

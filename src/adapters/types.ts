@@ -1,24 +1,99 @@
 import type { SourceType, Source } from "@/generated/prisma/client";
+import type { WeekdayShiftConfig } from "./utils";
 
 /** Raw event data extracted from a source before kennel resolution or deduplication */
 export interface RawEventData {
   date: string; // YYYY-MM-DD
-  kennelTag: string; // Kennel identifier — use kennelCode (e.g. "nych3", "bfm") for stable resolution
+  /**
+   * Kennel identifiers — use kennelCode (e.g. "nych3", "bfm") for stable
+   * resolution. Always at least one entry; multi-kennel co-hosted events
+   * (#1023) emit multiple. The first resolved tag becomes the primary
+   * EventKennel; the rest become co-host secondaries.
+   */
+  kennelTags: string[];
   runNumber?: number | null; // null = explicit clear signal (e.g. HC eventNumber=0 for socials)
   title?: string;
   description?: string | null; // null = explicit clear signal (see merge.ts UPDATE path)
-  hares?: string;
-  location?: string;
-  locationStreet?: string; // Full street address (multi-line address blocks)
+  /**
+   * Short badge label for shared-sheet sub-events — e.g. an MH3 sheet row
+   * whose Group cell reads "MH3 - Bayern Nash Hash" emits
+   * `eventLabel: "Bayern Nash Hash"`. Surfaces as a Badge chip on the event
+   * card. Tri-state: `undefined` = preserve existing, `null` = explicit clear,
+   * string = overwrite. See #1624.
+   */
+  eventLabel?: string | null;
+  /**
+   * Hare names. `undefined` = no signal (preserve existing). `null` =
+   * explicit clear (overwrite stale `haresText`). Adapters that detect a
+   * known placeholder ("Hare required!", "Hares Needed") should emit `null`
+   * so the merge pipeline scrubs previously stored hare text.
+   */
+  hares?: string | null;
+  /**
+   * Display location. `undefined` = preserve existing. `null` = explicit
+   * clear (e.g., a row whose location cell turned out to be a joint-run note
+   * not a venue — Auckland Hussies #1516).
+   */
+  location?: string | null;
+  /**
+   * Street address (multi-line address blocks). Tri-state matching `location`:
+   * undefined = preserve existing, null = explicit clear, string = overwrite.
+   * The fingerprint includes this via a gated spread so an adapter that
+   * newly emits or clears the street re-fingerprints — without triggering a
+   * global re-merge wave for events that never had the field (#1579
+   * follow-up; same gating pattern as `endDate`).
+   */
+  locationStreet?: string | null;
+  /**
+   * Google Calendar `recurringEventId`: set only when the item is an instance of
+   * a repeating event. Downstream status logic reads it as
+   * `rawData->>'recurringSeriesId'` to tell a schedule projection (repeating
+   * instance with no hares or run number) from a posted run. Fingerprinted via a
+   * gated spread, so events without it hash exactly as before.
+   *
+   * `""` marks an override of a non-repeating event: its id looks like an
+   * instance's, and rows stored with no key at all are read by that id
+   * (`PRE_MARKER_GCAL_INSTANCE_SQL` in src/pipeline/kennel-evidence.ts).
+   */
+  recurringSeriesId?: string;
   locationUrl?: string; // Google Maps or other maps URL
   latitude?: number;
   longitude?: number;
   startTime?: string | null; // HH:MM (local time); null = explicit clear signal
   endTime?: string | null; // HH:MM (local time); null = explicit clear signal
   cost?: string | null; // Free-form cost text; null = explicit clear signal
+  /** Verbatim trail-length string from the source ("3-5 Miles", "2.69 (miles)"). */
+  trailLengthText?: string | null;
+  /** Parsed lower bound in miles. Equal to max when source is fixed (e.g. "2.69" → both 2.69). */
+  trailLengthMinMiles?: number | null;
+  /** Parsed upper bound in miles. Distinct from min only for ranges ("3-5 Miles" → 3, 5). */
+  trailLengthMaxMiles?: number | null;
+  /** Shiggy Scale 1–5 (user-facing label "Shiggy Level"). Adapter-validated range. */
+  difficulty?: number | null;
+  /** Trail layout description, verbatim ("A to A", "A to B", "Live Hare", etc.). */
+  trailType?: string | null;
+  /** Whether dogs are welcome. null = label found but unparseable; clears stale value. */
+  dogFriendly?: boolean | null;
+  /** Pre-event meetup venue/time, free-form text. */
+  prelube?: string | null;
   sourceUrl?: string;
   externalLinks?: { url: string; label: string }[]; // Additional links (creates EventLink records)
-  seriesId?: string; // Groups multi-day events (e.g., Hash Rego event slug)
+  seriesId?: string; // Groups multi-day events (e.g., Hash Rego event slug, SFH3 "sfh3-event-N")
+  /**
+   * Last day of a multi-day event (YYYY-MM-DD), inclusive. Set on:
+   *  - series PARENT umbrellas spanning N child days (with `seriesParent: true`)
+   *  - single-row date-range events with no children (one-registration weekend
+   *    campouts — MadisonH3 case)
+   * Omit for single-day events. Stored as `Event.endDate` on the canonical row.
+   */
+  endDate?: string;
+  /**
+   * Explicit "this raw is the series parent" marker for adapters that emit a
+   * standalone umbrella event alongside per-day children (SFH3 `/events/N`).
+   * Hash Rego doesn't set this; merge.ts falls back to earliest-by-date for
+   * groups where no raw is explicitly marked.
+   */
+  seriesParent?: boolean;
   /**
    * ISO-2 country code override used for geocoding region bias.
    * Set by adapters when a single event runs outside the kennel's home country
@@ -28,6 +103,59 @@ export interface RawEventData {
    * want Google to search globally instead of snapping to the kennel's country.
    */
   countryOverride?: string;
+  /**
+   * Adapter-emitted signal that any previously stored coordinates for this
+   * canonical event are stale and must be re-resolved from `location` text.
+   * Bypasses `resolveCoords`' existingCoords cache short-circuit (which
+   * normally returns stored coords whenever `locationUrl` is unchanged) and
+   * — when no fresh coords resolve — clears the stored lat/lng on UPDATE.
+   *
+   * Set by adapters that emit `latitude: undefined` / `longitude: undefined`
+   * specifically because the upstream API returned bad fallback coords
+   * (e.g. Harrier Central's region-default geocoder failure pin). Without
+   * this flag, the cache short-circuit keeps the stored bad pin forever
+   * since the adapter has no `locationUrl` to differ on (#957).
+   */
+  dropCachedCoords?: boolean;
+}
+
+/**
+ * Opt-in per-source config knobs read off `Source.config` (a JSON column).
+ * This is a partial, additive view — adapters read only the fields they
+ * support, so unrelated config keys (kennelPatterns, columns, etc.) coexist.
+ */
+export interface SourceConfig {
+  /**
+   * Remap a scraped occurrence from the weekday the source *publishes* to the
+   * weekday the kennel *actually* runs (#1006/#960). Consumed by the BCH3
+   * adapter via {@link applyWeekdayShift}; gated per-source — sources that
+   * don't set it are unaffected.
+   */
+  weekdayShift?: WeekdayShiftConfig;
+}
+
+/**
+ * A single "silently skip" rule (#1739). Drops a matched event at the ingest
+ * boundary (`scrape.ts`, before it becomes a RawEvent) with no
+ * `SOURCE_KENNEL_MISMATCH` alert — for intentional, known source pollution
+ * (admin notes, "no run" holiday rows, platform-departure posts, sister-kennel
+ * events that have their own source). Per-source config lives in
+ * `Source.config.silentlySkipPatterns`. The same shape backs the global
+ * built-in rule sets in `skip-rules.ts` (medical / platform-departure /
+ * farewell) so config and adapter heuristics share one matcher.
+ */
+export interface SilentSkipRule {
+  /** Regex string; compiled case-insensitive. Must be ReDoS-safe. */
+  pattern: string;
+  /** Which RawEventData field to test. Default `"title"`. */
+  field?: "title" | "description" | "location" | "hares";
+  /**
+   * When true, the skip is suppressed if the event carries a hash-confirming
+   * signal (a real `runNumber`, `hares`, or the word "hash" in the title).
+   * Mirrors the MEDICAL_TITLE_PATTERNS gate so a real "Sleep Study Trail" with
+   * a hare still ingests. Default false (unconditional drop).
+   */
+  unlessHashSignal?: boolean;
 }
 
 /** Structured parse error with row-level context (Phase 2A) */
@@ -77,21 +205,83 @@ export interface AiRecoverySummary {
   results: RecoveryResult[]; // Detailed results for each recovery
 }
 
+/**
+ * How far an adapter's multi-page walk got (per-kennel pages, WordPress post
+ * pages, calendar months). `scrape.ts` keeps reconcile off anything the walk
+ * didn't read, because a run missing from a partial fetch was not removed.
+ *
+ * Reconcile reads only `ScrapeResult.pagination`. Spread the same object into
+ * `diagnosticContext` so the values also reach ScrapeLog and the admin views.
+ */
+export interface PaginationOutcome {
+  /** Pages that failed to fetch. Non-zero suppresses reconcile unless `failedKennelSlugs` names them all. */
+  kennelPageFetchErrors: number;
+  /**
+   * Why the walk stopped short, or null if it reached the end. A non-empty
+   * string suppresses reconcile, so leave it null on a clean end.
+   */
+  kennelPagesStopReason: string | null;
+  /**
+   * For adapters that fetch one page per kennel: the kennels whose page failed.
+   * When these account for every failure, `scrape.ts` narrows reconcile to the
+   * kennels that were read instead of skipping it. Anything in `errors[]` still
+   * skips reconcile for the whole source.
+   */
+  failedKennelSlugs?: string[];
+}
+
 /** Result of a single adapter scrape run */
 export interface ScrapeResult {
   events: RawEventData[];
   errors: string[]; // Legacy flat errors (kept for backwards compat)
   errorDetails?: ErrorDetails; // Phase 2A: Structured error breakdown
   structureHash?: string; // HTML structural fingerprint (HTML adapters only)
+  pagination?: PaginationOutcome; // Set by multi-page adapters; gates reconcile
   diagnosticContext?: Record<string, unknown>; // Phase 3B: Per-adapter metadata
   aiRecovery?: AiRecoverySummary; // AI recovery results (populated by scrape pipeline)
+  heldEvents?: HeldEvent[]; // Found but not published: identity signals disagree
   sampleRows?: string[][]; // First 10 raw CSV rows from first tab (Google Sheets only — for AI column detection)
 }
 
 /** All adapters implement this interface */
 export interface SourceAdapter {
   type: SourceType;
-  fetch(source: Source, options?: { days?: number; kennelSlugs?: string[] }): Promise<ScrapeResult>;
+  fetch(source: Source, options?: AdapterFetchOptions): Promise<ScrapeResult>;
+}
+
+/** Options the scrape pipeline passes to `SourceAdapter.fetch`. */
+export interface AdapterFetchOptions {
+  days?: number;
+  /** HASHREGO: the Hash Rego accounts to scrape (SourceKennel.externalSlug). */
+  kennelSlugs?: string[];
+  /**
+   * HASHREGO: upper-cased account slug → kennelCode, from the same SourceKennel
+   * rows. Events are filed under the account's kennel rather than the detail
+   * page's host display name. Slugs linked to more than one kennel are left out.
+   */
+  kennelCodesBySlug?: Record<string, string>;
+}
+
+/**
+ * An event an adapter found but did not publish because two identity signals
+ * disagree (HASHREGO: the account slug maps to one kennel, the host display
+ * name resolves to another). Surfaced as a SOURCE_KENNEL_MISMATCH alert.
+ */
+export interface HeldEvent {
+  /** The kennel the source mapping files it under. */
+  mappedKennelCode: string;
+  /** The conflicting signal, e.g. the detail page's host display name. */
+  conflictingTag: string;
+  /** The account / external slug the event came from. */
+  accountSlug: string;
+  /**
+   * Every kennel tag the event's rows could already be published under: the
+   * mapped code, the conflicting tag, and any per-day sibling kennels. Reconcile
+   * leaves all of them alone while the event is held.
+   */
+  kennelTags: string[];
+  sourceUrl?: string;
+  date?: string;
 }
 
 /** Result of the merge pipeline processing */
@@ -110,4 +300,10 @@ export interface MergeResult {
   mergeErrorDetails?: Array<{ fingerprint?: string; reason: string }>; // Phase 2A: Structured merge errors
   sampleBlocked?: EventSample[]; // Phase 2B: 3-5 example blocked events
   sampleSkipped?: EventSample[]; // Phase 2B: 3-5 example skipped events
+  /** Rows dropped because their kennel has an archive cutoff after the row's date (onboarding backfill design 6.5). */
+  archiveCutoffDropped?: number;
+  /** Rows dropped because they carry the run number of an archive-only event within 30 days (design 6.5). */
+  archiveCorrectionSkipped?: number;
+  /** The two counts above, per resolved kennel id. */
+  archiveDropsByKennel?: Record<string, { cutoff: number; correction: number }>;
 }
