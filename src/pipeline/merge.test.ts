@@ -4843,6 +4843,34 @@ describe("fuzzy ±48h cross-source dedup (#990)", () => {
     expect(canonicalPromotion).toBeDefined();
   });
 
+  it("lower-trust enrichment composes dateUtc on the matched event's own date (#3084)", async () => {
+    // A lower-trust raw one day off fuzzy-matches a trust-8 event with no
+    // start time. Enrichment fills startTime but never moves the date, so
+    // dateUtc must land on the event's date (08-13), not the raw's (08-14).
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([existingFuzzyRow({ trustLevel: 8, startTime: null })] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_existing"));
+
+    await processRawEvents("src_hashrego", [
+      buildRawEvent({
+        date: "2026-08-14",
+        title: "Invihash 2026: The Drunk Ages",
+        sourceUrl: "https://hashrego.com/event/123",
+        startTime: "15:00",
+        location: "Richmond, VT",
+      }),
+    ]);
+
+    const enrichCall = mockEventUpdate.mock.calls.find(
+      (call: unknown[]) => (call[0] as { data?: { startTime?: string } }).data?.startTime === "15:00",
+    );
+    expect(enrichCall).toBeDefined();
+    const data = (enrichCall![0] as { data: Record<string, unknown> }).data;
+    expect(data).not.toHaveProperty("date");
+    const expected = composeUtcStart(new Date("2026-08-13T12:00:00Z"), "15:00", data.timezone as string);
+    expect((data.dateUtc as Date).toISOString()).toBe(expected!.toISOString());
+  });
+
   it("does NOT merge when candidate already has a RawEvent from the same source (#1040 review)", async () => {
     // Single source emitting back-to-back trails on adjacent days (e.g.
     // generic-titled weekend bash with no run numbers) must not collapse —

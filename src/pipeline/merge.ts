@@ -834,7 +834,6 @@ async function refreshExistingEvent(
   // startTime shows (h5-hi showed 17:30 with a dateUtc of 03:15Z). Compose on
   // the event's own date too: a cross-window match can move Event.date away
   // from this raw's date. No stored time means nothing to compose.
-  // TODO(#3084): composeUtcStart picks the wrong month near Paraguay DST.
   const composedUtc = composeUtcStart(
     existingEvent?.date ?? eventDate,
     existingEvent?.startTime,
@@ -2247,7 +2246,6 @@ async function upsertCanonicalEvent(
       // from the raw alone reset dateUtc to UTC noon while startTime kept its
       // value: 215 prod events showed 8 AM-ish times (2026-11-20). An explicit
       // null clears the time, and noon is then right.
-      // TODO(#3084): composeUtcStart picks the wrong month near Paraguay DST.
       const updateDateUtc = composeUtcStart(eventDate, effectiveStartTime, timezone) ?? eventDate;
 
       const updated = await prisma.event.update({
@@ -2380,8 +2378,8 @@ async function upsertCanonicalEvent(
     // data set by the higher-trust primary source. Sanitizers that return
     // null (e.g. placeholder "TBD" values) are excluded from the payload so
     // we don't write null over null and trigger a redundant DB round-trip.
-    // dateUtc is intentionally NOT updated here — it stays at noon UTC by
-    // design (CLAUDE.md Appendix F.4); startTime is a display-only string.
+    // The only dateUtc write here is the recompose when this branch fills a
+    // missing startTime (#1654, below); the event keeps its date.
     else {
       const enrichData: Record<string, unknown> = {};
       if (!existingEvent.description && event.description) {
@@ -2496,16 +2494,17 @@ async function upsertCanonicalEvent(
         enrichData.startTime = event.startTime;
         // #1654: keep dateUtc in sync with the newly-enriched startTime.
         // When the higher-trust primary lacks a startTime, dateUtc is
-        // initially set to noon-UTC (the eventDate fallback) and the upper
-        // branch's "dateUtc intentionally NOT updated here" comment keeps
-        // that stable on enrichment for non-time fields. But the moment we
+        // initially set to noon-UTC (the eventDate fallback), and enriching
+        // other fields leaves it there. But the moment we
         // backfill startTime, the noon-UTC anchor goes stale: the hareline
         // card formats `dateUtc` directly via formatTimeInZone (renders the
         // noon value), while the detail panel recomposes from startTime+tz
         // and renders the real time — producing the SeaMon Trail #556
         // card/detail mismatch (card 5:00 AM PDT vs. detail 5:30 PM PDT).
         // Recompose here so both render paths agree.
-        const enrichedComposed = composeUtcStart(eventDate, event.startTime, timezone);
+        // Compose on the event's own date: this branch never moves it, and a
+        // fuzzy-window match leaves it a day or two from this raw's (#3084).
+        const enrichedComposed = composeUtcStart(existingEvent.date ?? eventDate, event.startTime, timezone);
         if (enrichedComposed) {
           enrichData.dateUtc = enrichedComposed;
           // Always write timezone alongside dateUtc so the two stay in sync
