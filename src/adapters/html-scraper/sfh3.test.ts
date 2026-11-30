@@ -307,12 +307,12 @@ describe("SFH3Adapter.fetch", () => {
   ];
 
   it("parses sample HTML and returns events", async () => {
-    // Mock the hareline fetch + the detail-page enrichment fetches (empty body so
-    // parseSFH3DetailPage returns nothing and event titles aren't overridden).
+    // Mock the hareline fetch + the detail-page enrichment fetches (a run page
+    // with no fields, so event titles aren't overridden).
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("/runs/")) {
-        return new Response("<html></html>", { status: 200 });
+        return new Response('<html><body><label for="run_day_date">When</label></body></html>', { status: 200 });
       }
       return new Response(SAMPLE_HTML, { status: 200 });
     });
@@ -778,6 +778,16 @@ describe("enrichSFH3Events — run-page fields (#3130–#3133)", () => {
     expect(events[0].title).toBe("Agnews #1528");
   });
 
+  it("records a failure and changes nothing when the page isn't a run page", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("<html><body><h1>Sign in</h1></body></html>", { status: 200 }),
+    );
+    const events = [run({ date: "2026-12-03", title: "Agnews Run #1529", description: "Hare: Kept" })];
+    const result = await enrichSFH3Events(events, { now });
+    expect(result.failures).toEqual([{ url: "https://www.sfh3.com/runs/6600", message: expect.stringContaining("not a run page") }]);
+    expect(events[0].description).toBe("Hare: Kept");
+  });
+
   it("clears a description the hares deleted from the page (#3132)", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(
       runPage({ title: "Agnews Run #1529", header: headerRow("run_hare", "Hare", "Sign up!") }), { status: 200 },
@@ -855,6 +865,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
         {"@context":"https://schema.org","@type":"Event","name":"Agnews Run #1512","startDate":"2026-04-09T18:30:00-07:00"}
       </script>
     </head><body>
+      <div class="run_title">Agnews Run #1512</div>
       <div class="run-key run_label"><label for="run_comment">Comment</label>:</div>
       <div class="run_content">Bring headlamps.</div>
     </body></html>
@@ -865,7 +876,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
       <script type="application/ld+json">
         {"@context":"https://schema.org","@type":"Event","name":"26.2H3 Run #7","startDate":"2026-08-15T10:00:00-07:00"}
       </script>
-    </head><body></body></html>
+    </head><body><div class="run_title">26.2H3 Run #7</div></body></html>
   `;
 
   function buildEvent(overrides: Partial<RawEventData>): RawEventData {

@@ -6324,6 +6324,8 @@ describe("isRunMarkerOnlyTitle (#3130)", () => {
     ["Agnews Run #1530: Well, Its Beginning To Look A Lot Like FHAC-U", agnews, false],
     ["Agnews Christmas Run", agnews, false],
     ["Run #1528", agnews, false],
+    ["Agnews", agnews, false],
+    ["Agnews Run", agnews, false],
     ["", agnews, false],
   ] as const)("%j → %s", (title, kennel, expected) => {
     expect(isRunMarkerOnlyTitle(title, kennel)).toBe(expected);

@@ -22,19 +22,23 @@ WHERE id = 'cmlrjz08k002dp9m936fal0nw'
   AND name = 'SFH3 MultiHash iCal Feed'
   AND config->'ignoreEndTime' IS NULL;
 
+WITH ical AS (
+  SELECT id FROM "Source" WHERE id = 'cmlrjz08k002dp9m936fal0nw' AND name = 'SFH3 MultiHash iCal Feed'
+)
 UPDATE "Event" AS e
 SET "endTime" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM ical
 WHERE e."endTime" IS NOT NULL
   AND EXISTS (
     SELECT 1 FROM "RawEvent" r
     WHERE r."eventId" = e.id
-      AND r."sourceId" = 'cmlrjz08k002dp9m936fal0nw'
+      AND r."sourceId" = ical.id
       AND r."rawData"->>'endTime' = e."endTime"
   )
   AND NOT EXISTS (
     SELECT 1 FROM "RawEvent" r
     WHERE r."eventId" = e.id
-      AND r."sourceId" <> 'cmlrjz08k002dp9m936fal0nw'
+      AND r."sourceId" <> ical.id
       AND r."rawData"->>'endTime' IS NOT NULL
   );
 

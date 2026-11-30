@@ -28,9 +28,9 @@ import { safeFetch } from "../safe-fetch";
 //   .ics fetch + merge pipeline. Enrichment failures are non-fatal so the
 //   scrape degrades gracefully if sfh3.com gets slower.
 //
-// TODO(future): consult the stored RawEvent (or the page's "Last updated") so
-// unchanged runs skip the fetch. That would drop steady-state cost from ~140
-// fetches/scrape to ~0 and let us shrink BATCH_SIZE back down.
+// Possible later saving: consult the stored RawEvent (or the page's "Last
+// updated") so unchanged runs skip the fetch, dropping steady-state cost from
+// ~140 fetches/scrape to ~0 and letting BATCH_SIZE shrink back down.
 const MAX_ENRICH_PER_SCRAPE = 200;
 /** How many days back enrichment reaches for runs still lacking a name. */
 const RECENT_RUN_DAYS = 14;
@@ -45,6 +45,12 @@ export interface SFH3Detail {
   name?: string;
   /** The page's Cost field ("$6"). */
   cost?: string;
+  /**
+   * Whether this is a run page at all (its "When" field or run title is there).
+   * A login, error or maintenance page served with 200 would otherwise parse
+   * to `description: null` and clear the stored text.
+   */
+  isRunPage: boolean;
   /**
    * Hare(s), Directions, Prelube, On On On and Comment, each as "Label: value"
    * separated by a blank line: the layout of the iCal DESCRIPTION. `null` when
@@ -102,6 +108,7 @@ export function parseSFH3DetailPage(html: string): SFH3Detail {
   }
 
   return {
+    isRunPage: $('label[for="run_day_date"]').length > 0 || $(".run_title").length > 0,
     title,
     name,
     cost: readField($, "run_cost")?.value,
@@ -411,7 +418,12 @@ export async function enrichSFH3Events(
         continue;
       }
       const { html, event } = result.value;
-      if (applyDetailToEvent(event, parseSFH3DetailPage(html))) enriched++;
+      const detail = parseSFH3DetailPage(html);
+      if (!detail.isRunPage) {
+        failures.push({ url: event.sourceUrl, message: "not a run page (no When field or run title)" });
+        continue;
+      }
+      if (applyDetailToEvent(event, detail)) enriched++;
     }
   }
 

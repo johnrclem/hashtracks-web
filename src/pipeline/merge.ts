@@ -1204,7 +1204,7 @@ export function isRunMarkerOnlyTitle(
     kennelData.shortName,
     kennelData.kennelCode,
     ...kennelData.aliases,
-  ]);
+  ], { requireNumber: true });
 }
 
 /**
