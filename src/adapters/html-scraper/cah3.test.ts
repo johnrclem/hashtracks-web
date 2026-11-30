@@ -16,7 +16,10 @@ function nearFutureDate(): { iso: string; titleText: string } {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + 21);
   const iso = d.toISOString().slice(0, 10);
-  const titleText = `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  // Day, month and year, as cah3.net titles write it ("8th March 2025"). A bare
+  // "December 21" reads as December 2021 to chrono, which failed this test on
+  // days whose +21 landed on a two-digit day that looks like a year.
+  const titleText = `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return { iso, titleText };
 }
 

@@ -1744,7 +1744,7 @@ describe("double-header support", () => {
 
     expect(result.restored).toBe(1);
     expect(mockEventUpdate).toHaveBeenCalledWith({
-      where: { id: "evt_cancelled" },
+      where: { id: "evt_cancelled", adminCancelledAt: null },
       data: { status: "CONFIRMED" },
     });
   });
@@ -2541,6 +2541,115 @@ describe("dateUtc follows the start time the event keeps (noon-reset bug, 2026-1
     expect((data.dateUtc as Date).getTime()).toBe(noon("2026-07-02").getTime());
   });
 
+  it("reads every duplicate's canonical Event in one event.findMany (Sentry JAVASCRIPT-NEXTJS-3)", async () => {
+    // Regression: refreshExistingEvent used one event.findUnique per unchanged
+    // event (~150 queries for a 127-event calendar).
+    mockFingerprint
+      .mockReturnValueOnce("fp_a")
+      .mockReturnValueOnce("fp_b")
+      .mockReturnValueOnce("fp_c");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_a" },
+      { id: "raw_b", fingerprint: "fp_b", processed: true, eventId: "evt_b" },
+      { id: "raw_c", fingerprint: "fp_c", processed: true, eventId: "evt_c" },
+    ] as never);
+    const snapshot = (id: string, date: string) => ({
+      id, trustLevel: 5, date: noon(date), dateUtc: null, timezone: null,
+      startTime: null, status: "CONFIRMED", adminCancelledAt: null,
+    });
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in
+        ? [snapshot("evt_a", "2026-04-01"), snapshot("evt_b", "2026-04-02"), snapshot("evt_c", "2026-04-03")]
+        : []) as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-02" }),
+      buildRawEvent({ date: "2026-04-03" }),
+    ]);
+
+    expect(result.skipped).toBe(3);
+    const idCalls = mockEventFindMany.mock.calls.filter(
+      ([args]) => (args as { where?: { id?: { in?: unknown } } })?.where?.id?.in !== undefined,
+    );
+    expect(idCalls).toHaveLength(1);
+    expect(idCalls[0][0]).toMatchObject({ where: { id: { in: ["evt_a", "evt_b", "evt_c"] } } });
+    expect(prisma.event.findUnique).not.toHaveBeenCalled();
+    expect(mockEventUpdate).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a duplicate's Event once this batch has written it", async () => {
+    // Two raws point at one CANCELLED event: the first restores it, so the
+    // second must not act on the stale prefetched status.
+    mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_1" },
+      { id: "raw_b", fingerprint: "fp_b", processed: true, eventId: "evt_1" },
+    ] as never);
+    const row = {
+      id: "evt_1", trustLevel: 5, date: noon("2026-04-01"), dateUtc: null, timezone: null,
+      startTime: null, status: "CANCELLED", adminCancelledAt: null,
+    };
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in ? [row] : []) as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({ ...row, status: "CONFIRMED" } as never);
+    mockEventUpdate.mockResolvedValue({} as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-04-01" }),
+      buildRawEvent({ date: "2026-04-01", title: "variant" }),
+    ]);
+
+    expect(result.restored).toBe(1);
+    expect(mockEventUpdate).toHaveBeenCalledTimes(1);
+    expect(prisma.event.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a duplicate's Event fresh when the batch snapshot has no row for it", async () => {
+    mockFingerprint.mockReturnValueOnce("fp_a");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_missing" },
+    ] as never);
+    mockEventFindMany.mockResolvedValue([] as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({
+      id: "evt_missing", trustLevel: 5, date: noon("2026-04-01"), dateUtc: null, timezone: null,
+      startTime: null, status: "CONFIRMED", adminCancelledAt: null,
+    } as never);
+
+    await processRawEvents("src_1", [buildRawEvent({ date: "2026-04-01" })]);
+
+    expect(prisma.event.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "evt_missing" } }),
+    );
+  });
+
+  it("skips the restore when an admin cancelled the event after the batch snapshot", async () => {
+    // The snapshot says CANCELLED with no lock; by the time of the write an
+    // admin has locked it, so the guarded update matches nothing (P2025).
+    mockFingerprint.mockReturnValueOnce("fp_a");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_a", fingerprint: "fp_a", processed: true, eventId: "evt_1" },
+    ] as never);
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in
+        ? [{
+            id: "evt_1", trustLevel: 5, date: noon("2026-04-01"), dateUtc: null, timezone: null,
+            startTime: null, status: "CANCELLED", adminCancelledAt: null,
+          }]
+        : []) as never);
+    mockEventUpdate.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("No record found", { code: "P2025", clientVersion: "test" }),
+    );
+
+    const result = await processRawEvents("src_1", [buildRawEvent({ date: "2026-04-01" })]);
+
+    expect(mockEventUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "evt_1", adminCancelledAt: null } }),
+    );
+    expect(result.restored).toBe(0);
+    expect(result.eventErrors).toBe(0);
+  });
+
   it("refreshExistingEvent composes from the stored startTime, not the duplicate raw's", async () => {
     // h5-hi: the stored time came from another source, and a refresh from this
     // raw's own time made dateUtc disagree with the time the event shows.
@@ -3150,6 +3259,14 @@ describe("sanitizeTitle", () => {
 // ── sanitizeHares ──
 
 describe("sanitizeHares", () => {
+  it("#3158: clears a pick-up hash, which has no set hare", () => {
+    expect(sanitizeHares("Pick-Up Hash!")).toBeNull();
+    expect(sanitizeHares("pickup hash")).toBeNull();
+    expect(sanitizeHares("Pick Up Hash - it's you!")).toBeNull();
+    expect(sanitizeHares("Pick-up Hash (unless someone volunteers before next Wednesday)")).toBeNull();
+    expect(sanitizeHares("Pick-Up Hash Hounds")).toBe("Pick-Up Hash Hounds");
+  });
+
   it("passes through normal hare names", () => {
     expect(sanitizeHares("Mudflap & Trail Blazer")).toBe("Mudflap & Trail Blazer");
   });
@@ -3660,6 +3777,18 @@ describe("resolveUpdatedTitle", () => {
 // ── sanitizeLocation ──
 
 describe("sanitizeLocation", () => {
+  it("#3124: drops a link in parentheses or markdown, keeping the place", () => {
+    expect(sanitizeLocation("Montgomery Park (https://maps.app.goo.gl/KT3Ku8dFiBg54tuc8)")).toBe("Montgomery Park");
+    expect(sanitizeLocation("Vessel NOLA, [3835 Iberville St New Orleans, LA](https://maps.google.com/x)"))
+      .toBe("Vessel NOLA, 3835 Iberville St New Orleans, LA");
+    // Rows stored before the fix still end in " (" or a half link.
+    expect(sanitizeLocation("Montgomery Park (")).toBe("Montgomery Park");
+    expect(sanitizeLocation("Annunciation Rec Center, [800 Race St, New Orleans, LA 70130]("))
+      .toBe("Annunciation Rec Center, 800 Race St, New Orleans, LA 70130");
+    expect(sanitizeLocation("Trailhead, Renton (47.541007, -122.096222 (")).toBe("Trailhead, Renton");
+    expect(sanitizeLocation("Café (Bar) Mitte")).toBe("Café (Bar) Mitte");
+  });
+
   it("drops 'Start Location TBA' / 'Location TBD' placeholders (plan 5.6, PR A)", () => {
     expect(sanitizeLocation("Start Location TBA")).toBeNull();
     expect(sanitizeLocation("Location TBD")).toBeNull();

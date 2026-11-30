@@ -5,6 +5,7 @@ import type { RawEventData, MergeResult } from "@/adapters/types";
 import { parseUtcNoonDate } from "@/lib/date";
 import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from "@/lib/format";
 import { composeUtcStart } from "@/lib/timezone";
+import { isRecordNotFound } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
@@ -142,6 +143,9 @@ function sanitizeRawFields(event: RawEventData): void {
   }
 }
 
+// "Pick-Up Hash!", or with a comment: "Pick Up Hash - it's you!", "Pick-up Hash (unless …)".
+const PICK_UP_HASH_RE = /^pick[\s-]?up\s+hash(?:[!.]*$|\s*[-–—(])/i;
+
 /**
  * Sanitize hares text: strip placeholders, truncate at boilerplate markers,
  * and cap length at 200 chars with smart truncation at last delimiter.
@@ -165,6 +169,10 @@ export function sanitizeHares(hares: string | undefined | null): string | null {
 
   // Reject single-character values (no real hash name is 1 char — likely a scraping artifact)
   if (h.length === 1) return null;
+
+  // #3158 BARH3 "Hare: Pick-Up Hash!": a pick-up hash has no set hare, the
+  // pack picks one on the day. A statement that there is no hare, not a name.
+  if (PICK_UP_HASH_RE.test(h)) return null;
 
   // #2392 Tacoma H3 — a bare 4-digit year leaked from an "… Analversary (1987)"
   // title parenthetical is never a hare name. Reject as an explicit clear.
@@ -454,6 +462,13 @@ interface MergeContext {
    *  once before the loop; updated in-place when `processNewRawEvent` creates a
    *  new RawEvent so duplicate fingerprints later in the same batch still resolve. */
   existingByFingerprint: Map<string, ExistingRawEventEntry>;
+  /** Snapshots of the canonical Events behind processed duplicates, read in one
+   *  query the first time `refreshExistingEvent` runs (Sentry JAVASCRIPT-NEXTJS-3:
+   *  was one `event.findUnique` per unchanged event, ~150 queries per scrape). */
+  duplicateEventSnapshots?: Map<string, DuplicateEventSnapshot>;
+  /** Events this batch has written through the non-duplicate path. Their
+   *  snapshots may be stale, so `refreshExistingEvent` re-reads them. */
+  eventsWrittenInBatch: Set<string>;
   /** Per-kennel event-cache + write buffers driving the #1287 batching
    *  (one `event.findMany` per kennel touched, one `kennel.updateMany` per
    *  kennel after the loop). Lazily populated by `ensureKennelEventCache`;
@@ -524,6 +539,19 @@ const RAW_EVENT_DEDUP_SELECT = {
 } as const satisfies Prisma.RawEventSelect;
 type ExistingRawEventEntry = Prisma.RawEventGetPayload<{ select: typeof RAW_EVENT_DEDUP_SELECT }>;
 
+/** Event fields `refreshExistingEvent` reads for a processed duplicate. */
+const DUPLICATE_EVENT_SELECT = {
+  id: true,
+  trustLevel: true,
+  date: true,
+  dateUtc: true,
+  timezone: true,
+  startTime: true,
+  status: true,
+  adminCancelledAt: true,
+} as const satisfies Prisma.EventSelect;
+type DuplicateEventSnapshot = Prisma.EventGetPayload<{ select: typeof DUPLICATE_EVENT_SELECT }>;
+
 /** Cap on `WHERE fingerprint IN (...)` size per query — keeps Postgres planner
  *  cost linear and stays well below the 65535 bind-parameter limit. Historical
  *  re-scrapes (e.g. SDH3 ~7649 events) chunk transparently. */
@@ -551,6 +579,47 @@ function precomputeFingerprints(
   return fingerprintByEvent;
 }
 
+/** Split ids into `IN (...)` lists of at most DEDUP_PREFETCH_CHUNK_SIZE. */
+function chunkIds(ids: string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += DEDUP_PREFETCH_CHUNK_SIZE) {
+    chunks.push(ids.slice(i, i + DEDUP_PREFETCH_CHUNK_SIZE));
+  }
+  return chunks;
+}
+
+/** Read, in one query per chunk, every canonical Event a processed duplicate
+ *  in this batch points at. */
+async function prefetchDuplicateEvents(
+  ctx: MergeContext,
+): Promise<Map<string, DuplicateEventSnapshot>> {
+  const ids = [
+    ...new Set(
+      [...ctx.existingByFingerprint.values()]
+        .filter((r) => r.processed && r.eventId)
+        .map((r) => r.eventId as string),
+    ),
+  ];
+  const rows = await Promise.all(
+    chunkIds(ids).map((chunk) =>
+      prisma.event.findMany({ where: { id: { in: chunk } }, select: DUPLICATE_EVENT_SELECT }),
+    ),
+  );
+  return new Map(rows.flat().map((row) => [row.id, row]));
+}
+
+/** The duplicate's canonical Event: from the batch prefetch, or a fresh read
+ *  when this batch already wrote it (or it was created after the prefetch). */
+async function loadDuplicateEvent(
+  eventId: string,
+  ctx: MergeContext,
+): Promise<DuplicateEventSnapshot | null> {
+  ctx.duplicateEventSnapshots ??= await prefetchDuplicateEvents(ctx);
+  const snapshot = ctx.duplicateEventSnapshots.get(eventId);
+  if (snapshot && !ctx.eventsWrittenInBatch.has(eventId)) return snapshot;
+  return prisma.event.findUnique({ where: { id: eventId }, select: DUPLICATE_EVENT_SELECT });
+}
+
 async function prefetchExistingByFingerprint(
   sourceId: string,
   fingerprints: string[],
@@ -562,12 +631,8 @@ async function prefetchExistingByFingerprint(
       select: RAW_EVENT_DEDUP_SELECT,
     });
   }
-  const chunks: string[][] = [];
-  for (let i = 0; i < fingerprints.length; i += DEDUP_PREFETCH_CHUNK_SIZE) {
-    chunks.push(fingerprints.slice(i, i + DEDUP_PREFETCH_CHUNK_SIZE));
-  }
   const results = await Promise.all(
-    chunks.map((chunk) =>
+    chunkIds(fingerprints).map((chunk) =>
       prisma.rawEvent.findMany({
         where: { sourceId, fingerprint: { in: chunk } },
         select: RAW_EVENT_DEDUP_SELECT,
@@ -763,18 +828,7 @@ async function refreshExistingEvent(
   const timezone = regionTimezone(region);
   const eventDate = parseUtcNoonDate(event.date);
 
-  const existingEvent = await prisma.event.findUnique({
-    where: { id: existingEventId },
-    select: {
-      trustLevel: true,
-      date: true,
-      dateUtc: true,
-      timezone: true,
-      startTime: true,
-      status: true,
-      adminCancelledAt: true,
-    },
-  });
+  const existingEvent = await loadDuplicateEvent(existingEventId, ctx);
   // Compose from the start time the event stores, not this raw's: the stored
   // time may come from another source, and dateUtc must agree with what
   // startTime shows (h5-hi showed 17:30 with a dateUtc of 03:15Z). Compose on
@@ -802,13 +856,22 @@ async function refreshExistingEvent(
   const shouldRefreshDateUtc = !!composedUtc && isHigherOrEqualTrust && !isAlreadyCurrent;
   if (!shouldRestore && !shouldRefreshDateUtc) return;
 
-  await prisma.event.update({
-    where: { id: existingEventId },
-    data: {
-      ...(shouldRefreshDateUtc ? { dateUtc: composedUtc, timezone } : {}),
-      ...(shouldRestore ? { status: "CONFIRMED" as const } : {}),
-    },
-  });
+  try {
+    await prisma.event.update({
+      // existingEvent may be a snapshot read at the start of the batch, so an
+      // admin may have cancelled the event since. The where re-checks the lock.
+      where: { id: existingEventId, ...(shouldRestore ? { adminCancelledAt: null } : {}) },
+      data: {
+        ...(shouldRefreshDateUtc ? { dateUtc: composedUtc, timezone } : {}),
+        ...(shouldRestore ? { status: "CONFIRMED" as const } : {}),
+      },
+    });
+  } catch (err) {
+    if (shouldRestore && isRecordNotFound(err)) return;
+    throw err;
+  }
+  // A second raw for the same Event later in the batch must see this write.
+  ctx.eventsWrittenInBatch.add(existingEventId);
   if (shouldRestore) ctx.result.restored++;
 }
 
@@ -1224,6 +1287,28 @@ function isLocationPlaceholder(value: string): boolean {
   return LOCATION_PLACEHOLDER_RE.test(value);
 }
 
+// "[800 Race St](https://…)" → "800 Race St"; "Montgomery Park (https://…)" →
+// "Montgomery Park". The URL strip below would otherwise leave "](" or "(".
+const MARKDOWN_LINK_RE = /\[([^\]\n]{1,200})\]\(https?:\/\/[^\s)]*\)/g;
+const PAREN_URL_RE = / ?\(https?:\/\/[^\s()]*\)/g;
+// Rows stored before the two rules above end in a half link "[text](" or a bare
+// " (", which the coordinate strip in sanitizeLocation can also leave behind.
+const STORED_LINK_TAIL_RE = /\[([^\]\n]{1,200})\]\($/;
+const DANGLING_PAREN_RE = / ?\($/;
+
+/** #3124: drop links wrapped in parentheses or markdown, keeping their text. */
+function unwrapLocationLinks(location: string): string {
+  if (!location.includes("(")) return location;
+  return location
+    .replace(MARKDOWN_LINK_RE, "$1")
+    .replace(PAREN_URL_RE, "")
+    .replace(STORED_LINK_TAIL_RE, "$1")
+    // Also needed before the coordinate strip: "Renton (47.54, -122.09 (" only
+    // loses its coords once the trailing " (" is gone, and then leaves another.
+    .replace(DANGLING_PAREN_RE, "")
+    .trim();
+}
+
 /**
  * Sanitize location names: filter placeholders (TBA/TBD) and bare URLs.
  * Returns null for locations that are not meaningful display text. Accepts
@@ -1247,6 +1332,8 @@ export function sanitizeLocation(location: string | null | undefined): string | 
   if (/^registration\s*:/i.test(t)) return null;
   // Strip bare URLs (not useful as location names)
   if (/^https?:\/\/\S+$/.test(t)) return null;
+  t = unwrapLocationLinks(t);
+  if (!t) return null;
   // Strip trailing "(text/call/… for address)" CTA so geocoding stays clean (#831).
   t = stripTrailingContactCtaParen(t);
   if (!t) return null;
@@ -1259,6 +1346,7 @@ export function sanitizeLocation(location: string | null | undefined): string | 
     .replace(/^-?\d+\.\d{3,},\s*-?\d+\.\d{3,}[,\s]*/, "")
     // Strip trailing decimal coordinate pairs (e.g., ". 35.898606, -78.579631" or bare "35.898, -78.579")
     .replace(/[.,]?\s*-?\d+\.\d{3,},\s*-?\d+\.\d{3,}\s*$/, "")
+    .replace(DANGLING_PAREN_RE, "") // "Montgomery Park (", or "Renton (47.54, -122.09" after the coords go
     .replace(/\.\s*$/, "")  // clean up trailing period left behind
     // Strip instruction suffixes after em-dash or period ("— check Facebook for details")
 .replace(/(\s*[—–]|\.)\s*(?:check|see|visit|call|contact|email|for)\b.*/i, "")
@@ -1481,7 +1569,7 @@ const FUZZY_LOCATION_DISTANCE = 8;
 // a phantom duplicate. Window chosen to cover observed corrections (#1613
 // MarinH3 +14d, #1648 Narwhal +4d) without colliding with annual recurrences
 // (#1643 OFH3 year-rollover is ~365d apart — handled by the adapter fix).
-const SAME_SOURCE_URL_DEDUP_WINDOW_DAYS = 30;
+export const SAME_SOURCE_URL_DEDUP_WINDOW_DAYS = 30;
 // 120 min: setup-day vs main-day in #886 diverges by 60 min (14:00 vs 15:00),
 // AM/PM ambiguity can shift 12h but title/location gates catch those, and
 // >2h dayparts are reliably distinct trails worth keeping split.
@@ -3784,6 +3872,7 @@ function createMergeContext(args: {
     geocodeCache: createGeocodeCache(),
     batchMatchedEvents: new Map(),
     existingByFingerprint: new Map(args.prefetched.map((r) => [r.fingerprint, r])),
+    eventsWrittenInBatch: new Set(),
     eventBatch: {
       dates: args.batchDates,
       sameDayByKennel: new Map(),
@@ -3930,6 +4019,7 @@ export async function processRawEvents(
       }
 
       const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
+      if (targetEventId) ctx.eventsWrittenInBatch.add(targetEventId);
 
       if (targetEventId && event.seriesId) {
         const group = seriesGroups.get(event.seriesId) ?? [];
