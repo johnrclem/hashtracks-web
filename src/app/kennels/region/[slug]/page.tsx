@@ -2,13 +2,12 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { prisma } from "@/lib/db";
-import { regionBySlug } from "@/lib/region";
+import { regionFromParam, regionPath } from "@/lib/region";
 import { getCanonicalSiteUrl } from "@/lib/site-url";
-import { buildNextEventMap, serializeKennelWithNext } from "@/lib/kennel-directory";
-import { runningKennelWhere, KENNEL_EVIDENCE_SELECT } from "@/lib/kennel-status";
-import { HIDE_STOPPED_SCHEDULE_RUNS } from "@/lib/event-filters";
+import { buildNextEventMap, KENNEL_DIRECTORY_SELECT, serializeKennelWithNext, upcomingConfirmedEventWhere } from "@/lib/kennel-directory";
+import { runningKennelWhere } from "@/lib/kennel-status";
 import { generateRegionIntro, buildRegionItemListJsonLd, buildBreadcrumbJsonLd, safeJsonLd } from "@/lib/seo";
-import { collectKennelWeekdays, SCHEDULE_RULES_SELECT } from "@/lib/schedule-season";
+import { collectKennelWeekdays } from "@/lib/schedule-season";
 import { KennelDirectory } from "@/components/kennels/KennelDirectory";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { FadeInSection } from "@/components/home/HeroAnimations";
@@ -22,7 +21,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const region = regionBySlug(slug);
+  const region = regionFromParam(slug);
   if (!region) return { title: "Region · HashTracks" };
 
   const baseUrl = getCanonicalSiteUrl();
@@ -48,7 +47,7 @@ export async function generateMetadata({
   const intro = generateRegionIntro(region.name, activeCount, days);
 
   const title = `Hash House Harriers in ${region.name} | HashTracks`;
-  const canonicalUrl = `${baseUrl}/kennels/region/${slug}`;
+  const canonicalUrl = `${baseUrl}${regionPath(region.slug)}`;
 
   return {
     title,
@@ -70,7 +69,7 @@ export default async function RegionPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const region = regionBySlug(slug);
+  const region = regionFromParam(slug);
   if (!region) notFound();
 
   const baseUrl = getCanonicalSiteUrl();
@@ -82,37 +81,14 @@ export default async function RegionPage({
     prisma.kennel.findMany({
       where: { region: region.name, isHidden: false },
       orderBy: [{ fullName: "asc" }],
-      select: {
-        id: true,
-        slug: true,
-        shortName: true,
-        fullName: true,
-        region: true,
-        country: true,
-        latitude: true,
-        longitude: true,
-        logoUrl: true,
-        description: true,
-        foundedYear: true,
-        scheduleDayOfWeek: true,
-        scheduleTime: true,
-        scheduleFrequency: true,
-        scheduleRules: SCHEDULE_RULES_SELECT,
-        website: true,
-        facebookUrl: true,
-        ...KENNEL_EVIDENCE_SELECT,
-      },
+      select: KENNEL_DIRECTORY_SELECT,
     }),
     // #1023 spec D8: include co-hosted events. The nested `eventKennels`
     // selector pushes the visible-in-region filter into SQL so we only
     // return the kennel-link rows the directory actually attributes to.
     prisma.event.findMany({
       where: {
-        date: { gte: todayUtc },
-        status: "CONFIRMED",
-        isCanonical: true,
-        // A stopped kennel's generated runs don't count as its next run.
-        ...HIDE_STOPPED_SCHEDULE_RUNS,
+        ...upcomingConfirmedEventWhere(todayUtc),
         eventKennels: { some: { kennel: { region: region.name, isHidden: false } } },
       },
       orderBy: { date: "asc" },
@@ -147,7 +123,7 @@ export default async function RegionPage({
   );
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: "Kennels", url: `${baseUrl}/kennels` },
-    { name: region.name, url: `${baseUrl}/kennels/region/${slug}` },
+    { name: region.name, url: `${baseUrl}${regionPath(region.slug)}` },
   ]);
 
   return (

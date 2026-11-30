@@ -1,13 +1,18 @@
 "use server";
 
 import { prisma } from "@/lib/db";
+import { HASHREGO_TAG_LINK_REFUSAL, isHashRegoSource } from "@/lib/hashrego-links";
 import { getAdminUser } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { scrapeSource } from "@/pipeline/scrape";
-import { resolveKennelTag, clearResolverCache, mapKennelTag } from "@/pipeline/kennel-resolver";
+import { resolveKennelTag, resolveKennelTags, clearResolverCache } from "@/pipeline/kennel-resolver";
 import { buildKennelIdentifiers, createKennelRecord } from "@/lib/kennel-utils";
 import type { Prisma } from "@/generated/prisma/client";
 import { ARCHIVE_SOURCE_LOCKED, isArchiveSource } from "@/lib/archive-source";
+import { LANE_LABELS, isValidKennelCode, kennelLabel } from "@/lib/audit-labels";
+import { scrubSecrets } from "@/lib/audit-redact";
+import { NO_GITHUB_CREDENTIAL, serverGithubToken } from "@/lib/github-app";
+import { getValidatedRepo } from "@/lib/github-repo";
 
 interface RepairLogEntry {
   action: string;
@@ -52,6 +57,7 @@ async function autoResolveIfAllTagsMatched(
   alertId: string,
   alertContext: unknown,
   adminId: string,
+  sourceId: string,
 ): Promise<void> {
   const ctx = alertContext as { tags?: string[] } | null;
   if (!ctx?.tags) return;
@@ -61,36 +67,12 @@ async function autoResolveIfAllTagsMatched(
   ));
   if (normalizedTags.length === 0) return;
 
-  const [kennels, aliases] = await Promise.all([
-    prisma.kennel.findMany({
-      select: { id: true, kennelCode: true, shortName: true },
-    }),
-    prisma.kennelAlias.findMany({
-      select: { alias: true, kennelId: true },
-    }),
-  ]);
-
-  const byKennelCode = new Map<string, string>();
-  const byShortName = new Map<string, string>();
-  const byAlias = new Map<string, string>();
-
-  for (const kennel of kennels) {
-    byKennelCode.set(kennel.kennelCode.trim().toLowerCase(), kennel.id);
-    byShortName.set(kennel.shortName.trim().toLowerCase(), kennel.id);
-  }
-  for (const alias of aliases) {
-    byAlias.set(alias.alias.trim().toLowerCase(), alias.kennelId);
-  }
-
-  const remaining = normalizedTags.filter((tag) => {
-    if (byKennelCode.has(tag) || byShortName.has(tag) || byAlias.has(tag)) return false;
-    const mappedTag = mapKennelTag(tag);
-    if (!mappedTag) return true;
-    const mappedNormalized = mappedTag.trim().toLowerCase();
-    return !(byKennelCode.has(mappedNormalized)
-      || byShortName.has(mappedNormalized)
-      || byAlias.has(mappedNormalized));
-  });
+  // Ask the resolver itself, scoped to the alert's source: a tag whose
+  // name exists but names 2+ kennels is still unmatched (R6), and a tag
+  // settled by the source's patterns or a linked full name counts as matched.
+  clearResolverCache();
+  const results = await resolveKennelTags(normalizedTags, sourceId);
+  const remaining = normalizedTags.filter((_, i) => !results[i].matched);
 
   if (remaining.length === 0) {
     await prisma.alert.update({
@@ -272,7 +254,7 @@ export async function createAliasFromAlert(
     await scrapeSource(alert.sourceId);
   }
 
-  await autoResolveIfAllTagsMatched(alertId, alert.context, admin.id);
+  await autoResolveIfAllTagsMatched(alertId, alert.context, admin.id, alert.sourceId);
 
   revalidatePath("/admin/alerts");
   revalidatePath(`/admin/sources/${alert.sourceId}`);
@@ -292,6 +274,7 @@ export async function createKennelFromAlert(
   const alert = await prisma.alert.findUnique({ where: { id: alertId } });
   if (!alert) return { error: "Alert not found" };
   if (await isArchiveSource(alert.sourceId)) return { error: ARCHIVE_SOURCE_LOCKED };
+  if (await isHashRegoSource(alert.sourceId)) return { error: HASHREGO_TAG_LINK_REFUSAL };
 
   const result = await createKennelRecord(kennelData, tag);
   if ("error" in result) return result;
@@ -318,7 +301,7 @@ export async function createKennelFromAlert(
     await scrapeSource(alert.sourceId);
   }
 
-  await autoResolveIfAllTagsMatched(alertId, alert.context, admin.id);
+  await autoResolveIfAllTagsMatched(alertId, alert.context, admin.id, alert.sourceId);
 
   revalidatePath("/admin/alerts");
   revalidatePath(`/admin/sources/${alert.sourceId}`);
@@ -337,10 +320,11 @@ export async function linkKennelToSource(
   const alert = await prisma.alert.findUnique({ where: { id: alertId } });
   if (!alert) return { error: "Alert not found" };
   if (await isArchiveSource(alert.sourceId)) return { error: ARCHIVE_SOURCE_LOCKED };
+  if (await isHashRegoSource(alert.sourceId)) return { error: HASHREGO_TAG_LINK_REFUSAL };
 
   // Resolve the tag to a kennel
   clearResolverCache();
-  const { kennelId, matched } = await resolveKennelTag(kennelTag);
+  const { kennelId, matched } = await resolveKennelTag(kennelTag, alert.sourceId);
   if (!matched || !kennelId) {
     return { error: `Cannot resolve "${kennelTag}" to a kennel` };
   }
@@ -390,42 +374,18 @@ export async function linkKennelToSource(
       ctx.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean),
     ));
     if (normalizedTags.length > 0) {
-      const [kennels, aliases, sourceKennels] = await Promise.all([
-        prisma.kennel.findMany({
-          select: { id: true, kennelCode: true, shortName: true },
-        }),
-        prisma.kennelAlias.findMany({
-          select: { alias: true, kennelId: true },
-        }),
+      clearResolverCache();
+      const [results, sourceKennels] = await Promise.all([
+        resolveKennelTags(normalizedTags, alert.sourceId),
         prisma.sourceKennel.findMany({
           where: { sourceId: alert.sourceId },
           select: { kennelId: true },
         }),
       ]);
-
-      const byKennelCode = new Map<string, string>();
-      const byShortName = new Map<string, string>();
-      const byAlias = new Map<string, string>();
-
-      for (const k of kennels) {
-        byKennelCode.set(k.kennelCode.trim().toLowerCase(), k.id);
-        byShortName.set(k.shortName.trim().toLowerCase(), k.id);
-      }
-      for (const a of aliases) {
-        byAlias.set(a.alias.trim().toLowerCase(), a.kennelId);
-      }
       const linkedIds = new Set(sourceKennels.map((sk) => sk.kennelId));
-
-      const lookup = (tag: string): string | undefined =>
-        byKennelCode.get(tag) ?? byShortName.get(tag) ?? byAlias.get(tag);
-
-      const remaining = normalizedTags.filter((tag) => {
-        const direct = lookup(tag);
-        if (direct) return !linkedIds.has(direct);
-        const mapped = mapKennelTag(tag);
-        if (!mapped) return true;
-        const mappedResolved = lookup(mapped.trim().toLowerCase());
-        return !mappedResolved || !linkedIds.has(mappedResolved);
+      const remaining = normalizedTags.filter((_, i) => {
+        const { matched, kennelId } = results[i];
+        return !matched || !kennelId || !linkedIds.has(kennelId);
       });
 
       if (remaining.length === 0) {
@@ -442,12 +402,26 @@ export async function linkKennelToSource(
   return { success: true, kennelName: kennel?.shortName };
 }
 
+/**
+ * `kennel:<code>` for each kennel the source feeds. The audit fixer skips any kennel with an
+ * open `lane:incident` issue (its source is failing, so a data fix would be premature), and it
+ * finds those kennels through these labels.
+ */
+async function incidentKennelLabels(sourceId: string): Promise<string[]> {
+  const links = await prisma.sourceKennel.findMany({
+    where: { sourceId },
+    select: { kennel: { select: { kennelCode: true } } },
+  });
+  const codes = new Set(links.map((link) => link.kennel.kennelCode).filter(isValidKennelCode));
+  return [...codes].sort((a, b) => a.localeCompare(b)).map(kennelLabel);
+}
+
 export async function createIssueFromAlert(alertId: string) {
   const admin = await getAdminUser();
   if (!admin) return { error: "Unauthorized" };
 
-  const token = process.env.GITHUB_TOKEN;
-  if (!token) return { error: "GITHUB_TOKEN not configured" };
+  const token = await serverGithubToken();
+  if (!token) return { error: NO_GITHUB_CREDENTIAL };
 
   const alert = await prisma.alert.findUnique({
     where: { id: alertId },
@@ -505,13 +479,14 @@ ${getSuggestedApproach(alert.type, ctx)}
 ---
 *Created from HashTracks admin alert panel*`;
 
-  // Map alert type to label
+  // Map alert type to label. The lane routes the issue; `alert:*` and `severity:*` say what it is.
   const typeLabel = `alert:${alert.type.toLowerCase().replace(/_/g, "-")}`;
   const severityLabel = `severity:${alert.severity.toLowerCase()}`;
 
   try {
+    const labels = [LANE_LABELS.incident, typeLabel, severityLabel, ...(await incidentKennelLabels(alert.sourceId))];
     const res = await fetch(
-      "https://api.github.com/repos/johnrclem/hashtracks-web/issues",
+      `https://api.github.com/repos/${getValidatedRepo()}/issues`,
       {
         method: "POST",
         headers: {
@@ -519,10 +494,11 @@ ${getSuggestedApproach(alert.type, ctx)}
           Accept: "application/vnd.github+json",
           "Content-Type": "application/json",
         },
+        // Scrape errors quote request URLs, and some adapters put the API key in them.
         body: JSON.stringify({
-          title,
-          body,
-          labels: ["alert", typeLabel, severityLabel],
+          title: scrubSecrets(title).text,
+          body: scrubSecrets(body).text,
+          labels,
         }),
       },
     );

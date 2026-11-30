@@ -9,7 +9,7 @@ task prompts, and writes one file. It sends a phone push only when something nee
 - task id: `hashtracks-ops-digest`
 - schedule: daily at 07:15 (cron `15 7 * * *`)
 - mode: Auto
-- folder: `~/Developer/hashtracks-web`
+- folder: `~/Developer/hashtracks-agents`, the agent root ([`system.md#identity`](system.md#identity); it must be the folder the task *starts* in)
 - prompt: the pointer in
   [`scheduled-tasks/pointers/hashtracks-ops-digest.txt`](scheduled-tasks/pointers/hashtracks-ops-digest.txt),
   verbatim. It reads the task's prompt,
@@ -47,7 +47,11 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    `stalePending`), `failedMigrations`, `backfills` (onboarding backfill runs: `recentRuns`,
    `needsYou`, `piiLeaks`, `archiveDrops24h`, `statusLineChanges`, `watch`; null if it failed to
    load) and `ownerSecondFactors` (null until `OWNER_CLERK_USER_ID` is set). Once the watchdog lands (S2), it also carries each
-   automation's state; use those states when present. If the call fails, say so at the top of the
+   automation's state; use those states when present. It also carries `approvalsWaiting.prs` (the
+   approval packet: each PR waiting on the owner with its `writeClass`, `ageHours`, `gate` (the
+   `write-gate` status), `migration` flag and `agent` flag) and `scorecard` (the latest weekly
+   scorecard run: `ranAt`, `status`, and `scorecard.values` per measure with `shown`, `target` and
+   `status`; null before the first Monday run). If the call fails, say so at the top of the
    digest and carry on with the rest. Do NOT fall back to psql.
 2. **Scheduled automations:** use the scheduled-tasks tools to list the last runs of
    `hashtracks-kennel-deep-dive`, `hashtracks-hareline-audit`, `hashtracks-kennel-onboarding`,
@@ -60,8 +64,10 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
      ```bash
      gh pr list --state open --search 'label:audit-fix,onboarding-impl -label:owner-approved' --json number,title,createdAt,labels,statusCheckRollup,body
      ```
-     For each: number, title, age, whether its checks pass, and the migration dry-run counts if its
-     body gives them.
+     For each: number, title, age, whether its checks pass, and the migration dry-run counts and
+     `Migration kind:` line if its body gives them. Join it with Gather 1's `approvalsWaiting.prs` for
+     the write class, gate status and migration flag, which also covers waiting PRs without those
+     labels (workstream PRs).
    - **Decision questions:** open issues waiting on an owner decision. Until S1's relabel, they
      carry `audit:needs-decision`; afterwards, `lane:decision`. One query reads both:
      ```bash
@@ -83,6 +89,27 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    ```
    The `awk` drops the `SKILL.md` front matter (`name`, `description`); `diff -B -b` ignores blank
    lines and spacing. A `DRIFT` task runs a prompt that no PR reviewed, or an old one.
+6. **Identity and enforcement** ([`system.md#identity`](system.md#identity), [`#write-gate`](system.md#write-gate)).
+   All three only read.
+   - **Agent root:** `/Users/johnclem/Developer/hashtracks-agents/bin/check-root.sh`. It compares
+     the root's settings with main's `.claude/settings.json` and checks the env block that keeps `gh`
+     on the bot. It prints `root-settings: OK` or `root-settings: DRIFT: …`; if the file is missing,
+     report "agent root not installed".
+   - **Ruleset on main:**
+     ```bash
+     curl -fsS --max-time 20 https://api.github.com/repos/johnrclem/hashtracks-web/rules/branches/main | jq -r '[.[] | .type] as $t | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] as $c | if ($t | index("pull_request")) and ($t | index("non_fast_forward")) and ($c | index("write-gate")) and ($c | index("test")) then "ruleset: ON" else "ruleset: OFF (rules: \($t | join(",")); checks: \($c | join(",")))" end'
+     ```
+     Flag "ruleset off" only once main's `system.md` says the ruleset is in force:
+     `curl -fsSL --max-time 20 https://raw.githubusercontent.com/johnrclem/hashtracks-web/main/docs/ops/system.md | grep -m1 '^Main ruleset:'`
+     prints `Main ruleset: REQUIRED` (the line lives in `system.md#the-ruleset`). Otherwise report
+     the state without flagging it.
+   - **Owner-path merges:** PRs merged in the last 24 hours by the owner's own authorship without
+     `owner-approved`, which the write gate passed as owner-authored (T1's detection):
+     ```bash
+     gh pr list --state merged --search "merged:>=$(date -v-1d +%Y-%m-%d) author:johnrclem -label:owner-approved" --json number,title,headRefName,mergedAt
+     ```
+     List each with its branch. One on an agent prefix (`audit-fix/`, `onboarding/`, `onboard/`, …)
+     means an agent acted as the owner.
 
 ## Judge
 
@@ -96,9 +123,13 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    reported "preflight failed"; `auditQueue.stalePending` above 0 (the hourly filing run is stuck or
    failing); and any automation the watchdog marks `OVERDUE`. An automation the watchdog marks
    `BLOCKED_ON_OWNER` is waiting on approvals (below), not down.
-3. **Approvals waiting:** each PR from Gather 3, oldest first, with its age and checks, plus any PR
-   an agent reported as "re-approval needed". The oldest age is the owner review latency (target:
-   under 24 hours).
+3. **Approvals waiting (the approval packet):** each PR from Gather 3, oldest first, as one line:
+   number, write class, age, gate status, checks, and for a migration its dry-run counts and kind
+   (an `updates` migration waits one at a time; the daily-slot session re-runs the dry run before
+   merging any migration), plus a three-line summary of the diff from the PR body and the producing
+   session's `/code-review` result if the body gives it, then your recommendation (approve, ask, or
+   close). Add any PR an agent reported as "re-approval needed". The oldest age is the owner review
+   latency (target: under 24 hours).
 4. **Decision questions:** each issue from Gather 3, with its one-line question and age.
 5. **Backfills:** every `backfills.needsYou` row (a blocked, halted or verify-failed run, a run
    waiting over 24 hours, a lease expired over an hour) and every `backfills.piiLeaks` row. A PII
@@ -108,6 +139,13 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    (TOTP or backup codes off, or a phone second factor).
 6. **Task prompt drift:** each `DRIFT` task from Gather 5, with "paste
    `docs/ops/scheduled-tasks/pointers/<task>.txt` into the task".
+7. **Checkpoint:** when `scorecard.ranAt` is from the last 24 hours, its checkpoint issue (a
+   `lane:decision` issue titled "Checkpoint CPn — <date>") goes here with its miss count; the owner
+   reviews it with `docs/ops/checkpoint-review-prompt.md`. A `scorecard.status` of `FAILED` means the
+   issue or the email didn't go out: say which, from `scorecard.summary`.
+8. **Identity and enforcement:** "ruleset off" (once it has been applied: every day it stays off,
+   per the break-glass rules in `system.md#break-glass`); `root-settings: DRIFT`, with "re-run
+   `infra/agent-root/install.sh`"; and any owner-path merge from an agent-prefixed branch.
 
 Compare with yesterday's digest file, if it exists, and call out what's new, what got worse and
 what cleared. Rules of thumb for the other sections:
@@ -124,10 +162,13 @@ Write `/Users/johnclem/Developer/hashtracks-ops-digests/<YYYY-MM-DD>.md` (create
 needed) with these sections, each a few lines or a short table:
 1. **Needs you today** (empty is fine; say "Nothing").
 2. **Scrapes and alerts.**
-3. **Automations** (with the login each task ran as, and the prompt-drift result).
+3. **Automations** (with the login each task ran as, the prompt-drift result, the agent-root and
+   ruleset checks, and the owner-path merges from Gather 6).
 4. **PRs and issues.**
 5. **Sentry.**
-6. **Trends vs yesterday.**
+6. **Scorecard:** the latest stored values (from `scorecard`), one line per objective O1–O10 with
+   any measure whose `status` is `missed` or `not yet`, and the date it ran.
+7. **Trends vs yesterday.**
 
 Plain language, no jargon, numbers over adjectives.
 

@@ -5,13 +5,15 @@
  * left on GitHub, and files, comments on and closes its own `lane:ops` issues. The digest lists
  * the pull requests waiting on the owner.
  *
- * Auth is `GITHUB_TOKEN` for now (the ops plan's S4 swaps in the server GitHub App; only
- * {@link opsGithubFromEnv} reads the token). Every call fails loudly with
+ * Auth is the server GitHub App (`src/lib/github-app.ts`), with a fresh installation token per call
+ * from its cache. Every call fails loudly with
  * {@link GithubUnavailableError}: callers treat that as "couldn't check", never as "nothing there".
+ * Every issue and comment it posts passes through `scrubSecrets` first: the repo is public.
  */
-import { getValidatedRepo } from "@/lib/github-repo";
+import { scrubSecrets } from "@/lib/audit-redact";
+import { hasServerGithubCredential, requireServerGithubToken } from "@/lib/github-app";
+import { getValidatedRepo, GITHUB_API_ORIGIN, githubHeaders } from "@/lib/github-repo";
 
-const API_ORIGIN = "https://api.github.com";
 const TIMEOUT_MS = 15_000;
 const PER_PAGE = 100;
 
@@ -29,6 +31,8 @@ export interface GhIssue {
   labels: string[];
   createdAt: Date;
   closedAt: Date | null;
+  /** "completed", "not_planned", "reopened" or null (open, or closed before GitHub recorded reasons). */
+  stateReason: string | null;
   /** Set for pull requests (the issues API lists both). */
   pull: { mergedAt: Date | null; draft: boolean } | null;
 }
@@ -41,6 +45,10 @@ export interface GhPull {
   labels: string[];
   createdAt: Date;
   headSha: string;
+  headRef: string;
+  author: string;
+  /** Opened by a GitHub App or other bot account. */
+  authorIsBot: boolean;
 }
 
 export interface GhComment {
@@ -70,6 +78,10 @@ export interface OpsGithub {
   createIssue(input: { title: string; body: string; labels: string[] }): Promise<number>;
   comment(issueNumber: number, body: string): Promise<void>;
   close(issueNumber: number): Promise<void>;
+  /** The state of one commit-status context on `sha` ("success", "pending", …), or null if never set. */
+  commitStatus(sha: string, context: string): Promise<string | null>;
+  /** Rules GitHub enforces on `branch` (rulesets in "active" mode; evaluate-mode rules are not listed). */
+  branchRuleCount(branch: string): Promise<number>;
 }
 
 const date = (v: unknown): Date | null => (typeof v === "string" ? new Date(v) : null);
@@ -90,6 +102,7 @@ function parseIssue(raw: Json): GhIssue {
     labels: labelNames(raw.labels),
     createdAt: date(raw.created_at) ?? new Date(0),
     closedAt: date(raw.closed_at),
+    stateReason: typeof raw.state_reason === "string" ? raw.state_reason : null,
     pull: pr ? { mergedAt: date(pr.merged_at), draft: raw.draft === true } : null,
   };
 }
@@ -103,6 +116,9 @@ function parsePull(raw: Json): GhPull {
     labels: labelNames(raw.labels),
     createdAt: date(raw.created_at) ?? new Date(0),
     headSha: str((raw.head as Json | undefined)?.sha),
+    headRef: str((raw.head as Json | undefined)?.ref),
+    author: str((raw.user as Json | undefined)?.login),
+    authorIsBot: (raw.user as Json | undefined)?.type === "Bot",
   };
 }
 
@@ -118,20 +134,18 @@ function parseComment(raw: Json): GhComment | null {
   };
 }
 
-export function createOpsGithub(token: string, fetchImpl: typeof fetch = fetch): OpsGithub {
+/** A fixed token, or a function that returns a current one (installation tokens expire hourly). */
+export type GithubTokenSource = string | (() => Promise<string>);
+
+export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch = fetch): OpsGithub {
   const repo = getValidatedRepo();
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/vnd.github+json",
-    "Content-Type": "application/json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
 
   async function call(path: string, init: RequestInit = {}): Promise<unknown> {
     // The URL constructor anchors every request to api.github.com.
-    const url = new URL(`/repos/${repo}${path}`, API_ORIGIN);
+    const url = new URL(`/repos/${repo}${path}`, GITHUB_API_ORIGIN);
     let res: Response;
     try {
+      const headers = githubHeaders(typeof auth === "string" ? auth : await auth());
       res = await fetchImpl(url, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (err) {
       throw new GithubUnavailableError(`GitHub ${init.method ?? "GET"} ${path} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -177,13 +191,16 @@ export function createOpsGithub(token: string, fetchImpl: typeof fetch = fetch):
         .filter((c): c is GhComment => c !== null);
     },
     async createIssue({ title, body, labels }) {
-      const created = (await call("/issues", { method: "POST", body: JSON.stringify({ title, body, labels }) })) as Json;
+      const created = (await call("/issues", {
+        method: "POST",
+        body: JSON.stringify({ title: scrubSecrets(title).text, body: scrubSecrets(body).text, labels }),
+      })) as Json;
       const number = Number(created?.number);
       if (!Number.isInteger(number)) throw new GithubUnavailableError("GitHub created an issue without a number");
       return number;
     },
     async comment(issueNumber, body) {
-      await call(`/issues/${issueNumber}/comments`, { method: "POST", body: JSON.stringify({ body }) });
+      await call(`/issues/${issueNumber}/comments`, { method: "POST", body: JSON.stringify({ body: scrubSecrets(body).text }) });
     },
     async close(issueNumber) {
       await call(`/issues/${issueNumber}`, {
@@ -191,13 +208,49 @@ export function createOpsGithub(token: string, fetchImpl: typeof fetch = fetch):
         body: JSON.stringify({ state: "closed", state_reason: "completed" }),
       });
     },
+    async commitStatus(sha, context) {
+      // The combined status lists the latest status per context (first page: up to 100 contexts).
+      const combined = (await call(`/commits/${encodeURIComponent(sha)}/status?per_page=100`)) as Json | null;
+      const statuses = Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : [];
+      const hit = statuses.find((st) => st.context === context);
+      return hit ? str(hit.state) || null : null;
+    },
+    async branchRuleCount(branch) {
+      const rules = await call(`/rules/branches/${encodeURIComponent(branch)}`);
+      if (!Array.isArray(rules)) throw new GithubUnavailableError(`GitHub GET /rules/branches/${branch}: not a list`);
+      return rules.length;
+    },
   };
 }
 
-/** The ops GitHub client, or null when `GITHUB_TOKEN` is unset. */
+/** The ops GitHub client, or null when the server has no GitHub credential configured. */
 export function opsGithubFromEnv(): OpsGithub | null {
-  const token = process.env.GITHUB_TOKEN;
-  return token ? createOpsGithub(token) : null;
+  return hasServerGithubCredential() ? createOpsGithub(requireServerGithubToken) : null;
+}
+
+/** Branches the agents and interactive workstream sessions push from (write-gate's list plus `claude/`). */
+const AGENT_BRANCH_PREFIXES = ["claude/", "audit-fix/", "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"];
+const AGENT_LABELS = new Set(["audit-fix", "onboarding-impl"]);
+
+/** An agent's or workstream session's PR, as opposed to one the owner wrote by hand (scorecard O4). */
+export function isAgentOrWorkstreamPr(pr: GhPull): boolean {
+  return (
+    pr.authorIsBot ||
+    AGENT_BRANCH_PREFIXES.some((p) => pr.headRef.startsWith(p)) ||
+    pr.labels.some((l) => AGENT_LABELS.has(l))
+  );
+}
+
+/** Pull requests among `rows` merged at or after `since`. */
+export function mergedSince(rows: GhIssue[], since: Date): GhIssue[] {
+  return rows.filter((i) => i.pull?.mergedAt && i.pull.mergedAt >= since);
+}
+
+/** "N (#a, #b)" for a list of issues or pull requests, "0" when empty. */
+export function numberList(rows: Array<{ number: number }>): string {
+  if (rows.length === 0) return "0";
+  const numbers = rows.map((r) => "#" + r.number).join(", ");
+  return `${rows.length} (${numbers})`;
 }
 
 /** The owner's approval on an agent PR (`audit-fix`, `onboarding-impl`); the agent then merges it. */

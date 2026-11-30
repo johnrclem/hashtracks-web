@@ -7,14 +7,41 @@
  * consumes.
  */
 import type { Prisma } from "@/generated/prisma/client";
-import { HIDE_STOPPED_SCHEDULE_RUNS } from "@/lib/event-filters";
+import { HIDE_STOPPED_SCHEDULE_RUNS, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 import { SCHEDULE_ONLY_LABEL } from "@/lib/event-display";
 import {
+  KENNEL_EVIDENCE_SELECT,
   serializeKennelEvidence,
   type KennelEvidence,
   type SerializedKennelEvidence,
 } from "@/lib/kennel-status";
 import { getStateGroup } from "@/lib/region";
+import { SCHEDULE_RULES_SELECT } from "@/lib/schedule-season";
+
+/** The kennel fields both directory pages load for their cards. */
+export const KENNEL_DIRECTORY_SELECT = {
+  id: true,
+  slug: true,
+  shortName: true,
+  fullName: true,
+  region: true,
+  country: true,
+  latitude: true,
+  longitude: true,
+  logoUrl: true,
+  description: true,
+  foundedYear: true,
+  scheduleDayOfWeek: true,
+  scheduleTime: true,
+  scheduleFrequency: true,
+  scheduleRules: SCHEDULE_RULES_SELECT,
+  website: true,
+  facebookUrl: true,
+  halfMindListingId: true,
+  listingOnly: true,
+  scheduleNotes: true,
+  ...KENNEL_EVIDENCE_SELECT,
+} satisfies Prisma.KennelSelect;
 
 export interface NextEvent {
   date: Date;
@@ -25,8 +52,9 @@ export interface NextEvent {
 
 /**
  * Events that make a kennel "have an upcoming run": confirmed, canonical, on
- * or after today. Shared by the Kennel Directory's next-run query. A stopped
- * kennel's generated runs are excluded.
+ * or after today. Shared by the Kennel Directory and region pages' next-run
+ * queries. A stopped kennel's generated runs, and schedule-only runs past the
+ * display horizon, are excluded.
  */
 export function upcomingConfirmedEventWhere(todayUtcNoon: Date) {
   return {
@@ -34,6 +62,8 @@ export function upcomingConfirmedEventWhere(todayUtcNoon: Date) {
     status: "CONFIRMED",
     isCanonical: true,
     ...HIDE_STOPPED_SCHEDULE_RUNS,
+    // Schedule-only runs past the display horizon don't count as a next run (D5).
+    AND: [withinScheduleOnlyDisplayHorizon(todayUtcNoon)],
   } as const satisfies Prisma.EventWhereInput;
 }
 
@@ -92,7 +122,7 @@ export function serializeKennelWithNext<K extends KennelForDirectorySerialize>(
   nextEvent: { date: string; title: string | null; isScheduleOnly: boolean } | null;
   evidence: SerializedKennelEvidence;
 } {
-  const { lastRunSeenAt, nextRunPostedAt, lastConfirmedAt, stoppedAt, ...rest } = kennel;
+  const { lastRunSeenAt, nextRunPostedAt, lastConfirmedAt, lastConfirmedVia, stoppedAt, ...rest } = kennel;
   const next = nextEventMap.get(kennel.id);
   return {
     ...rest,
@@ -100,6 +130,27 @@ export function serializeKennelWithNext<K extends KennelForDirectorySerialize>(
     nextEvent: next
       ? { date: next.date.toISOString(), title: next.title, isScheduleOnly: next.isScheduleOnly }
       : null,
-    evidence: serializeKennelEvidence({ lastRunSeenAt, nextRunPostedAt, lastConfirmedAt, stoppedAt }),
+    evidence: serializeKennelEvidence({ lastRunSeenAt, nextRunPostedAt, lastConfirmedAt, lastConfirmedVia, stoppedAt }),
+  };
+}
+
+/**
+ * Display decisions for a directory card. `noUpcoming`: an ordinary kennel
+ * with no next run, so the card is dimmed and says "No upcoming runs". A
+ * listing-only kennel has no runs by design, so it is neither (its status line
+ * carries the evidence and the link out), and shows the Half-Mind schedule
+ * notes when it has no structured schedule.
+ */
+export function kennelCardView(k: {
+  listingOnly?: boolean | null;
+  scheduleNotes?: string | null;
+  schedule: string | null;
+  hasNextEvent: boolean;
+}): { scheduleText: string | null; noUpcoming: boolean } {
+  const listing = k.listingOnly === true;
+  const notes = k.scheduleNotes?.trim();
+  return {
+    scheduleText: k.schedule ?? (listing && notes ? `Usually: ${notes}` : null),
+    noUpcoming: !k.hasNextEvent && !listing,
   };
 }
