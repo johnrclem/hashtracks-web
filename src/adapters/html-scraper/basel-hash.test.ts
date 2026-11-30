@@ -108,6 +108,23 @@ describe("scrubContacts", () => {
     expect(out).not.toMatch(/\d{4}/);
     expect(out).not.toContain("@");
   });
+
+  it("removes the archive's Swiss, French and local numbers", () => {
+    const text =
+      "RSVP to 061 312 5705. Mobiles: +41 79 308 15 40, 0033 3 89 81 39 72 and ++49 (0) 7624 909 800. Gellertstrasse 51, tel 312 5705.";
+    expect(scrubContacts(text)).toBe("RSVP to. Mobiles:, and. Gellertstrasse 51, tel.");
+  });
+
+  it("removes obfuscated e-mail addresses", () => {
+    const text = "RSVP to samantha (at) syngenta.com, mealticket(at)harrier.eu.org, a[at]b.ch or will.at.sawyer.ch now";
+    expect(scrubContacts(text)).toBe("RSVP to,, or now");
+  });
+
+  it("keeps dates, times, ranges, prices and GPS coordinates (#3057 review)", () => {
+    const text =
+      "Meet 15.11.2026 at the station. Date 2026-11-15 start 14:00. Table booked 13:30 - 14:00, a 10 - 15 minute walk. Trail 5.5 - 6.0 km. Bring CHF 10 12.50 15.00. GPS: 47.546872, 7.618414 or 47.518152,7.619392.";
+    expect(scrubContacts(text)).toBe(text);
+  });
 });
 
 describe("parseRssNextRun", () => {

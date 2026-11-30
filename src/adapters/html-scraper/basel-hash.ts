@@ -31,10 +31,15 @@ const COORD_RE = /var lat\s*=\s*(-?\d+(?:\.\d+)?);\s*var lng\s*=\s*(-?\d+(?:\.\d
 const RSS_TITLE_RE = /Run #(\d{1,5}):\s*([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\d{4})/;
 const TIME_RE = /^(\d{1,2}):(\d{2})$/;
 const URL_RE = /https?:\/\/\S+/g;
-// Also catches the site's anti-spam "name @ harrier.ch" / "name@ harrier.ch" spacing.
-const EMAIL_RE = /[\w.+-]+\s?@\s?[\w-]+(?:\.[\w-]+)+/g;
-// 7+ digits, optionally grouped by spaces / dashes / dots / parentheses, with an optional +.
-const PHONE_RE = /(?:\+\d[\d ]{0,3})?\(?\d[\d ().-]{5,}\d/g;
+// Also catches the site's anti-spam spellings: "name @ harrier.ch", "name (at) syngenta.com",
+// "name[at]harrier.eu.org" and "will.at.sawyer.ch".
+const EMAIL_RE = /[\w.+-]+(?:\s?(?:@|\(at\)|\[at\])\s?|\.at\.)[\w-]+(?:\.[\w-]+)+/gi;
+// A run of digits grouped by spaces / dashes / dots / parentheses. Whether it is a phone
+// number is decided in isPhoneNumber, so dates, times, distances and GPS coordinates stay.
+const DIGIT_RUN_RE = /\+{0,2}\(?\d[\d ().-]{5,}\d/g;
+const DATE_IN_RUN_RE = /\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}/;
+const LOCAL_NUMBER_RE = /^\d{3} \d{2} ?\d{2}$/;
+const PHONE_WORD_RE = /\b(?:tel|phone|mob|mobile|call|rsvp)\b\W*$/i;
 const NO_DETAILS = "no run details available.";
 
 export interface BaselRow {
@@ -63,9 +68,28 @@ function cleanText(value: string | undefined): string | undefined {
   return isPlaceholder(v) ? undefined : v;
 }
 
+/** A digit run is a phone number when it has an international or trunk prefix and 9+ digits
+ * ("+41 79…", "0033 3…", "061 312 5705"), has 10+ digits and no decimal point
+ * ("254-681-7657"), or is a 7-digit local number right after a word like "tel"
+ * ("tel 312 5705"). Dates ("05.11.2026 14:00"), times, prices and GPS coordinates stay. */
+function isPhoneNumber(run: string, before: string): boolean {
+  if (DATE_IN_RUN_RE.test(run)) return false;
+  const digits = run.replaceAll(/\D/g, "").length;
+  if (/^\+|^\(?0/.test(run)) return digits >= 9;
+  if (digits >= 10 && !run.includes(".")) return true;
+  return LOCAL_NUMBER_RE.test(run) && PHONE_WORD_RE.test(before);
+}
+
 /** Remove URLs (map links embed coordinates), phone numbers and e-mail addresses from free text. */
 export function scrubContacts(text: string): string {
-  return text.replace(URL_RE, "").replace(EMAIL_RE, "").replace(PHONE_RE, "").replace(/[ \t]{2,}/g, " ").trim();
+  const noLinks = text.replace(URL_RE, "").replace(EMAIL_RE, "");
+  return noLinks
+    .replace(DIGIT_RUN_RE, (run: string, offset: number) =>
+      isPhoneNumber(run, noLinks.slice(Math.max(0, offset - 12), offset)) ? "" : run,
+    )
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([.,;])/g, "$1")
+    .trim();
 }
 
 /** Split "Venue (Hare A/Hare B)" at the LAST parenthesised group (venues may contain parentheses). */
