@@ -1,16 +1,18 @@
 import * as cheerio from "cheerio";
 import type { RawEventData } from "../types";
-import { appendDescriptionSuffix, decodeEntities, stripHtmlTags } from "../utils";
+import { decodeEntities, stripHtmlTags } from "../utils";
 import { safeFetch } from "../safe-fetch";
 
 /**
  * SFH3 run detail-page enrichment.
  *
  * sfh3.com serves a per-run detail page at /runs/{id} with a canonical
- * "KENNEL Run #N" title (in a JSON-LD Event block) and a "Comment" field
- * that the iCal feed and hareline table both omit. Both the HTML_SCRAPER
- * and ICAL_FEED adapters rely on this module so whichever one the merge
- * pipeline picks as canonical still has the enriched values.
+ * "KENNEL Run #N" title, the run's own name, and the fields hares edit:
+ * Hare, Directions, Prelube, On On On, Comment and Cost. The hareline table
+ * has none of the long fields, and the iCal DESCRIPTION has no Comment and
+ * keeps text the hares later delete. Both the HTML_SCRAPER and ICAL_FEED
+ * adapters rely on this module so whichever one the merge pipeline picks as
+ * canonical has the page's current values.
  */
 
 // Cap sized to cover SFH3's full upcoming-event window (~110-140 events across
@@ -30,14 +32,33 @@ import { safeFetch } from "../safe-fetch";
 // already-enriched events skip the fetch entirely. That would drop steady-state
 // cost from ~140 fetches/scrape to ~0 and let us shrink BATCH_SIZE back down.
 const MAX_ENRICH_PER_SCRAPE = 200;
+/** How many days back enrichment reaches, for runs named or written up afterwards. */
+const RECENT_RUN_DAYS = 14;
 const BATCH_SIZE = 10;
 
 const SFH3_TRAIL_URL_RE = /sfh3\.com\/runs\/\d+/;
 
 export interface SFH3Detail {
+  /** "Kennel Run #N" (JSON-LD or `<title>`); a named run adds ": Name" in `<title>`. */
   title?: string;
+  /** The run's own name (`#run_name`), when the hares gave it one. */
+  name?: string;
   comment?: string;
+  /** The page's Cost field ("$6"). */
+  cost?: string;
+  /**
+   * Hare(s), Directions, Prelube, On On On and Comment, each as "Label: value"
+   * separated by a blank line: the layout of the iCal DESCRIPTION. `null` when
+   * the page has none of them, so a field the hares deleted is cleared too.
+   */
+  description: string | null;
 }
+
+/** Labels whose values make up the description, in the iCal DESCRIPTION's order. */
+const DESCRIPTION_LABELS = ["run_hare", "run_hares", "run_directions", "run_prelube", "run_onafter", "run_comment"];
+
+/** The value sfh3.com shows for a run nobody has signed up to hare. */
+const HARE_SIGNUP_RE = /^sign up!?$/i;
 
 export interface SFH3EnrichFailure {
   url: string;
@@ -73,17 +94,36 @@ export function parseSFH3DetailPage(html: string): SFH3Detail {
     }
   }
 
-  // Comment is in a div following the run_comment label.
-  // Structure: <label for="run_comment">Comment</label>: … <div class="run_content">Value</div>
-  let comment: string | undefined;
-  const commentLabel = $('label[for="run_comment"]').first();
-  if (commentLabel.length > 0) {
-    const contentDiv = commentLabel.closest(".run-key, .run_label").nextAll(".run_content").first();
-    const text = decodeEntities(stripHtmlTags(contentDiv.html() ?? "")).replaceAll(/\s+/g, " ").trim();
-    if (text) comment = text;
+  const name = $("#run_name").first().text().replaceAll(/\s+/g, " ").trim() || undefined;
+  const lines: string[] = [];
+  for (const id of DESCRIPTION_LABELS) {
+    const field = readField($, id);
+    if (!field || (id.startsWith("run_hare") && HARE_SIGNUP_RE.test(field.value))) continue;
+    lines.push(`${field.label}: ${field.value}`);
   }
 
-  return { title, comment };
+  return {
+    title,
+    name,
+    comment: readField($, "run_comment")?.value,
+    cost: readField($, "run_cost")?.value,
+    description: lines.length > 0 ? lines.join("\n\n") : null,
+  };
+}
+
+/**
+ * The label text and value of one run-page field. Short fields sit in the
+ * header table (`<th><label/></th><td>value</td>`); Directions and Comment are
+ * a `.run_label` div followed by a `.run_content` div.
+ */
+function readField($: cheerio.CheerioAPI, id: string): { label: string; value: string } | undefined {
+  const label = $(`label[for="${id}"]`).first();
+  if (label.length === 0) return undefined;
+  const value = label.closest("th").length > 0
+    ? label.closest("tr").children("td").first()
+    : label.closest(".run-key, .run_label").nextAll(".run_content").first();
+  const text = decodeEntities(stripHtmlTags(value.html() ?? "")).replaceAll(/\s+/g, " ").trim();
+  return text ? { label: label.text().trim(), value: text } : undefined;
 }
 
 /**
@@ -141,16 +181,27 @@ function sfh3NeedsEnrichment(event: RawEventData): boolean {
  */
 function applyDetailToEvent(event: EnrichableEvent, detail: SFH3Detail): boolean {
   let touched = false;
+  // The run's own name beats the "Kennel Run #N: Name" page title.
+  const title = detail.name ?? detail.title;
   if (
-    detail.title
-    && detail.title !== event.title
+    title
+    && title !== event.title
     && isGenericSFH3Title(event.title, event.kennelTags[0])
   ) {
-    event.title = detail.title;
+    event.title = title;
     touched = true;
   }
-  if (detail.comment && !/\bComment\s*:/i.test(event.description ?? "")) {
-    event.description = appendDescriptionSuffix(event.description, `Comment: ${detail.comment}`);
+  // The page is where hares edit the run, so its fields replace the row's
+  // description: the hareline row has none, and the iCal DESCRIPTION lacks the
+  // Comment and keeps text the hares have since deleted (#3132, #3133).
+  // Compared without `??`: a row with no description must still get the
+  // explicit null, or merge keeps the stale text.
+  if (detail.description !== event.description) {
+    event.description = detail.description;
+    touched = true;
+  }
+  if (detail.cost && detail.cost !== event.cost) {
+    event.cost = detail.cost;
     touched = true;
   }
   return touched;
@@ -332,15 +383,19 @@ export function markSFH3SeriesMembership(events: RawEventData[]): void {
 }
 
 /**
- * Fetch the run detail page for upcoming events that still need enrichment, and update
- * title + description in place. Best-effort, capped at MAX_ENRICH_PER_SCRAPE per scrape.
- * Skips events that are already enriched (steady state → 0 fetches). Mirrors the SDH3/Frankfurt
- * detail-page enrichment pattern.
+ * Fetch the run detail page for upcoming and recent runs that still need enrichment, and
+ * update title, description and cost in place. Best-effort, capped at MAX_ENRICH_PER_SCRAPE
+ * per scrape. Skips events that are already enriched (steady state → 0 fetches). Mirrors the
+ * SDH3/Frankfurt detail-page enrichment pattern.
+ *
+ * Runs up to {@link RECENT_RUN_DAYS} old are included: hares often name a run and write
+ * up its comment after it happened (Agnews #1528, #3130). Only the iCal feed still lists
+ * them; the hareline drops a run once it has passed.
  *
  * @param events - Events to consider for enrichment (filtered in place).
- * @param options.now - Reference "now" for the "future events only" filter. Defaults to
- *   the current wall clock. Callers should pass the scrape start time to keep filtering
- *   consistent across a long-running scrape and to make tests deterministic.
+ * @param options.now - Reference "now" for the date filter. Defaults to the current wall
+ *   clock. Callers should pass the scrape start time to keep filtering consistent across a
+ *   long-running scrape and to make tests deterministic.
  */
 export async function enrichSFH3Events(
   events: RawEventData[],
@@ -350,12 +405,10 @@ export async function enrichSFH3Events(
   // through the .filter() so we can use event.sourceUrl below without a non-null assertion.
   const isEnrichable = (e: RawEventData): e is EnrichableEvent => sfh3NeedsEnrichment(e);
 
-  // 24h buffer so events still happening "today" in any local timezone aren't dropped
-  // when UTC has already rolled over to tomorrow.
   const referenceTime = options.now?.getTime() ?? Date.now();
-  const todayIso = new Date(referenceTime - 86_400_000).toISOString().split("T")[0];
+  const earliestIso = new Date(referenceTime - RECENT_RUN_DAYS * 86_400_000).toISOString().split("T")[0];
   const toEnrich = events
-    .filter((e) => e.date >= todayIso)
+    .filter((e) => e.date >= earliestIso)
     .filter(isEnrichable)
     // Sort by date ascending so the per-scrape cap always favors the soonest events
     .sort((a, b) => a.date.localeCompare(b.date))

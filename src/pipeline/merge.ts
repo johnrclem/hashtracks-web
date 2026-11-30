@@ -1187,6 +1187,40 @@ export function isReplaceableDefaultTitle(
 }
 
 /**
+ * Whether a title names only the kennel and a run number: "Agnews Run #1528",
+ * "SFH3 #2325", "26.2H3 Trail #7". sfh3.com's run pages give every unnamed run
+ * the "Run #N" form. Like the synthesized "<Kennel> Trail #N" default it names
+ * no theme, so in the enrich branch a lower-trust source's real name replaces
+ * it (#3130), and such a title never replaces another one. Kept apart from
+ * isReplaceableDefaultTitle so a full update doesn't rewrite it to "Trail #N".
+ */
+export function isRunMarkerOnlyTitle(
+  title: string | null | undefined,
+  kennelData: TitleKennelData,
+): boolean {
+  const squashed = squashTitle(title ?? "");
+  if (!squashed) return false;
+  const name = [
+    friendlyKennelName(kennelData.shortName, kennelData.fullName),
+    kennelData.shortName,
+    kennelData.kennelCode,
+    ...kennelData.aliases,
+  ]
+    .map(squashTitle)
+    .filter((n) => n && squashed.startsWith(n))
+    .sort((a, b) => b.length - a.length)[0];
+  return name !== undefined && RUN_MARKER_TAIL_RE.test(squashed.slice(name.length));
+}
+
+/** What may follow the kennel name in a run-marker-only title: "run #12", "trail12", "#12". */
+const RUN_MARKER_TAIL_RE = /^(?:run|trail)?#?\d*$/;
+
+/** Lowercase with spaces and dots removed, so "26.2H3 Run #7" and "262h3run#7" compare equal. */
+function squashTitle(text: string): string {
+  return text.replaceAll(/[\s.]+/g, "").toLowerCase();
+}
+
+/**
  * Normalize a title to its bare "theme" for cross-source same-day matching
  * (#2233). Drops a leading run of co-hosting kennel-code tokens (`SH3`,
  * `SH3/NBH3`), the connector word "and", and placeholder run markers (`#?`),
@@ -2407,8 +2441,15 @@ async function upsertCanonicalEvent(
       // #2130 / #2145 — backfill the title when the canonical holds only a
       // generic default/placeholder and this source carries a real run name
       // (the sheet's Theme / Headline column). Gated via isReplaceableDefaultTitle
-      // so a real, human-authored primary title is never clobbered.
-      if (event.title && isReplaceableDefaultTitle(existingEvent.title, kennelData)) {
+      // so a real, human-authored primary title is never clobbered. A
+      // run-number-only title ("Agnews Run #1528") counts as generic too, and
+      // never replaces one (#3130).
+      if (
+        event.title
+        && !isRunMarkerOnlyTitle(event.title, kennelData)
+        && (isReplaceableDefaultTitle(existingEvent.title, kennelData)
+          || isRunMarkerOnlyTitle(existingEvent.title, kennelData))
+      ) {
         const newTitle = resolveUpdatedTitle(
           event.title,
           existingEvent.title,
