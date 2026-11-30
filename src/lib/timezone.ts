@@ -45,8 +45,7 @@ export function tzdataPatchOffset(
     patches: readonly TzdataPatch[] = TZDATA_PATCHES,
 ): number | undefined {
     for (const patch of patches) {
-        // `>=` is false for NaN, so an Invalid Date never takes a patch.
-        if (patch.zone !== timeZone || !(instantMs >= patch.fromUtcMs)) continue;
+        if (patch.zone !== timeZone || Number.isNaN(instantMs) || instantMs < patch.fromUtcMs) continue;
         const runtimeOffset = tzOffset(patch.zone, new Date(patch.fromUtcMs + PATCH_PROBE_DELAY_MS));
         if (runtimeOffset !== patch.offsetMinutes) return patch.offsetMinutes;
     }
