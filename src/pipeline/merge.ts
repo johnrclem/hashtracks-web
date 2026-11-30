@@ -1569,7 +1569,7 @@ const FUZZY_LOCATION_DISTANCE = 8;
 // a phantom duplicate. Window chosen to cover observed corrections (#1613
 // MarinH3 +14d, #1648 Narwhal +4d) without colliding with annual recurrences
 // (#1643 OFH3 year-rollover is ~365d apart — handled by the adapter fix).
-const SAME_SOURCE_URL_DEDUP_WINDOW_DAYS = 30;
+export const SAME_SOURCE_URL_DEDUP_WINDOW_DAYS = 30;
 // 120 min: setup-day vs main-day in #886 diverges by 60 min (14:00 vs 15:00),
 // AM/PM ambiguity can shift 12h but title/location gates catch those, and
 // >2h dayparts are reliably distinct trails worth keeping split.

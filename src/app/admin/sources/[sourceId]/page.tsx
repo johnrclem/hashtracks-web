@@ -1026,6 +1026,11 @@ export default async function SourceDetailPage({
                                 {(reconciliation.multiSourcePreserved ?? 0) > 0 && (
                                   <div>Multi-source preserved: <span className="font-medium">{reconciliation.multiSourcePreserved}</span></div>
                                 )}
+                                {(reconciliation.movedRuns ?? 0) > 0 && (
+                                  <div title="Runs this scrape lists on another date: sources that followed the move no longer protect the old copy">
+                                    Moved runs: <span className="font-medium">{reconciliation.movedRuns}</span>
+                                  </div>
+                                )}
                                 {(reconciliation.pastOutsideCoverage ?? 0) > 0 && (
                                   <div title="Past runs missing from this scrape that it no longer reaches back to (the source drops runs once they happen), so not cancelled">
                                     Past runs protected: <span className="font-medium">{reconciliation.pastOutsideCoverage}</span>
