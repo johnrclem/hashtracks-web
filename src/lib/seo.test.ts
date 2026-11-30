@@ -5,6 +5,7 @@ import {
   buildRegionItemListJsonLd,
   buildWebSiteJsonLd,
   generateRegionIntro,
+  kennelRobots,
   safeJsonLd,
 } from "@/lib/seo";
 
@@ -228,5 +229,31 @@ describe("generateRegionIntro", () => {
     const result = generateRegionIntro("Test Region", 2, []);
     expect(result).not.toContain("undefined");
     expect(result).toContain("2");
+  });
+
+  it("drops the count clause when no kennel is running", () => {
+    expect(generateRegionIntro("Denver, CO", 0, ["Sunday"])).toBe(
+      "Find hash house harrier kennels in Denver, CO below.",
+    );
+    expect(generateRegionIntro("Denver, CO", 0, [])).toBe(
+      "Find hash house harrier kennels in Denver, CO below.",
+    );
+  });
+
+  it("keeps the existing copy when kennels are running", () => {
+    expect(generateRegionIntro("Denver, CO", 1, ["Sunday"])).toBe(
+      "Denver, CO has 1 active kennel with runs on Sundays. Find your next trail below.",
+    );
+  });
+});
+
+describe("kennelRobots", () => {
+  it("noindexes a listing-only kennel but lets crawlers follow its links", () => {
+    expect(kennelRobots(true)).toEqual({ index: false, follow: true });
+  });
+
+  it("adds nothing for a normal kennel", () => {
+    expect(kennelRobots(false)).toBeUndefined();
+    expect(kennelRobots(null)).toBeUndefined();
   });
 });

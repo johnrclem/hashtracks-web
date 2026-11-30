@@ -1,4 +1,4 @@
-const DEFAULT_SITE_URL = "https://www.hashtracks.xyz";
+export const DEFAULT_SITE_URL = "https://www.hashtracks.xyz";
 
 export function getCanonicalSiteUrl(): string {
   const rawUrl = process.env.NEXT_PUBLIC_APP_URL || DEFAULT_SITE_URL;
@@ -14,4 +14,9 @@ export function getCanonicalSiteUrl(): string {
   } catch {
     return DEFAULT_SITE_URL;
   }
+}
+
+/** Metadata `alternates` pointing at a hub's canonical URL (filtered views share it). */
+export function canonicalAlternates(path: string): { canonical: string } {
+  return { canonical: `${getCanonicalSiteUrl()}${path}` };
 }

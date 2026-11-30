@@ -19,7 +19,15 @@
 import { unstable_cache } from "next/cache";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { HIDE_STOPPED_SCHEDULE_RUNS, DISPLAY_EVENT_WHERE, DISPLAYABLE_EVENT_NO_PARENT_WHERE, endsBefore, endsOnOrAfter } from "@/lib/event-filters";
+import { getTodayUtcNoon } from "@/lib/date";
+import {
+  HIDE_STOPPED_SCHEDULE_RUNS,
+  DISPLAY_EVENT_WHERE,
+  DISPLAYABLE_EVENT_NO_PARENT_WHERE,
+  endsBefore,
+  endsOnOrAfter,
+  withinScheduleOnlyDisplayHorizon,
+} from "@/lib/event-filters";
 // Tag constant lives in a plain module — a `"use server"` file can only
 // export async functions, so any non-function export (even a string)
 // makes Next strip all exports and fail the build at import sites.
@@ -78,6 +86,10 @@ export interface HarelineListEvent {
   /** #1316 — per-event hash cash override (two-tier model, #1571). Null ⇒
    *  inherit the kennel default. Surfaced on the card as a small chip (#1571). */
   cost: string | null;
+  /** True when only schedule projections back this run (not a posted run).
+   *  Omitted (undefined) for posted runs so false rows add nothing to the
+   *  cached payload (`unstable_cache` is capped near 2 MB). */
+  isScheduleOnly?: true;
   /** #1560 — multi-day series + standalone date-range support. */
   isSeriesParent: boolean | null;
   parentEventId: string | null;
@@ -188,6 +200,7 @@ const HARELINE_EVENT_SELECT = {
   dogFriendly: true,
   prelube: true,
   cost: true,
+  isScheduleOnly: true,
   // #1560 — multi-day series metadata + inline children list.
   isSeriesParent: true,
   parentEventId: true,
@@ -266,9 +279,10 @@ function normalizeKennelIds(kennelIds?: ReadonlyArray<string>): string[] {
 function buildHarelineWhere(
   dateWhere: Prisma.EventWhereInput,
   kennelIds: string[],
+  extra: Prisma.EventWhereInput[] = [],
 ): Prisma.EventWhereInput {
   if (kennelIds.length === 0) {
-    return { ...DISPLAY_EVENT_WHERE, AND: [dateWhere] };
+    return { ...DISPLAY_EVENT_WHERE, AND: [dateWhere, ...extra] };
   }
   return {
     ...DISPLAYABLE_EVENT_NO_PARENT_WHERE,
@@ -280,6 +294,7 @@ function buildHarelineWhere(
           { eventKennels: { some: { kennelId: { in: kennelIds } } } },
         ],
       },
+      ...extra,
     ],
   };
 }
@@ -329,6 +344,7 @@ function mapRowToCachedEvent(e: HarelineEventRow): CachedHarelineEvent {
     dogFriendly: e.dogFriendly,
     prelube: e.prelube,
     cost: e.cost,
+    isScheduleOnly: e.isScheduleOnly || undefined,
     isSeriesParent: e.isSeriesParent,
     parentEventId: e.parentEventId,
     endDate: e.endDate ? e.endDate.toISOString() : null,
@@ -421,8 +437,10 @@ const fetchSlimEventsCached = unstable_cache(
     const kennelIds = kennelIdsKey ? kennelIdsKey.split(",") : [];
     // Bucket on the day an event ends (#2452): an in-progress multi-day weekend
     // stays in the upcoming payload until its last day.
-    const dateWhere = isPast ? endsBefore(tomorrowUtc) : endsOnOrAfter(yesterdayUtc);
-    const where = buildHarelineWhere(dateWhere, kennelIds);
+    // Upcoming also drops schedule-only runs past the display horizon (D5).
+    const where = isPast
+      ? buildHarelineWhere(endsBefore(tomorrowUtc), kennelIds)
+      : buildHarelineWhere(endsOnOrAfter(yesterdayUtc), kennelIds, [withinScheduleOnlyDisplayHorizon(new Date(getTodayUtcNoon(startOfTodayUtc)))]);
 
     let queryLimit: number;
     if (isPast) {
@@ -456,7 +474,7 @@ const fetchSlimEventsCached = unstable_cache(
   // limit change (incl. the past page size) OR a return-shape change
   // (array → { events, hasMore }) auto-busts stale cache entries rather than
   // serving an incompatible/old-sized payload (CodeRabbit review).
-  [`hareline:events:v2:g${UPCOMING_GLOBAL_LIMIT}k${UPCOMING_KENNEL_LIMIT}p${PAST_EVENTS_LIMIT}`],
+  [`hareline:events:v3:g${UPCOMING_GLOBAL_LIMIT}k${UPCOMING_KENNEL_LIMIT}p${PAST_EVENTS_LIMIT}`],
   { tags: [HARELINE_EVENTS_TAG], revalidate: 3600 },
 );
 

@@ -49,11 +49,11 @@ import {
   computePayloadHash,
   type FilingPayload,
 } from "@/lib/audit-nonce";
+import { NO_GITHUB_CREDENTIAL, serverGithubToken } from "@/lib/github-app";
 import { getValidatedRepo } from "@/lib/github-repo";
 import {
   AUDIT_LABEL,
-  ALERT_LABEL,
-  STREAM_LABELS,
+  auditIssueLabels,
   kennelLabel,
   isValidKennelCode,
 } from "@/lib/audit-labels";
@@ -173,14 +173,11 @@ export async function POST(req: Request): Promise<NextResponse> {
       ? AuditStream.CHROME_KENNEL
       : AuditStream.CHROME_EVENT;
 
-  const labels = [
-    AUDIT_LABEL,
-    ALERT_LABEL,
-    body.stream === "CHROME_KENNEL"
-      ? STREAM_LABELS.CHROME_KENNEL
-      : STREAM_LABELS.CHROME_EVENT,
-    kennelLabel(body.kennelCode),
-  ];
+  const labels = auditIssueLabels({
+    stream: dbStream,
+    kennelCode: body.kennelCode,
+    ruleSlug: body.ruleSlug,
+  });
 
   const outcome = await fileAuditFinding(
     {
@@ -249,6 +246,8 @@ function errorMessageFor(reason: FilerErrorReason): string {
       return "Filing-mirror DB update failed after successful GitHub comment; retry is safe";
     case "create-failed":
       return "GitHub issue creation failed";
+    case "github-list-failed":
+      return "GitHub open-issue search failed; refusing to file a possible duplicate";
   }
 }
 
@@ -294,17 +293,17 @@ function githubPostInit(token: string, body: unknown): RequestInit {
  * tainted-URL rule sees the literal-template directly inside fetch.
  *
  * Separate from `buildCronActions` in `src/pipeline/audit-issue.ts`
- * by design — cron is server-internal so it can use the simpler
- * `auto-issue.ts` envelope, while this public-route version layers
+ * by design — cron is server-internal so it can use a simpler
+ * envelope, while this public-route version layers
  * on `URL` constructor + `getValidatedRepo()` + integer guard.
  */
 function buildApiActions(): FilerActions {
   return {
     createIssue: async ({ title, body, labels }) => {
-      const token = process.env.GITHUB_TOKEN;
+      const token = await serverGithubToken();
       if (!token) {
-        console.error(`${LOG_PREFIX} createIssue: GITHUB_TOKEN not set`);
-        reportAuditFilerFailure("chrome", "createIssue", { error: "GITHUB_TOKEN not set" });
+        console.error(`${LOG_PREFIX} createIssue: ${NO_GITHUB_CREDENTIAL}`);
+        reportAuditFilerFailure("chrome", "createIssue", { error: NO_GITHUB_CREDENTIAL });
         return null;
       }
       const repo = getValidatedRepo();
@@ -343,11 +342,11 @@ function buildApiActions(): FilerActions {
       }
     },
     postComment: async (issueNumber, body) => {
-      const token = process.env.GITHUB_TOKEN;
+      const token = await serverGithubToken();
       if (!token) {
-        console.error(`${LOG_PREFIX} postComment: GITHUB_TOKEN not set`);
+        console.error(`${LOG_PREFIX} postComment: ${NO_GITHUB_CREDENTIAL}`);
         reportAuditFilerFailure("chrome", "postComment", {
-          error: "GITHUB_TOKEN not set",
+          error: NO_GITHUB_CREDENTIAL,
           issueNumber,
         });
         return false;
@@ -380,13 +379,13 @@ function buildApiActions(): FilerActions {
       }
     },
     listOpenIssuesByKennel: async (kennelCode) => {
-      const token = process.env.GITHUB_TOKEN;
+      const token = await serverGithubToken();
       if (!token) {
-        console.error(`${LOG_PREFIX} listOpenIssuesByKennel: GITHUB_TOKEN not set`);
+        console.error(`${LOG_PREFIX} listOpenIssuesByKennel: ${NO_GITHUB_CREDENTIAL}`);
         reportAuditFilerFailure("chrome", "createIssue", {
-          error: "GITHUB_TOKEN not set (listOpenIssuesByKennel)",
+          error: `${NO_GITHUB_CREDENTIAL} (listOpenIssuesByKennel)`,
         });
-        return [];
+        return null;
       }
       if (!isValidKennelCode(kennelCode)) return [];
       const repo = getValidatedRepo();
@@ -408,7 +407,7 @@ function buildApiActions(): FilerActions {
           console.error(
             `${LOG_PREFIX} listOpenIssuesByKennel GitHub API ${res.status}: ${errBody}`,
           );
-          return [];
+          return null;
         }
         const issues = (await res.json()) as Array<{
           number: number;
@@ -427,7 +426,7 @@ function buildApiActions(): FilerActions {
           }));
       } catch (err) {
         console.error(`${LOG_PREFIX} listOpenIssuesByKennel fetch threw:`, err);
-        return [];
+        return null;
       }
     },
   };

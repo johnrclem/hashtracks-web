@@ -1,8 +1,9 @@
 /**
  * File GitHub issues from audit findings using the GitHub REST API.
  * Files up to MAX_ISSUES_PER_RUN issues per cron run, one per top
- * audit group. All issues are filed with just `audit`+`alert`+stream
- * and kennel labels; admins add `claude-autofix` manually after triaging.
+ * audit group. Each issue gets `audit`, the stream and kennel labels and
+ * its rule's lane (`auditIssueLabels`); the audit fixer task
+ * (docs/ops/audit-fixer-task.md) picks `lane:defect` up from there.
  *
  * Dedup is fingerprint-based (via the shared `audit-filer` module):
  *   - Strict tier: open AuditIssue with same fingerprint → comment +
@@ -23,14 +24,14 @@ import { reportAuditFilerFailure } from "./audit-filer-telemetry";
 import { safeErrorBody } from "@/lib/safe-error-body";
 import {
   AUDIT_LABEL,
-  ALERT_LABEL,
-  STREAM_LABELS,
+  auditIssueLabels,
   kennelLabel,
   isValidKennelCode,
 } from "@/lib/audit-labels";
 import { prisma } from "@/lib/db";
 import { AUDIT_STREAM } from "@/lib/audit-stream-meta";
 import { toIsoDateString } from "@/lib/date";
+import { NO_GITHUB_CREDENTIAL, serverGithubToken } from "@/lib/github-app";
 import { getValidatedRepo } from "@/lib/github-repo";
 import { fileAuditFinding, type FilerActions } from "./audit-filer";
 
@@ -51,14 +52,14 @@ const MAX_ISSUES_PER_RUN = 3;
 const MIRROR_STALE_MS = 25 * 60 * 60 * 1000; // 25 hours
 
 /**
- * Build the cron's GitHub IO actions on top of the GITHUB_TOKEN env.
+ * Build the cron's GitHub IO actions on top of the server App token (`serverGithubToken`).
  *
  * Deliberately separate from `buildApiActions` in
  * `src/app/api/audit/file-finding/route.ts`: the api path uses
  * `URL` constructor + `getValidatedRepo()` + an integer guard on
  * issueNumber so Codacy's tainted-URL rule sees a literal-template
- * URL bound directly to `fetch`. Cron is server-internal and inherits
- * the existing `auto-issue.ts` envelope (template URL + `getValidatedRepo()`).
+ * URL bound directly to `fetch`. Cron is server-internal and uses a
+ * template URL + `getValidatedRepo()`.
  * Don't unify the two without addressing both constraints.
  */
 /** Standard POST init for any GitHub repos/* call. Mirrors the api
@@ -103,9 +104,9 @@ export function buildCronActions({ minWriteGapMs = 0 }: { minWriteGapMs?: number
   const paceWrite = createWritePacer(minWriteGapMs);
   return {
     createIssue: async ({ title, body, labels }) => {
-      const token = process.env.GITHUB_TOKEN;
+      const token = await serverGithubToken();
       if (!token) {
-        reportAuditFilerFailure("cron", "createIssue", { error: "GITHUB_TOKEN not set" });
+        reportAuditFilerFailure("cron", "createIssue", { error: NO_GITHUB_CREDENTIAL });
         return null;
       }
       const repo = getValidatedRepo();
@@ -140,10 +141,10 @@ export function buildCronActions({ minWriteGapMs = 0 }: { minWriteGapMs?: number
       }
     },
     postComment: async (issueNumber, body) => {
-      const token = process.env.GITHUB_TOKEN;
+      const token = await serverGithubToken();
       if (!token) {
         reportAuditFilerFailure("cron", "postComment", {
-          error: "GITHUB_TOKEN not set",
+          error: NO_GITHUB_CREDENTIAL,
           issueNumber,
         });
         return false;
@@ -176,12 +177,12 @@ export function buildCronActions({ minWriteGapMs = 0 }: { minWriteGapMs?: number
       }
     },
     listOpenIssuesByKennel: async (kennelCode) => {
-      const token = process.env.GITHUB_TOKEN;
+      const token = await serverGithubToken();
       if (!token) {
         reportAuditFilerFailure("cron", "createIssue", {
-          error: "GITHUB_TOKEN not set (listOpenIssuesByKennel)",
+          error: `${NO_GITHUB_CREDENTIAL} (listOpenIssuesByKennel)`,
         });
-        return [];
+        return null;
       }
       // The kennelCode is interpolated into the `labels` query param; reject
       // anything that isn't GitHub-label-safe so the gate never builds a
@@ -205,7 +206,7 @@ export function buildCronActions({ minWriteGapMs = 0 }: { minWriteGapMs?: number
           console.error(
             `[audit-issue] listOpenIssuesByKennel ${res.status} for ${kennelCode}`,
           );
-          return [];
+          return null;
         }
         const issues = (await res.json()) as Array<{
           number: number;
@@ -225,7 +226,7 @@ export function buildCronActions({ minWriteGapMs = 0 }: { minWriteGapMs?: number
           }));
       } catch (err) {
         console.error("[audit-issue] listOpenIssuesByKennel threw:", err);
-        return [];
+        return null;
       }
     },
   };
@@ -238,9 +239,9 @@ export function buildCronActions({ minWriteGapMs = 0 }: { minWriteGapMs?: number
  * against a runner accidentally double-feeding the same group).
  */
 export async function fileAuditIssues(groups: AuditGroup[]): Promise<string[]> {
-  const token = process.env.GITHUB_TOKEN;
+  const token = await serverGithubToken();
   if (!token) {
-    console.error("[audit-issue] GITHUB_TOKEN not set");
+    console.error(`[audit-issue] ${NO_GITHUB_CREDENTIAL}`);
     return [];
   }
 
@@ -267,12 +268,11 @@ export async function fileAuditIssues(groups: AuditGroup[]): Promise<string[]> {
     }
 
     const isCodeFix = !DATA_REMEDIATION_RULES.has(group.rule);
-    const labels = [
-      AUDIT_LABEL,
-      ALERT_LABEL,
-      STREAM_LABELS.AUTOMATED,
-      kennelLabel(group.kennelCode),
-    ];
+    const labels = auditIssueLabels({
+      stream: AUDIT_STREAM.AUTOMATED,
+      kennelCode: group.kennelCode,
+      ruleSlug: group.rule,
+    });
     const body = formatGroupIssueBody(group);
 
     const outcome = await fileAuditFinding(
@@ -323,7 +323,8 @@ async function getExistingAuditIssueTitles(token: string): Promise<string[]> {
     const lastSync = latest._max.syncedAt;
     if (lastSync && Date.now() - lastSync.getTime() < MIRROR_STALE_MS) {
       const openIssues = await prisma.auditIssue.findMany({
-        where: { state: "open", delistedAt: null },
+        // The same corpus as the GitHub fallback below: issues labelled `audit`.
+        where: { state: "open", delistedAt: null, hasAuditLabel: true },
         select: { title: true },
       });
       return openIssues.map((i: { title: string }) => i.title);

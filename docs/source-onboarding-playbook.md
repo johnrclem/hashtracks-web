@@ -161,7 +161,9 @@ Open `https://half-mind.com/regionalwebsite/p_list1.php?state=XX` (2-letter stat
 In `prisma/seed.ts`:
 - Add kennel entries to the `kennels` array with `shortName`, `fullName`, `region`
 - Add aliases to the `kennelAliases` record (case-insensitive matching)
-- Run `npx prisma db seed` to create them
+- Locally, run `npx prisma db seed` against your local database to create them. Prod gets them only
+  through a data migration (see [`docs/ops/system.md#migrations`](ops/system.md#migrations)); never
+  run `db seed` against prod.
 
 ### 5. Choose or build adapter type
 
@@ -385,7 +387,8 @@ The `GenericHtmlAdapter` is config-driven — most adapter authoring effort here
 ### 10. Test locally
 
 ```bash
-# Seed the new kennels and source
+# Seed the new kennels and source into your LOCAL database (never prod; prod gets them
+# through a data migration, see docs/ops/system.md#migrations)
 npx prisma db seed
 
 # Start dev server
@@ -654,7 +657,7 @@ git add . && git commit && git push
 - Iframe URLs return "unauthorized" when rendered standalone — must use `frameUrl` parameter to extract content from within the parent page context
 - `frameUrl` matches iframe by URL substring — use Table Master `compId` (e.g., `comp-ksnfhbg7`) to disambiguate when multiple iframes exist on one page
 - Wix pages never reach `networkidle` (continuous background requests) — server uses `domcontentloaded` for `page.goto`, then `waitForSelector` for content readiness
-- NAS browser render handles one render at a time — `Promise.all` for multiple pages will get 429 on the second request, client 3-retry logic with 2s backoff handles this gracefully
+- NAS browser render handles one render at a time and answers a busy request with an immediate 429. `browserRender` retries a 429 twice (after 10s, then 15s), but render an adapter's pages one after the other rather than with `Promise.all` (Bangkok FM, Nov 2026)
 - Two event series from one kennel (Bull Moon monthly Sat 12pm + T3 weekly Thu 6:45pm) — classify by Event column text, apply per-series default start times
 - 2-digit year dates ("Thu, 2 Apr 26") confuse chrono-node — use manual parsing with century inference (< 70 → 20xx, ≥ 70 → 19xx)
 - Key lesson: Always spike-test browser rendering against the actual site before writing the adapter — iframe discovery and rendering strategy cannot be assumed from documentation
@@ -798,6 +801,7 @@ The display layer (`getLocationDisplay()` in `EventCard.tsx`) deduplicates city 
 85. **One-shot scripts need explicit `.env` loading** — Scripts run via `npx tsx scripts/foo.ts` do NOT auto-load `.env` the way `prisma db seed` does. Either `import "dotenv/config"` at the top of the script or document `set -a && source .env && set +a && npx tsx …` in the usage block. The Seletar backfill crashed with ECONNREFUSED on first run because of this.
 86. **Run `/codex:adversarial-review` AND `/simplify` before every non-trivial PR** — Between them they catch: SonarCloud complexity, PII leaks, payload-validation gaps, idempotency hazards, hardcoded URLs, misleading comments, unused exports. Adversarial focuses on correctness/security, Simplify on reuse/efficiency/quality. This is non-negotiable workflow for adapter/seed/pipeline PRs. Skipping leads to post-push review noise from SonarCloud/Codacy/CodeRabbit/Claude bot/Gemini.
 87. **Singapore = second-oldest hashing scene** — Mother Hash (KL 1938) is older, but Singapore's Father Hash (HHHS, founded 1962) is the **second hash kennel ever**. Historic-kennel exception to the "no sourceless kennels" rule: STATIC_SCHEDULE is acceptable for founding-era kennels with well-documented weekly schedules even without a per-run data source. Singapore now has 7/7 active kennels covered via 8 sources.
+    - **Listing-only kennels are the other exception.** A kennel known only from its Half-Mind listing (`Kennel.listingOnly: true`, created from the admin discovery queue) is intentionally sourceless: no Source, no ScheduleRule, no events. It is `noindex`, left out of the sitemap and Hareline, and shown in Travel only under "Other kennels near". Onboarding and audit tools should skip it rather than try to give it a source.
 88. **Mother Hash (1938) is Tier 2 scrapeable, not sourceless** — `motherhash.org` is a Google Sites page but it renders two upcoming runs with fully structured labeled fields (Run #, Date, Hare, Run site, GPS, Google Maps, Waze). `stripHtmlTags(html, "\n")` yields one "Label: value" per line; parse with anchors on "Run #:". (Nov 2026: the site moved to goHash.app and now routes to the shared `GoHashAdapter`; the bespoke Google Sites adapter was removed.) Chrome verification caught this — the Stage-2 research assumed Google Sites was sourceless. **Always run Chrome verification before classifying a kennel as "no scrapeable source".**
 89. **goHash.app is a shared-adapter platform** — React SSR SaaS used by multiple hash kennels (Penang H3, HHH Penang discovered in PR #570; expect more across SEA/Oceania). Signals: footer "powered by gohash.app", asset domain `assets.gohash.app`, `<script>window.__INITIAL_STATE__ = {...}</script>` in the HTML. Data at `__INITIAL_STATE__.runs.runs[]`. One shared adapter at `src/adapters/html-scraper/gohash.ts` covers all of them config-driven. Also has SportsEvent ld+json fallback.
 90. **Yii GridView hareline is a shared-adapter platform** — Multiple Malaysian kennels (PH3, KL Full Moon) self-host a Yii Framework PHP app with identical `/index.php?r=site/hareline` server-rendered GridView tables. Footer says "Powered by Yii Framework". Pagination is ASCENDING (page 1 = oldest rows) so `YiiHarelineAdapter` fetches page 1 to discover `maxPage`, then the last N pages for the scrape window. N auto-scales from `options.days`: `Math.max(2, Math.ceil((days / 7) * 1.5 / 13))`. One shared adapter at `src/adapters/html-scraper/yii-hareline.ts`. Full historical backfill via page-iteration script (`scripts/backfill-ph3-history.ts`).

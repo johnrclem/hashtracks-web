@@ -5,9 +5,9 @@
  * endpoint (`/api/audit/file-finding`) call into `fileAuditFinding`,
  * which:
  *
- *   0. Removes phone numbers and personal emails from the title and
- *      body (`redactFindingInput`). Every step below works on that
- *      redacted copy, so nothing unredacted can reach GitHub.
+ *   0. Removes recognized secret, phone and personal-email patterns from
+ *      the title and body (`redactFindingInput`). Every step below works
+ *      on that redacted copy.
  *   1. Computes the fingerprint via `buildCanonicalBlock`. Rules
  *      flagged `fingerprint: false` in the registry skip the fingerprint
  *      tiers entirely and fall through to a fresh-issue create — the
@@ -27,7 +27,7 @@
  *      mirror row even if this caller doesn't.
  *
  * GitHub I/O is dependency-injected via `FilerActions` so cron + api
- * can keep their own fetch envelopes (cron uses `GITHUB_TOKEN` env;
+ * can keep their own fetch envelopes (cron uses `serverGithubToken()`;
  * api uses the URL-constructor pattern that satisfies Codacy) and
  * tests can stub both calls cleanly.
  *
@@ -75,6 +75,7 @@ import { redactFinding } from "@/lib/audit-redact";
 import { toIsoDateString } from "@/lib/date";
 import {
   AUDIT_LABEL,
+  LANE_LABELS,
   NEEDS_DECISION_LABEL,
   kennelLabel,
 } from "@/lib/audit-labels";
@@ -110,6 +111,9 @@ function extractRuleSlugFromTitle(title: string): string | null {
  * counter starts fresh.
  */
 export const ESCALATION_THRESHOLD = 5;
+
+/** GitHub's issue-title limit. */
+const GITHUB_TITLE_MAX = 256;
 
 export interface FileFindingInput {
   stream: AuditStream;
@@ -156,7 +160,10 @@ export type FilerErrorReason =
   | "comment-failed-coarse"
   | "comment-failed-github"
   | "create-failed"
-  | "db-update-failed";
+  | "db-update-failed"
+  /** The GitHub dedup search couldn't list open issues (HTTP error, timeout,
+   *  missing token). Nothing was filed: creating blind could fork a duplicate. */
+  | "github-list-failed";
 
 /**
  * Function-typed (not method-shorthand) properties so callers can
@@ -178,17 +185,22 @@ export interface FilerActions {
   postComment: (issueNumber: number, body: string) => Promise<boolean>;
   /**
    * List OPEN audit issues carrying the `kennel:<code>` label, with their
-   * bodies, for the final GitHub-search dedup gate. Returns `[]` on any failure
-   * (missing token, invalid code, network/HTTP error) so a list failure can
-   * never block filing — the gate just falls through to create. The body is
-   * needed so the gate can read the embedded dedup identity marker.
+   * bodies, for the final GitHub-search dedup gate. Returns `null` when GitHub
+   * can't answer (missing token, network/HTTP error, timeout): the filer then
+   * fails closed with `github-list-failed` instead of creating a possible
+   * duplicate. `[]` means GitHub answered and there are no open issues (also
+   * returned for a code that can't be a label, since nothing can carry it).
+   * The body is needed so the gate can read the embedded dedup identity marker.
    */
   listOpenIssuesByKennel: (
     kennelCode: string,
   ) => Promise<
-    Array<{ number: number; htmlUrl: string; title: string; body: string }>
+    Array<{ number: number; htmlUrl: string; title: string; body: string }> | null
   >;
 }
+
+/** How every "still recurring" comment starts; the ops watchdog uses it to tell them from the fixer's. */
+export const RECUR_COMMENT_PREFIX = "**Still recurring on";
 
 /**
  * Format a "still recurring" comment posted on the existing open
@@ -197,7 +209,29 @@ export interface FilerActions {
  * issue see the freshest event sample without scrolling the timeline.
  */
 function formatRecurComment(input: FileFindingInput): string {
-  return `**Still recurring on ${toIsoDateString(new Date())}.**\n\n${input.bodyMarkdown}`;
+  return `${RECUR_COMMENT_PREFIX} ${toIsoDateString(new Date())}.**\n\n${input.bodyMarkdown}`;
+}
+
+/**
+ * True when the agent asked for the owner's call (`lane:decision`). A finding
+ * that only recurred would lose that request in a comment, so the mirror tiers
+ * escalate it at once and the GitHub-search tier files it fresh.
+ */
+function wantsDecision(input: FileFindingInput): boolean {
+  return input.labels.includes(LANE_LABELS.decision);
+}
+
+/** The meta-issue body when an agent asked for the owner's decision on a finding that is already open. */
+function formatDecisionRequestBody(
+  baseIssueNumber: number,
+  kennelShortName: string,
+  input: FileFindingInput,
+): string {
+  return [
+    `An audit agent asked for the owner's decision on **${input.ruleSlug}** for **${kennelShortName}**, which is already open as #${baseIssueNumber}.`,
+    "",
+    input.bodyMarkdown,
+  ].join("\n");
 }
 
 /**
@@ -259,7 +293,8 @@ async function tryEscalate(
   input: FileFindingInput,
   actions: FilerActions,
 ): Promise<number | undefined> {
-  if (newRecurrenceCount < ESCALATION_THRESHOLD) return undefined;
+  const decisionRequested = wantsDecision(input);
+  if (newRecurrenceCount < ESCALATION_THRESHOLD && !decisionRequested) return undefined;
 
   // Step 1: atomic claim. A row with `escalatedAt: null` flips to
   // `escalatedAt: now()` (with escalatedToIssueNumber still null —
@@ -285,14 +320,13 @@ async function tryEscalate(
   let meta: { number: number; htmlUrl: string } | null;
   try {
     meta = await actions.createIssue({
-      title: `[Audit Recurring] ${kennelShortName} — ${input.ruleSlug}: ${newRecurrenceCount}+ days unresolved`,
-      body: formatEscalationBody(
-        baseIssueNumber,
-        kennelShortName,
-        input,
-        newRecurrenceCount,
-      ),
-      labels: [AUDIT_LABEL, NEEDS_DECISION_LABEL, kennelLabel(input.kennelCode)],
+      title: decisionRequested
+        ? `[Decision] ${kennelShortName} — ${input.ruleSlug}: owner decision requested`
+        : `[Audit Recurring] ${kennelShortName} — ${input.ruleSlug}: ${newRecurrenceCount}+ days unresolved`,
+      body: decisionRequested
+        ? formatDecisionRequestBody(baseIssueNumber, kennelShortName, input)
+        : formatEscalationBody(baseIssueNumber, kennelShortName, input, newRecurrenceCount),
+      labels: [AUDIT_LABEL, NEEDS_DECISION_LABEL, kennelLabel(input.kennelCode), LANE_LABELS.decision],
     });
   } catch (err) {
     console.error(
@@ -385,7 +419,7 @@ async function runStrictTier(
   actions: FilerActions,
 ): Promise<FileFindingOutcome | null> {
   const strict = await prisma.auditIssue.findFirst({
-    where: { fingerprint, state: "open", delistedAt: null },
+    where: { fingerprint, state: "open", delistedAt: null, hasAuditLabel: true },
     select: {
       id: true,
       githubNumber: true,
@@ -503,6 +537,8 @@ async function tryBridge(
       fingerprint: null,
       state: "open",
       delistedAt: null,
+      // Lane-only rows (an Alerts-page incident) are never audit findings.
+      hasAuditLabel: true,
     },
     select: {
       id: true,
@@ -534,7 +570,7 @@ async function tryBridge(
     // tier already separates increment from comment for the same
     // reason; bridging now matches.
     const claimed = await prisma.auditIssue.updateMany({
-      where: { id: candidate.id, fingerprint: null },
+      where: { id: candidate.id, fingerprint: null, hasAuditLabel: true },
       data: { fingerprint },
     });
     if (claimed.count === 0) {
@@ -672,6 +708,7 @@ async function tryCoarseDedup(
         fingerprint: null,
         state: "open",
         delistedAt: null,
+        hasAuditLabel: true,
         ...(titleFilter ? { title: titleFilter } : {}),
       },
       select: {
@@ -733,6 +770,7 @@ async function tryCoarseDedup(
           recurrenceCount: canonical.recurrenceCount,
           state: "open",
           delistedAt: null,
+          hasAuditLabel: true,
         },
         data: { recurrenceCount: { increment: 1 } },
       });
@@ -757,9 +795,10 @@ async function tryCoarseDedup(
           escalatedToIssueNumber: true,
           state: true,
           delistedAt: true,
+          hasAuditLabel: true,
         },
       });
-      if (refetched && refetched.state === "open" && !refetched.delistedAt) {
+      if (refetched && refetched.state === "open" && !refetched.delistedAt && refetched.hasAuditLabel) {
         return {
           action: "recurred",
           issueNumber: canonical.githubNumber,
@@ -813,7 +852,8 @@ async function tryCoarseDedup(
  * (the issue is open on GitHub but not yet mirrored) and non-fingerprintable
  * chrome findings with free-form titles (no fingerprint, no parseable
  * title-slug). Returns the recurred outcome on a hit, an error on comment
- * failure, or null to fall through to a fresh create.
+ * failure or when GitHub can't list the open issues (fail closed), or null to
+ * fall through to a fresh create.
  *
  * `recurrenceCount` is reported as 0 on this path: we deliberately do NOT touch
  * the mirror row's counter here (the row may not be mirrored yet, and the whole
@@ -826,6 +866,7 @@ async function tryGitHubSearchDedup(
   actions: FilerActions,
 ): Promise<FileFindingOutcome | null> {
   const candidates = await actions.listOpenIssuesByKennel(input.kennelCode);
+  if (candidates === null) return { action: "error", reason: "github-list-failed" };
   if (candidates.length === 0) return null;
 
   const match = candidates.find((issue) => {
@@ -842,6 +883,11 @@ async function tryGitHubSearchDedup(
     );
   });
   if (!match) return null;
+  // Not mirrored yet, so there's no row to escalate from: file the request as its own
+  // decision issue, linked to the open one.
+  if (wantsDecision(input)) {
+    return fileFresh({ ...input, bodyMarkdown: `Owner decision requested; already open as #${match.number}.\n\n${input.bodyMarkdown}` }, actions);
+  }
 
   const ok = await actions.postComment(match.number, formatRecurComment(input));
   if (!ok) {
@@ -879,20 +925,58 @@ async function lookUpKennelWebsite(kennelCode: string): Promise<string | null> {
 }
 
 /**
- * Last personal-data pass before GitHub. The submit endpoint already redacts, but
+ * Last secret and personal-data pass before GitHub. The submit endpoint already redacts, but
  * a draft queued before that guard existed, and the cron and file-finding paths,
  * only pass through here. Later steps use only this redacted copy, so a fresh
  * issue and a recurrence comment are both covered.
  */
 async function redactFindingInput(input: FileFindingInput): Promise<FileFindingInput> {
   const kennelWebsite = await lookUpKennelWebsite(input.kennelCode);
-  const { title, bodyMarkdown, redactions } = redactFinding(input, kennelWebsite);
+  const redacted = redactFinding(input, kennelWebsite);
+  const { bodyMarkdown, redactions } = redacted;
+  // A secret shorter than its placeholder grows the title; GitHub caps titles at 256.
+  const title = redacted.title.slice(0, GITHUB_TITLE_MAX);
   if (redactions > 0) {
     console.warn(
-      `[audit-filer] Removed ${redactions} personal-data match(es) from ${input.kennelCode}/${input.ruleSlug} before filing`,
+      `[audit-filer] Removed ${redactions} secret or personal-data match(es) from ${input.kennelCode}/${input.ruleSlug} before filing`,
     );
   }
   return { ...input, title, bodyMarkdown };
+}
+
+/**
+ * Create a fresh issue. Embedding the canonical block lets the next sync round
+ * populate AuditIssue.fingerprint without a registry round-trip; the bridging tier
+ * is the safety net for rows created before it. The identity marker is ALWAYS
+ * embedded (even for non-fingerprintable rules) so the GitHub-search gate can
+ * recognize a future re-file regardless of title drift.
+ */
+async function fileFresh(input: FileFindingInput, actions: FilerActions): Promise<FileFindingOutcome> {
+  const canonical = buildCanonicalBlock({
+    stream: input.stream,
+    kennelCode: input.kennelCode,
+    ruleSlug: input.ruleSlug,
+  });
+  const identityMarker = emitIdentityMarker({
+    stream: input.stream,
+    kennelCode: input.kennelCode,
+    ruleSlug: input.ruleSlug,
+  });
+  const finalBody = canonical
+    ? `${input.bodyMarkdown}\n\n${emitCanonicalBlock(canonical)}\n${identityMarker}`
+    : `${input.bodyMarkdown}\n\n${identityMarker}`;
+  const created = await actions.createIssue({
+    title: input.title,
+    body: finalBody,
+    labels: input.labels,
+  });
+  if (!created) return { action: "error", reason: "create-failed" };
+
+  return {
+    action: "created",
+    issueNumber: created.number,
+    htmlUrl: created.htmlUrl,
+  };
 }
 
 /**
@@ -936,30 +1020,5 @@ export async function fileAuditFinding(
   const gitHubDedup = await tryGitHubSearchDedup(input, actions);
   if (gitHubDedup) return gitHubDedup;
 
-  // Embedding the canonical block on fresh creates lets the next
-  // sync round populate AuditIssue.fingerprint without a registry
-  // round-trip; the bridging tier above is the safety net for rows
-  // that were created before this PR. The identity marker is ALWAYS
-  // embedded (even for non-fingerprintable rules) so the GitHub-search
-  // gate can recognize a future re-file regardless of title drift.
-  const identityMarker = emitIdentityMarker({
-    stream: input.stream,
-    kennelCode: input.kennelCode,
-    ruleSlug: input.ruleSlug,
-  });
-  const finalBody = canonical
-    ? `${input.bodyMarkdown}\n\n${emitCanonicalBlock(canonical)}\n${identityMarker}`
-    : `${input.bodyMarkdown}\n\n${identityMarker}`;
-  const created = await actions.createIssue({
-    title: input.title,
-    body: finalBody,
-    labels: input.labels,
-  });
-  if (!created) return { action: "error", reason: "create-failed" };
-
-  return {
-    action: "created",
-    issueNumber: created.number,
-    htmlUrl: created.htmlUrl,
-  };
+  return fileFresh(input, actions);
 }

@@ -386,10 +386,66 @@ describe("upcoming/past bucket on the day an event ends (#2452)", () => {
     expect(dateClause.OR.map((c) => Object.keys(c)[0])).toEqual(["date", "endDate"]);
   });
 
+  it("upcoming hides schedule-only runs past the 90-day display horizon (D5); past does not", async () => {
+    await loadEventsForTimeMode("upcoming", NOW_MS, []);
+    const upcoming = mockFindMany.mock.calls[0][0]?.where as { AND: unknown[] };
+    expect(upcoming.AND).toContainEqual({ NOT: { isScheduleOnly: true, date: { gt: expect.any(Date) } } });
+
+    mockFindMany.mockClear();
+    await loadMorePastEvents("cursor-id");
+    const past = mockFindMany.mock.calls[0][0]?.where as { AND: unknown[] };
+    expect(JSON.stringify(past.AND)).not.toContain("isScheduleOnly");
+  });
+
   it("past excludes an event whose endDate is still ahead", async () => {
     await loadMorePastEvents("cursor-id");
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     const [dateClause] = where.AND as Array<Record<string, unknown>>;
     expect(dateClause.OR).toEqual([{ endDate: null }, { endDate: { lt: expect.any(Date) } }]);
+  });
+});
+
+describe("hareline row mapper", () => {
+  const row = (isScheduleOnly: boolean) => ({
+    id: "e1",
+    date: new Date("2026-06-01T12:00:00Z"),
+    dateUtc: null,
+    timezone: null,
+    kennelId: "k1",
+    runNumber: null,
+    title: null,
+    eventLabel: null,
+    haresText: null,
+    startTime: null,
+    endTime: null,
+    locationName: null,
+    locationCity: null,
+    status: "CONFIRMED",
+    latitude: null,
+    longitude: null,
+    trailLengthText: null,
+    trailLengthMinMiles: null,
+    trailLengthMaxMiles: null,
+    difficulty: null,
+    trailType: null,
+    dogFriendly: null,
+    prelube: null,
+    cost: null,
+    isScheduleOnly,
+    isSeriesParent: false,
+    parentEventId: null,
+    endDate: null,
+    childEvents: [],
+    kennel: null,
+    eventKennels: [],
+  });
+
+  it("the hareline row mapper passes isScheduleOnly through, omitting it when false", async () => {
+    mockFindMany.mockResolvedValue([row(true), row(false)] as never);
+    const { events } = await loadEventsForTimeMode("upcoming", NOW_MS);
+    // false adds nothing to the cached payload (unstable_cache is capped near 2 MB).
+    expect(events.map((e) => e.isScheduleOnly)).toEqual([true, undefined]);
+    expect("isScheduleOnly" in JSON.parse(JSON.stringify(events[1]))).toBe(false);
+    expect(mockFindMany.mock.calls[0][0]?.select).toMatchObject({ isScheduleOnly: true });
   });
 });

@@ -27,8 +27,8 @@ logbook + kennel directory.
 - **Kennel geocoding:** lat/lng on Kennel model, backfill via Google Geocoding API, Near Me distance filter (client-side Haversine)
 - **Region hierarchy:** RegionLevel enum (COUNTRY/STATE_PROVINCE/METRO), parent-child linking
 - **Analytics:** PostHog (client + server), Sentry error tracking (client + server + edge), Vercel Speed Insights
-- **CI/CD:** GitHub Actions (type check + lint + tests on all PRs); Claude Code automation for issue triage + auto-fix
-- **Self-healing:** paused. The 2026 loop (alert → GitHub issue → Claude triage → auto-fix PR) never produced a fix, and its workflows are being retired. The replacement is in `docs/self-healing-v2-plan.md`.
+- **CI/CD:** GitHub Actions (type check + lint + tests on all PRs); Claude Code workflows for interactive `@claude` mentions and PR review
+- **Self-healing:** paused. The 2026 loop (alert → GitHub issue → Claude triage → auto-fix PR) never produced a fix; its alert-filing code and its three triage/autofix/post-merge workflows were removed in Nov 2026. The replacement is in `docs/self-healing-v2-plan.md`.
 - **Deployment:** Vercel (auto-deploy from main branch)
 
 ## Data Flow
@@ -50,7 +50,7 @@ logbook + kennel directory.
 - Use `cuid()` for all IDs (Prisma default)
 - Dates stored as UTC noon to avoid DST issues (see PRD Appendix F.4)
 - `startTime` is a string "HH:MM" not a DateTime (many sources lack full timestamps)
-- Kennel resolution: kennelCode exact match → shortName exact match → alias match → pattern match (retries kennelCode + shortName + alias) → flag for admin
+- Kennel resolution: kennelCode exact match → shortName exact match → alias match → full name (source-linked kennels only) → the source's own `config.kennelPatterns` (retries kennelCode + shortName + alias) → flag for admin. Each lookup is source-scoped first, then global; a lookup that finds 2+ kennels never picks one, so the tag goes unmatched as "ambiguous" with the candidates in the alert sample
 - Source-kennel guard: merge pipeline blocks events for kennels not linked via `SourceKennel` → generates `SOURCE_KENNEL_MISMATCH` alert
 - EventLink: extensible link table (Hash Rego, Meetup, etc.) — created by merge pipeline from `RawEventData.externalLinks` or when a second source provides a different sourceUrl
 - Multi-day events: split into separate Event records linked via `parentEventId` + `isSeriesParent`, grouped by `RawEventData.seriesId`
@@ -66,15 +66,23 @@ logbook + kennel directory.
 - NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 - GEMINI_API_KEY=         # Google AI API key (Sprint 10+)
 - CRON_SECRET=            # Secret for cron auth (Bearer token fallback)
+- HALF_MIND_SYNC_ENABLED= # Weekly Half-Mind refresh cron; off unless exactly "true". Set it after Half-Mind's maintainer is OK with weekly reads.
 - AUDIT_QUEUE_TOKEN_SECRET= # HMAC secret for deep-dive queue-snapshot tokens (issue #1160). 32+ random bytes; rotate independently from CRON_SECRET.
 - AUDIT_AGENT_TOKEN=      # Bearer token for the scheduled audit agent (`/api/audit/agent/*`: next deep-dive kennel, hareline prompt, suppressions, submit-finding). 32+ chars; unset = agent API disabled. Also in the local `.env` the scheduled task reads.
+- BACKFILL_AUTOMATION=    # Onboarding backfill kill switch (G16): `off` (default, every agent call refused), `shadow` (plan/preview/verify only), `apply`. See docs/onboarding-backfill-automation-design.md.
+- BACKFILL_AGENT_TOKEN=   # Bearer token for `/api/agent/backfill/*`. 32+ chars; unset = backfill agent API disabled. Production only.
+- GITHUB_APPROVAL_READ_TOKEN= # Fine-grained read-only PAT for the backfill approval checks (pull requests, contents, commit statuses, issues for label events and search). Production only.
+- OWNER_CLERK_USER_ID=    # The owner's Clerk user id: the only account that may step up on /admin/backfills (unset = every step-up refused), and the digest's second-factor check.
 - QSTASH_TOKEN=           # Upstash QStash API token (fan-out job dispatch)
 - QSTASH_CURRENT_SIGNING_KEY= # QStash signature verification (current key)
 - QSTASH_NEXT_SIGNING_KEY=    # QStash signature verification (next key for rotation)
 - GOOGLE_CALENDAR_API_KEY= # For Google Calendar + Sheets APIs
 - NEXT_PUBLIC_GOOGLE_MAPS_API_KEY= # For MapView (interactive) + EventLocationMap (static) — browser-exposed by design
 - GOOGLE_WEATHER_API_KEY= # Server-only (NOT NEXT_PUBLIC_) — same GCP project as Maps
-- GITHUB_TOKEN=           # GitHub PAT with repo scope (for filing issues from alerts, user feedback, auto-issue dedup + rate limiting)
+- GITHUB_APP_ID=          # "HashTracks Server" GitHub App (Production only): files and mirrors issues, reads PRs. See infra/github-apps/README.md
+- GITHUB_APP_INSTALLATION_ID= # Its installation on the repo (optional: looked up when unset)
+- GITHUB_APP_PRIVATE_KEY= # Its PEM private key (real newlines or \n escapes). Once any GITHUB_APP_* is set, GITHUB_TOKEN is never used
+- GITHUB_TOKEN=           # Cutover fallback only: the owner's PAT, used while no GITHUB_APP_* is set (src/lib/github-app.ts). Remove after the App is live
 - STRAVA_CLIENT_ID=      # Strava OAuth app client ID
 - STRAVA_CLIENT_SECRET=  # Strava OAuth app client secret
 - NEXT_PUBLIC_APP_URL=    # Base URL for invite links (production: https://www.hashtracks.xyz)
@@ -160,8 +168,6 @@ logbook + kennel directory.
 - `src/pipeline/reconcile.ts` — Stale event reconciliation (cancels removed source events)
 - `src/pipeline/fill-rates.ts` — Per-field fill rate computation for RawEvents
 - `src/pipeline/structure-hash.ts` — HTML structural fingerprinting (SHA-256)
-- `src/pipeline/auto-issue.ts` — Auto-file GitHub issues from alerts (adapter resolution, rate limiting, cooldown, dedup, AGENT_CONTEXT) (dormant: reads `GITHUB_REPOSITORY`, which Vercel doesn't set, so nothing has been filed since 2026-06; to be replaced per `docs/self-healing-v2-plan.md`)
-- `src/pipeline/verify-fixes.ts` — Post-merge fix verification (removes pending-verification label, posts confirmation comment) (dormant: reads `GITHUB_REPOSITORY`, which Vercel doesn't set, so nothing has been filed since 2026-06; to be replaced per `docs/self-healing-v2-plan.md`)
 - `src/pipeline/html-analysis.ts` — Reusable HTML event analysis + Gemini column mapping (no auth, used by research pipeline)
 - `src/pipeline/source-research.ts` — Autonomous source research pipeline (URL discovery, classification, analysis, proposal persistence)
 - `src/pipeline/prediction-ledger.ts` — Travel Mode prospective prediction ledger: snapshots forward HIGH/MEDIUM predictions weekly, scores matured ones HIT/MISS/PRECONFIRMED/UNOBSERVED against real events (frozen-source, drift-proof)
@@ -245,7 +251,7 @@ logbook + kennel directory.
 - `src/app/admin/analytics/actions.ts` — Server actions for community health, user engagement, operational metrics
 - `src/app/admin/analytics/page.tsx` — Admin analytics dashboard (recharts)
 - `src/components/admin/AnalyticsDashboard.tsx` — Dashboard UI: charts, stat cards, tables (community/engagement/operational)
-- `vercel.json` — Vercel Cron config (QStash scrape dispatch 06:00 UTC; daily audit + audit-issue sync + travel-draft GC; weekly Mon prediction-ledger 08:00 + rule-drift 09:00 UTC)
+- `vercel.json` — Vercel Cron config (QStash scrape dispatch 06:00 UTC; daily audit + audit-issue sync + travel-draft GC; weekly Mon prediction-ledger 08:00 + rule-drift 09:00 + half-mind-sync 10:00 UTC)
 - `src/lib/qstash.ts` — QStash Client + Receiver singletons (Upstash fan-out queue)
 - `src/lib/cron-auth.ts` — Dual auth: QStash signature verification → Bearer CRON_SECRET fallback
 - `src/pipeline/schedule.ts` — Shared scheduling logic (shouldScrape, frequency intervals)
@@ -256,15 +262,14 @@ logbook + kennel directory.
 - `src/app/api/cron/travel-draft-gc/route.ts` — Daily (03:00 UTC) garbage collection of expired travel drafts
 - `src/app/api/cron/prediction-ledger/route.ts` — Weekly (Mon 08:00 UTC) prediction-ledger run (snapshot + score matured predictions)
 - `src/app/api/cron/rule-drift/route.ts` — Weekly (Mon 09:00 UTC) rule-drift check; files a deduped GitHub issue (label `rule-drift`) on wrong-weekday predictions
+- `src/app/api/cron/half-mind-sync/route.ts` — Weekly (Mon 10:00 UTC) Half-Mind refresh; no-op unless `HALF_MIND_SYNC_ENABLED=true`
 - `vitest.config.ts` — Test runner config (globals, path aliases)
 - `src/test/factories.ts` — Shared test data builders
 - `.github/workflows/ci.yml` — CI gate: type check, lint, tests on all PRs + push to main
 - `.github/workflows/claude.yml` — Claude Code interactive (issue/PR @claude mentions, label_trigger: claude-fix)
-- `.github/workflows/claude-issue-triage.yml` — AI triage: reads alert issue, posts confidence-scored diagnosis, labels claude-autofix or needs-human — **to be disabled** (never produced a fix; see `docs/self-healing-v2-plan.md`)
-- `.github/workflows/claude-autofix.yml` — AI fix: implements code changes, runs tests, creates PR (safe zone: adapters, seed.ts, test files only; rate-limited to 5 PRs/day) — **to be disabled** (never produced a fix; see `docs/self-healing-v2-plan.md`)
-- `.github/workflows/claude-post-merge.yml` — Post-merge: adds pending-verification label + tracking comment on linked issue — **to be disabled** (never produced a fix; see `docs/self-healing-v2-plan.md`)
 
 ## Documentation
+- `docs/ops/system.md` — Ops system: the three loops (scraper health, data quality, coverage), automations, prod-write gates, measures, migration template + dry run + failed-migration runbook
 - `docs/source-onboarding-playbook.md` — Step-by-step guide for adding new data sources
 - `docs/roadmap.md` — Implementation roadmap for source scaling, historical import, monitoring
 - `docs/competitive-analysis.md` — Harrier Central competitor analysis and strategic positioning

@@ -5,6 +5,7 @@ import type { RawEventData } from "../types";
 import type { Source } from "@/generated/prisma/client";
 import type { ParameterValue } from "node-ical";
 import { SOURCES } from "../../../prisma/seed-data/sources";
+import { compilePatterns } from "../utils";
 
 // Minimal ICS content for testing
 const SAMPLE_ICS = `BEGIN:VCALENDAR
@@ -615,6 +616,41 @@ describe("ICalAdapter", () => {
     expect(adapter.type).toBe("ICAL_FEED");
   });
 
+  it("reads UTC times in config.timezone when the feed has no TZID (hashstats.org, Dayton H3)", async () => {
+    const ics = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//hashstats//events//EN
+BEGIN:VEVENT
+UID:hashstats-1@hashstats.org
+DTSTAMP:20261125T174227Z
+DTSTART:20261205T190000Z
+DTEND:20261205T220000Z
+SUMMARY:Dayton H3 #1687 - Winter Trail
+DESCRIPTION:Hare: Test Hare
+END:VEVENT
+BEGIN:VEVENT
+UID:hashstats-2@hashstats.org
+DTSTAMP:20261125T174227Z
+DTSTART:20261231T030000Z
+SUMMARY:Dayton H3 #1690 - Late Trail
+END:VEVENT
+END:VCALENDAR`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(ics, { status: 200 }));
+    const source = buildMockSource({
+      config: { defaultKennelTag: "dh3-oh", timezone: "America/New_York" },
+    } as Partial<Source>);
+    const result = await adapter.fetch(source, { days: 9999 });
+    expect(result.errors).toHaveLength(0);
+    const day = result.events.find((e) => e.runNumber === 1687)!;
+    expect(day.date).toBe("2026-12-05");
+    expect(day.startTime).toBe("14:00");
+    expect(day.endTime).toBe("17:00");
+    // 03:00Z on the 31st is 22:00 on the 30th in Dayton.
+    const late = result.events.find((e) => e.runNumber === 1690)!;
+    expect(late.date).toBe("2026-12-30");
+    expect(late.startTime).toBe("22:00");
+  });
+
   it("parses ICS content and extracts events", async () => {
     // Mock fetch to return our sample ICS
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -973,6 +1009,28 @@ END:VCALENDAR`;
     expect(result.events).toHaveLength(0);
     expect(result.diagnosticContext).toBeDefined();
     expect(result.diagnosticContext!.totalVEvents).toBe(0);
+  });
+
+  it("fetches through the residential proxy when useResidentialProxy is set (Dayton H3 hashstats.org)", async () => {
+    vi.stubEnv("RESIDENTIAL_PROXY_URL", "https://proxy.test");
+    vi.stubEnv("RESIDENTIAL_PROXY_KEY", "k");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(SAMPLE_ICS, { status: 200, headers: { "Content-Type": "text/calendar" } }),
+    );
+    try {
+      const source = buildMockSource({
+        config: { defaultKennelTag: "sfh3", useResidentialProxy: true },
+      });
+      const result = await adapter.fetch(source, { days: 3650 });
+
+      expect(result.errors).toHaveLength(0);
+      expect(result.events.length).toBeGreaterThan(0);
+      const [calledUrl, init] = fetchSpy.mock.calls[0];
+      expect(calledUrl).toBe("https://proxy.test/proxy");
+      expect(JSON.parse(String(init?.body)).url).toBe(source.url);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("still rejects an empty body when allowEmptyBody is not set", async () => {
@@ -2813,5 +2871,32 @@ describe("parseDashedTrailSummary (Bicester, #2802, #2803)", () => {
   });
   it("ignores other shapes", () => {
     expect(parseDashedTrailSummary('Trail # 2707 & Trail # 2708 - "AWAY WEEKEND DEVON CLIFFS"')).toBeNull();
+  });
+});
+
+// ── Seed hare patterns for #2941 (Charm City) and #3028 (Perth) ──
+
+describe("seed hare patterns: Charm City emoji labels (#2941) and Perth title themes (#3028)", () => {
+  const seedConfig = (name: string) => {
+    const source = SOURCES.find((s) => s.name === name && s.type === "ICAL_FEED");
+    if (!source?.config) throw new Error(`${name} seed config missing`);
+    return source.config as { harePatterns: string[]; locationPatterns: string[]; titleHarePattern: string };
+  };
+
+  it("reads Charm City's hares and venue after an emoji label", () => {
+    const { harePatterns, locationPatterns } = seedConfig("Charm City H3 iCal Feed");
+    const description = "📍 WHERE: Druid Hill Park\n⏰ WHEN: Friday 7pm\n🐇 HARES: I Kock A Lot, Adidas, and Screaming Pussy\n🏃 RUNNERS: 4ish";
+    expect(extractHaresFromDescription(description, harePatterns)).toBe("I Kock A Lot, Adidas, and Screaming Pussy");
+    expect(extractLocationFromDescription(description, compilePatterns(locationPatterns))).toBe("Druid Hill Park");
+  });
+
+  it.each([
+    ["Run 2950 - Horse and Pitt : 4 seasons summer run with WCH3", "Horse and Pitt"],
+    ["Run 2950 – Horse and Pitt : 4 seasons summer run with WCH3", "Horse and Pitt"],
+    ["Run 2954 - Ringburner", "Ringburner"],
+    ["Run 2957- Chunda @ The Pub", "Chunda"],
+  ])("Perth's title pattern reads the hares from %j", (title, hares) => {
+    const re = new RegExp(seedConfig("Perth H3 Hareline").titleHarePattern, "i");
+    expect(re.exec(title)?.[1]).toBe(hares);
   });
 });

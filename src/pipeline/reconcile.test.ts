@@ -21,7 +21,10 @@ import {
   shouldBlockMassCancel,
   isPastOutsideCoverage,
   protectedByOtherSources,
+  findMovedRuns,
+  sourcesThatFollowedMove,
   MASS_CANCEL_MIN,
+  type RunIdentity,
 } from "./reconcile";
 
 const mockSourceKennelFind = vi.mocked(prisma.sourceKennel.findMany);
@@ -51,6 +54,8 @@ function mockEvent(
     sourceUrl?: string | null;
     startTime?: string | null;
     title?: string | null;
+    runNumber?: number | null;
+    parentEventId?: string | null;
   } = {},
 ) {
   return {
@@ -1211,4 +1216,157 @@ describe("disabled-source protection", () => {
     expect(result.multiSourcePreserved).toBe(1);
   });
 
+});
+
+describe("moved runs", () => {
+  // sfh3.com moved 26.2H3 Run #7 from Aug 15 to Sep 12 (#3119). The iCal feed
+  // (trust 8) saw it first and couldn't move the trust-9 event, so Sep 12 got
+  // its own event; the old one was a day of a series, which merge never moves.
+  const PAGE = "https://www.sfh3.com/runs/6478";
+  const before = new Date("2026-01-20T16:00:00Z");
+  const after = new Date("2026-01-21T16:00:00Z");
+
+  function span(eventId: string, sourceId: string, first: Date, last: Date = first) {
+    return { eventId, sourceId, _min: { scrapedAt: first }, _max: { scrapedAt: last } };
+  }
+
+  beforeEach(() => {
+    // Earlier blocks leave unconsumed once-values queued on these mocks.
+    for (const mock of [mockEventFindMany, mockRawEventFindMany, mockRawEventGroupBy]) mock.mockReset();
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("old", "kennel_1", "2026-02-14", { sourceUrl: PAGE, runNumber: 7, parentEventId: "umbrella" }),
+      mockEvent("new", "kennel_1", "2026-03-07", { sourceUrl: PAGE, runNumber: 7 }),
+    ] as never);
+    mockRawEventFindMany.mockResolvedValueOnce([
+      { eventId: "old", sourceId: "src_1", source: { enabled: true, replacedById: null } },
+      { eventId: "old", sourceId: "src_other", source: { enabled: true, replacedById: null } },
+    ] as never);
+  });
+
+  const scraped = [buildRawEvent({ date: "2026-03-07", kennelTags: ["26.2H3"], sourceUrl: PAGE, runNumber: 7 })];
+
+  it("cancels the old event once every source that reported it lists the new date", async () => {
+    mockRawEventGroupBy.mockResolvedValueOnce([
+      span("old", "src_1", before), span("old", "src_other", before),
+      span("new", "src_1", after), span("new", "src_other", after),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["old"]);
+    expect(result.movedRuns).toBe(1);
+    expect(result.multiSourcePreserved).toBe(0);
+  });
+
+  it("keeps it while another source has not reported the new date", async () => {
+    mockRawEventGroupBy.mockResolvedValueOnce([
+      span("old", "src_1", before), span("old", "src_other", before), span("new", "src_1", after),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.movedRuns).toBe(1);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+  it("keeps it when another source updated the old date after listing the new one", async () => {
+    const later = new Date("2026-01-22T16:00:00Z");
+    mockRawEventGroupBy.mockResolvedValueOnce([
+      span("old", "src_1", before), span("old", "src_other", before, later),
+      span("new", "src_1", after), span("new", "src_other", after),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+  it("reports nothing and skips the query when no orphan moved", async () => {
+    const other = [buildRawEvent({ date: "2026-03-07", kennelTags: ["26.2H3"] })];
+    mockRawEventFindMany.mockReset();
+    mockRawEventFindMany.mockResolvedValue([
+      { eventId: "old", sourceId: "src_other", source: { enabled: true, replacedById: null } },
+    ] as never);
+    mockEventFindMany.mockReset();
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("old", "kennel_1", "2026-02-14", { sourceUrl: PAGE, runNumber: 7 }),
+      mockEvent("new", "kennel_1", "2026-03-07", { sourceUrl: PAGE, runNumber: 8 }),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", other, 90);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.movedRuns).toBeUndefined();
+    expect(mockRawEventGroupBy).not.toHaveBeenCalled();
+  });
+
+  describe("findMovedRuns", () => {
+    const old: RunIdentity = {
+      id: "old", kennelId: "k", date: new Date("2026-02-14T12:00:00Z"),
+      sourceUrl: PAGE, runNumber: 7, eventLabel: null, parentEventId: null,
+    };
+    const next: RunIdentity = { ...old, id: "new", date: new Date("2026-03-07T12:00:00Z") };
+    const moves = (o: RunIdentity, n: RunIdentity, others: RunIdentity[] = []) =>
+      findMovedRuns([o], [o, n, ...others], new Set([n.id]));
+
+    it.each([
+      ["same page and run on another date", {}, true],
+      ["another kennel", { kennelId: "k2" }, false],
+      ["another page", { sourceUrl: "https://www.sfh3.com/runs/6479" }, false],
+      ["another run number", { runNumber: 8 }, false],
+      ["another sub-run label", { eventLabel: "b" }, false],
+      ["the same date (a double-header)", { date: old.date }, false],
+      ["more than 30 days away", { date: new Date("2026-03-17T12:00:00Z") }, false],
+    ] as const)("%s → moved: %s", (_name, change, isMove) => {
+      expect(moves(old, { ...next, ...change }).has("old")).toBe(isMove);
+    });
+
+    it("needs a page and a run number", () => {
+      expect(moves({ ...old, runNumber: null }, { ...next, runNumber: null }).size).toBe(0);
+      expect(moves({ ...old, sourceUrl: null }, { ...next, sourceUrl: null }).size).toBe(0);
+    });
+
+    it("ignores a page other runs use too (a fixed hareline or sheet URL)", () => {
+      // North Shore Wanderers: every run's sourceUrl is the sheet's CSV export,
+      // and renumbering left two weekly runs on #1073.
+      const otherRun = { ...old, id: "other", date: new Date("2026-02-21T12:00:00Z"), runNumber: 6 };
+      expect(moves(old, next, [otherRun]).size).toBe(0);
+    });
+
+    it("cancels every older copy of a run that moved twice", () => {
+      const first = { ...old, id: "first", date: new Date("2026-02-07T12:00:00Z") };
+      expect([...findMovedRuns([first, old], [first, old, next], new Set(["new"])).keys()]).toEqual(["first", "old"]);
+    });
+
+    it("treats two days of one series as distinct runs", () => {
+      expect(moves({ ...old, parentEventId: "p" }, { ...next, parentEventId: "p" }).size).toBe(0);
+      expect(moves({ ...old, parentEventId: "p" }, next).get("old")).toEqual(["new"]);
+    });
+  });
+
+  describe("sourcesThatFollowedMove", () => {
+    const moved = new Map([["old", ["new"]]]);
+
+    it("lists a source only when a later scrape put the run on its new date", () => {
+      const sameScrape = new Date(before.getTime() + 60_000);
+      const followed = sourcesThatFollowedMove(moved, [
+        span("old", "a", before), span("new", "a", after),
+        // updated the old date after reporting the new one
+        span("old", "b", before, after), span("new", "b", before),
+        // never reported the new date
+        span("old", "c", before),
+        // listed both dates in one scrape
+        span("old", "d", before), span("new", "d", sameScrape),
+      ]);
+      expect([...(followed.get("old") ?? [])]).toEqual(["a"]);
+    });
+
+    it("lets a source that followed the move stop protecting the old event", () => {
+      const rows = [{ eventId: "old", sourceId: "src_other", source: { enabled: true, replacedById: null } }];
+      expect(protectedByOtherSources("src_1", rows).has("old")).toBe(true);
+      expect(protectedByOtherSources("src_1", rows, new Set(), new Map([["old", new Set(["src_other"])]])).has("old")).toBe(false);
+    });
+  });
 });

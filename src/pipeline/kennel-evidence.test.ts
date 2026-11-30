@@ -38,6 +38,26 @@ describe("refreshScheduleOnlyFlags", () => {
     expect(sql).toContain(`"isScheduleOnly"`);
   });
 
+  it("reads a repeating instance from the Google link on calendar rows stored without the marker", async () => {
+    await refreshScheduleOnlyFlags("all");
+    const query = lastQuery();
+    const sql = sqlText(query);
+    const postedRun = sql.slice(sql.indexOf("s.type <> 'STATIC_SCHEDULE'"), sql.indexOf("NOT EXISTS ( SELECT 1 FROM \"RawEvent\" newer"));
+    // Hares or a run number make it a posted run; otherwise either signal makes it
+    // a repeating instance, and the costly link check runs last.
+    expect(postedRun).toMatch(
+      /NOT \( r\."rawData"->>'runNumber' IS NULL AND \( COALESCE\(.*'hares'.*\) AND \( NULLIF\(r\."rawData"->>'recurringSeriesId', ''\) IS NOT NULL OR \( s\.type = 'GOOGLE_CALENDAR' .*\) \) \)/,
+    );
+    // Only rows with no marker key at all: a stored marker, even the empty
+    // "not repeating" one the adapter puts on overrides, is the adapter's call.
+    expect(postedRun).toContain(`r."rawData"->'recurringSeriesId' IS NULL`);
+    // The `eid` is base64url of "<event id> <calendar>"; an instance id ends _YYYYMMDD or _YYYYMMDDTHHMMSSZ.
+    // Whole 4-character groups only: always valid base64, so one bad link can't fail the refresh.
+    expect(postedRun).toContain(`substring(r."rawData"->>'sourceUrl' from '[?&]eid=((?:[A-Za-z0-9_-]{4})+)')`);
+    expect(postedRun).toContain(`'-_', '+/'), 'base64'), 'escape') ~ '^[^ ]+_[0-9]{8}(T[0-9]{6}Z)? ' ) IS TRUE`);
+    expect(query.values).toEqual([]);
+  });
+
   it("counts blank and placeholder hares as no hares, matching isPlaceholderText", async () => {
     await refreshScheduleOnlyFlags("all");
     const query = lastQuery();
@@ -171,6 +191,30 @@ describe("refreshKennelEvidence", () => {
     for (const col of ["lastRunSeenAt", "nextRunPostedAt", "lastConfirmedAt", "stoppedAt"]) {
       expect(sql).toContain(`k."${col}" IS DISTINCT FROM c."${col}"`);
     }
+  });
+
+  it("caches the newest RUNNING confirmation's via and the listingOnly flag", async () => {
+    await refreshKennelEvidence(undefined, NOW);
+    const sql = sqlText(lastQuery());
+    expect(sql).toContain(
+      `(array_agg(c.via ORDER BY c."observedAt" DESC, c."createdAt" DESC) FILTER (WHERE c.kind = 'RUNNING'))[1] AS "lastConfirmedVia"`,
+    );
+    expect(sql).toContain(`k."lastConfirmedVia" IS DISTINCT FROM c."lastConfirmedVia"`);
+    expect(sql).toContain(`"listingOnly" = c."listingOnly"`);
+    expect(sql).toContain(`k."listingOnly" IS DISTINCT FROM c."listingOnly"`);
+    expect(sql).not.toContain(`"SourceKennel"`);
+  });
+
+  it("clears listingOnly only on a real past run or a posted upcoming run, never on attendance", async () => {
+    await refreshKennelEvidence(undefined, NOW);
+    const sql = sqlText(lastQuery());
+    // lastRealRunAt is past_runs alone; lastRunSeenAt also folds in attendance,
+    // which a manual logbook entry by any signed-in user can create.
+    expect(sql).toContain(`pr."maxDate" AS "lastRealRunAt"`);
+    expect(sql).toContain(`GREATEST(pr."maxDate", ad."maxDate") AS "lastRunSeenAt"`);
+    expect(sql).toContain(`k."listingOnly" AND ev."lastRealRunAt" IS NULL AND ev."nextRunPostedAt" IS NULL AS "listingOnly"`);
+    expect(sql).not.toContain(`ev."lastRunSeenAt" IS NULL`);
+    expect(sql).not.toMatch(/ad\."maxDate"\)? AS "lastRealRunAt"/);
   });
 
   it("refreshes every kennel when no ids are given", async () => {

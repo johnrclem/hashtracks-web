@@ -34,18 +34,50 @@ const RAW_NO_HARES_SQL = Prisma.sql`(
 )`;
 
 /**
+ * A Google Calendar RawEvent stored without the repeating-series marker key
+ * (`rawData.recurringSeriesId`), whose Google link names a repeating instance.
+ *
+ * The marker shipped on 2026-11-13 (PR #2923). RawEvents are immutable and a
+ * calendar re-fetches only its scrape window, so instances outside its first
+ * window after that (older runs, and runs past the future horizon) keep their
+ * unmarked RawEvent for good. Their `sourceUrl` is Google's `htmlLink`, whose
+ * `eid` is base64url of "<event id> <calendar>"; an instance's event id ends in
+ * `_YYYYMMDD` (all-day) or `_YYYYMMDDTHHMMSSZ`, and a one-off's never does.
+ * Rows the adapter writes now always carry the key on an instance-shaped id
+ * (`""` on an override of a non-repeating event), so a stored key is the
+ * adapter's call and the link is read only when the key is absent.
+ * Only whole 4-character groups of the `eid` are decoded: that is always valid
+ * base64 with no padding, so one bad link can't fail the refresh, and the 1–3
+ * characters dropped belong to the calendar, after the event id.
+ */
+const PRE_MARKER_GCAL_INSTANCE_SQL = Prisma.sql`(
+  s.type = 'GOOGLE_CALENDAR'
+  AND r."rawData"->'recurringSeriesId' IS NULL
+  AND (
+    encode(decode(translate(
+      substring(r."rawData"->>'sourceUrl' from '[?&]eid=((?:[A-Za-z0-9_-]{4})+)'),
+      '-_', '+/'), 'base64'), 'escape') ~ '^[^ ]+_[0-9]{8}(T[0-9]{6}Z)? '
+  ) IS TRUE
+)`;
+
+/**
  * "This RawEvent is a posted run", for a RawEvent aliased `r` joined to its
  * Source aliased `s`. A RawEvent is a schedule projection, not a posted run,
  * when it comes from a STATIC_SCHEDULE source, or when it is an instance of a
- * repeating Google Calendar series (`rawData.recurringSeriesId`) that carries
- * nothing run-specific: no hares (placeholders count as none) and no run number.
+ * repeating Google Calendar series (`rawData.recurringSeriesId`, or
+ * `PRE_MARKER_GCAL_INSTANCE_SQL` for older rows) that carries nothing
+ * run-specific: no hares (placeholders count as none) and no run number.
+ * The cheap checks come first, so the link is read only for detail-less rows.
  */
 export const POSTED_RUN_RAW_SQL = Prisma.sql`(
   s.type <> 'STATIC_SCHEDULE'
   AND NOT (
-    NULLIF(r."rawData"->>'recurringSeriesId', '') IS NOT NULL
+    r."rawData"->>'runNumber' IS NULL
     AND ${RAW_NO_HARES_SQL}
-    AND r."rawData"->>'runNumber' IS NULL
+    AND (
+      NULLIF(r."rawData"->>'recurringSeriesId', '') IS NOT NULL
+      OR ${PRE_MARKER_GCAL_INSTANCE_SQL}
+    )
   )
 )`;
 
@@ -58,7 +90,7 @@ export const POSTED_RUN_RAW_SQL = Prisma.sql`(
  * Google Calendar `htmlLink` is unique per instance); a missing URL groups
  * with other missing URLs. Copies scraped at the same instant both count.
  */
-const CURRENT_RAW_SQL = Prisma.sql`NOT EXISTS (
+export const CURRENT_RAW_SQL = Prisma.sql`NOT EXISTS (
   SELECT 1
   FROM "RawEvent" newer
   WHERE newer."eventId" = r."eventId"
@@ -128,6 +160,10 @@ export async function refreshScheduleOnlyFlags(scope: ScheduleOnlyScope): Promis
  *   ≥1 RawEvent. Any RawEvent will do: an event with one always has a current
  *   one, and whether it is a posted run is already in the cached flag.
  * - `lastConfirmedAt`: the newest un-reverted RUNNING confirmation.
+ * - `lastConfirmedVia`: the `via` (ADMIN or HALF_MIND) of that newest RUNNING confirmation.
+ * - `listingOnly`: stays true only while the kennel has no real past run and no
+ *   posted upcoming run. Attendance never clears it: a manual logbook entry is
+ *   not a real source. Nothing here ever sets it.
  * - `stoppedAt`: the newest un-reverted STOPPED confirmation, kept only while
  *   no evidence date above is later than it; otherwise null, because kennels
  *   restart. A stop dated the same day as the evidence stands, matching the
@@ -206,6 +242,7 @@ export async function refreshKennelEvidence(
       SELECT
         c."kennelId",
         MAX(c."observedAt") FILTER (WHERE c.kind = 'RUNNING') AS "lastConfirmed",
+        (array_agg(c.via ORDER BY c."observedAt" DESC, c."createdAt" DESC) FILTER (WHERE c.kind = 'RUNNING'))[1] AS "lastConfirmedVia",
         MAX(c."observedAt") FILTER (WHERE c.kind = 'STOPPED') AS "lastStopped"
       FROM "KennelConfirmation" c
       JOIN target t ON t.id = c."kennelId"
@@ -216,8 +253,10 @@ export async function refreshKennelEvidence(
       SELECT
         t.id,
         GREATEST(pr."maxDate", ad."maxDate") AS "lastRunSeenAt",
+        pr."maxDate" AS "lastRealRunAt",
         nr."minDate" AS "nextRunPostedAt",
         cf."lastConfirmed" AS "lastConfirmedAt",
+        cf."lastConfirmedVia",
         cf."lastStopped"
       FROM target t
       LEFT JOIN past_runs pr ON pr."kennelId" = t.id
@@ -231,14 +270,19 @@ export async function refreshKennelEvidence(
         ev."lastRunSeenAt",
         ev."nextRunPostedAt",
         ev."lastConfirmedAt",
+        ev."lastConfirmedVia",
+        k."listingOnly" AND ev."lastRealRunAt" IS NULL AND ev."nextRunPostedAt" IS NULL AS "listingOnly",
         CASE WHEN ev."lastStopped" >= COALESCE(GREATEST(ev."lastRunSeenAt", ev."lastConfirmedAt", ev."nextRunPostedAt"), ev."lastStopped") THEN ev."lastStopped" END AS "stoppedAt"
       FROM evidence ev
+      JOIN "Kennel" k ON k.id = ev.id
     )
     UPDATE "Kennel" k
     SET
       "lastRunSeenAt" = c."lastRunSeenAt",
       "nextRunPostedAt" = c."nextRunPostedAt",
       "lastConfirmedAt" = c."lastConfirmedAt",
+      "lastConfirmedVia" = c."lastConfirmedVia",
+      "listingOnly" = c."listingOnly",
       "stoppedAt" = c."stoppedAt",
       "updatedAt" = NOW() AT TIME ZONE 'UTC'
     FROM computed c
@@ -247,6 +291,8 @@ export async function refreshKennelEvidence(
         k."lastRunSeenAt" IS DISTINCT FROM c."lastRunSeenAt"
         OR k."nextRunPostedAt" IS DISTINCT FROM c."nextRunPostedAt"
         OR k."lastConfirmedAt" IS DISTINCT FROM c."lastConfirmedAt"
+        OR k."lastConfirmedVia" IS DISTINCT FROM c."lastConfirmedVia"
+        OR k."listingOnly" IS DISTINCT FROM c."listingOnly"
         OR k."stoppedAt" IS DISTINCT FROM c."stoppedAt"
       )
   `);

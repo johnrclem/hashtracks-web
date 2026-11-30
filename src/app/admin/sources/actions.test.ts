@@ -6,7 +6,7 @@ vi.mock("@/lib/auth", () => ({ getAdminUser: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   prisma: {
     source: { create: vi.fn(), update: vi.fn(), delete: vi.fn(), findUnique: vi.fn() },
-    sourceKennel: { create: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    sourceKennel: { create: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn(), delete: vi.fn() },
     rawEvent: { count: vi.fn(), deleteMany: vi.fn() },
     alert: { findMany: vi.fn(), update: vi.fn() },
     kennel: { findFirst: vi.fn() },
@@ -78,6 +78,32 @@ describe("updateSource", () => {
     mockAdminAuth.mockResolvedValueOnce(null);
     expect(await updateSource("s1", new FormData())).toEqual({ error: "Not authorized" });
   });
+
+  it("keeps the links that stay, so Hash Rego slugs survive a save", async () => {
+    mockSourceFindUnique.mockResolvedValue({
+      archiveOnly: false, name: "Hash Rego", type: "HASHREGO", trustLevel: 8,
+      kennels: [{ kennelId: "k1" }, { kennelId: "k2" }],
+    } as never);
+    const fd = new FormData();
+    fd.set("name", "Hash Rego");
+    fd.set("url", "https://hashrego.com/events");
+    fd.set("type", "HASHREGO");
+    fd.set("kennelIds", "k1, k3");
+
+    expect(await updateSource("s1", fd)).toEqual({ success: true });
+    // Only the kennel taken off the form loses its link; k1 keeps its row (and slug).
+    expect(prisma.sourceKennel.deleteMany).toHaveBeenCalledWith({
+      where: { sourceId: "s1", kennelId: { notIn: ["k1", "k3"] } },
+    });
+    // Existing rows (and their slugs) are left as they are; new ones are added.
+    expect(prisma.sourceKennel.createMany).toHaveBeenCalledWith({
+      data: [{ sourceId: "s1", kennelId: "k1" }, { sourceId: "s1", kennelId: "k3" }],
+      skipDuplicates: true,
+    });
+    expect(prisma.source.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.not.objectContaining({ kennels: expect.anything() }) }),
+    );
+  });
 });
 
 describe("deleteSource", () => {
@@ -130,24 +156,15 @@ describe("createSource kennel linking", () => {
 describe("linkKennelToSourceDirect externalSlug", () => {
   const mockSKUpsert = vi.mocked(prisma.sourceKennel.upsert);
 
-  it("sets externalSlug on SourceKennel for HASHREGO sources", async () => {
-    mockResolveKennelTag.mockResolvedValue({ kennelId: "k_uh3", matched: true });
-    mockSKUpsert.mockResolvedValue({} as never);
-    mockSourceFindUnique.mockResolvedValue({
-      id: "s1",
-      type: "HASHREGO",
-    } as never);
-    mockAlertFindMany.mockResolvedValue([] as never);
+  it("refuses HASHREGO: a resolved tag is a display name, not an account slug", async () => {
+    mockResolveKennelTag.mockResolvedValue({ kennelId: "k_nyc_harriettes", matched: true });
+    mockSourceFindUnique.mockResolvedValue({ id: "s1", type: "HASHREGO" } as never);
 
-    const result = await linkKennelToSourceDirect("s1", "UH3");
-    expect(result).toEqual({ success: true });
-
-    // Should upsert SourceKennel with externalSlug
-    expect(mockSKUpsert).toHaveBeenCalledWith({
-      where: { sourceId_kennelId: { sourceId: "s1", kennelId: "k_uh3" } },
-      update: { externalSlug: "UH3" },
-      create: { sourceId: "s1", kennelId: "k_uh3", externalSlug: "UH3" },
-    });
+    const result = await linkKennelToSourceDirect("s1", "Hash House Harriettes");
+    // Scoped to the source, so tags settled only by its kennelPatterns resolve (R6)
+    expect(mockResolveKennelTag).toHaveBeenCalledWith("Hash House Harriettes", "s1");
+    expect(result).toEqual({ error: expect.stringContaining("account's slug") });
+    expect(mockSKUpsert).not.toHaveBeenCalled();
   });
 
   it("does not set externalSlug for non-HASHREGO sources", async () => {
@@ -173,19 +190,16 @@ describe("linkKennelToSourceDirect externalSlug", () => {
 describe("createKennelForSource externalSlug", () => {
   const mockSKUpsert = vi.mocked(prisma.sourceKennel.upsert);
 
-  it("sets externalSlug to tag (not shortName) for HASHREGO sources", async () => {
+  it("refuses HASHREGO before creating a kennel", async () => {
     const { createKennelRecord } = await import("@/lib/kennel-utils");
-    vi.mocked(createKennelRecord).mockResolvedValue({ kennelId: "k_new" });
-    mockSKUpsert.mockResolvedValue({} as never);
+    vi.mocked(createKennelRecord).mockClear();
     mockSourceFindUnique.mockResolvedValue({ id: "s1", type: "HASHREGO" } as never);
 
-    await createKennelForSource("s1", "UPSTATE-H3", { shortName: "UH3", fullName: "Upstate H3", region: "NY" });
+    const result = await createKennelForSource("s1", "Siete Cerveza H3", { shortName: "SCH3", fullName: "Siete Cerveza H3", region: "FL" });
 
-    expect(mockSKUpsert).toHaveBeenCalledWith({
-      where: { sourceId_kennelId: { sourceId: "s1", kennelId: "k_new" } },
-      update: { externalSlug: "UPSTATE-H3" },
-      create: { sourceId: "s1", kennelId: "k_new", externalSlug: "UPSTATE-H3" },
-    });
+    expect(result).toEqual({ error: expect.stringContaining("account's slug") });
+    expect(createKennelRecord).not.toHaveBeenCalled();
+    expect(mockSKUpsert).not.toHaveBeenCalled();
   });
 
   it("returns error when source not found", async () => {
@@ -205,14 +219,14 @@ describe("updateSourceKennelSlug", () => {
     expect(result).toMatchObject({ success: false, error: "Unauthorized" });
   });
 
-  it("uppercases and trims the slug", async () => {
+  it("trims the slug and keeps its case", async () => {
     mockAdminAuth.mockResolvedValue({ id: "admin" } as never);
     mockSKUpdate.mockResolvedValue({ sourceId: "src1" } as never);
 
-    await updateSourceKennelSlug("sk1", "  bfmh3  ");
+    await updateSourceKennelSlug("sk1", "  OregonH3  ");
     expect(mockSKUpdate).toHaveBeenCalledWith({
       where: { id: "sk1" },
-      data: { externalSlug: "BFMH3" },
+      data: { externalSlug: "OregonH3" },
       select: { sourceId: true },
     });
   });
@@ -227,5 +241,51 @@ describe("updateSourceKennelSlug", () => {
       data: { externalSlug: null },
       select: { sourceId: true },
     });
+  });
+});
+
+describe("archive sources (onboarding backfill design 6.5)", () => {
+  const archive = { archiveOnly: true, name: "Zagreb H4 run history", type: "ICAL_FEED", trustLevel: 5, kennels: [{ kennelId: "k1" }] };
+  function form(overrides: Record<string, string> = {}): FormData {
+    const fd = new FormData();
+    const values = { name: archive.name, url: "https://x", type: archive.type, kennelIds: "k1", ...overrides };
+    for (const [k, v] of Object.entries(values)) fd.set(k, v);
+    return fd;
+  }
+
+  beforeEach(() => mockSourceFindUnique.mockResolvedValue(archive as never));
+
+  it("refuses delete, enable, relink, a new kennel and a new alias", async () => {
+    const { toggleSourceEnabled, createAliasForSource } = await import("./actions");
+    expect(await createKennelForSource("s1", "x", { shortName: "X", fullName: "X", region: "R" })).toMatchObject({ error: expect.stringContaining("archive source") });
+    expect(await deleteSource("s1")).toMatchObject({ error: expect.stringContaining("archive source") });
+    expect(await toggleSourceEnabled("s1", true)).toMatchObject({ error: expect.stringContaining("archive source") });
+    expect(await linkKennelToSourceDirect("s1", "x")).toMatchObject({ error: expect.stringContaining("archive source") });
+    expect(await createAliasForSource("s1", "x", "k2")).toMatchObject({ error: expect.stringContaining("archive source") });
+    expect(prisma.source.delete).not.toHaveBeenCalled();
+    expect(prisma.source.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a rename", { name: "Renamed" }],
+    ["a retype", { type: "HTML_SCRAPER" }],
+    ["a relink", { kennelIds: "k1, k2" }],
+    ["a trust change", { trustLevel: "9" }],
+  ])("updateSource refuses %s", async (_label, overrides) => {
+    expect(await updateSource("s1", form(overrides))).toMatchObject({ error: expect.stringContaining("archive source") });
+    expect(prisma.source.update).not.toHaveBeenCalled();
+  });
+
+  it("updateSource accepts a save that resubmits the same name, type and links", async () => {
+    vi.mocked(prisma.sourceKennel.deleteMany).mockResolvedValue({ count: 1 } as never);
+    vi.mocked(prisma.source.update).mockResolvedValue({} as never);
+    expect(await updateSource("s1", form({ scrapeDays: "30" }))).toEqual({ success: true });
+  });
+
+  it("unlinkKennelFromSource refuses an archive source's link", async () => {
+    const { unlinkKennelFromSource } = await import("./actions");
+    vi.mocked(prisma.sourceKennel.findUnique).mockResolvedValue({ sourceId: "s1" } as never);
+    expect(await unlinkKennelFromSource("sk1")).toMatchObject({ success: false });
+    expect(prisma.sourceKennel.delete).not.toHaveBeenCalled();
   });
 });

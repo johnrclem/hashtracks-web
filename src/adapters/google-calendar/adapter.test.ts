@@ -15,6 +15,7 @@ import {
   normalizeGCalDescription,
   GoogleCalendarAdapter,
   dedupGCalEvents,
+  clearTemplateRunNumbers,
   extractRunDescriptorTheme,
   splitTimedSummaryHareLocation,
   stripGluedDescriptionEcho,
@@ -5346,8 +5347,10 @@ describe("GoogleCalendarAdapter — RECURRENCE-ID override recovery (#1021/#1024
         expect(res.events.map(e => e.date).sort((a, b) => a.localeCompare(b))).toEqual(["2024-08-01", "2024-09-15", "2024-10-30"]);
         expect(res.diagnosticContext?.exceptionsRecovered).toBe(3);
         // An orphan override of a non-recurring master is an individually
-        // posted run, not a repeating-schedule instance (Kennel Status 1).
-        expect(res.events.map(e => e.recurringSeriesId)).toEqual([undefined, undefined, undefined]);
+        // posted run, not a repeating-schedule instance (Kennel Status 1). Its
+        // id looks like an instance's, so it says so explicitly: an empty
+        // marker, which also re-fingerprints rows stored before the marker.
+        expect(res.events.map(e => e.recurringSeriesId)).toEqual(["", "", ""]);
       } finally {
         fetchSpy.mockRestore();
       }
@@ -6830,5 +6833,171 @@ describe("WS4 calendar-feed leaks", () => {
     expect(humpin?.title).toBe("HOTH3 Humpin Hash Oh the weather outside is frightful...");
     const fullMoon = buildRawEventFromGCalItem(testGCalEvent({ summary: "Heart of Texas H3 Beaver Fool Moon Trail #505" }), config as never, opts);
     expect(fullMoon?.kennelTags).toEqual(["hoth3"]);
+  });
+});
+
+// ── Hares and venues read from GCal descriptions (#2995, #3059, #3120, #3124, #3157) ──
+
+describe("hares and venues from GCal descriptions", () => {
+  const seedConfig = (name: string) => {
+    const source = SOURCES.find((s) => s.name === name);
+    if (!source?.config) throw new Error(`${name} seed config missing`);
+    return source.config as Parameters<typeof buildRawEventFromGCalItem>[1];
+  };
+  // The fetch loop compiles a source's harePatterns once; do the same here.
+  const event = (name: string, item: Partial<Parameters<typeof buildRawEventFromGCalItem>[0]>) => {
+    const config = seedConfig(name);
+    const harePatterns = (config as { harePatterns?: string[] } | null)?.harePatterns;
+    return buildRawEventFromGCalItem(
+      { start: { dateTime: "2026-11-21T14:00:00-05:00" }, status: "confirmed", summary: "", ...item },
+      config,
+      harePatterns ? { compiledHarePatterns: compilePatterns(harePatterns) } : {},
+    );
+  };
+
+  it("#3157 BAH3: reads the venue from a curly-apostrophe De’erections line", () => {
+    const result = event("Baltimore Annapolis GCal", {
+      summary: "BAH3 #2058 - NEC",
+      description:
+        "BAH3 Trail 2058\nDe’erections: Get thee to Two Rivers Elementary School, 2754 Conway Road, Odenton MD 21113, park and hash\nHares: NEC",
+    });
+    expect(result?.location).toBe("Two Rivers Elementary School, 2754 Conway Road, Odenton MD 21113");
+  });
+
+  it("#3157: takes the description venue when LOCATION is only a maps link, keeping the link as the pin", () => {
+    const result = event("Baltimore Annapolis GCal", {
+      summary: "BAH3 #2027 - Dog Mom's Day",
+      location: "https://maps.app.goo.gl/Wjo2fHouJUZgixXU6",
+      description: "When: 10 May\nWhere: 301 Watkins Park Dr, Upper Marlboro, MD 20774\nHares: Ernest Whoringway",
+    });
+    expect(result?.location).toBe("301 Watkins Park Dr, Upper Marlboro, MD 20774");
+    expect(result?.locationUrl).toBe("https://maps.app.goo.gl/Wjo2fHouJUZgixXU6");
+  });
+
+  it("#3157: trims a doubled colon and a sentence carried onto the next line", () => {
+    const result = event("Baltimore Annapolis GCal", {
+      summary: "BAH3 #2020",
+      location: "https://maps.app.goo.gl/abc123",
+      description: "De'erections: : Get thee to Hawkins Rd in Crownsville MD, specifically\n\nParking area for Bacon Ridge",
+    });
+    expect(result?.location).toBe("Hawkins Rd in Crownsville MD");
+  });
+
+  it("drops a start-time clause from a description venue", () => {
+    expect(extractLocationFromDescription("Where: Bottom of the Rising Main Stairs at 2 pm, 2:30 one-out."))
+      .toBe("Bottom of the Rising Main Stairs");
+  });
+
+  it("#3124 ABQ: splits a 'Venue (maps link)' LOCATION into the venue and its pin", () => {
+    const result = event("ABQ H3 Google Calendar", {
+      summary: "Doggy Style Trail!",
+      location: "Montgomery Park (https://maps.app.goo.gl/KT3Ku8dFiBg54tuc8)",
+      description: "Hares: MotherTrucker & Just Shawn",
+    });
+    expect(result?.location).toBe("Montgomery Park");
+    expect(result?.locationUrl).toBe("https://maps.app.goo.gl/KT3Ku8dFiBg54tuc8");
+  });
+
+  it("#2995 HCH3: keeps the hash name 'Looking for Ass'", () => {
+    const result = event("Hill Country H3 Google Calendar", {
+      summary: "Hill Country H3 Trail #753 WARNO",
+      description: "Hares: Looking for Ass\n\nStart Point: the parking lot closest to the park",
+    });
+    expect(result?.hares).toBe("Looking for Ass");
+  });
+
+  it("#3120 DeMon: reads 'Wolves - <names>' and a 'HARES:' line", () => {
+    const wolves = event("DeMon H3 Google Calendar", {
+      summary: "The Luteal Moon Hash",
+      description: "TRAIL\n\nRunners 4 miles · Walkers 3 miles\n\nWolves - Harry Squatter & The Jugglenut\n\n$10 HC",
+    });
+    expect(wolves?.hares).toBe("Harry Squatter & The Jugglenut");
+    const hares = event("DeMon H3 Google Calendar", {
+      summary: "DeMon H3 Trail #11",
+      description: "HARES: Phil Connors aka Ring Around the Russell",
+    });
+    expect(hares?.hares).toBe("Phil Connors aka Ring Around the Russell");
+  });
+
+  it("#3059 PPH4: a bare 'PPH4' summary keeps the default title, and the hare comes from the sentence", () => {
+    const result = event("Colorado Springs H3 Calendar", {
+      summary: "PPH4",
+      description: "Our great hare Vibrator will take you down a great trail!\nSaturday 2 PM\nLocation: Solution Tavern",
+    });
+    expect(result?.kennelTags[0]).toBe("pph4");
+    expect(result?.title).toBe("PPH4 Trail");
+    expect(result?.hares).toBe("Vibrator");
+  });
+});
+
+// ── Run numbers and titles (#2993, #2994, #3155) ──
+
+describe("clearTemplateRunNumbers (#2994)", () => {
+  const ev = (date: string, over: Partial<RawEventData>): RawEventData => ({
+    date, kennelTags: ["hch3"], title: "Hill Country H3 Trail #760 WARNO", runNumber: 760, hares: "???",
+    recurringSeriesId: "series-760", ...over,
+  });
+
+  it("clears a run number a placeholder series repeats, and takes it out of the title", () => {
+    const events = [
+      ev("2027-02-20", {}), ev("2027-03-06", { hares: "Hare TBD" }), ev("2027-03-20", { hares: "TBD" }),
+      ev("2027-04-03", { hares: "Hares: TBD" }),
+    ];
+    expect(clearTemplateRunNumbers(events)).toBe(4);
+    for (const e of events) expect(e).toMatchObject({ runNumber: null, title: "Hill Country H3 Trail WARNO" });
+  });
+
+  it("takes only the cleared number out of the title, with or without '#'", () => {
+    const events = [
+      ev("2027-02-20", { title: "Trail #760: WARNO #2 of 3" }),
+      ev("2027-03-06", { title: "#760" }),
+      ev("2027-03-20", { title: "Hill Country H3 Trail 760 WARNO (760.5 km, 7600 ft, Run760)" }),
+    ];
+    expect(clearTemplateRunNumbers(events)).toBe(3);
+    expect(events.map((e) => e.title)).toEqual([
+      "Trail: WARNO #2 of 3",
+      undefined,
+      "Hill Country H3 Trail WARNO (760.5 km, 7600 ft, Run760)",
+    ]);
+  });
+
+  it("keeps the number on a one-off event, a real or unlisted hare, a single instance or a same-date duplicate", () => {
+    const oneOff = ev("2027-02-06", { recurringSeriesId: undefined, hares: "Miss Management" });
+    const realHare = ev("2027-02-20", { hares: "Shaft" });
+    const noHareListed = ev("2027-03-20", { hares: undefined, title: "Trail #760 - Onesie Trail" });
+    const placeholder = ev("2027-03-06", {});
+    const single = ev("2027-04-03", { runNumber: 761, recurringSeriesId: "other" });
+    const sameDayA = ev("2027-05-01", { runNumber: 770, recurringSeriesId: "dup" });
+    const sameDayB = ev("2027-05-01", { runNumber: 770, recurringSeriesId: "dup" });
+    const events = [oneOff, realHare, noHareListed, placeholder, single, sameDayA, sameDayB];
+    expect(clearTemplateRunNumbers(events)).toBe(1);
+    expect(placeholder.runNumber).toBeNull();
+    for (const e of [oneOff, realHare, noHareListed, single, sameDayA, sameDayB]) expect(typeof e.runNumber).toBe("number");
+  });
+});
+
+describe("seed title and run-number patterns: HCH3 (#2993) and B3H4 (#3155)", () => {
+  const configOf = (name: string) => SOURCES.find((s) => s.name === name)?.config as Record<string, string[]>;
+
+  it.each([
+    ["Hill Country H3 Trail 650 WARNO", 650],
+    ["Hill Country H3 Trail 649 WARNO 'The Formal' or Black Dress", 649],
+    ["Hill Country H3 Trail 399.1", undefined],
+  ])("reads HCH3's run number from %j", (summary, run) => {
+    expect(extractRunNumber(summary, undefined, undefined, compilePatterns(configOf("Hill Country H3 Google Calendar").summaryRunNumberPatterns, "i")))
+      .toBe(run);
+  });
+
+  it.each([
+    ["Ballbuster H4 : no snow trail", "no snow trail"],
+    ["Ballbuster H4: QMQ's Hash to Splash", "QMQ's Hash to Splash"],
+    ["Ballbuster H4 - House and bar crawl trail!", "House and bar crawl trail!"],
+    ["The Taco BellBuster (Ballbuster H4)", "The Taco BellBuster"],
+    ["Ballbuster H4 Trail", "Ballbuster H4 Trail"],
+    ["BH3: Full Moon run", "Full Moon run"],
+  ])("strips the kennel name from the Boston title %j", (summary, title) => {
+    const stripped = compilePatterns(configOf("Boston Hash Calendar").titleStripPatterns, "i")
+      .reduce((t, re) => t.replace(re, "").trim(), summary);
+    expect(stripped).toBe(title);
   });
 });
