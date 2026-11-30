@@ -37,7 +37,7 @@ const EMAIL_RE = /[\w.+-]+(?:\s?(?:@|\(at\)|\[at\])\s?|\.at\.)[\w-]+(?:\.[\w-]+)
 // A run of digits grouped by spaces / dashes / dots / parentheses. Whether it is a phone
 // number is decided in isPhoneNumber, so dates, times, distances and GPS coordinates stay.
 const DIGIT_RUN_RE = /\+{0,2}\(?\d[\d ().-]{5,}\d/g;
-const DATE_IN_RUN_RE = /\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}/;
+const DATE_IN_RUN_RE = /(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})/;
 const LOCAL_NUMBER_RE = /^\d{3} \d{2} ?\d{2}$/;
 const PHONE_WORD_RE = /\b(?:tel|phone|mob|mobile|call|rsvp)\b\W*$/i;
 const NO_DETAILS = "no run details available.";
@@ -73,7 +73,6 @@ function cleanText(value: string | undefined): string | undefined {
  * ("254-681-7657"), or is a 7-digit local number right after a word like "tel"
  * ("tel 312 5705"). Dates ("05.11.2026 14:00"), times, prices and GPS coordinates stay. */
 function isPhoneNumber(run: string, before: string): boolean {
-  if (DATE_IN_RUN_RE.test(run)) return false;
   const digits = run.replaceAll(/\D/g, "").length;
   if (/^\+|^\(?0/.test(run)) return digits >= 9;
   if (digits >= 10 && !run.includes(".")) return true;
@@ -84,9 +83,13 @@ function isPhoneNumber(run: string, before: string): boolean {
 export function scrubContacts(text: string): string {
   const noLinks = text.replace(URL_RE, "").replace(EMAIL_RE, "");
   return noLinks
-    .replace(DIGIT_RUN_RE, (run: string, offset: number) =>
-      isPhoneNumber(run, noLinks.slice(Math.max(0, offset - 12), offset)) ? "" : run,
-    )
+    .replace(DIGIT_RUN_RE, (run: string, offset: number) => {
+      // A run may hold a date and then a phone ("15.11.2026 079 123 45 67"): keep the
+      // date (odd split pieces) and test each piece around it on its own.
+      const pieces = run.split(DATE_IN_RUN_RE);
+      if (pieces.length === 1) return isPhoneNumber(run, noLinks.slice(Math.max(0, offset - 12), offset)) ? "" : run;
+      return pieces.map((p, i) => (i % 2 === 0 && isPhoneNumber(p.trim(), "") ? " " : p)).join("");
+    })
     .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+([.,;])/g, "$1")
     .trim();

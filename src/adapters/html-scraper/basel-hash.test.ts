@@ -115,6 +115,10 @@ describe("scrubContacts", () => {
     expect(scrubContacts(text)).toBe("RSVP to. Mobiles:, and. Gellertstrasse 51, tel.");
   });
 
+  it("removes a phone number that follows a date in the same digit run", () => {
+    expect(scrubContacts("Meet 15.11.2026 079 123 45 67 at the station")).toBe("Meet 15.11.2026 at the station");
+  });
+
   it("removes obfuscated e-mail addresses", () => {
     const text = "RSVP to samantha (at) syngenta.com, mealticket(at)harrier.eu.org, a[at]b.ch or will.at.sawyer.ch now";
     expect(scrubContacts(text)).toBe("RSVP to,, or now");
