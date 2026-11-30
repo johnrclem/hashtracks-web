@@ -26,14 +26,16 @@ const MIN_LIST_ROWS = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LOOKBACK_CAP_DAYS = 90;
 
-const ROW_RE = /^Run #(\d{1,5}):\s*(\d{2})\/(\d{2})\/(\d{4})\s*(.*)$/;
+// The trailing venue/hares text is trimmed by splitTrailingParen (no `\s*(.*)$`, Sonar S8786).
+const ROW_RE = /^Run #(\d{1,5}):\s*(\d{2})\/(\d{2})\/(\d{4})(.*)/;
 const COORD_RE = /var lat\s*=\s*(-?\d+(?:\.\d+)?);\s*var lng\s*=\s*(-?\d+(?:\.\d+)?);/;
 const RSS_TITLE_RE = /Run #(\d{1,5}):\s*([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\d{4})/;
 const TIME_RE = /^(\d{1,2}):(\d{2})$/;
 const URL_RE = /https?:\/\/\S+/g;
 // Also catches the site's anti-spam spellings: "name @ harrier.ch", "name (at) syngenta.com",
 // "name[at]harrier.eu.org" and "will.at.sawyer.ch".
-const EMAIL_RE = /[\w.+-]+(?:\s?(?:@|\(at\)|\[at\])\s?|\.at\.)[\w-]+(?:\.[\w-]+)+/gi;
+// The lookbehind starts a match only at the start of a token, so it stays linear (Sonar S8786).
+const EMAIL_RE = /(?<![\w.+-])[\w.+-]+(?:\s?(?:@|\(at\)|\[at\])\s?|\.at\.)[\w-]+(?:\.[\w-]+)+/gi;
 // A run of digits grouped by spaces / dashes / dots / parentheses. Whether it is a phone
 // number is decided in isPhoneNumber, so dates, times, distances and GPS coordinates stay.
 const DIGIT_RUN_RE = /\+{0,2}\(?\d[\d ().-]{5,}\d/g;
@@ -91,7 +93,8 @@ export function scrubContacts(text: string): string {
       return pieces.map((p, i) => (i % 2 === 0 && isPhoneNumber(p.trim(), "") ? " " : p)).join("");
     })
     .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+([.,;])/g, "$1")
+    // Runs were collapsed above, so one space or tab at most precedes the punctuation.
+    .replace(/[ \t]([.,;])/g, "$1")
     .trim();
 }
 
@@ -154,8 +157,8 @@ export function parseDetailPage(html: string, $: import("cheerio").CheerioAPI): 
   hareCell.find("script").remove();
   const hareNames = hareCell
     .text()
-    .replaceAll(" ", " ")
-    .split(/\s+and\s+|,/)
+    .replaceAll(/\s+/g, " ")
+    .split(/ and |,/)
     .map((n) => cleanText(n))
     .filter((n): n is string => !!n);
   const hares = hareNames.length > 0 ? hareNames.join(", ") : undefined;
