@@ -19,6 +19,11 @@ export interface ReconcileResult {
    * Persistently high values on a source mean its fetch drops past runs.
    */
   pastOutsideCoverage: number;
+  /**
+   * Number of orphaned events this scrape lists on another date (see
+   * {@link findMovedRuns}). Present only when non-zero.
+   */
+  movedRuns?: number;
   /** Number of kennels actually in reconciliation scope. */
   kennelsInScope: number;
   /** Total number of kennels linked to this source (for partial-scrape detection). */
@@ -78,11 +83,15 @@ export interface EventBacking {
  *   real history even when the newer feed lacks them, a run beyond the
  *   replacement's furthest row may just not be posted there yet, and another
  *   source's coverage (a partial feed like Hash Rego) proves nothing about it.
+ * - a source in `followedMove` for an event shields nothing for it: the run
+ *   moved, and that source has reported it only on its new date since (see
+ *   {@link findMovedRuns}).
  */
 export function protectedByOtherSources(
   sourceId: string,
   rows: EventBacking[],
   upcomingInCoverage: ReadonlySet<string> = new Set(),
+  followedMove: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
 ): Set<string> {
   const own = new Set<string>();
   const disabledOnly = new Set<string>();
@@ -92,12 +101,114 @@ export function protectedByOtherSources(
     const supersededHere =
       !source.enabled && source.replacedById === sourceId && upcomingInCoverage.has(eventId);
     if (supersededHere) continue;
+    if (rowSource !== sourceId && followedMove.get(eventId)?.has(rowSource)) continue;
     if (rowSource === sourceId) own.add(eventId);
     else if (source.enabled) shielded.add(eventId);
     else disabledOnly.add(eventId);
   }
   for (const id of disabledOnly) if (!own.has(id)) shielded.add(id);
   return shielded;
+}
+
+/** How far a run may move for {@link findMovedRuns}: merge's date-correction window. */
+const MOVED_RUN_WINDOW_MS = 30 * 86_400_000;
+/** Rows a source wrote within this span of each other came from one scrape. */
+const ONE_SCRAPE_MS = 60 * 60 * 1000;
+
+/** The canonical Event fields {@link findMovedRuns} compares. */
+export interface RunIdentity {
+  id: string;
+  kennelId: string;
+  date: Date;
+  sourceUrl: string | null;
+  runNumber?: number | null;
+  eventLabel?: string | null;
+  parentEventId?: string | null;
+}
+
+/**
+ * Orphaned events this scrape lists on another date. A matched event in the
+ * same kennel within 30 days carries the same run: the same sourceUrl,
+ * runNumber and eventLabel, the identity merge's date correction uses. Two
+ * more conditions keep distinct runs apart: no other candidate in the kennel
+ * uses that page (a fixed hareline or sheet URL serves every run), and the
+ * two are not days of one series. `candidates` is every event the pass
+ * examined. Returns orphan id → its new events' ids.
+ *
+ * Merge moves a run in place when it can. It can't when a lower-trust source
+ * reports the move first (trust gate), when the old event is a day of a
+ * series, or when the reporting source has no run number. The new date then
+ * gets its own event, and the old one used to stay CONFIRMED: every source
+ * that reported it counted the others' RawEvents as protection.
+ */
+export function findMovedRuns(
+  orphaned: readonly RunIdentity[],
+  matched: readonly RunIdentity[],
+  candidates: readonly RunIdentity[],
+): Map<string, string[]> {
+  const pageUsers = new Map<string, number>();
+  for (const c of candidates) {
+    if (!c.sourceUrl) continue;
+    const key = `${c.kennelId}|${c.sourceUrl}`;
+    pageUsers.set(key, (pageUsers.get(key) ?? 0) + 1);
+  }
+  const moved = new Map<string, string[]>();
+  for (const old of orphaned) {
+    if (!old.sourceUrl || old.runNumber == null) continue;
+    const newIds = matched
+      .filter((m) =>
+        m.kennelId === old.kennelId
+        && m.sourceUrl === old.sourceUrl
+        && m.runNumber === old.runNumber
+        && (m.eventLabel ?? null) === (old.eventLabel ?? null)
+        && m.date.getTime() !== old.date.getTime()
+        && Math.abs(m.date.getTime() - old.date.getTime()) <= MOVED_RUN_WINDOW_MS
+        && !(old.parentEventId && m.parentEventId === old.parentEventId))
+      .map((m) => m.id);
+    const ownPage = pageUsers.get(`${old.kennelId}|${old.sourceUrl}`) === newIds.length + 1;
+    if (newIds.length > 0 && ownPage) moved.set(old.id, newIds);
+  }
+  return moved;
+}
+
+/** First and last scrape of one source's RawEvents on one event. */
+export interface BackingSpan {
+  eventId: string | null;
+  sourceId: string;
+  _min: { scrapedAt: Date | null };
+  _max: { scrapedAt: Date | null };
+}
+
+/**
+ * For each moved run (from {@link findMovedRuns}), the sources that followed
+ * it: their first RawEvent on a new event came from a later scrape than their
+ * last one on the old event. A source that wrote both dates in one scrape, or
+ * updated the old date after reporting the new one, may list both, so it
+ * keeps protecting the old event.
+ */
+export function sourcesThatFollowedMove(
+  moved: ReadonlyMap<string, readonly string[]>,
+  spans: readonly BackingSpan[],
+): Map<string, Set<string>> {
+  const firstSeen = new Map<string, number>();
+  for (const { eventId, sourceId, _min } of spans) {
+    if (eventId && _min.scrapedAt) firstSeen.set(`${eventId}|${sourceId}`, _min.scrapedAt.getTime());
+  }
+  const followed = new Map<string, Set<string>>();
+  for (const { eventId, sourceId, _max } of spans) {
+    const newIds = eventId ? moved.get(eventId) : undefined;
+    if (!eventId || !newIds || !_max.scrapedAt) continue;
+    const lastOld = _max.scrapedAt.getTime();
+    const reportedOnlyNew = newIds.some((newId) => {
+      const firstNew = firstSeen.get(`${newId}|${sourceId}`);
+      return firstNew !== undefined && firstNew - lastOld > ONE_SCRAPE_MS;
+    });
+    if (!reportedOnlyNew) continue;
+    let sources = followed.get(eventId);
+    if (!sources) followed.set(eventId, (sources = new Set()));
+    sources.add(sourceId);
+  }
+  return followed;
 }
 
 /**
@@ -214,7 +325,9 @@ function bucketScrapedRows(
  * - Are currently CONFIRMED
  * - Have NO RawEvents from another enabled source, nor from a disabled one
  *   unless this source reported the run too; a source this one replaced
- *   protects no upcoming run inside this scrape's coverage (`protectedByOtherSources`)
+ *   protects no upcoming run inside this scrape's coverage, and a source that
+ *   followed a moved run to its new date no longer protects the old one
+ *   (`protectedByOtherSources`, `findMovedRuns`)
  * - Were not returned in the current scrape results
  * - If past-dated, fall within the scrape's past coverage for their kennel
  *   (`isPastOutsideCoverage`); `upcomingOnly` skips the past side entirely
@@ -330,6 +443,9 @@ export async function reconcileStaleEvents(
       sourceUrl: true,
       startTime: true,
       title: true,
+      runNumber: true,
+      eventLabel: true,
+      parentEventId: true,
     },
   });
 
@@ -438,7 +554,23 @@ export async function reconcileStaleEvents(
       })
       .map((c) => c.id),
   );
-  const eventsWithOtherSources = protectedByOtherSources(sourceId, backing, upcomingInCoverage);
+  const moved = findMovedRuns(
+    orphaned, candidates.filter((c) => matchedCandidateIds.has(c.id)), candidates,
+  );
+  let followedMove = new Map<string, Set<string>>();
+  if (moved.size > 0) {
+    const spans = await prisma.rawEvent.groupBy({
+      by: ["eventId", "sourceId"],
+      where: { eventId: { in: [...moved.keys(), ...[...moved.values()].flat()] } },
+      _min: { scrapedAt: true },
+      _max: { scrapedAt: true },
+    });
+    followedMove = sourcesThatFollowedMove(moved, spans);
+  }
+  const movedDiag = moved.size > 0 ? { movedRuns: moved.size } : {};
+  const eventsWithOtherSources = protectedByOtherSources(
+    sourceId, backing, upcomingInCoverage, followedMove,
+  );
   const cancelledEventIds = orphaned
     .filter((event) => !eventsWithOtherSources.has(event.id))
     .map((event) => event.id);
@@ -461,6 +593,7 @@ export async function reconcileStaleEvents(
         cancelledEventIds: [],
         multiSourcePreserved: eventsWithOtherSources.size,
         ...baseDiag,
+        ...movedDiag,
         massCancelBlocked: {
           wouldCancel: cancelledEventIds.length,
           candidatesExamined: sourceCandidates,
@@ -482,5 +615,6 @@ export async function reconcileStaleEvents(
     cancelledEventIds,
     multiSourcePreserved: eventsWithOtherSources.size,
     ...baseDiag,
+    ...movedDiag,
   };
 }
