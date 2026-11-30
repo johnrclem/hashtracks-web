@@ -9,7 +9,7 @@ import { isRecordNotFound } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
-import { isPlaceholder, isThemelessPlaceholderTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
+import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
 import { levenshtein } from "@/lib/fuzzy";
@@ -1198,26 +1198,13 @@ export function isRunMarkerOnlyTitle(
   title: string | null | undefined,
   kennelData: TitleKennelData,
 ): boolean {
-  const squashed = squashTitle(title ?? "");
-  if (!squashed) return false;
-  const name = [
+  if (!title?.trim()) return false;
+  return isKennelRunMarkerTitle(title, [
     friendlyKennelName(kennelData.shortName, kennelData.fullName),
     kennelData.shortName,
     kennelData.kennelCode,
     ...kennelData.aliases,
-  ]
-    .map(squashTitle)
-    .filter((n) => n && squashed.startsWith(n))
-    .sort((a, b) => b.length - a.length)[0];
-  return name !== undefined && RUN_MARKER_TAIL_RE.test(squashed.slice(name.length));
-}
-
-/** What may follow the kennel name in a run-marker-only title: "run #12", "trail12", "#12". */
-const RUN_MARKER_TAIL_RE = /^(?:run|trail)?#?\d*$/;
-
-/** Lowercase with spaces and dots removed, so "26.2H3 Run #7" and "262h3run#7" compare equal. */
-function squashTitle(text: string): string {
-  return text.replaceAll(/[\s.]+/g, "").toLowerCase();
+  ]);
 }
 
 /**
@@ -2444,12 +2431,9 @@ async function upsertCanonicalEvent(
       // so a real, human-authored primary title is never clobbered. A
       // run-number-only title ("Agnews Run #1528") counts as generic too, but
       // only a real name replaces it (#3130).
-      if (
-        event.title
-        && (isReplaceableDefaultTitle(existingEvent.title, kennelData)
-          || (isRunMarkerOnlyTitle(existingEvent.title, kennelData)
-            && !isRunMarkerOnlyTitle(event.title, kennelData)))
-      ) {
+      const titleIsGeneric = isReplaceableDefaultTitle(existingEvent.title, kennelData)
+        || (isRunMarkerOnlyTitle(existingEvent.title, kennelData) && !isRunMarkerOnlyTitle(event.title, kennelData));
+      if (event.title && titleIsGeneric) {
         const newTitle = resolveUpdatedTitle(
           event.title,
           existingEvent.title,

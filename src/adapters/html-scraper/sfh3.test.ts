@@ -662,13 +662,13 @@ describe("parseSFH3DetailPage", () => {
       </body></html>
     `;
     const result = parseSFH3DetailPage(html);
-    expect(result.comment).toBe("You do not want to miss this event. A guaranteed life-changing experience.");
+    expect(result.description).toBe("Comment: You do not want to miss this event. A guaranteed life-changing experience.");
   });
 
-  it("returns undefined comment when not present", () => {
+  it("returns a null description when the page has no fields", () => {
     const html = `<html><body><h1>Other content</h1></body></html>`;
     const result = parseSFH3DetailPage(html);
-    expect(result.comment).toBeUndefined();
+    expect(result.description).toBeNull();
   });
 
   it("ignores malformed JSON-LD blocks gracefully", () => {
@@ -915,11 +915,11 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
     vi.restoreAllMocks();
   });
 
-  it("skips the fetch entirely when title is descriptive AND description already has Comment", async () => {
-    // Steady-state check — no detail page fetch, no changes.
+  it("skips a past run that already has a name; the page owns upcoming runs, so they are always fetched", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const events = [
       buildEvent({
+        date: "2026-03-25",
         title: "420 Opening Day Trail, 2026 Edition!",
         runNumber: 1512,
         description: "Hares: Today is Monday\n\nComment: Bring headlamps.",
@@ -928,7 +928,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
     const result = await enrichSFH3Events(events, { now });
     expect(result.enriched).toBe(0);
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(events[0].title).toBe("420 Opening Day Trail, 2026 Edition!");
+    expect(events[0].description).toBe("Hares: Today is Monday\n\nComment: Bring headlamps.");
     vi.restoreAllMocks();
   });
 });

@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
 import type { RawEventData } from "../types";
-import { decodeEntities, stripHtmlTags } from "../utils";
+import { decodeEntities, isKennelRunMarkerTitle, stripHtmlTags } from "../utils";
 import { safeFetch } from "../safe-fetch";
 
 /**
@@ -16,8 +16,8 @@ import { safeFetch } from "../safe-fetch";
  */
 
 // Cap sized to cover SFH3's full upcoming-event window (~110-140 events across
-// 13 kennels). The iCal SUMMARY never carries "Run #N", so every scrape rebuilds
-// RawEvents that all pass sfh3NeedsEnrichment() — a lower cap permanently starves
+// 13 kennels). Every upcoming run with a /runs/ page is fetched on every
+// scrape (the page owns its description) — a lower cap permanently starves
 // events beyond the window (the Aug 15 `26.2H3 Run #7` event, #492/#493, was
 // stuck because the first 30 by date were always the earliest upcoming ones).
 //
@@ -28,11 +28,11 @@ import { safeFetch } from "../safe-fetch";
 //   .ics fetch + merge pipeline. Enrichment failures are non-fatal so the
 //   scrape degrades gracefully if sfh3.com gets slower.
 //
-// TODO(future): make sfh3NeedsEnrichment() consult the stored DB RawEvent so
-// already-enriched events skip the fetch entirely. That would drop steady-state
-// cost from ~140 fetches/scrape to ~0 and let us shrink BATCH_SIZE back down.
+// TODO(future): consult the stored RawEvent (or the page's "Last updated") so
+// unchanged runs skip the fetch. That would drop steady-state cost from ~140
+// fetches/scrape to ~0 and let us shrink BATCH_SIZE back down.
 const MAX_ENRICH_PER_SCRAPE = 200;
-/** How many days back enrichment reaches, for runs named or written up afterwards. */
+/** How many days back enrichment reaches for runs still lacking a name. */
 const RECENT_RUN_DAYS = 14;
 const BATCH_SIZE = 10;
 
@@ -43,7 +43,6 @@ export interface SFH3Detail {
   title?: string;
   /** The run's own name (`#run_name`), when the hares gave it one. */
   name?: string;
-  comment?: string;
   /** The page's Cost field ("$6"). */
   cost?: string;
   /**
@@ -105,7 +104,6 @@ export function parseSFH3DetailPage(html: string): SFH3Detail {
   return {
     title,
     name,
-    comment: readField($, "run_comment")?.value,
     cost: readField($, "run_cost")?.value,
     description: lines.length > 0 ? lines.join("\n\n") : null,
   };
@@ -149,28 +147,11 @@ export function isGenericSFH3Title(title: string | undefined, kennelTag?: string
   // "Campout #5", so fail conservatively and let the caller preserve the
   // existing title.
   if (!kennelTag) return false;
-  const normalize = (s: string) => s.replace(/[\s.]+/g, "").toLowerCase();
-  const normTitle = normalize(trimmed);
-  const normTag = normalize(kennelTag);
-  if (!normTag || !normTitle.startsWith(normTag)) return false;
-  // After stripping the tag, only a bare "run"/"trail" connective and an
-  // optional `#N` run number should remain.
-  const tail = normTitle.slice(normTag.length);
-  // Require at least one digit — a bare "agnews" or "agnews run" without a
-  // run number shouldn't be classified as generic, or we'd let a detail-page
-  // JSON-LD title clobber it (CodeRabbit review on PR #568).
-  return /^(?:run|trail)?#?\d+$/.test(tail);
+  // Require a run number: a bare "agnews" or "agnews run" isn't generic, or a
+  // detail-page JSON-LD title would clobber it (CodeRabbit review on PR #568).
+  return isKennelRunMarkerTitle(trimmed, [kennelTag], { requireNumber: true });
 }
 
-/** True if the event still needs detail-page enrichment (missing Comment or still has a generic title). */
-function sfh3NeedsEnrichment(event: RawEventData): boolean {
-  if (!event.sourceUrl || !SFH3_TRAIL_URL_RE.test(event.sourceUrl)) return false;
-  const descHasComment = !!event.description && /\bComment\s*:/i.test(event.description);
-  // Skip the fetch entirely when both sides are already good — the detail
-  // page can't improve on a descriptive hareline title + an existing Comment.
-  if (descHasComment && !isGenericSFH3Title(event.title, event.kennelTags[0])) return false;
-  return true;
-}
 
 /**
  * Apply detail-page extracted fields to an event in place. Returns true if
@@ -383,14 +364,14 @@ export function markSFH3SeriesMembership(events: RawEventData[]): void {
 }
 
 /**
- * Fetch the run detail page for upcoming and recent runs that still need enrichment, and
- * update title, description and cost in place. Best-effort, capped at MAX_ENRICH_PER_SCRAPE
- * per scrape. Skips events that are already enriched (steady state → 0 fetches). Mirrors the
+ * Fetch the run detail page for upcoming runs, and for unnamed runs up to
+ * {@link RECENT_RUN_DAYS} old, and update title, description and cost in place.
+ * Best-effort, capped at MAX_ENRICH_PER_SCRAPE per scrape. Mirrors the
  * SDH3/Frankfurt detail-page enrichment pattern.
  *
- * Runs up to {@link RECENT_RUN_DAYS} old are included: hares often name a run and write
- * up its comment after it happened (Agnews #1528, #3130). Only the iCal feed still lists
- * them; the hareline drops a run once it has passed.
+ * Hares sometimes name a run after it happened (Agnews #1528, #3130). Only the
+ * iCal feed still lists a past run, and merge takes only its name (over a
+ * "Kennel Run #N" title); a later write-up can't replace a filled description.
  *
  * @param events - Events to consider for enrichment (filtered in place).
  * @param options.now - Reference "now" for the date filter. Defaults to the current wall
@@ -401,15 +382,16 @@ export async function enrichSFH3Events(
   events: RawEventData[],
   options: { now?: Date } = {},
 ): Promise<{ enriched: number; failures: SFH3EnrichFailure[] }> {
-  // sfh3NeedsEnrichment guarantees a non-null sourceUrl; the type predicate carries that
-  // through the .filter() so we can use event.sourceUrl below without a non-null assertion.
-  const isEnrichable = (e: RawEventData): e is EnrichableEvent => sfh3NeedsEnrichment(e);
-
   const referenceTime = options.now?.getTime() ?? Date.now();
-  const earliestIso = new Date(referenceTime - RECENT_RUN_DAYS * 86_400_000).toISOString().split("T")[0];
+  const isoDaysAgo = (days: number) => new Date(referenceTime - days * 86_400_000).toISOString().split("T")[0];
+  // 24h buffer so events still happening "today" in any local timezone count as upcoming.
+  const upcomingIso = isoDaysAgo(1);
+  const recentIso = isoDaysAgo(RECENT_RUN_DAYS);
   const toEnrich = events
-    .filter((e) => e.date >= earliestIso)
-    .filter(isEnrichable)
+    .filter((e): e is EnrichableEvent => !!e.sourceUrl && SFH3_TRAIL_URL_RE.test(e.sourceUrl))
+    .filter((e) =>
+      e.date >= upcomingIso
+      || (e.date >= recentIso && isGenericSFH3Title(e.title, e.kennelTags[0])))
     // Sort by date ascending so the per-scrape cap always favors the soonest events
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(0, MAX_ENRICH_PER_SCRAPE);
