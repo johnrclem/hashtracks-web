@@ -413,6 +413,8 @@ model Event {
   dogFriendly             Boolean?
   /// Pre-event meetup venue/time, free-form text.
   prelube                 String?
+  /// Post-run on-after venue/time, free-form text (hasher vernacular: "On-After", "On On", "On-Inn"). Refs #2711.
+  onAfter                 String?
   sourceUrl               String? // Link to original event page
   trustLevel              Int         @default(5)
   isSeriesParent          Boolean     @default(false)

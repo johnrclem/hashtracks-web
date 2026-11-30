@@ -302,6 +302,12 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
               <dd>{event.prelube}</dd>
             </div>
           )}
+          {event.onAfter && (
+            <div>
+              <dt className="font-medium text-muted-foreground">On-after</dt>
+              <dd>{event.onAfter}</dd>
+            </div>
+          )}
           {event.locationName && (
             <div>
               <dt className="font-medium text-muted-foreground">Location</dt>

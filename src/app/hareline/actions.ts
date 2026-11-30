@@ -611,6 +611,10 @@ export interface EventDetailFields {
    *  (#1571) so the card can show it; kept here for the brief window where the
    *  list cache predates the field, and for detail-panel parity. */
   cost: string | null;
+  /** #2711 — post-run on-after venue/time. Detail-only on purpose: it is NOT in
+   *  the slim list select, so the `unstable_cache` payload (capped near 2 MB)
+   *  doesn't grow. */
+  onAfter: string | null;
   eventLinks: { id: string; url: string; label: string }[];
   /**
    * Slim parent record for children opened in the detail panel (PR E.5).
@@ -643,6 +647,7 @@ export async function getEventDetail(eventId: string): Promise<EventDetailFields
       locationStreet: true,
       locationAddress: true,
       cost: true,
+      onAfter: true,
       eventLinks: { select: { id: true, url: true, label: true } },
       // PR E.5 — parent title for the back-link copy on child detail panels.
       parentEvent: { select: { id: true, title: true } },

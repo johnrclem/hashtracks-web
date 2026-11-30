@@ -31,7 +31,8 @@ Source → Adapter.fetch() → RawEventData[] → fingerprint dedup → RawEvent
 |---|---|---|
 | `hares` | "Hares: …", "Hare: …" | Sanitized in merge pipeline |
 | `cost` | "Cost: $5", "Hash Cash: …", currency markers | Free-form text |
-| `description` | Free-form prose paragraph (theme, on-after, what to bring, station info) | Rendered on detail panel |
+| `description` | Free-form prose paragraph (theme, what to bring, station info) | Rendered on detail panel |
+| `onAfter` | "On-After: …", "On On: …", "On-Inn: …", "Bash" | Venue/time only, free-form. Detail panel + event page; `null` clears |
 | `locationStreet` | Full street address vs. just venue name | Distinct from `location` (venue name) |
 | `endTime` | "ends at", duration markers | `"HH:MM"` local time string |
 | `trailLengthText` + `trailLengthMinMiles` + `trailLengthMaxMiles` | "Length: 3-5 Miles", "Distance: 2.69 mi", "13 km" | **Atomic bundle** — see below |

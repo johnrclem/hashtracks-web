@@ -76,6 +76,12 @@ export interface RawEventData {
   dogFriendly?: boolean | null;
   /** Pre-event meetup venue/time, free-form text. */
   prelube?: string | null;
+  /**
+   * Post-run on-after venue/time, free-form text ("On-After:", "On On:",
+   * "On-Inn:", "Bash"). Tri-state like `prelube`: `undefined` preserves the
+   * stored value, a string overwrites, explicit `null` clears. (#2711)
+   */
+  onAfter?: string | null;
   sourceUrl?: string;
   externalLinks?: { url: string; label: string }[]; // Additional links (creates EventLink records)
   seriesId?: string; // Groups multi-day events (e.g., Hash Rego event slug, SFH3 "sfh3-event-N")

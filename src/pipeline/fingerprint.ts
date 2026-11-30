@@ -127,6 +127,15 @@ export function generateFingerprint(data: RawEventData): string {
     ...(data.eventLabel === undefined
       ? []
       : [`eventLabel=${triStateStringToken(data.eventLabel)}`]),
+    // #2711 — onAfter (post-run venue). Same gated-spread pattern as
+    // locationStreet/eventLabel above, NOT the unconditional prelube-style
+    // token: no adapter emits `onAfter` yet, so an unconditional token would
+    // re-fingerprint every existing RawEvent on the next scrape for nothing.
+    // Gated, rows without the field hash exactly as before; only rows whose
+    // adapter newly emits (or explicit-clears via `null`) `onAfter` re-merge.
+    ...(data.onAfter === undefined
+      ? []
+      : [`onAfter=${triStateStringToken(data.onAfter)}`]),
     // Coordinates participate so a corrected lat/lng reaches the canonical Event.
     // Adapters that emit per-event coordinates from a mutable source field (Riyadh
     // H3's DMS `location_gps`; Harrier Central's syncLat/syncLong) can change the

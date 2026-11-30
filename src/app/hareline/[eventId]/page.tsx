@@ -671,6 +671,7 @@ export default async function EventDetailPage({
                   />
                 )}
                 {event.prelube && <DetailItem label="Pre-lube" value={event.prelube} />}
+                {event.onAfter && <DetailItem label="On-after" value={event.onAfter} />}
                 {event.locationName && (
                   <div>
                     <dt className="text-sm font-medium text-muted-foreground">Location</dt>

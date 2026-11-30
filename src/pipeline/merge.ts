@@ -426,6 +426,7 @@ const EVENT_CACHE_SELECT = {
   trailType: true,
   dogFriendly: true,
   prelube: true,
+  onAfter: true,
   sourceUrl: true,
   trustLevel: true,
   isSeriesParent: true,
@@ -1795,6 +1796,7 @@ function eventScalarFields(event: RawEventData, kennelId: string, eventDate: Dat
     trailType: event.trailType,
     dogFriendly: event.dogFriendly,
     prelube: event.prelube,
+    onAfter: event.onAfter,
     sourceUrl: event.sourceUrl ?? null,
     trustLevel,
   };
@@ -2322,6 +2324,9 @@ async function upsertCanonicalEvent(
           ...(event.prelube === undefined
             ? {}
             : { prelube: event.prelube ?? null }),
+          ...(event.onAfter === undefined
+            ? {}
+            : { onAfter: event.onAfter ?? null }),
           // endDate (#1560): multi-day series parents + standalone date-range
           // events. Tri-state: undefined preserve, string overwrite, "" / null
           // clear (single-day). String parses through parseUtcNoonDate so it
@@ -2567,6 +2572,9 @@ async function upsertCanonicalEvent(
       }
       if (existingEvent.prelube == null && event.prelube != null) {
         enrichData.prelube = event.prelube;
+      }
+      if (existingEvent.onAfter == null && event.onAfter != null) {
+        enrichData.onAfter = event.onAfter;
       }
       // endDate (#1560) — lower-trust source can promote a single-day canonical
       // to multi-day when the higher-trust source omitted the range entirely.
@@ -3057,6 +3065,7 @@ type CanonicalCandidate = {
   trailType: string | null;
   dogFriendly: boolean | null;
   prelube: string | null;
+  onAfter: string | null;
   endDate: Date | null;
 };
 
@@ -3088,6 +3097,7 @@ const COMPLETENESS_TRUTHY_FIELDS: ReadonlyArray<
   "eventLabel",
   "trailType",
   "prelube",
+  "onAfter",
 ];
 
 export function completenessScore(e: Omit<CanonicalCandidate, "id" | "trustLevel" | "createdAt" | "status">): number {
@@ -3583,6 +3593,7 @@ function simulatedEventRow(
     trailType: f.trailType ?? null,
     dogFriendly: f.dogFriendly ?? null,
     prelube: f.prelube ?? null,
+    onAfter: f.onAfter ?? null,
     dateUtc: eventDate,
     timezone: null,
     locationName: sanitizeLocation(event.location),

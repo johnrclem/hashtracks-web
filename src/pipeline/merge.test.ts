@@ -2897,6 +2897,7 @@ describe("time/cost field clearing on update (#530)", () => {
     ["trailType", "A to A", "A to B"],
     ["dogFriendly", true, false],
     ["prelube", "Old Pub 5pm", "New Pub 6pm"],
+    ["onAfter", "Old Bar 8pm", "New Bar 9pm"],
   ] as const)(
     "preserves existing %s when new source has undefined %s",
     async (field, existingValue, _newValue) => {
@@ -2917,6 +2918,7 @@ describe("time/cost field clearing on update (#530)", () => {
     ["trailType", "A to A", "A to B"],
     ["dogFriendly", true, false],
     ["prelube", "Old Pub 5pm", "New Pub 6pm"],
+    ["onAfter", "Old Bar 8pm", "New Bar 9pm"],
   ] as const)(
     "overwrites existing %s when new source provides a value",
     async (field, existingValue, newValue) => {
@@ -2940,6 +2942,7 @@ describe("time/cost field clearing on update (#530)", () => {
     ["trailType", "A to A"],
     ["dogFriendly", true],
     ["prelube", "Old Pub 5pm"],
+    ["onAfter", "Old Bar 8pm"],
   ] as const)(
     "clears existing %s when source explicitly provides null",
     async (field, existingValue) => {
@@ -2961,6 +2964,7 @@ describe("time/cost field clearing on update (#530)", () => {
     ["trailType", "A to A"],
     ["dogFriendly", true],
     ["prelube", "Old Pub 5pm"],
+    ["onAfter", "Old Bar 8pm"],
   ] as const)(
     "lower-trust enrichment fills %s when canonical row has it null",
     async (field, newValue) => {
@@ -2982,6 +2986,7 @@ describe("time/cost field clearing on update (#530)", () => {
     ["trailType", "A to A"],
     ["dogFriendly", true],
     ["prelube", "Old Pub 5pm"],
+    ["onAfter", "Old Bar 8pm"],
   ] as const)(
     "create path forwards %s when no existing event",
     async (field, newValue) => {
@@ -4192,6 +4197,7 @@ const EMPTY_DISPLAY_FIELDS = {
   trailType: null,
   dogFriendly: null,
   prelube: null,
+  onAfter: null,
   endDate: null,
 };
 
@@ -4266,6 +4272,14 @@ describe("completenessScore", () => {
         prelube: "SRO 5pm",
       }),
     ).toBe(3);
+  });
+
+  // #2711 — a row that knows the on-after venue carries more display value than
+  // an equal-trust sibling that doesn't, so it wins the canonical tiebreak.
+  it("counts onAfter as one when set, and nothing when null or empty", () => {
+    expect(completenessScore({ ...EMPTY_DISPLAY_FIELDS, onAfter: "The Pub, 8pm" })).toBe(1);
+    expect(completenessScore({ ...EMPTY_DISPLAY_FIELDS, onAfter: null })).toBe(0);
+    expect(completenessScore({ ...EMPTY_DISPLAY_FIELDS, onAfter: "" })).toBe(0);
   });
 
   it("counts dogFriendly=false as populated (explicit No is useful display data)", () => {
@@ -5589,6 +5603,7 @@ function buildCanonicalEventRow(id: string): Record<string, unknown> {
     trailType: null,
     dogFriendly: null,
     prelube: null,
+    onAfter: null,
     sourceUrl: null,
     trustLevel: 5,
     isSeriesParent: false,
