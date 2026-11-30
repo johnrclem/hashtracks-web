@@ -43,7 +43,7 @@ export function PossibleRow({ result }: { result: PossibleRowData }) {
               {result.kennelName}
             </Link>
           ) : (
-            // Defensive: search.ts:648 falls back to "" when the kennel
+            // Defensive: search.ts falls back to "" when the kennel
             // record can't be resolved. Linking to /kennels/ would 404,
             // so render an inert span — strictly better than a broken link.
             <span
