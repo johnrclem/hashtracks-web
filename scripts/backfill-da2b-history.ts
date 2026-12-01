@@ -2,10 +2,11 @@
  * One-shot historical backfill for Devon A to B H3 (da2b).
  *
  * The live Harrier Central source only reaches back to #189 (2024-06-01).
- * This loads 89 frozen runs from three archives (2007-06-02 → 2021-10-02):
+ * This loads 89 frozen runs from four sources (2007-06-02 → 2021-10-02):
  * the 2007-08 Google Sites words list, the Blogger feed (2011-2018), the
  * blog's /p/words.html page, and the public hare-raiser calendar (2019-2021).
- * Run numbers 20-44 and the other months with no evidence are not loaded.
+ * Run numbers 20-44 and the other months with no evidence are not loaded;
+ * run 7 (03-Dec-07, a Monday) is skipped as an unconfirmed source typo.
  *
  * Binds to "Devon A2B Harrier Central" (upcomingOnly:true → reconcile never
  * cancels these once loaded). Rows on or after 2024-06-01 belong to that
