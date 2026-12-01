@@ -64,8 +64,10 @@ class MemoryStore implements WatchdogStore {
   async loadStates() {
     return new Map([...this.rows].map(([k, v]) => [k, { ...v }]));
   }
-  async recordCheck(id: string, _verdict: string, detail: string) {
-    this.rows.get(id)!.detail = detail;
+  recordCheckCalls = 0;
+  async recordChecks(checks: Array<{ id: string; detail: string }>) {
+    this.recordCheckCalls++;
+    for (const { id, detail } of checks) this.rows.get(id)!.detail = detail;
   }
   private update(id: string, where: (r: StateRow) => boolean, data: Partial<StateRow>): StateRow | null {
     const row = this.rows.get(id);
@@ -591,6 +593,14 @@ describe("runWatchdog: after a blocked spell", () => {
     other.output.lastSeen = at(200);
     await h.tick(at(200));
     expect(h.alarms.overdueEvents.map((e) => e.automation)).toEqual(["kennel-implementer"]);
+  });
+
+  it("records every automation's check in one store call per run (Sentry NEXTJS-1F)", async () => {
+    const a = controllable("cron:audit", 26);
+    const b = controllable("cron:rule-drift", 174);
+    const h = harness([a.spec, b.spec]);
+    await h.tick(at(1));
+    expect(h.store.recordCheckCalls).toBe(1);
   });
 
   it("records no blocked automations when none is blocked", async () => {

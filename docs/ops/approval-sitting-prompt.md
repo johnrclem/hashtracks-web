@@ -46,7 +46,11 @@ For each PR, in a worktree of its branch:
   the repo's notes describe.
 - **Review comments:** answer every unresolved thread, with a fix or a reply saying why not.
 - **Behind `main`:** `gh pr update-branch <n>`.
-- Wait until every check on the final head is green or skipping.
+- Wait until every check on the final head is green or skipping, **except the ones that wait for the
+  label itself**: an agent or migration PR's `write-gate` stays `pending` (and `backfill/approved` is
+  absent) until the owner adds `owner-approved`. That is expected, not a reason to hold the PR back.
+  A workflow change's `write-gate` *fails* until then; that also clears with the label. Check both in
+  step 4, after the label.
 
 A PR you can't make ready in the sitting stays off the label list. Say why in step 3.
 
@@ -73,7 +77,8 @@ GitHub UI or in their own terminal:
 gh pr edit <n> --add-label owner-approved
 ```
 
-Then check each one: the `backfill/approved` stamp on the head and a `write-gate` success
+Then check each one, now that it carries the label: the `backfill/approved` stamp on the head and a
+`write-gate` success
 (`gh api repos/johnrclem/hashtracks-web/commits/<head>/status --jq '.statuses[] | "\(.context) \(.state)"'`).
 If a label's gate run was dropped from the queue (no stamp), ask the owner to re-add that label.
 Don't push to a labelled PR.

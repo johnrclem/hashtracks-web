@@ -83,7 +83,8 @@ export interface WatchdogStore {
   /** Insert an OK row for each automation that has none. */
   ensureStates(ids: string[]): Promise<void>;
   loadStates(): Promise<Map<string, StateRow>>;
-  recordCheck(id: string, verdict: AutomationVerdict, detail: string, now: Date): Promise<void>;
+  /** Record every automation's latest verdict and detail, in one statement (Sentry NEXTJS-1F). */
+  recordChecks(checks: Array<{ id: string; verdict: AutomationVerdict; detail: string }>, now: Date): Promise<void>;
   /** OK → OVERDUE. Returns the row only to the run that made the change. */
   markOverdue(id: string, now: Date): Promise<StateRow | null>;
   /**
@@ -148,8 +149,20 @@ export function prismaWatchdogStore({ lockIdleMs }: { lockIdleMs: number }): Wat
       const rows = await s.findMany({ select: STATE_SELECT });
       return new Map(rows.map((r) => [r.automation, r]));
     },
-    async recordCheck(id, verdict, detail, now) {
-      await s.update({ where: { automation: id }, data: { verdict, detail, checkedAt: now } });
+    async recordChecks(checks, now) {
+      if (checks.length === 0) return;
+      // One UPDATE for all of them, not one per automation. The columns are timestamp without time
+      // zone holding UTC, so the time goes in as an ISO string read at UTC.
+      const at = now.toISOString();
+      await prisma.$executeRaw`
+        UPDATE "AutomationState" AS s
+        SET verdict = c.verdict::"AutomationVerdict",
+            detail = c.detail,
+            "checkedAt" = (${at}::timestamptz AT TIME ZONE 'UTC'),
+            "updatedAt" = (${at}::timestamptz AT TIME ZONE 'UTC')
+        FROM unnest(${checks.map((c) => c.id)}::text[], ${checks.map((c) => c.verdict)}::text[], ${checks.map((c) => c.detail)}::text[])
+          AS c(automation, verdict, detail)
+        WHERE s.automation = c.automation`;
     },
     async markOverdue(id, now) {
       const [row] = await s.updateManyAndReturn({
@@ -499,9 +512,14 @@ async function applyTransitions(
   summary: WatchdogSummary,
   fail: Fail,
 ): Promise<void> {
+  try {
+    await store.recordChecks(all.map(({ id, verdict, detail }) => ({ id, verdict, detail })), now);
+  } catch (err) {
+    // The verdicts are for the digest; alarm state changes below don't depend on them.
+    fail("record checks", err);
+  }
   for (const ev of all) {
     try {
-      await store.recordCheck(ev.id, ev.verdict, ev.detail, now);
       const held = holdDesktop && ev.host === "mac-mini" && ev.id !== MAC_MINI_ID;
       if (ev.verdict === "UNKNOWN" || held) continue;
 
