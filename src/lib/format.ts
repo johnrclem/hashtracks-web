@@ -353,7 +353,9 @@ function formatScheduleSlot(slot: ScheduleSlot): string | null {
   const head = dayLabel
     ? [dayLabel, timeText ? `at ${timeText}` : null].filter(Boolean).join(" ")
     : null;
-  const seasonHint = formatSeasonHint(slot.label, slot.validFrom, slot.validUntil);
+  // "Every other Saturday" already says what a "Biweekly Saturday" label would.
+  const label = dayLabel && labelRestatesCadence(slot.label, dayLabel) ? null : slot.label;
+  const seasonHint = formatSeasonHint(label, slot.validFrom, slot.validUntil);
   if (!head && !seasonHint) return null;
   if (head && seasonHint) return `${head} (${seasonHint})`;
   return head || seasonHint;
@@ -377,18 +379,43 @@ function describeRruleDay(rrule: string): string | null {
     return null;
   }
   if (parsed.freq === "WEEKLY" && parsed.byDay) {
-    return `${WEEKDAY_NAMES[parsed.byDay.day]}s`;
+    const day = WEEKDAY_NAMES[parsed.byDay.day];
+    // INTERVAL=2 is a fortnightly kennel; without this it read as weekly (#2998).
+    if (parsed.interval === 2) return `Every other ${day}`;
+    if (parsed.interval > 2) return `Every ${parsed.interval} weeks on ${day}s`;
+    return `${day}s`;
   }
   if (parsed.freq === "MONTHLY" && parsed.byDay) {
     const day = WEEKDAY_NAMES[parsed.byDay.day];
-    if (parsed.byDay.nth === undefined) return `${day}s`;
+    if (parsed.byDay.nth === undefined) return withMonthInterval(`${day}s`, parsed.interval);
     const ord = ordinalWord(parsed.byDay.nth);
-    return ord ? `${ord} ${day}` : `${day}s`;
+    return withMonthInterval(ord ? `${ord} ${day}` : `${day}s`, parsed.interval);
   }
   if (parsed.freq === "MONTHLY" && parsed.byMonthDay !== undefined) {
-    return `${ordinal(parsed.byMonthDay)} of the month`;
+    return withMonthInterval(`${ordinal(parsed.byMonthDay)} of the month`, parsed.interval);
   }
   return null;
+}
+
+function withMonthInterval(text: string, interval: number): string {
+  if (interval === 2) return `${text}, every other month`;
+  if (interval > 2) return `${text}, every ${interval} months`;
+  return text;
+}
+
+const CADENCE_WORDS = new Set(["biweekly", "bi-weekly", "fortnightly", "alternate", "every other"]);
+
+/**
+ * True when a rule's label only restates the cadence and day the RRULE already
+ * renders ("Biweekly Saturday", "Fortnightly Friday", "Alternate Sundays").
+ * Labels that add anything else ("Summer Monday evenings") are kept.
+ */
+function labelRestatesCadence(label: string | null | undefined, dayLabel: string): boolean {
+  const words = label?.trim().toLowerCase().split(/\s+/) ?? [];
+  if (words.length < 2) return false;
+  const day = words.at(-1)!.replace(/s$/, "");
+  const cadence = words.slice(0, -1).join(" ");
+  return CADENCE_WORDS.has(cadence) && dayLabel.toLowerCase().includes(day);
 }
 
 /**

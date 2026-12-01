@@ -247,6 +247,46 @@ describe("formatSchedule", () => {
       ).toBe("Wednesdays at 6:30 PM (Summer)");
     });
 
+    it("says 'Every other' for a fortnightly rule (#2998)", () => {
+      expect(
+        formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", startTime: "19:30" }] }),
+      ).toBe("Every other Monday at 7:30 PM");
+    });
+
+    it("names a longer weekly interval", () => {
+      expect(formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=3;BYDAY=SA" }] })).toBe(
+        "Every 3 weeks on Saturdays",
+      );
+    });
+
+    it("adds the month interval to a monthly rule", () => {
+      expect(formatSchedule({ scheduleRules: [{ rrule: "FREQ=MONTHLY;INTERVAL=2;BYDAY=1SA" }] })).toBe(
+        "1st Saturday, every other month",
+      );
+      expect(formatSchedule({ scheduleRules: [{ rrule: "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=15" }] })).toBe(
+        "15th of the month, every 3 months",
+      );
+    });
+
+    it("drops a label that only restates the cadence", () => {
+      for (const label of ["Biweekly Saturday", "Fortnightly Saturday", "Alternate Saturdays", "Bi-weekly saturday"]) {
+        expect(
+          formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", startTime: "14:00", label }] }),
+        ).toBe("Every other Saturday at 2:00 PM");
+      }
+    });
+
+    it("keeps a label that adds something", () => {
+      expect(
+        formatSchedule({
+          scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH", startTime: "18:30", label: "Alternate Thursday city social (TITs)" }],
+        }),
+      ).toBe("Every other Thursday at 6:30 PM (Alternate Thursday city social (TITs))");
+      expect(
+        formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", label: "Biweekly Sunday" }] }),
+      ).toBe("Every other Saturday (Biweekly Sunday)");
+    });
+
     it("renders seasonal hint with month range", () => {
       expect(
         formatSchedule({
