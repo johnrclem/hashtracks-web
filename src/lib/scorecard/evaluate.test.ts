@@ -63,8 +63,11 @@ describe("evaluate", () => {
     const rows = evaluate(values, "CP2", null);
     expect(row(rows, "o2_human_visitors_week")).toMatchObject({ status: "n/a", shown: "not available", note: "needs PostHog" });
     expect(row(rows, "o7_kennels_real_run_60d")).toMatchObject({ status: "tracked" });
-    expect(row(evaluate(values, "CP4", null), "o3_defects_closed_week")).toMatchObject({ status: "tracked" });
     expect(row(rows, "o10_ruleset_on")).toMatchObject({ status: "n/a" });
+  });
+
+  it("tracks O3's closes at CP4 instead of judging them against inflow", () => {
+    expect(row(evaluate(values, "CP4", null), "o3_defects_closed_week")).toMatchObject({ status: "tracked" });
   });
 
   it("judges relative targets against last week's value", () => {
