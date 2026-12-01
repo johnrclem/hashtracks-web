@@ -211,21 +211,41 @@ function isFillDrop(avgRate: number, rate: number): boolean {
   return avgRate >= 50 && avgRate - rate > 30;
 }
 
-/** True when the previous scrape had events and showed the same fill drop for `dbKey`. */
-function previousAlsoDropped(
-  previous: RecentLog | undefined,
+/** Mean of the non-null `dbKey` rates in `logs`, or null when there are none. */
+function meanRate(logs: RecentLog[], dbKey: (typeof FILL_FIELDS)[number]["dbKey"]): number | null {
+  const rates = logs.map((l) => l[dbKey]).filter((v): v is number => v != null);
+  return rates.length === 0 ? null : rates.reduce((sum, v) => sum + v, 0) / rates.length;
+}
+
+/**
+ * Baseline for a small-sample scrape: skip the leading run of scrapes that
+ * already show the drop (had events, rate at or below the current one), so a
+ * drop that persists is compared with the scrapes before it began instead of
+ * eroding its own baseline. Returns null unless the previous scrape is in that
+ * run, which is the two-scrape confirmation.
+ */
+function smallSampleBaseline(
+  recentSuccessful: RecentLog[],
   dbKey: (typeof FILL_FIELDS)[number]["dbKey"],
-  avgRate: number,
-): boolean {
-  const previousRate = previous?.[dbKey];
-  return !!previous && previous.eventsFound > 0 && previousRate != null && isFillDrop(avgRate, previousRate);
+  currentRate: number,
+): number | null {
+  let degraded = 0;
+  for (const log of recentSuccessful) {
+    const rate = log[dbKey];
+    if (log.eventsFound === 0 || rate == null || rate > currentRate) break;
+    degraded++;
+  }
+  if (degraded === 0) return null;
+  const avg = meanRate(recentSuccessful.slice(degraded), dbKey);
+  return avg != null && isFillDrop(avg, recentSuccessful[0][dbKey] ?? 0) ? avg : null;
 }
 
 /**
  * One alert listing every field whose fill rate dropped >30pp below its
  * rolling average (baseline ≥50%). The caller skips 0-event scrapes.
  * Below FILL_DROP_SMALL_SAMPLE events the previous scrape must show the same
- * drop, so one blank field on a 2-event page does not alert on its own.
+ * drop, so one blank field on a 2-event page does not alert on its own (see
+ * smallSampleBaseline).
  *
  * All dropped fields share one candidate because alerts dedupe on
  * (source, type); `context.field` and its rates name the worst field.
@@ -235,19 +255,14 @@ function checkFieldFillDrops(
   recentSuccessful: RecentLog[],
 ): AlertCandidate | null {
   const smallSample = input.eventsFound < FILL_DROP_SMALL_SAMPLE;
-  const previous = recentSuccessful[0];
 
   const drops: { field: string; currentRate: number; baselineAvg: number }[] = [];
   for (const { key, dbKey } of FILL_FIELDS) {
-    const recentRates = recentSuccessful
-      .map((l) => l[dbKey])
-      .filter((v): v is number => v != null);
-    if (recentRates.length === 0) continue;
-
-    const avgRate = recentRates.reduce((sum, v) => sum + v, 0) / recentRates.length;
     const currentRate = input.fillRates[key];
-    if (!isFillDrop(avgRate, currentRate)) continue;
-    if (smallSample && !previousAlsoDropped(previous, dbKey, avgRate)) continue;
+    const avgRate = smallSample
+      ? smallSampleBaseline(recentSuccessful, dbKey, currentRate)
+      : meanRate(recentSuccessful, dbKey);
+    if (avgRate == null || !isFillDrop(avgRate, currentRate)) continue;
     drops.push({ field: key, currentRate, baselineAvg: Math.round(avgRate) });
   }
   if (drops.length === 0) return null;

@@ -175,6 +175,22 @@ describe("analyzeHealth", () => {
     expect(second.alerts.find(a => a.type === "FIELD_FILL_DROP")?.context).toMatchObject({ field: "location" });
   });
 
+  it("keeps a persistent small-sample drop alerting against the baseline from before it began", async () => {
+    // Ten healthy 3-event scrapes at 100% location, then 67% three times running:
+    // the earlier 67% scrapes must not dilute the baseline below the 30pp gate.
+    const healthy = { ...baselineEntries[0], eventsFound: 3, fillRateLocation: 100 };
+    const degraded = { ...healthy, fillRateLocation: 67 };
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([degraded, degraded, ...Array.from({ length: 8 }, () => healthy)] as never)
+      .mockResolvedValueOnce([] as never);
+    const result = await analyzeHealth("src_1", "log_3", baseInput({
+      eventsFound: 3, fillRates: { ...baseFillRates, location: 67 },
+    }));
+    expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")?.context)
+      .toMatchObject({ field: "location", baselineAvg: 100, currentRate: 67 });
+  });
+
   it("generates EVENT_COUNT_ANOMALY for zero events", async () => {
     const result = await analyzeHealth("src_1", "log_1", baseInput({
       eventsFound: 0,
