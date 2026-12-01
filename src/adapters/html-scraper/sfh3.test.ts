@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   parseSFH3Date,
   extractLocationUrl,
@@ -307,12 +307,12 @@ describe("SFH3Adapter.fetch", () => {
   ];
 
   it("parses sample HTML and returns events", async () => {
-    // Mock the hareline fetch + the detail-page enrichment fetches (empty body so
-    // parseSFH3DetailPage returns nothing and event titles aren't overridden).
+    // Mock the hareline fetch + the detail-page enrichment fetches (a run page
+    // with no fields, so event titles aren't overridden).
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("/runs/")) {
-        return new Response("<html></html>", { status: 200 });
+        return new Response('<html><body><label for="run_day_date">When</label></body></html>', { status: 200 });
       }
       return new Response(SAMPLE_HTML, { status: 200 });
     });
@@ -662,13 +662,13 @@ describe("parseSFH3DetailPage", () => {
       </body></html>
     `;
     const result = parseSFH3DetailPage(html);
-    expect(result.comment).toBe("You do not want to miss this event. A guaranteed life-changing experience.");
+    expect(result.description).toBe("Comment: You do not want to miss this event. A guaranteed life-changing experience.");
   });
 
-  it("returns undefined comment when not present", () => {
+  it("returns a null description when the page has no fields", () => {
     const html = `<html><body><h1>Other content</h1></body></html>`;
     const result = parseSFH3DetailPage(html);
-    expect(result.comment).toBeUndefined();
+    expect(result.description).toBeNull();
   });
 
   it("ignores malformed JSON-LD blocks gracefully", () => {
@@ -680,6 +680,130 @@ describe("parseSFH3DetailPage", () => {
     `;
     const result = parseSFH3DetailPage(html);
     expect(result.title).toBe("26.2H3 Run #8");
+  });
+});
+
+// ── Run-page fields (#3130–#3133): markup trimmed from sfh3.com/runs/6600 ──
+function runPage(opts: { name?: string; header?: string; body?: string; title?: string }): string {
+  return `<html><head><title>SFH3\n\t- ${opts.title ?? "Agnews Run #1528"}</title></head><body>
+    <div class="run_title"><a href="/runs?kennel=13">Agnews</a> Run #1528</div>
+    ${opts.name ? `<div id="run_name">\n ${opts.name}<br/>\n</div>` : ""}
+    <table class="run-header-table">
+      <tr><th class="run_label"><label for="run_day_date">When</label>:</th>
+        <td class="run-value"><span id=run_day><a href="/runs/6600.ics">Thursday, November 19, 2026, 6:30 pm</a></span></td></tr>
+      ${opts.header ?? ""}
+    </table>
+    ${opts.body ?? ""}
+  </body></html>`;
+}
+const headerRow = (id: string, label: string, value: string) =>
+  `<tr><th class="run_label"><label for="${id}">${label}</label>:</th><td class="run-value"><div> ${value} </div></td></tr>`;
+const bodyField = (id: string, label: string, html: string) =>
+  `<div class="run_label"><label for="${id}">${label}</label>:</div><div class="run_content"><div>${html}</div></div>`;
+
+describe("parseSFH3DetailPage — run fields (#3130–#3133)", () => {
+  const full = runPage({
+    name: "🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺",
+    title: "Agnews Run #1528: 🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺",
+    header: [
+      headerRow("run_hare", "Hare", '<a href="/users/258">Today is Monday</a>'),
+      headerRow("run_cost", "Cost", "$6"),
+      headerRow("run_onafter", "On On On", "BJs"),
+      headerRow("run_prelube", "Prelube", "Duke of Edinburgh"),
+    ].join(""),
+    body: bodyField("run_directions", "Directions", "<p>Sunnyvale Community Center, 3.69 miles.</p>")
+      + bodyField("run_comment", "Comment", "<p>Field observations will include:</p><p>1 confirmed BC</p>"),
+  });
+
+  it("reads the run name, cost and every description field in the iCal's order", () => {
+    const detail = parseSFH3DetailPage(full);
+    expect(detail.name).toBe("🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺");
+    expect(detail.cost).toBe("$6");
+    expect(detail.description).toBe([
+      "Hare: Today is Monday",
+      "Directions: Sunnyvale Community Center, 3.69 miles.",
+      "Prelube: Duke of Edinburgh",
+      "On On On: BJs",
+      "Comment: Field observations will include: 1 confirmed BC",
+    ].join("\n\n"));
+  });
+
+  it("keeps the page's own label (Hares)", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      header: headerRow("run_hares", "Hares", '<a href="/users/133">Lost in Fourskin</a>, <a href="/users/22">30-Grit</a>'),
+    }));
+    expect(detail.description).toBe("Hares: Lost in Fourskin, 30-Grit");
+  });
+
+  it("returns null when the page has nothing but a hare sign-up (Agnews #1529)", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      title: "Agnews Run #1529",
+      header: headerRow("run_hare", "Hare", '<a href="/runs/6612/hare">Sign up!</a>') + headerRow("run_cost", "Cost", "$6"),
+    }));
+    expect(detail.name).toBeUndefined();
+    expect(detail.description).toBeNull();
+    expect(detail.title).toBe("Agnews Run #1529");
+  });
+});
+
+describe("enrichSFH3Events — run-page fields (#3130–#3133)", () => {
+  const now = new Date("2026-11-30T20:00:00Z");
+  const page = runPage({
+    name: "🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺",
+    header: headerRow("run_hare", "Hare", "Today is Monday") + headerRow("run_cost", "Cost", "$6"),
+  });
+  const run = (overrides: Partial<RawEventData>): RawEventData => ({
+    date: "2026-11-19",
+    kennelTags: ["agnews"],
+    title: "Agnews #1528",
+    sourceUrl: "https://www.sfh3.com/runs/6600",
+    ...overrides,
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("names a run that happened in the last two weeks and replaces its feed description", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(page, { status: 200 }));
+    const events = [run({ description: "Hare: Today is Monday\n\nDirections: old text" })];
+    await enrichSFH3Events(events, { now });
+    expect(events[0].title).toBe("🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺");
+    expect(events[0].description).toBe("Hare: Today is Monday");
+    expect(events[0].cost).toBe("$6");
+  });
+
+  it("leaves runs older than two weeks alone", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const events = [run({ date: "2026-11-10" })];
+    await enrichSFH3Events(events, { now });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(events[0].title).toBe("Agnews #1528");
+  });
+
+  it("records a failure and changes nothing when the page isn't a run page", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("<html><body><h1>Sign in</h1></body></html>", { status: 200 }),
+    );
+    const events = [run({ date: "2026-12-03", title: "Agnews Run #1529", description: "Hare: Kept" })];
+    const result = await enrichSFH3Events(events, { now });
+    expect(result.failures).toEqual([{ url: "https://www.sfh3.com/runs/6600", message: expect.stringContaining("not a run page") }]);
+    expect(events[0].description).toBe("Hare: Kept");
+  });
+
+  it("clears a description the hares deleted from the page (#3132)", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(
+      runPage({ title: "Agnews Run #1529", header: headerRow("run_hare", "Hare", "Sign up!") }), { status: 200 },
+    ));
+    const events = [
+      run({ date: "2026-12-03", title: "Agnews Run #1529", sourceUrl: "https://www.sfh3.com/runs/6612",
+        description: "Directions: Pick up HashFree parking after 6PM across from Diridon StationBring $$" }),
+      // A hareline row carries no description at all: it must still say null.
+      run({ date: "2026-12-03", title: "Agnews Run #1529", sourceUrl: "https://www.sfh3.com/runs/6612" }),
+    ];
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(new Response(
+      runPage({ title: "Agnews Run #1529", header: headerRow("run_hare", "Hare", "Sign up!") }), { status: 200 },
+    ));
+    await enrichSFH3Events(events, { now });
+    expect(events.map((e) => e.description)).toEqual([null, null]);
+    expect(events[0].title).toBe("Agnews Run #1529");
   });
 });
 
@@ -741,6 +865,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
         {"@context":"https://schema.org","@type":"Event","name":"Agnews Run #1512","startDate":"2026-04-09T18:30:00-07:00"}
       </script>
     </head><body>
+      <div class="run_title">Agnews Run #1512</div>
       <div class="run-key run_label"><label for="run_comment">Comment</label>:</div>
       <div class="run_content">Bring headlamps.</div>
     </body></html>
@@ -751,7 +876,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
       <script type="application/ld+json">
         {"@context":"https://schema.org","@type":"Event","name":"26.2H3 Run #7","startDate":"2026-08-15T10:00:00-07:00"}
       </script>
-    </head><body></body></html>
+    </head><body><div class="run_title">26.2H3 Run #7</div></body></html>
   `;
 
   function buildEvent(overrides: Partial<RawEventData>): RawEventData {
@@ -801,11 +926,11 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
     vi.restoreAllMocks();
   });
 
-  it("skips the fetch entirely when title is descriptive AND description already has Comment", async () => {
-    // Steady-state check — no detail page fetch, no changes.
+  it("skips a past run that already has a name; the page owns upcoming runs, so they are always fetched", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const events = [
       buildEvent({
+        date: "2026-03-25",
         title: "420 Opening Day Trail, 2026 Edition!",
         runNumber: 1512,
         description: "Hares: Today is Monday\n\nComment: Bring headlamps.",
@@ -814,7 +939,7 @@ describe("enrichSFH3Events — preserves descriptive titles (#545)", () => {
     const result = await enrichSFH3Events(events, { now });
     expect(result.enriched).toBe(0);
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(events[0].title).toBe("420 Opening Day Trail, 2026 Edition!");
+    expect(events[0].description).toBe("Hares: Today is Monday\n\nComment: Bring headlamps.");
     vi.restoreAllMocks();
   });
 });

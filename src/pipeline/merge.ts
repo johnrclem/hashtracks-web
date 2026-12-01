@@ -9,7 +9,7 @@ import { isRecordNotFound } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
-import { isPlaceholder, isThemelessPlaceholderTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
+import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
 import { levenshtein } from "@/lib/fuzzy";
@@ -1184,6 +1184,27 @@ export function isReplaceableDefaultTitle(
   // trailing " #<run>" is a no-op on the bare default, so this one comparison
   // covers both.
   return normalized.replace(/\s+#\d+$/, "") === base;
+}
+
+/**
+ * Whether a title names only the kennel and a run number: "Agnews Run #1528",
+ * "SFH3 #2325", "26.2H3 Trail #7". sfh3.com's run pages give every unnamed run
+ * the "Run #N" form. Like the synthesized "<Kennel> Trail #N" default it names
+ * no theme, so in the enrich branch a lower-trust source's real name replaces
+ * it (#3130); another run-number-only title does not. Kept apart from
+ * isReplaceableDefaultTitle so a full update doesn't rewrite it to "Trail #N".
+ */
+export function isRunMarkerOnlyTitle(
+  title: string | null | undefined,
+  kennelData: TitleKennelData,
+): boolean {
+  if (!title?.trim()) return false;
+  return isKennelRunMarkerTitle(title, [
+    friendlyKennelName(kennelData.shortName, kennelData.fullName),
+    kennelData.shortName,
+    kennelData.kennelCode,
+    ...kennelData.aliases,
+  ], { requireNumber: true });
 }
 
 /**
@@ -2410,8 +2431,12 @@ async function upsertCanonicalEvent(
       // #2130 / #2145 — backfill the title when the canonical holds only a
       // generic default/placeholder and this source carries a real run name
       // (the sheet's Theme / Headline column). Gated via isReplaceableDefaultTitle
-      // so a real, human-authored primary title is never clobbered.
-      if (event.title && isReplaceableDefaultTitle(existingEvent.title, kennelData)) {
+      // so a real, human-authored primary title is never clobbered. A
+      // run-number-only title ("Agnews Run #1528") counts as generic too, but
+      // only a real name replaces it (#3130).
+      const titleIsGeneric = isReplaceableDefaultTitle(existingEvent.title, kennelData)
+        || (isRunMarkerOnlyTitle(existingEvent.title, kennelData) && !isRunMarkerOnlyTitle(event.title, kennelData));
+      if (event.title && titleIsGeneric) {
         const newTitle = resolveUpdatedTitle(
           event.title,
           existingEvent.title,

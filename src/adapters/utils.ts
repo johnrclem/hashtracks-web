@@ -1579,3 +1579,27 @@ export async function fetchBrowserRenderedPage(
 export function eqTrimLc(a: string | undefined | null, b: string | undefined | null): boolean {
   return !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
+
+/** What may follow the kennel name in a run-number-only title: "run #12", "trail12", "#12". */
+const RUN_MARKER_TAIL_RE = /^(?:run|trail)?#?\d*$/;
+
+/**
+ * Whether `title` is one of `names` followed by nothing but an optional
+ * "Run"/"Trail" and "#N" ("Agnews Run #1528", "SFH3 #2325", "26.2H3 Trail #7").
+ * Spaces, dots and case are ignored. `requireNumber` rejects a bare name or
+ * "Agnews Run" with no run number.
+ */
+export function isKennelRunMarkerTitle(
+  title: string,
+  names: readonly string[],
+  { requireNumber = false }: { requireNumber?: boolean } = {},
+): boolean {
+  const squash = (s: string) => s.replaceAll(/[\s.]+/g, "").toLowerCase();
+  const squashed = squash(title);
+  return names.some((name) => {
+    const prefix = squash(name);
+    if (!prefix || !squashed.startsWith(prefix)) return false;
+    const tail = squashed.slice(prefix.length);
+    return RUN_MARKER_TAIL_RE.test(tail) && (!requireNumber || /\d/.test(tail));
+  });
+}

@@ -52,7 +52,7 @@ import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag } from "./kennel-resolver";
-import { processRawEvents, simulateBackfillMerge, prepareRowForMerge, CreateOnlyViolation, BackfillRowRejected, type MatchPath, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, resolveUpdatedTitle, isReplaceableDefaultTitle, isDayNumberFallbackTitle, normalizeThemeTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds, isAdminLocked, isImplausibleEndTime, hasConflictingRunNumber, venueTextChanged } from "./merge";
+import { processRawEvents, simulateBackfillMerge, prepareRowForMerge, CreateOnlyViolation, BackfillRowRejected, type MatchPath, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, resolveUpdatedTitle, isReplaceableDefaultTitle, isRunMarkerOnlyTitle, isDayNumberFallbackTitle, normalizeThemeTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds, isAdminLocked, isImplausibleEndTime, hasConflictingRunNumber, venueTextChanged } from "./merge";
 
 const mockSourceFind = vi.mocked(prisma.source.findUnique);
 const _mockSourceUpdate = vi.mocked(prisma.source.update);
@@ -6345,6 +6345,89 @@ describe("lower-trust enrichment title/runNumber backfill (#2130 / #2145)", () =
     expect(data).not.toHaveProperty("title");
     // runNumber already present on the canonical → not backfilled.
     expect(data).not.toHaveProperty("runNumber");
+  });
+});
+
+// ── #3130 — sfh3.com gives every unnamed run the title "<Kennel> Run #N". The
+// hareline (trust 9) owns the event; the name hares add after the run reaches
+// HashTracks only through the lower-trust iCal feed's enrich branch.
+describe("isRunMarkerOnlyTitle (#3130)", () => {
+  const agnews = { kennelCode: "agnews", shortName: "Agnews", fullName: "Agnews State Hash House Harriers", aliases: [] };
+  const sfh3 = { kennelCode: "sfh3", shortName: "SF H3", fullName: "San Francisco Hash House Harriers", aliases: ["SFH3"] };
+  const marathon = { kennelCode: "262h3", shortName: "26.2H3", fullName: "26.2 Hash House Harriers", aliases: [] };
+
+  it.each([
+    ["Agnews Run #1528", agnews, true],
+    ["Agnews #1528", agnews, true],
+    ["Agnews Trail #1528", agnews, true],
+    ["SFH3 Run #2325", sfh3, true],
+    ["SF H3 #2325", sfh3, true],
+    ["26.2H3 Run #7", marathon, true],
+    ["🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺", agnews, false],
+    ["Agnews Run #1530: Well, Its Beginning To Look A Lot Like FHAC-U", agnews, false],
+    ["Agnews Christmas Run", agnews, false],
+    ["Run #1528", agnews, false],
+    ["Agnews", agnews, false],
+    ["Agnews Run", agnews, false],
+    ["", agnews, false],
+  ] as const)("%j → %s", (title, kennel, expected) => {
+    expect(isRunMarkerOnlyTitle(title, kennel)).toBe(expected);
+  });
+});
+
+describe("lower-trust enrichment replaces a run-number-only title (#3130)", () => {
+  beforeEach(() => {
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 8,
+      type: "ICAL_FEED",
+      kennels: [{ kennelId: "kennel_1" }],
+    }));
+    vi.mocked(prisma.kennel.findUnique).mockResolvedValue({
+      kennelCode: "agnews", shortName: "Agnews", fullName: "Agnews State Hash House Harriers",
+      region: "San Jose, CA", latitude: null, longitude: null, country: "US", regionRef: null,
+    } as never);
+  });
+  afterEach(() => {
+    vi.mocked(prisma.kennel.findUnique).mockReset();
+  });
+
+  async function enrichTitle(incoming: string): Promise<Record<string, unknown> | undefined> {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1528", trustLevel: 9, title: "Agnews Run #1528", runNumber: 1528, haresText: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_1528"));
+    await processRawEvents("src_ical", [
+      buildRawEvent({ kennelTags: ["agnews"], title: incoming, runNumber: 1528, hares: "Today is Monday" }),
+    ]);
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_1528",
+    );
+    return (call?.[0] as { data: Record<string, unknown> } | undefined)?.data;
+  }
+
+  it("takes the run's real name", async () => {
+    const data = await enrichTitle("🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺");
+    expect(data?.title).toBe("🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺");
+  });
+
+  it("still lets a run-number-only title replace a placeholder shell (#2130)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_tbd", trustLevel: 9, title: "Agnews #? (TBD)", runNumber: null, haresText: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_tbd"));
+    await processRawEvents("src_ical", [buildRawEvent({ kennelTags: ["agnews"], title: "Agnews #1529", runNumber: 1529 })]);
+    const call = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_tbd",
+    );
+    expect((call?.[0] as { data: Record<string, unknown> }).data.title).toBe("Agnews #1529");
+  });
+
+  it("ignores another run-number-only title", async () => {
+    const data = await enrichTitle("Agnews #1528");
+    expect(data).toBeDefined();
+    expect(data).not.toHaveProperty("title");
   });
 });
 

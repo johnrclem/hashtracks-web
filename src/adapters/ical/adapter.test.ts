@@ -1396,6 +1396,7 @@ END:VCALENDAR`;
           {"@context":"https://schema.org","@type":"Event","name":"SFH3 Run #2300","startDate":"2026-03-01T18:15:00-08:00"}
         </script>
       </head><body>
+        <div class="run_title">SFH3 Run #2300</div>
         <div class="run-key run_label"><label for="run_comment">Comment</label>:</div>
         <div class="run_content">You do not want to miss this event.</div>
       </body></html>

@@ -71,6 +71,9 @@ const sfh3IcalConfig = {
   // The iCal feed is a rolling window (~3 months back); reconcile must not cancel
   // past runs that age out of it (118 wrongly cancelled by Nov 2026).
   upcomingOnly: true,
+  // DTEND is always DTSTART + 3h, a generator default: run pages give only a
+  // start time. It went stale when Agnews moved from 17:00 to 18:30 (#3131).
+  ignoreEndTime: true,
 };
 
 const sfh3KennelCodes = [
