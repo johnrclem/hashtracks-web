@@ -111,7 +111,9 @@ before or after it, so the owner's allow rule for this path matches;
 
 It resets `$WORK` to `origin/main` (or clones it on the first run), installs the clone's own
 dependencies with `npm ci` when `package-lock.json` or the Node version changed since the last run,
-and runs `prisma generate`. Carry on only if its last line starts `sync-clone: OK`. On
+and runs `prisma generate`. Give that Bash call a 10-minute timeout (`timeout: 600000`): a full
+`npm ci` can take minutes, and a call cut off at the default 2 minutes leaves no stamp, so the next
+run starts over. Carry on only if its last line starts `sync-clone: OK`. On
 `sync-clone: FAILED …`, or if the file doesn't exist (the owner hasn't re-run
 `infra/agent-root/install.sh`), stop and report that line.
 

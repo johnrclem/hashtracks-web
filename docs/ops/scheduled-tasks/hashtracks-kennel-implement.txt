@@ -6,7 +6,7 @@ Before you read the manual, bring the clone up to date with origin/main (the fir
 
   /Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh implementer
 
-Carry on only if its last line starts `sync-clone: OK`. If it prints `sync-clone: FAILED`, or the file doesn't exist (the owner hasn't re-run infra/agent-root/install.sh), stop and report that line.
+Give that Bash call a 10-minute timeout (timeout: 600000): after a package-lock.json change it runs a full npm ci. Carry on only if its last line starts `sync-clone: OK`. If it prints `sync-clone: FAILED`, or the file doesn't exist (the owner hasn't re-run infra/agent-root/install.sh), stop and report that line.
 
 Every Bash call starts in the task's folder (docs/ops/system.md#identity), never your clone, and neither `cd` nor shell variables carry over between calls. After the sync, begin every command with `cd /Users/johnclem/Developer/hashtracks-implementer &&` (the wrappers named in the manual are the exception: run them alone, by their full path).
 
