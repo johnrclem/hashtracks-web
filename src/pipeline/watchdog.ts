@@ -31,6 +31,7 @@ import { withAdvisoryXactLock, type AdvisoryLockResult } from "@/lib/advisory-lo
 import { LANE_LABELS } from "@/lib/audit-labels";
 import {
   AUTOMATIONS,
+  BLOCKED_LOOKBACK_HOURS,
   MAC_MINI_ID,
   MAC_MINI_LABEL,
   OPS_MARKER_PREFIX,
@@ -82,7 +83,8 @@ export interface WatchdogStore {
   /** Insert an OK row for each automation that has none. */
   ensureStates(ids: string[]): Promise<void>;
   loadStates(): Promise<Map<string, StateRow>>;
-  recordCheck(id: string, verdict: AutomationVerdict, detail: string, now: Date): Promise<void>;
+  /** Record every automation's latest verdict and detail, in one statement (Sentry NEXTJS-1F). */
+  recordChecks(checks: Array<{ id: string; verdict: AutomationVerdict; detail: string }>, now: Date): Promise<void>;
   /** OK → OVERDUE. Returns the row only to the run that made the change. */
   markOverdue(id: string, now: Date): Promise<StateRow | null>;
   /**
@@ -101,7 +103,24 @@ export interface WatchdogStore {
   deleteRunsBefore(cutoff: Date): Promise<number>;
   /** Mark RUNNING rows started before `cutoff` as FAILED: their function was killed. */
   closeAbandonedRuns(cutoff: Date, now: Date): Promise<number>;
+  /**
+   * For each of `ids`, the start of the newest successful watchdog run since `since` that recorded
+   * it in `blockedAutomations` (its summary, stored as run metrics). Ids not seen blocked are absent.
+   */
+  lastBlockedAt(ids: string[], since: Date): Promise<Map<string, Date>>;
 }
+
+/** The watchdog's own run rows (`withCronRun("cron:watchdog")` in its route). */
+export const WATCHDOG_AUTOMATION = "cron:watchdog";
+/**
+ * `blockedAutomations` is a string because run metrics keep only scalars: the ids, comma-joined
+ * and comma-wrapped (",a,b,"). {@link blockedIds} reads it back.
+ */
+const blockedList = (ids: string[]) => (ids.length ? `,${ids.join(",")},` : "");
+export const blockedIds = (metrics: unknown): string[] => {
+  const list = (metrics as { blockedAutomations?: unknown } | null)?.blockedAutomations;
+  return typeof list === "string" ? list.split(",").filter(Boolean) : [];
+};
 
 const STATE_SELECT = {
   automation: true,
@@ -130,8 +149,20 @@ export function prismaWatchdogStore({ lockIdleMs }: { lockIdleMs: number }): Wat
       const rows = await s.findMany({ select: STATE_SELECT });
       return new Map(rows.map((r) => [r.automation, r]));
     },
-    async recordCheck(id, verdict, detail, now) {
-      await s.update({ where: { automation: id }, data: { verdict, detail, checkedAt: now } });
+    async recordChecks(checks, now) {
+      if (checks.length === 0) return;
+      // One UPDATE for all of them, not one per automation. The columns are timestamp without time
+      // zone holding UTC, so the time goes in as an ISO string read at UTC.
+      const at = now.toISOString();
+      await prisma.$executeRaw`
+        UPDATE "AutomationState" AS s
+        SET verdict = c.verdict::"AutomationVerdict",
+            detail = c.detail,
+            "checkedAt" = (${at}::timestamptz AT TIME ZONE 'UTC'),
+            "updatedAt" = (${at}::timestamptz AT TIME ZONE 'UTC')
+        FROM unnest(${checks.map((c) => c.id)}::text[], ${checks.map((c) => c.verdict)}::text[], ${checks.map((c) => c.detail)}::text[])
+          AS c(automation, verdict, detail)
+        WHERE s.automation = c.automation`;
     },
     async markOverdue(id, now) {
       const [row] = await s.updateManyAndReturn({
@@ -176,6 +207,17 @@ export function prismaWatchdogStore({ lockIdleMs }: { lockIdleMs: number }): Wat
         data: { status: "FAILED", finishedAt: now, summary: "no end recorded: the function timed out or was killed" },
       });
       return count;
+    },
+    async lastBlockedAt(ids, since) {
+      // About one run an hour: a few dozen rows, scanned here rather than matched in SQL.
+      const runs = await prisma.automationRun.findMany({
+        where: { automation: WATCHDOG_AUTOMATION, status: "SUCCESS", startedAt: { gte: since } },
+        orderBy: { startedAt: "asc" },
+        select: { startedAt: true, metrics: true },
+      });
+      const out = new Map<string, Date>();
+      for (const run of runs) for (const id of blockedIds(run.metrics)) if (ids.includes(id)) out.set(id, run.startedAt);
+      return out;
     },
   };
 }
@@ -235,6 +277,8 @@ export interface Evaluation {
   verdict: AutomationVerdict;
   detail: string;
   expectations: Expectation[];
+  /** The check reported the automation blocked on the owner (whatever the verdict). */
+  blocked: boolean;
 }
 
 const DEFAULT_RUNBOOK = "Check the automation's latest run or log. See `docs/ops/system.md` for what it should produce.";
@@ -251,16 +295,17 @@ async function evaluate(spec: AutomationSpec, ctx: CheckContext): Promise<Evalua
     runbook: spec.runbook ?? DEFAULT_RUNBOOK,
   };
   try {
-    const { expectations, blockedOnOwner } = await spec.check(ctx);
+    const { expectations, blockedOnOwner, alarmTitle } = await spec.check(ctx);
     const failing = expectations.filter((e) => !e.ok);
-    if (failing.length === 0) return { ...base, verdict: "OK", detail: describe(expectations), expectations };
+    const blocked = blockedOnOwner !== undefined;
+    if (failing.length === 0) return { ...base, verdict: "OK", detail: describe(expectations), expectations, blocked };
     if (blockedOnOwner) {
-      return { ...base, verdict: "BLOCKED_ON_OWNER", detail: `${blockedOnOwner}; ${describe(failing)}`, expectations };
+      return { ...base, verdict: "BLOCKED_ON_OWNER", detail: `${blockedOnOwner}; ${describe(failing)}`, expectations, blocked };
     }
-    return { ...base, verdict: "OVERDUE", detail: describe(failing), expectations };
+    return { ...base, alarmTitle: alarmTitle ?? base.alarmTitle, verdict: "OVERDUE", detail: describe(failing), expectations, blocked };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ...base, verdict: "UNKNOWN", detail: `check failed: ${message}`.slice(0, 500), expectations: [] };
+    return { ...base, verdict: "UNKNOWN", detail: `check failed: ${message}`.slice(0, 500), expectations: [], blocked: false };
   }
 }
 
@@ -293,6 +338,7 @@ function macMiniEvaluation(desktop: Evaluation[]): Evaluation {
     verdict,
     detail: details[verdict],
     expectations: desktop.map((e) => ({ what: e.label, ok: e.verdict !== "OVERDUE", seen: e.detail })),
+    blocked: false,
   };
 }
 
@@ -363,6 +409,12 @@ export interface WatchdogSummary {
   abandonedRuns: number;
   errorCount: number;
   overdueAutomations: string[];
+  /**
+   * The automations whose check reported them blocked on the owner this run, as ",a,b," (a string,
+   * so the run row stores it with its metrics). Later runs read it back to count gaps from the end
+   * of a blocked spell.
+   */
+  blockedAutomations: string;
   errors: string[];
 }
 
@@ -390,11 +442,19 @@ type Fail = (what: string, err: unknown) => void;
 async function evaluateAll(
   specs: readonly AutomationSpec[],
   before: Map<string, StateRow>,
-  { github, now }: WatchdogDeps,
+  { store, github, now }: WatchdogDeps,
 ): Promise<{ all: Evaluation[]; holdDesktop: boolean }> {
   // Desktop tasks count gaps from the Mac mini's last recovery at the earliest.
   const mac = before.get(MAC_MINI_ID);
   const macResumedAt = mac?.status === "OK" && mac.since > mac.createdAt ? mac.since : undefined;
+  // …and from the last run that saw them blocked on the owner. Losing this read only makes the
+  // check stricter (as before), so a failure doesn't stop the run.
+  const desktopIds = specs.filter((s) => s.host === "mac-mini").map((s) => s.id);
+  const lookback = new Date(now.getTime() - BLOCKED_LOOKBACK_HOURS * 3_600_000);
+  const blockedAt = await store.lastBlockedAt(desktopIds, lookback).catch((err: unknown) => {
+    console.error("[watchdog] couldn't read when tasks were last blocked:", err);
+    return new Map<string, Date>();
+  });
   let pulls: Promise<GhPull[]> | null = null;
   const openPulls = () => {
     if (!github) return Promise.reject(new Error(NO_GITHUB_CREDENTIAL));
@@ -407,6 +467,7 @@ async function evaluateAll(
         now,
         trackedSince: before.get(spec.id)?.createdAt ?? now,
         resumedAt: spec.host === "mac-mini" ? macResumedAt : undefined,
+        unblockedAt: blockedAt.get(spec.id),
         github,
         openPulls,
       }),
@@ -437,6 +498,7 @@ function newSummary(all: Evaluation[]): WatchdogSummary {
     abandonedRuns: 0,
     errorCount: 0,
     overdueAutomations: [],
+    blockedAutomations: blockedList(all.filter((e) => e.blocked).map((e) => e.id).sort((a, b) => a.localeCompare(b))),
     errors: [],
   };
 }
@@ -450,9 +512,14 @@ async function applyTransitions(
   summary: WatchdogSummary,
   fail: Fail,
 ): Promise<void> {
+  try {
+    await store.recordChecks(all.map(({ id, verdict, detail }) => ({ id, verdict, detail })), now);
+  } catch (err) {
+    // The verdicts are for the digest; alarm state changes below don't depend on them.
+    fail("record checks", err);
+  }
   for (const ev of all) {
     try {
-      await store.recordCheck(ev.id, ev.verdict, ev.detail, now);
       const held = holdDesktop && ev.host === "mac-mini" && ev.id !== MAC_MINI_ID;
       if (ev.verdict === "UNKNOWN" || held) continue;
 

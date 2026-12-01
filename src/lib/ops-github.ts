@@ -16,6 +16,8 @@ import { getValidatedRepo, GITHUB_API_ORIGIN, githubHeaders } from "@/lib/github
 
 const TIMEOUT_MS = 15_000;
 const PER_PAGE = 100;
+/** Check-run conclusions that count as a failed check. */
+const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 
 export class GithubUnavailableError extends Error {
   constructor(message: string) {
@@ -59,6 +61,23 @@ export interface GhComment {
   byBot: boolean;
 }
 
+/** How an issue was last closed (scorecard O11). */
+export interface GhCloser {
+  number: number;
+  /** Who closed it, REST-style (a bot ends in "[bot]"); null for a deleted account. */
+  actor: string | null;
+  /** The pull request whose merge closed it ("Closes #N"), if one did. */
+  pull: { number: number; headRef: string; merged: boolean } | null;
+}
+
+/** A pull request with every time a label was added to it, oldest first (scorecard O11). */
+export interface GhPullLabelHistory {
+  number: number;
+  headRef: string;
+  createdAt: Date;
+  labeled: Array<{ label: string; actor: string | null; createdAt: Date }>;
+}
+
 export interface IssueQuery {
   /** Comma-separated; GitHub ANDs them. */
   labels: string;
@@ -80,9 +99,23 @@ export interface OpsGithub {
   close(issueNumber: number): Promise<void>;
   /** The state of one commit-status context on `sha` ("success", "pending", …), or null if never set. */
   commitStatus(sha: string, context: string): Promise<string | null>;
+  /**
+   * The check runs and commit statuses on `sha` that failed or are still pending, by name. Needs the
+   * App's Checks and Commit statuses read permissions; without them it throws.
+   */
+  headChecks(sha: string): Promise<{ failing: string[]; pending: string[] }>;
   /** Rules GitHub enforces on `branch` (rulesets in "active" mode; evaluate-mode rules are not listed). */
   branchRuleCount(branch: string): Promise<number>;
+  /** Who closed each issue, and the PR whose merge closed it (GraphQL; issues only, not PRs). */
+  issueClosers(numbers: number[]): Promise<GhCloser[]>;
+  /** Pull requests updated at or after `since`, with their label history (at most {@link PULL_SEARCH_LIMIT}). */
+  pullsUpdatedSince(since: Date): Promise<GhPullLabelHistory[]>;
 }
+
+/** The pull requests `pullsUpdatedSince` reads at most (GitHub search pages of 100). */
+export const PULL_SEARCH_LIMIT = 300;
+/** Issues per `issueClosers` GraphQL request. */
+const CLOSERS_PER_QUERY = 50;
 
 const date = (v: unknown): Date | null => (typeof v === "string" ? new Date(v) : null);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -134,29 +167,98 @@ function parseComment(raw: Json): GhComment | null {
   };
 }
 
+/** A GraphQL actor's login as REST spells it: GraphQL drops a bot's "[bot]" suffix. */
+function restLogin(actor: unknown): string | null {
+  const a = actor as Json | null | undefined;
+  const login = str(a?.login);
+  if (!login) return null;
+  return a?.__typename === "Bot" && !login.endsWith("[bot]") ? `${login}[bot]` : login;
+}
+
+const nodes = (connection: unknown): Json[] => {
+  const list = (connection as Json | null | undefined)?.nodes;
+  return Array.isArray(list) ? (list as Json[]).filter((n) => n && typeof n === "object") : [];
+};
+
+function parseCloser(number: number, issue: unknown): GhCloser {
+  const closed = nodes((issue as Json | null)?.timelineItems).at(-1);
+  const closer = closed?.closer as Json | null | undefined;
+  const pull =
+    closer?.__typename === "PullRequest"
+      ? { number: Number(closer.number), headRef: str(closer.headRefName), merged: closer.merged === true }
+      : null;
+  return { number, actor: closed ? restLogin(closed.actor) : null, pull };
+}
+
+function parseLabelHistory(raw: Json): GhPullLabelHistory {
+  return {
+    number: Number(raw.number),
+    headRef: str(raw.headRefName),
+    createdAt: date(raw.createdAt) ?? new Date(0),
+    labeled: nodes(raw.timelineItems)
+      .map((e) => ({ label: str((e.label as Json | undefined)?.name), actor: restLogin(e.actor), createdAt: date(e.createdAt) ?? new Date(0) }))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
+  };
+}
+
+/** A NOT_FOUND on one aliased issue (transferred or deleted); never one on the repository itself. */
+function isMissingAliasedIssue(error: Json): boolean {
+  const path = Array.isArray(error.path) ? error.path : [];
+  return error.type === "NOT_FOUND" && path.length === 2 && path[0] === "repository" && /^i\d+$/.test(str(path[1]));
+}
+
+const CLOSED_EVENT_FIELDS = `timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
+  nodes { ... on ClosedEvent { actor { __typename login } closer { __typename ... on PullRequest { number headRefName merged } } } }
+}`;
+
+const PULL_LABELS_QUERY = `query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number headRefName createdAt
+      timelineItems(itemTypes: [LABELED_EVENT], first: 100) {
+        nodes { ... on LabeledEvent { createdAt actor { __typename login } label { name } } }
+      } } }
+  }
+}`;
+
 /** A fixed token, or a function that returns a current one (installation tokens expire hourly). */
 export type GithubTokenSource = string | (() => Promise<string>);
 
 export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch = fetch): OpsGithub {
   const repo = getValidatedRepo();
 
-  async function call(path: string, init: RequestInit = {}): Promise<unknown> {
-    // The URL constructor anchors every request to api.github.com.
-    const url = new URL(`/repos/${repo}${path}`, GITHUB_API_ORIGIN);
+  async function send(url: URL, what: string, init: RequestInit): Promise<unknown> {
     let res: Response;
     try {
       const headers = githubHeaders(typeof auth === "string" ? auth : await auth());
       res = await fetchImpl(url, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (err) {
-      throw new GithubUnavailableError(`GitHub ${init.method ?? "GET"} ${path} failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new GithubUnavailableError(`GitHub ${what} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (!res.ok) throw new GithubUnavailableError(`GitHub ${init.method ?? "GET"} ${path}: HTTP ${res.status}`);
+    if (!res.ok) throw new GithubUnavailableError(`GitHub ${what}: HTTP ${res.status}`);
     if (res.status === 204) return null;
     try {
       return await res.json();
     } catch (err) {
-      throw new GithubUnavailableError(`GitHub ${init.method ?? "GET"} ${path}: unreadable body: ${err instanceof Error ? err.message : String(err)}`);
+      throw new GithubUnavailableError(`GitHub ${what}: unreadable body: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  function call(path: string, init: RequestInit = {}): Promise<unknown> {
+    // The URL constructor anchors every request to api.github.com.
+    return send(new URL(`/repos/${repo}${path}`, GITHUB_API_ORIGIN), `${init.method ?? "GET"} ${path}`, init);
+  }
+
+  /** One GraphQL query; any error in the response fails the whole call unless `ignore` accepts it. */
+  async function graphql(query: string, variables: Json, ignore: (error: Json) => boolean = () => false): Promise<Json> {
+    const body = (await send(new URL("/graphql", GITHUB_API_ORIGIN), "GraphQL", {
+      method: "POST",
+      body: JSON.stringify({ query, variables }),
+    })) as Json | null;
+    const errors = (Array.isArray(body?.errors) ? (body.errors as Json[]) : []).filter((e) => !ignore(e));
+    if (errors.length) throw new GithubUnavailableError(`GitHub GraphQL: ${str(errors[0]?.message) || "error"}`);
+    if (!body?.data || typeof body.data !== "object") throw new GithubUnavailableError("GitHub GraphQL: no data");
+    return body.data as Json;
   }
 
   async function list(path: string, params: URLSearchParams, limit: number): Promise<Json[]> {
@@ -172,6 +274,12 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
       more = rows.length === PER_PAGE;
     }
     return out.slice(0, limit);
+  }
+
+  /** The latest status per context on `sha` (the combined status; first page: up to 100 contexts). */
+  async function statuses(sha: string): Promise<Json[]> {
+    const combined = (await call(`/commits/${encodeURIComponent(sha)}/status?per_page=100`)) as Json | null;
+    return Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : [];
   }
 
   return {
@@ -209,16 +317,62 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
       });
     },
     async commitStatus(sha, context) {
-      // The combined status lists the latest status per context (first page: up to 100 contexts).
-      const combined = (await call(`/commits/${encodeURIComponent(sha)}/status?per_page=100`)) as Json | null;
-      const statuses = Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : [];
-      const hit = statuses.find((st) => st.context === context);
+      const hit = (await statuses(sha)).find((st) => st.context === context);
       return hit ? str(hit.state) || null : null;
+    },
+    async headChecks(sha) {
+      const [runs, latestStatuses] = await Promise.all([
+        call(`/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`) as Promise<Json | null>,
+        statuses(sha),
+      ]);
+      const failing = new Set<string>();
+      const pending = new Set<string>();
+      for (const run of Array.isArray(runs?.check_runs) ? (runs.check_runs as Json[]) : []) {
+        if (run.status !== "completed") pending.add(str(run.name));
+        else if (FAILED_CONCLUSIONS.has(str(run.conclusion))) failing.add(str(run.name));
+      }
+      for (const st of latestStatuses) {
+        if (st.state === "pending") pending.add(str(st.context));
+        else if (st.state === "failure" || st.state === "error") failing.add(str(st.context));
+      }
+      const sorted = (names: Set<string>) => [...names].sort((a, b) => a.localeCompare(b));
+      return { failing: sorted(failing), pending: sorted(pending) };
     },
     async branchRuleCount(branch) {
       const rules = await call(`/rules/branches/${encodeURIComponent(branch)}`);
       if (!Array.isArray(rules)) throw new GithubUnavailableError(`GitHub GET /rules/branches/${branch}: not a list`);
       return rules.length;
+    },
+    async issueClosers(numbers) {
+      const [owner, name] = repo.split("/");
+      const valid = numbers.filter((n) => Number.isInteger(n) && n > 0);
+      const chunks = Array.from({ length: Math.ceil(valid.length / CLOSERS_PER_QUERY) }, (_, i) =>
+        valid.slice(i * CLOSERS_PER_QUERY, (i + 1) * CLOSERS_PER_QUERY),
+      );
+      const results = await Promise.all(
+        chunks.map(async (chunk) => {
+          // Integers only, so the aliases and numbers can't inject anything into the query text.
+          const fields = chunk.map((n) => `i${n}: issue(number: ${n}) { ${CLOSED_EVENT_FIELDS} }`).join("\n");
+          const data = await graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`, { owner, name }, isMissingAliasedIssue);
+          const repository = data.repository as Json | null;
+          return chunk.map((n) => parseCloser(n, repository?.[`i${n}`]));
+        }),
+      );
+      return results.flat();
+    },
+    async pullsUpdatedSince(since) {
+      // Newest first, so a capped read drops the oldest updates, not an arbitrary set.
+      const q = `repo:${repo} is:pr updated:>=${since.toISOString().slice(0, 19)}Z sort:updated-desc`;
+      const out: GhPullLabelHistory[] = [];
+      let after: string | null = null;
+      do {
+        // Sequential by design: each page needs the previous page's cursor.
+        const search = (await graphql(PULL_LABELS_QUERY, { q, after })).search as Json | null;
+        out.push(...nodes(search).filter((n) => n.number != null).map(parseLabelHistory));
+        const page = search?.pageInfo as Json | undefined;
+        after = page?.hasNextPage === true ? str(page.endCursor) || null : null;
+      } while (after && out.length < PULL_SEARCH_LIMIT);
+      return out.slice(0, PULL_SEARCH_LIMIT);
     },
   };
 }
@@ -228,8 +382,17 @@ export function opsGithubFromEnv(): OpsGithub | null {
   return hasServerGithubCredential() ? createOpsGithub(requireServerGithubToken) : null;
 }
 
+/** The agent App's bot account as REST spells it; the write gate's default and env override. */
+export function agentBotLogin(): string {
+  return process.env.AGENT_BOT_LOGIN?.trim() || "hashtracks-agent[bot]";
+}
+
+/** The audit fixer's branch prefix. */
+export const AUDIT_FIX_BRANCH_PREFIX = "audit-fix/";
+/** Agent branches whose PRs carry the owner's `owner-approved` label (scorecard O11 latency). */
+export const OWNER_LABELLED_BRANCH_PREFIXES = [AUDIT_FIX_BRANCH_PREFIX, "onboarding/", "onboard/"];
 /** Branches the agents and interactive workstream sessions push from (write-gate's list plus `claude/`). */
-const AGENT_BRANCH_PREFIXES = ["claude/", "audit-fix/", "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"];
+const AGENT_BRANCH_PREFIXES = ["claude/", ...OWNER_LABELLED_BRANCH_PREFIXES, "deep-dive/", "hareline-audit/", "ops-digest/"];
 const AGENT_LABELS = new Set(["audit-fix", "onboarding-impl"]);
 
 /** An agent's or workstream session's PR, as opposed to one the owner wrote by hand (scorecard O4). */

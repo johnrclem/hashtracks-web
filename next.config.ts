@@ -47,6 +47,15 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: securityHeaders,
       },
+      {
+        // Outreach badge (src/lib/outreach.ts), hotlinked from kennel websites:
+        // let browsers keep it a day instead of revalidating on every view.
+        // Unversioned filename, so no `immutable`.
+        source: "/badge/:file*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
     ];
   },
   async rewrites() {
