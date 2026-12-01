@@ -51,6 +51,7 @@ WHERE "kennelCode" = 'w3h3-ga'
     OR "description" = 'Weekly Wednesday evening runs in Macon.');
 
 -- #3111 YakH3: dfwhhh.org/Kennels ('began on April 22, 2018'; 'held occasionally on Thursdays and Sundays').
+-- The fullName guard is prod's 'YAK Hash House Harriers' (upper case); the old seed said 'Yak …'.
 UPDATE "Kennel"
 SET
     "foundedYear" = CASE WHEN "foundedYear" IS NULL THEN 2018 ELSE "foundedYear" END,
