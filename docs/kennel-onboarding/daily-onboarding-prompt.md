@@ -89,7 +89,7 @@ the run always sees what has already landed, and Step 2 dedupes against it.
   The scrubber needs the `node_modules` link from Step 0. If it can't run, don't post or commit raw
   probe output: deliver the handoff without pasted URLs or command output, post only fixed wording,
   and report "scrubber unavailable".
-- **Node (for any read-only probes):** `eval "$(fnm env)" && fnm use 20` if needed. You will NOT
+- **Node (for any read-only probes):** `eval "$(fnm env)" && fnm use 24` if needed. You will NOT
   run `prisma db seed` or the full pipeline here — that happens in Claude Code.
 - **Queue:** [`target-queue.md`](target-queue.md)
 - **Handoffs:** `handoffs/<YYYY-MM-DD>-<kennelCode>.md` (create the dir if missing)
@@ -812,7 +812,7 @@ Create `docs/kennel-onboarding/handoffs/<YYYY-MM-DD>-<kennelCode>.md` with this 
 >    "HH:MM", `kennelTag` resolves with no unmatched. **DO NOT run `npx prisma db seed` here** —
 >    seeding + prod scrape is a separate post-merge step (see step 8 below).
 > 5. Optional: the **Historical backfill** one-shot insert, only if marked worth it.
-> 6. `eval "$(fnm env)" && fnm use 20 && npx tsc --noEmit && npm run lint && npm test`.
+> 6. `eval "$(fnm env)" && fnm use 24 && npx tsc --noEmit && npm run lint && npm test`.
 > 7. Commit and open a PR whose body carries the metadata, live-verification results, and the
 >    deep-dive checklist below. Follow `docs/source-onboarding-playbook.md` throughout.
 > 8. **Post-merge runbook (separate step, run after the PR merges):**
@@ -822,7 +822,7 @@ Create `docs/kennel-onboarding/handoffs/<YYYY-MM-DD>-<kennelCode>.md` with this 
 >      this way — required PR #1837 to recover). Spot-check by name: `git log -1 -- path/to/file`
 >      for each file the PR was supposed to add. If anything's missing, open a small recovery PR
 >      with the missing files.
->    - `eval "$(fnm env)" && fnm use 20`
+>    - `eval "$(fnm env)" && fnm use 24`
 >    - `npx prisma db seed` (additive; updates changed `Source.config` and seeds new kennels/aliases/sources)
 >    - Trigger a scrape from `/admin/sources` (or the equivalent admin action) to publish events to prod
 >    - Spot-check the kennel page on hashtracks.xyz for the expected event count + sample dates

@@ -11,6 +11,7 @@ import { computeFillRates } from "./fill-rates";
 import type { FieldFillRates } from "./fill-rates";
 import { analyzeHealth, persistAlerts, autoResolveCleared } from "./health";
 import { computeConfigHash } from "./config-hash";
+import { FREQ_INTERVALS } from "./schedule";
 import { attemptAiRecovery, isAiRecoveryAvailable } from "@/lib/ai/parse-recovery";
 import { validateSourceUrl } from "@/adapters/utils";
 import { compileSilentSkipRules, matchSilentSkip } from "@/adapters/skip-rules";
@@ -404,6 +405,7 @@ export async function scrapeSource(
   const regimeContext = {
     currentConfigHash: configHash,
     baselineResetAt: source.baselineResetAt ?? undefined,
+    scrapeIntervalMs: FREQ_INTERVALS.get(source.scrapeFreq),
   };
 
   // Create ScrapeLog record
@@ -545,6 +547,7 @@ export async function scrapeSource(
     let reconcileEvaluated = false;
     let reconcileSuppressedKennels: string[] = [];
     let massCancelBlocked: { wouldCancel: number; candidatesExamined: number } | undefined;
+    let reconcileCandidatesExamined: number | undefined;
     const heldEvents = scrapeResult.heldEvents ?? [];
     const heldKennelIds = heldEvents.length > 0
       ? await resolveHeldKennelIds(heldEvents, sourceId)
@@ -574,6 +577,7 @@ export async function scrapeSource(
       );
       reconcileEvaluated = true;
       massCancelBlocked = reconciled.massCancelBlocked;
+      reconcileCandidatesExamined = reconciled.candidatesExamined;
       if (massCancelBlocked) {
         console.warn(
           `[scrape] Mass-cancel circuit breaker tripped for source "${source.name}" (${sourceId}): ` +
@@ -642,6 +646,7 @@ export async function scrapeSource(
         ? { attempted: aiRecovery.attempted, succeeded: aiRecovery.succeeded, failed: aiRecovery.failed }
         : undefined,
       cancelledCount,
+      reconcileCandidatesExamined,
       massCancelBlocked,
       reconcileEvaluated,
       reconcileSuppressedKennels,

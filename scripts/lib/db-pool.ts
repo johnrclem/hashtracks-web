@@ -1,7 +1,5 @@
 import pg from "pg";
-
-// URL.hostname keeps IPv6 brackets.
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+import { isLocalDatabaseUrl, staleTzdataReason } from "@/lib/tzdata-guard";
 
 /**
  * TLS settings for a one-shot script's database connection.
@@ -13,17 +11,26 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * A local database (localhost, or `sslmode=disable` in the URL) gets no TLS.
  */
 export function scriptSslConfig(url: string): pg.ClientConfig["ssl"] {
-  // A key=value connection string isn't a URL: it falls through to TLS.
-  const host = URL.canParse(url) ? new URL(url).hostname.toLowerCase() : "";
-  if (url.includes("sslmode=disable") || LOCAL_HOSTS.has(host)) return false;
+  if (url.includes("sslmode=disable") || isLocalDatabaseUrl(url)) return false;
   return { rejectUnauthorized: process.env.BACKFILL_ALLOW_SELF_SIGNED_CERT !== "1" };
 }
 
-/** Create a PG pool for one-shot scripts with safe TLS defaults (see scriptSslConfig). */
-export function createScriptPool(): pg.Pool {
+/**
+ * Create a PG pool for one-shot scripts with safe TLS defaults (see scriptSslConfig).
+ *
+ * On a runtime whose tzdata is older than prod's, a pool for a non-local
+ * database is refused (#3084). Pass `readOnly: true` from a script that only
+ * reads to get a warning instead.
+ */
+export function createScriptPool({ readOnly = false }: { readOnly?: boolean } = {}): pg.Pool {
   const url = process.env.DATABASE_URL;
   if (!url) {
     throw new Error("DATABASE_URL environment variable is required");
+  }
+  const staleTzdata = staleTzdataReason(url);
+  if (staleTzdata) {
+    if (!readOnly) throw new Error(`Refusing a write connection. ${staleTzdata}`);
+    console.warn(`[tzdata] ${staleTzdata} Read-only, so continuing.`);
   }
   return new pg.Pool({ connectionString: url, ssl: scriptSslConfig(url) });
 }

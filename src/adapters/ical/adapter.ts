@@ -3,7 +3,7 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { safeFetch } from "../safe-fetch";
-import { isValidTimezone } from "@/lib/timezone";
+import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { sync as icalSync } from "node-ical";
@@ -569,26 +569,27 @@ function displayZone(dt: DateWithTimeZone, fallbackTz?: string): string {
 }
 
 /**
- * Format a DateWithTimeZone as YYYY-MM-DD date string in the event's original timezone.
- * node-ical stores dates as UTC JS Dates — we use Intl.DateTimeFormat to convert back
- * to the original TZID timezone for correct local date/time extraction.
+ * Local date and time of a timed DateWithTimeZone in its display zone.
+ * node-ical stores dates as UTC JS Dates. A UTC value read in the source's
+ * zone takes the tzdata patches (#3084). A TZID value was turned into an
+ * instant with this runtime's own tzdata, so it is read back with the same
+ * data, which returns the feed's wall-clock time even where that data is
+ * stale. An unknown zone throws RangeError, as Intl did, so the event lands
+ * in the scrape's parse errors.
  */
+function localParts(dt: DateWithTimeZone, fallbackTz?: string): { date: string; time: string } {
+  const tz = displayZone(dt, fallbackTz);
+  const local = localDateTimeInZone(dt, tz, { runtimeTzdata: tz === dt.tz });
+  if (!local) throw new RangeError(`Invalid time zone specified: ${tz}`);
+  return local;
+}
+
+/** Format a DateWithTimeZone as a YYYY-MM-DD date string in the event's original timezone. */
 function formatDate(dt: DateWithTimeZone, fallbackTz?: string): string {
   if (dt.dateOnly) {
     return dt.toISOString().split("T")[0];
   }
-  // Use the event's original timezone (or the source/UTC fallback) to get the correct local date
-  const tz = displayZone(dt, fallbackTz);
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(dt);
-  const y = parts.find((p) => p.type === "year")!.value;
-  const m = parts.find((p) => p.type === "month")!.value;
-  const d = parts.find((p) => p.type === "day")!.value;
-  return `${y}-${m}-${d}`;
+  return localParts(dt, fallbackTz).date;
 }
 
 /**
@@ -597,16 +598,7 @@ function formatDate(dt: DateWithTimeZone, fallbackTz?: string): string {
  */
 function formatTime(dt: DateWithTimeZone, fallbackTz?: string): string | undefined {
   if (dt.dateOnly) return undefined;
-  const tz = displayZone(dt, fallbackTz);
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(dt);
-  const h = parts.find((p) => p.type === "hour")!.value;
-  const m = parts.find((p) => p.type === "minute")!.value;
-  return `${h}:${m}`;
+  return localParts(dt, fallbackTz).time;
 }
 
 const mapsUrl = googleMapsSearchUrl;
