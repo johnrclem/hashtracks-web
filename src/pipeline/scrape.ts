@@ -545,6 +545,7 @@ export async function scrapeSource(
     let reconcileEvaluated = false;
     let reconcileSuppressedKennels: string[] = [];
     let massCancelBlocked: { wouldCancel: number; candidatesExamined: number } | undefined;
+    let reconcileCandidatesExamined: number | undefined;
     const heldEvents = scrapeResult.heldEvents ?? [];
     const heldKennelIds = heldEvents.length > 0
       ? await resolveHeldKennelIds(heldEvents, sourceId)
@@ -574,6 +575,7 @@ export async function scrapeSource(
       );
       reconcileEvaluated = true;
       massCancelBlocked = reconciled.massCancelBlocked;
+      reconcileCandidatesExamined = reconciled.candidatesExamined;
       if (massCancelBlocked) {
         console.warn(
           `[scrape] Mass-cancel circuit breaker tripped for source "${source.name}" (${sourceId}): ` +
@@ -642,6 +644,7 @@ export async function scrapeSource(
         ? { attempted: aiRecovery.attempted, succeeded: aiRecovery.succeeded, failed: aiRecovery.failed }
         : undefined,
       cancelledCount,
+      reconcileCandidatesExamined,
       massCancelBlocked,
       reconcileEvaluated,
       reconcileSuppressedKennels,

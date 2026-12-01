@@ -44,6 +44,8 @@ interface AnalyzeInput {
   aiRecovery?: AiRecoveryContext;
   /** Number of events cancelled by reconciliation on this scrape. */
   cancelledCount?: number;
+  /** In-window events reconcile examined on this scrape (the denominator for the cancellation share). */
+  reconcileCandidatesExamined?: number;
   /** Set when the reconcile mass-cancel circuit breaker blocked this scrape's cancellations. */
   massCancelBlocked?: { wouldCancel: number; candidatesExamined: number };
   /** Whether reconciliation ran this scrape. Gates `RECONCILE_SUPPRESSED` from `checkedTypes` so a skipped reconcile doesn't false-resolve a prior open alert. */
@@ -72,15 +74,44 @@ type RecentLog = {
 
 // ── Individual health checks ──
 
-/** Alert if the current scrape failed (adapter threw or returned errors). */
-function checkScrapeFailure(input: AnalyzeInput): AlertCandidate | null {
+/** Failures within this window that make a single failure worth an alert. */
+export const FAILURE_WINDOW_DAYS = 7;
+/** Failures in the window (counting this one) that raise an alert even when they are not consecutive. */
+const FAILURES_IN_WINDOW_TO_ALERT = 3;
+/**
+ * A source whose previous scrape is older than this (weekly sources) gets no
+ * quick second look, so its first failure alerts at once instead of a week later.
+ */
+const NO_RECHECK_GAP_MS = 48 * 3_600_000;
+
+/**
+ * Alert if the current scrape failed AND the failure is not a one-off: the
+ * previous scrape failed too, or this is the 3rd failure in 7 days. A single
+ * failure that clears on the next scrape is a transient fetch/render error
+ * (51% of SCRAPE_FAILURE alerts in Nov 2026 were that). The source still goes
+ * FAILING on the first failure; only the alert waits. Sources scraped less
+ * often than every 48h alert on the first failure.
+ */
+function checkScrapeFailure(
+  input: AnalyzeInput,
+  recentAll: { status: string; startedAt: Date }[],
+  priorFailuresInWindow: number,
+): AlertCandidate | null {
   if (!input.scrapeFailed) return null;
+  const previous = recentAll[0];
+  const previousFailed = previous?.status === "FAILED";
+  const infrequent = previous != null && Date.now() - previous.startedAt.getTime() > NO_RECHECK_GAP_MS;
+  if (!previousFailed && !infrequent && priorFailuresInWindow + 1 < FAILURES_IN_WINDOW_TO_ALERT) return null;
   return {
     type: "SCRAPE_FAILURE",
     severity: "WARNING",
     title: "Scrape failed",
     details: input.errors.slice(0, 5).join("; "),
-    context: { errorMessages: input.errors.slice(0, 10), consecutiveCount: 1 },
+    context: {
+      errorMessages: input.errors.slice(0, 10),
+      consecutiveCount: previousFailed ? 2 : 1,
+      failuresInWindow: priorFailuresInWindow + 1,
+    },
   };
 }
 
@@ -161,85 +192,115 @@ function checkEventCountAnomaly(
   return null;
 }
 
-/** Alert for each field whose fill rate dropped >30pp below its rolling average (baseline ≥50%). */
+/** Below this many events one blank field is a big swing, so a drop must hold for two scrapes. */
+export const FILL_DROP_SMALL_SAMPLE = 5;
+
+const FILL_FIELDS = [
+  { key: "title", dbKey: "fillRateTitle" },
+  { key: "location", dbKey: "fillRateLocation" },
+  { key: "hares", dbKey: "fillRateHares" },
+  { key: "startTime", dbKey: "fillRateStartTime" },
+  { key: "runNumber", dbKey: "fillRateRunNumber" },
+] as const;
+
+/** Returns true when `rate` sits more than 30pp below a baseline of at least 50%. */
+function isFillDrop(avgRate: number, rate: number): boolean {
+  return avgRate >= 50 && avgRate - rate > 30;
+}
+
+/**
+ * One alert for every field whose fill rate dropped >30pp below its rolling
+ * average (baseline ≥50%). A 0-event scrape is skipped: EVENT_COUNT_ANOMALY
+ * already reports it, and all-zero fill rates say nothing about any field.
+ * Below FILL_DROP_SMALL_SAMPLE events the previous scrape must show the same
+ * drop, so one blank field on a 2-event page does not alert on its own.
+ *
+ * All dropped fields share one candidate because alerts dedupe on
+ * (source, type); `context.field` and its rates name the worst field.
+ */
 function checkFieldFillDrops(
   input: AnalyzeInput,
   recentSuccessful: RecentLog[],
-): AlertCandidate[] {
-  const alerts: AlertCandidate[] = [];
-  const fillFields = [
-    { key: "title" as const, dbKey: "fillRateTitle" as const },
-    { key: "location" as const, dbKey: "fillRateLocation" as const },
-    { key: "hares" as const, dbKey: "fillRateHares" as const },
-    { key: "startTime" as const, dbKey: "fillRateStartTime" as const },
-    { key: "runNumber" as const, dbKey: "fillRateRunNumber" as const },
-  ];
+): AlertCandidate | null {
+  if (input.eventsFound === 0) return null;
+  const smallSample = input.eventsFound < FILL_DROP_SMALL_SAMPLE;
+  const previous = recentSuccessful[0];
 
-  for (const { key, dbKey } of fillFields) {
+  const drops: { field: string; currentRate: number; baselineAvg: number }[] = [];
+  for (const { key, dbKey } of FILL_FIELDS) {
     const recentRates = recentSuccessful
       .map((l) => l[dbKey])
       .filter((v): v is number => v != null);
-
     if (recentRates.length === 0) continue;
 
-    const avgRate =
-      recentRates.reduce((sum, v) => sum + v, 0) / recentRates.length;
+    const avgRate = recentRates.reduce((sum, v) => sum + v, 0) / recentRates.length;
     const currentRate = input.fillRates[key];
-
-    // Only alert if avg was above 50% (avoid noise on always-sparse fields)
-    // and current dropped by more than 30 percentage points
-    if (avgRate >= 50 && avgRate - currentRate > 30) {
-      const aiContext = input.aiRecovery;
-      const aiSuffix = aiContext && aiContext.attempted > 0
-        ? aiContext.failed > 0
-          ? ` AI recovery attempted: ${aiContext.succeeded}/${aiContext.attempted} recovered. ${aiContext.failed} failed — likely needs code changes.`
-          : ` AI recovery: all ${aiContext.succeeded} parse errors were recovered.`
-        : "";
-      alerts.push({
-        type: "FIELD_FILL_DROP",
-        severity: "WARNING",
-        title: `${key} fill rate dropped from ${Math.round(avgRate)}% to ${currentRate}%`,
-        details: `The "${key}" field was populated in ~${Math.round(avgRate)}% of events on average but is now at ${currentRate}%.${aiSuffix}`,
-        context: { field: key, currentRate, baselineAvg: Math.round(avgRate), aiRecovery: aiContext },
-      });
+    if (!isFillDrop(avgRate, currentRate)) continue;
+    if (smallSample) {
+      const previousRate = previous?.[dbKey];
+      if (!previous || previous.eventsFound === 0 || previousRate == null || !isFillDrop(avgRate, previousRate)) continue;
     }
+    drops.push({ field: key, currentRate, baselineAvg: Math.round(avgRate) });
   }
+  if (drops.length === 0) return null;
 
-  return alerts;
+  drops.sort((a, b) => (b.baselineAvg - b.currentRate) - (a.baselineAvg - a.currentRate));
+  const [worst] = drops;
+  const describe = (d: (typeof drops)[number]) => `${d.field} ${d.baselineAvg}% → ${d.currentRate}%`;
+  const aiContext = input.aiRecovery;
+  const aiSuffix = aiContext && aiContext.attempted > 0
+    ? aiContext.failed > 0
+      ? ` AI recovery attempted: ${aiContext.succeeded}/${aiContext.attempted} recovered. ${aiContext.failed} failed — likely needs code changes.`
+      : ` AI recovery: all ${aiContext.succeeded} parse errors were recovered.`
+    : "";
+  return {
+    type: "FIELD_FILL_DROP",
+    severity: "WARNING",
+    title: drops.length === 1
+      ? `${worst.field} fill rate dropped from ${worst.baselineAvg}% to ${worst.currentRate}%`
+      : `Fill rate dropped for ${drops.length} fields: ${drops.map((d) => d.field).join(", ")}`,
+    details: `Fill rates below their rolling average: ${drops.map(describe).join("; ")} (${input.eventsFound} events).${aiSuffix}`,
+    context: { ...worst, fields: drops, eventsFound: input.eventsFound, aiRecovery: aiContext },
+  };
 }
 
-/** Alert if HTML structural fingerprint changed; auto-resolves if hash stabilizes on next scrape. */
-async function checkStructuralChange(
-  sourceId: string,
+/**
+ * Alert when the HTML structural fingerprint changed, the new fingerprint held
+ * for two scrapes, and data quality dropped against the scrapes before the
+ * change. Unchanged extraction is not alerted at all: those INFO alerts were
+ * 34 of 42 STRUCTURE_CHANGE alerts in Nov 2026, mostly pages whose fingerprint
+ * flips and flips back. A page that flips every scrape never holds two, so it
+ * stays quiet; a real template change is caught one scrape later.
+ * Pure: an open alert clears through autoResolveCleared once the check stops
+ * raising it.
+ */
+function checkStructuralChange(
   input: AnalyzeInput,
   recentSuccessful: RecentLog[],
-): Promise<AlertCandidate | null> {
+): AlertCandidate | null {
   if (!input.structureHash) return null;
 
-  const prevHash = recentSuccessful.find(
+  const comparable = recentSuccessful.filter(
     (l) => compareStructureHashes(l.structureHash, input.structureHash) !== "no-baseline",
-  )?.structureHash;
+  );
+  const [previous, beforeChange] = comparable;
+  if (!previous || !beforeChange) return null;
+  // First sighting of a new hash: wait for the next scrape to confirm it.
+  if (compareStructureHashes(previous.structureHash, input.structureHash) !== "unchanged") return null;
+  // Same hash as the last two scrapes: no change to report.
+  if (compareStructureHashes(beforeChange.structureHash, input.structureHash) === "unchanged") return null;
 
-  const comparison = compareStructureHashes(prevHash, input.structureHash);
-  if (comparison === "no-baseline") return null;
-
-  if (comparison === "unchanged") {
-    // Hash is stable — auto-resolve any open STRUCTURE_CHANGE alerts
-    await autoResolveStructureAlerts(sourceId);
-    return null;
-  }
-
-  // Compute quality impact by comparing current metrics to baseline
+  // Quality is judged against the scrapes from before the change.
+  const baseline = recentSuccessful.slice(recentSuccessful.indexOf(previous) + 1);
   const prevEventCount = Math.round(
-    recentSuccessful.reduce((sum, l) => sum + l.eventsFound, 0) /
-      recentSuccessful.length,
+    baseline.reduce((sum, l) => sum + l.eventsFound, 0) / baseline.length,
   );
   const fillRateBaseline = {
-    title: avgFillRate(recentSuccessful, "fillRateTitle"),
-    location: avgFillRate(recentSuccessful, "fillRateLocation"),
-    hares: avgFillRate(recentSuccessful, "fillRateHares"),
-    startTime: avgFillRate(recentSuccessful, "fillRateStartTime"),
-    runNumber: avgFillRate(recentSuccessful, "fillRateRunNumber"),
+    title: avgFillRate(baseline, "fillRateTitle"),
+    location: avgFillRate(baseline, "fillRateLocation"),
+    hares: avgFillRate(baseline, "fillRateHares"),
+    startTime: avgFillRate(baseline, "fillRateStartTime"),
+    runNumber: avgFillRate(baseline, "fillRateRunNumber"),
   };
 
   const eventCountDropPct =
@@ -247,30 +308,26 @@ async function checkStructuralChange(
       ? Math.round(((prevEventCount - input.eventsFound) / prevEventCount) * 100)
       : 0;
   const maxFillDrop = Math.max(
-    ...Object.entries(fillRateBaseline).map(([key, baseline]) => {
+    ...Object.entries(fillRateBaseline).map(([key, base]) => {
       const current = input.fillRates[key as keyof typeof input.fillRates];
-      return baseline >= 50 ? baseline - current : 0;
+      return base >= 50 ? base - current : 0;
     }),
   );
-  const qualityImpacted = eventCountDropPct > 20 || maxFillDrop > 15;
+  if (eventCountDropPct <= 20 && maxFillDrop <= 15) return null;
 
   return {
     type: "STRUCTURE_CHANGE",
-    severity: qualityImpacted ? "WARNING" : "INFO",
-    title: qualityImpacted
-      ? "HTML structure changed — data quality may be affected"
-      : "HTML structure changed (no impact on data quality)",
-    details: qualityImpacted
-      ? `Structural fingerprint changed and scrape quality has degraded. Event count: ${prevEventCount} → ${input.eventsFound}. Investigate the source page for template changes.`
-      : `Structural fingerprint changed but event extraction is working normally. Event count: ${prevEventCount} → ${input.eventsFound}.`,
+    severity: "WARNING",
+    title: "HTML structure changed — data quality may be affected",
+    details: `Structural fingerprint changed two scrapes ago, held, and scrape quality has degraded. Event count: ${prevEventCount} → ${input.eventsFound}. Investigate the source page for template changes.`,
     context: {
-      previousHash: prevHash,
+      previousHash: beforeChange.structureHash,
       currentHash: input.structureHash,
       previousEventCount: prevEventCount,
       currentEventCount: input.eventsFound,
       fillRateBaseline,
       fillRateCurrent: input.fillRates,
-      qualityImpacted,
+      qualityImpacted: true,
     },
   };
 }
@@ -298,6 +355,10 @@ function checkUnmatchedTags(
     context: { tags: novelTags },
   };
 }
+
+const CANCEL_CRITICAL_MIN_COUNT = 3;
+const CANCEL_WARNING_MIN_COUNT = 10;
+const CANCEL_WARNING_MIN_SHARE = 0.05;
 
 /** Alert when too many events are cancelled in a single scrape. */
 function checkExcessiveCancellations(
@@ -332,15 +393,18 @@ function checkExcessiveCancellations(
   // (e.g. adapter improvement cleared stale events) from a real regression.
   if (recentSuccessful.length === 0) return null;
 
-  // Absolute threshold: >10 cancellations in one scrape is always suspicious
-  const absoluteThreshold = 10;
-  // Relative threshold: cancellations > 50% of average event count
   const avgEvents =
     recentSuccessful.reduce((sum, l) => sum + l.eventsFound, 0) / recentSuccessful.length;
-  const relativeThreshold = avgEvents > 0 ? avgEvents * 0.5 : Infinity;
-
-  const isCritical = avgEvents > 0 && count > relativeThreshold;
-  const isWarning = count > absoluteThreshold;
+  // CRITICAL: more than half the rolling average, and at least 3. On a 1–3 event
+  // source one or two cancellations are routine (a run moved or was dropped).
+  const isCritical =
+    avgEvents > 0 && count > avgEvents * 0.5 && count >= CANCEL_CRITICAL_MIN_COUNT;
+  // WARNING: more than 10, and more than 5% of the events reconcile examined.
+  // On a full-archive source 11 of 573 (2%) is ordinary churn.
+  const examined = input.reconcileCandidatesExamined;
+  const isWarning =
+    count > CANCEL_WARNING_MIN_COUNT &&
+    (examined == null || examined === 0 || count > examined * CANCEL_WARNING_MIN_SHARE);
 
   if (!isWarning && !isCritical) return null;
 
@@ -512,12 +576,24 @@ export async function analyzeHealth(
     where: { sourceId, id: { not: scrapeLogId } },
     orderBy: { startedAt: "desc" },
     take: 3,
-    select: { status: true },
+    select: { status: true, startedAt: true },
   });
+
+  // Failures earlier in the window: a repeating one-day failure must still alert.
+  const priorFailuresInWindow = input.scrapeFailed
+    ? await prisma.scrapeLog.count({
+        where: {
+          sourceId,
+          id: { not: scrapeLogId },
+          status: "FAILED",
+          startedAt: { gte: new Date(Date.now() - FAILURE_WINDOW_DAYS * 86_400_000) },
+        },
+      })
+    : 0;
 
   // 1. Scrape failure (always checked)
   checkedTypes.add("SCRAPE_FAILURE");
-  const failureAlert = checkScrapeFailure(input);
+  const failureAlert = checkScrapeFailure(input, recentAll, priorFailuresInWindow);
   if (failureAlert) alerts.push(failureAlert);
 
   // 2. Consecutive failures (always checked)
@@ -549,9 +625,10 @@ export async function analyzeHealth(
         const countAlert = checkEventCountAnomaly(input, recentSuccessful);
         if (countAlert) alerts.push(countAlert);
 
-        alerts.push(...checkFieldFillDrops(input, recentSuccessful));
+        const fillAlert = checkFieldFillDrops(input, recentSuccessful);
+        if (fillAlert) alerts.push(fillAlert);
 
-        const structureAlert = await checkStructuralChange(sourceId, input, recentSuccessful);
+        const structureAlert = checkStructuralChange(input, recentSuccessful);
         if (structureAlert) alerts.push(structureAlert);
       }
 
@@ -609,6 +686,7 @@ async function handleExistingOpenAlert(
   await prisma.alert.update({
     where: { id: existingId },
     data: {
+      title: candidate.title,
       details: candidate.details,
       severity: candidate.severity,
       scrapeLogId,
@@ -628,6 +706,7 @@ async function handleSnoozedAlert(
       where: { id: snoozed.id },
       data: {
         status: "OPEN",
+        title: candidate.title,
         details: candidate.details,
         severity: candidate.severity,
         scrapeLogId,
@@ -739,26 +818,4 @@ export async function autoResolveCleared(
   );
 
   return alertsToResolve.length;
-}
-
-/** Auto-resolve open STRUCTURE_CHANGE alerts when structure hash stabilizes. */
-async function autoResolveStructureAlerts(sourceId: string): Promise<void> {
-  const openAlerts = await prisma.alert.findMany({
-    where: {
-      sourceId,
-      type: "STRUCTURE_CHANGE",
-      status: { in: ["OPEN", "ACKNOWLEDGED"] },
-    },
-  });
-
-  for (const alert of openAlerts) {
-    await prisma.alert.update({
-      where: { id: alert.id },
-      data: {
-        status: "RESOLVED",
-        resolvedAt: new Date(),
-        details: (alert.details ?? "") + " [Auto-resolved: structure stabilized on subsequent scrape]",
-      },
-    });
-  }
 }

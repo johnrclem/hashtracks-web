@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    scrapeLog: { findMany: vi.fn(), findFirst: vi.fn() },
+    scrapeLog: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
     alert: { findMany: vi.fn(), update: vi.fn() },
     kennel: { findMany: vi.fn() },
   },
@@ -13,6 +13,7 @@ import { analyzeHealth, autoResolveCleared } from "./health";
 
 const mockScrapeLogFind = vi.mocked(prisma.scrapeLog.findMany);
 const mockScrapeLogFindFirst = vi.mocked(prisma.scrapeLog.findFirst);
+const mockScrapeLogCount = vi.mocked(prisma.scrapeLog.count);
 const mockKennelFindMany = vi.mocked(prisma.kennel.findMany);
 
 const baseFillRates = { title: 100, location: 80, hares: 50, startTime: 90, runNumber: 70 };
@@ -49,6 +50,7 @@ beforeEach(() => {
   // Default: no kennel lookups needed; tests that exercise RECONCILE_SUPPRESSED
   // override this with their own mockResolvedValueOnce.
   mockKennelFindMany.mockResolvedValue([] as never);
+  mockScrapeLogCount.mockResolvedValue(0 as never);
 });
 
 describe("analyzeHealth", () => {
@@ -58,13 +60,109 @@ describe("analyzeHealth", () => {
     expect(result.alerts).toHaveLength(0);
   });
 
-  it("returns FAILING on scrape failure", async () => {
+  it("returns FAILING on a first scrape failure but waits to alert", async () => {
     const result = await analyzeHealth("src_1", "log_1", baseInput({
       scrapeFailed: true,
       errors: ["Connection refused"],
     }));
     expect(result.healthStatus).toBe("FAILING");
+    expect(result.alerts.some(a => a.type === "SCRAPE_FAILURE")).toBe(false);
+    expect(result.checkedTypes).toContain("SCRAPE_FAILURE");
+  });
+
+  it("raises SCRAPE_FAILURE when the previous scrape also failed", async () => {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries as never)
+      .mockResolvedValueOnce([{ status: "FAILED", startedAt: new Date() }, { status: "SUCCESS", startedAt: new Date() }] as never);
+    mockScrapeLogCount.mockResolvedValue(1 as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      scrapeFailed: true,
+      errors: ["Connection refused"],
+    }));
+    const alert = result.alerts.find(a => a.type === "SCRAPE_FAILURE");
+    expect(alert?.context).toMatchObject({ consecutiveCount: 2, failuresInWindow: 2 });
+  });
+
+  it("raises SCRAPE_FAILURE on the 3rd non-consecutive failure in 7 days", async () => {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries as never)
+      .mockResolvedValueOnce([{ status: "SUCCESS", startedAt: new Date() }] as never);
+    mockScrapeLogCount.mockResolvedValue(2 as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      scrapeFailed: true,
+      errors: ["Browser render failed"],
+    }));
+    expect(result.alerts.find(a => a.type === "SCRAPE_FAILURE")?.context)
+      .toMatchObject({ consecutiveCount: 1, failuresInWindow: 3 });
+    expect(mockScrapeLogCount).toHaveBeenCalledWith({
+      where: expect.objectContaining({ sourceId: "src_1", id: { not: "log_1" }, status: "FAILED" }),
+    });
+  });
+
+  it("raises SCRAPE_FAILURE on the first failure of a source scraped weekly", async () => {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries as never)
+      .mockResolvedValueOnce([{ status: "SUCCESS", startedAt: new Date(Date.now() - 7 * 86_400_000) }] as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ scrapeFailed: true, errors: ["HTTP 404"] }));
     expect(result.alerts.some(a => a.type === "SCRAPE_FAILURE")).toBe(true);
+  });
+
+  it("waits on the first failure when the previous scrape was a day ago", async () => {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries as never)
+      .mockResolvedValueOnce([{ status: "SUCCESS", startedAt: new Date(Date.now() - 86_400_000) }] as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ scrapeFailed: true, errors: ["fetch failed"] }));
+    expect(result.alerts.some(a => a.type === "SCRAPE_FAILURE")).toBe(false);
+  });
+
+  it("does not count failures when the scrape succeeded", async () => {
+    await analyzeHealth("src_1", "log_1", baseInput());
+    expect(mockScrapeLogCount).not.toHaveBeenCalled();
+  });
+
+  it("raises one FIELD_FILL_DROP naming every dropped field, worst first", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      fillRates: { ...baseFillRates, title: 10, location: 30 },
+    }));
+    const fill = result.alerts.filter(a => a.type === "FIELD_FILL_DROP");
+    expect(fill).toHaveLength(1);
+    expect(fill[0].title).toBe("Fill rate dropped for 2 fields: title, location");
+    expect(fill[0].context).toMatchObject({
+      field: "title", currentRate: 10, baselineAvg: 100,
+      fields: [
+        { field: "title", currentRate: 10, baselineAvg: 100 },
+        { field: "location", currentRate: 30, baselineAvg: 80 },
+      ],
+    });
+  });
+
+  it("skips FIELD_FILL_DROP on an unexpected 0-event scrape (EVENT_COUNT_ANOMALY covers it)", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 0,
+      fillRates: { title: 0, location: 0, hares: 0, startTime: 0, runNumber: 0 },
+    }));
+    expect(result.alerts.find(a => a.type === "EVENT_COUNT_ANOMALY")).toBeDefined();
+    expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+  });
+
+  it("needs two scrapes in a row for a FIELD_FILL_DROP under 5 events", async () => {
+    const small = baseInput({ eventsFound: 2, fillRates: { ...baseFillRates, location: 0 } });
+    const first = await analyzeHealth("src_1", "log_1", small);
+    expect(first.alerts.find(a => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([
+        { ...baselineEntries[0], eventsFound: 2, fillRateLocation: 0 },
+        ...baselineEntries,
+      ] as never)
+      .mockResolvedValueOnce([] as never);
+    const second = await analyzeHealth("src_1", "log_2", small);
+    expect(second.alerts.find(a => a.type === "FIELD_FILL_DROP")?.context).toMatchObject({ field: "location" });
   });
 
   it("generates EVENT_COUNT_ANOMALY for zero events", async () => {
@@ -343,7 +441,7 @@ describe("regime-aware baseline (#1115)", () => {
     });
     // Only 2 findMany calls: primary + recentAll. No NULL fallback.
     expect(mockScrapeLogFind).toHaveBeenCalledTimes(2);
-    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true });
+    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true, startedAt: true });
   });
 
   it("first post-deploy scrape: NULL fallback fires even though current row already has configHash (Codex regression)", async () => {
@@ -381,7 +479,7 @@ describe("regime-aware baseline (#1115)", () => {
     await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "current" }));
 
     expect(mockScrapeLogFind).toHaveBeenCalledTimes(2);
-    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true });
+    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true, startedAt: true });
     expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
   });
 
@@ -459,6 +557,49 @@ describe("regime-aware baseline (#1115)", () => {
     expect(result.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS")).toBeUndefined();
     // Still registered as checked so any stale prior-regime alert auto-resolves
     expect(result.checkedTypes).toContain("EXCESSIVE_CANCELLATIONS");
+  });
+});
+
+describe("EXCESSIVE_CANCELLATIONS thresholds", () => {
+  const cancelAlert = (r: Awaited<ReturnType<typeof analyzeHealth>>) =>
+    r.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS");
+  function mockAvgEvents(eventsFound: number) {
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries.map((e) => ({ ...e, eventsFound })) as never)
+      .mockResolvedValueOnce([] as never);
+  }
+
+  it("does not go CRITICAL for 1-2 cancellations on a tiny source", async () => {
+    mockAvgEvents(1);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 1, cancelledCount: 2, reconcileEvaluated: true, reconcileCandidatesExamined: 3,
+    }));
+    expect(cancelAlert(result)).toBeUndefined();
+  });
+
+  it("goes CRITICAL for 3+ cancellations above half the rolling average", async () => {
+    mockAvgEvents(4);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 4, cancelledCount: 3, reconcileEvaluated: true, reconcileCandidatesExamined: 7,
+    }));
+    expect(cancelAlert(result)?.severity).toBe("CRITICAL");
+  });
+
+  it("skips the >10 WARNING when the cancellations are under 5% of the events examined", async () => {
+    mockAvgEvents(570);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 571, cancelledCount: 11, reconcileEvaluated: true, reconcileCandidatesExamined: 573,
+    }));
+    expect(cancelAlert(result)).toBeUndefined();
+  });
+
+  it("keeps the >10 WARNING when the cancellations are over 5% of the events examined", async () => {
+    mockAvgEvents(63);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 63, cancelledCount: 14, reconcileEvaluated: true, reconcileCandidatesExamined: 77,
+    }));
+    expect(cancelAlert(result)?.severity).toBe("WARNING");
   });
 });
 
@@ -741,52 +882,56 @@ describe("analyzeHealth structure fingerprint baseline", () => {
     expect(mockAlertFindMany).not.toHaveBeenCalled();
   });
 
-  it("raises STRUCTURE_CHANGE when a v2 baseline differs", async () => {
-    mockBaselineHash(V2_A);
-
-    const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_B }));
-
-    const [alert] = structureAlerts(result);
-    expect(alert).toBeDefined();
-    expect(alert.severity).toBe("INFO");
-    expect(alert.context).toMatchObject({ previousHash: V2_A, currentHash: V2_B });
-  });
-
-  it("auto-resolves when a v2 baseline matches", async () => {
-    mockBaselineHash(V2_A);
-    mockAlertFindMany.mockResolvedValue([{ id: "alert_1", details: "Changed" }] as never);
-    mockAlertUpdate.mockReset();
-    mockAlertUpdate.mockResolvedValue({} as never);
-
-    const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_A }));
-
-    expect(structureAlerts(result)).toHaveLength(0);
-    expect(mockAlertFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ sourceId: "src_1", type: "STRUCTURE_CHANGE" }),
-      }),
-    );
-    expect(mockAlertUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "alert_1" },
-        data: expect.objectContaining({ status: "RESOLVED", resolvedAt: expect.any(Date) }),
-      }),
-    );
-  });
-
-  it("compares with the latest hash from the same algorithm, past any older ones", async () => {
-    mockBaselineHash(V2_A);
+  function mockHashHistory(...hashes: (string | null)[]) {
     mockScrapeLogFind.mockReset();
     mockScrapeLogFind
-      .mockResolvedValueOnce([
-        { ...baselineEntries[0], structureHash: LEGACY_SHARED_CONSTANT },
-        { ...baselineEntries[1], structureHash: V2_A },
-      ] as never)
+      .mockResolvedValueOnce(
+        hashes.map((structureHash, i) => ({ ...baselineEntries[i % baselineEntries.length], structureHash })) as never,
+      )
       .mockResolvedValueOnce([] as never);
+  }
+  const degraded = { eventsFound: 2, structureHash: V2_B };
 
+  it("waits on the first scrape with a new hash, even when quality dropped", async () => {
+    mockHashHistory(V2_A, V2_A, V2_A);
+    const result = await analyzeHealth("src_1", "log_1", baseInput(degraded));
+    expect(structureAlerts(result)).toHaveLength(0);
+    expect(result.checkedTypes).toContain("STRUCTURE_CHANGE");
+  });
+
+  it("stays quiet when a held hash change left extraction unchanged (no INFO alerts)", async () => {
+    mockHashHistory(V2_B, V2_A, V2_A);
     const result = await analyzeHealth("src_1", "log_1", baseInput({ structureHash: V2_B }));
+    expect(structureAlerts(result)).toHaveLength(0);
+  });
 
-    expect(structureAlerts(result)[0]?.context).toMatchObject({ previousHash: V2_A, currentHash: V2_B });
+  it("raises a WARNING when the new hash held for two scrapes and quality dropped", async () => {
+    mockHashHistory(V2_B, V2_A, V2_A);
+    const [alert] = structureAlerts(await analyzeHealth("src_1", "log_1", baseInput(degraded)));
+    expect(alert?.severity).toBe("WARNING");
+    expect(alert?.context).toMatchObject({
+      previousHash: V2_A, currentHash: V2_B, previousEventCount: 10, currentEventCount: 2,
+    });
+  });
+
+  it("stays quiet once the hash has been stable for longer, and resolves nothing itself", async () => {
+    mockHashHistory(V2_B, V2_B, V2_A);
+    const result = await analyzeHealth("src_1", "log_1", baseInput(degraded));
+    expect(structureAlerts(result)).toHaveLength(0);
+    // Open alerts clear through autoResolveCleared, not inside the check.
+    expect(mockAlertFindMany).not.toHaveBeenCalled();
+  });
+
+  it("stays quiet for a fingerprint that flips back and forth", async () => {
+    mockHashHistory(V2_A, V2_B, V2_A);
+    const result = await analyzeHealth("src_1", "log_1", baseInput(degraded));
+    expect(structureAlerts(result)).toHaveLength(0);
+  });
+
+  it("compares with hashes from the same algorithm, past any older ones", async () => {
+    mockHashHistory(LEGACY_SHARED_CONSTANT, V2_B, V2_A);
+    const [alert] = structureAlerts(await analyzeHealth("src_1", "log_1", baseInput(degraded)));
+    expect(alert?.context).toMatchObject({ previousHash: V2_A, currentHash: V2_B });
   });
 
   it("stays quiet when the source reports no hash at all", async () => {
