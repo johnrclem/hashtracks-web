@@ -147,6 +147,12 @@ class FakeGithub implements OpsGithub {
   async listIssueComments() {
     return [];
   }
+  async issueClosers() {
+    return [];
+  }
+  async pullsUpdatedSince() {
+    return [];
+  }
   async createIssue({ title, body, labels }: { title: string; body: string; labels: string[] }) {
     this.check();
     const number = this.next++;
