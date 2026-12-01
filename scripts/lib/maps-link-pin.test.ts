@@ -1,5 +1,5 @@
 import { extractCoordsFromMapsUrl } from "@/lib/geo";
-import { mapsLinkGivesPin, mapsLinkGivesPinSql } from "./maps-link-pin";
+import { MAPS_PIN_RES, mapsLinkGivesPin, mapsLinkGivesPinSql } from "./maps-link-pin";
 
 const PINS = [
   "https://www.google.com/maps/place/The+Swan/@52.7238,-1.7936,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d52.7238!4d-1.7936",
@@ -44,9 +44,10 @@ describe("mapsLinkGivesPin", () => {
 });
 
 describe("mapsLinkGivesPinSql", () => {
-  it("embeds both patterns without breaking the SQL string", () => {
+  it("embeds every pattern without breaking the SQL string", () => {
     const sql = mapsLinkGivesPinSql(`r."rawData"->>'locationUrl'`);
-    expect(sql).toContain("~*");
-    expect(sql.match(/'/g)?.length).toBe(8); // two around each pattern, two around each 'locationUrl'
+    expect(sql.match(/~\*/g)?.length).toBe(MAPS_PIN_RES.length);
+    // Two quotes around each pattern and two around each 'locationUrl'; no pattern holds a quote.
+    expect(sql.match(/'/g)?.length).toBe(4 * MAPS_PIN_RES.length);
   });
 });
