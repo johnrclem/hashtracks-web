@@ -42,6 +42,29 @@ export function clearResolverCache() {
   sourcePatternCache.clear();
 }
 
+/**
+ * Seed the cache with what step 0's source-scoped lookup (kennelCode among the
+ * source's linked kennels) would return for each linked kennel's own code, so
+ * a scrape doesn't spend one query per tag on it (Sentry JAVASCRIPT-NEXTJS-3).
+ * Call after `clearResolverCache()`.
+ *
+ * Only exact, unambiguous answers are seeded: that lookup is an ILIKE, so a
+ * code containing `%`, `_` or a backslash is a pattern that could match other
+ * kennels, and a code shared case-insensitively by two linked kennels is
+ * ambiguous. Those tags take the normal path.
+ */
+export function primeSourceKennelCodes(sourceId: string, linkedKennels: KennelRow[]): void {
+  const byCode = new Map<string, KennelRow[]>();
+  for (const kennel of linkedKennels) {
+    const code = kennel.kennelCode.trim().toLowerCase();
+    if (!code || /[%_\\]/.test(code)) continue;
+    byCode.set(code, [...(byCode.get(code) ?? []), kennel]);
+  }
+  for (const [code, rows] of byCode) {
+    if (rows.length === 1) cache.set(`${code}:${sourceId}`, { kennelId: rows[0].id, matched: true });
+  }
+}
+
 function toOutcome(rows: KennelRow[]): StepOutcome {
   if (rows.length === 0) return null;
   if (rows.length === 1) return { kind: "hit", kennelId: rows[0].id };

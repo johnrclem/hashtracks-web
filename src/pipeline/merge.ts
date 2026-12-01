@@ -7,7 +7,7 @@ import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from
 import { composeUtcStart } from "@/lib/timezone";
 import { isRecordNotFound } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
-import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched } from "./kennel-resolver";
+import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
 import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
@@ -450,6 +450,8 @@ interface MergeContext {
   linkedKennelIds: Set<string>;
   /** Per-batch cache of kennelId → kennel data to avoid N+1 queries. */
   kennelCache: Map<string, KennelCacheEntry>;
+  /** True once every linked kennel's data has been read into `kennelCache` in one query. */
+  linkedKennelDataLoaded?: boolean;
   /** Per-batch cache of short Maps URL → resolved full URL (avoids repeated HTTP calls). */
   shortUrlCache: Map<string, string | null>;
   /** Per-batch Geocoding API answers, so a venue repeated across the batch costs one request. */
@@ -643,33 +645,58 @@ async function prefetchExistingByFingerprint(
   return results.flat();
 }
 
-/** Resolve kennel data (name + region + coords + country + region centroid), using the per-batch cache to avoid N+1 queries. */
+const KENNEL_DATA_SELECT = {
+  id: true,
+  kennelCode: true, shortName: true, fullName: true, region: true,
+  latitude: true, longitude: true, country: true,
+  regionRef: { select: { centroidLat: true, centroidLng: true } },
+  aliases: { select: { alias: true } },
+} as const;
+
+type KennelDataRow = Prisma.KennelGetPayload<{ select: typeof KENNEL_DATA_SELECT }>;
+
+function toKennelCacheEntry(kennel: KennelDataRow | null): KennelCacheEntry {
+  return {
+    kennelCode: kennel?.kennelCode ?? "",
+    shortName: kennel?.shortName ?? "",
+    fullName: kennel?.fullName ?? null,
+    region: kennel?.region ?? "",
+    latitude: kennel?.latitude ?? null,
+    longitude: kennel?.longitude ?? null,
+    country: kennel?.country ?? "",
+    regionCentroidLat: kennel?.regionRef?.centroidLat ?? null,
+    regionCentroidLng: kennel?.regionRef?.centroidLng ?? null,
+    aliases: kennel?.aliases?.map((a) => a.alias) ?? [],
+  };
+}
+
+/**
+ * Resolve kennel data (name + region + coords + country + region centroid),
+ * using the per-batch cache. The first lookup of a linked kennel reads every
+ * linked kennel in one query (Sentry JAVASCRIPT-NEXTJS-3: was 3 queries per
+ * kennel, even for scrapes where nothing changed); other kennels are read one
+ * at a time.
+ */
 async function resolveKennelData(kennelId: string, ctx: MergeContext): Promise<KennelCacheEntry> {
   let cached = ctx.kennelCache.get(kennelId);
-  if (cached === undefined) {
-    const kennel = await prisma.kennel.findUnique({
-      where: { id: kennelId },
-      select: {
-        kennelCode: true, shortName: true, fullName: true, region: true,
-        latitude: true, longitude: true, country: true,
-        regionRef: { select: { centroidLat: true, centroidLng: true } },
-        aliases: { select: { alias: true } },
-      },
+  if (cached !== undefined) return cached;
+
+  if (!ctx.linkedKennelDataLoaded && ctx.linkedKennelIds.has(kennelId)) {
+    ctx.linkedKennelDataLoaded = true;
+    const kennels = await prisma.kennel.findMany({
+      where: { id: { in: [...ctx.linkedKennelIds] } },
+      select: KENNEL_DATA_SELECT,
     });
-    cached = {
-      kennelCode: kennel?.kennelCode ?? "",
-      shortName: kennel?.shortName ?? "",
-      fullName: kennel?.fullName ?? null,
-      region: kennel?.region ?? "",
-      latitude: kennel?.latitude ?? null,
-      longitude: kennel?.longitude ?? null,
-      country: kennel?.country ?? "",
-      regionCentroidLat: kennel?.regionRef?.centroidLat ?? null,
-      regionCentroidLng: kennel?.regionRef?.centroidLng ?? null,
-      aliases: kennel?.aliases?.map((a) => a.alias) ?? [],
-    };
-    ctx.kennelCache.set(kennelId, cached);
+    for (const kennel of kennels) {
+      if (!ctx.kennelCache.has(kennel.id)) ctx.kennelCache.set(kennel.id, toKennelCacheEntry(kennel));
+    }
+    cached = ctx.kennelCache.get(kennelId);
+    if (cached !== undefined) return cached;
   }
+
+  const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
+  cached = toKennelCacheEntry(kennel);
+  ctx.kennelCache.set(kennelId, cached);
   return cached;
 }
 
@@ -3997,7 +4024,7 @@ export async function processRawEvents(
         trustLevel: true,
         type: true,
         archiveOnly: true,
-        kennels: { select: { kennelId: true } },
+        kennels: { select: { kennelId: true, kennel: { select: { kennelCode: true } } } },
       },
     }),
     prefetchExistingByFingerprint(sourceId, uniqueFingerprints),
@@ -4007,6 +4034,11 @@ export async function processRawEvents(
   const linkedKennelIds = new Set((source?.kennels ?? []).map((sk) => sk.kennelId));
 
   clearResolverCache();
+  // Tags that are a linked kennel's code resolve without a query per tag.
+  primeSourceKennelCodes(
+    sourceId,
+    (source?.kennels ?? []).map((sk) => ({ id: sk.kennelId, kennelCode: sk.kennel.kennelCode })),
+  );
 
   // Skip events whose fingerprint precompute failed (their dates may be unparseable).
   const batchDates = collectBatchDates(events.filter((e) => fingerprintByEvent.has(e)));
