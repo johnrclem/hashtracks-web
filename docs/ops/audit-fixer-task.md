@@ -48,7 +48,7 @@ Auto mode refuses to create scheduled tasks, so the owner does this once.
 
 1. **Never touch the owner's live checkout** (`/Users/johnclem/Developer/hashtracks-web`) with git
    or writes. Work in the fixer's own clone (`$WORK`, see Setup below). You may *read* the live
-   checkout's `.env` and use its `node_modules` read-only.
+   checkout's `.env`. The clone has its own `node_modules` (Setup).
 2. **Never write to prod.** No `psql` against the Railway `DATABASE_URL` at all (auto mode refuses
    unattended prod reads, and you must not work around that). No `prisma db seed`,
    `prisma migrate deploy`, `db push`, backfill or cleanup applies, admin actions, `POST` to
@@ -101,21 +101,22 @@ Put the login in the Phase D report. If it prints `preflight: STOP`, stop the ru
 is reset to `origin/main` every run. It sits outside the live checkout, outside `$TMPDIR`, and off any
 `.claude/worktrees/` path (vitest excludes that glob, so tests would find 0 files).
 
+Bring it up to date with one command, run **alone and exactly as written** (no `cd`, nothing
+before or after it, so the owner's allow rule for this path matches;
+[`system.md#the-wrappers`](system.md#the-wrappers)):
+
 ```bash
-WORK=/Users/johnclem/Developer/hashtracks-audit-fixer
-if [ -d "$WORK/.git" ]; then
-  # The previous run's branch was pushed; discarding its local leftovers is expected.
-  cd "$WORK" && git fetch -q --prune origin && git checkout -q -f --detach origin/main && git clean -q -fdx -e node_modules -e .claude/settings.local.json
-else
-  gh repo clone johnrclem/hashtracks-web "$WORK" && cd "$WORK"
-fi
-OWNER_NM=/Users/johnclem/Developer/hashtracks-web/node_modules
-if [ -d "$OWNER_NM/.bin" ]; then [ -e node_modules ] || ln -s "$OWNER_NM" node_modules; else echo "WARN: $OWNER_NM missing — stop and report"; fi
-npx prisma generate >/dev/null
+/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh audit-fixer
 ```
 
+It resets `$WORK` to `origin/main` (or clones it on the first run), installs the clone's own
+dependencies with `npm ci` when `package-lock.json` or the Node version changed since the last run,
+and runs `prisma generate`. Carry on only if its last line starts `sync-clone: OK`. On
+`sync-clone: FAILED …`, or if the file doesn't exist (the owner hasn't re-run
+`infra/agent-root/install.sh`), stop and report that line.
+
 **Every Bash call starts in the task's folder** ([`system.md#identity`](system.md#identity)), never your clone, and neither `cd` nor shell variables carry
-over to the next call. Begin **every** command with
+over to the next call. Begin **every** other command (all but the wrappers) with
 `cd /Users/johnclem/Developer/hashtracks-audit-fixer &&`, and use absolute paths under it with the
 Read/Edit/Write tools. A command run without that prefix doesn't act on the clone.
 
@@ -234,11 +235,12 @@ label stands alone as `none:<N>`. The script reads seed data only:
 
 ```bash
 gh issue list --state open --label <lane> --limit 300 \
-  --search 'sort:created-asc -label:in-progress -label:"audit-fixer:skip" -label:onboarding-candidate -label:"audit:needs-decision" -label:needs-human' \
+  --search 'sort:created-asc -label:in-progress -label:"audit-fixer:skip" -label:onboarding-candidate -label:"audit:needs-decision" -label:needs-human -label:backlog' \
   --json number,createdAt,labels | npx tsx scripts/audit-fixer-groups.ts
 ```
 
-`onboarding-candidate` issues belong to the onboarding automation. Work down the list:
+`onboarding-candidate` issues belong to the onboarding automation, and `backlog` issues are parked
+by the owner ([`system.md#lanes`](system.md#lanes)). Work down the list:
 
 - Drop the issues of kennels from preflight 3, and any number in the preflight 2 list. Skip a group
   left with none; a group whose oldest issues were dropped takes the place of its oldest remaining

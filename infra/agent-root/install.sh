@@ -87,7 +87,7 @@ fi
 [[ -x "$REAL_GH" ]] || die "gh isn't installed (brew install gh)"
 mkdir -p "$ROOT/bin" "$ROOT/.agent/gh-empty" "$ROOT/.claude"
 chmod 700 "$ROOT/.agent"
-install -m 755 "$SRC/bin/agent-gh.sh" "$SRC/bin/mint-token.sh" "$SRC/bin/check-root.sh" "$ROOT/bin/"
+install -m 755 "$SRC/bin/agent-gh.sh" "$SRC/bin/mint-token.sh" "$SRC/bin/check-root.sh" "$SRC/bin/sync-clone.sh" "$SRC/bin/merge-handoff.sh" "$ROOT/bin/"
 ln -sf agent-gh.sh "$ROOT/bin/gh"
 KEY_FILE="$ROOT/.agent/app.pem"
 # A re-install may pass the root's own copy of the key; install(1) refuses to copy a file onto itself.

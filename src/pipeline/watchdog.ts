@@ -101,7 +101,17 @@ export interface WatchdogStore {
   deleteRunsBefore(cutoff: Date): Promise<number>;
   /** Mark RUNNING rows started before `cutoff` as FAILED: their function was killed. */
   closeAbandonedRuns(cutoff: Date, now: Date): Promise<number>;
+  /**
+   * For each of `ids`, the start of the newest successful watchdog run that recorded it in
+   * `blockedAutomations` (its summary, stored as run metrics). Ids never seen blocked are absent.
+   */
+  lastBlockedAt(ids: string[]): Promise<Map<string, Date>>;
 }
+
+/** The watchdog's own run rows (`withCronRun("cron:watchdog")` in its route). */
+export const WATCHDOG_AUTOMATION = "cron:watchdog";
+/** `blockedAutomations` holds ids wrapped in commas, so a lookup matches whole ids only. */
+const blockedList = (ids: string[]) => (ids.length ? `,${ids.join(",")},` : "");
 
 const STATE_SELECT = {
   automation: true,
@@ -177,6 +187,23 @@ export function prismaWatchdogStore({ lockIdleMs }: { lockIdleMs: number }): Wat
       });
       return count;
     },
+    async lastBlockedAt(ids) {
+      const found = await Promise.all(
+        ids.map(async (id) => {
+          const row = await prisma.automationRun.findFirst({
+            where: {
+              automation: WATCHDOG_AUTOMATION,
+              status: "SUCCESS",
+              metrics: { path: ["blockedAutomations"], string_contains: `,${id},` },
+            },
+            orderBy: { startedAt: "desc" },
+            select: { startedAt: true },
+          });
+          return row ? ([id, row.startedAt] as const) : null;
+        }),
+      );
+      return new Map(found.filter((f): f is readonly [string, Date] => f !== null));
+    },
   };
 }
 
@@ -235,6 +262,8 @@ export interface Evaluation {
   verdict: AutomationVerdict;
   detail: string;
   expectations: Expectation[];
+  /** The check reported the automation blocked on the owner (whatever the verdict). */
+  blocked: boolean;
 }
 
 const DEFAULT_RUNBOOK = "Check the automation's latest run or log. See `docs/ops/system.md` for what it should produce.";
@@ -251,16 +280,17 @@ async function evaluate(spec: AutomationSpec, ctx: CheckContext): Promise<Evalua
     runbook: spec.runbook ?? DEFAULT_RUNBOOK,
   };
   try {
-    const { expectations, blockedOnOwner } = await spec.check(ctx);
+    const { expectations, blockedOnOwner, alarmTitle } = await spec.check(ctx);
     const failing = expectations.filter((e) => !e.ok);
-    if (failing.length === 0) return { ...base, verdict: "OK", detail: describe(expectations), expectations };
+    const blocked = blockedOnOwner !== undefined;
+    if (failing.length === 0) return { ...base, verdict: "OK", detail: describe(expectations), expectations, blocked };
     if (blockedOnOwner) {
-      return { ...base, verdict: "BLOCKED_ON_OWNER", detail: `${blockedOnOwner}; ${describe(failing)}`, expectations };
+      return { ...base, verdict: "BLOCKED_ON_OWNER", detail: `${blockedOnOwner}; ${describe(failing)}`, expectations, blocked };
     }
-    return { ...base, verdict: "OVERDUE", detail: describe(failing), expectations };
+    return { ...base, ...(alarmTitle ? { alarmTitle } : {}), verdict: "OVERDUE", detail: describe(failing), expectations, blocked };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ...base, verdict: "UNKNOWN", detail: `check failed: ${message}`.slice(0, 500), expectations: [] };
+    return { ...base, verdict: "UNKNOWN", detail: `check failed: ${message}`.slice(0, 500), expectations: [], blocked: false };
   }
 }
 
@@ -293,6 +323,7 @@ function macMiniEvaluation(desktop: Evaluation[]): Evaluation {
     verdict,
     detail: details[verdict],
     expectations: desktop.map((e) => ({ what: e.label, ok: e.verdict !== "OVERDUE", seen: e.detail })),
+    blocked: false,
   };
 }
 
@@ -363,6 +394,12 @@ export interface WatchdogSummary {
   abandonedRuns: number;
   errorCount: number;
   overdueAutomations: string[];
+  /**
+   * The automations whose check reported them blocked on the owner this run, as ",a,b," (a string,
+   * so the run row stores it with its metrics). Later runs read it back to count gaps from the end
+   * of a blocked spell.
+   */
+  blockedAutomations: string;
   errors: string[];
 }
 
@@ -390,11 +427,18 @@ type Fail = (what: string, err: unknown) => void;
 async function evaluateAll(
   specs: readonly AutomationSpec[],
   before: Map<string, StateRow>,
-  { github, now }: WatchdogDeps,
+  { store, github, now }: WatchdogDeps,
 ): Promise<{ all: Evaluation[]; holdDesktop: boolean }> {
   // Desktop tasks count gaps from the Mac mini's last recovery at the earliest.
   const mac = before.get(MAC_MINI_ID);
   const macResumedAt = mac?.status === "OK" && mac.since > mac.createdAt ? mac.since : undefined;
+  // …and from the last run that saw them blocked on the owner. Losing this read only makes the
+  // check stricter (as before), so a failure doesn't stop the run.
+  const desktopIds = specs.filter((s) => s.host === "mac-mini").map((s) => s.id);
+  const blockedAt = await store.lastBlockedAt(desktopIds).catch((err: unknown) => {
+    console.error("[watchdog] couldn't read when tasks were last blocked:", err);
+    return new Map<string, Date>();
+  });
   let pulls: Promise<GhPull[]> | null = null;
   const openPulls = () => {
     if (!github) return Promise.reject(new Error(NO_GITHUB_CREDENTIAL));
@@ -407,6 +451,7 @@ async function evaluateAll(
         now,
         trackedSince: before.get(spec.id)?.createdAt ?? now,
         resumedAt: spec.host === "mac-mini" ? macResumedAt : undefined,
+        unblockedAt: blockedAt.get(spec.id),
         github,
         openPulls,
       }),
@@ -437,6 +482,7 @@ function newSummary(all: Evaluation[]): WatchdogSummary {
     abandonedRuns: 0,
     errorCount: 0,
     overdueAutomations: [],
+    blockedAutomations: blockedList(all.filter((e) => e.blocked).map((e) => e.id).sort()),
     errors: [],
   };
 }

@@ -16,6 +16,8 @@ import { getValidatedRepo, GITHUB_API_ORIGIN, githubHeaders } from "@/lib/github
 
 const TIMEOUT_MS = 15_000;
 const PER_PAGE = 100;
+/** Check-run conclusions that count as a failed check. */
+const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 
 export class GithubUnavailableError extends Error {
   constructor(message: string) {
@@ -80,6 +82,11 @@ export interface OpsGithub {
   close(issueNumber: number): Promise<void>;
   /** The state of one commit-status context on `sha` ("success", "pending", …), or null if never set. */
   commitStatus(sha: string, context: string): Promise<string | null>;
+  /**
+   * The check runs and commit statuses on `sha` that failed or are still pending, by name. Needs the
+   * App's Checks and Commit statuses read permissions; without them it throws.
+   */
+  headChecks(sha: string): Promise<{ failing: string[]; pending: string[] }>;
   /** Rules GitHub enforces on `branch` (rulesets in "active" mode; evaluate-mode rules are not listed). */
   branchRuleCount(branch: string): Promise<number>;
 }
@@ -214,6 +221,24 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
       const statuses = Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : [];
       const hit = statuses.find((st) => st.context === context);
       return hit ? str(hit.state) || null : null;
+    },
+    async headChecks(sha) {
+      const ref = encodeURIComponent(sha);
+      const [runs, combined] = (await Promise.all([
+        call(`/commits/${ref}/check-runs?per_page=100`),
+        call(`/commits/${ref}/status?per_page=100`),
+      ])) as Array<Json | null>;
+      const failing = new Set<string>();
+      const pending = new Set<string>();
+      for (const run of Array.isArray(runs?.check_runs) ? (runs.check_runs as Json[]) : []) {
+        if (run.status !== "completed") pending.add(str(run.name));
+        else if (FAILED_CONCLUSIONS.has(str(run.conclusion))) failing.add(str(run.name));
+      }
+      for (const st of Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : []) {
+        if (st.state === "pending") pending.add(str(st.context));
+        else if (st.state === "failure" || st.state === "error") failing.add(str(st.context));
+      }
+      return { failing: [...failing].sort(), pending: [...pending].sort() };
     },
     async branchRuleCount(branch) {
       const rules = await call(`/rules/branches/${encodeURIComponent(branch)}`);

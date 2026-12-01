@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
-import { fresh, MAC_MINI_ID, type AutomationSpec } from "@/lib/automation-registry";
+import { fresh, MAC_MINI_ID, unlessBlocked, type AutomationSpec } from "@/lib/automation-registry";
 import type { NotifyResult, OwnerEmail } from "@/lib/notify";
 import type { GhIssue, OpsGithub } from "@/lib/ops-github";
 import {
@@ -110,6 +110,15 @@ class MemoryStore implements WatchdogStore {
     this.housekeepingRuns.push(now);
     return 0;
   }
+  /** Each finished run's `blockedAutomations`, as the route's run row stores it. */
+  runs: Array<{ at: Date; blockedAutomations: string }> = [];
+  async lastBlockedAt(ids: string[]) {
+    const out = new Map<string, Date>();
+    for (const run of this.runs) {
+      for (const id of ids) if (run.blockedAutomations.includes(`,${id},`)) out.set(id, run.at);
+    }
+    return out;
+  }
 }
 
 interface FakeIssue {
@@ -140,6 +149,11 @@ class FakeGithub implements OpsGithub {
   }
   async commitStatus() {
     return null;
+  }
+  headChecksResult: { failing: string[]; pending: string[] } | Error = { failing: [], pending: [] };
+  async headChecks() {
+    if (this.headChecksResult instanceof Error) throw this.headChecksResult;
+    return this.headChecksResult;
   }
   async branchRuleCount() {
     return 0;
@@ -230,7 +244,9 @@ function harness(specs: AutomationSpec[]) {
     },
     tick: async (d: Date) => {
       now = d;
-      return runWatchdogExclusive(deps());
+      const result = await runWatchdogExclusive(deps());
+      if ("blockedAutomations" in result) store.runs.push({ at: d, blockedAutomations: result.blockedAutomations });
+      return result;
     },
     deps,
   };
@@ -509,6 +525,58 @@ describe("runWatchdog: verdicts that raise no alarm", () => {
     expect(h.store.rows.get("cron:rule-drift")!.status).toBe("OK");
     await h.tick(at(175));
     expect(h.store.rows.get("cron:rule-drift")!.status).toBe("OVERDUE");
+  });
+});
+
+describe("runWatchdog: after a blocked spell", () => {
+  // The implementer: blocked while 2 PRs wait; the owner labels one at hour 100.
+  function implementer() {
+    const state = { blocked: true };
+    const spec: AutomationSpec = {
+      id: "kennel-implementer",
+      label: "Kennel implementer",
+      host: "mac-mini",
+      cadence: "daily",
+      check: async (ctx) => {
+        const blocked = state.blocked ? "2 `onboarding-impl` PRs wait on the owner" : undefined;
+        // Its last PR was at T0, far past the 78 h window by hour 100.
+        return { expectations: [fresh("an onboarding-impl PR", T0, 78, unlessBlocked(ctx, blocked))], blockedOnOwner: blocked };
+      },
+    };
+    // A second desktop task that keeps producing, so the Mac itself isn't silent.
+    const other = controllable("ops-digest", 28, "mac-mini");
+    return { spec, state, other };
+  }
+
+  it("counts the gap from the last blocked run, so an unblock doesn't alarm at once (#3203)", async () => {
+    const { spec, state, other } = implementer();
+    const h = harness([spec, other.spec]);
+    for (let hour = 0; hour <= 100; hour++) {
+      other.output.lastSeen = at(hour);
+      await h.tick(at(hour));
+    }
+    expect(h.store.runs.at(-1)!.blockedAutomations).toBe(",kennel-implementer,");
+    // Blocked the whole time: the digest keeps seeing BLOCKED_ON_OWNER, never OK.
+    expect(h.store.rows.get("kennel-implementer")!.detail).toMatch(/^2 `onboarding-impl` PRs wait on the owner/);
+    state.blocked = false;
+    for (let hour = 101; hour <= 100 + 78; hour++) {
+      other.output.lastSeen = at(hour);
+      const run = await h.tick(at(hour));
+      expect(run).toMatchObject({ overdue: 0 });
+    }
+    expect(h.alarms.overdueEvents).toHaveLength(0);
+    expect(h.store.rows.get("kennel-implementer")!.detail).toMatch(/counted from when it was last blocked on the owner/);
+    // 78 h after the last blocked run (hour 100) with still no PR: now it's overdue.
+    other.output.lastSeen = at(179);
+    await h.tick(at(179));
+    expect(h.alarms.overdueEvents.map((e) => e.automation)).toEqual(["kennel-implementer"]);
+  });
+
+  it("records no blocked automations when none is blocked", async () => {
+    const job = controllable("cron:audit", 26);
+    job.output.lastSeen = T0;
+    const h = harness([job.spec]);
+    expect(await h.tick(at(1))).toMatchObject({ blockedAutomations: "" });
   });
 });
 
