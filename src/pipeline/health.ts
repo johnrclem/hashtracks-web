@@ -12,6 +12,8 @@ interface AlertCandidate {
   details: string;
   /** Structured metadata attached to the alert for admin UI display and repair actions. */
   context?: Record<string, unknown>;
+  /** ScrapeLog to link instead of the current one (the scrape where a confirmed change first appeared). */
+  scrapeLogId?: string;
 }
 
 /** Result of `analyzeHealth()`: overall source health status and any alerts to persist. */
@@ -62,6 +64,7 @@ interface AnalyzeInput {
 
 /** Type alias for the shape of recent scrape log rows used across checks. */
 type RecentLog = {
+  id: string;
   eventsFound: number;
   unmatchedTags: string[];
   fillRateTitle: number | null;
@@ -100,6 +103,7 @@ function checkScrapeFailure(
   if (!input.scrapeFailed) return null;
   const previous = recentAll[0];
   const previousFailed = previous?.status === "FAILED";
+  const leadingFailures = recentAll.findIndex((l) => l.status !== "FAILED");
   const infrequent = previous != null && Date.now() - previous.startedAt.getTime() > NO_RECHECK_GAP_MS;
   if (!previousFailed && !infrequent && priorFailuresInWindow + 1 < FAILURES_IN_WINDOW_TO_ALERT) return null;
   return {
@@ -109,7 +113,8 @@ function checkScrapeFailure(
     details: input.errors.slice(0, 5).join("; "),
     context: {
       errorMessages: input.errors.slice(0, 10),
-      consecutiveCount: previousFailed ? 2 : 1,
+      // recentAll holds 3 rows, so this reads "4" for any longer run.
+      consecutiveCount: (leadingFailures === -1 ? recentAll.length : leadingFailures) + 1,
       failuresInWindow: priorFailuresInWindow + 1,
     },
   };
@@ -209,8 +214,8 @@ function isFillDrop(avgRate: number, rate: number): boolean {
 }
 
 /**
- * One alert for every field whose fill rate dropped >30pp below its rolling
- * average (baseline ≥50%). A 0-event scrape is skipped: EVENT_COUNT_ANOMALY
+ * One alert listing every field whose fill rate dropped >30pp below its
+ * rolling average (baseline ≥50%). A 0-event scrape is skipped: EVENT_COUNT_ANOMALY
  * already reports it, and all-zero fill rates say nothing about any field.
  * Below FILL_DROP_SMALL_SAMPLE events the previous scrape must show the same
  * drop, so one blank field on a 2-event page does not alert on its own.
@@ -329,6 +334,9 @@ function checkStructuralChange(
       fillRateCurrent: input.fillRates,
       qualityImpacted: true,
     },
+    // Link the scrape where the new hash first appeared: the source page shows
+    // alerts next to the hash-change row.
+    scrapeLogId: previous.id,
   };
 }
 
@@ -526,6 +534,7 @@ export async function analyzeHealth(
   //     baselines is the class of bug this PR is meant to prevent.
   //   - startedAt ignores rows before `Source.baselineResetAt` when set
   const baselineSelect = {
+    id: true,
     eventsFound: true,
     unmatchedTags: true,
     fillRateTitle: true,
@@ -573,7 +582,9 @@ export async function analyzeHealth(
 
   // Fetch last 3 scrapes (any status) for consecutive failure check
   const recentAll = await prisma.scrapeLog.findMany({
-    where: { sourceId, id: { not: scrapeLogId } },
+    // A RUNNING row is a scrape that never finished; it says nothing about
+    // whether the source works.
+    where: { sourceId, id: { not: scrapeLogId }, status: { not: "RUNNING" } },
     orderBy: { startedAt: "desc" },
     take: 3,
     select: { status: true, startedAt: true },
@@ -627,6 +638,10 @@ export async function analyzeHealth(
 
         const fillAlert = checkFieldFillDrops(input, recentSuccessful);
         if (fillAlert) alerts.push(fillAlert);
+        // An unexpected 0-event scrape says nothing about field fill
+        // (EVENT_COUNT_ANOMALY reports it), so it must not clear an open
+        // fill-drop alert either.
+        if (input.eventsFound === 0) checkedTypes.delete("FIELD_FILL_DROP");
 
         const structureAlert = checkStructuralChange(input, recentSuccessful);
         if (structureAlert) alerts.push(structureAlert);
@@ -726,6 +741,7 @@ export async function persistAlerts(
   alertCandidates: AlertCandidate[],
 ): Promise<void> {
   for (const candidate of alertCandidates) {
+    const linkedLogId = candidate.scrapeLogId ?? scrapeLogId;
     const existing = await prisma.alert.findFirst({
       where: {
         sourceId,
@@ -735,7 +751,7 @@ export async function persistAlerts(
     });
 
     if (existing) {
-      await handleExistingOpenAlert(existing.id, candidate, scrapeLogId);
+      await handleExistingOpenAlert(existing.id, candidate, linkedLogId);
       continue;
     }
 
@@ -748,14 +764,14 @@ export async function persistAlerts(
     });
 
     if (snoozed) {
-      await handleSnoozedAlert(snoozed, candidate, scrapeLogId);
+      await handleSnoozedAlert(snoozed, candidate, linkedLogId);
       continue;
     }
 
     await prisma.alert.create({
       data: {
         sourceId,
-        scrapeLogId,
+        scrapeLogId: linkedLogId,
         type: candidate.type,
         severity: candidate.severity,
         title: candidate.title,

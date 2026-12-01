@@ -3,13 +3,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("@/lib/db", () => ({
   prisma: {
     scrapeLog: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
-    alert: { findMany: vi.fn(), update: vi.fn() },
+    alert: { findMany: vi.fn(), update: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     kennel: { findMany: vi.fn() },
   },
 }));
 
 import { prisma } from "@/lib/db";
-import { analyzeHealth, autoResolveCleared } from "./health";
+import { analyzeHealth, autoResolveCleared, persistAlerts } from "./health";
 
 const mockScrapeLogFind = vi.mocked(prisma.scrapeLog.findMany);
 const mockScrapeLogFindFirst = vi.mocked(prisma.scrapeLog.findFirst);
@@ -82,6 +82,18 @@ describe("analyzeHealth", () => {
     }));
     const alert = result.alerts.find(a => a.type === "SCRAPE_FAILURE");
     expect(alert?.context).toMatchObject({ consecutiveCount: 2, failuresInWindow: 2 });
+    expect(mockScrapeLogFind.mock.calls[1][0]?.where).toMatchObject({ status: { not: "RUNNING" } });
+  });
+
+  it("counts every leading failure in consecutiveCount", async () => {
+    mockScrapeLogFind.mockReset();
+    const failed = { status: "FAILED", startedAt: new Date() };
+    mockScrapeLogFind
+      .mockResolvedValueOnce(baselineEntries as never)
+      .mockResolvedValueOnce([failed, failed, failed] as never);
+    mockScrapeLogCount.mockResolvedValue(3 as never);
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ scrapeFailed: true, errors: ["x"] }));
+    expect(result.alerts.find(a => a.type === "SCRAPE_FAILURE")?.context).toMatchObject({ consecutiveCount: 4 });
   });
 
   it("raises SCRAPE_FAILURE on the 3rd non-consecutive failure in 7 days", async () => {
@@ -147,6 +159,8 @@ describe("analyzeHealth", () => {
     }));
     expect(result.alerts.find(a => a.type === "EVENT_COUNT_ANOMALY")).toBeDefined();
     expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")).toBeUndefined();
+    // Not checked either, so an open fill-drop alert stays open through the outage.
+    expect(result.checkedTypes).not.toContain("FIELD_FILL_DROP");
   });
 
   it("needs two scrapes in a row for a FIELD_FILL_DROP under 5 events", async () => {
@@ -886,7 +900,7 @@ describe("analyzeHealth structure fingerprint baseline", () => {
     mockScrapeLogFind.mockReset();
     mockScrapeLogFind
       .mockResolvedValueOnce(
-        hashes.map((structureHash, i) => ({ ...baselineEntries[i % baselineEntries.length], structureHash })) as never,
+        hashes.map((structureHash, i) => ({ ...baselineEntries[i % baselineEntries.length], id: `log_h${i}`, structureHash })) as never,
       )
       .mockResolvedValueOnce([] as never);
   }
@@ -912,6 +926,8 @@ describe("analyzeHealth structure fingerprint baseline", () => {
     expect(alert?.context).toMatchObject({
       previousHash: V2_A, currentHash: V2_B, previousEventCount: 10, currentEventCount: 2,
     });
+    // Linked to the scrape where the new hash first appeared.
+    expect(alert?.scrapeLogId).toBe("log_h0");
   });
 
   it("stays quiet once the hash has been stable for longer, and resolves nothing itself", async () => {
@@ -940,5 +956,34 @@ describe("analyzeHealth structure fingerprint baseline", () => {
     const result = await analyzeHealth("src_1", "log_1", baseInput());
 
     expect(structureAlerts(result)).toHaveLength(0);
+  });
+});
+
+describe("persistAlerts", () => {
+  const candidate = {
+    type: "FIELD_FILL_DROP" as const,
+    severity: "WARNING" as const,
+    title: "Fill rate dropped for 2 fields: title, location",
+    details: "d",
+    scrapeLogId: "log_first",
+  };
+
+  it("refreshes the title of an open alert and links the candidate's scrape log", async () => {
+    vi.mocked(prisma.alert.findFirst).mockResolvedValueOnce({ id: "alert_1" } as never);
+    vi.mocked(prisma.alert.update).mockResolvedValue({} as never);
+    await persistAlerts("src_1", "log_now", [candidate]);
+    expect(prisma.alert.update).toHaveBeenCalledWith({
+      where: { id: "alert_1" },
+      data: expect.objectContaining({ title: candidate.title, scrapeLogId: "log_first" }),
+    });
+  });
+
+  it("creates a new alert linked to the current scrape when the candidate names none", async () => {
+    vi.mocked(prisma.alert.findFirst).mockResolvedValue(null as never);
+    vi.mocked(prisma.alert.create).mockResolvedValue({} as never);
+    await persistAlerts("src_1", "log_now", [{ ...candidate, scrapeLogId: undefined }]);
+    expect(prisma.alert.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ scrapeLogId: "log_now", title: candidate.title }),
+    });
   });
 });
