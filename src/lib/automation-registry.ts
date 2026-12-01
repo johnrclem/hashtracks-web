@@ -101,7 +101,8 @@ export function fresh(what: string, lastSeen: Date | null, maxAgeHours: number, 
   let seen = lastSeen
     ? `last one ${hoursAgo(lastSeen, ctx.now)}`
     : `none since tracking began ${hoursAgo(ctx.trackedSince, ctx.now)}`;
-  if (ctx.unblockedAt && from.getTime() === ctx.unblockedAt.getTime() && from.getTime() !== base.getTime()) seen += `; counted from when it was last blocked on the owner, ${hoursAgo(ctx.unblockedAt, ctx.now)}`;
+  const fromUnblock = from.getTime() === ctx.unblockedAt?.getTime() && from.getTime() !== base.getTime();
+  if (fromUnblock) seen += `; counted from when it was last blocked on the owner, ${hoursAgo(from, ctx.now)}`;
   return { what: `${what} at least every ${maxAgeHours} h`, ok, seen };
 }
 
