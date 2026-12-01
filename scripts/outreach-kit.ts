@@ -124,7 +124,7 @@ async function main() {
     return;
   }
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   const today = new Date(getTodayUtcNoon());
   const windowEnd = addDays(today, WINDOW_DAYS);

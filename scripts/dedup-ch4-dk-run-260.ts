@@ -41,7 +41,7 @@ async function main() {
   console.log(`\n=== dedup-ch4-dk-run-260 ===`);
   console.log(`Mode: ${APPLY ? "APPLY (will delete from DB)" : "DRY-RUN (read-only)"}`);
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !APPLY });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) } as never);
 
   try {

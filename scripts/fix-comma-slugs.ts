@@ -57,7 +57,7 @@ function uniqueSlug(shortName: string, taken: Set<string>): string {
 
 async function main() {
   const apply = process.argv.includes("--apply");
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
 
   try {
     const { rows } = await pool.query<KennelRow>(

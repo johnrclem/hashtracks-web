@@ -528,7 +528,7 @@ async function main(): Promise<void> {
   const handleToKennels = new Map(HANDLE_TO_KENNELS.map((m) => [m.handle, m.kennelCodes]));
   const expectedKennelCodes = [...new Set(HANDLE_TO_KENNELS.flatMap((m) => m.kennelCodes))];
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !args.apply });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {
