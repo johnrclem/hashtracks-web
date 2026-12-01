@@ -7,6 +7,9 @@ const PINS = [
   "https://maps.google.com/?q=40.748,-73.985",
   "https://maps.google.com/?q=40.748%2C-73.985",
   "https://maps.google.com/maps?ll=40.748,-73.985&z=14",
+  // A search link with a numeric query is a pin (iCal resolveLocationUrl / normalizeLocMapUrl).
+  "https://www.google.com/maps/search/?api=1&query=40.748,-73.985",
+  "https://www.google.com/maps/search/?api=1&query=40.748%2C-73.985",
 ];
 const NOT_PINS = [
   // Mickleover's sheet adapter (#3015): a search by venue text.

@@ -154,13 +154,21 @@ FROM b WHERE bucket IS NOT NULL
 ORDER BY "kennelCode", date`;
 
 /** API lookups memoised in a JSON file so a re-run never pays twice. */
+/** Lookups are paid, so the cache is saved as it grows: an interrupted run loses at most SAVE_EVERY of them. */
+const SAVE_EVERY = 25;
+
 class LookupCache {
   private readonly data: Record<string, unknown>;
+  /** Lookups made by this run (cache misses); each is one or more Google requests. */
+  lookups = 0;
   constructor(private readonly path: string | undefined) {
     this.data = path && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
   }
   async get<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
-    if (!(key in this.data)) this.data[key] = await fetcher();
+    if (!(key in this.data)) {
+      this.data[key] = await fetcher();
+      if (++this.lookups % SAVE_EVERY === 0) this.save();
+    }
     return this.data[key] as T;
   }
   async refresh<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
@@ -304,6 +312,7 @@ void runOneShot(async ({ prisma, apply }) => {
     }
   } finally {
     cache.save();
+    console.log(`${cache.lookups} new lookup(s) this run, cached in ${argValue("--cache") ?? "(no cache file)"}`);
   }
   writeFileSync(planPath, JSON.stringify(plan, null, 1));
   summarize(plan);
