@@ -17,6 +17,7 @@ import { PrismaClient, type Prisma } from "@/generated/prisma/client";
 import { createScriptPool } from "./lib/db-pool";
 import { addDays, fmtDate } from "./lib/audit-shared";
 import { kennelPageVisibleWhere } from "@/lib/kennel-page-events";
+import { endsOnOrAfter } from "@/lib/event-filters";
 import { getTodayUtcNoon } from "@/lib/date";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 import {
@@ -147,7 +148,8 @@ async function main() {
           }
           const events = await tx.event.findMany({
             // Same filter as the page, so the count matches what the organiser will see.
-            where: { AND: [kennelPageVisibleWhere(kennel.id, today), { date: { gte: today, lte: windowEnd } }] },
+            // Counted like the page's Upcoming tab: a multi-day event still under way counts.
+            where: { AND: [kennelPageVisibleWhere(kennel.id, today), endsOnOrAfter(today), { date: { lte: windowEnd } }] },
             select: { date: true, isScheduleOnly: true },
             orderBy: { date: "asc" },
           });
