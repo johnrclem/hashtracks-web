@@ -22,6 +22,9 @@ vi.mock("@/lib/db", () => ({
     kennelHasherLink: { deleteMany: vi.fn() },
     rosterGroupKennel: { deleteMany: vi.fn() },
     mismanRequest: { deleteMany: vi.fn() },
+    mismanInvite: { deleteMany: vi.fn() },
+    scheduleRule: { deleteMany: vi.fn() },
+    auditSuppression: { deleteMany: vi.fn() },
     userKennel: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), update: vi.fn() },
     user: { findUnique: vi.fn() },
     $transaction: vi.fn((arr: unknown[]) => Promise.all(arr)),
@@ -301,6 +304,9 @@ describe("deleteKennel", () => {
     } as never);
     const result = await deleteKennel("k1");
     expect(result.error).toContain("5 event(s)");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.scheduleRule.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.auditSuppression.deleteMany).not.toHaveBeenCalled();
   });
 
   it("returns error when kennel has members", async () => {
@@ -309,6 +315,9 @@ describe("deleteKennel", () => {
     } as never);
     const result = await deleteKennel("k1");
     expect(result.error).toContain("3 subscriber(s)");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.scheduleRule.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.auditSuppression.deleteMany).not.toHaveBeenCalled();
   });
 
   it("returns error when kennel is a co-host on EventKennel rows (#1023)", async () => {
@@ -332,13 +341,34 @@ describe("deleteKennel", () => {
 
   it("deletes kennel when no events, members, co-hosts, or attendance", async () => {
     mockKennelFindUnique.mockResolvedValueOnce({
-      id: "k1", _count: { events: 0, members: 0 },
+      id: "k1", kennelCode: "sch3-atl", _count: { events: 0, members: 0 },
     } as never);
     vi.mocked(prisma.eventKennel.count).mockResolvedValueOnce(0);
     vi.mocked(prisma.kennelAttendance.count).mockResolvedValueOnce(0);
     const result = await deleteKennel("k1");
     expect(result).toEqual({ success: true });
   });
+
+  it("deletes the kennel's schedule rules, misman invites and audit suppressions before the kennel", async () => {
+    mockKennelFindUnique.mockResolvedValueOnce({
+      id: "k1", kennelCode: "sch3-atl", _count: { events: 0, members: 0 },
+    } as never);
+    vi.mocked(prisma.eventKennel.count).mockResolvedValueOnce(0);
+    vi.mocked(prisma.kennelAttendance.count).mockResolvedValueOnce(0);
+
+    await deleteKennel("k1");
+
+    expect(prisma.scheduleRule.deleteMany).toHaveBeenCalledWith({ where: { kennelId: "k1" } });
+    expect(prisma.mismanInvite.deleteMany).toHaveBeenCalledWith({ where: { kennelId: "k1" } });
+    // AuditSuppression's FK points at Kennel.kennelCode, so it is keyed by code, not id.
+    expect(prisma.auditSuppression.deleteMany).toHaveBeenCalledWith({ where: { kennelCode: "sch3-atl" } });
+    // RESTRICT is checked per statement, so each cleanup must precede kennel.delete.
+    const kennelDeleteOrder = vi.mocked(prisma.kennel.delete).mock.invocationCallOrder[0];
+    for (const cleanup of [prisma.scheduleRule.deleteMany, prisma.mismanInvite.deleteMany, prisma.auditSuppression.deleteMany]) {
+      expect(vi.mocked(cleanup).mock.invocationCallOrder[0]).toBeLessThan(kennelDeleteOrder);
+    }
+  });
+
 });
 
 describe("deduplicateEventKennels (#1023 step 2)", () => {

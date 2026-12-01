@@ -456,6 +456,14 @@ export async function deleteKennel(kennelId: string) {
     // Delete aliases and source links
     prisma.kennelAlias.deleteMany({ where: { kennelId } }),
     prisma.sourceKennel.deleteMany({ where: { kennelId } }),
+    // ScheduleRule and MismanInvite FK to Kennel with ON DELETE RESTRICT, so
+    // the kennel.delete below throws a foreign-key error while either exists.
+    prisma.scheduleRule.deleteMany({ where: { kennelId } }),
+    prisma.mismanInvite.deleteMany({ where: { kennelId } }),
+    // AuditSuppression.kennelCode FKs to Kennel.kennelCode with ON DELETE SET
+    // NULL, and a NULL kennelCode means a GLOBAL suppression. Left alone, every
+    // per-kennel suppression would turn into a rule-wide one for all kennels.
+    prisma.auditSuppression.deleteMany({ where: { kennelCode: kennel.kennelCode } }),
     prisma.kennel.delete({ where: { id: kennelId } }),
   ]);
 
