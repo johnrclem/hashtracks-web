@@ -163,18 +163,23 @@ It prints the login the run acts as, which each task puts in its report. If it p
 `preflight: STOP`, the run stops before any other step. The digest is the one exception: it
 writes nothing to GitHub, so it carries on and reports the failure first under "Needs you today". It reads this flag, on `main`:
 
-Identity preflight: LOG
+Identity preflight: STOP unless hashtracks-agent[bot]
 
-While the flag is `LOG`, the preflight only logs. The switch happens in this order:
+While the flag was `LOG` (until 1 Dec 2026) the preflight only logged. The switch happened in
+this order:
 
 1. The Apps exist, the root is installed, and every task is re-pointed to the root.
-2. Each of the six tasks logs `login=hashtracks-agent[bot]` on a real scheduled run.
-3. A docs PR changes the line to exactly `Identity preflight: STOP unless hashtracks-agent[bot]`,
-   and switches the manuals' merge steps to `scripts/agent-merge-pr.sh`, which refuses to run as
-   anyone but the bot.
+2. Each of the six tasks logs `login=hashtracks-agent[bot]` on a real scheduled run (all six did
+   by 1 Dec 2026).
+3. A docs PR changes the line to exactly `Identity preflight: STOP unless hashtracks-agent[bot]`
+   (nothing after the login). Switching the manuals' merge steps to `scripts/agent-merge-pr.sh`,
+   which refuses to run as anyone but the bot, is a separate follow-up; until it lands the
+   manuals merge as before.
 4. The owner applies the ruleset on `main` ([Gates on prod writes](#gates-on-prod-writes)).
 
-From then on a run whose `gh` isn't the bot stops before its first GitHub write: a missing settings
+To go back to logging only, change the line to `Identity preflight: LOG` in a docs PR.
+
+Now a run whose `gh` isn't the bot stops before its first GitHub write: a missing settings
 file, the wrong start folder or a broken shim each surface here. A missing or unreadable flag line
 also stops the run.
 
@@ -261,10 +266,10 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
   judges only PRs into `main`.
   Gate runs for one PR queue in order. If a label's run is dropped from the queue (two newer events
   arrived while one ran), its stamp is never written: re-add the label.
-- **`scripts/agent-merge-pr.sh <pr>`** is how a task merges. It stops unless `gh` acts as the bot,
-  waits for CI's `test` check and a `write-gate` success set by `github-actions[bot]` on the head,
-  then runs `gh pr merge --squash --match-head-commit <head>`. Tasks switch to it in the same PR
-  that switches the preflight to stop; until then their manuals merge as before.
+- **`scripts/agent-merge-pr.sh <pr>`** is how a task will merge. It stops unless `gh` acts as the
+  bot, waits for CI's `test` check and a `write-gate` success set by `github-actions[bot]` on the
+  head, then runs `gh pr merge --squash --match-head-commit <head>`. The manuals switch to it in a
+  follow-up to the STOP flag ([Identity](#identity), step 3); until then they merge as before.
 
 #### The ruleset
 
