@@ -240,7 +240,8 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
         if (st.state === "pending") pending.add(str(st.context));
         else if (st.state === "failure" || st.state === "error") failing.add(str(st.context));
       }
-      return { failing: [...failing].sort(), pending: [...pending].sort() };
+      const sorted = (names: Set<string>) => [...names].sort((a, b) => a.localeCompare(b));
+      return { failing: sorted(failing), pending: sorted(pending) };
     },
     async branchRuleCount(branch) {
       const rules = await call(`/rules/branches/${encodeURIComponent(branch)}`);

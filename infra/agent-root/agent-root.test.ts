@@ -142,7 +142,8 @@ describe("sync-clone.sh", () => {
     mkdirSync(stubs);
     const log = path.join(dir, "calls.log");
     for (const [name, body] of [
-      ["npm", `mkdir -p node_modules; echo "npm $*" >> ${JSON.stringify(log)}`],
+      // The install leaves a prisma binary behind, as the real one does.
+      ["npm", `mkdir -p node_modules/.bin; printf '#!/usr/bin/env bash\\necho "prisma $*" >> %s\\n' ${JSON.stringify(JSON.stringify(log))} > node_modules/.bin/prisma; chmod +x node_modules/.bin/prisma; echo "npm $*" >> ${JSON.stringify(log)}`],
       ["npx", `echo "npx $*" >> ${JSON.stringify(log)}`],
     ]) {
       writeFileSync(path.join(stubs, name), `#!/usr/bin/env bash\n${body}\n`);
@@ -175,7 +176,8 @@ describe("sync-clone.sh", () => {
 
     const second = runWrapper("sync-clone.sh", ["audit-fixer"], t.env, t.stubs);
     expect(lastLine(second.stdout)).toBe(`sync-clone: OK audit-fixer ${t.sha} deps=current`);
-    expect(readFileSync(t.log, "utf8")).toBe("npm ci --no-audit --no-fund --loglevel=error\nnpx prisma generate\n");
+    // Install scripts off; prisma generate from the installed binary on both runs; npx never.
+    expect(readFileSync(t.log, "utf8")).toBe("npm ci --ignore-scripts --no-audit --no-fund --loglevel=error\nprisma generate\nprisma generate\n");
   });
 
   it("links the owner's node_modules for research, or says it's missing", () => {

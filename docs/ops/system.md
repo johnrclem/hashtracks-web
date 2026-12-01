@@ -228,7 +228,7 @@ before or after it:
 
 | Command | Does | Last line |
 |---|---|---|
-| `/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh <audit-fixer\|implementer\|research>` | Resets the task's clone to `origin/main` (or clones it). The fixer and implementer get their own `npm ci`, only when `package-lock.json` or the Node version changed, then `prisma generate`; research links the owner's `node_modules` read-only | `sync-clone: OK <task> <sha> deps=…` or `sync-clone: FAILED <task>: <step>` |
+| `/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh <audit-fixer\|implementer\|research>` | Resets the task's clone to `origin/main` (or clones it). The fixer and implementer get their own `npm ci --ignore-scripts` (no package install scripts), only when `package-lock.json` or the Node version changed, then `prisma generate`; research links the owner's `node_modules` read-only | `sync-clone: OK <task> <sha> deps=…` or `sync-clone: FAILED <task>: <step>` |
 | `/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh <pr> [--dry-run] [--from implementer]` | Runs `scripts/onboarding-merge-handoff-pr.sh` from the research clone (the implementer's for a retro) | `merge-exit=<code>` |
 
 Their source is [`infra/agent-root/bin/`](../../infra/agent-root/bin/); `install.sh` copies them into

@@ -485,7 +485,7 @@ function newSummary(all: Evaluation[]): WatchdogSummary {
     abandonedRuns: 0,
     errorCount: 0,
     overdueAutomations: [],
-    blockedAutomations: blockedList(all.filter((e) => e.blocked).map((e) => e.id).sort()),
+    blockedAutomations: blockedList(all.filter((e) => e.blocked).map((e) => e.id).sort((a, b) => a.localeCompare(b))),
     errors: [],
   };
 }
