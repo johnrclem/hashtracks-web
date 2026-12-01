@@ -194,6 +194,12 @@ function parseLabelHistory(raw: Json): GhPullLabelHistory {
   };
 }
 
+/** A NOT_FOUND on one aliased issue (transferred or deleted); never one on the repository itself. */
+function isMissingAliasedIssue(error: Json): boolean {
+  const path = Array.isArray(error.path) ? error.path : [];
+  return error.type === "NOT_FOUND" && path.length === 2 && path[0] === "repository" && /^i\d+$/.test(str(path[1]));
+}
+
 const CLOSED_EVENT_FIELDS = `timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
   nodes { ... on ClosedEvent { actor { __typename login } closer { __typename ... on PullRequest { number headRefName merged } } } }
 }`;
@@ -236,13 +242,13 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
     return send(new URL(`/repos/${repo}${path}`, GITHUB_API_ORIGIN), `${init.method ?? "GET"} ${path}`, init);
   }
 
-  /** One GraphQL query; any error in the response fails the whole call. */
-  async function graphql(query: string, variables: Json): Promise<Json> {
+  /** One GraphQL query; any error in the response fails the whole call unless `ignore` accepts it. */
+  async function graphql(query: string, variables: Json, ignore: (error: Json) => boolean = () => false): Promise<Json> {
     const body = (await send(new URL("/graphql", GITHUB_API_ORIGIN), "GraphQL", {
       method: "POST",
       body: JSON.stringify({ query, variables }),
     })) as Json | null;
-    const errors = Array.isArray(body?.errors) ? (body.errors as Json[]) : [];
+    const errors = (Array.isArray(body?.errors) ? (body.errors as Json[]) : []).filter((e) => !ignore(e));
     if (errors.length) throw new GithubUnavailableError(`GitHub GraphQL: ${str(errors[0]?.message) || "error"}`);
     if (!body?.data || typeof body.data !== "object") throw new GithubUnavailableError("GitHub GraphQL: no data");
     return body.data as Json;
@@ -317,7 +323,7 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
         const chunk = valid.slice(i, i + CLOSERS_PER_QUERY);
         // Integers only, so the aliases and numbers can't inject anything into the query text.
         const fields = chunk.map((n) => `i${n}: issue(number: ${n}) { ${CLOSED_EVENT_FIELDS} }`).join("\n");
-        const data = await graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`, { owner, name });
+        const data = await graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`, { owner, name }, isMissingAliasedIssue);
         const repository = data.repository as Json | null;
         out.push(...chunk.map((n) => parseCloser(n, repository?.[`i${n}`])));
       }
@@ -343,11 +349,17 @@ export function opsGithubFromEnv(): OpsGithub | null {
   return hasServerGithubCredential() ? createOpsGithub(requireServerGithubToken) : null;
 }
 
-/** The agent App's bot account, as REST spells it (the default in `scripts/ci/write-gate.ts`). */
-export const AGENT_BOT_LOGIN = "hashtracks-agent[bot]";
+/** The agent App's bot account as REST spells it; the write gate's default and env override. */
+export function agentBotLogin(): string {
+  return process.env.AGENT_BOT_LOGIN?.trim() || "hashtracks-agent[bot]";
+}
 
+/** The audit fixer's branch prefix. */
+export const AUDIT_FIX_BRANCH_PREFIX = "audit-fix/";
+/** Agent branches whose PRs carry the owner's `owner-approved` label (scorecard O11 latency). */
+export const OWNER_LABELLED_BRANCH_PREFIXES = [AUDIT_FIX_BRANCH_PREFIX, "onboarding/", "onboard/"];
 /** Branches the agents and interactive workstream sessions push from (write-gate's list plus `claude/`). */
-const AGENT_BRANCH_PREFIXES = ["claude/", "audit-fix/", "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"];
+const AGENT_BRANCH_PREFIXES = ["claude/", ...OWNER_LABELLED_BRANCH_PREFIXES, "deep-dive/", "hareline-audit/", "ops-digest/"];
 const AGENT_LABELS = new Set(["audit-fix", "onboarding-impl"]);
 
 /** An agent's or workstream session's PR, as opposed to one the owner wrote by hand (scorecard O4). */

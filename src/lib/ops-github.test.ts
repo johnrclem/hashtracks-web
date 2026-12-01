@@ -148,6 +148,20 @@ describe("createOpsGithub GraphQL reads (scorecard O11)", () => {
     ]);
   });
 
+  it("treats an issue GraphQL can't find as closed by an unknown account", async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ data: { repository: { i7: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "i7"], message: "Could not resolve" }] }),
+    );
+    expect(await createOpsGithub("tok", fetchMock as never).issueClosers([7])).toEqual([{ number: 7, actor: null, pull: null }]);
+  });
+
+  it("still fails when the repository itself isn't found", async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ data: { repository: null }, errors: [{ type: "NOT_FOUND", path: ["repository"], message: "Could not resolve to a Repository" }] }),
+    );
+    await expect(createOpsGithub("tok", fetchMock as never).issueClosers([7])).rejects.toThrow(/Repository/);
+  });
+
   it("fails loudly on GraphQL errors", async () => {
     const fetchMock = vi.fn(async () => json({ data: null, errors: [{ message: "rate limited" }] }));
     await expect(createOpsGithub("tok", fetchMock as never).issueClosers([1])).rejects.toThrow(/GraphQL: rate limited/);

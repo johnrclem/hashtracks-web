@@ -130,14 +130,14 @@ describe("median", () => {
 
 describe("breakToCleared (O11)", () => {
   it("rounds median and p90 and notes alerts still open", () => {
-    expect(breakToCleared({ median: 48.163, p90: 248.24, resolved: 24n, open: 2n })).toEqual({
+    expect(breakToCleared({ median: 48.163, p90: 248.24, resolved: BigInt(24), open: BigInt(2) })).toEqual({
       o11_break_cleared_median_h: { value: 48.2, note: "n=24 resolved; 2 still open, not counted" },
       o11_break_cleared_p90_h: { value: 248.2, note: "n=24 resolved; 2 still open, not counted" },
     });
   });
 
   it("is not available, never 0, when nothing resolved", () => {
-    const v = breakToCleared({ median: null, p90: null, resolved: 0n, open: 3n });
+    const v = breakToCleared({ median: null, p90: null, resolved: BigInt(0), open: BigInt(3) });
     expect(v.o11_break_cleared_median_h.value).toBeNull();
     expect(v.o11_break_cleared_p90_h.value).toBeNull();
   });

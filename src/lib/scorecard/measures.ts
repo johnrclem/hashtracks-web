@@ -10,11 +10,13 @@ import { GSC_KEY_ENV, type Gsc } from "@/lib/gsc/client";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import { LANE_LABELS } from "@/lib/audit-labels";
 import {
-  AGENT_BOT_LOGIN,
+  agentBotLogin,
+  AUDIT_FIX_BRANCH_PREFIX,
   isAgentOrWorkstreamPr,
   isWaitingOnOwner,
   mergedSince,
   numberList,
+  OWNER_LABELLED_BRANCH_PREFIXES,
   PULL_SEARCH_LIMIT,
   type GhIssue,
   type GhPull,
@@ -22,6 +24,7 @@ import {
 } from "@/lib/ops-github";
 import { OPS_MARKER_PREFIX } from "@/lib/automation-registry";
 import { APPROVAL_LABEL, ownerGithubLogin } from "@/lib/backfill/approval-stamp";
+import { median as medianOf } from "@/lib/backfill/canonical";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 import type { Prisma } from "@/generated/prisma/client";
 import { getTodayUtcNoon } from "@/lib/date";
@@ -43,12 +46,7 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** The median of `xs`, or null when empty. */
-export function median(xs: number[]): number | null {
-  if (xs.length === 0) return null;
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
+export const median = (xs: number[]): number | null => (xs.length ? medianOf(xs) : null);
 
 /** Fill `ids` with "not available" and the reason. */
 function unavailable(ids: string[], note: string): Values {
@@ -179,7 +177,7 @@ export async function sqlMeasures(ownerEmail: string | undefined): Promise<Value
 /** O11 break → cleared, median and p90; "not available" when no alert in the window resolved. */
 export function breakToCleared(row: { median: number | null; p90: number | null; resolved: bigint; open: bigint } | undefined): Values {
   const resolved = num(row?.resolved);
-  if (!resolved || row?.median == null || row.p90 == null) {
+  if (row?.median == null || row.p90 == null) {
     const none = na("no CONSECUTIVE_FAILURES alert created in 28 days has resolved");
     return { o11_break_cleared_median_h: none, o11_break_cleared_p90_h: none };
   }
@@ -232,8 +230,7 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
 
     const defects = issuesOnly(defectsTouched);
     const closedThisWeek = defects.filter((i) => i.closedAt && i.closedAt >= since);
-    const completedThisWeek = closedThisWeek.filter((i) => i.stateReason === "completed");
-    const completed = completedThisWeek.length;
+    const completed = closedThisWeek.filter((i) => i.stateReason === "completed");
     const notPlanned = closedThisWeek.filter((i) => i.stateReason === "not_planned").length;
 
     const waiting = pulls.filter((pr) => isWaitingOnOwner(pr) && isAgentOrWorkstreamPr(pr));
@@ -250,10 +247,10 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
     const agentMerged = [...mergedSince(fixerClosed, since14), ...mergedSince(implClosed, since14)].filter(
       (i) => i.createdAt >= since14,
     );
-    const fixHours = median(completedThisWeek.map((i) => ((i.closedAt as Date).getTime() - i.createdAt.getTime()) / HOUR_MS));
+    const fixHours = median(completed.map((i) => ((i.closedAt as Date).getTime() - i.createdAt.getTime()) / HOUR_MS));
 
     return {
-      o3_defects_closed_week: { value: completed, note: `${closedThisWeek.length} closed in all` },
+      o3_defects_closed_week: { value: completed.length, note: `${closedThisWeek.length} closed in all` },
       o3_defects_opened_week: { value: defects.filter((i) => i.createdAt >= since).length },
       o3_open_defects: { value: issuesOnly(open).length },
       o3_not_planned_share: share(notPlanned, closedThisWeek.length, "no lane:defect closes in 7 days"),
@@ -265,16 +262,13 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
       o11_defect_filed_to_fixed_median_h:
         fixHours === null
           ? na("no lane:defect closed as completed in 7 days")
-          : { value: Math.round(fixHours), display: `${Math.round(fixHours)} h (${round1(fixHours / 24)} d, n=${completed})` },
+          : { value: Math.round(fixHours), display: `${Math.round(fixHours)} h (${round1(fixHours / 24)} d, n=${completed.length})` },
     };
   });
 }
 
 // ── GitHub: O11 autonomy ────────────────────────────────────────────────────
 // Each group is guarded on its own: one failed read blanks only its own rows, never O3/O4's.
-
-/** Agent branches whose PRs wait for the owner's label (scorecard O11 latency). */
-const AGENT_PR_PREFIXES = ["audit-fix/", "onboard/", "onboarding/"];
 
 /** O11: lane:defect issues closed as completed in 7 days by the agent bot or by a merged `audit-fix/` PR. */
 async function autonomousCloses(github: OpsGithub, since: Date): Promise<Values> {
@@ -283,8 +277,9 @@ async function autonomousCloses(github: OpsGithub, since: Date): Promise<Values>
   ).filter((i) => i.closedAt && i.closedAt >= since && i.stateReason === "completed");
   if (closed.length === 0) return { o11_autonomous_close_share: na("no lane:defect closed as completed in 7 days") };
   const closers = await github.issueClosers(closed.map((i) => i.number));
+  const bot = agentBotLogin();
   const autonomous = closers.filter(
-    (c) => c.actor === AGENT_BOT_LOGIN || (c.pull?.merged === true && c.pull.headRef.startsWith("audit-fix/")),
+    (c) => c.actor === bot || (c.pull?.merged === true && c.pull.headRef.startsWith(AUDIT_FIX_BRANCH_PREFIX)),
   );
   const v = share(autonomous.length, closed.length, "no lane:defect closed as completed in 7 days");
   return { o11_autonomous_close_share: { ...v, note: autonomous.length ? `autonomous: ${numberList(autonomous)}` : undefined } };
@@ -306,22 +301,23 @@ async function ownerApprovals(github: OpsGithub, since: Date): Promise<Values> {
     )
     .filter((l) => l.at >= since);
   const capped = pulls.length >= PULL_SEARCH_LIMIT ? `only the first ${PULL_SEARCH_LIMIT} updated PRs read` : undefined;
-  const withCap = (note: string) => (capped ? `${note}; ${capped}` : note);
+  /** `note` with the search-cap caveat appended; undefined when both are empty. */
+  const withCap = (note?: string) => [note, capped].filter(Boolean).join("; ") || undefined;
   const prList = (rows: typeof week) => uniqueByNumber(rows.map((l) => l.pr)).map((pr) => `#${pr.number}`).join(", ");
 
   const relabels = week.filter((l) => !l.first);
-  const agentFirsts = week.filter((l) => l.first && AGENT_PR_PREFIXES.some((p) => l.pr.headRef.startsWith(p)));
+  const agentFirsts = week.filter((l) => l.first && OWNER_LABELLED_BRANCH_PREFIXES.some((p) => l.pr.headRef.startsWith(p)));
   const latency = median(agentFirsts.map((l) => l.hours));
+  const relabelDisplay = relabels.length ? `${relabels.length} (${prList(relabels)})` : "0";
+  const noLabel = (what: string) => na(withCap(what) as string);
   return {
-    o11_owner_approvals_week: week.length
-      ? { value: week.length, note: withCap(`on ${prList(week)}`) }
-      : { value: 0, ...(capped ? { note: capped } : {}) },
+    o11_owner_approvals_week: { value: week.length, note: withCap(week.length ? `on ${prList(week)}` : undefined) },
     o11_owner_relabels_week: week.length
-      ? { value: relabels.length, display: relabels.length ? `${relabels.length} (${prList(relabels)})` : "0", ...(capped ? { note: capped } : {}) }
-      : na(withCap(`the owner added no ${APPROVAL_LABEL} label in 7 days`)),
+      ? { value: relabels.length, display: relabelDisplay, note: withCap() }
+      : noLabel(`the owner added no ${APPROVAL_LABEL} label in 7 days`),
     o11_agent_pr_latency_h:
       latency === null
-        ? na(withCap(`no audit-fix/, onboard/ or onboarding/ PR got its first ${APPROVAL_LABEL} in 7 days`))
+        ? noLabel(`no ${OWNER_LABELLED_BRANCH_PREFIXES.join(", ")} PR got its first ${APPROVAL_LABEL} in 7 days`)
         : {
             value: Math.round(latency),
             display: `${Math.round(latency)} h (n=${agentFirsts.length})`,
