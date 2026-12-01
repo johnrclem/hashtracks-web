@@ -538,6 +538,13 @@ describe("listWindowMonths", () => {
     expect(listWindowMonths(NOW, 6, PT).months.map(formatMonthParam)).toEqual(["10-2026", "11-2026"]);
   });
 
+  it("walks the previous month too when a zero-day window runs on the 1st", () => {
+    // The slack day reaches back to Nov 30, so the oldest month is November
+    // and the newest is the current month, December.
+    const firstOfDec = new Date("2026-12-01T19:00:00Z"); // 11:00 PST
+    expect(listWindowMonths(firstOfDec, 0, PT).months.map(formatMonthParam)).toEqual(["11-2026", "12-2026"]);
+  });
+
   it("takes month boundaries from the site timezone, not UTC", () => {
     // 2026-12-01T03:00Z is still Nov 30 in Sacramento.
     const lateNov = new Date("2026-12-01T03:00:00Z");
@@ -835,5 +842,34 @@ describe("SquarespaceEventsAdapter.fetch — month walk", () => {
     // the 1st of a month that window also reaches the previous day, so its first month is last month.
     const months = requestedUrls(spy).map((u) => u.searchParams.get("month")).filter(Boolean);
     expect(months.at(-1)).toBe(formatMonthParam(listWindowMonths(new Date(), 0, PT).months.at(-1)!));
+  });
+
+  // The same cap on pinned clocks, with literal months, so the expectation
+  // doesn't come from listWindowMonths and holds on any date. The 1st-of-month
+  // cases are where the real-clock test above broke on 2026-12-01 (#3218).
+  it.each([
+    { label: "1st of the month in Sacramento", now: "2026-12-01T19:00:00Z", first: "01-1977", last: "12-2026" },
+    { label: "1st of the month in UTC, still the 30th in Sacramento", now: "2026-12-01T03:00:00Z", first: "12-1976", last: "11-2026" },
+    { label: "mid-month", now: "2026-06-15T19:00:00Z", first: "07-1976", last: "06-2026" },
+  ])("caps an absurd window at 600 month requests on a pinned clock ($label)", async ({ now, first, last }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
+    try {
+      const spy = routeFetch({ website: { timeZone: PT }, upcoming: [], past: [] });
+
+      const result = await adapter.fetch(sourceWith({ kennelTag: "sach3" }), { days: 1_000_000 });
+      expect(spy).toHaveBeenCalledTimes(1 + 600);
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext?.kennelPagesStopReason).toBe("month_walk_capped");
+      expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: "month_walk_capped" });
+      // The newest 600 months are the ones kept, ending at the current month
+      // in the site timezone.
+      const months = requestedUrls(spy).map((u) => u.searchParams.get("month")).filter(Boolean);
+      expect(months[0]).toBe(first);
+      expect(months.at(-1)).toBe(last);
+      expect(result.diagnosticContext?.monthRange).toBe(`${first}..${last}`);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
