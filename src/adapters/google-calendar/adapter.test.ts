@@ -2868,8 +2868,8 @@ describe("buildRawEventFromGCalItem — timezone-aware extraction (#964)", () =>
   });
 
   it("falls back to raw-slice when dateTime is malformed (does not throw on Invalid Date)", () => {
-    // formatToParts(Invalid Date) throws RangeError. Guard must catch
-    // unparseable strings and let the regex fallback handle them.
+    // An unparseable string makes an Invalid Date. Guard must catch it and
+    // let the regex fallback handle it.
     const result = buildRawEventFromGCalItem(
       {
         summary: "Bad Payload",
@@ -2884,9 +2884,8 @@ describe("buildRawEventFromGCalItem — timezone-aware extraction (#964)", () =>
   });
 
   it("falls back to raw-slice when the configured timezone is invalid (admin validator bypassed via seed/DB)", () => {
-    // Intl.DateTimeFormat({ timeZone: "Bogus/Zone" }) throws RangeError.
-    // The cache stores `null` so subsequent events with the same bad
-    // zone don't repeat the throw. Adapter must NOT crash the scrape.
+    // An unknown zone has no offset; the adapter warns once per zone and
+    // must NOT crash the scrape.
     const result = buildRawEventFromGCalItem(
       {
         summary: "Bad TZ Source",

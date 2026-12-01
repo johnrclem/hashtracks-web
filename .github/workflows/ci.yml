@@ -23,7 +23,8 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          # Prod's major, at least 24.20 for prod's tzdata (2026c+; src/lib/tzdata-guard.ts).
+          node-version: ^24.20.0
           cache: npm
 
       - run: npm ci
@@ -79,7 +80,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.scope.outputs.run == 'true'
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       # No install scripts: the check needs no generated Prisma client, and tsx runs without

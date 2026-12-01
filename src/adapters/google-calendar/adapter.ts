@@ -5,6 +5,7 @@ import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, comp
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
+import { localDateTimeInZone } from "@/lib/timezone";
 import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares } from "../hare-extraction";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
 
@@ -1339,87 +1340,39 @@ interface GCalListResponse {
   error?: { code: number; message: string };
 }
 
-// One Intl.DateTimeFormat per IANA zone. The set is bounded by the
-// configured GCal sources; without caching, busy scrapes allocate a
-// fresh formatter for every event (~5K per cron tick on a 365-day window).
-// `null` is cached ONLY for RangeError (invalid IANA name — durable config
-// error). Transient errors don't poison the cache; the next event retries.
-const tzFormatterCache = new Map<string, Intl.DateTimeFormat | null>();
-function getTzFormatter(timezone: string): Intl.DateTimeFormat | null {
-  if (tzFormatterCache.has(timezone)) return tzFormatterCache.get(timezone) ?? null;
-  try {
-    // en-GB: predictable 24-hour formatting. We still normalize "24" → "00"
-    // below as a belt-and-braces guard against ICU edge cases.
-    const fmt = new Intl.DateTimeFormat("en-GB", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-    tzFormatterCache.set(timezone, fmt);
-    return fmt;
-  } catch (err) {
-    if (err instanceof RangeError) {
-      // Durable config error (invalid IANA name) — admin validator catches
-      // new edits but pre-existing seed/DB rows could still slip through.
-      // Cache null so we don't re-throw on every event.
-      console.warn(
-        `[gcal-adapter] Invalid timezone "${timezone}" — falling back to raw-slice extraction:`,
-        err,
-      );
-      tzFormatterCache.set(timezone, null);
-      return null;
-    }
-    // Unexpected error — log and DO NOT poison the cache. Next event retries.
-    console.error(
-      `[gcal-adapter] Unexpected error constructing formatter for "${timezone}":`,
-      err,
-    );
-    return null;
-  }
-}
+// Invalid zones already reported: a bad config warns once per process and
+// later events skip straight to raw-slice.
+const warnedInvalidTimezones = new Set<string>();
 
 /**
  * Convert a UTC `dateTime` to local wall-clock parts in the given zone.
- * Returns `null` on any failure (invalid Date, invalid timezone, missing
- * formatToParts components) so the caller can fall back to raw-slice.
- *
- * All five parts (year/month/day/hour/minute) are required — without
- * this guard a missing component would silently emit malformed output
- * like `"2026--14"` or `"14:"`. ICU should always populate every part
- * for the configured options on a valid date, but defending against
- * exotic locale builds is cheap.
+ * Returns `null` for an unparseable `dateTime` or an invalid timezone, so
+ * the caller can fall back to raw-slice. Goes through localDateTimeInZone so
+ * a runtime with old tzdata still gets Alberta and B.C. right (#3084).
  */
 function extractDateTimeWithTimezone(
   dateTime: string,
   timezone: string,
 ): { dateISO: string; startTime: string } | null {
-  const fmt = getTzFormatter(timezone);
-  if (!fmt) return null;
   const date = new Date(dateTime);
-  if (Number.isNaN(date.getTime())) return null;
-  const parts = fmt.formatToParts(date);
-  let year = "", month = "", day = "", hour = "", minute = "";
-  for (const p of parts) {
-    if (p.type === "year") year = p.value;
-    else if (p.type === "month") month = p.value;
-    else if (p.type === "day") day = p.value;
-    else if (p.type === "hour") hour = p.value;
-    else if (p.type === "minute") minute = p.value;
+  if (Number.isNaN(date.getTime()) || warnedInvalidTimezones.has(timezone)) return null;
+  const local = localDateTimeInZone(date, timezone);
+  if (!local) {
+    // The date is valid, so null can only mean an unknown zone: a durable
+    // config error (the admin validator catches new edits, but seed/DB rows
+    // could still slip through), never a transient one.
+    warnedInvalidTimezones.add(timezone);
+    console.warn(`[gcal-adapter] Invalid timezone "${timezone}" — falling back to raw-slice extraction`);
+    return null;
   }
-  if (!year || !month || !day || !hour || !minute) return null;
-  if (hour === "24") hour = "00";
-  return { dateISO: `${year}-${month}-${day}`, startTime: `${hour}:${minute}` };
+  return { dateISO: local.date, startTime: local.time };
 }
 
 /**
  * Extract local date and time from a Google Calendar start/end object.
- * With `timezone`, the instant is converted via Intl into wall-clock
- * digits in that zone — required for feeds that publish `dateTime` as
- * UTC (`...Z`). Without it, the legacy raw-slice path runs unchanged.
+ * With `timezone`, the instant is converted into wall-clock digits in that
+ * zone — required for feeds that publish `dateTime` as UTC (`...Z`).
+ * Without it, the legacy raw-slice path runs unchanged.
  */
 function extractDateTimeFromGCalItem(
   start: { dateTime?: string; date?: string },
