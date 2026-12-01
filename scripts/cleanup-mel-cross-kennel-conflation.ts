@@ -105,7 +105,7 @@ async function reassignTarget(
 }
 
 async function main(): Promise<void> {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !APPLY });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   console.log(`Mode: ${APPLY ? "APPLY (writes enabled)" : "DRY RUN"}`);
   try {

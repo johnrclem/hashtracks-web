@@ -35,7 +35,7 @@ const CYCLE8_MERGE_DATE = new Date("2026-05-19T00:00:00Z");
 const apply = process.env.BACKFILL_APPLY === "1";
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
   try {
     const adapter = new PrismaPg(pool);
     const prisma = new PrismaClient({ adapter });

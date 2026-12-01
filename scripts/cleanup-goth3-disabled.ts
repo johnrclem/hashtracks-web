@@ -45,7 +45,7 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !EXECUTE });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {

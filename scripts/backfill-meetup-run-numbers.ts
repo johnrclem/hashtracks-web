@@ -27,7 +27,7 @@ import { createScriptPool } from "./lib/db-pool";
 const apply = process.env.BACKFILL_APPLY === "1";
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
   try {
     const adapter = new PrismaPg(pool);
     const prisma = new PrismaClient({ adapter });

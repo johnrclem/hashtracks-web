@@ -40,7 +40,7 @@ interface OrphanLink {
 }
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: dryRun });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter } as never);
 

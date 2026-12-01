@@ -20,7 +20,7 @@ const CHIANG_MAI_KENNEL_CODES = ["ch3-cm", "ch4-cm", "cgh3", "csh3", "cbh3-cm"];
 const dryRun = !process.argv.includes("--apply");
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: dryRun });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter } as never);
 
