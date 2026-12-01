@@ -114,20 +114,16 @@ describe("analyzeHealth", () => {
   });
 
   it("raises SCRAPE_FAILURE on the first failure of a source scraped weekly", async () => {
-    mockScrapeLogFind.mockReset();
-    mockScrapeLogFind
-      .mockResolvedValueOnce(baselineEntries as never)
-      .mockResolvedValueOnce([{ status: "SUCCESS", startedAt: new Date(Date.now() - 7 * 86_400_000) }] as never);
-    const result = await analyzeHealth("src_1", "log_1", baseInput({ scrapeFailed: true, errors: ["HTTP 404"] }));
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      scrapeFailed: true, errors: ["HTTP 404"], scrapeIntervalMs: 7 * 86_400_000,
+    }));
     expect(result.alerts.some(a => a.type === "SCRAPE_FAILURE")).toBe(true);
   });
 
-  it("waits on the first failure when the previous scrape was a day ago", async () => {
-    mockScrapeLogFind.mockReset();
-    mockScrapeLogFind
-      .mockResolvedValueOnce(baselineEntries as never)
-      .mockResolvedValueOnce([{ status: "SUCCESS", startedAt: new Date(Date.now() - 86_400_000) }] as never);
-    const result = await analyzeHealth("src_1", "log_1", baseInput({ scrapeFailed: true, errors: ["fetch failed"] }));
+  it("waits on the first failure of a source scraped daily", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      scrapeFailed: true, errors: ["fetch failed"], scrapeIntervalMs: 86_400_000,
+    }));
     expect(result.alerts.some(a => a.type === "SCRAPE_FAILURE")).toBe(false);
   });
 
@@ -455,7 +451,7 @@ describe("regime-aware baseline (#1115)", () => {
     });
     // Only 2 findMany calls: primary + recentAll. No NULL fallback.
     expect(mockScrapeLogFind).toHaveBeenCalledTimes(2);
-    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true, startedAt: true });
+    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true });
   });
 
   it("first post-deploy scrape: NULL fallback fires even though current row already has configHash (Codex regression)", async () => {
@@ -493,7 +489,7 @@ describe("regime-aware baseline (#1115)", () => {
     await analyzeHealth("src_1", "log_1", baseInput({ currentConfigHash: "current" }));
 
     expect(mockScrapeLogFind).toHaveBeenCalledTimes(2);
-    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true, startedAt: true });
+    expect(mockScrapeLogFind.mock.calls[1][0]?.select).toEqual({ status: true });
     expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
   });
 

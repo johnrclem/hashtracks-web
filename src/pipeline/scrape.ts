@@ -11,6 +11,7 @@ import { computeFillRates } from "./fill-rates";
 import type { FieldFillRates } from "./fill-rates";
 import { analyzeHealth, persistAlerts, autoResolveCleared } from "./health";
 import { computeConfigHash } from "./config-hash";
+import { FREQ_INTERVALS } from "./schedule";
 import { attemptAiRecovery, isAiRecoveryAvailable } from "@/lib/ai/parse-recovery";
 import { validateSourceUrl } from "@/adapters/utils";
 import { compileSilentSkipRules, matchSilentSkip } from "@/adapters/skip-rules";
@@ -404,6 +405,7 @@ export async function scrapeSource(
   const regimeContext = {
     currentConfigHash: configHash,
     baselineResetAt: source.baselineResetAt ?? undefined,
+    scrapeIntervalMs: FREQ_INTERVALS.get(source.scrapeFreq),
   };
 
   // Create ScrapeLog record
