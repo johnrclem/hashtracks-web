@@ -318,6 +318,14 @@ export function formatSchedule(kennel: {
   return parts.length ? parts.join(" ") : null;
 }
 
+/**
+ * A schedule string for use mid-sentence ("Runs every other Monday at 7:30 PM"):
+ * `formatSchedule` starts fortnightly slots with a capital "Every".
+ */
+export function scheduleInSentence(schedule: string): string {
+  return schedule.replace(/(^| \/ )Every /g, "$1every ");
+}
+
 function formatScheduleRules(rules: ScheduleSlot[]): string | null {
   const ordered = [...rules].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
   const rendered = ordered.map(formatScheduleSlot).filter((s): s is string => s !== null);
@@ -377,18 +385,28 @@ function describeRruleDay(rrule: string): string | null {
     return null;
   }
   if (parsed.freq === "WEEKLY" && parsed.byDay) {
-    return `${WEEKDAY_NAMES[parsed.byDay.day]}s`;
+    const day = WEEKDAY_NAMES[parsed.byDay.day];
+    // INTERVAL=2 is a fortnightly kennel; without this it read as weekly (#2998).
+    if (parsed.interval === 2) return `Every other ${day}`;
+    if (parsed.interval > 2) return `Every ${parsed.interval} weeks on ${day}s`;
+    return `${day}s`;
   }
   if (parsed.freq === "MONTHLY" && parsed.byDay) {
     const day = WEEKDAY_NAMES[parsed.byDay.day];
-    if (parsed.byDay.nth === undefined) return `${day}s`;
+    if (parsed.byDay.nth === undefined) return withMonthInterval(`${day}s`, parsed.interval);
     const ord = ordinalWord(parsed.byDay.nth);
-    return ord ? `${ord} ${day}` : `${day}s`;
+    return withMonthInterval(ord ? `${ord} ${day}` : `${day}s`, parsed.interval);
   }
   if (parsed.freq === "MONTHLY" && parsed.byMonthDay !== undefined) {
-    return `${ordinal(parsed.byMonthDay)} of the month`;
+    return withMonthInterval(`${ordinal(parsed.byMonthDay)} of the month`, parsed.interval);
   }
   return null;
+}
+
+function withMonthInterval(text: string, interval: number): string {
+  if (interval === 2) return `${text}, every other month`;
+  if (interval > 2) return `${text}, every ${interval} months`;
+  return text;
 }
 
 /**

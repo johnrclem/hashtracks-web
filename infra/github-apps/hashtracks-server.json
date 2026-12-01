@@ -9,6 +9,8 @@
     "issues": "write",
     "pull_requests": "read",
     "contents": "read",
+    "checks": "read",
+    "statuses": "read",
     "metadata": "read"
   },
   "default_events": []

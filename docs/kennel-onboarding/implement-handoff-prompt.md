@@ -15,7 +15,7 @@ backfill, or seed the database, don't — this manual says how far you go.
 
 1. **Never touch the owner's live checkout** (`/Users/johnclem/Developer/hashtracks-web`) with git
    or writes. Work in the implementer's own clone (`$WORK`, see Setup). You may *read* the live
-   checkout's `.env` and use its `node_modules` read-only.
+   checkout's `.env`. The clone has its own `node_modules` (Setup).
 2. **No prod writes.** Prod access is limited to read-only queries and migration dry-runs with
    `npm run migration:dry-run` (never by piping a file into `psql`). Never run `prisma db seed`, `prisma migrate deploy`, `db push`, a backfill
    apply (`BACKFILL_APPLY`), or any UPDATE/INSERT/DELETE outside a rolled-back transaction.
@@ -55,21 +55,24 @@ and is reused every run. It sits outside the live checkout, outside `$TMPDIR` (m
 temp files, which would corrupt a reused clone), and off any `.claude/worktrees/` path (vitest
 excludes that glob, so tests would find 0 files). Reusing it means nothing has to be deleted.
 
+Bring it up to date with one command, run **alone and exactly as written** (no `cd`, nothing
+before or after it, so the owner's allow rule for this path matches;
+[`system.md#the-wrappers`](../ops/system.md#the-wrappers)):
+
 ```bash
-WORK=/Users/johnclem/Developer/hashtracks-implementer
-if [ -d "$WORK/.git" ]; then
-  # The previous run's branch was pushed; discarding its local leftovers is expected.
-  cd "$WORK" && git fetch -q --prune origin && git checkout -q -f --detach origin/main && git clean -q -fdx -e node_modules -e .claude/settings.local.json
-else
-  gh repo clone johnrclem/hashtracks-web "$WORK" && cd "$WORK"
-fi
-OWNER_NM=/Users/johnclem/Developer/hashtracks-web/node_modules
-if [ -d "$OWNER_NM/.bin" ]; then [ -e node_modules ] || ln -s "$OWNER_NM" node_modules; else echo "WARN: $OWNER_NM missing — stop and report"; fi
-npx prisma generate >/dev/null
+/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh implementer
 ```
 
+It resets `$WORK` to `origin/main` (or clones it on the first run), installs the clone's own
+dependencies with `npm ci` when `package-lock.json` or the Node version changed since the last run,
+and runs `prisma generate`. Give that Bash call a 10-minute timeout (`timeout: 600000`): a full
+`npm ci` can take minutes, and a call cut off at the default 2 minutes leaves no stamp, so the next
+run starts over. Carry on only if its last line starts `sync-clone: OK`. On
+`sync-clone: FAILED …`, or if the file doesn't exist (the owner hasn't re-run
+`infra/agent-root/install.sh`), stop and report that line.
+
 **Every Bash call starts in the task's folder** ([`system.md#identity`](../ops/system.md#identity)), never your clone, and neither `cd` nor shell variables carry
-over to the next call. Begin **every** command with
+over to the next call. Begin **every** other command (all but the wrappers) with
 `cd /Users/johnclem/Developer/hashtracks-implementer &&`, and use absolute paths under it with the
 Read/Edit/Write tools. A command run without that prefix doesn't act on the clone.
 
@@ -237,8 +240,8 @@ the directive can't resolve, write `handoffs/retros/<handoff-date>-<code>-retro.
 "**Not onboarded:** <reason>", the evidence (URLs, dates, what you saw), and what would unblock it.
 Scrub the retro with `npx tsx scripts/scrub.ts --secrets-only` before committing it: it's a public
 file, and pasted URLs can carry a key. Deliver it from an `onboard/<code>-<YYYYMMDD>` branch as a
-docs-only PR with the `onboarding-handoff` label and merge it with
-`bash scripts/onboarding-merge-handoff-pr.sh "$PR"`. A retro marks the handoff resolved for the
+docs-only PR with the `onboarding-handoff` label, then merge it with this command, run alone with
+the PR's number: `/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh <n> --from implementer`. A retro marks the handoff resolved for the
 backlog helper, so it isn't retried.
 
 ## Phase C — report

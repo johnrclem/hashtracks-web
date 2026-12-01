@@ -23,6 +23,13 @@ describe("checkpointFor", () => {
 });
 
 describe("targetFor", () => {
+  it("v3.3: dark-kennel targets start at CP3, and O11 rows with only a CP4 target are tracked at CP2", () => {
+    expect(targetFor(measure("o7_dark_dispositions"), "CP2")).toEqual({ target: { kind: "atLeast", value: 30 }, from: "CP3" });
+    expect(targetFor(measure("o11_autonomous_close_share"), "CP2")).toEqual({ target: { kind: "tracked" }, from: "CP2" });
+    expect(targetFor(measure("o11_autonomous_close_share"), "CP4")).toEqual({ target: { kind: "atLeast", value: 25 }, from: "CP4" });
+    expect(targetFor(measure("o11_agent_pr_latency_h"), "CP2")).toEqual({ target: { kind: "atMost", value: 48 }, from: "CP2" });
+  });
+
   it("uses the checkpoint's own target, else the next one's", () => {
     expect(targetFor(measure("o6_failing_sources"), "CP2")).toEqual({ target: { kind: "atMost", value: 10 }, from: "CP2" });
     expect(targetFor(measure("o6_failing_sources"), "CP1")).toEqual({ target: { kind: "atMost", value: 10 }, from: "CP2" });

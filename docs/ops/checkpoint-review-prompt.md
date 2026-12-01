@@ -49,6 +49,25 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
   for the same kennel.
 - **O1 (GSC) and O10 (Sentry):** only until the owner adds `GSC_SERVICE_ACCOUNT_JSON` (A7) and
   `SENTRY_READ_TOKEN` (A8); read them in Search Console and Sentry meanwhile.
+- **O11 rows the server can't see** (their note starts "filled in by the digest or checkpoint
+  review"). Write each as a number with how you got it, never an estimate passed off as a count:
+  - **Productive scheduled-task runs:** the last seven digests' "Productive runs, 7 days" line
+    (Automations section), or the scheduled-tasks tools' run history. A run is productive if it
+    reached its work phase or stopped for a reason its manual names (blocked on the owner, nothing
+    to do, held by an `onboarding-blocked` issue). A run that stalled on a permission prompt, was
+    denied by the classifier, failed its setup or preflight, or ended with no summary is not.
+    Give the total and each task, and name the unproductive runs with their cause. The server
+    can't count these: a stalled run leaves no trace it can see.
+  - **Avoidable owner touches:** sort the PRs in the "owner-approved labels" row. Keep: a migration
+    that updates or deletes, a schema change, a workflow change. Avoidable: an insert-only
+    migration, docs, one-adapter code. Re-labels are already counted on their own row.
+  - **Alarms caused by owner latency:** sort each alarm in the "lane:ops alarms" row by cause:
+    runtime (a task stalled, was denied or broke), owner latency (it waited on a label or on a red
+    check only the owner could clear), or a real fault.
+  - **Real alerts fixed with no session:** of the alerts WS4 classed REAL this week, the share whose
+    fix came from an agent PR (`audit-fix/`, `onboard/`), not an interactive session or a pause.
+  - **Owner prod commands:** the commands the owner ran against prod this week (migration dry runs
+    and resolves, backfill runs, admin-UI writes), from the week's session notes and digests.
 - **Dated checks marked "manual":** CP2's Vercel and Railway usage (`vercel` CLI usage, Railway
   MCP `get-service-metrics`), CP4's round close.
 

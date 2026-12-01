@@ -90,3 +90,34 @@ describe("prompts", () => {
     expect(MANUALS.get(task)).toContain("npx tsx scripts/scrub.ts");
   });
 });
+
+describe("the wrappers (system.md#the-wrappers)", () => {
+  const ROOT_BIN = "/Users/johnclem/Developer/hashtracks-agents/bin";
+  /** Clone tasks and the argument each passes to sync-clone.sh. */
+  const CLONE_TASKS = new Map([
+    ["hashtracks-audit-fixer", "audit-fixer"],
+    ["hashtracks-kennel-implement", "implementer"],
+    ["hashtracks-kennel-onboarding", "research"],
+  ]);
+  const lines = (text: string) => text.split("\n").map((line) => line.trim());
+
+  it.each([...CLONE_TASKS])("%s syncs its clone with sync-clone.sh alone on its line, in its prompt and its manual", (task, arg) => {
+    const call = `${ROOT_BIN}/sync-clone.sh ${arg}`;
+    expect(lines(prompts.get(task)!)).toContain(call);
+    expect(lines(MANUALS.get(task)!)).toContain(call);
+    for (const text of [prompts.get(task)!, MANUALS.get(task)!]) expect(text).not.toMatch(/git checkout -q -f --detach/);
+  });
+
+  it("system.md documents every wrapper the prompts call", () => {
+    expect(systemDoc).toContain("### The wrappers");
+    for (const wrapper of ["sync-clone.sh", "merge-handoff.sh"]) expect(systemDoc).toContain(`${ROOT_BIN}/${wrapper}`);
+  });
+
+  it("nothing runs the handoff merge script directly any more", () => {
+    for (const text of [...MANUALS.values(), ...prompts.values()]) expect(text).not.toMatch(/bash scripts\/onboarding-merge-handoff-pr\.sh/);
+  });
+
+  it("the fixer and implementer no longer borrow the owner's node_modules", () => {
+    for (const task of ["hashtracks-audit-fixer", "hashtracks-kennel-implement"]) expect(MANUALS.get(task)).not.toMatch(/ln -s "\$OWNER_NM"/);
+  });
+});
