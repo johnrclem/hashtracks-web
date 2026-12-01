@@ -175,6 +175,40 @@ describe("analyzeHealth", () => {
     expect(second.alerts.find(a => a.type === "FIELD_FILL_DROP")?.context).toMatchObject({ field: "location" });
   });
 
+  it("keeps an alternating small-sample drop (50%, 0%, 50%, 0%) raised at every scrape", async () => {
+    const healthy = { ...baselineEntries[0], eventsFound: 2, fillRateLocation: 100 };
+    const at = (rate: number) => ({ ...healthy, fillRateLocation: rate });
+    // Newest first: history before the current 0% scrape is 50, 0, 50, then healthy.
+    for (const [history, current] of [
+      [[at(50)], 0],
+      [[at(0), at(50)], 50],
+      [[at(50), at(0), at(50)], 0],
+    ] as const) {
+      mockScrapeLogFind.mockReset();
+      mockScrapeLogFind
+        .mockResolvedValueOnce([...history, ...Array.from({ length: 7 }, () => healthy)] as never)
+        .mockResolvedValueOnce([] as never);
+      const result = await analyzeHealth("src_1", "log_n", baseInput({
+        eventsFound: 2, fillRates: { ...baseFillRates, location: current },
+      }));
+      expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")?.context)
+        .toMatchObject({ field: "location", baselineAvg: 100, currentRate: current });
+    }
+  });
+
+  it("confirms a worsening small-sample drop (100% → 67% → 33%) on its second scrape", async () => {
+    const healthy = { ...baselineEntries[0], eventsFound: 3, fillRateLocation: 100 };
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind
+      .mockResolvedValueOnce([{ ...healthy, fillRateLocation: 67 }, ...Array.from({ length: 8 }, () => healthy)] as never)
+      .mockResolvedValueOnce([] as never);
+    const result = await analyzeHealth("src_1", "log_w", baseInput({
+      eventsFound: 3, fillRates: { ...baseFillRates, location: 33 },
+    }));
+    expect(result.alerts.find(a => a.type === "FIELD_FILL_DROP")?.context)
+      .toMatchObject({ field: "location", baselineAvg: 100, currentRate: 33 });
+  });
+
   it("keeps a persistent small-sample drop alerting against the baseline from before it began", async () => {
     // Ten healthy 3-event scrapes at 100% location, then 67% three times running:
     // the earlier 67% scrapes must not dilute the baseline below the 30pp gate.

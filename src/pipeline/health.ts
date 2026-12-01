@@ -219,25 +219,27 @@ function meanRate(logs: RecentLog[], dbKey: (typeof FILL_FIELDS)[number]["dbKey"
 
 /**
  * Baseline for a small-sample scrape: skip the leading run of scrapes that
- * already show the drop (had events, rate at or below the current one), so a
- * drop that persists is compared with the scrapes before it began instead of
- * eroding its own baseline. Returns null unless the previous scrape is in that
- * run, which is the two-scrape confirmation.
+ * already show the drop, so a drop that persists is compared with the scrapes
+ * before it began instead of eroding its own baseline. The run is the longest
+ * set of most recent scrapes that all had events and are each a drop against
+ * the scrapes after the run, so an alternating (50%, 0%) or worsening drop
+ * stays in one run. Returns null when even the previous scrape is not such a
+ * drop: that is the two-scrape confirmation.
  */
 function smallSampleBaseline(
   recentSuccessful: RecentLog[],
   dbKey: (typeof FILL_FIELDS)[number]["dbKey"],
-  currentRate: number,
 ): number | null {
-  let degraded = 0;
-  for (const log of recentSuccessful) {
-    const rate = log[dbKey];
-    if (log.eventsFound === 0 || rate == null || rate > currentRate) break;
-    degraded++;
+  for (let run = recentSuccessful.length - 1; run >= 1; run--) {
+    const baseline = meanRate(recentSuccessful.slice(run), dbKey);
+    if (baseline == null) continue;
+    const allDropped = recentSuccessful.slice(0, run).every((log) => {
+      const rate = log[dbKey];
+      return log.eventsFound > 0 && rate != null && isFillDrop(baseline, rate);
+    });
+    if (allDropped) return baseline;
   }
-  if (degraded === 0) return null;
-  const avg = meanRate(recentSuccessful.slice(degraded), dbKey);
-  return avg != null && isFillDrop(avg, recentSuccessful[0][dbKey] ?? 0) ? avg : null;
+  return null;
 }
 
 /**
@@ -260,7 +262,7 @@ function checkFieldFillDrops(
   for (const { key, dbKey } of FILL_FIELDS) {
     const currentRate = input.fillRates[key];
     const avgRate = smallSample
-      ? smallSampleBaseline(recentSuccessful, dbKey, currentRate)
+      ? smallSampleBaseline(recentSuccessful, dbKey)
       : meanRate(recentSuccessful, dbKey);
     if (avgRate == null || !isFillDrop(avgRate, currentRate)) continue;
     drops.push({ field: key, currentRate, baselineAvg: Math.round(avgRate) });
