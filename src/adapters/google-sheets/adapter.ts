@@ -8,8 +8,10 @@ import { safeFetch } from "../safe-fetch";
  * Titles starting with these verbs are instructions/notes, not event names.
  * Also hare-swap notes ("Formerly <hare>…", "Covering for <hare>") that
  * organizers type into the theme column. (#2857)
+ * Also reschedule notes ("Makeup trail for 8/17/26") that SeaMon typed into
+ * the theme cell of run #579.
  */
-const INSTRUCTION_TITLE_RE = /^(?:(?:bring|check|don['\u2019]t|remember|note|pack|wear|formerly)\b|covering\s+for\b)/i;
+const INSTRUCTION_TITLE_RE = /^(?:(?:bring|check|don['\u2019]t|remember|note|pack|wear|formerly)\b|covering\s+for\b|make[\s-]?up\s+trail\s+for\b)/i;
 
 /**
  * Detects all-lowercase single-token values that look like city/area
