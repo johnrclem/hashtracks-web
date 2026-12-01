@@ -351,13 +351,12 @@ async function watchdogAlarms(github: OpsGithub, now: Date, since: Date): Promis
     .filter((s) => s.hours > 0)
     .sort((a, b) => b.hours - a.hours);
   const hours = Math.round(spans.reduce((sum, s) => sum + s.hours, 0));
+  const spanList = spans.map((s) => `#${s.number} ${Math.round(s.hours)} h`).join(", ");
   const opened = alarms.filter((i) => i.createdAt >= since).sort((a, b) => a.number - b.number);
   return {
     o5_overdue_hours_week: {
       value: hours,
-      note: spans.length
-        ? `${spans.map((s) => `#${s.number} ${Math.round(s.hours)} h`).join(", ")} (from each alarm's filing, up to an hour after it went overdue)`
-        : "no watchdog alarm open in 7 days",
+      note: spans.length ? `${spanList} (from each alarm's filing, up to an hour after it went overdue)` : "no watchdog alarm open in 7 days",
     },
     o11_ops_alarms_week: { value: opened.length, display: numberList(opened) },
   };
