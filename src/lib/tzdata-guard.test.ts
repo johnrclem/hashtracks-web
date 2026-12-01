@@ -9,13 +9,11 @@ import {
   isTzdataCurrent,
   staleTzdataReason,
 } from "./tzdata-guard";
+import { stubRuntimeTzdata } from "@/test/stale-tzdata";
 
 const PROD_URL = "postgresql://user@db.example.com:5432/hashtracks";
-const realTz = Object.getOwnPropertyDescriptor(process.versions, "tz")!;
-const setRuntimeTzdata = (tz: string) => Object.defineProperty(process.versions, "tz", { ...realTz, value: tz });
 
 afterEach(() => {
-  Object.defineProperty(process.versions, "tz", realTz);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -82,7 +80,7 @@ describe("guardScriptWrites", () => {
 
   it("refuses writes and lets reads through with one warning, from a stale script runtime", async () => {
     asScript();
-    setRuntimeTzdata("2026a");
+    stubRuntimeTzdata("2026a");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const guarded = guardScriptWrites(client());
 
@@ -101,13 +99,13 @@ describe("guardScriptWrites", () => {
   });
 
   it.each([
-    ["a current runtime", () => setRuntimeTzdata("2026e")],
+    ["a current runtime", () => stubRuntimeTzdata("2026e")],
     ["a local database", () => vi.stubEnv("DATABASE_URL", "postgresql://me@localhost:5432/hashtracks_dev")],
     ["the Next.js server", () => vi.stubEnv("NEXT_RUNTIME", "nodejs")],
     ["Vercel", () => vi.stubEnv("VERCEL", "1")],
   ])("leaves the client alone on %s", (_, arrange) => {
     asScript();
-    setRuntimeTzdata("2026a");
+    stubRuntimeTzdata("2026a");
     arrange();
     const base = client();
     expect(guardScriptWrites(base)).toBe(base);

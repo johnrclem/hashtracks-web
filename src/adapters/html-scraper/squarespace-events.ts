@@ -254,15 +254,6 @@ function composeLocationStreet(loc: SquarespaceLocation): string | undefined {
 }
 
 /**
- * Extract local "HH:MM" 24h time from an absolute epoch-ms instant in the
- * given IANA timezone. Returns undefined if the timezone is invalid or the
- * timestamp is degenerate.
- */
-function formatLocalTime(epochMs: number, timezone: string): string | undefined {
-  return localDateTimeInZone(new Date(epochMs), timezone)?.time;
-}
-
-/**
  * Resolve `endDate` (different day) vs `endTime` (same day) from a
  * Squarespace event's `endDate` epoch. Extracted from
  * `parseSquarespaceEvent` so the parser stays under Sonar S3776's
@@ -281,10 +272,9 @@ function resolveEndDateOrTime(
   if (typeof endMs !== "number" || !Number.isFinite(endMs) || endMs <= startMs) {
     return {};
   }
-  const endYmd = formatYmdInTimezone(new Date(endMs), timezone);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(endYmd)) return {};
-  if (endYmd > startDate) return { endDate: endYmd };
-  return { endTime: formatLocalTime(endMs, timezone) };
+  const end = localDateTimeInZone(new Date(endMs), timezone);
+  if (!end) return {};
+  return end.date > startDate ? { endDate: end.date } : { endTime: end.time };
 }
 
 /**
@@ -310,8 +300,10 @@ export function parseSquarespaceEvent(
     return null;
   }
 
-  const date = formatYmdInTimezone(new Date(startMs), timezone);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  // The local date and time, with the tzdata patches (#3084).
+  const start = localDateTimeInZone(new Date(startMs), timezone);
+  if (!start) return null;
+  const { date } = start;
 
   // Multi-day events (campouts spanning Friday → Sunday) emit `endDate`;
   // same-day events emit `endTime` instead so the EventCard renders
@@ -357,7 +349,7 @@ export function parseSquarespaceEvent(
     locationStreet: street,
     latitude,
     longitude,
-    startTime: formatLocalTime(startMs, timezone),
+    startTime: start.time,
     endTime,
     sourceUrl: resolveEventUrl(baseUrl, event.fullUrl),
     ...(defaultPinRejected ? { dropCachedCoords: true } : {}),

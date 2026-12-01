@@ -35,6 +35,17 @@ const TZDATA_PATCHES: readonly TzdataPatch[] = [
 /** Six weeks after the change: past it, a runtime without the rule shows the old offset. */
 const PATCH_PROBE_DELAY_MS = 42 * DAY_MS;
 
+/** Whether the runtime lacks each patch's rule; a runtime's tzdata doesn't change, so probe once. */
+const runtimeLacksPatch = new WeakMap<TzdataPatch, boolean>();
+function runtimeLacks(patch: TzdataPatch): boolean {
+    let lacks = runtimeLacksPatch.get(patch);
+    if (lacks === undefined) {
+        lacks = tzOffset(patch.zone, new Date(patch.fromUtcMs + PATCH_PROBE_DELAY_MS)) !== patch.offsetMinutes;
+        runtimeLacksPatch.set(patch, lacks);
+    }
+    return lacks;
+}
+
 /**
  * The patched offset of `timeZone` at `instantMs`, or undefined when no patch
  * applies (the runtime already has the rule, or none covers that instant).
@@ -47,8 +58,7 @@ export function tzdataPatchOffset(
 ): number | undefined {
     for (const patch of patches) {
         if (patch.zone !== timeZone || Number.isNaN(instantMs) || instantMs < patch.fromUtcMs) continue;
-        const runtimeOffset = tzOffset(patch.zone, new Date(patch.fromUtcMs + PATCH_PROBE_DELAY_MS));
-        if (runtimeOffset !== patch.offsetMinutes) return patch.offsetMinutes;
+        if (runtimeLacks(patch)) return patch.offsetMinutes;
     }
     return undefined;
 }
@@ -96,8 +106,6 @@ export function composeUtcStart(
     return new Date(Math.round(wallMs - (useAfter ? after : before) * MINUTE_MS));
 }
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
-
 /**
  * The local date ("YYYY-MM-DD") and wall-clock time ("HH:MM") of `instant` in
  * `timezone`: the inverse of composeUtcStart, with the same tzdata patches.
@@ -121,11 +129,8 @@ export function localDateTimeInZone(
     if (Number.isNaN(offset)) return null;
     // The local wall-clock time, written as if it were UTC. An offset with
     // seconds (local mean time) loses them when the minutes are read, as in Intl.
-    const wall = new Date(instantMs + Math.round(offset * MINUTE_MS));
-    return {
-        date: `${String(wall.getUTCFullYear()).padStart(4, "0")}-${pad2(wall.getUTCMonth() + 1)}-${pad2(wall.getUTCDate())}`,
-        time: `${pad2(wall.getUTCHours())}:${pad2(wall.getUTCMinutes())}`,
-    };
+    const wall = new Date(instantMs + Math.round(offset * MINUTE_MS)).toISOString();
+    return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
 }
 
 /**

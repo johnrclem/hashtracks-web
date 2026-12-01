@@ -1340,8 +1340,8 @@ interface GCalListResponse {
   error?: { code: number; message: string };
 }
 
-// Invalid zones already reported, so a bad config warns once per process,
-// not once per event.
+// Invalid zones already reported: a bad config warns once per process and
+// later events skip straight to raw-slice.
 const warnedInvalidTimezones = new Set<string>();
 
 /**
@@ -1355,15 +1355,13 @@ function extractDateTimeWithTimezone(
   timezone: string,
 ): { dateISO: string; startTime: string } | null {
   const date = new Date(dateTime);
-  if (Number.isNaN(date.getTime())) return null;
+  if (Number.isNaN(date.getTime()) || warnedInvalidTimezones.has(timezone)) return null;
   const local = localDateTimeInZone(date, timezone);
   if (!local) {
     // Durable config error (invalid IANA name): the admin validator catches
     // new edits, but seed/DB rows could still slip through.
-    if (!warnedInvalidTimezones.has(timezone)) {
-      warnedInvalidTimezones.add(timezone);
-      console.warn(`[gcal-adapter] Invalid timezone "${timezone}" — falling back to raw-slice extraction`);
-    }
+    warnedInvalidTimezones.add(timezone);
+    console.warn(`[gcal-adapter] Invalid timezone "${timezone}" — falling back to raw-slice extraction`);
     return null;
   }
   return { dateISO: local.date, startTime: local.time };

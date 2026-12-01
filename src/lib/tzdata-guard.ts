@@ -23,8 +23,9 @@ export function isLocalDatabaseUrl(url: string): boolean {
 /**
  * Why a one-shot script on this runtime must not write to `databaseUrl`, or
  * null when it may: a local database, or tzdata as new as prod's. Code that
- * converts times without src/lib/timezone.ts (SQL, a script's own Intl)
- * would disagree with prod on an older runtime.
+ * converts times in Node without src/lib/timezone.ts (a script's own Intl or
+ * date-fns tz) would disagree with prod on an older runtime. SQL `AT TIME
+ * ZONE` uses Postgres's tzdata, which this can't check (prod-data-ops.md).
  */
 export function staleTzdataReason(
     databaseUrl: string | undefined,

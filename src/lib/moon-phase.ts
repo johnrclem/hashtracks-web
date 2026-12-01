@@ -17,6 +17,7 @@
  */
 
 import SunCalc from "suncalc";
+import { getTodayUtcNoon } from "@/lib/date";
 import { composeUtcStart } from "@/lib/timezone";
 
 /**
@@ -119,6 +120,5 @@ function addUtcDays(d: Date, days: number): Date {
  * (Kathmandu UTC+5:45) and the tzdata patches (#3084).
  */
 function localNoonInTimezoneMs(date: Date, timezone: string): number {
-  const utcNoonMs = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12);
-  return composeUtcStart(new Date(utcNoonMs), "12:00", timezone)?.getTime() ?? utcNoonMs;
+  return composeUtcStart(date, "12:00", timezone)?.getTime() ?? getTodayUtcNoon(date);
 }

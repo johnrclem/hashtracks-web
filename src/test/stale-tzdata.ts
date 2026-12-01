@@ -10,6 +10,18 @@
  * formatters per zone.
  */
 
+import { onTestFinished } from "vitest";
+
+const runtimeTzdata = Object.getOwnPropertyDescriptor(process.versions, "tz")!;
+
+/** Make `process.versions.tz` report `tz` until the current test ends. */
+export function stubRuntimeTzdata(tz: string): void {
+  Object.defineProperty(process.versions, "tz", { ...runtimeTzdata, value: tz });
+  onTestFinished(() => {
+    Object.defineProperty(process.versions, "tz", runtimeTzdata);
+  });
+}
+
 type Window = readonly [fromUtcMs: number, toUtcMs: number];
 
 const STALE_WINTERS: Record<string, { standardZone: string; windows: readonly Window[] }> = {
