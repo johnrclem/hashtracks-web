@@ -31,6 +31,15 @@ export function kennelPageEventWhere(
   return { eventKennels: { some: { kennelId } }, ...(options?.ignoreStop ? withoutStop : VISIBLE_EVENT) };
 }
 
+/**
+ * What the kennel page itself shows: `kennelPageEventWhere` plus the page's
+ * schedule-only display horizon (D5). Shared with the outreach kit script so
+ * its run counts match the page.
+ */
+export function kennelPageVisibleWhere(kennelId: string, today: Date): Prisma.EventWhereInput {
+  return { AND: [kennelPageEventWhere(kennelId), withinScheduleOnlyDisplayHorizon(today)] };
+}
+
 export async function getKennelPageEvents(kennelId: string) {
   return prisma.event.findMany({
     // #1023 step 5: filter via EventKennel join so co-host events
@@ -45,7 +54,7 @@ export async function getKennelPageEvents(kennelId: string) {
     // pollute other kennel pages with parents they don't host.
     // The page (not kennelPageEventWhere, which the backfill checks share)
     // hides schedule-only runs past the display horizon (D5).
-    where: { AND: [kennelPageEventWhere(kennelId), withinScheduleOnlyDisplayHorizon(new Date(getTodayUtcNoon()))] },
+    where: kennelPageVisibleWhere(kennelId, new Date(getTodayUtcNoon())),
     include: {
       kennel: {
         select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true },
