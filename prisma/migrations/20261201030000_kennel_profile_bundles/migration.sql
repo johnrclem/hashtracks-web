@@ -186,4 +186,18 @@ SET
 WHERE "kennelCode" = 'bfmh3'
   AND ("facebookUrl" IS NULL);
 
+-- Rule labels that only restate a fortnightly rule's cadence ("Biweekly Saturday"): the profile now
+-- renders "Every other Saturday", so the label would repeat it. Mirrored in seed-data.
+UPDATE "ScheduleRule" AS r
+SET label = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM "Kennel" AS k
+WHERE k.id = r."kennelId"
+  AND (k."kennelCode", r.rrule, r.label) IN (
+    ('hch3', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=SA', 'Biweekly Saturday'),
+    ('mush3', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=FR', 'Fortnightly Friday'),
+    ('yh3', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=SU', 'Fortnightly Sunday'),
+    ('blhhh', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=SA', 'Fortnightly Saturday'),
+    ('ch3-gb', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=SU', 'Alternate Sundays')
+  );
+
 COMMIT;

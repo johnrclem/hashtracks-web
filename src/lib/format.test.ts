@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  scheduleInSentence,
   formatTime,
   formatTimeCompact,
   participationLevelLabel,
@@ -268,27 +269,12 @@ describe("formatSchedule", () => {
       );
     });
 
-    it("drops a label that only restates the cadence", () => {
-      for (const label of ["Biweekly Saturday", "Fortnightly Saturday", "Alternate Saturdays", "Bi-weekly saturday"]) {
-        expect(
-          formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", startTime: "14:00", label }] }),
-        ).toBe("Every other Saturday at 2:00 PM");
-      }
-    });
-
-    it("keeps a label that adds something", () => {
+    it("keeps a rule's label", () => {
       expect(
         formatSchedule({
           scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH", startTime: "18:30", label: "Alternate Thursday city social (TITs)" }],
         }),
       ).toBe("Every other Thursday at 6:30 PM (Alternate Thursday city social (TITs))");
-      expect(
-        formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", label: "Biweekly Sunday" }] }),
-      ).toBe("Every other Saturday (Biweekly Sunday)");
-      // A weekly rule keeps a cadence label: it is the only sign the data disagrees.
-      expect(
-        formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA", label: "Biweekly Saturday" }] }),
-      ).toBe("Saturdays (Biweekly Saturday)");
     });
 
     it("renders seasonal hint with month range", () => {
@@ -852,5 +838,19 @@ describe("CADENCE sentinel day + frequency stay in lockstep (#2310 adversarial-r
 
   it("contributes Monthly to the frequency facet", () => {
     expect(collectKennelFrequencies(sentinelOnlyKennel)).toEqual(["Monthly"]);
+  });
+});
+
+describe("scheduleInSentence", () => {
+  it("lowercases 'Every' at the start of each slot", () => {
+    expect(scheduleInSentence("Every other Monday at 7:30 PM")).toBe("every other Monday at 7:30 PM");
+    expect(scheduleInSentence("Wednesdays at 6:30 PM / Every other Saturday at 2:00 PM")).toBe(
+      "Wednesdays at 6:30 PM / every other Saturday at 2:00 PM",
+    );
+  });
+
+  it("leaves other schedules alone", () => {
+    expect(scheduleInSentence("1st Saturday, every other month")).toBe("1st Saturday, every other month");
+    expect(scheduleInSentence("Mondays at 7:00 PM")).toBe("Mondays at 7:00 PM");
   });
 });

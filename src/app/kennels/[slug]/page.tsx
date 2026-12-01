@@ -4,7 +4,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getKennelPageEvents, countKennelPageEvents } from "@/lib/kennel-page-events";
 import { toSlug } from "@/lib/kennel-utils";
-import { formatSchedule, stripMarkdown } from "@/lib/format";
+import { formatSchedule, scheduleInSentence, stripMarkdown } from "@/lib/format";
 import { SCHEDULE_RULES_SELECT } from "@/lib/schedule-season";
 import { getOrCreateUser } from "@/lib/auth";
 import { Users } from "lucide-react";
@@ -78,7 +78,7 @@ export async function generateMetadata({
     parts.push(kennel.fullName);
   }
   const schedule = formatSchedule(kennel);
-  if (schedule) parts.push(`Runs ${schedule.replace(/^Every /, "every ")}`);
+  if (schedule) parts.push(`Runs ${scheduleInSentence(schedule)}`);
   if (kennel.foundedYear) parts.push(`Founded ${kennel.foundedYear}`);
   if (kennel.description) parts.push(stripMarkdown(kennel.description));
   const raw = parts.join(". ") || `${kennel.shortName} on HashTracks`;

@@ -2298,7 +2298,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Every other Saturday at 2 PM, year-round, around Killeen / Fort Cavazos / Temple / Belton.",
       scheduleRules: [
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-11-14", startTime: "14:00", label: "Biweekly Saturday", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-11-14", startTime: "14:00", displayOrder: 0 },
       ],
       foundedYear: 2001, // hch3.net/hashhistory.htm "founded the Hill Country H3 on 02 Feb 01"; Half-Mind #448 agrees
       logoUrl: "/kennel-logos/hch3.png", // self-hosted from hch3.net/images/HCH gunbunny patch.png; magic bytes confirmed PNG
@@ -6833,7 +6833,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Every second Friday, late afternoon. All meets require prior registration.",
       scheduleRules: [
         // anchorDate = meet #77 (28 Aug 2026); the Diary's 25 Sep … 20 Nov dates follow this phase.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", anchorDate: "2026-08-28", label: "Fortnightly Friday" },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", anchorDate: "2026-08-28" },
       ],
       hashCash: "BYOB", // /mush3-meets/: "Meets are BYOB … Food may be provided occasionally at a nominal cost"
       dogFriendly: true, // /mush3-meets/: "Dogs are also usually welcome, however please check in advance …"
@@ -7181,7 +7181,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM", scheduleFrequency: "Biweekly",
       scheduleRules: [
         // anchorDate 2026-09-20 = run #2209 (a confirmed fortnightly Sunday); INTERVAL=2 needs a phase anchor.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-09-20", label: "Fortnightly Sunday" },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-09-20" },
       ],
       foundedYear: 1981, // run #1500 = 30th anniversary, 22 Jan 2011 (kennel blog)
       hashCash: "£1.50 (visitors; members free)", // HC EventPriceForMembers 0 / NonMembers 1.5
@@ -7303,7 +7303,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [
         // MEDIUM: fortnightly since 2026-10-17 (10-17, 10-31, 11-14), but the phase shifted in Sep 2026.
         // anchorDate 2026-10-31 = a confirmed run; INTERVAL=2 needs a phase anchor.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", confidence: "MEDIUM", startTime: "17:00", anchorDate: "2026-10-31", label: "Fortnightly Saturday" },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", confidence: "MEDIUM", startTime: "17:00", anchorDate: "2026-10-31" },
       ],
       // hashCash omitted — HC "5 TL" is implausible for a run fee; foundedYear unverifiable.
       facebookUrl: "https://www.facebook.com/IncirlikH3/", // FB page "Incirlik Hash House Harriers"
@@ -7861,7 +7861,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Biweekly",
       scheduleRules: [
         // INTERVAL=2 needs an anchor for phase: 2026-10-18 is Run 1096.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-10-18", label: "Alternate Sundays", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-10-18", displayOrder: 0 },
       ],
       description:
         "Chichester Hash House Harriers — a small group of runners and walkers hashing the South West Sussex " +

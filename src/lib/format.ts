@@ -318,6 +318,14 @@ export function formatSchedule(kennel: {
   return parts.length ? parts.join(" ") : null;
 }
 
+/**
+ * A schedule string for use mid-sentence ("Runs every other Monday at 7:30 PM"):
+ * `formatSchedule` starts fortnightly slots with a capital "Every".
+ */
+export function scheduleInSentence(schedule: string): string {
+  return schedule.replace(/(^| \/ )Every /g, "$1every ");
+}
+
 function formatScheduleRules(rules: ScheduleSlot[]): string | null {
   const ordered = [...rules].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
   const rendered = ordered.map(formatScheduleSlot).filter((s): s is string => s !== null);
@@ -353,9 +361,7 @@ function formatScheduleSlot(slot: ScheduleSlot): string | null {
   const head = dayLabel
     ? [dayLabel, timeText ? `at ${timeText}` : null].filter(Boolean).join(" ")
     : null;
-  // "Every other Saturday" already says what a "Biweekly Saturday" label would.
-  const label = dayLabel?.startsWith("Every other") && labelRestatesCadence(slot.label, dayLabel) ? null : slot.label;
-  const seasonHint = formatSeasonHint(label, slot.validFrom, slot.validUntil);
+  const seasonHint = formatSeasonHint(slot.label, slot.validFrom, slot.validUntil);
   if (!head && !seasonHint) return null;
   if (head && seasonHint) return `${head} (${seasonHint})`;
   return head || seasonHint;
@@ -401,21 +407,6 @@ function withMonthInterval(text: string, interval: number): string {
   if (interval === 2) return `${text}, every other month`;
   if (interval > 2) return `${text}, every ${interval} months`;
   return text;
-}
-
-const CADENCE_WORDS = new Set(["biweekly", "bi-weekly", "fortnightly", "alternate", "every other"]);
-
-/**
- * True when a rule's label only restates the cadence and day the RRULE already
- * renders ("Biweekly Saturday", "Fortnightly Friday", "Alternate Sundays").
- * Labels that add anything else ("Summer Monday evenings") are kept.
- */
-function labelRestatesCadence(label: string | null | undefined, dayLabel: string): boolean {
-  const words = label?.trim().toLowerCase().split(/\s+/) ?? [];
-  if (words.length < 2) return false;
-  const day = words.at(-1)!.replace(/s$/, "");
-  const cadence = words.slice(0, -1).join(" ");
-  return CADENCE_WORDS.has(cadence) && dayLabel.toLowerCase().includes(day);
 }
 
 /**
