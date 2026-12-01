@@ -62,6 +62,7 @@ import {
   clearResolverCache,
   describeUnmatched,
   mapKennelTagForSource,
+  primeSourceKennelCodes,
   resolveKennelTag,
   resolveKennelTags,
 } from "./kennel-resolver";
@@ -243,5 +244,37 @@ describe("resolveKennelTags", () => {
       { kennelId: null, matched: false },
       { kennelId: "a", matched: true },
     ]);
+  });
+});
+
+describe("primeSourceKennelCodes", () => {
+  it("answers a linked kennel's own code (any case) without a query, as the scoped lookup would", async () => {
+    db.kennels = [kennel({ id: "k1", kennelCode: "ch3", sources: ["src_1"] })];
+    primeSourceKennelCodes("src_1", [{ id: "k1", kennelCode: "ch3" }]);
+
+    expect(await resolveKennelTag(" CH3 ", "src_1")).toEqual({ kennelId: "k1", matched: true });
+    expect(prisma.kennel.findMany).not.toHaveBeenCalled();
+  });
+
+  it("only seeds the source it was given", async () => {
+    db.kennels = [kennel({ id: "k1", kennelCode: "ch3", sources: ["src_1"] })];
+    primeSourceKennelCodes("src_1", [{ id: "k1", kennelCode: "ch3" }]);
+
+    await resolveKennelTag("ch3", "src_2");
+    expect(prisma.kennel.findMany).toHaveBeenCalled();
+  });
+
+  it("leaves codes that are ILIKE patterns or shared case-insensitively to the normal lookup", async () => {
+    primeSourceKennelCodes("src_1", [
+      { id: "k1", kennelCode: "a_b" },
+      { id: "k2", kennelCode: "dup" },
+      { id: "k3", kennelCode: "DUP" },
+    ]);
+
+    for (const tag of ["a_b", "dup"]) {
+      vi.mocked(prisma.kennel.findMany).mockClear();
+      await resolveKennelTag(tag, "src_1");
+      expect(prisma.kennel.findMany).toHaveBeenCalled();
+    }
   });
 });
