@@ -73,10 +73,14 @@ describe("evaluate", () => {
     expect(row(rows, "o10_ruleset_on")).toMatchObject({ status: "n/a" });
   });
 
-  it("judges relative targets against this week's inflow and last week's value", () => {
+  it("tracks O3's closes at CP4 instead of judging them against inflow", () => {
+    expect(row(evaluate(values, "CP4", null), "o3_defects_closed_week")).toMatchObject({ status: "tracked" });
+  });
+
+  it("judges relative targets against last week's value", () => {
     const rows = evaluate(values, "CP4", { o3_open_defects: { value: 118 } });
-    expect(row(rows, "o3_defects_closed_week")).toMatchObject({ status: "missed", target: "≥ this week's inflow" });
     expect(row(rows, "o3_open_defects")).toMatchObject({ status: "missed", target: "below last week" });
+    expect(row(evaluate(values, "CP4", { o3_open_defects: { value: 125 } }), "o3_open_defects")).toMatchObject({ status: "met" });
     expect(row(evaluate(values, "CP4", null), "o3_open_defects")).toMatchObject({ status: "unjudged" });
   });
 });

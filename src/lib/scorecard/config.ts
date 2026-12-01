@@ -74,7 +74,9 @@ export const MEASURES: readonly Measure[] = [
   // O3 Repair catches up
   { id: "o3_defects_closed_week", objective: "O3", label: "lane:defect closed as completed, 7 days", baseline: "5", targets: {
     CP2: atLeast(15),
-    CP4: { kind: "relative", describe: "≥ this week's inflow", judge: (v, values) => (values.o3_defects_opened_week?.value == null ? null : v >= values.o3_defects_opened_week.value) },
+    // Tracked, not "≥ this week's inflow" (owner, 1 Dec 2026): WS-DS repairs shared-cause clusters only, so
+    // closes can't match inflow by design. O3 at CP4 is judged by o3_open_defects falling and O11's autonomous share.
+    CP4: tracked,
   } },
   { id: "o3_defects_opened_week", objective: "O3", label: "lane:defect opened, 7 days (inflow)", baseline: "~33", targets: { CP2: tracked, CP4: tracked } },
   { id: "o3_open_defects", objective: "O3", label: "Open lane:defect", baseline: "115", targets: {
