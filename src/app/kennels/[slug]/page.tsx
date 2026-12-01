@@ -145,11 +145,11 @@ export default async function KennelDetailPage({
   const [user, events, parentKennel, howWeKnow] = await Promise.all([
     getOrCreateUser(),
     getKennelPageEvents(kennel.id),
-    // Skip hidden parents — linking would 404. Card falls back to raw text.
+    // Hidden parents too: the card shows their name without a link (#3152).
     kennel.parentKennelCode
-      ? prisma.kennel.findFirst({
-          where: { kennelCode: kennel.parentKennelCode, isHidden: false },
-          select: { slug: true, shortName: true },
+      ? prisma.kennel.findUnique({
+          where: { kennelCode: kennel.parentKennelCode },
+          select: { slug: true, shortName: true, isHidden: true },
         })
       : Promise.resolve(null),
     // Evidence already came with the kennel; a failure renders the section empty.
