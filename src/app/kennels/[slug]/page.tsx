@@ -28,6 +28,7 @@ import { FadeInSection } from "@/components/home/HeroAnimations";
 import { buildKennelJsonLd, buildBreadcrumbJsonLd, safeJsonLd, kennelRobots } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/site-url";
 import { ShareButton } from "@/components/shared/ShareButton";
+import { kennelOutreachUrl } from "@/lib/outreach";
 import { eventEndMs } from "@/lib/event-filters";
 
 /**
@@ -362,7 +363,7 @@ export default async function KennelDetailPage({
                 isAuthenticated={!!user}
               />
               <ShareButton
-                url={`${baseUrl}/kennels/${kennel.slug}`}
+                url={kennelOutreachUrl(kennel.slug, "share", baseUrl)}
                 title={`${kennel.shortName} · HashTracks`}
               />
             </div>
