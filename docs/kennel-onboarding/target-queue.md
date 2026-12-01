@@ -23,7 +23,9 @@ Manneke Piss = `bmph3`).
 > Cooperative: John can reorder, add, or strike rows anytime. The daily run respects the current
 > top `queued` row.
 
-**Latest top-line (2026-11-29 — DA2B history backfill, Plymouth, England):** ✅ handed off (`handoffs/2026-11-29-da2b-history.md`) from `onboarding-candidate` issue #2947, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 90 evidence-backed runs 2007-06-02 → 2021-10-02 (Sites archive list, Blogger feed, blog `/p/words.html`, calendar rows with detail) for the live `da2b`; calendar `vytbc` placeholders and ~25 unrecoverable runs (#20-#44) deliberately excluded. Queue unchanged; refill still owed.
+**Latest top-line (2026-12-01 — Agana H3 history backfill, Guam):** ✅ handed off (`handoffs/2026-12-01-ah3-gu-history.md`) from `onboarding-candidate` issue #2961, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 107 runs 2023-01-07 → 2024-12-28 (two tabs of the kennel's published sheet; the issue saw only 65) for the live `ah3-gu`. The newer 2025-2026 rows live only in a Wix Table Master iframe and are listed as a follow-up.
+
+**Prior top-line (2026-11-29 — DA2B history backfill, Plymouth, England):** ✅ handed off (`handoffs/2026-11-29-da2b-history.md`) from `onboarding-candidate` issue #2947, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 90 evidence-backed runs 2007-06-02 → 2021-10-02 (Sites archive list, Blogger feed, blog `/p/words.html`, calendar rows with detail) for the live `da2b`; calendar `vytbc` placeholders and ~25 unrecoverable runs (#20-#44) deliberately excluded. Queue unchanged; refill still owed.
 
 **Prior top-line (2026-11-19 — City of Exeter H3 Hash Diary calendar, Exeter, England):** ✅ handed off (`handoffs/2026-11-19-coeh3-calendar.md`) from `onboarding-candidate` issue #2911, not from this queue. Source-add, config-only `GOOGLE_CALENDAR` for the already-live `coeh3` (6 upcoming Nov 22 → Dec 27; 123 calendar-only past dates, 196 shared with the blog backfill); one-shot wide pass, recurring `scrapeDays` 365. Queue unchanged: `queued` rows still ≤ 5 (refill owed, not done this run).
 
