@@ -15,7 +15,7 @@ import { onTestFinished } from "vitest";
 const runtimeTzdata = Object.getOwnPropertyDescriptor(process.versions, "tz")!;
 
 /** Make `process.versions.tz` report `tz` until the current test ends. */
-export function stubRuntimeTzdata(tz: string): void {
+export function stubRuntimeTzdata(tz: string | undefined): void {
   Object.defineProperty(process.versions, "tz", { ...runtimeTzdata, value: tz });
   onTestFinished(() => {
     Object.defineProperty(process.versions, "tz", runtimeTzdata);

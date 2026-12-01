@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import pg from "pg";
 import { createScriptPool, scriptSslConfig } from "./db-pool";
 import { stubRuntimeTzdata } from "@/test/stale-tzdata";
 
@@ -36,9 +37,12 @@ describe("createScriptPool on a runtime with old tzdata (#3084)", () => {
   it("opens a pool for a local database or on a current runtime", async () => {
     vi.stubEnv("DATABASE_URL", "postgresql://me@localhost:5432/hashtracks_dev");
     stubRuntimeTzdata("2026a");
-    await createScriptPool().end();
+    const local = createScriptPool();
     vi.stubEnv("DATABASE_URL", PROD_URL);
     stubRuntimeTzdata("2026e");
-    await createScriptPool().end();
+    const current = createScriptPool();
+    expect(local).toBeInstanceOf(pg.Pool);
+    expect(current).toBeInstanceOf(pg.Pool);
+    await Promise.all([local.end(), current.end()]);
   });
 });

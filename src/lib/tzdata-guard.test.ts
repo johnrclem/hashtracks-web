@@ -28,13 +28,19 @@ describe("isTzdataCurrent", () => {
     ["2025b", false],
     ["", false],
     ["unknown", false],
-    [undefined, false],
   ])("%s → %s", (tz, expected) => {
     expect(isTzdataCurrent(tz)).toBe(expected);
   });
 
   // Prod (Vercel, Node 24.x) has 2026c or newer; CI pins the same major so
   // the tests run on the zone rules prod writes with.
+  it("defaults to the runtime's tzdata, and a runtime without one is not current", () => {
+    stubRuntimeTzdata("2026e");
+    expect(isTzdataCurrent()).toBe(true);
+    stubRuntimeTzdata(undefined);
+    expect(isTzdataCurrent()).toBe(false);
+  });
+
   it.runIf(process.env.CI)(`CI's runtime has tzdata ${MIN_TZDATA} or newer, like prod`, () => {
     expect(isTzdataCurrent()).toBe(true);
   });
