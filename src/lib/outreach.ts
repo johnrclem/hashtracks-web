@@ -12,7 +12,7 @@
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 
 export const OUTREACH_CAMPAIGN = "outreach-2026-12";
-export const OUTREACH_SOURCE = "kennel";
+const OUTREACH_SOURCE = "kennel";
 
 /**
  * - `badge`: the badge on the kennel's own website
@@ -26,7 +26,12 @@ export const BADGE_SVG_PATH = "/badge/find-our-runs.svg";
 export const BADGE_PNG_PATH = "/badge/find-our-runs.png";
 export const BADGE_WIDTH = 152;
 export const BADGE_HEIGHT = 44;
-export const BADGE_ALT = "Find our runs on HashTracks";
+const BADGE_ALT = "Find our runs on HashTracks";
+
+/** The kennel page URL, untagged. Defaults to the production site. */
+export function kennelPageUrl(slug: string, baseUrl: string = DEFAULT_SITE_URL): string {
+  return new URL(`/kennels/${encodeURIComponent(slug)}`, baseUrl).href;
+}
 
 /** The kennel page URL tagged for the outreach campaign. Defaults to the production site. */
 export function kennelOutreachUrl(
@@ -34,7 +39,7 @@ export function kennelOutreachUrl(
   medium: OutreachMedium,
   baseUrl: string = DEFAULT_SITE_URL,
 ): string {
-  const url = new URL(`/kennels/${encodeURIComponent(slug)}`, baseUrl);
+  const url = new URL(kennelPageUrl(slug, baseUrl));
   url.searchParams.set("utm_source", OUTREACH_SOURCE);
   url.searchParams.set("utm_medium", medium);
   url.searchParams.set("utm_campaign", OUTREACH_CAMPAIGN);

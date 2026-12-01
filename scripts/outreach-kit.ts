@@ -13,11 +13,11 @@
  */
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@/generated/prisma/client";
+import { PrismaClient, type Prisma } from "@/generated/prisma/client";
 import { createScriptPool } from "./lib/db-pool";
-import { kennelPageEventWhere } from "@/lib/kennel-page-events";
+import { addDays, fmtDate } from "./lib/audit-shared";
+import { kennelPageVisibleWhere } from "@/lib/kennel-page-events";
 import { getTodayUtcNoon } from "@/lib/date";
-import { withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 import {
   BADGE_PNG_PATH,
@@ -25,23 +25,24 @@ import {
   OUTREACH_CAMPAIGN,
   badgeSnippetHtml,
   kennelOutreachUrl,
+  kennelPageUrl,
 } from "@/lib/outreach";
 
 const WINDOW_DAYS = 60;
-const DAY_MS = 86_400_000;
+
+const KENNEL_SELECT = {
+  id: true, slug: true, shortName: true, fullName: true,
+  website: true, facebookUrl: true, isHidden: true, listingOnly: true,
+} as const;
+
+type KennelRow = Prisma.KennelGetPayload<{ select: typeof KENNEL_SELECT }>;
 
 interface KennelKit {
   input: string;
-  slug: string;
-  shortName: string;
-  fullName: string;
-  website: string | null;
-  facebookUrl: string | null;
-  hidden: boolean;
-  listingOnly: boolean;
-  upcoming: number;
-  upcomingFromSources: number;
-  nextRun: Date | null;
+  kennel: KennelRow;
+  /** Upcoming runs in the window, as the kennel page shows them, earliest first. */
+  events: { date: Date; isScheduleOnly: boolean }[];
+  warnings: string[];
 }
 
 function parseArgs(argv: string[]): { inputs: string[]; from: string } {
@@ -50,19 +51,17 @@ function parseArgs(argv: string[]): { inputs: string[]; from: string } {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--from") from = argv[++i] ?? from;
-    else if (arg.startsWith("--from=")) from = arg.slice("--from=".length);
     else inputs.push(...arg.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
   }
   return { inputs: [...new Set(inputs)], from };
 }
 
-function outreachNote(kit: KennelKit, from: string): string {
-  const link = kennelOutreachUrl(kit.slug, "link");
+function outreachNote(shortName: string, link: string, from: string): string {
   return [
-    `Hi ${kit.shortName} mismanagement,`,
+    `Hi ${shortName} mismanagement,`,
     "",
     `I run HashTracks (hashtracks.xyz), a free site where hashers find upcoming runs near home or when they travel. ` +
-      `${kit.shortName}'s runs are already listed there: ${link}`,
+      `${shortName}'s runs are already listed there: ${link}`,
     "",
     `Would you share that link with your members, or add the small "Find our runs on HashTracks" badge below to your website? ` +
       `If anything on the page is wrong or missing, reply and I'll fix it.`,
@@ -72,43 +71,45 @@ function outreachNote(kit: KennelKit, from: string): string {
   ].join("\n");
 }
 
-function warnings(kit: KennelKit): string[] {
+function warningsFor(kennel: KennelRow, upcoming: number, fromSources: number): string[] {
   const out: string[] = [];
-  if (kit.hidden) out.push("Hidden kennel: the page 404s. Don't send.");
-  if (kit.listingOnly) out.push("Listing-only kennel: no runs on the page.");
-  if (kit.upcoming === 0) out.push(`No upcoming runs in the next ${WINDOW_DAYS} days. Check the page before sending.`);
-  else if (kit.upcomingFromSources === 0) out.push("Every upcoming run is a schedule projection, none from a live source.");
+  if (kennel.isHidden) out.push("Hidden kennel: the page 404s. Don't send.");
+  if (kennel.listingOnly) out.push("Listing-only kennel: no runs on the page.");
+  if (upcoming === 0) out.push(`No upcoming runs in the next ${WINDOW_DAYS} days. Check the page before sending.`);
+  else if (fromSources === 0) out.push("Every upcoming run is a schedule projection, none from a live source.");
   return out;
 }
 
-function renderKit(kit: KennelKit, from: string): string {
-  const lines = [`## ${kit.shortName} (${kit.fullName})`, ""];
-  if (kit.input !== kit.slug) lines.push(`Resolved "${kit.input}" to the page slug \`${kit.slug}\`.`, "");
-  const warns = warnings(kit);
-  for (const w of warns) lines.push(`> ⚠️ ${w}`);
-  if (warns.length) lines.push("");
-  const next = kit.nextRun ? `; next ${kit.nextRun.toISOString().slice(0, 10)}` : "";
+function renderKit({ input, kennel, events, warnings }: KennelKit, from: string): string {
+  const { slug, shortName } = kennel;
+  const link = kennelOutreachUrl(slug, "link");
+  const fromSources = events.filter((e) => !e.isScheduleOnly).length;
+  const lines = [`## ${shortName} (${kennel.fullName})`, ""];
+  if (input !== slug) lines.push(`Resolved "${input}" to the page slug \`${slug}\`.`, "");
+  for (const w of warnings) lines.push(`> ⚠️ ${w}`);
+  if (warnings.length) lines.push("");
+  const next = events.length ? `; next ${fmtDate(events[0].date)}` : "";
   lines.push(
-    `- Page: ${DEFAULT_SITE_URL}/kennels/${kit.slug}`,
-    `- Runs in the next ${WINDOW_DAYS} days: ${kit.upcoming} (${kit.upcomingFromSources} from a live source)${next}`,
+    `- Page: ${kennelPageUrl(slug)}`,
+    `- Runs in the next ${WINDOW_DAYS} days: ${events.length} (${fromSources} from a live source)${next}`,
   );
-  if (kit.website) lines.push(`- Their website: ${kit.website}`);
-  if (kit.facebookUrl) lines.push(`- Their Facebook: ${kit.facebookUrl}`);
+  if (kennel.website) lines.push(`- Their website: ${kennel.website}`);
+  if (kennel.facebookUrl) lines.push(`- Their Facebook: ${kennel.facebookUrl}`);
   lines.push(
     "",
     "**Link to post** (group, mailing list, Facebook):",
     "",
-    kennelOutreachUrl(kit.slug, "link"),
+    link,
     "",
     "**Badge for their website** (paste as HTML):",
     "",
     "```html",
-    badgeSnippetHtml(kit.slug),
+    badgeSnippetHtml(slug),
     "```",
     "",
     "**Note:**",
     "",
-    outreachNote(kit, from),
+    outreachNote(shortName, link, from),
     "",
   );
   return lines.join("\n");
@@ -125,7 +126,7 @@ async function main() {
   const pool = createScriptPool();
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   const today = new Date(getTodayUtcNoon());
-  const windowEnd = new Date(today.getTime() + WINDOW_DAYS * DAY_MS);
+  const windowEnd = addDays(today, WINDOW_DAYS);
 
   try {
     const { kits, missing } = await prisma.$transaction(
@@ -133,52 +134,32 @@ async function main() {
         await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
         const kits: KennelKit[] = [];
         const missing: string[] = [];
-        const select = {
-          id: true, slug: true, shortName: true, fullName: true,
-          website: true, facebookUrl: true, isHidden: true, listingOnly: true,
-        } as const;
         for (const input of inputs) {
-          // A slug match wins over a different kennel's code.
+          // The owner copies slugs from page URLs, so a slug match wins over a
+          // different kennel's code (the audit API's resolveKennel, #2588, does
+          // the reverse because its callers send codes).
           const kennel =
-            (await tx.kennel.findUnique({ where: { slug: input }, select })) ??
-            (await tx.kennel.findUnique({ where: { kennelCode: input }, select }));
+            (await tx.kennel.findUnique({ where: { slug: input }, select: KENNEL_SELECT })) ??
+            (await tx.kennel.findUnique({ where: { kennelCode: input }, select: KENNEL_SELECT }));
           if (!kennel) {
             missing.push(input);
             continue;
           }
           const events = await tx.event.findMany({
             // Same filter as the page, so the count matches what the organiser will see.
-            where: {
-              AND: [
-                kennelPageEventWhere(kennel.id),
-                withinScheduleOnlyDisplayHorizon(today),
-                { date: { gte: today, lte: windowEnd } },
-              ],
-            },
+            where: { AND: [kennelPageVisibleWhere(kennel.id, today), { date: { gte: today, lte: windowEnd } }] },
             select: { date: true, isScheduleOnly: true },
             orderBy: { date: "asc" },
           });
-          const fromSources = events.filter((e) => !e.isScheduleOnly);
-          kits.push({
-            input,
-            slug: kennel.slug,
-            shortName: kennel.shortName,
-            fullName: kennel.fullName,
-            website: kennel.website,
-            facebookUrl: kennel.facebookUrl,
-            hidden: kennel.isHidden,
-            listingOnly: kennel.listingOnly,
-            upcoming: events.length,
-            upcomingFromSources: fromSources.length,
-            nextRun: events[0]?.date ?? null,
-          });
+          const fromSources = events.filter((e) => !e.isScheduleOnly).length;
+          kits.push({ input, kennel, events, warnings: warningsFor(kennel, events.length, fromSources) });
         }
         return { kits, missing };
       },
       { timeout: 120_000, maxWait: 30_000 },
     );
 
-    const ready = kits.filter((k) => warnings(k).length === 0).length;
+    const ready = kits.filter((k) => k.warnings.length === 0).length;
     const out = [
       `# Outreach kit: ${kits.length} kennel${kits.length === 1 ? "" : "s"} (campaign \`${OUTREACH_CAMPAIGN}\`)`,
       "",
