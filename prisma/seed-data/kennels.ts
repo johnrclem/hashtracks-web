@@ -2709,7 +2709,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "fuzzyundergroundh3@gmail.com",
       hashCash: "$5",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
-      description: "A drinking group with a running problem, meeting every other Saturday in the greater Augusta area.",
+      description: "Alternate Saturday runs in the Augusta area.",
       foundedYear: 2012,
       parentKennelCode: "sech3",
     },

@@ -122,17 +122,16 @@ SET
 WHERE "kennelCode" = 'ah3-au'
   AND ("description" = 'Adelaide''s main mixed hash kennel in South Australia. Weekly Monday evening runs, currently around Run #2645+.');
 
--- #3152 AUGH3: Half-Mind #671 as read by the audit (first hash 2012-03-14, parent Secession H3) and the kennel's Facebook About text.
+-- #3152 AUGH3: Half-Mind #671 as read by the audit (first hash 2012-03-14, parent Secession H3). The description
+-- waits on #3153 (Half-Mind lists the kennel as dead).
 UPDATE "Kennel"
 SET
     "foundedYear" = CASE WHEN "foundedYear" IS NULL THEN 2012 ELSE "foundedYear" END,
     "parentKennelCode" = CASE WHEN "parentKennelCode" IS NULL THEN 'sech3' ELSE "parentKennelCode" END,
-    "description" = CASE WHEN "description" = 'Alternate Saturday runs in the Augusta area.' THEN 'A drinking group with a running problem, meeting every other Saturday in the greater Augusta area.' ELSE "description" END,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'augh3'
   AND ("foundedYear" IS NULL
-    OR "parentKennelCode" IS NULL
-    OR "description" = 'Alternate Saturday runs in the Augusta area.');
+    OR "parentKennelCode" IS NULL);
 
 -- #3154 Austin H3: X/Twitter account linked in the austinh3.org footer.
 UPDATE "Kennel"
