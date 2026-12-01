@@ -830,15 +830,28 @@ describe("SquarespaceEventsAdapter.fetch — month walk", () => {
     expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
   });
 
-  // Pinned clocks. A zero-day window still reaches one day back (the slack
-  // day in listWindowMonths), so on the 1st of a month its oldest month is the
-  // previous one: the cap test must compare against the newest month, never
-  // `listWindowMonths(now, 0, …).months[0]` (red CI on 2026-12-01).
+  it("caps an absurd window at 600 month requests and marks the walk incomplete", async () => {
+    const spy = routeFetch({ website: { timeZone: PT }, upcoming: [], past: [] });
+
+    const result = await adapter.fetch(sourceWith({ kennelTag: "sach3" }), { days: 1_000_000 });
+    expect(spy).toHaveBeenCalledTimes(1 + 600);
+    expect(result.errors).toEqual([]);
+    expect(result.diagnosticContext?.kennelPagesStopReason).toBe("month_walk_capped");
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: "month_walk_capped" });
+    // The newest months are the ones kept. Compare with the newest month of a 0-day window: on
+    // the 1st of a month that window also reaches the previous day, so its first month is last month.
+    const months = requestedUrls(spy).map((u) => u.searchParams.get("month")).filter(Boolean);
+    expect(months.at(-1)).toBe(formatMonthParam(listWindowMonths(new Date(), 0, PT).months.at(-1)!));
+  });
+
+  // The same cap on pinned clocks, with literal months, so the expectation
+  // doesn't come from listWindowMonths and holds on any date. The 1st-of-month
+  // cases are where the real-clock test above broke on 2026-12-01 (#3218).
   it.each([
     { label: "1st of the month in Sacramento", now: "2026-12-01T19:00:00Z", first: "01-1977", last: "12-2026" },
     { label: "1st of the month in UTC, still the 30th in Sacramento", now: "2026-12-01T03:00:00Z", first: "12-1976", last: "11-2026" },
     { label: "mid-month", now: "2026-06-15T19:00:00Z", first: "07-1976", last: "06-2026" },
-  ])("caps an absurd window at 600 month requests and marks the walk incomplete ($label)", async ({ now, first, last }) => {
+  ])("caps an absurd window at 600 month requests on a pinned clock ($label)", async ({ now, first, last }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(now));
     try {
