@@ -155,8 +155,8 @@ export function parseAdelaideDetail(contentHtml: string): AdelaideEventDetail {
  * Parse the list-endpoint wall-clock string ("2026-04-13 19:00:00") as
  * Adelaide-local (Australia/Adelaide handles ACST/ACDT transitions) and
  * return unix seconds. Treating the string as UTC would drift the epoch
- * by 9.5–10.5 hours. Delegates to `composeUtcStart` — the shared helper
- * already handles DST transitions correctly via date-fns `{ in: tz(...) }`.
+ * by 9.5–10.5 hours. Delegates to `composeUtcStart`, which handles DST
+ * transitions from the zone's UTC offsets, whatever the host's timezone.
  */
 export function adelaideWallClockToUnix(iso: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2})(?::\d{2})?)?$/.exec(iso);

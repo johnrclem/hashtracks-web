@@ -25,6 +25,7 @@ vi.mock("./kennel-resolver", () => {
   const resolveKennelTag = vi.fn();
   return {
     resolveKennelTag,
+    primeSourceKennelCodes: vi.fn(),
     // Route through the mocked single-tag resolver so per-test
     // mockResolve.mockImplementation() drives both code paths.
     resolveKennelTags: vi.fn(async (tags: string[], sourceId?: string) =>
@@ -117,6 +118,14 @@ function sourceRow(overrides: Record<string, unknown>): SourceFindReturn {
   return overrides as unknown as SourceFindReturn;
 }
 
+/** Give kennel_1, the default linked kennel, this data: merge reads linked kennels with the source. */
+function linkKennel1(data: Record<string, unknown>, source: Record<string, unknown> = {}): void {
+  mockSourceFind.mockResolvedValue(sourceRow({
+    trustLevel: 5, type: "HTML_SCRAPER", ...source,
+    kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1", aliases: [], ...data } }],
+  }));
+}
+
 /** Mock return for `prisma.rawEvent.findUnique` in race-window tests. The
  *  full Prisma payload has dozens of columns; the race-window catch only
  *  reads `id`, `fingerprint`, `processed`, `eventId` via
@@ -173,7 +182,7 @@ beforeEach(() => {
   mockSourceFind.mockResolvedValue({
     trustLevel: 5,
     type: "HTML_SCRAPER",
-    kennels: [{ kennelId: "kennel_1" }],
+    kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
   } as never);
   mockRawEventCreate.mockResolvedValue({ id: "raw_1" } as never);
   mockRawEventUpdate.mockResolvedValue({} as never);
@@ -524,7 +533,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 8,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([{
@@ -566,7 +575,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([{
@@ -605,7 +614,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([{
@@ -654,7 +663,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     // Higher-trust owner (trust 8) left cost + endTime NULL; source is trust 5.
@@ -683,7 +692,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     // Higher-trust owner (trust 8) already set cost + endTime; a NULL description
@@ -718,7 +727,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     // Higher-trust owner left BOTH startTime and endTime NULL.
@@ -752,7 +761,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValue(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
     mockRawEventFind.mockResolvedValue(null);
@@ -810,7 +819,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([{
@@ -861,7 +870,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 5,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([{
@@ -1032,7 +1041,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValue({
       trustLevel: 5,
       type: "HARRIER_CENTRAL",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     } as never);
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
@@ -1089,7 +1098,7 @@ describe("processRawEvents", () => {
     mockSourceFind.mockResolvedValue({
       trustLevel: 5,
       type: "HARRIER_CENTRAL",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     } as never);
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -1163,10 +1172,42 @@ describe("source-kennel guard", () => {
       expect.objectContaining({
         where: { id: "src_1" },
         select: expect.objectContaining({
-          kennels: { select: { kennelId: true } },
+          kennels: { select: { kennelId: true, kennel: expect.objectContaining({ select: expect.objectContaining({ kennelCode: true, region: true }) }) } },
         }),
       }),
     );
+  });
+});
+
+describe("linked kennel data (Sentry JAVASCRIPT-NEXTJS-3)", () => {
+  it("reads linked kennels' data with the source instead of once per kennel", async () => {
+    const kennel = (id: string, shortName: string) => ({
+      kennelCode: id, shortName, fullName: null, region: "Chicago, IL",
+      latitude: null, longitude: null, country: "US", regionRef: null, aliases: [],
+    });
+    mockSourceFind.mockResolvedValue(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [
+        { kennelId: "kennel_1", kennel: kennel("kennel_1", "K1") },
+        { kennelId: "kennel_2", kennel: kennel("kennel_2", "K2") },
+      ],
+    }));
+    mockResolve.mockImplementation(async (tag: string) =>
+      ({ kennelId: tag === "K2" ? "kennel_2" : "kennel_1", matched: true }));
+    mockRawEventFind.mockResolvedValue(null);
+    mockEventFindMany.mockResolvedValue([] as never);
+    mockEventCreate.mockResolvedValue(eventRow("evt_1"));
+    mockFingerprint.mockReturnValueOnce("fp_1").mockReturnValueOnce("fp_2");
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-02-14", kennelTags: ["K1"], title: undefined }),
+      buildRawEvent({ date: "2026-02-15", kennelTags: ["K2"], title: undefined }),
+    ]);
+
+    expect(prisma.kennel.findUnique).not.toHaveBeenCalled();
+    // The synthesized title came from the source's kennel row, not a lookup.
+    expect((mockEventCreate.mock.calls[0][0] as { data: { title?: string } }).data.title).toMatch(/^K1 /);
   });
 });
 
@@ -1809,7 +1850,7 @@ describe("empty event guard", () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
     mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
-    vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
+    linkKennel1({
       shortName: "DUHHH", fullName: "DUHHH", region: "Dallas-Fort Worth, TX",
       latitude: null, longitude: null, country: "US", regionRef: null,
     } as never);
@@ -1836,7 +1877,7 @@ describe("empty event guard", () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
     mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
-    vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
+    linkKennel1({
       shortName: "H5", fullName: "Harrisburg-Hershey Hash House Harriers", region: "Harrisburg, PA",
       latitude: null, longitude: null, country: "US", regionRef: null,
     } as never);
@@ -1863,7 +1904,7 @@ describe("empty event guard", () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
     mockEventCreate.mockResolvedValueOnce(eventRow("evt_grey_1"));
-    vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
+    linkKennel1({
       shortName: "GREY", fullName: "Bristol Greyhound Hash House Harriers", region: "Bristol",
       latitude: null, longitude: null, country: "UK", regionRef: null,
     } as never);
@@ -1890,7 +1931,7 @@ describe("empty event guard", () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([] as never);
     mockEventCreate.mockResolvedValueOnce(eventRow("evt_1"));
-    vi.mocked(prisma.kennel.findUnique).mockResolvedValueOnce({
+    linkKennel1({
       shortName: "Houston H3", fullName: "Houston Hash House Harriers", region: "Houston, TX",
       latitude: null, longitude: null, country: "US", regionRef: null,
     } as never);
@@ -2411,7 +2452,7 @@ describe("street-only enrichment from a lower-trust source", () => {
     const geoSpy = vi.mocked(geocodeVenue);
     geoSpy.mockClear();
     if (geocodes) geoSpy.mockResolvedValueOnce({ lat: 51.85, lng: -0.16 } as never);
-    mockSourceFind.mockResolvedValueOnce(sourceRow({ trustLevel: 5, type: "HTML_SCRAPER", kennels: [{ kennelId: "kennel_1" }] }));
+    mockSourceFind.mockResolvedValueOnce(sourceRow({ trustLevel: 5, type: "HTML_SCRAPER", kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }] }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([canonical] as never);
     mockEventUpdate.mockResolvedValueOnce(eventRow("evt_street"));
@@ -6182,7 +6223,7 @@ describe("same-sourceUrl date-correction dedup (#1613 / #1648)", () => {
     mockSourceFind.mockResolvedValueOnce(sourceRow({
       trustLevel: 3,
       type: "HTML_SCRAPER",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([]);
@@ -6301,7 +6342,7 @@ describe("lower-trust enrichment title/runNumber backfill (#2130 / #2145)", () =
     mockSourceFind.mockResolvedValue(sourceRow({
       trustLevel: 5,
       type: "GOOGLE_SHEETS",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
   });
 
@@ -6377,18 +6418,10 @@ describe("isRunMarkerOnlyTitle (#3130)", () => {
 
 describe("lower-trust enrichment replaces a run-number-only title (#3130)", () => {
   beforeEach(() => {
-    mockSourceFind.mockResolvedValue(sourceRow({
-      trustLevel: 8,
-      type: "ICAL_FEED",
-      kennels: [{ kennelId: "kennel_1" }],
-    }));
-    vi.mocked(prisma.kennel.findUnique).mockResolvedValue({
+    linkKennel1({
       kennelCode: "agnews", shortName: "Agnews", fullName: "Agnews State Hash House Harriers",
       region: "San Jose, CA", latitude: null, longitude: null, country: "US", regionRef: null,
-    } as never);
-  });
-  afterEach(() => {
-    vi.mocked(prisma.kennel.findUnique).mockReset();
+    }, { trustLevel: 8, type: "ICAL_FEED" });
   });
 
   async function enrichTitle(incoming: string): Promise<Record<string, unknown> | undefined> {
@@ -6491,7 +6524,7 @@ describe("Hash Rego (Day N) fallback titles", () => {
     mockSourceFind.mockResolvedValue(sourceRow({
       trustLevel: 5,
       type: "GOOGLE_CALENDAR",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -6591,22 +6624,21 @@ describe("normalizeThemeTitle (#2233)", () => {
   });
 });
 
+// The Seattle identity makes isReplaceableDefaultTitle recognize the
+// synthesized "Seattle H3 Trail" default. Merge reads it with the source.
+const SEATTLE_KENNEL = {
+  kennelCode: "sh3-wa",
+  shortName: "SH3",
+  fullName: "Seattle Hash House Harriers",
+  region: "Seattle, WA",
+  latitude: null,
+  longitude: null,
+  country: "United States",
+  regionRef: null,
+  aliases: [],
+};
+
 describe("cross-source same-day merge (#2233)", () => {
-  // resolveKennelData reads prisma.kennel.findUnique; the Seattle identity makes
-  // isReplaceableDefaultTitle recognize the synthesized "Seattle H3 Trail" default.
-  beforeEach(() => {
-    vi.mocked(prisma.kennel.findUnique).mockResolvedValue({
-      kennelCode: "sh3-wa",
-      shortName: "SH3",
-      fullName: "Seattle Hash House Harriers",
-      region: "Seattle, WA",
-      latitude: null,
-      longitude: null,
-      country: "United States",
-      regionRef: null,
-      aliases: [],
-    } as unknown as Awaited<ReturnType<typeof prisma.kennel.findUnique>>);
-  });
 
   it("Tier B: absorbs a content-free calendar stub into the same-day numbered run", async () => {
     // Calendar (trust 7) publishes a generic "SH3 #? (TBD)" stub AND a themed
@@ -6614,7 +6646,7 @@ describe("cross-source same-day merge (#2233)", () => {
     // merge into the run, not survive as its own card — and must NOT clobber the
     // run's theme (Fix A).
     mockSourceFind.mockResolvedValue(sourceRow({
-      trustLevel: 7, type: "GOOGLE_CALENDAR", kennels: [{ kennelId: "kennel_1" }],
+      trustLevel: 7, type: "GOOGLE_CALENDAR", kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -6643,7 +6675,7 @@ describe("cross-source same-day merge (#2233)", () => {
     // Reverse order: the calendar stub canonical exists first; the sheet's
     // numbered themed run arrives and must absorb the stub rather than fork.
     mockSourceFind.mockResolvedValue(sourceRow({
-      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1" }],
+      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -6673,7 +6705,7 @@ describe("cross-source same-day merge (#2233)", () => {
     // Calendar "SH3 Hashmas" ↔ sheet "Hashmas" #1025 are the same trail; they
     // collapse to one card once the kennel-code prefix is normalized away.
     mockSourceFind.mockResolvedValue(sourceRow({
-      trustLevel: 7, type: "GOOGLE_CALENDAR", kennels: [{ kennelId: "kennel_1" }],
+      trustLevel: 7, type: "GOOGLE_CALENDAR", kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -6698,7 +6730,7 @@ describe("cross-source same-day merge (#2233)", () => {
     // run number with #938/#939, and none is a content-free placeholder — so it
     // must create its own canonical (Tier B/C must not weld real runs together).
     mockSourceFind.mockResolvedValue(sourceRow({
-      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1" }],
+      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -6721,7 +6753,7 @@ describe("cross-source same-day merge (#2233)", () => {
     // split — without it, Tier C would weld #940 onto #939 and a higher/equal-trust
     // update could overwrite #939's run number (Codex review on #2233).
     mockSourceFind.mockResolvedValue(sourceRow({
-      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1" }],
+      trustLevel: 5, type: "GOOGLE_SHEETS", kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }],
     }));
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
@@ -6748,7 +6780,7 @@ describe("same-date multi-run matcher (#2157)", () => {
     mockSourceFind.mockResolvedValue(sourceRow({
       trustLevel: 7,
       type: "GOOGLE_SHEETS",
-      kennels: [{ kennelId: "kennel_1" }],
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
     }));
   });
 
@@ -6849,8 +6881,8 @@ describe("hasConflictingRunNumber (#2656)", () => {
 const SAT = "2026-02-14";
 const satNoon = new Date(Date.UTC(2026, 1, 14, 12));
 const sunNoon = new Date(Date.UTC(2026, 1, 15, 12));
-const archiveSource = { trustLevel: 5, type: "GOOGLE_SHEETS", archiveOnly: true, enabled: false, kennels: [{ kennelId: "kennel_1" }] };
-const liveSource = { trustLevel: 5, type: "GOOGLE_SHEETS", archiveOnly: false, enabled: true, kennels: [{ kennelId: "kennel_1" }] };
+const archiveSource = { trustLevel: 5, type: "GOOGLE_SHEETS", archiveOnly: true, enabled: false, kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }] };
+const liveSource = { trustLevel: 5, type: "GOOGLE_SHEETS", archiveOnly: false, enabled: true, kennels: [{ kennelId: "kennel_1", kennel: SEATTLE_KENNEL }] };
 
 type PoolRow = Record<string, unknown> & { id: string };
 function poolRow(id: string, overrides: Record<string, unknown> = {}): PoolRow {

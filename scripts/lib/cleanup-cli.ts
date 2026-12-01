@@ -89,7 +89,7 @@ export async function runFieldPatchCleanup(
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) throw new Error("DATABASE_URL is required");
   const dryRun = !process.argv.includes("--apply");
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: dryRun });
   try {
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 

@@ -17,7 +17,7 @@ export async function runOneShot(
 ): Promise<void> {
   const apply = process.argv.includes("--apply");
   console.log(apply ? "✏️  APPLYING changes" : "🔍 DRY RUN — no changes will be made");
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
   try {
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
     await fn({ prisma, apply });

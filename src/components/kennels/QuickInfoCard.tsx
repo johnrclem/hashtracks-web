@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { formatSchedule, displayDomain, type ScheduleSlot } from "@/lib/format";
+import { parentKennelDisplay, type ParentKennelRef } from "@/lib/kennel-helpers";
 import { SocialLinks } from "@/components/kennels/SocialLinks";
 import {
   Calendar,
@@ -47,9 +48,9 @@ interface QuickInfoCardProps {
     // Description
     description: string | null;
   };
-  // Resolved parent kennel for parentKennelCode lookup (#1415). Null when the
-  // code references a kennel not present in our DB — falls back to raw text.
-  parentKennel?: { slug: string; shortName: string } | null;
+  // Resolved parent kennel for parentKennelCode lookup (#1415), hidden or not.
+  // Null when no kennel has the code; the card then shows the code itself.
+  parentKennel?: ParentKennelRef | null;
   regionColor?: string;
 }
 
@@ -64,6 +65,7 @@ function ProfileInfoRow({ icon: Icon, label, value }: Readonly<{ icon: LucideIco
 
 export function QuickInfoCard({ kennel, parentKennel, regionColor }: Readonly<QuickInfoCardProps>) {
   const schedule = formatSchedule(kennel);
+  const parent = kennel.parentKennelCode ? parentKennelDisplay(kennel.parentKennelCode, parentKennel) : null;
 
   const hasInfoData =
     schedule ||
@@ -185,17 +187,17 @@ export function QuickInfoCard({ kennel, parentKennel, regionColor }: Readonly<Qu
               value ? <ProfileInfoRow key={label} icon={icon} label={label} value={value} /> : null,
             )}
 
-            {kennel.parentKennelCode && (
+            {parent && (
               <div className="flex items-center gap-2.5 text-sm">
                 <GitFork className="h-4 w-4 shrink-0 text-muted-foreground/70" />
                 <span>
                   Parent kennel:{" "}
-                  {parentKennel ? (
-                    <Link href={`/kennels/${parentKennel.slug}`} className="text-primary hover:underline">
-                      {parentKennel.shortName}
+                  {parent.href ? (
+                    <Link href={parent.href} className="text-primary hover:underline">
+                      {parent.text}
                     </Link>
                   ) : (
-                    kennel.parentKennelCode
+                    parent.text
                   )}
                 </span>
               </div>

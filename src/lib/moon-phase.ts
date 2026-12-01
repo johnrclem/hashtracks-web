@@ -17,6 +17,8 @@
  */
 
 import SunCalc from "suncalc";
+import { getTodayUtcNoon } from "@/lib/date";
+import { composeUtcStart } from "@/lib/timezone";
 
 /**
  * Wraparound-safe distance between two phase fractions in [0, 1).
@@ -73,12 +75,9 @@ export function getMoonPhaseGlyphForDate(
   // finding: a naive `today ± 24h` is wrong on DST-transition days where
   // consecutive local noons are 23 or 25 hours apart, which can flip the
   // local-min comparison and mark/miss the wrong day.
-  const yesterdayDateStr = utcDateString(addUtcDays(date, -1));
-  const todayDateStr = utcDateString(date);
-  const tomorrowDateStr = utcDateString(addUtcDays(date, 1));
-  const yesterdayLocalNoonMs = localNoonInTimezoneMs(yesterdayDateStr, timezone);
-  const todayLocalNoonMs = localNoonInTimezoneMs(todayDateStr, timezone);
-  const tomorrowLocalNoonMs = localNoonInTimezoneMs(tomorrowDateStr, timezone);
+  const yesterdayLocalNoonMs = localNoonInTimezoneMs(addUtcDays(date, -1), timezone);
+  const todayLocalNoonMs = localNoonInTimezoneMs(date, timezone);
+  const tomorrowLocalNoonMs = localNoonInTimezoneMs(addUtcDays(date, 1), timezone);
 
   for (const phase of ["full", "new"] as const) {
     const target = phase === "full" ? 0.5 : 0;
@@ -104,14 +103,6 @@ export function getMoonPhaseGlyphForDate(
   return null;
 }
 
-/** Format a Date's UTC date components as YYYY-MM-DD. */
-function utcDateString(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 /** Add `days` to a Date's UTC date components and return a new Date. */
 function addUtcDays(d: Date, days: number): Date {
   return new Date(Date.UTC(
@@ -123,54 +114,11 @@ function addUtcDays(d: Date, days: number): Date {
 }
 
 /**
- * Resolve `YYYY-MM-DD` + IANA timezone to the UTC ms timestamp that represents
- * 12:00 local time on that calendar day. Falls back to UTC noon if the
- * timezone is invalid.
- *
- * Implementation: project the UTC-noon anchor into the requested zone via
- * `formatToParts`, read every component (year/month/day/hour/minute), and
- * compute the full delta — including day rollover and minute offsets. A
- * naive "extract only the hour" approach miscomputes UTC+13/+14 (Kiritimati,
- * day-rollover) and half-/quarter-hour zones (Kathmandu UTC+5:45, Adelaide
- * UTC+9:30). Codex pass-3 finding — fixed here.
+ * The UTC ms timestamp of 12:00 local time in `timezone` on `date`'s UTC
+ * calendar day. Falls back to UTC noon if the timezone is invalid.
+ * composeUtcStart handles day rollover (Kiritimati UTC+14), minute offsets
+ * (Kathmandu UTC+5:45) and the tzdata patches (#3084).
  */
-function localNoonInTimezoneMs(dateStr: string, timezone: string): number {
-  const [yStr, mStr, dStr] = dateStr.split("-");
-  const y = Number.parseInt(yStr, 10);
-  const m = Number.parseInt(mStr, 10) - 1;
-  const d = Number.parseInt(dStr, 10);
-  const utcNoonMs = Date.UTC(y, m, d, 12, 0, 0);
-
-  let parts: Intl.DateTimeFormatPart[];
-  try {
-    parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(new Date(utcNoonMs));
-  } catch {
-    return utcNoonMs;
-  }
-
-  const lookup: Record<string, string> = {};
-  for (const p of parts) {
-    if (p.type !== "literal") lookup[p.type] = p.value;
-  }
-  const localUtcEquivalentMs = Date.UTC(
-    Number.parseInt(lookup.year, 10),
-    Number.parseInt(lookup.month, 10) - 1,
-    Number.parseInt(lookup.day, 10),
-    Number.parseInt(lookup.hour, 10),
-    Number.parseInt(lookup.minute, 10),
-    0,
-  );
-  // The zone's offset (in ms) at the anchor — positive for east of UTC.
-  const offsetMs = localUtcEquivalentMs - utcNoonMs;
-  // Local noon for `dateStr` at this offset = UTC midnight + 12h − offset.
-  const utcMidnightMs = Date.UTC(y, m, d, 0, 0, 0);
-  return utcMidnightMs + 12 * 60 * 60 * 1000 - offsetMs;
+function localNoonInTimezoneMs(date: Date, timezone: string): number {
+  return composeUtcStart(date, "12:00", timezone)?.getTime() ?? getTodayUtcNoon(date);
 }

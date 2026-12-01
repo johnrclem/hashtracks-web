@@ -5,6 +5,7 @@ import {
     formatYmdInTimezone,
     getTimezoneAbbreviation,
     isValidTimezone,
+    localDateTimeInZone,
     todayInTimezone,
     tzdataPatchOffset,
     type TzdataPatch,
@@ -133,6 +134,13 @@ describe("timezone utils", () => {
             expect(tzdataPatchOffset("America/New_York", from - 1, nyPatch(-240))).toBeUndefined();
             expect(tzdataPatchOffset("America/Chicago", dec, nyPatch(-240))).toBeUndefined();
             expect(tzdataPatchOffset("America/New_York", Number.NaN, nyPatch(-240))).toBeUndefined();
+            expect(tzdataPatchOffset("Not/A_Zone", dec, nyPatch(-240))).toBeUndefined();
+        });
+
+        it("covers its zone's links, whichever name the patch or the caller uses", () => {
+            expect(tzdataPatchOffset("US/Eastern", dec, nyPatch(-240))).toBe(-240);
+            const linkPatch: TzdataPatch[] = [{ zone: "US/Eastern", fromUtcMs: from, offsetMinutes: -240 }];
+            expect(tzdataPatchOffset("America/New_York", dec, linkPatch)).toBe(-240);
         });
 
         it("keeps formatting the inverse of composeUtcStart for patched zones", () => {
@@ -142,6 +150,80 @@ describe("timezone utils", () => {
             expect(formatYmdInTimezone(instant, "America/Edmonton")).toBe("2026-12-02");
             // A runtime without the rule would call this MST.
             expect(getTimezoneAbbreviation(instant, "America/Edmonton")).not.toBe("MST");
+        });
+    });
+
+    describe("localDateTimeInZone", () => {
+        /** What the adapters read before #3084's follow-up: the runtime's Intl. */
+        const intlReader = (timeZone: string) => {
+            const fmt = new Intl.DateTimeFormat("en-GB", {
+                timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+                hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+            });
+            return (instant: Date) => {
+                const parts = Object.fromEntries(fmt.formatToParts(instant).map((p) => [p.type, p.value]));
+                return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+            };
+        };
+        // Every instant 7 h 13 min apart through 2025–2027, plus each minute of
+        // the hours around some DST changes, so all minutes and transitions show up.
+        const sweep = [
+            ...Array.from({ length: 3650 }, (_, i) => Date.UTC(2025, 0, 1) + i * 433 * 60_000),
+            ...[Date.UTC(2026, 2, 8, 6), Date.UTC(2026, 9, 25, 0), Date.UTC(2026, 9, 3, 15), Date.UTC(2026, 8, 27, 13)]
+                .flatMap((start) => Array.from({ length: 180 }, (_, i) => start + i * 60_000)),
+        ].map((ms) => new Date(ms));
+
+        it.each([
+            "UTC", "America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
+            "America/Los_Angeles", "America/Anchorage", "America/St_Johns", "America/Asuncion",
+            "America/Sao_Paulo", "Pacific/Honolulu", "Europe/London", "Europe/Berlin", "Africa/Nairobi",
+            "Asia/Kolkata", "Asia/Kathmandu", "Asia/Tokyo", "Australia/Adelaide", "Australia/Sydney",
+            "Australia/Lord_Howe", "Pacific/Auckland", "Pacific/Chatham", "Pacific/Kiritimati",
+        ])("reads %s exactly as the runtime's Intl does", (zone) => {
+            const intlLocal = intlReader(zone);
+            for (const instant of sweep) {
+                expect(localDateTimeInZone(instant, zone)).toEqual(intlLocal(instant));
+            }
+        });
+
+        it.each(["America/Edmonton", "America/Vancouver"])(
+            "with runtimeTzdata, reads %s exactly as the runtime's Intl does",
+            (zone) => {
+                const intlLocal = intlReader(zone);
+                for (const instant of sweep) {
+                    expect(localDateTimeInZone(instant, zone, { runtimeTzdata: true })).toEqual(intlLocal(instant));
+                }
+            },
+        );
+
+        it.each([
+            // Alberta stays on -06 and B.C. on -07 through the 2026-11-01 change, on any runtime.
+            ["America/Edmonton", "2026-11-01T07:59:00Z", "2026-11-01", "01:59"],
+            ["America/Edmonton", "2026-11-01T08:00:00Z", "2026-11-01", "02:00"],
+            ["America/Edmonton", "2026-12-03T01:30:00Z", "2026-12-02", "19:30"],
+            ["America/Vancouver", "2026-11-01T09:00:00Z", "2026-11-01", "02:00"],
+            ["America/Vancouver", "2026-12-05T21:30:00Z", "2026-12-05", "14:30"],
+            ["America/Edmonton", "2026-07-02T00:30:00Z", "2026-07-01", "18:30"],
+        ])("reads %s at %s as %s %s", (zone, iso, date, time) => {
+            expect(localDateTimeInZone(new Date(iso), zone)).toEqual({ date, time });
+        });
+
+        it("inverts composeUtcStart", () => {
+            for (const [zone, date, time] of [
+                ["America/Edmonton", "2026-12-02", "23:30"],
+                ["Asia/Kathmandu", "2026-05-01", "06:15"],
+                ["Pacific/Kiritimati", "2026-05-01", "00:05"],
+                ["America/New_York", "2026-11-01", "01:30"],
+            ]) {
+                const instant = composeUtcStart(new Date(`${date}T12:00:00Z`), time, zone)!;
+                expect(localDateTimeInZone(instant, zone)).toEqual({ date, time });
+            }
+        });
+
+        it("returns null for an invalid date or an unknown zone", () => {
+            expect(localDateTimeInZone(new Date("not a date"), "UTC")).toBeNull();
+            expect(localDateTimeInZone(new Date("2026-06-01T00:00:00Z"), "Bogus/Zone")).toBeNull();
+            expect(localDateTimeInZone(new Date("2026-06-01T00:00:00Z"), "Bogus/Zone", { runtimeTzdata: true })).toBeNull();
         });
     });
 

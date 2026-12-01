@@ -81,6 +81,93 @@ describe("createOpsGithub", () => {
   });
 });
 
+describe("createOpsGithub GraphQL reads (scorecard O11)", () => {
+  it("reads who closed each issue and the PR whose merge closed it, with REST-style bot logins", async () => {
+    const closed = (actor: unknown, closer: unknown) => ({ timelineItems: { nodes: [{ actor, closer }] } });
+    const fetchMock = vi.fn(async () =>
+      json({
+        data: {
+          repository: {
+            i10: closed({ __typename: "Bot", login: "hashtracks-agent" }, null),
+            i11: closed({ __typename: "User", login: "johnrclem" }, { __typename: "PullRequest", number: 3300, headRefName: "audit-fix/hc", merged: true }),
+            i12: { timelineItems: { nodes: [] } },
+          },
+        },
+      }),
+    );
+    const closers = await createOpsGithub("tok", fetchMock as never).issueClosers([10, 11, 12]);
+    expect(closers).toEqual([
+      { number: 10, actor: "hashtracks-agent[bot]", pull: null },
+      { number: 11, actor: "johnrclem", pull: { number: 3300, headRef: "audit-fix/hc", merged: true } },
+      { number: 12, actor: null, pull: null },
+    ]);
+    const [url, init] = (fetchMock.mock.calls as unknown as Array<[URL, RequestInit]>)[0];
+    expect(String(url)).toBe("https://api.github.com/graphql");
+    const body = JSON.parse(String(init.body));
+    expect(body.variables).toEqual({ owner: "johnrclem", name: "hashtracks-web" });
+    expect(body.query).toContain("i11: issue(number: 11)");
+  });
+
+  it("sends 50 issues per query and skips anything that isn't a positive integer", async () => {
+    const fetchMock = vi.fn(async () => json({ data: { repository: {} } }));
+    const numbers = [...Array.from({ length: 60 }, (_, i) => i + 1), -1, 2.5];
+    const closers = await createOpsGithub("tok", fetchMock as never).issueClosers(numbers);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(closers).toHaveLength(60);
+  });
+
+  it("pages PRs updated since a time, with label history oldest first", async () => {
+    const pr = (number: number, events: Array<[string, string, string]>) => ({
+      number,
+      headRefName: `audit-fix/${number}`,
+      createdAt: "2026-11-20T00:00:00Z",
+      timelineItems: {
+        nodes: events.map(([label, login, createdAt]) => ({ label: { name: label }, actor: { __typename: "User", login }, createdAt })),
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json({
+          data: {
+            search: {
+              pageInfo: { hasNextPage: true, endCursor: "c1" },
+              nodes: [pr(1, [["owner-approved", "johnrclem", "2026-11-29T00:00:00Z"], ["write:code", "johnrclem", "2026-11-21T00:00:00Z"]]), {}],
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(json({ data: { search: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr(2, [])] } } }));
+    const pulls = await createOpsGithub("tok", fetchMock as never).pullsUpdatedSince(new Date("2026-11-23T06:00:00.123Z"));
+    expect(pulls.map((p) => p.number)).toEqual([1, 2]);
+    expect(pulls[0].labeled.map((e) => e.label)).toEqual(["write:code", "owner-approved"]);
+    const bodies = (fetchMock.mock.calls as unknown as Array<[URL, RequestInit]>).map(([, init]) => JSON.parse(String(init.body)).variables);
+    expect(bodies).toEqual([
+      { q: "repo:johnrclem/hashtracks-web is:pr updated:>=2026-11-23T06:00:00Z sort:updated-desc", after: null },
+      { q: "repo:johnrclem/hashtracks-web is:pr updated:>=2026-11-23T06:00:00Z sort:updated-desc", after: "c1" },
+    ]);
+  });
+
+  it("treats an issue GraphQL can't find as closed by an unknown account", async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ data: { repository: { i7: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", "i7"], message: "Could not resolve" }] }),
+    );
+    expect(await createOpsGithub("tok", fetchMock as never).issueClosers([7])).toEqual([{ number: 7, actor: null, pull: null }]);
+  });
+
+  it("still fails when the repository itself isn't found", async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ data: { repository: null }, errors: [{ type: "NOT_FOUND", path: ["repository"], message: "Could not resolve to a Repository" }] }),
+    );
+    await expect(createOpsGithub("tok", fetchMock as never).issueClosers([7])).rejects.toThrow(/Repository/);
+  });
+
+  it("fails loudly on GraphQL errors", async () => {
+    const fetchMock = vi.fn(async () => json({ data: null, errors: [{ message: "rate limited" }] }));
+    await expect(createOpsGithub("tok", fetchMock as never).issueClosers([1])).rejects.toThrow(/GraphQL: rate limited/);
+  });
+});
+
 describe("createOpsGithub scrubbing", () => {
   it("removes secrets from the issues and comments it posts", async () => {
     const key = `AIza${"x".repeat(35)}`;
@@ -106,5 +193,33 @@ describe("isWaitingOnOwner", () => {
     expect(isWaitingOnOwner(pr(["audit-fix", "owner-approved"]))).toBe(false);
     expect(isWaitingOnOwner(pr(["onboarding-handoff"]))).toBe(false);
     expect(isWaitingOnOwner(pr([], true))).toBe(false);
+  });
+});
+
+describe("headChecks", () => {
+  it("names failed and pending check runs and statuses on a commit", async () => {
+    const fetchMock = vi.fn(async (url: URL) =>
+      String(url).includes("/check-runs")
+        ? json({
+            check_runs: [
+              { name: "test", status: "completed", conclusion: "failure" },
+              { name: "claude-review", status: "completed", conclusion: "success" },
+              { name: "Codacy", status: "completed", conclusion: "action_required" },
+              { name: "gate", status: "in_progress", conclusion: null },
+            ],
+          })
+        : json({ statuses: [{ context: "write-gate", state: "pending" }, { context: "Vercel", state: "success" }] }),
+    );
+    const checks = await createOpsGithub("tok", fetchMock as never).headChecks("abc123");
+    expect(checks).toEqual({ failing: ["Codacy", "test"], pending: ["gate", "write-gate"] });
+    const urls = (fetchMock.mock.calls as unknown as Array<[URL]>).map(([u]) => new URL(String(u)).pathname);
+    expect(urls.sort()).toEqual([
+      "/repos/johnrclem/hashtracks-web/commits/abc123/check-runs",
+      "/repos/johnrclem/hashtracks-web/commits/abc123/status",
+    ]);
+  });
+
+  it("throws when GitHub refuses (no Checks permission)", async () => {
+    await expect(createOpsGithub("tok", vi.fn(async () => json({}, 403)) as never).headChecks("abc")).rejects.toThrow(/HTTP 403/);
   });
 });

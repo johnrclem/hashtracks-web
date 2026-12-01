@@ -10,7 +10,8 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  * A zone rule newer than the tzdata some runtimes ship (#3084). It applies
  * only while the runtime's own data lacks it, so a current runtime is never
  * overridden. It covers code that goes through this module; direct `Intl`
- * calls still use the runtime's data.
+ * calls still use the runtime's data, so adapters convert instants with
+ * localDateTimeInZone instead.
  *
  * Only zones HashTracks uses are listed. Add an entry before onboarding a
  * kennel in a zone whose rules changed in a recent tzdata release, and see
@@ -34,20 +35,48 @@ const TZDATA_PATCHES: readonly TzdataPatch[] = [
 /** Six weeks after the change: past it, a runtime without the rule shows the old offset. */
 const PATCH_PROBE_DELAY_MS = 42 * DAY_MS;
 
+/** Whether the runtime lacks each patch's rule; a runtime's tzdata doesn't change, so probe once. */
+const runtimeLacksPatch = new WeakMap<TzdataPatch, boolean>();
+function runtimeLacks(patch: TzdataPatch): boolean {
+    let lacks = runtimeLacksPatch.get(patch);
+    if (lacks === undefined) {
+        lacks = tzOffset(patch.zone, new Date(patch.fromUtcMs + PATCH_PROBE_DELAY_MS)) !== patch.offsetMinutes;
+        runtimeLacksPatch.set(patch, lacks);
+    }
+    return lacks;
+}
+
+/** Each zone name's canonical zone (Canada/Mountain → America/Edmonton); an unknown name maps to itself. */
+const canonicalZones = new Map<string, string>();
+function canonicalZone(timeZone: string): string {
+    let zone = canonicalZones.get(timeZone);
+    if (zone === undefined) {
+        try {
+            zone = new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+        } catch {
+            zone = timeZone;
+        }
+        canonicalZones.set(timeZone, zone);
+    }
+    return zone;
+}
+
 /**
  * The patched offset of `timeZone` at `instantMs`, or undefined when no patch
  * applies (the runtime already has the rule, or none covers that instant).
- * `patches` is a parameter for tests.
+ * A patch covers its zone's links too. `patches` is a parameter for tests.
  */
 export function tzdataPatchOffset(
     timeZone: string,
     instantMs: number,
     patches: readonly TzdataPatch[] = TZDATA_PATCHES,
 ): number | undefined {
+    if (Number.isNaN(instantMs)) return undefined;
     for (const patch of patches) {
-        if (patch.zone !== timeZone || Number.isNaN(instantMs) || instantMs < patch.fromUtcMs) continue;
-        const runtimeOffset = tzOffset(patch.zone, new Date(patch.fromUtcMs + PATCH_PROBE_DELAY_MS));
-        if (runtimeOffset !== patch.offsetMinutes) return patch.offsetMinutes;
+        if (instantMs < patch.fromUtcMs) continue;
+        // ICU's canonical names aren't always IANA's (Asia/Kolkata → Asia/Calcutta), so compare both sides.
+        if (canonicalZone(patch.zone) !== canonicalZone(timeZone)) continue;
+        if (runtimeLacks(patch)) return patch.offsetMinutes;
     }
     return undefined;
 }
@@ -93,6 +122,33 @@ export function composeUtcStart(
     const useAfter = before === after || zoneOffsetMinutes(timezone, wallMs - after * MINUTE_MS) === after;
     // Offsets with seconds (local mean time) are fractional minutes.
     return new Date(Math.round(wallMs - (useAfter ? after : before) * MINUTE_MS));
+}
+
+/**
+ * The local date ("YYYY-MM-DD") and wall-clock time ("HH:MM") of `instant` in
+ * `timezone`: the inverse of composeUtcStart, with the same tzdata patches.
+ * Adapters use it to read a UTC instant as local time. Null for an invalid
+ * date or an unknown zone, so the caller picks its own fallback
+ * (formatTimeInZone falls back to the host's zone instead).
+ *
+ * `runtimeTzdata` skips the patches. Use it only to undo a conversion the
+ * runtime itself made from a local time (node-ical's TZID values): reading
+ * back with the same data returns the source's own wall-clock time, where a
+ * patch would move it.
+ */
+export function localDateTimeInZone(
+    instant: Date,
+    timezone: string,
+    { runtimeTzdata = false }: { runtimeTzdata?: boolean } = {},
+): { date: string; time: string } | null {
+    const instantMs = instant.getTime();
+    if (Number.isNaN(instantMs)) return null;
+    const offset = runtimeTzdata ? tzOffset(timezone, instant) : zoneOffsetMinutes(timezone, instantMs);
+    if (Number.isNaN(offset)) return null;
+    // The local wall-clock time, written as if it were UTC. An offset with
+    // seconds (local mean time) loses them when the minutes are read, as in Intl.
+    const wall = new Date(instantMs + Math.round(offset * MINUTE_MS)).toISOString();
+    return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
 }
 
 /**
