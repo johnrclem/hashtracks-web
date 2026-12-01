@@ -60,7 +60,7 @@ interface SeedSource {
 }
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const client = await pool.connect();
   try {
     await client.query("BEGIN READ ONLY");

@@ -44,7 +44,9 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
 - **Scripts that write to prod run on Node 24.20+ (`.nvmrc`) or 26.6+.** On older tzdata,
   `createScriptPool()` refuses a non-local database and the app's `prisma` refuses writes
   (`src/lib/tzdata-guard.ts`); reads only warn. `createScriptPool({ readOnly: true })` is for scripts
-  that only read; the shared dry-run runners pass it for dry runs.
+  that only read; the shared dry-run runners pass it for dry runs. A script or seed that builds its
+  own client (`new PrismaPg({ connectionString })`) wraps it in `guardScriptWrites`;
+  `scripts/lib/db-connections.test.ts` fails on any connection that skips both.
 
 ## Writing
 - **Long-running scripts need a long transaction timeout.** Prisma's interactive `$transaction`
