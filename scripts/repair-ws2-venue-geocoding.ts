@@ -7,8 +7,10 @@
  *
  * Candidates (never Harrier Central-only events; overseas runs flagged with
  * `countryOverride` only ever get a city). A "geocoded" pin is one with
- * no source lat/lng and no Google Maps link (a streetmap.co.uk, OpenStreetMap
- * or what3words link gives merge no coords, so it geocodes the venue — H5):
+ * no source lat/lng and no map link merge reads coordinates from (see
+ * ./lib/maps-link-pin.ts). A Maps search link (`maps/search/?api=1&query=<venue>`,
+ * Mickleover #3015), a streetmap.co.uk, OpenStreetMap or what3words link gives
+ * merge no coords, so it geocodes the venue (H5):
  *   A. Geocoded pin, street line present, city missing or
  *      not named in the venue/street text → re-geocode venue + street.
  *   B. Geocoded pin, no street line, over 25 km from the kennel, city missing
@@ -50,6 +52,7 @@ import {
   type GeocodeResult,
 } from "@/lib/geo";
 import { suppressRedundantCity } from "@/pipeline/merge";
+import { mapsLinkGivesPinSql } from "./lib/maps-link-pin";
 import { runOneShot } from "./lib/one-shot";
 
 type Bucket = "A" | "B" | "C";
@@ -116,7 +119,7 @@ WITH ev AS (
          e.latitude, e.longitude, e."locationCity",
          bool_and(s.type = 'HARRIER_CENTRAL') AS hc_only,
          bool_or(r."rawData"->>'latitude' IS NOT NULL
-                 OR coalesce(r."rawData"->>'locationUrl', '') ~* 'google\.|goo\.gl|g\.page') AS src_coords,
+                 OR ${mapsLinkGivesPinSql(`coalesce(r."rawData"->>'locationUrl', '')`)}) AS src_coords,
          -- Overseas runs (countryOverride) skip merge's kennel bias and distance checks; so does this repair.
          bool_or(r."rawData" ? 'countryOverride') AS overseas
   FROM "Event" e
