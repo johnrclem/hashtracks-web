@@ -450,8 +450,6 @@ interface MergeContext {
   linkedKennelIds: Set<string>;
   /** Per-batch cache of kennelId → kennel data to avoid N+1 queries. */
   kennelCache: Map<string, KennelCacheEntry>;
-  /** True once every linked kennel's data has been read into `kennelCache` in one query. */
-  linkedKennelDataLoaded?: boolean;
   /** Per-batch cache of short Maps URL → resolved full URL (avoids repeated HTTP calls). */
   shortUrlCache: Map<string, string | null>;
   /** Per-batch Geocoding API answers, so a venue repeated across the batch costs one request. */
@@ -670,33 +668,36 @@ function toKennelCacheEntry(kennel: KennelDataRow | null): KennelCacheEntry {
   };
 }
 
+/** The source's linked kennels with the data merge needs, read with the source itself. */
+const LINKED_KENNELS_SELECT = {
+  select: { kennelId: true, kennel: { select: KENNEL_DATA_SELECT } },
+} as const;
+
+type LinkedKennel = { kennelId: string; kennel: KennelDataRow };
+
+/**
+ * Start a merge run for a source: reset the resolver, seed it with the linked
+ * kennels' codes, and return a kennel cache already holding their data. Both
+ * used to cost queries per kennel on every scrape (Sentry JAVASCRIPT-NEXTJS-3).
+ */
+function startSourceRun(sourceId: string, linked: LinkedKennel[]): Map<string, KennelCacheEntry> {
+  clearResolverCache();
+  primeSourceKennelCodes(sourceId, linked.map((l) => ({ id: l.kennelId, kennelCode: l.kennel.kennelCode })));
+  return new Map(linked.map((l) => [l.kennelId, toKennelCacheEntry(l.kennel)]));
+}
+
 /**
  * Resolve kennel data (name + region + coords + country + region centroid),
- * using the per-batch cache. The first lookup of a linked kennel reads every
- * linked kennel in one query (Sentry JAVASCRIPT-NEXTJS-3: was 3 queries per
- * kennel, even for scrapes where nothing changed); other kennels are read one
- * at a time.
+ * using the per-batch cache. Linked kennels are already in it (startSourceRun);
+ * any other kennel is read once.
  */
 async function resolveKennelData(kennelId: string, ctx: MergeContext): Promise<KennelCacheEntry> {
   let cached = ctx.kennelCache.get(kennelId);
-  if (cached !== undefined) return cached;
-
-  if (!ctx.linkedKennelDataLoaded && ctx.linkedKennelIds.has(kennelId)) {
-    ctx.linkedKennelDataLoaded = true;
-    const kennels = await prisma.kennel.findMany({
-      where: { id: { in: [...ctx.linkedKennelIds] } },
-      select: KENNEL_DATA_SELECT,
-    });
-    for (const kennel of kennels) {
-      if (!ctx.kennelCache.has(kennel.id)) ctx.kennelCache.set(kennel.id, toKennelCacheEntry(kennel));
-    }
-    cached = ctx.kennelCache.get(kennelId);
-    if (cached !== undefined) return cached;
+  if (cached === undefined) {
+    const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
+    cached = toKennelCacheEntry(kennel);
+    ctx.kennelCache.set(kennelId, cached);
   }
-
-  const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
-  cached = toKennelCacheEntry(kennel);
-  ctx.kennelCache.set(kennelId, cached);
   return cached;
 }
 
@@ -3791,7 +3792,7 @@ async function processBackfillBatch(
   const result = emptyMergeResult();
   const source = await prisma.source.findUnique({
     where: { id: sourceId },
-    select: { trustLevel: true, type: true, archiveOnly: true, enabled: true, kennels: { select: { kennelId: true } } },
+    select: { trustLevel: true, type: true, archiveOnly: true, enabled: true, kennels: LINKED_KENNELS_SELECT },
   });
   if (!source) throw new Error(`Source not found: ${sourceId}`);
   if (!source.archiveOnly || source.enabled) {
@@ -3834,7 +3835,7 @@ async function processBackfillBatch(
 
   const valid = fingerprints.filter((f): f is string => f !== null);
   const prefetched = await prefetchExistingByFingerprint(sourceId, [...new Set(valid)]);
-  clearResolverCache();
+  const kennelCache = startSourceRun(sourceId, source.kennels);
   const batchDates = collectBatchDates(events.filter((_, i) => fingerprints[i] !== null));
   const linkedKennelIds = new Set(source.kennels.map((sk) => sk.kennelId));
   const ctx = createMergeContext({
@@ -3847,6 +3848,7 @@ async function processBackfillBatch(
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
+    kennelCache,
   });
 
   for (let i = 0; i < events.length; i++) {
@@ -3923,13 +3925,15 @@ function createMergeContext(args: {
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
+  /** Linked kennels' data from `startSourceRun`. */
+  kennelCache: Map<string, KennelCacheEntry>;
 }): MergeContext {
   return {
     sourceId: args.sourceId,
     trustLevel: args.trustLevel,
     sourceType: args.sourceType,
     linkedKennelIds: args.linkedKennelIds,
-    kennelCache: new Map(),
+    kennelCache: args.kennelCache,
     shortUrlCache: new Map(),
     geocodeCache: createGeocodeCache(),
     batchMatchedEvents: new Map(),
@@ -4024,7 +4028,7 @@ export async function processRawEvents(
         trustLevel: true,
         type: true,
         archiveOnly: true,
-        kennels: { select: { kennelId: true, kennel: { select: { kennelCode: true } } } },
+        kennels: LINKED_KENNELS_SELECT,
       },
     }),
     prefetchExistingByFingerprint(sourceId, uniqueFingerprints),
@@ -4033,12 +4037,7 @@ export async function processRawEvents(
   const sourceType: SourceType | null = source?.type ?? null;
   const linkedKennelIds = new Set((source?.kennels ?? []).map((sk) => sk.kennelId));
 
-  clearResolverCache();
-  // Tags that are a linked kennel's code resolve without a query per tag.
-  primeSourceKennelCodes(
-    sourceId,
-    (source?.kennels ?? []).map((sk) => ({ id: sk.kennelId, kennelCode: sk.kennel.kennelCode })),
-  );
+  const kennelCache = startSourceRun(sourceId, source?.kennels ?? []);
 
   // Skip events whose fingerprint precompute failed (their dates may be unparseable).
   const batchDates = collectBatchDates(events.filter((e) => fingerprintByEvent.has(e)));
@@ -4052,6 +4051,7 @@ export async function processRawEvents(
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,
+    kennelCache,
   });
 
   const seriesGroups = new Map<string, SeriesMember[]>();

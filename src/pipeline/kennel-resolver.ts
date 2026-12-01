@@ -51,18 +51,26 @@ export function clearResolverCache() {
  * Only exact, unambiguous answers are seeded: that lookup is an ILIKE, so a
  * code containing `%`, `_` or a backslash is a pattern that could match other
  * kennels, and a code shared case-insensitively by two linked kennels is
- * ambiguous. Those tags take the normal path.
+ * ambiguous. Those tags take the normal path, as do tags that are a linked
+ * kennel's shortName, alias or full name (one walk per tag, then cached).
  */
 export function primeSourceKennelCodes(sourceId: string, linkedKennels: KennelRow[]): void {
-  const byCode = new Map<string, KennelRow[]>();
-  for (const kennel of linkedKennels) {
-    const code = kennel.kennelCode.trim().toLowerCase();
+  // code → its one kennel, or null once a second kennel shares it.
+  const byCode = new Map<string, string | null>();
+  for (const { id, kennelCode } of linkedKennels) {
+    const code = kennelCode.trim();
     if (!code || /[%_\\]/.test(code)) continue;
-    byCode.set(code, [...(byCode.get(code) ?? []), kennel]);
+    const key = cacheKeyFor(code, sourceId);
+    byCode.set(key, byCode.has(key) ? null : id);
   }
-  for (const [code, rows] of byCode) {
-    if (rows.length === 1) cache.set(`${code}:${sourceId}`, { kennelId: rows[0].id, matched: true });
+  for (const [key, kennelId] of byCode) {
+    if (kennelId) cache.set(key, { kennelId, matched: true });
   }
+}
+
+/** Cache key for a trimmed tag: case-insensitive, per source when one is given. */
+function cacheKeyFor(tag: string, sourceId?: string): string {
+  return sourceId ? `${tag.toLowerCase()}:${sourceId}` : tag.toLowerCase();
 }
 
 function toOutcome(rows: KennelRow[]): StepOutcome {
@@ -232,7 +240,7 @@ export async function resolveKennelTag(
   const normalized = tag.trim();
   if (!normalized) return { ...UNMATCHED };
 
-  const cacheKey = sourceId ? `${normalized.toLowerCase()}:${sourceId}` : normalized.toLowerCase();
+  const cacheKey = cacheKeyFor(normalized, sourceId);
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
