@@ -17,6 +17,7 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { createScriptPool } from "./lib/db-pool";
 import { kennelPageEventWhere } from "@/lib/kennel-page-events";
 import { getTodayUtcNoon } from "@/lib/date";
+import { withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 import {
   BADGE_PNG_PATH,
@@ -61,7 +62,7 @@ function outreachNote(kit: KennelKit, from: string): string {
     `Hi ${kit.shortName} mismanagement,`,
     "",
     `I run HashTracks (hashtracks.xyz), a free site where hashers find upcoming runs near home or when they travel. ` +
-      `${kit.shortName}'s runs are already listed there, updated automatically from your public run listings: ${link}`,
+      `${kit.shortName}'s runs are already listed there: ${link}`,
     "",
     `Would you share that link with your members, or add the small "Find our runs on HashTracks" badge below to your website? ` +
       `If anything on the page is wrong or missing, reply and I'll fix it.`,
@@ -146,7 +147,14 @@ async function main() {
             continue;
           }
           const events = await tx.event.findMany({
-            where: { AND: [kennelPageEventWhere(kennel.id), { date: { gte: today, lte: windowEnd } }] },
+            // Same filter as the page, so the count matches what the organiser will see.
+            where: {
+              AND: [
+                kennelPageEventWhere(kennel.id),
+                withinScheduleOnlyDisplayHorizon(today),
+                { date: { gte: today, lte: windowEnd } },
+              ],
+            },
             select: { date: true, isScheduleOnly: true },
             orderBy: { date: "asc" },
           });
