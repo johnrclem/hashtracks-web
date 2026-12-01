@@ -354,7 +354,7 @@ function formatScheduleSlot(slot: ScheduleSlot): string | null {
     ? [dayLabel, timeText ? `at ${timeText}` : null].filter(Boolean).join(" ")
     : null;
   // "Every other Saturday" already says what a "Biweekly Saturday" label would.
-  const label = dayLabel && labelRestatesCadence(slot.label, dayLabel) ? null : slot.label;
+  const label = dayLabel?.startsWith("Every other") && labelRestatesCadence(slot.label, dayLabel) ? null : slot.label;
   const seasonHint = formatSeasonHint(label, slot.validFrom, slot.validUntil);
   if (!head && !seasonHint) return null;
   if (head && seasonHint) return `${head} (${seasonHint})`;

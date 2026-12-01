@@ -285,6 +285,10 @@ describe("formatSchedule", () => {
       expect(
         formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", label: "Biweekly Sunday" }] }),
       ).toBe("Every other Saturday (Biweekly Sunday)");
+      // A weekly rule keeps a cadence label: it is the only sign the data disagrees.
+      expect(
+        formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA", label: "Biweekly Saturday" }] }),
+      ).toBe("Saturdays (Biweekly Saturday)");
     });
 
     it("renders seasonal hint with month range", () => {

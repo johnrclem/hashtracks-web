@@ -78,7 +78,7 @@ export async function generateMetadata({
     parts.push(kennel.fullName);
   }
   const schedule = formatSchedule(kennel);
-  if (schedule) parts.push(`Runs ${schedule}`);
+  if (schedule) parts.push(`Runs ${schedule.replace(/^Every /, "every ")}`);
   if (kennel.foundedYear) parts.push(`Founded ${kennel.foundedYear}`);
   if (kennel.description) parts.push(stripMarkdown(kennel.description));
   const raw = parts.join(". ") || `${kennel.shortName} on HashTracks`;
