@@ -1358,8 +1358,9 @@ function extractDateTimeWithTimezone(
   if (Number.isNaN(date.getTime()) || warnedInvalidTimezones.has(timezone)) return null;
   const local = localDateTimeInZone(date, timezone);
   if (!local) {
-    // Durable config error (invalid IANA name): the admin validator catches
-    // new edits, but seed/DB rows could still slip through.
+    // The date is valid, so null can only mean an unknown zone: a durable
+    // config error (the admin validator catches new edits, but seed/DB rows
+    // could still slip through), never a transient one.
     warnedInvalidTimezones.add(timezone);
     console.warn(`[gcal-adapter] Invalid timezone "${timezone}" — falling back to raw-slice extraction`);
     return null;

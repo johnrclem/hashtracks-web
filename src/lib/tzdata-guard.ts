@@ -12,7 +12,9 @@ export function isTzdataCurrent(tz: string | undefined = process.versions.tz): b
     return tz !== undefined && /^\d{4}[a-z]+$/.test(tz) && tz >= MIN_TZDATA;
 }
 
-// URL.hostname keeps IPv6 brackets.
+// URL.hostname keeps IPv6 brackets. Narrower than scripts/safe-prisma.mjs's
+// list (no 0.0.0.0, host.docker.internal, postgres, db): a docker-compose
+// database counts as non-local here, the cautious side.
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** True for a database on this machine. A key=value connection string isn't a URL and isn't local. */
@@ -40,12 +42,12 @@ export function staleTzdataReason(
     );
 }
 
-// Every Prisma operation that can write. $queryRaw is treated as a read.
-const WRITE_OPERATIONS = new Set([
-    "create", "createMany", "createManyAndReturn",
-    "update", "updateMany", "updateManyAndReturn", "upsert",
-    "delete", "deleteMany",
-    "$executeRaw", "$executeRawUnsafe",
+// The Prisma operations that only read ($queryRaw is treated as one). Any
+// other, including one a future Prisma adds, is refused: the guard fails closed.
+const READ_OPERATIONS = new Set([
+    "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany",
+    "count", "aggregate", "groupBy",
+    "$queryRaw", "$queryRawUnsafe",
 ]);
 
 /**
@@ -64,7 +66,7 @@ export function guardScriptWrites(client: PrismaClient): PrismaClient {
     return client.$extends({
         query: {
             $allOperations({ operation, args, query }) {
-                if (WRITE_OPERATIONS.has(operation)) throw new Error(`Refusing ${operation}. ${reason}`);
+                if (!READ_OPERATIONS.has(operation)) throw new Error(`Refusing ${operation}. ${reason}`);
                 if (!warned) {
                     warned = true;
                     console.warn(`[tzdata] ${reason} Reads continue; writes are refused.`);

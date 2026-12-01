@@ -94,10 +94,19 @@ describe("guardScriptWrites", () => {
     await expect(guarded.event.updateMany({ where: { id: "x" }, data: { title: "y" } })).rejects.toThrow(/Refusing updateMany/);
     await expect(guarded.$executeRaw`DELETE FROM "Event" WHERE false`).rejects.toThrow(/Refusing \$executeRaw/);
     await expect(guarded.$transaction([guarded.event.deleteMany({ where: { id: "x" } })])).rejects.toThrow(/Refusing deleteMany/);
+    await expect(guarded.kennel.upsert({ where: { id: "x" }, create: {} as never, update: {} })).rejects.toThrow(/Refusing upsert/);
     expect(warn).not.toHaveBeenCalled();
 
     // A read goes to the database (and fails here only to connect).
-    for (const read of [() => guarded.kennel.findFirst(), () => guarded.kennel.count()]) {
+    for (const read of [
+      () => guarded.kennel.findFirst(),
+      () => guarded.kennel.findUniqueOrThrow({ where: { id: "x" } }),
+      () => guarded.kennel.findMany(),
+      () => guarded.kennel.count(),
+      () => guarded.event.aggregate({ _count: true }),
+      () => guarded.event.groupBy({ by: ["kennelId"] }),
+      () => guarded.$queryRaw`SELECT 1`,
+    ]) {
       const error: Error = await read().then(() => new Error("connected"), (e: Error) => e);
       expect(error.message).toMatch(/Can't reach database server/);
     }
