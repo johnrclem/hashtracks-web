@@ -5,9 +5,10 @@ queue, the automations, the gates on prod writes, and what to do when one breaks
 manual links here.
 
 It describes the system as the ops plan (amended 2026-11-17) sets it out. Parts still being built
-are marked with the plan session that lands them and **building**: lanes (S1), the watchdog (S2),
-bot identities and the write gate (S4), and the auto-approve tier for insert-only onboarding
-migrations (S5). Each marker goes when its part is live.
+are marked with the plan session that lands them and **building**: lanes (S1), the ruleset that
+makes the write gate binding (S4), and the auto-approve tier for insert-only onboarding migrations
+(S5). Each marker goes when its part is live. The watchdog (S2), the bot identities and the write
+gate itself are live.
 
 ## The three loops
 
@@ -63,6 +64,13 @@ back to the labels used today (below).
   the same patterns.
 - **Until the relabel:** the fixer works `audit` issues and switches to `lane:defect` by itself once
   any issue carries it; the digest reads `audit:needs-decision` as well as `lane:decision`.
+- **`backlog` parks an issue.** The owner adds it to an issue that should wait (kept, not closed).
+  The audit fixer and the defect sweeps skip `backlog` issues; the owner removes the label to bring
+  one back.
+- **A `lane:decision` issue names its default.** Its body says what happens if the owner doesn't
+  answer, for example "Default: close as not planned" or "Default: keep the current behaviour". After
+  14 days with no answer, any session may apply the default, comment that it did, and close the
+  issue. An approved plan item starts when its slot is free, without a second yes.
 
 ## How a finding becomes an issue
 
@@ -100,7 +108,10 @@ the hourly finding promoter.
 | `hashtracks-kennel-implement` | daily 05:00 | [`implement-handoff-prompt.md`](../kennel-onboarding/implement-handoff-prompt.md) | `onboarding-impl` PRs and retros |
 
 The audit fixer stays at one run a day until owner review latency (below) is under 24 hours.
-Before then, more runs only lengthen the review queue.
+Before then, more runs only lengthen the review queue. The owner reviews agent PRs in **approval
+sittings**, two or three a week, run by any session from
+[`approval-sitting-prompt.md`](approval-sitting-prompt.md): every waiting PR made ready first, shown
+with its packet on its final head, and labelled in one pass, with no push after a PR is shown.
 
 **Task prompts.** Each task's prompt lives in this repo as
 [`scheduled-tasks/<task>.txt`](scheduled-tasks/README.md); the task itself holds only a pointer of
@@ -110,8 +121,9 @@ pointers only when a pointer itself changes. The digest compares each task's `SK
 pointer every morning and flags drift. Each task's branch prefix is in
 [Branch prefixes](#branch-prefixes).
 
-**Watchdog (building, S2).** An automation that runs but produces nothing is down. Until the
-watchdog lands, the digest's look at the task runs is the only check. Then:
+**Watchdog (S2, live since 18 Nov 2026).** An automation that runs but produces nothing is down.
+The server can't see a scheduled task that stalls without leaving output, so the digest's look at
+the task runs (productive runs per task) covers what the watchdog can't.
 
 - Every cron route runs inside `withCronRun()` (`src/lib/cron-run.ts`), which writes an
   `AutomationRun` row and sends exceptions to Sentry. `/api/cron/scrape/[sourceId]` is left out;
@@ -122,8 +134,14 @@ watchdog lands, the digest's look at the task runs is the only check. Then:
   daily `audit-fix` PR, issue comment or close from the fixer; PRs or commits from the implementer
   and research; run rows from each cron; a `ScrapeLog` every hour. No `PENDING` draft may be older
   than 2 hours.
-- **Blocked on the owner is not down.** When the fixer has 4 PRs waiting on the owner, or the
-  implementer has 2, the automation shows as `BLOCKED_ON_OWNER` in the digest and raises no alarm.
+- **Blocked on the owner is not down.** When the fixer or the implementer has 2 PRs waiting on the
+  owner (`FIXER_BLOCKED_AT`, `IMPLEMENTER_BLOCKED_AT`), or an open `onboarding-blocked` issue holds
+  research, the automation shows as `BLOCKED_ON_OWNER` in the digest and raises no alarm. When the
+  spell ends, its output gap counts from the moment it ended, so the task gets a full cadence to run
+  before it can be overdue (the same rule as a Mac mini coming back).
+- **A stuck handoff names its PR.** When research is overdue because a handoff PR has been open
+  more than 24 hours, the alarm's title names the PR and its failing check (or "waiting on checks"),
+  not just "automation overdue".
 - The watchdog (`/api/cron/watchdog`, hourly through QStash with a daily Vercel backstop) moves an
   automation to `OVERDUE` with a conditional update, so overlapping runs act once. On that change it
   opens one `lane:ops` issue and sends a Sentry error event that emails the owner; on recovery it
@@ -183,9 +201,9 @@ Now a run whose `gh` isn't the bot stops before its first GitHub write: a missin
 file, the wrong start folder or a broken shim each surface here. A missing or unreadable flag line
 also stops the run.
 
-**Resets keep the settings file.** Every reset line in a task prompt runs
-`git clean -q -fdx -e node_modules -e .claude/settings.local.json`, so a reset never deletes
-local settings, even if they were ever moved into a clone.
+**Resets keep the settings file.** Every reset runs
+`git clean -q -fdx -e node_modules -e .claude/settings.local.json` (in `sync-clone.sh`, below), so
+a reset never deletes local settings, even if they were ever moved into a clone.
 
 ### Branch prefixes
 
@@ -203,6 +221,27 @@ branch under any of these as an agent's.
 | `ops-digest/` | `hashtracks-ops-digest` | reserved; the task never pushes |
 
 Interactive and owner branches (`claude/…`, `fix/…`, `feat/…`) use none of these.
+
+### The wrappers
+
+Commands that look destructive or chain several steps (the clone reset was a `cd`, a forced
+checkout and a clean in one line) don't match a fixed allow rule, so auto mode's classifier judges them, and it has denied
+the same command on one day and allowed it on another (the fixer's clone sync on 28 Nov 2026, the
+research task's handoff merge on 30 Nov). The tasks therefore run those steps through two scripts in
+the agent root, each called **alone, by its full path**, with no `cd`, no variables and nothing
+before or after it:
+
+| Command | Does | Last line |
+|---|---|---|
+| `/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh <audit-fixer\|implementer\|research>` | Resets the task's clone to `origin/main` (or clones it). The fixer and implementer get their own `npm ci --ignore-scripts` (no package install scripts), only when `package-lock.json` or the Node version changed, then `prisma generate`; research links the owner's `node_modules` read-only | `sync-clone: OK <task> <sha> deps=…` or `sync-clone: FAILED <task>: <step>` |
+| `/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh <pr> [--dry-run] [--from implementer]` | Runs `scripts/onboarding-merge-handoff-pr.sh` from the research clone (the implementer's for a retro) | `merge-exit=<code>` |
+
+Their source is [`infra/agent-root/bin/`](../../infra/agent-root/bin/); `install.sh` copies them into
+the root, and [`settings.extra.json`](../../infra/agent-root/settings.extra.json) carries their two
+allow rules (`Bash(/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh *)` and
+`Bash(/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh *)`), which `install.sh`
+writes into the root's settings. A session never edits those settings; the owner re-runs
+`install.sh` after a change here. `check-root.sh` reports `DRIFT` while either wrapper is missing.
 
 ## Gates on prod writes
 

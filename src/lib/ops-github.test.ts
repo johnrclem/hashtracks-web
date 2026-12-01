@@ -195,3 +195,31 @@ describe("isWaitingOnOwner", () => {
     expect(isWaitingOnOwner(pr([], true))).toBe(false);
   });
 });
+
+describe("headChecks", () => {
+  it("names failed and pending check runs and statuses on a commit", async () => {
+    const fetchMock = vi.fn(async (url: URL) =>
+      String(url).includes("/check-runs")
+        ? json({
+            check_runs: [
+              { name: "test", status: "completed", conclusion: "failure" },
+              { name: "claude-review", status: "completed", conclusion: "success" },
+              { name: "Codacy", status: "completed", conclusion: "action_required" },
+              { name: "gate", status: "in_progress", conclusion: null },
+            ],
+          })
+        : json({ statuses: [{ context: "write-gate", state: "pending" }, { context: "Vercel", state: "success" }] }),
+    );
+    const checks = await createOpsGithub("tok", fetchMock as never).headChecks("abc123");
+    expect(checks).toEqual({ failing: ["Codacy", "test"], pending: ["gate", "write-gate"] });
+    const urls = (fetchMock.mock.calls as unknown as Array<[URL]>).map(([u]) => new URL(String(u)).pathname);
+    expect(urls.sort()).toEqual([
+      "/repos/johnrclem/hashtracks-web/commits/abc123/check-runs",
+      "/repos/johnrclem/hashtracks-web/commits/abc123/status",
+    ]);
+  });
+
+  it("throws when GitHub refuses (no Checks permission)", async () => {
+    await expect(createOpsGithub("tok", vi.fn(async () => json({}, 403)) as never).headChecks("abc")).rejects.toThrow(/HTTP 403/);
+  });
+});
