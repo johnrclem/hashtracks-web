@@ -27,6 +27,7 @@
 
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { guardScriptWrites } from "@/lib/tzdata-guard";
 import { readFileSync, existsSync } from "fs";
 import { resolve } from "path";
 
@@ -161,7 +162,7 @@ async function main() {
   // Initialize Prisma
   const { PrismaClient } = await import("../src/generated/prisma/client.js");
   const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
-  const prisma = new PrismaClient({ adapter });
+  const prisma = guardScriptWrites(new PrismaClient({ adapter }));
 
   try {
     // Resolve kennel (shortName is no longer globally unique, use findFirst)

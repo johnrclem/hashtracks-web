@@ -1,4 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg";
+import { guardScriptWrites } from "@/lib/tzdata-guard";
 
 const ROLE_RANK: Record<string, number> = { ADMIN: 3, MISMAN: 2, MEMBER: 1 };
 
@@ -53,7 +54,7 @@ export async function mergeKennels(config: MergeConfig): Promise<void> {
   const adapter = new PrismaPg({
     connectionString: process.env.DATABASE_URL,
   });
-  const prisma = new PrismaClient({ adapter });
+  const prisma = guardScriptWrites(new PrismaClient({ adapter }));
 
   // 1. Find both kennels
   const sourceKennel = await prisma.kennel.findFirst({

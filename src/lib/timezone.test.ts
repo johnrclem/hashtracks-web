@@ -134,6 +134,13 @@ describe("timezone utils", () => {
             expect(tzdataPatchOffset("America/New_York", from - 1, nyPatch(-240))).toBeUndefined();
             expect(tzdataPatchOffset("America/Chicago", dec, nyPatch(-240))).toBeUndefined();
             expect(tzdataPatchOffset("America/New_York", Number.NaN, nyPatch(-240))).toBeUndefined();
+            expect(tzdataPatchOffset("Not/A_Zone", dec, nyPatch(-240))).toBeUndefined();
+        });
+
+        it("covers its zone's links, whichever name the patch or the caller uses", () => {
+            expect(tzdataPatchOffset("US/Eastern", dec, nyPatch(-240))).toBe(-240);
+            const linkPatch: TzdataPatch[] = [{ zone: "US/Eastern", fromUtcMs: from, offsetMinutes: -240 }];
+            expect(tzdataPatchOffset("America/New_York", dec, linkPatch)).toBe(-240);
         });
 
         it("keeps formatting the inverse of composeUtcStart for patched zones", () => {
