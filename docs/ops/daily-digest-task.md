@@ -59,7 +59,8 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    that hasn't run on schedule in the last 26 hours (deep dive: about every 5 hours), and any
    summary mentioning "blocked", "denied", "STUCK", "PR OPEN", "re-approval needed" or
    "preflight failed". Note each run's reported login. If those tools aren't available, say so.
-   Then count, per task, the runs of the last 7 days that were **productive**: they reached the
+   Then count, per task (these five and `hashtracks-ops-digest` itself, whose earlier runs are
+   in the same history), the runs of the last 7 days that were **productive**: they reached the
    task's work phase, or stopped for a reason its manual names (blocked on the owner, nothing to
    do, held by an `onboarding-blocked` issue). A run that stalled (no summary, or ended waiting on
    a permission prompt), was denied by the classifier, failed its setup or preflight, or stopped

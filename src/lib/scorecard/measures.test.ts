@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
+import { prisma } from "@/lib/db";
 import type { GhIssue, GhPull, OpsGithub } from "@/lib/ops-github";
 
 import { isAgentOrWorkstreamPr } from "@/lib/ops-github";
@@ -13,6 +14,7 @@ import {
   breakToCleared,
   githubMeasures,
   MANUAL_MEASURES,
+  sqlMeasures,
   median,
   soft404Measure,
   unpostedShownBeyondHorizonWhere,
@@ -241,5 +243,31 @@ describe("MANUAL_MEASURES", () => {
       expect(MANUAL_MEASURES[id]).toMatchObject({ value: null });
       expect(MANUAL_MEASURES[id].note).toMatch(/^filled in by the digest or checkpoint review: /);
     }
+  });
+});
+
+describe("sqlMeasures (O6 paused, O11 break → cleared)", () => {
+  it("reports paused sources beside failing ones, and break → cleared from the alert query", async () => {
+    const db = prisma as unknown as { $queryRaw: ReturnType<typeof vi.fn>; event: { count: ReturnType<typeof vi.fn> } };
+    // $queryRaw results in the order sqlMeasures issues them (Event count is a separate call).
+    db.$queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce([{ n: BigInt(0) }]) // active users
+      .mockResolvedValueOnce([{ failing: BigInt(6), paused: BigInt(7) }]) // sources
+      .mockResolvedValueOnce([{ n: BigInt(49) }]) // alerts
+      .mockResolvedValueOnce([{ ok: BigInt(990), total: BigInt(1000) }]) // scrapes
+      .mockResolvedValueOnce([{ n: BigInt(0) }]) // far-future rows
+      .mockResolvedValueOnce([{ n: BigInt(313) }]) // kennels with a real run
+      .mockResolvedValueOnce([{ median: 50, n: BigInt(12) }]) // finding → filed
+      .mockResolvedValueOnce([{ n: BigInt(2) }]) // new kennels
+      .mockResolvedValueOnce([{ median: 48.163, p90: 248.24, resolved: BigInt(24), open: BigInt(0) }]); // break → cleared
+    db.event = { count: vi.fn(async () => 0) };
+
+    const v = await sqlMeasures("owner@example.com");
+    expect(v.o6_failing_sources.value).toBe(6);
+    expect(v.o6_paused_sources).toEqual({ value: 7, note: "disabled with config.pausedReason, not replaced" });
+    expect(v.o11_break_cleared_median_h).toEqual({ value: 48.2, note: "n=24 resolved" });
+    expect(v.o11_break_cleared_p90_h.value).toBe(248.2);
+    expect(v).not.toHaveProperty("o5_watchdog_not_ok");
   });
 });
