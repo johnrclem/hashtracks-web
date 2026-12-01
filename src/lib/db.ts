@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 // Subpath import: the package root also loads cache, purge and websocket helpers.
 import { attachDatabasePool } from "@vercel/functions/db-connections";
 import { Pool } from "pg";
+import { guardScriptWrites } from "@/lib/tzdata-guard";
 
 const isProduction = process.env.NODE_ENV === "production";
 
@@ -40,7 +41,8 @@ function createPrismaClient() {
   // refuses new clients ("sorry, too many clients already", Sentry 2026-11-09).
   // Keeps the instance alive until idle clients close. No-op outside Vercel.
   attachDatabasePool(pool);
-  return new PrismaClient({ adapter: new PrismaPg(pool) });
+  // A no-op except in a one-shot script on a runtime with old tzdata (#3084).
+  return guardScriptWrites(new PrismaClient({ adapter: new PrismaPg(pool) }));
 }
 
 // Cache in every environment, not just dev: Next.js can evaluate this module more

@@ -36,7 +36,7 @@ export async function runBaselineReset({ sourceName, sourceType, alertNumber }: 
   let pool: ReturnType<typeof createScriptPool> | undefined;
   let prisma: PrismaClient | undefined;
   try {
-    pool = createScriptPool();
+    pool = createScriptPool({ readOnly: dryRun });
     prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
     console.log(dryRun ? "🔍 DRY RUN — no changes will be made\n" : "✏️  APPLYING changes\n");

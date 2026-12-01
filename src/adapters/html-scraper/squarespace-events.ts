@@ -15,7 +15,7 @@ import {
   stripHtmlTags,
   validateSourceConfig,
 } from "../utils";
-import { formatYmdInTimezone, isValidTimezone } from "@/lib/timezone";
+import { formatYmdInTimezone, isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { withConcurrency } from "@/lib/travel/url";
 
 /**
@@ -259,21 +259,7 @@ function composeLocationStreet(loc: SquarespaceLocation): string | undefined {
  * timestamp is degenerate.
  */
 function formatLocalTime(epochMs: number, timezone: string): string | undefined {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(new Date(epochMs));
-    const hh = parts.find((p) => p.type === "hour")?.value;
-    const mm = parts.find((p) => p.type === "minute")?.value;
-    if (!hh || !mm) return undefined;
-    // Intl returns "24" for midnight in some locales — normalize to "00".
-    return `${hh === "24" ? "00" : hh}:${mm}`;
-  } catch {
-    return undefined;
-  }
+  return localDateTimeInZone(new Date(epochMs), timezone)?.time;
 }
 
 /**

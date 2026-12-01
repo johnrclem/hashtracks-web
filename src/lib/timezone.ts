@@ -10,7 +10,8 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  * A zone rule newer than the tzdata some runtimes ship (#3084). It applies
  * only while the runtime's own data lacks it, so a current runtime is never
  * overridden. It covers code that goes through this module; direct `Intl`
- * calls still use the runtime's data.
+ * calls still use the runtime's data, so adapters convert instants with
+ * localDateTimeInZone instead.
  *
  * Only zones HashTracks uses are listed. Add an entry before onboarding a
  * kennel in a zone whose rules changed in a recent tzdata release, and see
@@ -93,6 +94,38 @@ export function composeUtcStart(
     const useAfter = before === after || zoneOffsetMinutes(timezone, wallMs - after * MINUTE_MS) === after;
     // Offsets with seconds (local mean time) are fractional minutes.
     return new Date(Math.round(wallMs - (useAfter ? after : before) * MINUTE_MS));
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The local date ("YYYY-MM-DD") and wall-clock time ("HH:MM") of `instant` in
+ * `timezone`: the inverse of composeUtcStart, with the same tzdata patches.
+ * Adapters use it to read a UTC instant as local time. Null for an invalid
+ * date or an unknown zone, so the caller picks its own fallback
+ * (formatTimeInZone falls back to the host's zone instead).
+ *
+ * `runtimeTzdata` skips the patches. Use it only to undo a conversion the
+ * runtime itself made from a local time (node-ical's TZID values): reading
+ * back with the same data returns the source's own wall-clock time, where a
+ * patch would move it.
+ */
+export function localDateTimeInZone(
+    instant: Date,
+    timezone: string,
+    { runtimeTzdata = false }: { runtimeTzdata?: boolean } = {},
+): { date: string; time: string } | null {
+    const instantMs = instant.getTime();
+    if (Number.isNaN(instantMs)) return null;
+    const offset = runtimeTzdata ? tzOffset(timezone, instant) : zoneOffsetMinutes(timezone, instantMs);
+    if (Number.isNaN(offset)) return null;
+    // The local wall-clock time, written as if it were UTC. An offset with
+    // seconds (local mean time) loses them when the minutes are read, as in Intl.
+    const wall = new Date(instantMs + Math.round(offset * MINUTE_MS));
+    return {
+        date: `${String(wall.getUTCFullYear()).padStart(4, "0")}-${pad2(wall.getUTCMonth() + 1)}-${pad2(wall.getUTCDate())}`,
+        time: `${pad2(wall.getUTCHours())}:${pad2(wall.getUTCMinutes())}`,
+    };
 }
 
 /**
