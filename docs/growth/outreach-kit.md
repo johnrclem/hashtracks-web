@@ -10,6 +10,8 @@ Bet 1 of the [growth diagnostic](2026-11-diagnostic.md): the owner contacts 10â€
 | Tagged link to the kennel page | The organiser's group, mailing list or Facebook page | `link` |
 | Share button on the kennel page | Wherever a visitor or organiser pastes it | `share` |
 
+![The badge on a light and a dark kennel site, with the HTML snippet](outreach-kit/badge-on-kennel-sites.png)
+
 Every link carries `utm_source=kennel`, `utm_campaign=outreach-2026-12` and `utm_content=<kennel slug>`. The values live in `src/lib/outreach.ts`. The badge is a static file with a one-day browser cache (`next.config.ts`); loading it sends nothing to PostHog. PostHog records the `utm_*` parameters on the landing pageview by itself, so no extra tracking was added.
 
 ## Producing the kit
