@@ -19,5 +19,6 @@ export function mapsLinkGivesPin(url: string | null | undefined): boolean {
 
 /** The same test as a SQL boolean over a text expression (Postgres ARE regexes, `~*`). */
 export function mapsLinkGivesPinSql(expr: string): string {
-  return `(${MAPS_PIN_RES.map((re) => `${expr} ~* '${re.source}'`).join(" OR ")})`;
+  const tests = MAPS_PIN_RES.map((re) => `${expr} ~* '${re.source}'`);
+  return `(${tests.join(" OR ")})`;
 }
