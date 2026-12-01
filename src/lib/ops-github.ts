@@ -318,22 +318,27 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
     async issueClosers(numbers) {
       const [owner, name] = repo.split("/");
       const valid = numbers.filter((n) => Number.isInteger(n) && n > 0);
-      const out: GhCloser[] = [];
-      for (let i = 0; i < valid.length; i += CLOSERS_PER_QUERY) {
-        const chunk = valid.slice(i, i + CLOSERS_PER_QUERY);
-        // Integers only, so the aliases and numbers can't inject anything into the query text.
-        const fields = chunk.map((n) => `i${n}: issue(number: ${n}) { ${CLOSED_EVENT_FIELDS} }`).join("\n");
-        const data = await graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`, { owner, name }, isMissingAliasedIssue);
-        const repository = data.repository as Json | null;
-        out.push(...chunk.map((n) => parseCloser(n, repository?.[`i${n}`])));
-      }
-      return out;
+      const chunks = Array.from({ length: Math.ceil(valid.length / CLOSERS_PER_QUERY) }, (_, i) =>
+        valid.slice(i * CLOSERS_PER_QUERY, (i + 1) * CLOSERS_PER_QUERY),
+      );
+      const results = await Promise.all(
+        chunks.map(async (chunk) => {
+          // Integers only, so the aliases and numbers can't inject anything into the query text.
+          const fields = chunk.map((n) => `i${n}: issue(number: ${n}) { ${CLOSED_EVENT_FIELDS} }`).join("\n");
+          const data = await graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`, { owner, name }, isMissingAliasedIssue);
+          const repository = data.repository as Json | null;
+          return chunk.map((n) => parseCloser(n, repository?.[`i${n}`]));
+        }),
+      );
+      return results.flat();
     },
     async pullsUpdatedSince(since) {
-      const q = `repo:${repo} is:pr updated:>=${since.toISOString().slice(0, 19)}Z`;
+      // Newest first, so a capped read drops the oldest updates, not an arbitrary set.
+      const q = `repo:${repo} is:pr updated:>=${since.toISOString().slice(0, 19)}Z sort:updated-desc`;
       const out: GhPullLabelHistory[] = [];
       let after: string | null = null;
       do {
+        // Sequential by design: each page needs the previous page's cursor.
         const search = (await graphql(PULL_LABELS_QUERY, { q, after })).search as Json | null;
         out.push(...nodes(search).filter((n) => n.number != null).map(parseLabelHistory));
         const page = search?.pageInfo as Json | undefined;

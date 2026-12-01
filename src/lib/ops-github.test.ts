@@ -143,8 +143,8 @@ describe("createOpsGithub GraphQL reads (scorecard O11)", () => {
     expect(pulls[0].labeled.map((e) => e.label)).toEqual(["write:code", "owner-approved"]);
     const bodies = (fetchMock.mock.calls as unknown as Array<[URL, RequestInit]>).map(([, init]) => JSON.parse(String(init.body)).variables);
     expect(bodies).toEqual([
-      { q: "repo:johnrclem/hashtracks-web is:pr updated:>=2026-11-23T06:00:00Z", after: null },
-      { q: "repo:johnrclem/hashtracks-web is:pr updated:>=2026-11-23T06:00:00Z", after: "c1" },
+      { q: "repo:johnrclem/hashtracks-web is:pr updated:>=2026-11-23T06:00:00Z sort:updated-desc", after: null },
+      { q: "repo:johnrclem/hashtracks-web is:pr updated:>=2026-11-23T06:00:00Z sort:updated-desc", after: "c1" },
     ]);
   });
 

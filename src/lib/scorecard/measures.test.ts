@@ -205,7 +205,7 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
     expect(v.o11_owner_relabels_week).toEqual({ value: 1, display: "1 (#3151)" });
     expect(v.o11_agent_pr_latency_h).toMatchObject({ value: 100, display: "100 h (n=1)", note: "#2974 100 h" });
     // #3188: 168 h inside the window (still open); #3203: 4 h. The unmarked #3190 is ignored.
-    expect(v.o5_overdue_hours_week).toEqual({ value: 172, note: "#3188 168 h, #3203 4 h" });
+    expect(v.o5_overdue_hours_week).toEqual({ value: 172, note: "#3188 168 h, #3203 4 h (from each alarm's filing, up to an hour after it went overdue)" });
     expect(v.o11_ops_alarms_week).toEqual({ value: 1, display: "1 (#3203)" });
   });
 

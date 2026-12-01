@@ -355,7 +355,9 @@ async function watchdogAlarms(github: OpsGithub, now: Date, since: Date): Promis
   return {
     o5_overdue_hours_week: {
       value: hours,
-      note: spans.length ? spans.map((s) => `#${s.number} ${Math.round(s.hours)} h`).join(", ") : "no watchdog alarm open in 7 days",
+      note: spans.length
+        ? `${spans.map((s) => `#${s.number} ${Math.round(s.hours)} h`).join(", ")} (from each alarm's filing, up to an hour after it went overdue)`
+        : "no watchdog alarm open in 7 days",
     },
     o11_ops_alarms_week: { value: opened.length, display: numberList(opened) },
   };
