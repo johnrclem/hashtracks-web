@@ -31,6 +31,7 @@ import { withAdvisoryXactLock, type AdvisoryLockResult } from "@/lib/advisory-lo
 import { LANE_LABELS } from "@/lib/audit-labels";
 import {
   AUTOMATIONS,
+  BLOCKED_LOOKBACK_HOURS,
   MAC_MINI_ID,
   MAC_MINI_LABEL,
   OPS_MARKER_PREFIX,
@@ -102,16 +103,23 @@ export interface WatchdogStore {
   /** Mark RUNNING rows started before `cutoff` as FAILED: their function was killed. */
   closeAbandonedRuns(cutoff: Date, now: Date): Promise<number>;
   /**
-   * For each of `ids`, the start of the newest successful watchdog run that recorded it in
-   * `blockedAutomations` (its summary, stored as run metrics). Ids never seen blocked are absent.
+   * For each of `ids`, the start of the newest successful watchdog run since `since` that recorded
+   * it in `blockedAutomations` (its summary, stored as run metrics). Ids not seen blocked are absent.
    */
-  lastBlockedAt(ids: string[]): Promise<Map<string, Date>>;
+  lastBlockedAt(ids: string[], since: Date): Promise<Map<string, Date>>;
 }
 
 /** The watchdog's own run rows (`withCronRun("cron:watchdog")` in its route). */
 export const WATCHDOG_AUTOMATION = "cron:watchdog";
-/** `blockedAutomations` holds ids wrapped in commas, so a lookup matches whole ids only. */
+/**
+ * `blockedAutomations` is a string because run metrics keep only scalars: the ids, comma-joined
+ * and comma-wrapped (",a,b,"). {@link blockedIds} reads it back.
+ */
 const blockedList = (ids: string[]) => (ids.length ? `,${ids.join(",")},` : "");
+export const blockedIds = (metrics: unknown): string[] => {
+  const list = (metrics as { blockedAutomations?: unknown } | null)?.blockedAutomations;
+  return typeof list === "string" ? list.split(",").filter(Boolean) : [];
+};
 
 const STATE_SELECT = {
   automation: true,
@@ -187,22 +195,16 @@ export function prismaWatchdogStore({ lockIdleMs }: { lockIdleMs: number }): Wat
       });
       return count;
     },
-    async lastBlockedAt(ids) {
-      const found = await Promise.all(
-        ids.map(async (id) => {
-          const row = await prisma.automationRun.findFirst({
-            where: {
-              automation: WATCHDOG_AUTOMATION,
-              status: "SUCCESS",
-              metrics: { path: ["blockedAutomations"], string_contains: `,${id},` },
-            },
-            orderBy: { startedAt: "desc" },
-            select: { startedAt: true },
-          });
-          return row ? ([id, row.startedAt] as const) : null;
-        }),
-      );
-      return new Map(found.filter((f): f is readonly [string, Date] => f !== null));
+    async lastBlockedAt(ids, since) {
+      // About one run an hour: a few dozen rows, scanned here rather than matched in SQL.
+      const runs = await prisma.automationRun.findMany({
+        where: { automation: WATCHDOG_AUTOMATION, status: "SUCCESS", startedAt: { gte: since } },
+        orderBy: { startedAt: "asc" },
+        select: { startedAt: true, metrics: true },
+      });
+      const out = new Map<string, Date>();
+      for (const run of runs) for (const id of blockedIds(run.metrics)) if (ids.includes(id)) out.set(id, run.startedAt);
+      return out;
     },
   };
 }
@@ -287,7 +289,7 @@ async function evaluate(spec: AutomationSpec, ctx: CheckContext): Promise<Evalua
     if (blockedOnOwner) {
       return { ...base, verdict: "BLOCKED_ON_OWNER", detail: `${blockedOnOwner}; ${describe(failing)}`, expectations, blocked };
     }
-    return { ...base, ...(alarmTitle ? { alarmTitle } : {}), verdict: "OVERDUE", detail: describe(failing), expectations, blocked };
+    return { ...base, alarmTitle: alarmTitle ?? base.alarmTitle, verdict: "OVERDUE", detail: describe(failing), expectations, blocked };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ...base, verdict: "UNKNOWN", detail: `check failed: ${message}`.slice(0, 500), expectations: [], blocked: false };
@@ -435,7 +437,8 @@ async function evaluateAll(
   // …and from the last run that saw them blocked on the owner. Losing this read only makes the
   // check stricter (as before), so a failure doesn't stop the run.
   const desktopIds = specs.filter((s) => s.host === "mac-mini").map((s) => s.id);
-  const blockedAt = await store.lastBlockedAt(desktopIds).catch((err: unknown) => {
+  const lookback = new Date(now.getTime() - BLOCKED_LOOKBACK_HOURS * 3_600_000);
+  const blockedAt = await store.lastBlockedAt(desktopIds, lookback).catch((err: unknown) => {
     console.error("[watchdog] couldn't read when tasks were last blocked:", err);
     return new Map<string, Date>();
   });

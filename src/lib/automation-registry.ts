@@ -246,6 +246,12 @@ const cronSpecs: AutomationSpec[] = CRON_JOBS.map((job) => ({
 const DAILY_MAX_AGE = 28;
 /** Daily tasks that legitimately skip days (the research backlog stop, the implementer's queue). */
 const SKIPPY_MAX_AGE = 78;
+/**
+ * The longest freshness window of an automation that can be blocked on the owner (fixer,
+ * implementer, research). A blocked spell that ended longer ago than this can't change a verdict,
+ * so the watchdog looks back no further for it.
+ */
+export const BLOCKED_LOOKBACK_HOURS = SKIPPY_MAX_AGE;
 /** The research task merges its own handoff PRs; one still open after this is stuck (gate, checks). */
 const HANDOFF_MAX_OPEN_HOURS = 24;
 const WEEK_MS = 7 * 24 * HOUR_MS;

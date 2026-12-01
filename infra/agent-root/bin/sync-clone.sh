@@ -57,6 +57,9 @@ fi
 if [[ "$TASK" == research ]]; then
   if [[ -e node_modules ]]; then
     deps=linked
+  elif [[ -L node_modules ]]; then
+    # A link whose target is gone: the owner's node_modules is missing right now.
+    deps=missing
   elif [[ -d "$OWNER_NM/.bin" ]]; then
     ln -s "$OWNER_NM" node_modules || fail "link node_modules"
     deps=linked

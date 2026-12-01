@@ -188,6 +188,11 @@ describe("sync-clone.sh", () => {
     const u = setup("research");
     const missing = runWrapper("sync-clone.sh", ["research"], { ...u.env, AGENT_OWNER_CHECKOUT: path.join(u.dir, "nowhere") });
     expect(lastLine(missing.stdout)).toBe(`sync-clone: OK research ${u.sha} deps=missing`);
+
+    // A link left from a run when the owner's node_modules existed, now dangling.
+    symlinkSync(path.join(u.dir, "gone", "node_modules"), path.join(u.clone, "node_modules"));
+    const dangling = runWrapper("sync-clone.sh", ["research"], u.env);
+    expect(lastLine(dangling.stdout)).toBe(`sync-clone: OK research ${u.sha} deps=missing`);
   });
 
   it("fails with the step that failed", () => {
@@ -225,10 +230,10 @@ describe("merge-handoff.sh", () => {
     expect(runWrapper("merge-handoff.sh", args, clones()).status).toBe(64);
   });
 
-  it("reports exit 4 when the clone has no merge script", () => {
+  it("reports its own exit code (66, not a merge failure) when the clone has no merge script", () => {
     const run = runWrapper("merge-handoff.sh", ["3183"], { AGENT_CLONES_DIR: mkdtempSync(path.join(tmpdir(), "merge-handoff-empty-")) });
-    expect(run.status).toBe(4);
-    expect(lastLine(run.stdout)).toBe("merge-exit=4");
+    expect(run.status).toBe(66);
+    expect(lastLine(run.stdout)).toBe("merge-exit=66");
   });
 });
 

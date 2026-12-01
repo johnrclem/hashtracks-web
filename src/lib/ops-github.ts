@@ -181,6 +181,12 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
     return out.slice(0, limit);
   }
 
+  /** The latest status per context on `sha` (the combined status; first page: up to 100 contexts). */
+  async function statuses(sha: string): Promise<Json[]> {
+    const combined = (await call(`/commits/${encodeURIComponent(sha)}/status?per_page=100`)) as Json | null;
+    return Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : [];
+  }
+
   return {
     async listIssues({ labels, state, sort = "created", since, limit = PER_PAGE }) {
       const params = new URLSearchParams({ labels, state, sort, direction: "desc" });
@@ -216,25 +222,21 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
       });
     },
     async commitStatus(sha, context) {
-      // The combined status lists the latest status per context (first page: up to 100 contexts).
-      const combined = (await call(`/commits/${encodeURIComponent(sha)}/status?per_page=100`)) as Json | null;
-      const statuses = Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : [];
-      const hit = statuses.find((st) => st.context === context);
+      const hit = (await statuses(sha)).find((st) => st.context === context);
       return hit ? str(hit.state) || null : null;
     },
     async headChecks(sha) {
-      const ref = encodeURIComponent(sha);
-      const [runs, combined] = (await Promise.all([
-        call(`/commits/${ref}/check-runs?per_page=100`),
-        call(`/commits/${ref}/status?per_page=100`),
-      ])) as Array<Json | null>;
+      const [runs, latestStatuses] = await Promise.all([
+        call(`/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`) as Promise<Json | null>,
+        statuses(sha),
+      ]);
       const failing = new Set<string>();
       const pending = new Set<string>();
       for (const run of Array.isArray(runs?.check_runs) ? (runs.check_runs as Json[]) : []) {
         if (run.status !== "completed") pending.add(str(run.name));
         else if (FAILED_CONCLUSIONS.has(str(run.conclusion))) failing.add(str(run.name));
       }
-      for (const st of Array.isArray(combined?.statuses) ? (combined.statuses as Json[]) : []) {
+      for (const st of latestStatuses) {
         if (st.state === "pending") pending.add(str(st.context));
         else if (st.state === "failure" || st.state === "error") failing.add(str(st.context));
       }

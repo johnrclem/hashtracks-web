@@ -1138,6 +1138,7 @@ Report the script's exit code in Step 10:
 | 2 | CI didn't finish in time, or the `test` check never registered | 🟡 PR OPEN + PR link |
 | 3 | PR touches files outside `docs/kennel-onboarding/` | 🔴 REFUSED + PR link + the file list |
 | 4 | CI passed but the merge failed | 🟡 PR OPEN + PR link + the merge error |
+| 66 | `merge-handoff.sh` found no merge script in the clone (sync it first) | 🟡 PR OPEN + PR link |
 
 - Before committing, check that `git diff --cached` touches **only** `docs/kennel-onboarding/`.
   If anything else changed, stop and report it.

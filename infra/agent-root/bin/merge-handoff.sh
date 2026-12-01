@@ -10,7 +10,7 @@
 # from a task clone that sync-clone.sh reset to origin/main: the research clone, or the
 # implementer's with `--from implementer`. Its exit code passes through (0 merged; 1 a check failed;
 # 2 CI didn't finish; 3 a file outside the onboarding allow-list; 4 the merge failed), and the last
-# line is "merge-exit=<code>". A usage error exits 64.
+# line is "merge-exit=<code>". A usage error exits 64; no merge script in the clone exits 66.
 #
 # Env (tests only): AGENT_CLONES_DIR (default ~/Developer).
 
@@ -42,8 +42,8 @@ done
 SCRIPT="${AGENT_CLONES_DIR:-$HOME/Developer}/hashtracks-$FROM/scripts/onboarding-merge-handoff-pr.sh"
 if [[ ! -f "$SCRIPT" ]]; then
   echo "merge-handoff: no $SCRIPT (run sync-clone.sh $FROM first)" >&2
-  echo "merge-exit=4"
-  exit 4
+  echo "merge-exit=66"
+  exit 66
 fi
 
 # A string, not an array: macOS bash 3.2 treats an empty "${a[@]}" as unbound under set -u.

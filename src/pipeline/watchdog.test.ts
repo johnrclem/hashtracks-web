@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
-import { fresh, MAC_MINI_ID, unlessBlocked, type AutomationSpec } from "@/lib/automation-registry";
+import { CRON_JOBS, fresh, MAC_MINI_ID, unlessBlocked, type AutomationSpec } from "@/lib/automation-registry";
 import type { NotifyResult, OwnerEmail } from "@/lib/notify";
 import type { GhIssue, OpsGithub } from "@/lib/ops-github";
 import {
+  blockedIds,
+  WATCHDOG_AUTOMATION,
   issueMarker,
   OPS_LABEL,
   runWatchdog,
@@ -112,10 +114,10 @@ class MemoryStore implements WatchdogStore {
   }
   /** Each finished run's `blockedAutomations`, as the route's run row stores it. */
   runs: Array<{ at: Date; blockedAutomations: string }> = [];
-  async lastBlockedAt(ids: string[]) {
+  async lastBlockedAt(ids: string[], since: Date) {
     const out = new Map<string, Date>();
-    for (const run of this.runs) {
-      for (const id of ids) if (run.blockedAutomations.includes(`,${id},`)) out.set(id, run.at);
+    for (const run of this.runs.filter((r) => r.at >= since)) {
+      for (const id of blockedIds(run)) if (ids.includes(id)) out.set(id, run.at);
     }
     return out;
   }
@@ -569,6 +571,25 @@ describe("runWatchdog: after a blocked spell", () => {
     // 78 h after the last blocked run (hour 100) with still no PR: now it's overdue.
     other.output.lastSeen = at(179);
     await h.tick(at(179));
+    expect(h.alarms.overdueEvents.map((e) => e.automation)).toEqual(["kennel-implementer"]);
+  });
+
+  it("reads its own run rows (the watchdog's CRON_JOBS id) and the stored list back", () => {
+    expect(CRON_JOBS.map((j) => j.id)).toContain(WATCHDOG_AUTOMATION);
+    expect(blockedIds({ blockedAutomations: ",audit-fixer,kennel-research," })).toEqual(["audit-fixer", "kennel-research"]);
+    expect(blockedIds({ blockedAutomations: "" })).toEqual([]);
+    expect(blockedIds(null)).toEqual([]);
+  });
+
+  it("forgets a blocked spell older than the longest window it could affect", async () => {
+    const { spec, state, other } = implementer();
+    const h = harness([spec, other.spec]);
+    other.output.lastSeen = at(0);
+    await h.tick(at(0));
+    state.blocked = false;
+    // 200 h later, still no PR and the spell long over: overdue, as before this change.
+    other.output.lastSeen = at(200);
+    await h.tick(at(200));
     expect(h.alarms.overdueEvents.map((e) => e.automation)).toEqual(["kennel-implementer"]);
   });
 
