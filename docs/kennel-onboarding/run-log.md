@@ -1803,3 +1803,11 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Events verified: 466 dated titles → 450 distinct dates (438 Sundays), 2008-08-31 → 2020-09; expect about 380–430 loadable runs. 2013 has only 4 posts (source gap).
 - Key finding: no run numbers in pre-2020 titles. Anchors (400th 2009-05-10, 500th 2011-03-20, 600th 2013-01-06, #949/#957/#973 in 2019-20) allow numbers only from 2019-08-25 onward; handoff says leave earlier rows unnumbered. Two source year typos (2017 posts published 2016) and 17 out-of-window dates documented.
 - Follow-ups: prod overlap at the 2020-09 seam not checked (no DB). Refill still owed (`queued` ≤ 5; not done this run).
+
+## 2026-11-29 — Devon A2B H3 (da2b) 2007-2021 history backfill (Plymouth, England 🇬🇧) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `hashtracks-agent[bot]` (flag `LOG`), no `onboarding-blocked` issue, no open handoff PRs, backlog 5 (< 10), no no-op streak. Target: oldest `onboarding-candidate` without a handoff, **#2947** (da2b has handoff `2026-09-28-da2b.md` but no backfill; #2952 Devonport already has a script + data).
+- Sources: Blogger feed `devonatobh3.blogspot.com` (81/81 posts, 2011-02-05 → 2018-08-27, curl 200), blog `/p/words.html` (inline reports Sep 2016 → Nov 2017, Drive links to Apr 2019), archived Google Site `sites.google.com/site/devona2bh3/` (Words Archive 2007-08 lists runs 1-19 with dates), public Google Calendar (62 items). Script-only: frozen JSON + loader, no adapter change.
+- Events verified: 90 loadable rows, 2007-06-02 → 2021-10-02 (19 Sites + 55 blog + 8 Words page + 1+7 calendar). Month-count formula reproduces ten source-stated run numbers (#1, #19, #45, #66, #72, #75, #82, #91, #118, #150) with one documented skip (Mar 2018).
+- Key findings: calendar is mostly `vytbc` placeholders (46) not runs; prod has nothing before #189 (2024-06-01); runs #20-#44 unrecoverable; Sites run 7 date `03-Dec-07` is a Monday (typo). Drive-linked words Dec 2017 → Apr 2019 not opened (optional follow-up, ~12 rows).
+- Follow-ups: refill still owed (`queued` ≤ 5; not done this run).
+
