@@ -211,6 +211,16 @@ function isFillDrop(avgRate: number, rate: number): boolean {
   return avgRate >= 50 && avgRate - rate > 30;
 }
 
+/** True when the previous scrape had events and showed the same fill drop for `dbKey`. */
+function previousAlsoDropped(
+  previous: RecentLog | undefined,
+  dbKey: (typeof FILL_FIELDS)[number]["dbKey"],
+  avgRate: number,
+): boolean {
+  const previousRate = previous?.[dbKey];
+  return !!previous && previous.eventsFound > 0 && previousRate != null && isFillDrop(avgRate, previousRate);
+}
+
 /**
  * One alert listing every field whose fill rate dropped >30pp below its
  * rolling average (baseline ≥50%). The caller skips 0-event scrapes.
@@ -237,10 +247,7 @@ function checkFieldFillDrops(
     const avgRate = recentRates.reduce((sum, v) => sum + v, 0) / recentRates.length;
     const currentRate = input.fillRates[key];
     if (!isFillDrop(avgRate, currentRate)) continue;
-    if (smallSample) {
-      const previousRate = previous?.[dbKey];
-      if (!previous || previous.eventsFound === 0 || previousRate == null || !isFillDrop(avgRate, previousRate)) continue;
-    }
+    if (smallSample && !previousAlsoDropped(previous, dbKey, avgRate)) continue;
     drops.push({ field: key, currentRate, baselineAvg: Math.round(avgRate) });
   }
   if (drops.length === 0) return null;
@@ -736,46 +743,45 @@ export async function persistAlerts(
   scrapeLogId: string,
   alertCandidates: AlertCandidate[],
 ): Promise<void> {
-  for (const candidate of alertCandidates) {
-    const linkedLogId = candidate.scrapeLogId ?? scrapeLogId;
-    const existing = await prisma.alert.findFirst({
-      where: {
-        sourceId,
-        type: candidate.type,
-        status: { in: ["OPEN", "ACKNOWLEDGED"] },
-      },
-    });
+  // Candidates from one scrape have distinct types, so each dedupes against
+  // its own rows and they can be persisted concurrently.
+  await Promise.all(alertCandidates.map((c) => persistAlert(sourceId, scrapeLogId, c)));
+}
 
-    if (existing) {
-      await handleExistingOpenAlert(existing.id, candidate, linkedLogId);
-      continue;
-    }
-
-    const snoozed = await prisma.alert.findFirst({
-      where: {
-        sourceId,
-        type: candidate.type,
-        status: "SNOOZED",
-      },
-    });
-
-    if (snoozed) {
-      await handleSnoozedAlert(snoozed, candidate, linkedLogId);
-      continue;
-    }
-
-    await prisma.alert.create({
-      data: {
-        sourceId,
-        scrapeLogId: linkedLogId,
-        type: candidate.type,
-        severity: candidate.severity,
-        title: candidate.title,
-        details: candidate.details,
-        ...(candidate.context ? { context: candidate.context as Prisma.InputJsonValue } : {}),
-      },
-    });
+/** Update the open (or expired-snooze) alert of this type, or create one. */
+async function persistAlert(
+  sourceId: string,
+  scrapeLogId: string,
+  candidate: AlertCandidate,
+): Promise<void> {
+  const linkedLogId = candidate.scrapeLogId ?? scrapeLogId;
+  const existing = await prisma.alert.findFirst({
+    where: { sourceId, type: candidate.type, status: { in: ["OPEN", "ACKNOWLEDGED"] } },
+  });
+  if (existing) {
+    await handleExistingOpenAlert(existing.id, candidate, linkedLogId);
+    return;
   }
+
+  const snoozed = await prisma.alert.findFirst({
+    where: { sourceId, type: candidate.type, status: "SNOOZED" },
+  });
+  if (snoozed) {
+    await handleSnoozedAlert(snoozed, candidate, linkedLogId);
+    return;
+  }
+
+  await prisma.alert.create({
+    data: {
+      sourceId,
+      scrapeLogId: linkedLogId,
+      type: candidate.type,
+      severity: candidate.severity,
+      title: candidate.title,
+      details: candidate.details,
+      ...(candidate.context ? { context: candidate.context as Prisma.InputJsonValue } : {}),
+    },
+  });
 }
 
 /** Compute average fill rate from recent scrape logs for a given field. */
