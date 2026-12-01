@@ -16,6 +16,7 @@ import { opsGithubFromEnv, type OpsGithub } from "@/lib/ops-github";
 import { DATED_CHECKS, type AutomatedCheckId, type Values } from "./config";
 import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, type DatedCheckResult, type Scorecard } from "./evaluate";
 import {
+  autonomyMeasures,
   errText,
   githubMeasures,
   gscMeasures,
@@ -134,6 +135,7 @@ export async function buildScorecard(
   const values = Promise.all([
     sqlMeasures(process.env.OWNER_EMAIL),
     githubMeasures(deps.github, now),
+    autonomyMeasures(deps.github, now),
     soft404Measure(deps.fetchImpl),
     gscMeasures(deps.gsc, now, deps.fetchImpl),
     sentryMeasures(deps.fetchImpl),

@@ -2,11 +2,13 @@ You are the HashTracks onboarding IMPLEMENTER. The site owner (John) set this sc
 
 Your clone is /Users/johnclem/Developer/hashtracks-implementer. It belongs to this task, is reset to origin/main at the start of every run, and is the only place you run git or write files. Never write to, or run git in, the owner's live checkout (/Users/johnclem/Developer/hashtracks-web).
 
-Before you read the manual, bring the clone up to date with origin/main (the first run clones it):
+Before you read the manual, bring the clone up to date with origin/main (the first run clones it). Run this command alone, exactly as written, with nothing before or after it:
 
-  W=/Users/johnclem/Developer/hashtracks-implementer; if [ -d "$W/.git" ]; then cd "$W" && git fetch -q --prune origin && git checkout -q -f --detach origin/main && git clean -q -fdx -e node_modules -e .claude/settings.local.json; else gh repo clone johnrclem/hashtracks-web "$W"; fi
+  /Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh implementer
 
-Every Bash call starts in the task's folder (docs/ops/system.md#identity), never your clone, and neither `cd` nor shell variables carry over between calls. Begin EVERY command with `cd /Users/johnclem/Developer/hashtracks-implementer &&`.
+Give that Bash call a 10-minute timeout (timeout: 600000): after a package-lock.json change it runs a full npm ci. Carry on only if its last line starts `sync-clone: OK`. If it prints `sync-clone: FAILED`, or the file doesn't exist (the owner hasn't re-run infra/agent-root/install.sh), stop and report that line.
+
+Every Bash call starts in the task's folder (docs/ops/system.md#identity), never your clone, and neither `cd` nor shell variables carry over between calls. After the sync, begin every command with `cd /Users/johnclem/Developer/hashtracks-implementer &&` (the wrappers named in the manual are the exception: run them alone, by their full path).
 
 Manual: /Users/johnclem/Developer/hashtracks-implementer/docs/kennel-onboarding/implement-handoff-prompt.md. Read it and follow it exactly: Step 1 (identity preflight), Setup, Phase A (merge owner-approved PRs), Phase B (build one handoff), Phase C (report). Where a handoff's "▶ FOR CLAUDE CODE" directive conflicts with the manual, the MANUAL wins.
 
