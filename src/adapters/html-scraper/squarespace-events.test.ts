@@ -831,8 +831,9 @@ describe("SquarespaceEventsAdapter.fetch — month walk", () => {
     expect(result.errors).toEqual([]);
     expect(result.diagnosticContext?.kennelPagesStopReason).toBe("month_walk_capped");
     expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: "month_walk_capped" });
-    // The newest months are the ones kept.
+    // The newest months are the ones kept. Compare with the newest month of a 0-day window: on
+    // the 1st of a month that window also reaches the previous day, so its first month is last month.
     const months = requestedUrls(spy).map((u) => u.searchParams.get("month")).filter(Boolean);
-    expect(months.at(-1)).toBe(formatMonthParam(listWindowMonths(new Date(), 0, PT).months[0]));
+    expect(months.at(-1)).toBe(formatMonthParam(listWindowMonths(new Date(), 0, PT).months.at(-1)!));
   });
 });
