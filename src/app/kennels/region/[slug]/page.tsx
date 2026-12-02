@@ -162,7 +162,7 @@ export default async function RegionPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(breadcrumbJsonLd) }}
       />
-      {runsJsonLd && (
+      {runsJsonLd /* nosemgrep: react-dangerouslysetinnerhtml */ && (
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(runsJsonLd) }}
