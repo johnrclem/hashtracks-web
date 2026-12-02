@@ -46,6 +46,10 @@ else
 fi
 
 [[ -x "$ROOT/bin/gh" && -x "$ROOT/bin/mint-token.sh" ]] || problems+=("the gh shim or minter is missing")
+# The task prompts call these by their fixed paths (docs/ops/system.md#the-wrappers).
+for wrapper in sync-clone.sh merge-handoff.sh; do
+  [[ -x "$ROOT/bin/$wrapper" ]] || problems+=("bin/$wrapper is missing (re-run install.sh)")
+done
 [[ -r "$ROOT/.agent/config" ]] || problems+=("no .agent/config")
 real_gh="$(sed -n 's/^REAL_GH=//p' "$ROOT/.agent/config" 2>/dev/null | head -1)"
 if [[ ! -x "$real_gh" ]] || grep -q 'HashTracks gh dispatcher' "$real_gh" 2>/dev/null; then

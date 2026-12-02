@@ -118,7 +118,7 @@ async function run(prisma: PrismaClient): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     await run(prisma);

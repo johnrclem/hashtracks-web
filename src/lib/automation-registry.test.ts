@@ -15,7 +15,7 @@ import type { GhComment, GhIssue, GhPull, OpsGithub } from "@/lib/ops-github";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { AGENT_CALLS, AUTOMATIONS, CRON_JOBS, fresh, type CheckContext } from "./automation-registry";
+import { AGENT_CALLS, AUTOMATIONS, CRON_JOBS, fresh, unlessBlocked, type CheckContext } from "./automation-registry";
 
 const HOUR = 3_600_000;
 const NOW = new Date("2026-11-17T12:00:00Z");
@@ -93,6 +93,19 @@ describe("fresh", () => {
     });
     expect(fresh("a run", ago(40), 26, ctx({ resumedAt: ago(2) })).ok).toBe(true);
     expect(fresh("a run", ago(40), 26, ctx({ resumedAt: ago(30) })).ok).toBe(false);
+  });
+
+  it("counts from the last blocked-on-owner run once the spell is over, and says so (#3203)", () => {
+    const after = fresh("an onboarding-impl PR", ago(276), 78, ctx({ unblockedAt: ago(1) }));
+    expect(after).toMatchObject({ ok: true });
+    expect(after.seen).toBe("last one 276 h ago; counted from when it was last blocked on the owner, 1 h ago");
+    expect(fresh("an onboarding-impl PR", ago(276), 78, ctx({ unblockedAt: ago(79) })).ok).toBe(false);
+  });
+
+  it("ignores the last blocked run while the automation is still blocked", () => {
+    const c = ctx({ unblockedAt: ago(1) });
+    expect(fresh("a PR", ago(276), 78, unlessBlocked(c, "2 PRs wait")).ok).toBe(false);
+    expect(fresh("a PR", ago(276), 78, unlessBlocked(c, undefined)).ok).toBe(true);
   });
 });
 
@@ -269,6 +282,44 @@ describe("registry", () => {
             : [],
       );
       expect(expectations[1]).toMatchObject({ ok: true, seen: "1 open, none stuck" });
+    });
+
+    describe("a stuck handoff names its PR and check in the alarm title (#3188)", () => {
+      const stuckIssues = (q: { labels: string; state: string }) =>
+        q.labels === "onboarding-handoff" && q.state === "open"
+          ? [issue(3183, { createdAt: ago(30), pull: { mergedAt: null, draft: false } }), issue(3190, { createdAt: ago(26), pull: { mergedAt: null, draft: false } })]
+          : [];
+      const withChecks = (headChecks: OpsGithub["headChecks"]) =>
+        spec("kennel-research").check(
+          ctx({
+            github: { ...github({ issues: stuckIssues }), headChecks: vi.fn(headChecks) } as OpsGithub,
+            pulls: [{ ...pull(3183, ["onboarding-handoff"]), headSha: "head3183" }],
+          }),
+        );
+
+      it("names the failing check", async () => {
+        const headChecks = vi.fn(async () => ({ failing: ["test"], pending: ["write-gate"] }));
+        const result = await withChecks(headChecks);
+        expect(result.alarmTitle).toBe("Kennel research stuck on handoff PR #3183: test failing (+1 more)");
+        expect(headChecks).toHaveBeenCalledWith("head3183");
+      });
+
+      it("says what it waits on when nothing failed", async () => {
+        expect((await withChecks(async () => ({ failing: [], pending: ["write-gate"] }))).alarmTitle).toBe(
+          "Kennel research stuck on handoff PR #3183: waiting on write-gate (+1 more)",
+        );
+        expect((await withChecks(async () => ({ failing: [], pending: [] }))).alarmTitle).toMatch(/: checks pass but not merged/);
+      });
+
+      it("still names the PR when the server can't read checks", async () => {
+        const result = await withChecks(async () => Promise.reject(new Error("GitHub GET /commits/x/check-runs: HTTP 403")));
+        expect(result.alarmTitle).toBe("Kennel research stuck on handoff PR #3183: checks unreadable (+1 more)");
+      });
+
+      it("has no title of its own when nothing is stuck", async () => {
+        const result = await research(() => []);
+        expect(result.alarmTitle).toBeUndefined();
+      });
     });
 
     it("is held by an open onboarding-blocked issue", async () => {

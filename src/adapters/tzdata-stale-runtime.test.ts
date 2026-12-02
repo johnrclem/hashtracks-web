@@ -43,6 +43,13 @@ describe("on a runtime with tzdata older than 2026c", () => {
     expect(localDateTimeInZone(start, "America/Edmonton")?.time).toBe("19:30");
   });
 
+  it("applies the patches to the zones' other names too", () => {
+    const instant = new Date("2026-12-03T01:30:00Z");
+    expect(intlHour(instant.toISOString(), "Canada/Mountain")).toBe("18");
+    expect(localDateTimeInZone(instant, "Canada/Mountain")?.time).toBe("19:30");
+    expect(localDateTimeInZone(instant, "Canada/Pacific")?.time).toBe("18:30");
+  });
+
   it("GCal reads a UTC dateTime as Alberta and B.C. local time", () => {
     const read = (timezone: string) =>
       buildRawEventFromGCalItem(

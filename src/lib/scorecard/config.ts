@@ -1,7 +1,8 @@
 /**
- * The November–December 2026 round's scorecard: objectives O1–O10, their measures and the target
- * at each checkpoint. Source: plan v3.2 section 2
- * (`~/.claude/plans/hashtracks-next-round-2026-11/next-round-plan.md`), approved 25 Nov 2026.
+ * The November–December 2026 round's scorecard: objectives O1–O11, their measures and the target
+ * at each checkpoint. Source: plan v3.3 section 2
+ * (`~/.claude/plans/hashtracks-next-round-2026-11/next-round-plan.md`), approved 25 Nov 2026;
+ * v3.3 (O11 and amendment 8's target fixes) accepted 1 Dec 2026.
  *
  * Change a target here, in a PR, and the next weekly run judges against it. A new round replaces
  * this file's CHECKPOINTS and MEASURES.
@@ -68,12 +69,14 @@ export const MEASURES: readonly Measure[] = [
   { id: "o1_impressions_28d", objective: "O1", label: "Search impressions, last 28 days", baseline: "~10", targets: { CP2: tracked, CP4: atLeast(300) } },
   { id: "o1_soft404_families", objective: "O1", label: "Soft-404 route families (unknown id answers 200)", baseline: "3", targets: { CP2: atMost(3), CP4: atMost(0) } },
   // O2 Real people use it
-  { id: "o2_active_users_28d", objective: "O2", label: "Active non-owner users, 28 days (check-ins)", baseline: "1", targets: { CP2: tracked, CP4: atLeast(3) } },
+  { id: "o2_active_users_28d", objective: "O2", label: "Active non-owner users, 28 days (check-ins)", baseline: "0", targets: { CP2: tracked, CP4: atLeast(3) } },
   { id: "o2_human_visitors_week", objective: "O2", label: "Human visitors per week (bot-filtered)", baseline: "unknown", targets: { CP2: tracked, CP4: tracked } },
   // O3 Repair catches up
   { id: "o3_defects_closed_week", objective: "O3", label: "lane:defect closed as completed, 7 days", baseline: "5", targets: {
     CP2: atLeast(15),
-    CP4: { kind: "relative", describe: "≥ this week's inflow", judge: (v, values) => (values.o3_defects_opened_week?.value == null ? null : v >= values.o3_defects_opened_week.value) },
+    // Tracked, not "≥ this week's inflow" (owner, 1 Dec 2026): WS-DS repairs shared-cause clusters only, so
+    // closes can't match inflow by design. O3 at CP4 is judged by o3_open_defects falling and O11's autonomous share.
+    CP4: tracked,
   } },
   { id: "o3_defects_opened_week", objective: "O3", label: "lane:defect opened, 7 days (inflow)", baseline: "~33", targets: { CP2: tracked, CP4: tracked } },
   { id: "o3_open_defects", objective: "O3", label: "Open lane:defect", baseline: "115", targets: {
@@ -87,15 +90,19 @@ export const MEASURES: readonly Measure[] = [
   { id: "o4_waiting_prs", objective: "O4", label: "Agent/workstream PRs waiting on owner", baseline: "10", targets: { CP2: atMost(7), CP4: atMost(6) } },
   { id: "o4_handoffs_self_merged", objective: "O4", label: "Research handoff PRs (opened 2–14 days ago) merged", baseline: "0 of 2", unit: "%", targets: { CP2: atLeast(100), CP4: atLeast(100) } },
   // O5 Automations produce
-  { id: "o5_watchdog_not_ok", objective: "O5", label: "Watchdog: automations not OK", baseline: "0 (22/22)", targets: { CP1: atMost(0), CP2: atMost(0), CP3: atMost(0), CP4: atMost(0) }, guardrail: true },
-  { id: "o5_agent_prs_merged_week", objective: "O5", label: "Fixer + implementer PRs merged, 7 days", baseline: "0", targets: { CP2: atLeast(3), CP4: atLeast(5) } },
+  // v3.3: hours overdue over the week, not a point-in-time read of the watchdog (amendment 8).
+  { id: "o5_overdue_hours_week", objective: "O5", label: "Hours automations spent overdue, 7 days (watchdog alarms)", baseline: "176 h (23–29 Nov)", unit: "h", targets: { CP2: atMost(24), CP3: atMost(24), CP4: atMost(24) }, guardrail: true },
+  // v3.3: PRs opened in the window, so a backlog cleared in one sitting doesn't read as flow.
+  { id: "o5_agent_prs_merged_14d", objective: "O5", label: "Fixer + implementer PRs opened in the last 14 days and merged", baseline: "1 (#3115, at CP1)", targets: { CP2: atLeast(3), CP4: atLeast(5) } },
   // O6 Sources healthy
   { id: "o6_failing_sources", objective: "O6", label: "Failing enabled sources", baseline: "17", targets: { CP2: atMost(10), CP4: atMost(5) } },
+  { id: "o6_paused_sources", objective: "O6", label: "Paused sources (disabled with a reason, not replaced)", baseline: "0 (7 from 25 Nov)", targets: { CP2: tracked, CP4: tracked } },
   { id: "o6_alerts_week", objective: "O6", label: "Alerts created, 7 days", baseline: "66", targets: { CP2: atMost(55), CP4: atMost(40) } },
   { id: "o6_scrape_success_7d", objective: "O6", label: "Scrape success, 7 days", baseline: "98.4%", unit: "%", targets: { CP1: atLeast(98.4), CP2: atLeast(98.4), CP3: atLeast(98.4), CP4: atLeast(98.4) }, guardrail: true },
   // O7 Listings alive and honest
-  { id: "o7_dark_dispositions", objective: "O7", label: "Dark kennels (95) with a recorded disposition", baseline: "0", targets: { CP2: atLeast(30), CP4: atLeast(95) } },
-  { id: "o7_dark_to_live", objective: "O7", label: "Dark kennels moved to live", baseline: "0", targets: { CP2: atLeast(3), CP4: atLeast(10) } },
+  // v3.3: WS5 runs in weeks 3–4, so the first targets are at CP3, not CP2.
+  { id: "o7_dark_dispositions", objective: "O7", label: "Dark kennels (95) with a recorded disposition", baseline: "0", targets: { CP3: atLeast(30), CP4: atLeast(95) } },
+  { id: "o7_dark_to_live", objective: "O7", label: "Dark kennels moved to live", baseline: "0", targets: { CP3: atLeast(3), CP4: atLeast(10) } },
   // Counts what the listings show, through WS11's display fragment; the rows stay stored for Travel.
   { id: "o7_projections_beyond_horizon", objective: "O7", label: "Unposted runs >90 days out shown on listings (schedule-only or no source data)", baseline: "2048 (before WS11)", targets: { CP2: atMost(0), CP4: atMost(0) } },
   { id: "o7_far_future_rows", objective: "O7", label: "Far-future rows >365 days (bobbh3, pormeh3, bullmoon)", baseline: "351", targets: { CP2: atMost(0), CP4: atMost(0) } },
@@ -109,6 +116,22 @@ export const MEASURES: readonly Measure[] = [
   { id: "o10_ruleset_on", objective: "O10", label: "Active ruleset rules on main (>0 = on)", baseline: "off", targets: { CP2: atLeast(1), CP4: atLeast(1) } },
   { id: "o10_sentry_n1_week", objective: "O10", label: "Sentry events, scrape-route N+1, 7 days", baseline: "~125", targets: { CP2: atMost(25), CP4: atMost(25) } },
   { id: "o10_sentry_other_week", objective: "O10", label: "Other Sentry error events, 7 days", baseline: "measured at CP1", targets: { CP2: tracked, CP4: tracked } },
+  // O11 Runs without you (v3.3). Rows with only a CP4 target say `CP2: tracked`, so CP2 doesn't
+  // show them as "not yet". Productive runs, the keep/avoidable split, alarm causes, real alerts
+  // and prod commands have no server source: the digest or the checkpoint review fills them in.
+  { id: "o11_autonomous_close_share", objective: "O11", label: "Autonomous share of lane:defect closes (agent bot, or a merged audit-fix/ PR), 7 days", baseline: "7% (2 of 29)", unit: "%", targets: { CP2: tracked, CP4: atLeast(25) } },
+  { id: "o11_agent_pr_latency_h", objective: "O11", label: "Agent-PR review latency: median, opened → first owner-approved (audit-fix/, onboard/, onboarding/), labelled in 7 days", baseline: "~150 h (n=6)", unit: "h", targets: { CP2: atMost(48), CP4: atMost(24) } },
+  { id: "o11_productive_runs", objective: "O11", label: "Productive scheduled-task runs, 7 days (reached the work phase, or stopped for a reason the manual names)", baseline: "fixer 36% (5 of 14, since 17 Nov)", unit: "%", targets: { CP2: atLeast(90), CP4: atLeast(95) } },
+  { id: "o11_owner_approvals_week", objective: "O11", label: "Owner touches: owner-approved labels added by the owner, 7 days", baseline: "26 (21 + 5 re-labels)", targets: { CP2: tracked, CP4: tracked } },
+  { id: "o11_owner_relabels_week", objective: "O11", label: "Owner touches: re-labels (a PR's second or later owner-approved), 7 days", baseline: "5", targets: { CP2: atMost(0), CP4: atMost(0) } },
+  { id: "o11_owner_touches_avoidable", objective: "O11", label: "Owner touches: avoidable (insert-only migration, docs, one-adapter code), 7 days", baseline: "not split", targets: { CP2: tracked, CP4: atMost(3) } },
+  { id: "o11_ops_alarms_week", objective: "O11", label: "lane:ops alarms the watchdog opened, 7 days", baseline: "9 in 13 days", targets: { CP2: tracked, CP4: atMost(1) } },
+  { id: "o11_owner_latency_alarms_week", objective: "O11", label: "lane:ops alarms caused by owner latency, 7 days", baseline: "3 in 13 days", targets: { CP2: atMost(0), CP4: atMost(0) } },
+  { id: "o11_real_alerts_no_session", objective: "O11", label: "Real alerts fixed with no session (agent PR), share", baseline: "0 of 76 (28 days)", unit: "%", targets: { CP2: tracked, CP4: tracked } },
+  { id: "o11_break_cleared_median_h", objective: "O11", label: "Break → cleared: CONSECUTIVE_FAILURES alerts created in 28 days, median hours to resolved", baseline: "48 h (n=24)", unit: "h", targets: { CP2: tracked, CP4: atMost(48) } },
+  { id: "o11_break_cleared_p90_h", objective: "O11", label: "Break → cleared: same alerts, p90 hours to resolved", baseline: "248 h (n=24)", unit: "h", targets: { CP2: tracked, CP4: atMost(120) } },
+  { id: "o11_defect_filed_to_fixed_median_h", objective: "O11", label: "Defect filed → fixed: median hours, lane:defect closed as completed in 7 days", baseline: "not measured", unit: "h", targets: { CP2: tracked, CP4: tracked } },
+  { id: "o11_owner_prod_commands_week", objective: "O11", label: "Owner prod commands, 7 days", baseline: "not measured", targets: { CP2: tracked, CP4: tracked } },
 ];
 
 /** The Sentry issue for the scrape-route N+1 (O10). */

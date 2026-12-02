@@ -46,18 +46,36 @@ function runtimeLacks(patch: TzdataPatch): boolean {
     return lacks;
 }
 
+/** Each zone name's canonical zone (Canada/Mountain → America/Edmonton); an unknown name maps to itself. */
+const canonicalZones = new Map<string, string>();
+function canonicalZone(timeZone: string): string {
+    let zone = canonicalZones.get(timeZone);
+    if (zone === undefined) {
+        try {
+            zone = new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+        } catch {
+            zone = timeZone;
+        }
+        canonicalZones.set(timeZone, zone);
+    }
+    return zone;
+}
+
 /**
  * The patched offset of `timeZone` at `instantMs`, or undefined when no patch
  * applies (the runtime already has the rule, or none covers that instant).
- * `patches` is a parameter for tests.
+ * A patch covers its zone's links too. `patches` is a parameter for tests.
  */
 export function tzdataPatchOffset(
     timeZone: string,
     instantMs: number,
     patches: readonly TzdataPatch[] = TZDATA_PATCHES,
 ): number | undefined {
+    if (Number.isNaN(instantMs)) return undefined;
     for (const patch of patches) {
-        if (patch.zone !== timeZone || Number.isNaN(instantMs) || instantMs < patch.fromUtcMs) continue;
+        if (instantMs < patch.fromUtcMs) continue;
+        // ICU's canonical names aren't always IANA's (Asia/Kolkata → Asia/Calcutta), so compare both sides.
+        if (canonicalZone(patch.zone) !== canonicalZone(timeZone)) continue;
         if (runtimeLacks(patch)) return patch.offsetMinutes;
     }
     return undefined;

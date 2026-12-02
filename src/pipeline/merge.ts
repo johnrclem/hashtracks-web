@@ -7,7 +7,7 @@ import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from
 import { composeUtcStart } from "@/lib/timezone";
 import { isRecordNotFound } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
-import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched } from "./kennel-resolver";
+import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
 import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
@@ -643,31 +643,59 @@ async function prefetchExistingByFingerprint(
   return results.flat();
 }
 
-/** Resolve kennel data (name + region + coords + country + region centroid), using the per-batch cache to avoid N+1 queries. */
+const KENNEL_DATA_SELECT = {
+  id: true,
+  kennelCode: true, shortName: true, fullName: true, region: true,
+  latitude: true, longitude: true, country: true,
+  regionRef: { select: { centroidLat: true, centroidLng: true } },
+  aliases: { select: { alias: true } },
+} as const;
+
+type KennelDataRow = Prisma.KennelGetPayload<{ select: typeof KENNEL_DATA_SELECT }>;
+
+function toKennelCacheEntry(kennel: KennelDataRow | null): KennelCacheEntry {
+  return {
+    kennelCode: kennel?.kennelCode ?? "",
+    shortName: kennel?.shortName ?? "",
+    fullName: kennel?.fullName ?? null,
+    region: kennel?.region ?? "",
+    latitude: kennel?.latitude ?? null,
+    longitude: kennel?.longitude ?? null,
+    country: kennel?.country ?? "",
+    regionCentroidLat: kennel?.regionRef?.centroidLat ?? null,
+    regionCentroidLng: kennel?.regionRef?.centroidLng ?? null,
+    aliases: kennel?.aliases?.map((a) => a.alias) ?? [],
+  };
+}
+
+/** The source's linked kennels with the data merge needs, read with the source itself. */
+const LINKED_KENNELS_SELECT = {
+  select: { kennelId: true, kennel: { select: KENNEL_DATA_SELECT } },
+} as const;
+
+type LinkedKennel = { kennelId: string; kennel: KennelDataRow };
+
+/**
+ * Start a merge run for a source: reset the resolver, seed it with the linked
+ * kennels' codes, and return a kennel cache already holding their data. Both
+ * used to cost queries per kennel on every scrape (Sentry JAVASCRIPT-NEXTJS-3).
+ */
+function startSourceRun(sourceId: string, linked: LinkedKennel[]): Map<string, KennelCacheEntry> {
+  clearResolverCache();
+  primeSourceKennelCodes(sourceId, linked.map((l) => ({ id: l.kennelId, kennelCode: l.kennel.kennelCode })));
+  return new Map(linked.map((l) => [l.kennelId, toKennelCacheEntry(l.kennel)]));
+}
+
+/**
+ * Resolve kennel data (name + region + coords + country + region centroid),
+ * using the per-batch cache. Linked kennels are already in it (startSourceRun);
+ * any other kennel is read once.
+ */
 async function resolveKennelData(kennelId: string, ctx: MergeContext): Promise<KennelCacheEntry> {
   let cached = ctx.kennelCache.get(kennelId);
   if (cached === undefined) {
-    const kennel = await prisma.kennel.findUnique({
-      where: { id: kennelId },
-      select: {
-        kennelCode: true, shortName: true, fullName: true, region: true,
-        latitude: true, longitude: true, country: true,
-        regionRef: { select: { centroidLat: true, centroidLng: true } },
-        aliases: { select: { alias: true } },
-      },
-    });
-    cached = {
-      kennelCode: kennel?.kennelCode ?? "",
-      shortName: kennel?.shortName ?? "",
-      fullName: kennel?.fullName ?? null,
-      region: kennel?.region ?? "",
-      latitude: kennel?.latitude ?? null,
-      longitude: kennel?.longitude ?? null,
-      country: kennel?.country ?? "",
-      regionCentroidLat: kennel?.regionRef?.centroidLat ?? null,
-      regionCentroidLng: kennel?.regionRef?.centroidLng ?? null,
-      aliases: kennel?.aliases?.map((a) => a.alias) ?? [],
-    };
+    const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
+    cached = toKennelCacheEntry(kennel);
     ctx.kennelCache.set(kennelId, cached);
   }
   return cached;
@@ -3764,7 +3792,7 @@ async function processBackfillBatch(
   const result = emptyMergeResult();
   const source = await prisma.source.findUnique({
     where: { id: sourceId },
-    select: { trustLevel: true, type: true, archiveOnly: true, enabled: true, kennels: { select: { kennelId: true } } },
+    select: { trustLevel: true, type: true, archiveOnly: true, enabled: true, kennels: LINKED_KENNELS_SELECT },
   });
   if (!source) throw new Error(`Source not found: ${sourceId}`);
   if (!source.archiveOnly || source.enabled) {
@@ -3807,7 +3835,7 @@ async function processBackfillBatch(
 
   const valid = fingerprints.filter((f): f is string => f !== null);
   const prefetched = await prefetchExistingByFingerprint(sourceId, [...new Set(valid)]);
-  clearResolverCache();
+  const kennelCache = startSourceRun(sourceId, source.kennels);
   const batchDates = collectBatchDates(events.filter((_, i) => fingerprints[i] !== null));
   const linkedKennelIds = new Set(source.kennels.map((sk) => sk.kennelId));
   const ctx = createMergeContext({
@@ -3820,6 +3848,7 @@ async function processBackfillBatch(
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
+    kennelCache,
   });
 
   for (let i = 0; i < events.length; i++) {
@@ -3896,13 +3925,15 @@ function createMergeContext(args: {
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
+  /** Linked kennels' data from `startSourceRun`. */
+  kennelCache: Map<string, KennelCacheEntry>;
 }): MergeContext {
   return {
     sourceId: args.sourceId,
     trustLevel: args.trustLevel,
     sourceType: args.sourceType,
     linkedKennelIds: args.linkedKennelIds,
-    kennelCache: new Map(),
+    kennelCache: args.kennelCache,
     shortUrlCache: new Map(),
     geocodeCache: createGeocodeCache(),
     batchMatchedEvents: new Map(),
@@ -3997,7 +4028,7 @@ export async function processRawEvents(
         trustLevel: true,
         type: true,
         archiveOnly: true,
-        kennels: { select: { kennelId: true } },
+        kennels: LINKED_KENNELS_SELECT,
       },
     }),
     prefetchExistingByFingerprint(sourceId, uniqueFingerprints),
@@ -4006,7 +4037,7 @@ export async function processRawEvents(
   const sourceType: SourceType | null = source?.type ?? null;
   const linkedKennelIds = new Set((source?.kennels ?? []).map((sk) => sk.kennelId));
 
-  clearResolverCache();
+  const kennelCache = startSourceRun(sourceId, source?.kennels ?? []);
 
   // Skip events whose fingerprint precompute failed (their dates may be unparseable).
   const batchDates = collectBatchDates(events.filter((e) => fingerprintByEvent.has(e)));
@@ -4020,6 +4051,7 @@ export async function processRawEvents(
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,
+    kennelCache,
   });
 
   const seriesGroups = new Map<string, SeriesMember[]>();

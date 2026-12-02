@@ -5,12 +5,19 @@ The owner creates both, from the manifests in this folder.
 
 | App | Manifest | Permissions | Used by |
 |---|---|---|---|
-| HashTracks Server | [`hashtracks-server.json`](hashtracks-server.json) | Issues: read and write. Pull requests, Contents, Metadata: read | The server on Vercel (`src/lib/github-app.ts`): issue filing, the audit mirror, kennel labels, alerts, feedback, rule drift, the watchdog and the digest |
+| HashTracks Server | [`hashtracks-server.json`](hashtracks-server.json) | Issues: read and write. Pull requests, Contents, Checks, Commit statuses, Metadata: read | The server on Vercel (`src/lib/github-app.ts`): issue filing, the audit mirror, kennel labels, alerts, feedback, rule drift, the watchdog and the digest |
 | HashTracks Agent | [`hashtracks-agent.json`](hashtracks-agent.json) | Contents, Pull requests, Issues: read and write. Checks, Commit statuses, Metadata: read. **No** Workflows, Administration or Actions | The scheduled tasks on the Mac mini, through the agent root's `gh` shim (`infra/agent-root/`) |
 
 Neither App has a webhook, and both are private to the owner's account. Install each on
 `johnrclem/hashtracks-web` only. Approval checks use neither: they keep the read-only
 `GITHUB_APPROVAL_READ_TOKEN`.
+
+A manifest is read only when an App is created. To change a live App's permissions, the owner edits
+them in GitHub (Settings → Developer settings → GitHub Apps → the App → Permissions & events) and
+accepts the new permissions on the installation. HashTracks Server gained Checks and Commit
+statuses read (December 2026) so the watchdog can name a stuck handoff PR's failing check; the
+digest's read of each PR's `write-gate` status uses the same permission. Until the owner grants
+them, the watchdog's alarm title says "checks unreadable".
 
 ## Create an App
 
