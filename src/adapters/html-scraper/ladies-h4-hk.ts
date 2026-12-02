@@ -2,7 +2,7 @@ import * as _cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { applyDateWindow, chronoParseDate, isPlaceholder, fetchBrowserRenderedPage } from "../utils";
+import { applyDateWindow, chronoParseDate, isPlaceholder, fetchBrowserRenderedPage, stripPlaceholder } from "../utils";
 
 const KENNEL_TAG = "lh4-hk";
 const DEFAULT_START_TIME = "18:45"; // Weekly Tuesdays 6:45pm per research
@@ -34,8 +34,7 @@ export function parseLadiesH4Row(
   const location = locationCell?.trim() || undefined;
   // The ON ON column is the on-after venue. When the column is there but says nothing usable
   // ("TBC", blank), emit null; only a row without the column leaves it undefined (#2711).
-  const onOn = onOnCell?.trim();
-  const onAfter = onOnCell === undefined ? undefined : onOn && !isPlaceholder(onOn) ? onOn : null;
+  const onAfter = onOnCell === undefined ? undefined : (stripPlaceholder(onOnCell) ?? null);
 
   return {
     date,

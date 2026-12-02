@@ -35,7 +35,7 @@ import {
 } from "@/lib/event-filters";
 
 import { PREDICTION_GATE_MERGED_AT, SENTRY_N1_ISSUE, type MeasureValue, type Values } from "./config";
-import { DARK_KENNELS_2026_11, type DarkDisposition, type DarkKennel } from "./dark-kennels-2026-11";
+import { DARK_KENNELS_2026_11, DISPOSITION_LABELS, type DarkDisposition, type DarkKennel } from "./dark-kennels-2026-11";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -189,19 +189,9 @@ export interface DarkKennelState {
   live: boolean;
 }
 
-const DISPOSITION_LABELS: Record<DarkDisposition, string> = {
-  STOPPED: "stopped",
-  LISTING_ONLY: "listing-only",
-  FIX_SOURCE: "fix source",
-  NEW_SOURCE: "new source",
-  NO_ACTION: "no action",
-};
-
-/** Whether a STOPPED or LISTING_ONLY disposition has reached prod; null for the rest. */
-function applied(k: DarkKennel, s: DarkKennelState | undefined): boolean | null {
-  if (k.disposition === "STOPPED") return !!s?.stopped;
-  if (k.disposition === "LISTING_ONLY") return !!s?.listingOnly;
-  return null;
+/** Whether a STOPPED or LISTING_ONLY disposition has reached prod. */
+function applied(k: DarkKennel, s: DarkKennelState | undefined): boolean {
+  return k.disposition === "STOPPED" ? !!s?.stopped : !!s?.listingOnly;
 }
 
 /** O7's two WS5 measures: dispositions recorded (with how many prod writes landed) and cohort kennels now live. */
@@ -210,9 +200,10 @@ export function darkKennelValues(cohort: readonly DarkKennel[], states: readonly
   const parts = (Object.keys(DISPOSITION_LABELS) as DarkDisposition[]).flatMap((d) => {
     const rows = cohort.filter((k) => k.disposition === d);
     if (!rows.length) return [];
-    const writes = rows.filter((k) => applied(k, byCode.get(k.code)) !== null);
-    const done = writes.filter((k) => applied(k, byCode.get(k.code))).length;
-    return [`${DISPOSITION_LABELS[d]} ${rows.length}${writes.length ? ` (${done} applied)` : ""}`];
+    const label = `${DISPOSITION_LABELS[d].toLowerCase()} ${rows.length}`;
+    if (d !== "STOPPED" && d !== "LISTING_ONLY") return [label];
+    const done = rows.filter((k) => applied(k, byCode.get(k.code))).length;
+    return [`${label} (${done} applied)`];
   });
   const live = cohort.filter((k) => byCode.get(k.code)?.live).map((k) => k.code);
   return {

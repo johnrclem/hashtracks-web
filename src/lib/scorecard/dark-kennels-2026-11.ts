@@ -18,6 +18,15 @@
 export type DarkBucket = "stale_source" | "no_source";
 export type DarkDisposition = "STOPPED" | "LISTING_ONLY" | "FIX_SOURCE" | "NEW_SOURCE" | "NO_ACTION";
 
+/** How the doc's Disposition column and the scorecard note name each disposition. */
+export const DISPOSITION_LABELS: Record<DarkDisposition, string> = {
+  STOPPED: "Stopped",
+  LISTING_ONLY: "Listing-only",
+  FIX_SOURCE: "Fix source",
+  NEW_SOURCE: "New source",
+  NO_ACTION: "No action",
+};
+
 export interface DarkKennel {
   code: string;
   shortName: string;
