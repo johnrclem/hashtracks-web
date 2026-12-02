@@ -550,7 +550,7 @@ export function extractShiggyFromDescription(description: string): number | null
     .map((l) => l.trim())
     .find((l) => l.toLowerCase().startsWith("shiggy:"));
   if (line === undefined) return undefined;
-  const level = /^([1-5])(?:$|\s+[-–—]\s+(?!\d))/.exec(line.slice("shiggy:".length).trim());
+  const level = /^([1-5])(?:$|\s*[-–—]\s*(?![\s\d.]))/.exec(line.slice("shiggy:".length).trim());
   return level ? Number(level[1]) : null;
 }
 
