@@ -23,6 +23,15 @@ export function kennelRobots(listingOnly: boolean | null | undefined): { index: 
   return listingOnly ? { index: false, follow: true } : undefined;
 }
 
+/**
+ * Robots metadata for a region page. Only regions the sitemap lists (enough
+ * indexable kennels, `listIndexedRegions`) are indexed; the rest are noindex,
+ * and crawlers still follow their links.
+ */
+export function regionRobots(indexed: boolean): { index: false; follow: true } | undefined {
+  return indexed ? undefined : { index: false, follow: true };
+}
+
 // ── JSON-LD Builders ──
 
 interface KennelJsonLdInput {
@@ -191,6 +200,28 @@ export function buildEventJsonLd(
     },
     url: `${baseUrl}/hareline/${event.id}`,
     ...(event.description ? { description: event.description } : {}),
+  };
+}
+
+/**
+ * An ItemList of Event JSON-LD, for a page that lists runs (a region page).
+ * Each item is the same Event its detail page carries. Pass posted runs only:
+ * schedule-only runs are projections, and their pages are noindex.
+ */
+export function buildEventItemListJsonLd(
+  name: string,
+  events: ReadonlyArray<{ event: EventJsonLdInput; kennel: EventJsonLdKennel }>,
+  baseUrl: string,
+) {
+  return {
+    "@context": CONTEXT,
+    "@type": "ItemList" as const,
+    name,
+    numberOfItems: events.length,
+    itemListElement: events.map(({ event, kennel }, i) => {
+      const { "@context": _context, ...item } = buildEventJsonLd(event, kennel, baseUrl);
+      return { "@type": "ListItem" as const, position: i + 1, item };
+    }),
   };
 }
 
