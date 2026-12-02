@@ -2901,3 +2901,52 @@ describe("seed hare patterns: Charm City emoji labels (#2941) and Perth title th
     expect(re.exec(title)?.[1]).toBe(hares);
   });
 });
+
+// Dayton H3 HashStats feed: a labelled "Shiggy:" line per run (#2949). The
+// values are copied from live runs #1682-#1686.
+describe("ICalAdapter — shiggyFromDescription (Dayton H3, #2949)", () => {
+  const SHIGGY_ROWS: [string, number | null | undefined][] = [
+    ["Shiggy: 2 - Lite adventure (lots of pavement with a smidgen of shiggy)", 2],
+    ["Shiggy: 3 - Shiggylicious (mostly shiggy, you might get cuts or bruises)", 3],
+    ["Shiggy: 1.69-2.69 - Mostly pavement may go into areas slightly off sidewalk", null],
+    ["Shiggy: .69 to possible 2.69", null],
+    ["Shiggy: We won't know until we discover where the hare is taking us.", null],
+    ["Shiggy: 2 - 3", null],
+    ["Shiggy: 7", null],
+    ["Shiggy: 4", 4],
+    [String.raw`Shiggy Scale:\n1 - Pavement only`, undefined],
+    ["Cost: $8", undefined],
+  ];
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//hashstats//events//EN",
+    ...SHIGGY_ROWS.flatMap(([line], i) => [
+      "BEGIN:VEVENT",
+      `UID:shiggy-${i}@hashstats.org`,
+      "DTSTART:20261121T190000Z",
+      `SUMMARY:Dayton H3 #${1700 + i} - Trail`,
+      String.raw`DESCRIPTION:Hare: Test Hare\n` + line,
+      "END:VEVENT",
+    ]),
+    "END:VCALENDAR",
+  ].join("\r\n");
+
+  const fetchDifficulty = async (config: Record<string, string | boolean>) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(ics, { status: 200 }));
+    const result = await new ICalAdapter().fetch(buildMockSource({ config }), { days: 9999 });
+    return new Map(result.events.map((e) => [e.runNumber, e.difficulty]));
+  };
+
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("reads a whole 1-5 level, clears other values, and ignores a missing label", async () => {
+    const byRun = await fetchDifficulty({ defaultKennelTag: "dh3-oh", shiggyFromDescription: true });
+    expect(SHIGGY_ROWS.map((_, i) => byRun.get(1700 + i))).toEqual(SHIGGY_ROWS.map(([, level]) => level));
+  });
+
+  it("emits no difficulty without the knob", async () => {
+    const byRun = await fetchDifficulty({ defaultKennelTag: "dh3-oh" });
+    expect([...byRun.values()].every((v) => v === undefined)).toBe(true);
+  });
+});

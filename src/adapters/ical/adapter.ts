@@ -34,6 +34,7 @@ export interface ICalSourceConfig {
   dashedTrailSummary?: boolean;        // Bicester H3: SUMMARY is "Trail # N - <hare> - <venue|TBC>", or for specials "Trail # N - 🎅 THEME 🎅Venue - <hares>". Takes the hares from the right segment and leaves the title undefined (merge synthesizes "<Kennel> Trail #N") unless the SUMMARY names a theme. See parseDashedTrailSummary.
   summaryGridRefVenue?: boolean;       // Chichester H3: SUMMARY is "<hares / theme>  <OS grid ref> <venue>" (e.g. "Bambi & Old Faithful  SU912194 Ambersham Common") or "<text>  TBA  see …" with no title and a link-only DESCRIPTION. Splits venue off the grid ref, uses the preamble as the description, takes hares from it only when it reads as a plain hare list, and leaves the title undefined so merge synthesizes "<Kennel> Trail #N". See splitGridRefSummary / gridRefPreambleHares.
   descriptionStripPatterns?: string[]; // #2890 Cheltenham & Cotswold H3: regexes (case-insensitive) for DESCRIPTION lines that repeat other fields ("Hare(s): …", "Map: <url>", the event's own URL). Matching lines are dropped from the stored description; when nothing is left the description is explicitly cleared (`null`). Hares/location/cost are still read from the full DESCRIPTION.
+  shiggyFromDescription?: boolean;     // #2949 Dayton H3: read the DESCRIPTION's "Shiggy: N - …" line into `difficulty`. A whole 1–5 level is stored; any other value on that line (a range, "we won't know") emits `null`. See extractShiggyFromDescription.
   ignoreEndTime?: boolean;             // #2891 Cheltenham & Cotswold H3: the feed's DTEND is a generator default (always DTSTART + 2h), not a finish time. Emits an explicit `null` endTime so stored values are cleared too.
   sourceUrlOverride?: string;          // #2892 Cheltenham & Cotswold H3: the per-event URL redirects logged-out visitors to a login page; link every event to this public page instead.
   useResidentialProxy?: boolean;       // fetch through the NAS residential proxy. hashstats.org (Dayton H3) serves Cloudflare's "Just a moment…" 403 to Vercel's datacenter IPs but the feed itself to a residential IP.
@@ -539,6 +540,21 @@ export function extractCostFromDescription(description: string, customPatterns?:
 }
 
 /**
+ * Shiggy level from a labelled "Shiggy: N - …" DESCRIPTION line (#2949).
+ * `undefined` when there is no such line (a "Shiggy Scale:" legend doesn't
+ * count); `null` when the line holds anything but one whole level from 1 to 5.
+ */
+export function extractShiggyFromDescription(description: string): number | null | undefined {
+  const line = normalizeIcsDescription(description)
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.toLowerCase().startsWith("shiggy:"));
+  if (line === undefined) return undefined;
+  const level = /^([1-5])(?:$|\s+[-–—]\s+(?!\d))/.exec(line.slice("shiggy:".length).trim());
+  return level ? Number(level[1]) : null;
+}
+
+/**
  * Extract a Google Maps URL from an iCal DESCRIPTION field.
  * Used as a fallback when no locationUrl is available from LOCATION or GEO fields.
  */
@@ -969,6 +985,9 @@ function buildRawEventFromVEvent(
     startTime,
     endTime,
     cost,
+    difficulty: config?.shiggyFromDescription && description
+      ? extractShiggyFromDescription(description)
+      : undefined,
     sourceUrl: config?.sourceUrlOverride ?? (eventUrlIsMap ? undefined : eventUrl),
     endDate,
   };
