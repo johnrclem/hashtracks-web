@@ -2,7 +2,12 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { getKennelPageEvents, countKennelPageEvents } from "@/lib/kennel-page-events";
+import {
+  getKennelPageCards,
+  getKennelPageEventIndex,
+  KENNEL_PAGE_EVENTS_PAGE_SIZE,
+} from "@/lib/kennel-page-events";
+import { getTodayUtcNoon } from "@/lib/date";
 import { toSlug } from "@/lib/kennel-utils";
 import { formatSchedule, scheduleInSentence, stripMarkdown } from "@/lib/format";
 import { SCHEDULE_RULES_SELECT } from "@/lib/schedule-season";
@@ -10,7 +15,6 @@ import { getOrCreateUser } from "@/lib/auth";
 import { Users } from "lucide-react";
 import { SubscribeButton } from "@/components/kennels/SubscribeButton";
 import { MismanAccessButton } from "@/components/kennels/MismanAccessButton";
-import type { HarelineEvent } from "@/components/hareline/EventCard";
 import { MismanManagementSection } from "@/components/kennels/MismanManagementSection";
 import { QuickInfoCard } from "@/components/kennels/QuickInfoCard";
 import { KennelStats } from "@/components/kennels/KennelStats";
@@ -29,7 +33,6 @@ import { buildKennelJsonLd, buildBreadcrumbJsonLd, safeJsonLd, kennelRobots } fr
 import { getCanonicalSiteUrl } from "@/lib/site-url";
 import { ShareButton } from "@/components/shared/ShareButton";
 import { kennelOutreachUrl } from "@/lib/outreach";
-import { eventEndMs } from "@/lib/event-filters";
 
 /**
  * When an incoming slug doesn't resolve directly, normalize it the same way
@@ -142,9 +145,11 @@ export default async function KennelDetailPage({
     { name: kennel.shortName, url: `${baseUrl}/kennels/${kennel.slug}` },
   ]);
 
-  const [user, events, parentKennel, howWeKnow] = await Promise.all([
+  const todayUtc = getTodayUtcNoon();
+  const [user, eventIndex, parentKennel, howWeKnow] = await Promise.all([
     getOrCreateUser(),
-    getKennelPageEvents(kennel.id),
+    // One light row per event (NYCH3 has ~2,000); card data comes below, for the first page of each tab only.
+    getKennelPageEventIndex(kennel.id, todayUtc),
     // Hidden parents too: the card shows their name without a link (#3152).
     kennel.parentKennelCode
       ? prisma.kennel.findUnique({
@@ -173,79 +178,14 @@ export default async function KennelDetailPage({
     hasPendingMismanRequest = !!pendingRequest;
   }
 
-  // Split events into upcoming and past
-  const now = new Date();
-  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0);
+  // Cards for the first page of each tab; the rest load on "Show more" (loadKennelPageEvents).
+  const firstUpcoming = eventIndex.upcoming.slice(0, KENNEL_PAGE_EVENTS_PAGE_SIZE);
+  const firstPast = eventIndex.past.slice(0, KENNEL_PAGE_EVENTS_PAGE_SIZE);
+  const cards = await getKennelPageCards([...firstUpcoming, ...firstPast].map((e) => e.id));
+  const upcomingIds = new Set(firstUpcoming.map((e) => e.id));
+  const upcomingCards = cards.filter((c) => upcomingIds.has(c.id));
+  const pastCards = cards.filter((c) => !upcomingIds.has(c.id));
 
-  // #1560 PR F — when both a series parent AND its children belong to this
-  // kennel (e.g. NYCH3 hosts the 5-Boro umbrella AND its Saturday + Sunday
-  // children), drop the children from the top-level list. They still surface
-  // in the parent's expanded "Weekend at a glance" timeline. Without this
-  // dedup, the Sat/Sun trails would render twice on the same page (Gemini
-  // PR #1712 review). The GGFM case (child whose parent is NOT in this
-  // kennel's events) is unaffected — the child stays as a flat row because
-  // its `parentEventId` isn't in `parentIdsInResult`.
-  const idsInResult = new Set(events.map((e) => e.id));
-  const visibleEvents = events.filter(
-    (e) => !e.parentEventId || !idsInResult.has(e.parentEventId),
-  );
-
-  const serialized: HarelineEvent[] = visibleEvents.map((e) => ({
-    id: e.id,
-    date: e.date.toISOString(),
-    dateUtc: e.dateUtc,
-    timezone: e.timezone,
-    kennelId: e.kennelId,
-    kennel: e.kennel,
-    // #1023 step 5: surface co-host kennels for the EventCard conjunction
-    // ("Cherry City × OH3"). `eventKennels` was filtered to isPrimary=false
-    // in the SELECT above, so this is just the secondaries.
-    coHosts: e.eventKennels.map((ek) => ek.kennel),
-    runNumber: e.runNumber,
-    title: e.title,
-    eventLabel: e.eventLabel,
-    haresText: e.haresText,
-    startTime: e.startTime,
-    endTime: e.endTime,
-    locationName: e.locationName,
-    locationStreet: e.locationStreet,
-    locationCity: e.locationCity,
-    locationAddress: e.locationAddress,
-    description: e.description,
-    sourceUrl: e.sourceUrl,
-    status: e.status,
-    trailLengthText: e.trailLengthText,
-    trailLengthMinMiles: e.trailLengthMinMiles,
-    trailLengthMaxMiles: e.trailLengthMaxMiles,
-    difficulty: e.difficulty,
-    trailType: e.trailType,
-    dogFriendly: e.dogFriendly,
-    prelube: e.prelube,
-    cost: e.cost,
-    isScheduleOnly: e.isScheduleOnly,
-    isSeriesParent: e.isSeriesParent,
-    parentEventId: e.parentEventId,
-    endDate: e.endDate ? e.endDate.toISOString() : null,
-    childEvents: e.childEvents.map((c) => ({
-      id: c.id,
-      date: c.date.toISOString(),
-      dateUtc: c.dateUtc,
-      timezone: c.timezone,
-      title: c.title,
-      haresText: c.haresText,
-      startTime: c.startTime,
-      status: c.status,
-      locationName: c.locationName,
-      runNumber: c.runNumber,
-    })),
-  }));
-
-  // Bucket on the day an event ends (#2452): an in-progress multi-day weekend
-  // stays at the top of Upcoming until its last day.
-  const upcoming = serialized.filter((e) => eventEndMs(e) >= todayUtc);
-  const past = serialized.filter((e) => eventEndMs(e) < todayUtc).reverse();
-
-  const totalEvents = countKennelPageEvents(events);
   // "Latest Run" = highest run number among the most recent COMPLETED runs
   // (date < today). Past-only on purpose (#2385): kennels like T3H3 pre-populate
   // weekly placeholders far into the future (e.g. "#500 - Hare TBD" in 2027), so
@@ -255,20 +195,12 @@ export default async function KennelDetailPage({
   // sequence ("Trail 802") just by being the most recent date. CANCELLED events
   // are already excluded by the events query above.
   const RECENT_PAST_FOR_RUN = 12;
-  const recentRunNumbers = past.slice(0, RECENT_PAST_FOR_RUN)
+  const recentRunNumbers = eventIndex.past.slice(0, RECENT_PAST_FOR_RUN)
     .map((e) => e.runNumber)
     .filter((n): n is number => n != null);
   const currentRunNumber = recentRunNumbers.length ? Math.max(...recentRunNumbers) : null;
-  const oldestEventDate = events.length > 0 ? events[0].date.toISOString() : null;
-  const nextRun = upcoming.length > 0 ? upcoming[0] : null;
-
-  // Trail locations for map (only events with precise coordinates)
-  const trailLocations = events
-    .filter((e) => e.latitude != null && e.longitude != null)
-    .map((e) => ({
-      lat: e.latitude!,
-      lng: e.longitude!,
-    }));
+  const oldestEventDate = eventIndex.oldestEventDate?.toISOString() ?? null;
+  const nextRun = eventIndex.upcoming[0] ?? null;
 
   // Region color for theming
   const regionColor = kennel.region ? getRegionColor(kennel.region) : "#6b7280";
@@ -297,6 +229,12 @@ export default async function KennelDetailPage({
         <nav className="flex items-center gap-2 text-sm text-muted-foreground">
           <Link href="/kennels" className="hover:text-foreground transition-colors">Kennels</Link>
           <span>/</span>
+          {regionSlug && (
+            <>
+              <Link href={regionPath(regionSlug)} className="hover:text-foreground transition-colors">{kennel.region}</Link>
+              <span>/</span>
+            </>
+          )}
           <span className="text-foreground">{kennel.shortName}</span>
         </nav>
       </FadeInSection>
@@ -380,9 +318,9 @@ export default async function KennelDetailPage({
       <FadeInSection delay={200}>
       <KennelStats
         currentRunNumber={currentRunNumber}
-        totalEvents={totalEvents}
+        totalEvents={eventIndex.totalEvents}
         oldestEventDate={oldestEventDate}
-        nextRun={nextRun ? { date: nextRun.date, isScheduleOnly: nextRun.isScheduleOnly === true } : null}
+        nextRun={nextRun ? { date: nextRun.date.toISOString(), isScheduleOnly: nextRun.isScheduleOnly } : null}
         lastRunSeenAt={kennel.lastRunSeenAt ? kennel.lastRunSeenAt.toISOString() : null}
         foundedYear={kennel.foundedYear}
         region={kennel.region ?? undefined}
@@ -404,12 +342,17 @@ export default async function KennelDetailPage({
 
       {/* ── Event Tabs (Upcoming / Past) ── */}
       <FadeInSection delay={300}>
-        <EventTabs upcoming={upcoming} past={past} />
+        <EventTabs
+          kennelId={kennel.id}
+          upcoming={{ events: upcomingCards, total: eventIndex.upcoming.length }}
+          past={{ events: pastCards, total: eventIndex.past.length }}
+          pageSize={KENNEL_PAGE_EVENTS_PAGE_SIZE}
+        />
       </FadeInSection>
 
       {/* ── Trail Location Map ── */}
       {kennel.region && (
-        <TrailLocationMapClient locations={trailLocations} region={kennel.region} />
+        <TrailLocationMapClient locations={eventIndex.trailLocations} region={kennel.region} />
       )}
 
       {/* ── Misman Management (role-gated) ── */}

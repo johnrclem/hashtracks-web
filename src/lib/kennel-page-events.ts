@@ -1,7 +1,8 @@
 import type { Prisma } from "@/generated/prisma/client";
+import type { HarelineEvent } from "@/components/hareline/EventCard";
 import { prisma } from "@/lib/db";
 import { getTodayUtcNoon } from "@/lib/date";
-import { HIDE_STOPPED_SCHEDULE_RUNS, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
+import { eventEndMs, HIDE_STOPPED_SCHEDULE_RUNS, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 
 /**
  * The events a kennel's public page shows, and how it counts them. Shared by
@@ -40,6 +41,38 @@ export function kennelPageVisibleWhere(kennelId: string, today: Date): Prisma.Ev
   return { AND: [kennelPageEventWhere(kennelId), withinScheduleOnlyDisplayHorizon(today)] };
 }
 
+const EVENT_KENNEL_SELECT = {
+  select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true },
+} as const;
+
+/**
+ * Co-host kennels (#1023 step 5): the "Cherry City × OH3" conjunction in
+ * EventCard. Empty for the common single-kennel case.
+ */
+const CO_HOSTS_SELECT = {
+  where: { isPrimary: false },
+  select: { kennel: EVENT_KENNEL_SELECT },
+  orderBy: { kennel: { shortName: "asc" } },
+} as const satisfies Prisma.Event$eventKennelsArgs;
+
+/** #1560: a series parent's per-trail children, in the HarelineSeriesChild shape. */
+const SERIES_CHILDREN_SELECT = {
+  where: { ...VISIBLE_EVENT, kennel: { isHidden: false } },
+  orderBy: { date: "asc" },
+  select: {
+    id: true,
+    date: true,
+    dateUtc: true,
+    timezone: true,
+    title: true,
+    haresText: true,
+    startTime: true,
+    status: true,
+    locationName: true,
+    runNumber: true,
+  },
+} as const satisfies Prisma.Event$childEventsArgs;
+
 export async function getKennelPageEvents(kennelId: string) {
   return prisma.event.findMany({
     // #1023 step 5: filter via EventKennel join so co-host events
@@ -56,37 +89,9 @@ export async function getKennelPageEvents(kennelId: string) {
     // hides schedule-only runs past the display horizon (D5).
     where: kennelPageVisibleWhere(kennelId, new Date(getTodayUtcNoon())),
     include: {
-      kennel: {
-        select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true },
-      },
-      // Populate co-host kennels (#1023 step 5) — surfaces the
-      // "Cherry City × OH3" conjunction in EventCard for multi-kennel
-      // events. Empty array for the common single-kennel case.
-      eventKennels: {
-        where: { isPrimary: false },
-        select: {
-          kennel: { select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true } },
-        },
-        orderBy: { kennel: { shortName: "asc" } },
-      },
-      // #1560 — per-trail children for series parents. Slim select to
-      // match the HarelineSeriesChild shape consumed by EventCard.
-      childEvents: {
-        where: { ...VISIBLE_EVENT, kennel: { isHidden: false } },
-        orderBy: { date: "asc" },
-        select: {
-          id: true,
-          date: true,
-          dateUtc: true,
-          timezone: true,
-          title: true,
-          haresText: true,
-          startTime: true,
-          status: true,
-          locationName: true,
-          runNumber: true,
-        },
-      },
+      kennel: EVENT_KENNEL_SELECT,
+      eventKennels: CO_HOSTS_SELECT,
+      childEvents: SERIES_CHILDREN_SELECT,
     },
     orderBy: { date: "asc" },
   });
@@ -101,4 +106,150 @@ export type KennelPageEvent = Awaited<ReturnType<typeof getKennelPageEvents>>[nu
  */
 export function countKennelPageEvents(events: ReadonlyArray<{ date: Date }>): number {
   return new Set(events.map((e) => e.date.toISOString().split("T")[0])).size;
+}
+
+// ── The page itself: a light index of every event, cards only for the ones shown ──
+//
+// A big kennel has thousands of events (NYCH3 ~2,000). The page reads one
+// light row per event for its stats, map and tab counts, and full card data
+// only for the first page of each tab; `loadKennelPageEvents` serves the rest.
+
+/** How many cards the page sends per tab, and per "show more". */
+export const KENNEL_PAGE_EVENTS_PAGE_SIZE = 20;
+
+const KENNEL_PAGE_INDEX_SELECT = {
+  id: true,
+  date: true,
+  endDate: true,
+  parentEventId: true,
+  runNumber: true,
+  isScheduleOnly: true,
+  latitude: true,
+  longitude: true,
+} satisfies Prisma.EventSelect;
+
+export type KennelPageIndexRow = Prisma.EventGetPayload<{ select: typeof KENNEL_PAGE_INDEX_SELECT }>;
+
+export interface KennelPageEventIndex {
+  /** Listed events still running today or later, soonest first. */
+  upcoming: KennelPageIndexRow[];
+  /** Listed events that ended before today, most recent first. */
+  past: KennelPageIndexRow[];
+  /** The page's "total events" (`countKennelPageEvents` over every event it shows). */
+  totalEvents: number;
+  oldestEventDate: Date | null;
+  /** Every event with precise coordinates, for the trail map. */
+  trailLocations: { lat: number; lng: number }[];
+}
+
+/**
+ * Split the page's events (date order) into its two tabs.
+ *
+ * #1560 PR F: when a series parent and its children are both this kennel's
+ * (NYCH3's 5-Boro umbrella and its Sat/Sun trails), the children show only in
+ * the parent's timeline, not again as their own cards. A child whose parent
+ * isn't here (GGFM's Friday trail) stays a card.
+ *
+ * #2452: events are bucketed on the day they end, so an in-progress weekend
+ * stays at the top of Upcoming until its last day.
+ */
+export function buildKennelPageEventIndex(
+  rows: readonly KennelPageIndexRow[],
+  todayUtcNoon: number,
+): KennelPageEventIndex {
+  const ids = new Set(rows.map((r) => r.id));
+  const upcoming: KennelPageIndexRow[] = [];
+  const past: KennelPageIndexRow[] = [];
+  for (const row of rows) {
+    if (row.parentEventId && ids.has(row.parentEventId)) continue;
+    (eventEndMs(row) >= todayUtcNoon ? upcoming : past).push(row);
+  }
+  past.reverse();
+  return {
+    upcoming,
+    past,
+    totalEvents: countKennelPageEvents(rows),
+    oldestEventDate: rows[0]?.date ?? null,
+    trailLocations: rows.flatMap((r) =>
+      r.latitude != null && r.longitude != null ? [{ lat: r.latitude, lng: r.longitude }] : [],
+    ),
+  };
+}
+
+/** The page's event index: the same events `getKennelPageEvents` returns, light rows only. */
+export async function getKennelPageEventIndex(
+  kennelId: string,
+  todayUtcNoon: number = getTodayUtcNoon(),
+): Promise<KennelPageEventIndex> {
+  const rows = await prisma.event.findMany({
+    where: kennelPageVisibleWhere(kennelId, new Date(todayUtcNoon)),
+    select: KENNEL_PAGE_INDEX_SELECT,
+    orderBy: [{ date: "asc" }, { id: "asc" }],
+  });
+  return buildKennelPageEventIndex(rows, todayUtcNoon);
+}
+
+/**
+ * What a kennel-page card renders. The cards link to the event page, so the
+ * detail-only fields (description, source URL, full address, prelube) stay out.
+ */
+const KENNEL_PAGE_CARD_SELECT = {
+  id: true,
+  date: true,
+  dateUtc: true,
+  timezone: true,
+  kennelId: true,
+  runNumber: true,
+  title: true,
+  eventLabel: true,
+  haresText: true,
+  startTime: true,
+  endTime: true,
+  locationName: true,
+  locationCity: true,
+  status: true,
+  trailLengthText: true,
+  trailLengthMinMiles: true,
+  trailLengthMaxMiles: true,
+  difficulty: true,
+  trailType: true,
+  dogFriendly: true,
+  cost: true,
+  isScheduleOnly: true,
+  isSeriesParent: true,
+  parentEventId: true,
+  endDate: true,
+  kennel: EVENT_KENNEL_SELECT,
+  eventKennels: CO_HOSTS_SELECT,
+  childEvents: SERIES_CHILDREN_SELECT,
+} satisfies Prisma.EventSelect;
+
+type KennelPageCardRow = Prisma.EventGetPayload<{ select: typeof KENNEL_PAGE_CARD_SELECT }>;
+
+export function toKennelPageCard(row: KennelPageCardRow): HarelineEvent {
+  const { eventKennels, childEvents, ...card } = row;
+  return {
+    ...card,
+    date: row.date.toISOString(),
+    endDate: row.endDate ? row.endDate.toISOString() : null,
+    coHosts: eventKennels.map((ek) => ek.kennel),
+    childEvents: childEvents.map((c) => ({ ...c, date: c.date.toISOString() })),
+  };
+}
+
+/**
+ * Card data for `ids`, in the order given. Take the ids from the page's index,
+ * never from a client: the index is what applies the page's visibility rules.
+ */
+export async function getKennelPageCards(ids: readonly string[]): Promise<HarelineEvent[]> {
+  if (ids.length === 0) return [];
+  const rows = await prisma.event.findMany({
+    where: { id: { in: [...ids] } },
+    select: KENNEL_PAGE_CARD_SELECT,
+  });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => {
+    const row = byId.get(id);
+    return row ? [toKennelPageCard(row)] : [];
+  });
 }

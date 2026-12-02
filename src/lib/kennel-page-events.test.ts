@@ -1,5 +1,17 @@
-import { describe, it, expect } from "vitest";
-import { kennelPageEventWhere, countKennelPageEvents } from "./kennel-page-events";
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("@/lib/db", () => ({ prisma: { event: { findMany: vi.fn() } } }));
+
+import { prisma } from "@/lib/db";
+import {
+  buildKennelPageEventIndex,
+  countKennelPageEvents,
+  getKennelPageCards,
+  getKennelPageEventIndex,
+  getKennelPageEvents,
+  kennelPageEventWhere,
+  type KennelPageIndexRow,
+} from "./kennel-page-events";
 import { HIDE_STOPPED_SCHEDULE_RUNS } from "./event-filters";
 
 describe("kennelPageEventWhere", () => {
@@ -24,5 +36,140 @@ describe("countKennelPageEvents", () => {
   it("counts unique dates, so two runs on one date count once", () => {
     const d = (iso: string) => ({ date: new Date(`${iso}T12:00:00Z`) });
     expect(countKennelPageEvents([d("2014-10-04"), d("2014-10-04"), d("2014-10-11")])).toBe(2);
+  });
+});
+
+const noon = (iso: string) => new Date(`${iso}T12:00:00Z`);
+const row = (id: string, iso: string, extra: Partial<KennelPageIndexRow> = {}): KennelPageIndexRow => ({
+  id,
+  date: noon(iso),
+  endDate: null,
+  parentEventId: null,
+  runNumber: null,
+  isScheduleOnly: false,
+  latitude: null,
+  longitude: null,
+  ...extra,
+});
+
+describe("buildKennelPageEventIndex", () => {
+  const today = noon("2026-12-02").getTime();
+
+  it("splits on the day an event ends: soonest first upcoming, most recent first past", () => {
+    const index = buildKennelPageEventIndex(
+      [
+        row("old", "2026-11-01"),
+        row("weekend", "2026-11-30", { endDate: noon("2026-12-02") }),
+        row("last", "2026-12-01"),
+        row("today", "2026-12-02"),
+        row("next", "2026-12-09"),
+      ],
+      today,
+    );
+    expect(index.upcoming.map((r) => r.id)).toEqual(["weekend", "today", "next"]);
+    expect(index.past.map((r) => r.id)).toEqual(["last", "old"]);
+  });
+
+  it("lists a series child only when its parent isn't on the page, but counts and maps every event", () => {
+    const index = buildKennelPageEventIndex(
+      [
+        row("umbrella", "2026-11-20", { endDate: noon("2026-11-22"), latitude: 40.7, longitude: -74 }),
+        row("sat", "2026-11-21", { parentEventId: "umbrella", latitude: 40.8, longitude: -73.9 }),
+        row("orphan", "2026-11-25", { parentEventId: "elsewhere" }),
+      ],
+      today,
+    );
+    expect(index.past.map((r) => r.id)).toEqual(["orphan", "umbrella"]);
+    expect(index.totalEvents).toBe(3);
+    expect(index.oldestEventDate).toEqual(noon("2026-11-20"));
+    expect(index.trailLocations).toEqual([
+      { lat: 40.7, lng: -74 },
+      { lat: 40.8, lng: -73.9 },
+    ]);
+  });
+
+  it("counts total events the way countKennelPageEvents does (unique dates)", () => {
+    const rows = [row("a", "2026-10-04"), row("b", "2026-10-04"), row("c", "2026-10-11")];
+    expect(buildKennelPageEventIndex(rows, today).totalEvents).toBe(countKennelPageEvents(rows));
+  });
+
+  it("is empty for a kennel with no events", () => {
+    expect(buildKennelPageEventIndex([], today)).toEqual({
+      upcoming: [],
+      past: [],
+      totalEvents: 0,
+      oldestEventDate: null,
+      trailLocations: [],
+    });
+  });
+});
+
+describe("getKennelPageEventIndex", () => {
+  it("reads the same events as getKennelPageEvents, so the page and the backfill count can't drift", async () => {
+    const findMany = vi.mocked(prisma.event.findMany);
+    findMany.mockResolvedValue([] as never);
+    const today = noon("2026-12-02").getTime();
+    vi.useFakeTimers({ now: today });
+    try {
+      await getKennelPageEventIndex("k1", today);
+      await getKennelPageEvents("k1");
+    } finally {
+      vi.useRealTimers();
+    }
+    const [indexArgs, pageArgs] = findMany.mock.calls.map(([args]) => args);
+    expect(indexArgs?.where).toEqual(pageArgs?.where);
+  });
+});
+
+describe("getKennelPageCards", () => {
+  const kennel = { id: "k1", shortName: "NYCH3", fullName: "NYC H3", slug: "nych3", region: "New York City, NY", country: "US" };
+
+  it("returns cards in the order asked, with co-hosts and series children serialized", async () => {
+    const card = (id: string, iso: string) => ({
+      id,
+      date: noon(iso),
+      endDate: null,
+      dateUtc: null,
+      timezone: null,
+      kennelId: "k1",
+      runNumber: null,
+      title: id,
+      eventLabel: null,
+      haresText: null,
+      startTime: null,
+      endTime: null,
+      locationName: null,
+      locationCity: null,
+      status: "CONFIRMED",
+      trailLengthText: null,
+      trailLengthMinMiles: null,
+      trailLengthMaxMiles: null,
+      difficulty: null,
+      trailType: null,
+      dogFriendly: null,
+      cost: null,
+      isScheduleOnly: false,
+      isSeriesParent: false,
+      parentEventId: null,
+      kennel,
+      eventKennels: [] as { kennel: typeof kennel }[],
+      childEvents: [] as { id: string; date: Date }[],
+    });
+    const b = { ...card("b", "2026-11-21"), eventKennels: [{ kennel: { ...kennel, id: "k2", shortName: "BRH3" } }] };
+    const a = { ...card("a", "2026-11-20"), childEvents: [{ id: "c", date: noon("2026-11-20") }] };
+    vi.mocked(prisma.event.findMany).mockResolvedValue([a, b] as never);
+
+    const cards = await getKennelPageCards(["b", "a", "missing"]);
+    expect(cards.map((c) => c.id)).toEqual(["b", "a"]);
+    expect(cards[0].coHosts?.map((k) => k.shortName)).toEqual(["BRH3"]);
+    expect(cards[1].date).toBe("2026-11-20T12:00:00.000Z");
+    expect(cards[1].childEvents?.[0].date).toBe("2026-11-20T12:00:00.000Z");
+    expect(cards[0]).not.toHaveProperty("eventKennels");
+  });
+
+  it("makes no query for no ids", async () => {
+    vi.mocked(prisma.event.findMany).mockClear();
+    expect(await getKennelPageCards([])).toEqual([]);
+    expect(prisma.event.findMany).not.toHaveBeenCalled();
   });
 });
