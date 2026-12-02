@@ -19,7 +19,7 @@ import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 import { EventCard, type HarelineEvent } from "./EventCard";
-import { getDayOfWeek, formatDateLong, parseList, parseRegionParam } from "@/lib/format";
+import { getDayOfWeek, groupEventsByDate, parseList, parseRegionParam } from "@/lib/format";
 import { FilterBar } from "@/components/shared/FilterBar";
 import { resolveCountryName } from "@/lib/region";
 import { EmptyState } from "./EmptyState";
@@ -327,21 +327,6 @@ function sortEvents(events: HarelineEvent[], timeFilter: TimeFilter): HarelineEv
 }
 
 const PAGE_SIZE = 25;
-
-/** Group sorted events by calendar date for sticky date headers. */
-function groupEventsByDate(events: HarelineEvent[]): { dateKey: string; dateLabel: string; events: HarelineEvent[] }[] {
-  const groups: { dateKey: string; dateLabel: string; events: HarelineEvent[] }[] = [];
-  let current: (typeof groups)[number] | null = null;
-  for (const event of events) {
-    const dateKey = event.date.slice(0, 10); // ISO YYYY-MM-DD
-    if (!current || current.dateKey !== dateKey) {
-      current = { dateKey, dateLabel: formatDateLong(event.date), events: [] };
-      groups.push(current);
-    }
-    current.events.push(event);
-  }
-  return groups;
-}
 
 function getDefaultTimeFilter(v: ViewMode): TimeFilter {
   return v === "map" ? "4w" : "upcoming";

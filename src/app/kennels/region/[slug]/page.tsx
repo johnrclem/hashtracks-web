@@ -19,6 +19,7 @@ import {
   safeJsonLd,
 } from "@/lib/seo";
 import { collectKennelWeekdays } from "@/lib/schedule-season";
+import { groupEventsByDate } from "@/lib/format";
 import { KennelDirectory } from "@/components/kennels/KennelDirectory";
 import { RegionKennelSchedule } from "@/components/kennels/RegionKennelSchedule";
 import { NearbyRegions } from "@/components/kennels/NearbyRegions";
@@ -184,9 +185,17 @@ export default async function RegionPage({
           Upcoming runs in {region.name}
         </h2>
         {runs.length > 0 ? (
-          <div className="space-y-3">
-            {runs.map((run) => (
-              <EventCard key={run.id} event={toRegionRunCard(run)} density="medium" />
+          // Date headings, as on the hareline: the medium card shows its date only from `sm` up.
+          <div className="space-y-4">
+            {groupEventsByDate(runs.map(toRegionRunCard)).map((group) => (
+              <div key={group.dateKey}>
+                <h3 className="mb-2 text-sm font-semibold">{group.dateLabel}</h3>
+                <div className="space-y-3">
+                  {group.events.map((event) => (
+                    <EventCard key={event.id} event={event} density="medium" hideDate />
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         ) : (

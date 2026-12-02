@@ -207,6 +207,28 @@ export function formatDateLong(iso: string): string {
   });
 }
 
+/** One calendar date's events, with its `formatDateLong` heading. */
+export interface DateGroup<T> {
+  dateKey: string;
+  dateLabel: string;
+  events: T[];
+}
+
+/** Group date-sorted events by calendar date (UTC), for date headings. */
+export function groupEventsByDate<T extends { date: string }>(events: readonly T[]): DateGroup<T>[] {
+  const groups: DateGroup<T>[] = [];
+  for (const event of events) {
+    const dateKey = event.date.slice(0, 10); // ISO YYYY-MM-DD
+    let current = groups.at(-1);
+    if (current?.dateKey !== dateKey) {
+      current = { dateKey, dateLabel: formatDateLong(event.date), events: [] };
+      groups.push(current);
+    }
+    current.events.push(event);
+  }
+  return groups;
+}
+
 /**
  * Short weekday abbreviation from ISO date: "Mon", "Tue", etc.
  * Uses UTC to match the date storage convention (UTC noon).
