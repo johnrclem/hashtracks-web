@@ -193,14 +193,28 @@ describe("getKennelPageTab", () => {
     expect(askedIds()).toEqual(past.slice(0, KENNEL_PAGE_EVENTS_PAGE_SIZE).map((e) => e.id));
     expect(first).toMatchObject({ total: past.length, hasMore: true });
 
-    const lastSeen = past[KENNEL_PAGE_EVENTS_PAGE_SIZE - 1].id;
+    const lastSeen = past[KENNEL_PAGE_EVENTS_PAGE_SIZE - 1];
     const next = await getKennelPageTab({ ...index, past }, "past", lastSeen);
     expect(askedIds()).toEqual(past.slice(KENNEL_PAGE_EVENTS_PAGE_SIZE).map((e) => e.id));
     expect(next.hasMore).toBe(false);
   });
 
-  it("ends the list when the cursor is no longer in the tab", async () => {
-    expect(await getKennelPageTab({ ...index, past: ids(3) }, "past", "gone")).toEqual({ events: [], total: 3, hasMore: false });
+  it("resumes after a cursor card that has left the tab, by its date and id", async () => {
+    const upcoming = [row("a", "2026-12-05"), row("c", "2026-12-05"), row("d", "2026-12-12")];
+    // "b" (Dec 5) was cancelled after the client loaded it: the page starts at "c".
+    await getKennelPageTab({ ...index, upcoming }, "upcoming", { id: "b", date: noon("2026-12-05") });
+    expect(askedIds()).toEqual(["c", "d"]);
+
+    // Past runs newest first: after a vanished Nov 20 card come the older ones.
+    const past = [row("p3", "2026-11-27"), row("p1", "2026-11-13"), row("p0", "2026-11-06")];
+    const tab = await getKennelPageTab({ ...index, past }, "past", { id: "gone", date: noon("2026-11-20") });
+    expect(askedIds()).toEqual(["p1", "p0"]);
+    expect(tab).toMatchObject({ total: 3, hasMore: false });
+  });
+
+  it("ends the list when nothing sorts after the cursor", async () => {
+    const tab = await getKennelPageTab({ ...index, past: ids(3) }, "past", { id: "gone", date: noon("2026-10-01") });
+    expect(tab).toEqual({ events: [], total: 3, hasMore: false });
     expect(findMany).not.toHaveBeenCalled();
   });
 });

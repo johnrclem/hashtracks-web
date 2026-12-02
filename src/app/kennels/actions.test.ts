@@ -76,6 +76,7 @@ describe("unsubscribeFromKennel", () => {
 describe("loadKennelPageEvents", () => {
   const none = { events: [], total: 0, hasMore: false };
   const index = { upcoming: [], past: [] };
+  const D = "2026-11-20T12:00:00.000Z";
 
   beforeEach(() => {
     mockKennelFind.mockResolvedValue({ isHidden: false } as never);
@@ -83,22 +84,23 @@ describe("loadKennelPageEvents", () => {
   });
 
   it("returns the tab's page after the client's last card", async () => {
-    expect(await loadKennelPageEvents("k1", "past", "p2")).toEqual({ events: [{ id: "p3" }], total: 5, hasMore: true });
+    expect(await loadKennelPageEvents("k1", "past", "p2", D)).toEqual({ events: [{ id: "p3" }], total: 5, hasMore: true });
     expect(getKennelPageEventIndex).toHaveBeenCalledWith("k1");
-    expect(getKennelPageTab).toHaveBeenCalledWith(index, "past", "p2");
+    expect(getKennelPageTab).toHaveBeenCalledWith(index, "past", { id: "p2", date: new Date(D) });
   });
 
   it("gives nothing for a hidden or unknown kennel", async () => {
     mockKennelFind.mockResolvedValueOnce({ isHidden: true } as never);
-    expect(await loadKennelPageEvents("k1", "past", "p2")).toEqual(none);
+    expect(await loadKennelPageEvents("k1", "past", "p2", D)).toEqual(none);
     mockKennelFind.mockResolvedValueOnce(null);
-    expect(await loadKennelPageEvents("nope", "past", "p2")).toEqual(none);
+    expect(await loadKennelPageEvents("nope", "past", "p2", D)).toEqual(none);
     expect(getKennelPageTab).not.toHaveBeenCalled();
   });
 
   it("rejects a bad tab or cursor before touching the database", async () => {
-    for (const [tab, afterId] of [["all", "p2"], ["past", ""], ["past", 3]] as const) {
-      expect(await loadKennelPageEvents("k1", tab as "past", afterId as string)).toEqual(none);
+    const bad = [["all", "p2", D], ["past", "", D], ["past", 3, D], ["past", "p2", "not a date"], ["past", "p2", undefined]] as const;
+    for (const [tab, afterId, afterDate] of bad) {
+      expect(await loadKennelPageEvents("k1", tab as "past", afterId as string, afterDate as string)).toEqual(none);
     }
     expect(mockKennelFind).not.toHaveBeenCalled();
   });

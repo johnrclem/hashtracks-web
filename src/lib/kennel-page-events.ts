@@ -262,20 +262,43 @@ export interface KennelPageTab {
   hasMore: boolean;
 }
 
+/** The last card the client has: its id and its date. */
+export interface KennelPageCursor {
+  id: string;
+  date: Date;
+}
+
 /**
- * A page of one tab's cards: the first page, or the page after the event
- * `afterId` (the last card the client has). Paging by id, not offset, keeps a
- * run added meanwhile from shifting the pages. An `afterId` no longer in the
- * tab (it just moved from Upcoming to Past) ends the list.
+ * Where the page after `after` starts in a tab's list. Normally just past the
+ * cursor's event. If that event has left the tab since the client loaded it
+ * (cancelled, hidden, or moved from Upcoming to Past), the page starts at the
+ * first event that sorts after its (date, id), so the rest stays reachable.
+ */
+function pageStart(list: readonly KennelPageIndexRow[], tab: "upcoming" | "past", after: KennelPageCursor): number {
+  const found = list.findIndex((e) => e.id === after.id);
+  if (found !== -1) return found + 1;
+  const t = after.date.getTime();
+  // Upcoming is in (date, id) order; Past is the reverse.
+  const sign = tab === "upcoming" ? 1 : -1;
+  const next = list.findIndex((e) => {
+    const byDate = Math.sign(e.date.getTime() - t);
+    return (byDate === 0 ? Math.sign(e.id.localeCompare(after.id, "en")) : byDate) === sign;
+  });
+  return next === -1 ? list.length : next;
+}
+
+/**
+ * A page of one tab's cards: the first page, or the page after `after` (the
+ * last card the client has). Paging from a card, not an offset, keeps a run
+ * added meanwhile from shifting the pages.
  */
 export async function getKennelPageTab(
   index: KennelPageEventIndex,
   tab: "upcoming" | "past",
-  afterId?: string,
+  after?: KennelPageCursor,
 ): Promise<KennelPageTab> {
   const list = index[tab];
-  const start = afterId === undefined ? 0 : list.findIndex((e) => e.id === afterId) + 1;
-  if (afterId !== undefined && start === 0) return { events: [], total: list.length, hasMore: false };
+  const start = after ? pageStart(list, tab, after) : 0;
   const end = start + KENNEL_PAGE_EVENTS_PAGE_SIZE;
   return {
     events: await getKennelPageCards(list.slice(start, end).map((e) => e.id)),

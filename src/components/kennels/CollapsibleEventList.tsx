@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { EventCard } from "@/components/hareline/EventCard";
+import { EventCard, type HarelineEvent } from "@/components/hareline/EventCard";
 import { Button } from "@/components/ui/button";
 import { loadKennelPageEvents } from "@/app/kennels/actions";
 import type { KennelPageTab } from "@/lib/kennel-page-events";
@@ -19,14 +19,27 @@ interface CollapsibleEventListProps {
 
 const LINK_BUTTON = "text-sm text-muted-foreground hover:text-foreground";
 
+/** Pages loaded after the first one, and the first page they follow. */
+interface LoadedPages {
+  readonly anchor: string;
+  readonly events: HarelineEvent[];
+  readonly hasMore: boolean;
+}
+
 /**
  * A kennel page tab's cards. It shows `defaultLimit`, then the rest of the
  * first page, then loads further pages from the server, so a kennel with
  * thousands of runs doesn't send them all with the page.
  */
 export function CollapsibleEventList({ kennelId, tab, initial, pageSize, defaultLimit }: CollapsibleEventListProps) {
-  const [events, setEvents] = useState(initial.events);
-  const [serverHasMore, setServerHasMore] = useState(initial.hasMore);
+  // The first page always comes from `initial`, so a refresh (Subscribe calls
+  // router.refresh()) shows the server's current cards. Loaded pages follow its
+  // last card; a refresh that moves that card or the total drops them.
+  const anchor = `${initial.total}:${initial.events.at(-1)?.id ?? ""}`;
+  const [more, setMore] = useState<LoadedPages | null>(null);
+  const loaded = more?.anchor === anchor ? more : null;
+  const events = loaded ? [...initial.events, ...loaded.events] : initial.events;
+  const serverHasMore = loaded ? loaded.hasMore : initial.hasMore;
   const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loading, startLoading] = useTransition();
@@ -45,9 +58,11 @@ export function CollapsibleEventList({ kennelId, tab, initial, pageSize, default
     setFailed(false);
     startLoading(async () => {
       try {
-        const page = await loadKennelPageEvents(kennelId, tab, last.id);
-        setEvents([...events, ...page.events]);
-        setServerHasMore(page.hasMore);
+        const page = await loadKennelPageEvents(kennelId, tab, last.id, last.date);
+        // A page resumed after a card that left the tab can repeat cards the list already has.
+        const shown = new Set(events.map((e) => e.id));
+        const fresh = page.events.filter((e) => !shown.has(e.id));
+        setMore({ anchor, events: [...(loaded?.events ?? []), ...fresh], hasMore: page.hasMore });
         setExpanded(true);
       } catch {
         setFailed(true);
