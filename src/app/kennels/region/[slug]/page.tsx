@@ -52,9 +52,13 @@ const getRegionKennels = cache(async (regionName: string) => {
   return { kennels, intro: generateRegionIntro(regionName, activeCount, days) };
 });
 
-/** A JSON-LD block. safeJsonLd() escapes </script>; the data is a server-built schema object, not user HTML. */
+/**
+ * A JSON-LD block. safeJsonLd() escapes </script>; the data is a server-built schema object, not user HTML.
+ * Codacy runs two Semgrep rules for dangerouslySetInnerHTML: one reports at the `return (` line, the other
+ * at the attribute, and a nosemgrep comment covers only its own line, so each line names its rule.
+ */
 function JsonLdScript({ data }: { readonly data: object }) {
-  return (
+  return ( // nosemgrep: javascript_react_rule-dangerouslysetinnerhtml
     <script
       type="application/ld+json"
       dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(data) }}
