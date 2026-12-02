@@ -52,6 +52,16 @@ const getRegionKennels = cache(async (regionName: string) => {
   return { kennels, intro: generateRegionIntro(regionName, activeCount, days) };
 });
 
+/** A JSON-LD block. safeJsonLd() escapes </script>; the data is a server-built schema object, not user HTML. */
+function JsonLdScript({ data }: { readonly data: object }) {
+  return (
+    <script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(data) }}
+    />
+  );
+}
+
 function pageTitle(regionName: string): string {
   return `Hash House Harriers in ${regionName}`;
 }
@@ -153,21 +163,9 @@ export default async function RegionPage({
 
   return (
     <div className="space-y-10">
-      {/* safeJsonLd() escapes </script>; inputs are server-built schema objects, not user HTML */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(jsonLd) }}
-      />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(breadcrumbJsonLd) }}
-      />
-      {runsJsonLd /* nosemgrep: react-dangerouslysetinnerhtml */ && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(runsJsonLd) }}
-        />
-      )}
+      <JsonLdScript data={jsonLd} />
+      <JsonLdScript data={breadcrumbJsonLd} />
+      {runsJsonLd && <JsonLdScript data={runsJsonLd} />}
 
       <FadeInSection>
         <PageHeader
