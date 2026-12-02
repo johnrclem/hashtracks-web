@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: { event: { findMany: vi.fn() } } }));
 
@@ -9,6 +9,8 @@ import {
   getKennelPageCards,
   getKennelPageEventIndex,
   getKennelPageEvents,
+  getKennelPageTab,
+  KENNEL_PAGE_EVENTS_PAGE_SIZE,
   kennelPageEventWhere,
   type KennelPageIndexRow,
 } from "./kennel-page-events";
@@ -171,5 +173,34 @@ describe("getKennelPageCards", () => {
     vi.mocked(prisma.event.findMany).mockClear();
     expect(await getKennelPageCards([])).toEqual([]);
     expect(prisma.event.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("getKennelPageTab", () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => row(`e${i}`, "2026-11-01"));
+  const index = buildKennelPageEventIndex([], 0);
+  const findMany = vi.mocked(prisma.event.findMany);
+  const askedIds = () => (findMany.mock.calls.at(-1)?.[0]?.where?.id as { in: string[] }).in;
+
+  beforeEach(() => {
+    findMany.mockReset();
+    findMany.mockResolvedValue([] as never);
+  });
+
+  it("serves the first page, then the page after the client's last card", async () => {
+    const past = ids(KENNEL_PAGE_EVENTS_PAGE_SIZE + 5);
+    const first = await getKennelPageTab({ ...index, past }, "past");
+    expect(askedIds()).toEqual(past.slice(0, KENNEL_PAGE_EVENTS_PAGE_SIZE).map((e) => e.id));
+    expect(first).toMatchObject({ total: past.length, hasMore: true });
+
+    const lastSeen = past[KENNEL_PAGE_EVENTS_PAGE_SIZE - 1].id;
+    const next = await getKennelPageTab({ ...index, past }, "past", lastSeen);
+    expect(askedIds()).toEqual(past.slice(KENNEL_PAGE_EVENTS_PAGE_SIZE).map((e) => e.id));
+    expect(next.hasMore).toBe(false);
+  });
+
+  it("ends the list when the cursor is no longer in the tab", async () => {
+    expect(await getKennelPageTab({ ...index, past: ids(3) }, "past", "gone")).toEqual({ events: [], total: 3, hasMore: false });
+    expect(findMany).not.toHaveBeenCalled();
   });
 });

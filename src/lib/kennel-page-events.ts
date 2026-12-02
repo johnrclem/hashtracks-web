@@ -226,7 +226,7 @@ const KENNEL_PAGE_CARD_SELECT = {
 
 type KennelPageCardRow = Prisma.EventGetPayload<{ select: typeof KENNEL_PAGE_CARD_SELECT }>;
 
-export function toKennelPageCard(row: KennelPageCardRow): HarelineEvent {
+function toKennelPageCard(row: KennelPageCardRow): HarelineEvent {
   const { eventKennels, childEvents, ...card } = row;
   return {
     ...card,
@@ -252,4 +252,34 @@ export async function getKennelPageCards(ids: readonly string[]): Promise<Hareli
     const row = byId.get(id);
     return row ? [toKennelPageCard(row)] : [];
   });
+}
+
+/** One tab's cards and whether the server has more. */
+export interface KennelPageTab {
+  events: HarelineEvent[];
+  /** How many events the tab has in all. */
+  total: number;
+  hasMore: boolean;
+}
+
+/**
+ * A page of one tab's cards: the first page, or the page after the event
+ * `afterId` (the last card the client has). Paging by id, not offset, keeps a
+ * run added meanwhile from shifting the pages. An `afterId` no longer in the
+ * tab (it just moved from Upcoming to Past) ends the list.
+ */
+export async function getKennelPageTab(
+  index: KennelPageEventIndex,
+  tab: "upcoming" | "past",
+  afterId?: string,
+): Promise<KennelPageTab> {
+  const list = index[tab];
+  const start = afterId === undefined ? 0 : list.findIndex((e) => e.id === afterId) + 1;
+  if (afterId !== undefined && start === 0) return { events: [], total: list.length, hasMore: false };
+  const end = start + KENNEL_PAGE_EVENTS_PAGE_SIZE;
+  return {
+    events: await getKennelPageCards(list.slice(start, end).map((e) => e.id)),
+    total: list.length,
+    hasMore: end < list.length,
+  };
 }

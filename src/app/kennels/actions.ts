@@ -3,12 +3,7 @@
 import { getOrCreateUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
-import type { HarelineEvent } from "@/components/hareline/EventCard";
-import {
-  getKennelPageCards,
-  getKennelPageEventIndex,
-  KENNEL_PAGE_EVENTS_PAGE_SIZE,
-} from "@/lib/kennel-page-events";
+import { getKennelPageEventIndex, getKennelPageTab, type KennelPageTab } from "@/lib/kennel-page-events";
 
 export async function subscribeToKennel(kennelId: string) {
   const user = await getOrCreateUser();
@@ -61,25 +56,23 @@ export async function unsubscribeFromKennel(kennelId: string) {
 }
 
 /**
- * The next page of a kennel page's Upcoming or Past cards, after the first
- * `offset`. Public, like the page: a hidden or unknown kennel gets nothing.
+ * The page of a kennel page's Upcoming or Past cards after `afterId`, the
+ * last card the client has. Public, like the page: a hidden or unknown kennel
+ * gets nothing.
  */
 export async function loadKennelPageEvents(
   kennelId: string,
   tab: "upcoming" | "past",
-  offset: number,
-): Promise<{ events: HarelineEvent[]; hasMore: boolean }> {
-  const none = { events: [], hasMore: false };
-  if (typeof kennelId !== "string" || (tab !== "upcoming" && tab !== "past")) return none;
-  if (!Number.isSafeInteger(offset) || offset < 0) return none;
+  afterId: string,
+): Promise<KennelPageTab> {
+  const none = { events: [], total: 0, hasMore: false };
+  if (typeof kennelId !== "string" || typeof afterId !== "string" || !afterId) return none;
+  if (tab !== "upcoming" && tab !== "past") return none;
 
-  const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: { isHidden: true } });
+  const [kennel, index] = await Promise.all([
+    prisma.kennel.findUnique({ where: { id: kennelId }, select: { isHidden: true } }),
+    getKennelPageEventIndex(kennelId),
+  ]);
   if (!kennel || kennel.isHidden) return none;
-
-  const list = (await getKennelPageEventIndex(kennelId))[tab];
-  const end = offset + KENNEL_PAGE_EVENTS_PAGE_SIZE;
-  return {
-    events: await getKennelPageCards(list.slice(offset, end).map((e) => e.id)),
-    hasMore: end < list.length,
-  };
+  return getKennelPageTab(index, tab, afterId);
 }

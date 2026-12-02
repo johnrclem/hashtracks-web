@@ -1,72 +1,61 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { EventCard, type HarelineEvent } from "@/components/hareline/EventCard";
+import { EventCard } from "@/components/hareline/EventCard";
 import { Button } from "@/components/ui/button";
 import { loadKennelPageEvents } from "@/app/kennels/actions";
+import type { KennelPageTab } from "@/lib/kennel-page-events";
 
 interface CollapsibleEventListProps {
   readonly kennelId: string;
   readonly tab: "upcoming" | "past";
   /** The first page of cards, rendered by the server. */
-  readonly initialEvents: HarelineEvent[];
-  /** How many events the tab has in all. */
-  readonly total: number;
+  readonly initial: KennelPageTab;
   /** Cards the server sends per request. */
   readonly pageSize: number;
   /** Cards shown before "Show more". */
   readonly defaultLimit: number;
 }
 
+const LINK_BUTTON = "text-sm text-muted-foreground hover:text-foreground";
+
 /**
  * A kennel page tab's cards. It shows `defaultLimit`, then the rest of the
  * first page, then loads further pages from the server, so a kennel with
  * thousands of runs doesn't send them all with the page.
  */
-export function CollapsibleEventList({
-  kennelId,
-  tab,
-  initialEvents,
-  total,
-  pageSize,
-  defaultLimit,
-}: CollapsibleEventListProps) {
-  const [events, setEvents] = useState(initialEvents);
-  const [visibleCount, setVisibleCount] = useState(defaultLimit);
-  const [exhausted, setExhausted] = useState(false);
+export function CollapsibleEventList({ kennelId, tab, initial, pageSize, defaultLimit }: CollapsibleEventListProps) {
+  const [events, setEvents] = useState(initial.events);
+  const [serverHasMore, setServerHasMore] = useState(initial.hasMore);
+  const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loading, startLoading] = useTransition();
 
-  const canLoad = !exhausted && events.length < total;
+  // Loaded but collapsed cards are shown first; only then does "Show more" fetch.
+  const hiddenLoaded = expanded ? 0 : Math.max(0, events.length - defaultLimit);
   const nextCount =
-    visibleCount < events.length
-      ? events.length - visibleCount
-      : Math.min(pageSize, total - events.length);
+    hiddenLoaded || (serverHasMore ? Math.min(pageSize, Math.max(1, initial.total - events.length)) : 0);
 
   function showMore() {
-    if (visibleCount < events.length) {
-      setVisibleCount(events.length);
+    const last = events.at(-1);
+    if (hiddenLoaded > 0 || !last) {
+      setExpanded(true);
       return;
     }
     setFailed(false);
     startLoading(async () => {
       try {
-        const page = await loadKennelPageEvents(kennelId, tab, events.length);
-        // Runs can be added between page load and this click; don't repeat a card.
-        const seen = new Set(events.map((e) => e.id));
-        const added = page.events.filter((e) => !seen.has(e.id));
-        const next = [...events, ...added];
-        setEvents(next);
-        setVisibleCount(next.length);
-        if (!page.hasMore || added.length === 0) setExhausted(true);
+        const page = await loadKennelPageEvents(kennelId, tab, last.id);
+        setEvents([...events, ...page.events]);
+        setServerHasMore(page.hasMore);
+        setExpanded(true);
       } catch {
         setFailed(true);
       }
     });
   }
 
-  const visible = events.slice(0, visibleCount);
-  const hasMore = visibleCount < events.length || canLoad;
+  const visible = expanded ? events : events.slice(0, defaultLimit);
 
   return (
     <div className="space-y-3">
@@ -74,24 +63,13 @@ export function CollapsibleEventList({
         <EventCard key={event.id} event={event} density="medium" />
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        {hasMore && nextCount > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-sm text-muted-foreground hover:text-foreground"
-            onClick={showMore}
-            disabled={loading}
-          >
+        {nextCount > 0 && (
+          <Button variant="ghost" size="sm" className={LINK_BUTTON} onClick={showMore} disabled={loading}>
             {loading ? "Loading…" : `Show ${nextCount} more ${tab} events`}
           </Button>
         )}
-        {visibleCount > defaultLimit && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-sm text-muted-foreground hover:text-foreground"
-            onClick={() => setVisibleCount(defaultLimit)}
-          >
+        {expanded && events.length > defaultLimit && (
+          <Button variant="ghost" size="sm" className={LINK_BUTTON} onClick={() => setExpanded(false)}>
             Show less
           </Button>
         )}

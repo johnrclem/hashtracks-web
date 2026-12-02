@@ -2,11 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import {
-  getKennelPageCards,
-  getKennelPageEventIndex,
-  KENNEL_PAGE_EVENTS_PAGE_SIZE,
-} from "@/lib/kennel-page-events";
+import { getKennelPageEventIndex, getKennelPageTab, KENNEL_PAGE_EVENTS_PAGE_SIZE } from "@/lib/kennel-page-events";
 import { getTodayUtcNoon } from "@/lib/date";
 import { toSlug } from "@/lib/kennel-utils";
 import { formatSchedule, scheduleInSentence, stripMarkdown } from "@/lib/format";
@@ -146,10 +142,17 @@ export default async function KennelDetailPage({
   ]);
 
   const todayUtc = getTodayUtcNoon();
-  const [user, eventIndex, parentKennel, howWeKnow] = await Promise.all([
+  const [user, { eventIndex, upcomingTab, pastTab }, parentKennel, howWeKnow] = await Promise.all([
     getOrCreateUser(),
-    // One light row per event (NYCH3 has ~2,000); card data comes below, for the first page of each tab only.
-    getKennelPageEventIndex(kennel.id, todayUtc),
+    // One light row per event (NYCH3 has ~2,000), then cards for the first page
+    // of each tab only; "Show more" loads the rest (loadKennelPageEvents).
+    getKennelPageEventIndex(kennel.id, todayUtc).then(async (eventIndex) => {
+      const [upcomingTab, pastTab] = await Promise.all([
+        getKennelPageTab(eventIndex, "upcoming"),
+        getKennelPageTab(eventIndex, "past"),
+      ]);
+      return { eventIndex, upcomingTab, pastTab };
+    }),
     // Hidden parents too: the card shows their name without a link (#3152).
     kennel.parentKennelCode
       ? prisma.kennel.findUnique({
@@ -177,14 +180,6 @@ export default async function KennelDetailPage({
     userRole = subscription?.role ?? null;
     hasPendingMismanRequest = !!pendingRequest;
   }
-
-  // Cards for the first page of each tab; the rest load on "Show more" (loadKennelPageEvents).
-  const firstUpcoming = eventIndex.upcoming.slice(0, KENNEL_PAGE_EVENTS_PAGE_SIZE);
-  const firstPast = eventIndex.past.slice(0, KENNEL_PAGE_EVENTS_PAGE_SIZE);
-  const cards = await getKennelPageCards([...firstUpcoming, ...firstPast].map((e) => e.id));
-  const upcomingIds = new Set(firstUpcoming.map((e) => e.id));
-  const upcomingCards = cards.filter((c) => upcomingIds.has(c.id));
-  const pastCards = cards.filter((c) => !upcomingIds.has(c.id));
 
   // "Latest Run" = highest run number among the most recent COMPLETED runs
   // (date < today). Past-only on purpose (#2385): kennels like T3H3 pre-populate
@@ -344,8 +339,8 @@ export default async function KennelDetailPage({
       <FadeInSection delay={300}>
         <EventTabs
           kennelId={kennel.id}
-          upcoming={{ events: upcomingCards, total: eventIndex.upcoming.length }}
-          past={{ events: pastCards, total: eventIndex.past.length }}
+          upcoming={upcomingTab}
+          past={pastTab}
           pageSize={KENNEL_PAGE_EVENTS_PAGE_SIZE}
         />
       </FadeInSection>
