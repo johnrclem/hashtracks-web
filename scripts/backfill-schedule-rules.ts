@@ -1382,7 +1382,7 @@ async function main() {
     verbose: process.argv.includes("--verbose"),
   };
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: dryRun });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter } as never) as PrismaClientLike;
 

@@ -51,7 +51,7 @@ import { reassignEventKennel } from "./lib/event-reassign";
 const APPLY = process.env.BACKFILL_APPLY === "1";
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !APPLY });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {

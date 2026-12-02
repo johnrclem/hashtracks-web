@@ -52,7 +52,7 @@ async function main() {
     console.log(`Reviewed EVENT_IDS: ${reviewedIds.join(", ")}`);
   }
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {

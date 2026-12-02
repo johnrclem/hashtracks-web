@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { guardScriptWrites } from "../src/lib/tzdata-guard";
 import { REGION_SEED_DATA, regionSlug } from "../src/lib/region";
 import { KENNELS } from "./seed-data/kennels";
 import type { KennelSeed } from "./seed-data/kennels";
@@ -747,7 +748,7 @@ async function main() {
   const { PrismaClient } = await import("../src/generated/prisma/client.js");
 
   const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
-  const prisma = new PrismaClient({ adapter });
+  const prisma = guardScriptWrites(new PrismaClient({ adapter }));
 
   await seedKennels(prisma, KENNELS, KENNEL_ALIASES, SOURCES, toSlug);
 

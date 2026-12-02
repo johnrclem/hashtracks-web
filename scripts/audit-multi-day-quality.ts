@@ -889,7 +889,7 @@ async function main(): Promise<void> {
   // try/finally ensures Prisma + pool are always closed even if the audit
   // throws partway through (CodeRabbit PR #1718 review). Without this, an
   // exception during findMany or markdown serialization leaves DB handles open.
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
   try {

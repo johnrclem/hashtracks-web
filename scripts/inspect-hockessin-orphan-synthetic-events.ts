@@ -38,7 +38,7 @@ import { createScriptPool } from "./lib/db-pool";
 const HOCKESSIN_KENNEL_CODE = "hockessin";
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {

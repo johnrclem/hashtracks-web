@@ -37,7 +37,7 @@ export const PLACEHOLDER_TITLE = "PalH3 Monthly Run";
 
 async function main() {
   const apply = parseApplyMode();
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     const kennel = await resolveCleanupKennel(prisma, KENNEL_CODE);

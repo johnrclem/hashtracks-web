@@ -119,21 +119,21 @@ and report "preflight failed: <login>". While the flag on `main` says `LOG`, it 
 Then run these before any research. Each exit writes **one line** to the run log (Step 9 still
 delivers it) and reports it in Step 10. Do not write a multi-paragraph "NO ONBOARD" essay.
 
+First bring `$WORK` (`/Users/johnclem/Developer/hashtracks-research`) up to date with one command,
+run **alone and exactly as written** (no `cd`, nothing before or after it, so the owner's allow rule
+for this path matches; [`system.md#the-wrappers`](../ops/system.md#the-wrappers)):
+
 ```bash
-WORK=/Users/johnclem/Developer/hashtracks-research
-if [ -d "$WORK/.git" ]; then
-  # The previous run's branch was pushed; discarding its local leftovers is expected.
-  cd "$WORK" && git fetch -q --prune origin && git checkout -q -f --detach origin/main && git clean -q -fdx -e node_modules -e .claude/settings.local.json
-else
-  gh repo clone johnrclem/hashtracks-web "$WORK" && cd "$WORK"
-fi
-# Read-only reuse of the owner's dependencies, so repo scripts run without an `npm ci`.
-OWNER_NM=/Users/johnclem/Developer/hashtracks-web/node_modules
-if [ -d "$OWNER_NM/.bin" ]; then [ -e node_modules ] || ln -s "$OWNER_NM" node_modules; else echo "WARN: $OWNER_NM missing"; fi
+/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh research
 ```
 
-If the owner's `node_modules` is missing, or the backlog helper below fails, don't guess the
-backlog. Note "backlog check unavailable: <error>" in the run log and report, and carry on with
+It resets `$WORK` to `origin/main` (or clones it on the first run) and links the owner's
+`node_modules` read-only, so repo scripts run without an `npm ci`. Carry on only if its last line
+starts `sync-clone: OK`. On `sync-clone: FAILED …`, or if the file doesn't exist (the owner hasn't
+re-run `infra/agent-root/install.sh`), stop and report that line.
+
+If it reports `deps=missing` (the owner's `node_modules` is gone), or the backlog helper below
+fails, don't guess the backlog. Note "backlog check unavailable: <error>" in the run log and report, and carry on with
 the other preflight checks.
 
 1. **A human hold is in place?** If `gh issue list --label onboarding-blocked --state open` is
@@ -144,8 +144,9 @@ the other preflight checks.
    (`run-log.md`, `target-queue.md`, `source-platform-notes.md`), so a PR left open turns into a merge
    conflict for the next one (#2836 vs #2852, November 2026).
    - **`UNKNOWN`:** GitHub is still computing; wait 15 seconds and list again (up to 4 times).
-   - **`MERGEABLE`:** run `bash scripts/onboarding-merge-handoff-pr.sh <n>`. The script re-runs a
-     flaky `claude-review` once by itself.
+   - **`MERGEABLE`:** run `/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh <n>`
+     alone, with the PR's number. It runs `scripts/onboarding-merge-handoff-pr.sh`, which re-runs a
+     flaky `claude-review` once by itself, and ends with `merge-exit=<code>`.
    - **`CONFLICTING`:** rebuild that PR on current `main`. Never copy whole files from its old
      branch; `target-queue.md` rows change in place, so a whole-file copy would undo other runs'
      edits.
@@ -156,13 +157,14 @@ the other preflight checks.
      4. Re-apply by hand only its own edits to the shared files: its run-log entry, its queue-row
         status change and any rows it added, and its platform-note additions.
      5. Check `git diff --stat origin/main` touches only `docs/kennel-onboarding/`, commit, push with
-        `--force-with-lease -u origin HEAD` (using the credential helper below), then run the merge
-        script. If a force push is refused, push to a new branch `<headRefName>-r2` instead, open a
+        `--force-with-lease -u origin HEAD` (using the credential helper below), then run `merge-handoff.sh`
+        on it. If a force push is refused, push to a new branch `<headRefName>-r2` instead, open a
         new PR with the same title and the `onboarding-handoff` label, close the old PR with a link to
-        the new one, and run the merge script on the new PR.
+        the new one, and run `merge-handoff.sh` on the new PR.
    - **Still not merged** (non-zero exit): stop the run. Report "🟡 STUCK: PR #N — <reason>" and start
      no new research, because a second open handoff PR would conflict with it.
-   - Afterwards, reset `$WORK` to `origin/main` again with the Step 0 block before Step 1.
+   - Afterwards, reset `$WORK` to `origin/main` again with `sync-clone.sh research` (alone, as in
+     Step 0) before Step 1.
 2. **Implementation backlog too large?** Run
    `HASHTRACKS_REPO="$WORK" bash scripts/copy-newest-handoff.sh --list` inside `$WORK`. It uses
    the `node_modules` symlink from the block above. If **10 or more** handoffs are un-implemented, research adds
@@ -1114,10 +1116,18 @@ echo "Daily onboarding run $(date +%F). Handoff: docs/kennel-onboarding/handoffs
 PR=$(gh pr create --base main --label onboarding-handoff \
   --title "docs(kennel-onboarding): hand off <shortName> (<region>)" \
   --body-file "$TMPDIR/pr-body.md")
-# GitHub auto-merge is disabled for this repo. The script waits for the CI `test` check to register,
-# polls for at most 25 minutes, refuses anything outside docs/kennel-onboarding/, then squash-merges.
-bash scripts/onboarding-merge-handoff-pr.sh "$PR"; echo "merge-exit=$?"
+echo "$PR"                                                  # the PR's URL; its number is the last part
 ```
+
+Then land it with this command, **alone**, with that number in place of `<n>`:
+
+```bash
+/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh <n>
+```
+
+GitHub auto-merge is disabled for this repo. The wrapper runs `scripts/onboarding-merge-handoff-pr.sh`
+from `$WORK`, which waits for the CI `test` check to register, polls for at most 25 minutes, refuses
+anything outside `docs/kennel-onboarding/`, then squash-merges. Its last line is `merge-exit=<code>`.
 
 Report the script's exit code in Step 10:
 
@@ -1128,6 +1138,7 @@ Report the script's exit code in Step 10:
 | 2 | CI didn't finish in time, or the `test` check never registered | 🟡 PR OPEN + PR link |
 | 3 | PR touches files outside `docs/kennel-onboarding/` | 🔴 REFUSED + PR link + the file list |
 | 4 | CI passed but the merge failed | 🟡 PR OPEN + PR link + the merge error |
+| 66 | `merge-handoff.sh` found no merge script in the clone (sync it first) | 🟡 PR OPEN + PR link |
 
 - Before committing, check that `git diff --cached` touches **only** `docs/kennel-onboarding/`.
   If anything else changed, stop and report it.

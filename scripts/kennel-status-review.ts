@@ -129,7 +129,7 @@ async function run(prisma: PrismaClient, now: Date): Promise<void> {
 
 async function main(): Promise<void> {
   const now = parseNow(process.argv.slice(2));
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
   try {

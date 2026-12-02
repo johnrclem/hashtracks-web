@@ -198,7 +198,7 @@ async function main() {
   console.log(`\n=== backfill-ch4-dk-run-numbers ===`);
   console.log(`Mode: ${APPLY ? "APPLY (will write to DB)" : "DRY-RUN (read-only)"}`);
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !APPLY });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {

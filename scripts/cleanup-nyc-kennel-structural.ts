@@ -151,7 +151,7 @@ async function patchKennelProfiles(prisma: PrismaClient) {
 }
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !APPLY });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     console.log(`Mode: ${APPLY ? "APPLY (writes enabled)" : "DRY RUN"}\n`);

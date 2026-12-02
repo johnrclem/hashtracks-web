@@ -30,6 +30,8 @@ export interface CheckResult {
   expectations: Expectation[];
   /** Set when the automation is waiting on the owner: the expectation is met without an alarm. */
   blockedOnOwner?: string;
+  /** This run's alarm title when it names the cause (a stuck PR); else the spec's. */
+  alarmTitle?: string;
 }
 
 export interface CheckContext {
@@ -42,6 +44,12 @@ export interface CheckContext {
    * has had its turn to run.
    */
   resumedAt?: Date;
+  /**
+   * Desktop tasks only: the last watchdog run that saw this automation BLOCKED_ON_OWNER. Gaps count
+   * from here at the earliest, so a task the owner just unblocked gets a full cadence to produce
+   * before it can be overdue (#3203: the implementer alarmed 41 minutes after a label).
+   */
+  unblockedAt?: Date;
   /** Null when the server has no GitHub credential; GitHub-based checks then can't run. */
   github: OpsGithub | null;
   /** Open pull requests, read at most once per watchdog run. */
@@ -88,11 +96,13 @@ function hoursAgo(then: Date, now: Date): string {
  */
 export function fresh(what: string, lastSeen: Date | null, maxAgeHours: number, ctx: CheckContext): Expectation {
   const base = lastSeen ?? ctx.trackedSince;
-  const from = ctx.resumedAt && ctx.resumedAt > base ? ctx.resumedAt : base;
+  const from = latest(base, ctx.resumedAt, ctx.unblockedAt) ?? base;
   const ok = ctx.now.getTime() - from.getTime() <= maxAgeHours * HOUR_MS;
-  const seen = lastSeen
+  let seen = lastSeen
     ? `last one ${hoursAgo(lastSeen, ctx.now)}`
     : `none since tracking began ${hoursAgo(ctx.trackedSince, ctx.now)}`;
+  const fromUnblock = from.getTime() === ctx.unblockedAt?.getTime() && from.getTime() !== base.getTime();
+  if (fromUnblock) seen += `; counted from when it was last blocked on the owner, ${hoursAgo(from, ctx.now)}`;
   return { what: `${what} at least every ${maxAgeHours} h`, ok, seen };
 }
 
@@ -119,15 +129,20 @@ async function waitingPulls(ctx: CheckContext, label: string): Promise<GhPull[]>
   return (await ctx.openPulls()).filter((pr) => pr.labels.includes(label) && isWaitingOnOwner(pr));
 }
 
+/** Handoff PRs open and unmerged for more than {@link HANDOFF_MAX_OPEN_HOURS}, oldest first. */
+function stuckOpen(open: GhIssue[], ctx: CheckContext): GhIssue[] {
+  return open
+    .filter((i) => i.pull && ctx.now.getTime() - i.createdAt.getTime() > HANDOFF_MAX_OPEN_HOURS * HOUR_MS)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+}
+
 /**
  * The research task merges its own handoff PRs within the run that opens them. One still open
  * after {@link HANDOFF_MAX_OPEN_HOURS} is stuck (write-gate pending, failing checks), which the old
  * "PR opened" check never saw (#3067, #3087).
  */
 export function stuckHandoffs(open: GhIssue[], ctx: CheckContext): Expectation {
-  const stuck = open.filter(
-    (i) => i.pull && ctx.now.getTime() - i.createdAt.getTime() > HANDOFF_MAX_OPEN_HOURS * HOUR_MS,
-  );
+  const stuck = stuckOpen(open, ctx);
   return {
     what: `no onboarding-handoff PR open and unmerged for more than ${HANDOFF_MAX_OPEN_HOURS} h`,
     ok: stuck.length === 0,
@@ -138,12 +153,45 @@ export function stuckHandoffs(open: GhIssue[], ctx: CheckContext): Expectation {
 }
 
 /**
+ * The research alarm's title when a handoff PR is stuck: it names the oldest one and why it can't
+ * merge, so the alarm says "PR #3183 has a red check", not "automation overdue" (#3188). Reading
+ * checks needs the server App's Checks and Commit statuses read permissions; without them the title
+ * says "checks unreadable".
+ */
+export async function stuckHandoffTitle(open: GhIssue[], ctx: CheckContext): Promise<string | undefined> {
+  const [oldest, ...rest] = stuckOpen(open, ctx);
+  if (!oldest) return undefined;
+  let why = "checks unreadable";
+  try {
+    const head = (await ctx.openPulls()).find((pr) => pr.number === oldest.number)?.headSha;
+    if (head && ctx.github) {
+      const { failing, pending } = await ctx.github.headChecks(head);
+      if (failing.length) why = `${failing.join(", ")} failing`;
+      else if (pending.length) why = `waiting on ${pending.join(", ")}`;
+      else why = "checks pass but not merged";
+    }
+  } catch {
+    // Keep "checks unreadable": the title must not fail the check.
+  }
+  const more = rest.length ? ` (+${rest.length} more)` : "";
+  return `Kennel research stuck on handoff PR #${oldest.number}: ${why}${more}`;
+}
+
+/**
  * A report line, not a check: how many of the automation's PRs merged in the last 7 days. Always
  * OK, so it shows in the watchdog's detail without ever raising an alarm.
  */
 function mergedThisWeek(prs: GhIssue[], ctx: CheckContext): Expectation {
   const merged = mergedSince(prs, new Date(ctx.now.getTime() - WEEK_MS));
   return { what: "PRs merged in 7 days (reported)", ok: true, seen: numberList(merged) };
+}
+
+/**
+ * The context for an automation's freshness checks: while it is blocked on the owner, gaps don't
+ * count from the last blocked run (that is now), so the verdict stays BLOCKED_ON_OWNER, not OK.
+ */
+export function unlessBlocked(ctx: CheckContext, blocked: string | undefined): CheckContext {
+  return blocked ? { ...ctx, unblockedAt: undefined } : ctx;
 }
 
 function blockedWhen(waiting: GhPull[], limit: number, label: string): string | undefined {
@@ -199,6 +247,12 @@ const cronSpecs: AutomationSpec[] = CRON_JOBS.map((job) => ({
 const DAILY_MAX_AGE = 28;
 /** Daily tasks that legitimately skip days (the research backlog stop, the implementer's queue). */
 const SKIPPY_MAX_AGE = 78;
+/**
+ * The longest freshness window of an automation that can be blocked on the owner (fixer,
+ * implementer, research). A blocked spell that ended longer ago than this can't change a verdict,
+ * so the watchdog looks back no further for it.
+ */
+export const BLOCKED_LOOKBACK_HOURS = SKIPPY_MAX_AGE;
 /** The research task merges its own handoff PRs; one still open after this is stuck (gate, checks). */
 const HANDOFF_MAX_OPEN_HOURS = 24;
 const WEEK_MS = 7 * 24 * HOUR_MS;
@@ -278,6 +332,7 @@ const desktopSpecs: AutomationSpec[] = [
         waitingPulls(ctx, "audit-fix"),
         github.listIssues({ labels: "audit-fix", state: "closed", sort: "updated", since, limit: 50 }),
       ]);
+      const blocked = blockedWhen(waiting, FIXER_BLOCKED_AT, "audit-fix");
       const auditIssues = new Set(touched.map((i) => i.number));
       const fixerComments = comments.filter(
         (c) =>
@@ -292,10 +347,10 @@ const desktopSpecs: AutomationSpec[] = [
       );
       return {
         expectations: [
-          fresh("an audit-fix PR, an audit-issue comment or a close", output, DAILY_MAX_AGE, ctx),
+          fresh("an audit-fix PR, an audit-issue comment or a close", output, DAILY_MAX_AGE, unlessBlocked(ctx, blocked)),
           mergedThisWeek(recentPrs, ctx),
         ],
-        blockedOnOwner: blockedWhen(waiting, FIXER_BLOCKED_AT, "audit-fix"),
+        blockedOnOwner: blocked,
       };
     },
   },
@@ -312,12 +367,14 @@ const desktopSpecs: AutomationSpec[] = [
         github.listIssues({ labels: "onboarding-blocked", state: "open", limit: 5 }),
       ]);
       const hold = holds.find((i) => !i.pull);
+      const blocked = hold ? `held by onboarding-blocked issue #${hold.number}` : undefined;
       return {
         expectations: [
-          fresh("a merged onboarding-handoff PR", latest(...merged.map((i) => i.pull?.mergedAt)), SKIPPY_MAX_AGE, ctx),
+          fresh("a merged onboarding-handoff PR", latest(...merged.map((i) => i.pull?.mergedAt)), SKIPPY_MAX_AGE, unlessBlocked(ctx, blocked)),
           stuckHandoffs(open, ctx),
         ],
-        blockedOnOwner: hold ? `held by onboarding-blocked issue #${hold.number}` : undefined,
+        blockedOnOwner: blocked,
+        alarmTitle: await stuckHandoffTitle(open, ctx),
       };
     },
   },
@@ -333,9 +390,13 @@ const desktopSpecs: AutomationSpec[] = [
         waitingPulls(ctx, "onboarding-impl"),
       ]);
       const output = latest(...prs.filter((i) => i.pull).flatMap((i) => [i.createdAt, i.pull?.mergedAt]));
+      const blocked = blockedWhen(waiting, IMPLEMENTER_BLOCKED_AT, "onboarding-impl");
       return {
-        expectations: [fresh("an onboarding-impl PR opened or merged", output, SKIPPY_MAX_AGE, ctx), mergedThisWeek(prs, ctx)],
-        blockedOnOwner: blockedWhen(waiting, IMPLEMENTER_BLOCKED_AT, "onboarding-impl"),
+        expectations: [
+          fresh("an onboarding-impl PR opened or merged", output, SKIPPY_MAX_AGE, unlessBlocked(ctx, blocked)),
+          mergedThisWeek(prs, ctx),
+        ],
+        blockedOnOwner: blocked,
       };
     },
   },

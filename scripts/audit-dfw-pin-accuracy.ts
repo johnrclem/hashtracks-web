@@ -115,7 +115,7 @@ async function main() {
   const apply = process.argv.includes("--apply");
   console.log(apply ? "✏️  APPLYING corrections (high-confidence subset only)" : "🔍 READ-ONLY report");
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !apply });
   try {
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
     const kennels = await prisma.kennel.findMany({

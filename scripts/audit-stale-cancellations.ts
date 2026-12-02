@@ -148,7 +148,7 @@ async function main() {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 

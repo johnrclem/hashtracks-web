@@ -26,7 +26,7 @@ import { HashRegoAdapter } from "@/adapters/hashrego/adapter";
  * run the adapter against the live API, and assert the fix invariants.
  */
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: true });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter } as never);
 

@@ -126,7 +126,7 @@ async function main() {
   console.log(`\n=== cleanup-pedalfiles-seed-forward ===`);
   console.log(`Mode: ${EXECUTE ? "EXECUTE (will delete confirmed orphans)" : "DRY-RUN (read-only)"}\n`);
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !EXECUTE });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     const kennel = await prisma.kennel.findUnique({ where: { kennelCode: KENNEL_CODE } });
