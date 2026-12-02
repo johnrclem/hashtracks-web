@@ -32,10 +32,10 @@ export function parseLadiesH4Row(
   const validHares = hares && !isPlaceholder(hares) ? hares : undefined;
 
   const location = locationCell?.trim() || undefined;
-  const onOn = onOnCell?.trim() || undefined;
-
-  // Build description from on-on venue if present
-  const description = onOn ? `On On: ${onOn}` : undefined;
+  // The ON ON column is the on-after venue. When the column is there but says nothing usable
+  // ("TBC", blank), emit null; only a row without the column leaves it undefined (#2711).
+  const onOn = onOnCell?.trim();
+  const onAfter = onOnCell === undefined ? undefined : onOn && !isPlaceholder(onOn) ? onOn : null;
 
   return {
     date,
@@ -45,7 +45,7 @@ export function parseLadiesH4Row(
     hares: validHares,
     location,
     startTime: DEFAULT_START_TIME,
-    description,
+    onAfter,
     sourceUrl,
   };
 }

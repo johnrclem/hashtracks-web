@@ -35,6 +35,7 @@ import {
 } from "@/lib/event-filters";
 
 import { PREDICTION_GATE_MERGED_AT, SENTRY_N1_ISSUE, type MeasureValue, type Values } from "./config";
+import { DARK_KENNELS_2026_11, type DarkDisposition, type DarkKennel } from "./dark-kennels-2026-11";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -171,6 +172,70 @@ export async function sqlMeasures(ownerEmail: string | undefined): Promise<Value
       o9_new_kennels_week: { value: num(newKennels[0]?.n), note: "visible, not listing-only, created in 7 days" },
       ...breakToCleared(cleared[0]),
     };
+  });
+}
+
+// ── O7 dark kennels (WS5) ───────────────────────────────────────────────────
+
+const DARK_IDS = ["o7_dark_dispositions", "o7_dark_to_live"];
+
+/** A cohort kennel's prod state this week. */
+export interface DarkKennelState {
+  code: string;
+  listingOnly: boolean;
+  /** Has an un-reverted STOPPED confirmation. */
+  stopped: boolean;
+  /** Has a real CONFIRMED run in the next 60 days (o7_kennels_real_run_60d's test). */
+  live: boolean;
+}
+
+const DISPOSITION_LABELS: Record<DarkDisposition, string> = {
+  STOPPED: "stopped",
+  LISTING_ONLY: "listing-only",
+  FIX_SOURCE: "fix source",
+  NEW_SOURCE: "new source",
+  NO_ACTION: "no action",
+};
+
+/** Whether a STOPPED or LISTING_ONLY disposition has reached prod; null for the rest. */
+function applied(k: DarkKennel, s: DarkKennelState | undefined): boolean | null {
+  if (k.disposition === "STOPPED") return !!s?.stopped;
+  if (k.disposition === "LISTING_ONLY") return !!s?.listingOnly;
+  return null;
+}
+
+/** O7's two WS5 measures: dispositions recorded (with how many prod writes landed) and cohort kennels now live. */
+export function darkKennelValues(cohort: readonly DarkKennel[], states: readonly DarkKennelState[]): Values {
+  const byCode = new Map(states.map((s) => [s.code, s]));
+  const parts = (Object.keys(DISPOSITION_LABELS) as DarkDisposition[]).flatMap((d) => {
+    const rows = cohort.filter((k) => k.disposition === d);
+    if (!rows.length) return [];
+    const writes = rows.filter((k) => applied(k, byCode.get(k.code)) !== null);
+    const done = writes.filter((k) => applied(k, byCode.get(k.code))).length;
+    return [`${DISPOSITION_LABELS[d]} ${rows.length}${writes.length ? ` (${done} applied)` : ""}`];
+  });
+  const live = cohort.filter((k) => byCode.get(k.code)?.live).map((k) => k.code);
+  return {
+    o7_dark_dispositions: { value: cohort.length, note: parts.join(", ") },
+    o7_dark_to_live: { value: live.length, note: live.length ? live.join(", ") : "none yet" },
+  };
+}
+
+export async function darkKennelMeasures(): Promise<Values> {
+  return guarded(DARK_IDS, async () => {
+    const codes = DARK_KENNELS_2026_11.map((k) => k.code);
+    const states = await prisma.$queryRaw<DarkKennelState[]>`
+      SELECT k."kennelCode" AS code, k."listingOnly" AS "listingOnly",
+             EXISTS (SELECT 1 FROM "KennelConfirmation" c
+                     WHERE c."kennelId" = k.id AND c.kind = 'STOPPED' AND c."revertedAt" IS NULL) AS stopped,
+             NOT k."isHidden" AND EXISTS (
+               SELECT 1 FROM "Event" e JOIN "EventKennel" ek ON ek."eventId" = e.id
+               WHERE ek."kennelId" = k.id AND e."isCanonical" AND e.status = 'CONFIRMED'
+                 AND NOT e."isScheduleOnly" AND NOT e."isManualEntry"
+                 AND e.date >= date_trunc('day', now()) AND e.date < now() + interval '60 days') AS live
+      FROM "Kennel" k
+      WHERE k."kennelCode" = ANY(${codes})`;
+    return darkKennelValues(DARK_KENNELS_2026_11, states);
   });
 }
 
@@ -524,8 +589,6 @@ export const MANUAL_MEASURES: Values = {
   o11_owner_prod_commands_week: byReview("count the owner's prod commands from the week's sessions and digests"),
   o2_human_visitors_week: na("needs WS8's bot filter, the internal_user filter and a PostHog personal API key (A8)"),
   o3_reopened_share: na("needs per-issue timeline reads; the review counts reopened closes"),
-  o7_dark_dispositions: na("counted from WS5's docs/ops/dark-kennels-2026-11.md once it exists"),
-  o7_dark_to_live: na("counted from WS5's dark-kennel list once it exists"),
   o9_handoff_to_live_median: na("needs handoff ↔ implementer PR links; the review computes it"),
 };
 

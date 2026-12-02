@@ -15,7 +15,8 @@ describe("parseLadiesH4Row", () => {
     expect(result!.hares).toBe("Speedy & Dizzy");
     expect(result!.location).toBe("Wan Chai Park");
     expect(result!.startTime).toBe("18:45");
-    expect(result!.description).toBe("On On: The Pawn");
+    expect(result!.onAfter).toBe("The Pawn");
+    expect(result!.description).toBeUndefined();
     expect(result!.sourceUrl).toBe(sourceUrl);
   });
 
@@ -24,8 +25,13 @@ describe("parseLadiesH4Row", () => {
     const result = parseLadiesH4Row(cells, sourceUrl);
 
     expect(result).not.toBeNull();
-    expect(result!.description).toBeUndefined();
+    expect(result!.onAfter).toBeUndefined();
     expect(result!.location).toBe("Victoria Peak");
+  });
+
+  it("clears the on-after when the ON ON column says TBC or is blank", () => {
+    expect(parseLadiesH4Row(["15 Dec 2026", "2897", "Lou & Rilla", "TBC", "TBC"], sourceUrl)!.onAfter).toBeNull();
+    expect(parseLadiesH4Row(["22 Dec 2026", "2898", "Jill", "Wan Chai", ""], sourceUrl)!.onAfter).toBeNull();
   });
 
   it("handles placeholder hares (TBD)", () => {

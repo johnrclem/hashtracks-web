@@ -101,7 +101,8 @@ export const MEASURES: readonly Measure[] = [
   { id: "o6_scrape_success_7d", objective: "O6", label: "Scrape success, 7 days", baseline: "98.4%", unit: "%", targets: { CP1: atLeast(98.4), CP2: atLeast(98.4), CP3: atLeast(98.4), CP4: atLeast(98.4) }, guardrail: true },
   // O7 Listings alive and honest
   // v3.3: WS5 runs in weeks 3–4, so the first targets are at CP3, not CP2.
-  { id: "o7_dark_dispositions", objective: "O7", label: "Dark kennels (95) with a recorded disposition", baseline: "0", targets: { CP3: atLeast(30), CP4: atLeast(95) } },
+  // WS5: the live list on 2 Dec 2026 had 98, not the plan's 95 (`dark-kennels-2026-11.ts`).
+  { id: "o7_dark_dispositions", objective: "O7", label: "Dark kennels (98) with a recorded disposition", baseline: "0", targets: { CP3: atLeast(30), CP4: atLeast(98) } },
   { id: "o7_dark_to_live", objective: "O7", label: "Dark kennels moved to live", baseline: "0", targets: { CP3: atLeast(3), CP4: atLeast(10) } },
   // Counts what the listings show, through WS11's display fragment; the rows stay stored for Travel.
   { id: "o7_projections_beyond_horizon", objective: "O7", label: "Unposted runs >90 days out shown on listings (schedule-only or no source data)", baseline: "2048 (before WS11)", targets: { CP2: atMost(0), CP4: atMost(0) } },
