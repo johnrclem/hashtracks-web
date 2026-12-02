@@ -35,13 +35,13 @@ const KennelMapView = dynamic(() => import("./KennelMapView"), {
 
 /** Props for the KennelDirectory — searchable, filterable, sortable directory of all kennels. */
 interface KennelDirectoryProps {
-  kennels: KennelCardData[];
+  readonly kennels: KennelCardData[];
   /**
    * Retitle the tab from the region filter (the /kennels hub). A page with its
    * own server title (a region page) passes false, so crawlers that run JS
    * keep that title.
    */
-  syncDocumentTitle?: boolean;
+  readonly syncDocumentTitle?: boolean;
 }
 
 export function KennelDirectory({ kennels, syncDocumentTitle = true }: KennelDirectoryProps) {

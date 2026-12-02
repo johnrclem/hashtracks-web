@@ -139,5 +139,5 @@ export function pickNearbyRegions(
     const km = haversineDistance(centre.lat, centre.lng, other.lat, other.lng);
     if (km <= maxKm) nearby.push({ slug, name, km });
   }
-  return nearby.sort((a, b) => a.km - b.km).slice(0, limit);
+  return nearby.toSorted((a, b) => a.km - b.km).slice(0, limit);
 }
