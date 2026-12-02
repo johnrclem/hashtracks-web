@@ -1,21 +1,12 @@
 import Link from "next/link";
-import { formatDateShort, formatSchedule, type ScheduleSlot } from "@/lib/format";
+import type { Prisma } from "@/generated/prisma/client";
+import { formatDateShort, formatSchedule } from "@/lib/format";
 import { SCHEDULE_ONLY_LABEL, SCHEDULE_ONLY_TITLE } from "@/lib/event-display";
-import { kennelCardView, type NextEvent } from "@/lib/kennel-directory";
-import { formatStatusLine, getStatusLine, type KennelEvidence } from "@/lib/kennel-status";
+import { kennelCardView, type KENNEL_DIRECTORY_SELECT, type NextEvent } from "@/lib/kennel-directory";
+import { formatStatusLine, getStatusLine } from "@/lib/kennel-status";
 
-export interface RegionScheduleKennel extends KennelEvidence {
-  id: string;
-  slug: string;
-  shortName: string;
-  fullName: string;
-  scheduleDayOfWeek: string | null;
-  scheduleTime: string | null;
-  scheduleFrequency: string | null;
-  scheduleRules: ScheduleSlot[];
-  scheduleNotes: string | null;
-  listingOnly: boolean;
-}
+/** A kennel row as the region page loads it (`KENNEL_DIRECTORY_SELECT`). */
+export type RegionScheduleKennel = Prisma.KennelGetPayload<{ select: typeof KENNEL_DIRECTORY_SELECT }>;
 
 interface RegionKennelScheduleProps {
   readonly regionName: string;

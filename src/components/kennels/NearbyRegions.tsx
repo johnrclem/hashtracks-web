@@ -15,7 +15,7 @@ export function NearbyRegions({ regions }: { readonly regions: readonly NearbyRe
           <li key={r.slug}>
             <Link
               href={regionPath(r.slug)}
-              className="inline-flex rounded-full border border-border/60 px-3 py-1 text-sm hover:bg-foreground/[0.04]"
+              className="inline-block rounded-md border px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
             >
               {r.name}
             </Link>

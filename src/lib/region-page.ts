@@ -6,9 +6,10 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { HarelineEvent } from "@/components/hareline/EventCard";
 import { prisma } from "@/lib/db";
-import { DISPLAY_EVENT_WHERE, endsOnOrAfter, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
+import { DISPLAY_EVENT_WHERE } from "@/lib/event-filters";
 import { haversineDistance } from "@/lib/geo";
-import { regionBySlug, type RegionLookup } from "@/lib/region";
+import { upcomingConfirmedEventWhere } from "@/lib/kennel-directory";
+import { getRegionCentroid, type RegionLookup } from "@/lib/region";
 
 /** How many upcoming runs a region page lists. */
 export const REGION_RUN_LIMIT = 10;
@@ -17,21 +18,24 @@ export const NEARBY_REGION_LIMIT = 6;
 export const NEARBY_REGION_MAX_KM = 800;
 
 /**
- * Upcoming runs a region page may list: the public-visibility contract,
- * confirmed, hosted or co-hosted by a visible kennel in the region, not over
- * yet, and (for schedule-only runs) inside the display horizon (D5).
- * `scheduleOnly` picks posted runs or schedule-only runs.
+ * Upcoming runs a region page may list: the public-visibility contract plus
+ * the same "upcoming confirmed" rule as the kennel table's next-run column
+ * (dated today or later, schedule-only runs inside the display horizon, D5),
+ * hosted or co-hosted by a visible kennel in the region. `scheduleOnly` picks
+ * posted runs or schedule-only runs.
  */
 export function regionRunsWhere(regionName: string, today: Date, scheduleOnly: boolean): Prisma.EventWhereInput {
   return {
     ...DISPLAY_EVENT_WHERE,
-    status: "CONFIRMED",
+    ...upcomingConfirmedEventWhere(today),
     isScheduleOnly: scheduleOnly,
     eventKennels: { some: { kennel: { region: regionName, isHidden: false } } },
-    // Both fragments carry their own keys (`OR`, `NOT`), so they go in `AND`.
-    AND: [endsOnOrAfter(today), withinScheduleOnlyDisplayHorizon(today)],
   };
 }
+
+const RUN_KENNEL_SELECT = {
+  select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true },
+} as const;
 
 const REGION_RUN_SELECT = {
   id: true,
@@ -46,6 +50,7 @@ const REGION_RUN_SELECT = {
   isScheduleOnly: true,
   runNumber: true,
   title: true,
+  eventLabel: true,
   haresText: true,
   cost: true,
   locationName: true,
@@ -53,7 +58,14 @@ const REGION_RUN_SELECT = {
   locationCity: true,
   latitude: true,
   longitude: true,
-  kennel: { select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true } },
+  kennel: RUN_KENNEL_SELECT,
+  // Co-hosts, for the card's "Host × Co-host" label: a run can be listed here
+  // because a local kennel co-hosts it.
+  eventKennels: {
+    where: { isPrimary: false },
+    select: { kennel: RUN_KENNEL_SELECT },
+    orderBy: { kennel: { shortName: "asc" } },
+  },
 } satisfies Prisma.EventSelect;
 
 export type RegionRun = Prisma.EventGetPayload<{ select: typeof REGION_RUN_SELECT }>;
@@ -86,10 +98,15 @@ export async function getRegionUpcomingRuns(regionName: string, today: Date): Pr
   return pickRegionRuns(posted, scheduleOnly, REGION_RUN_LIMIT);
 }
 
-/** The card shape `EventCard` renders (dates as ISO strings). */
+/**
+ * The card shape `EventCard` renders (dates as ISO strings). Fields only the
+ * JSON-LD reads (street, coordinates) stay on the server.
+ */
 export function toRegionRunCard(run: RegionRun): HarelineEvent {
+  const { eventKennels, locationStreet: _street, latitude: _lat, longitude: _lng, ...card } = run;
   return {
-    ...run,
+    ...card,
+    coHosts: eventKennels.map((ek) => ek.kennel),
     date: run.date.toISOString(),
     endDate: run.endDate ? run.endDate.toISOString() : null,
   };
@@ -112,14 +129,14 @@ export function pickNearbyRegions(
   limit: number = NEARBY_REGION_LIMIT,
   maxKm: number = NEARBY_REGION_MAX_KM,
 ): NearbyRegion[] {
-  const { centroidLat: lat, centroidLng: lng } = region;
-  if (lat == null || lng == null) return [];
+  const centre = getRegionCentroid(region.slug);
+  if (!centre) return [];
   const nearby: NearbyRegion[] = [];
   for (const { slug, name } of candidates) {
     if (slug === region.slug) continue;
-    const other = regionBySlug(slug);
-    if (other?.centroidLat == null || other.centroidLng == null) continue;
-    const km = haversineDistance(lat, lng, other.centroidLat, other.centroidLng);
+    const other = getRegionCentroid(slug);
+    if (!other) continue;
+    const km = haversineDistance(centre.lat, centre.lng, other.lat, other.lng);
     if (km <= maxKm) nearby.push({ slug, name, km });
   }
   return nearby.sort((a, b) => a.km - b.km).slice(0, limit);

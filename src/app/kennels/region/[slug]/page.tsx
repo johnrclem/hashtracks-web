@@ -32,6 +32,26 @@ export const revalidate = 3600;
 /** The sitemap's region list, read once per request by the metadata and the page. */
 const getIndexedRegions = cache(listIndexedRegions);
 
+/**
+ * A region's kennels, running-kennel count and intro sentence. Cached per
+ * request so the metadata and the page share one set of queries.
+ */
+const getRegionKennels = cache(async (regionName: string) => {
+  const [kennels, activeCount] = await Promise.all([
+    prisma.kennel.findMany({
+      where: { region: regionName, isHidden: false },
+      orderBy: [{ fullName: "asc" }],
+      select: KENNEL_DIRECTORY_SELECT,
+    }),
+    prisma.kennel.count({ where: { ...runningKennelWhere(), region: regionName } }),
+  ]);
+  // #1390: include both legacy flat `scheduleDayOfWeek` AND any scheduleRules
+  // BYDAY days. A kennel migrated to scheduleRules-only must still contribute
+  // to the region intro/metadata day list.
+  const days = [...new Set(kennels.flatMap((k) => collectKennelWeekdays(k)))];
+  return { kennels, intro: generateRegionIntro(regionName, activeCount, days) };
+});
+
 function pageTitle(regionName: string): string {
   return `Hash House Harriers in ${regionName}`;
 }
@@ -45,31 +65,10 @@ export async function generateMetadata({
   const region = regionFromParam(slug);
   if (!region) return { title: "Region · HashTracks" };
 
-  const baseUrl = getCanonicalSiteUrl();
-
-  // Count running kennels for description
-  const [kennels, activeCount, indexedRegions] = await Promise.all([
-    prisma.kennel.findMany({
-      where: { region: region.name, isHidden: false },
-      select: {
-        scheduleDayOfWeek: true,
-        scheduleRules: {
-          where: { isActive: true },
-          select: { rrule: true },
-        },
-      },
-    }),
-    prisma.kennel.count({ where: { ...runningKennelWhere(), region: region.name } }),
-    getIndexedRegions(),
-  ]);
-  // #1390: include both legacy flat `scheduleDayOfWeek` AND any scheduleRules
-  // BYDAY days. A kennel migrated to scheduleRules-only must still contribute
-  // to the region intro/metadata day list.
-  const days = [...new Set(kennels.flatMap((k) => collectKennelWeekdays(k)))];
-  const intro = generateRegionIntro(region.name, activeCount, days);
+  const [{ intro }, indexedRegions] = await Promise.all([getRegionKennels(region.name), getIndexedRegions()]);
 
   const title = `${pageTitle(region.name)} | HashTracks`;
-  const canonicalUrl = `${baseUrl}${regionPath(region.slug)}`;
+  const canonicalUrl = `${getCanonicalSiteUrl()}${regionPath(region.slug)}`;
   // Same rule as the sitemap: fewer than 2 indexable kennels → noindex.
   const robots = regionRobots(indexedRegions.some((r) => r.slug === region.slug));
 
@@ -100,12 +99,8 @@ export default async function RegionPage({
   const baseUrl = getCanonicalSiteUrl();
   const todayUtc = new Date(getTodayUtcNoon());
 
-  const [kennels, upcomingEvents, activeCount, runs, indexedRegions] = await Promise.all([
-    prisma.kennel.findMany({
-      where: { region: region.name, isHidden: false },
-      orderBy: [{ fullName: "asc" }],
-      select: KENNEL_DIRECTORY_SELECT,
-    }),
+  const [{ kennels, intro }, upcomingEvents, runs, indexedRegions] = await Promise.all([
+    getRegionKennels(region.name),
     // #1023 spec D8: include co-hosted events. The nested `eventKennels`
     // selector pushes the visible-in-region filter into SQL so we only
     // return the kennel-link rows the directory actually attributes to.
@@ -125,7 +120,6 @@ export default async function RegionPage({
         },
       },
     }),
-    prisma.kennel.count({ where: { ...runningKennelWhere(), region: region.name } }),
     getRegionUpcomingRuns(region.name, todayUtc),
     getIndexedRegions(),
   ]);
@@ -135,11 +129,6 @@ export default async function RegionPage({
   const nextEventMap = buildNextEventMap(upcomingEvents);
   const kennelsWithNext = kennels.map((k) => serializeKennelWithNext(k, nextEventMap));
   const nearby = pickNearbyRegions(region, indexedRegions);
-
-  // Compute intro
-  // #1390: same union semantics as the metadata-side `days` derivation above.
-  const days = [...new Set(kennels.flatMap((k) => collectKennelWeekdays(k)))];
-  const intro = generateRegionIntro(region.name, activeCount, days);
 
   // JSON-LD
   const regionUrl = `${baseUrl}${regionPath(region.slug)}`;
@@ -165,14 +154,19 @@ export default async function RegionPage({
   return (
     <div className="space-y-10">
       {/* safeJsonLd() escapes </script>; inputs are server-built schema objects, not user HTML */}
-      {Object.entries({ kennels: jsonLd, breadcrumbs: breadcrumbJsonLd, runs: runsJsonLd }).map(([key, ld]) =>
-        ld ? (
-          <script
-            key={key}
-            type="application/ld+json"
-            dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(ld) }}
-          />
-        ) : null,
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(jsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(breadcrumbJsonLd) }}
+      />
+      {runsJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: /* nosemgrep: react-dangerouslysetinnerhtml */ safeJsonLd(runsJsonLd) }}
+        />
       )}
 
       <FadeInSection>

@@ -1,4 +1,4 @@
-import { pickNearbyRegions, pickRegionRuns, regionRunsWhere } from "@/lib/region-page";
+import { pickNearbyRegions, pickRegionRuns, regionRunsWhere, toRegionRunCard, type RegionRun } from "@/lib/region-page";
 import { regionBySlug } from "@/lib/region";
 import { SCHEDULE_ONLY_DISPLAY_HORIZON_DAYS } from "@/lib/event-filters";
 
@@ -40,17 +40,59 @@ describe("regionRunsWhere", () => {
       kennel: { isHidden: false },
       eventKennels: { some: { kennel: { region: "New York City, NY", isHidden: false } } },
     });
-    // The stopped-kennel clause survives next to the AND fragments.
+    // The stopped-kennel clause survives next to the AND fragment.
     expect(where.NOT).toEqual({ isScheduleOnly: true, kennel: { stoppedAt: { not: null } } });
   });
 
-  it("applies the display horizon and the not-over-yet floor through AND", () => {
+  it("uses the next-run column's date floor and display horizon", () => {
     const where = regionRunsWhere("New York City, NY", today, true);
     const horizon = new Date(today.getTime() + SCHEDULE_ONLY_DISPLAY_HORIZON_DAYS * 86_400_000);
-    expect(where.AND).toEqual([
-      { OR: [{ date: { gte: today } }, { endDate: { gte: today } }] },
-      { NOT: { isScheduleOnly: true, date: { gt: horizon } } },
-    ]);
+    expect(where.date).toEqual({ gte: today });
+    expect(where.AND).toEqual([{ NOT: { isScheduleOnly: true, date: { gt: horizon } } }]);
+  });
+});
+
+describe("toRegionRunCard", () => {
+  const kennel = (shortName: string) => ({
+    id: shortName,
+    shortName,
+    fullName: `${shortName} Hash`,
+    slug: shortName.toLowerCase(),
+    region: "New York City, NY",
+    country: "US",
+  });
+
+  it("serializes dates, carries co-hosts and leaves the JSON-LD-only fields out", () => {
+    const run = {
+      id: "e1",
+      kennelId: "NYCH3",
+      date: day(5),
+      endDate: null,
+      dateUtc: null,
+      timezone: "America/New_York",
+      startTime: "15:00",
+      endTime: null,
+      status: "CONFIRMED",
+      isScheduleOnly: false,
+      runNumber: 2000,
+      title: "Trail",
+      eventLabel: null,
+      haresText: null,
+      cost: null,
+      locationName: "Park",
+      locationStreet: "1 Main St",
+      locationCity: "New York",
+      latitude: 40.7,
+      longitude: -74,
+      kennel: kennel("NYCH3"),
+      eventKennels: [{ kennel: kennel("BRH3") }],
+    } as RegionRun;
+    const card = toRegionRunCard(run);
+    expect(card.date).toBe(day(5).toISOString());
+    expect(card.coHosts).toEqual([kennel("BRH3")]);
+    expect(card).not.toHaveProperty("eventKennels");
+    expect(card).not.toHaveProperty("locationStreet");
+    expect(card).not.toHaveProperty("latitude");
   });
 });
 
