@@ -3291,3 +3291,7 @@ Verified by `curl` of `https://lagosh3.com/wp-json/wp/v2/posts?per_page=100` (69
 - **Always list every tab.** `GET <sheet>/pubhtml` shows all tabs (`grep -o 'gid=[0-9]*'`); each is `pub?gid=<n>&single=true&output=csv`. The embed's `gid=0` held 65 rows (2023-10 → 2024-12) while a second tab held 43 more (2023-01 → 2023-10); the issue only saw the first. Other tabs were rule tables (annual runs) and an invasion-run lookup, not events.
 - **The sheet can be stale while the Table Master is current.** On Agana H3 both CSV tabs stop at 2024-12-28, yet the Table Master main view shows weekly rows to at least 2026-11. The widget's data is not reachable by curl; screenshots are the only read from the built-in browser. Do not transcribe from screenshots into a frozen dataset; use `browserRender` on the NAS or ask the kennel to re-publish the sheet.
 - Run-number cells can be non-integers (`2154b`, `2175b` for a second same-day event, `DH3` on a Friday extra run). Do not coerce them.
+
+### H5 Hare & Hounds `runsList.php` (inline `runData` archive, verified 2026-12-03)
+- A kennel whose hareline is a JS-built table may have a sibling "previous runs" page with the **whole archive** in the same inline `runData` array. Look for it before saying there's no history.
+- Two-digit years need a century pivot (the forward-hareline parser's `2000 + yy` breaks on 1990s rows), and run labels in an old archive are much messier (`V1520`, `971G`, `EQ3`, `41?`) than in the forward list.
