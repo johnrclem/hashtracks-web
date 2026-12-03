@@ -1811,3 +1811,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Key findings: calendar is mostly `vytbc` placeholders (46) not runs; prod has nothing before #189 (2024-06-01); runs #20-#44 unrecoverable; Sites run 7 date `03-Dec-07` is a Monday (typo). Drive-linked words Dec 2017 → Apr 2019 not opened (optional follow-up, ~12 rows).
 - Follow-ups: refill still owed (`queued` ≤ 5; not done this run).
 
+
+## 2026-12-01 — Agana H3 (ah3-gu) 2023-2024 history backfill (Guam 🇬🇺) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `hashtracks-agent[bot]` (flag `LOG`), no `onboarding-blocked` issue, no open handoff PRs, backlog 6 (< 10), no no-op streak. Target: oldest `onboarding-candidate` without a handoff or a deferral comment, **#2961** (#1526/#2048/#2400 carry deferral comments; #2795, #2861, #2911, #2916, #2947 and #2952 already have handoffs). Kennel already live (`2026-09-05-ah3-gu.md`, PR #2884, STATIC_SCHEDULE source).
+- Sources: published Google Sheet `docs.google.com/spreadsheets/d/e/2PACX-1vSyc9o2…` (4 tabs, curl 200); the "Alt View" page embeds `gid=0`; the main-view Wix Table Master iframe is newer but only screenshot-readable.
+- Events verified: **107 rows**, 2023-01-07 → 2024-12-28 (43 in a second tab `gid=267381146` the issue did not mention + 65 in `gid=0`, minus 1 shared); 97 with hares, 44 with run names; 104 integer run numbers weekly with 0 gaps, plus `DH3` (a Friday), `2154b` and `2175b` (second same-day events) flagged with load rules. Script-only: frozen JSON + loader, no adapter change.
+- Key finding: the Table Master has ~97 more runs (2025-01 → 2026-11, hares + names) that no machine-readable path reaches; run numbers are a verified clean weekly sequence (#2220 → #2317 in 97 weeks). Not transcribed from screenshots; follow-up options in the handoff.
+- Follow-ups: refill still owed (`queued` is 0 ≤ 5; not done this run).
