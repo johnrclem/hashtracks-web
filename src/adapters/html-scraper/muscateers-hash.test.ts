@@ -21,20 +21,41 @@ describe("helpers", () => {
 });
 
 describe("parseRecedingHareline", () => {
-  const { events, droppedTypos } = parseRecedingHareline(HARELINE);
+  const { events, droppedTypos, correctedTypos } = parseRecedingHareline(HARELINE);
 
-  it("keeps numbered meets with venue, socials with a title, and drops cancelled + year-typo rows", () => {
+  it("keeps numbered meets with venue, socials with a title, drops cancelled rows and corrects year typos", () => {
     expect(events.map((e) => [e.date, e.runNumber])).toEqual([
       ["2026-09-11", 78],
       ["2026-08-14", 76],
       ["2026-06-19", undefined],
+      ["2026-06-05", 72],
       ["2026-05-22", 71],
       ["2026-05-08", 70],
       expect.arrayContaining([2]),
       ["2023-09-01", 1],
     ]);
-    // #72 "5.6.25" sits a year away from both #71 and #76.
-    expect(droppedTypos).toBe(1);
+    // #72 "5.6.25" sits a year away from both #71 and #76; 2026 fits between them.
+    expect(correctedTypos).toBe(1);
+    expect(droppedTypos).toBe(0);
+  });
+
+  it("keeps the corrected row's venue and hares", () => {
+    expect(events.find((e) => e.runNumber === 72)).toMatchObject({
+      date: "2026-06-05",
+      location: "Seeb",
+      hares: "Baby Dogs Bollux, Sum Stroker",
+    });
+  });
+
+  it("drops a mistyped row when no adjacent year fits between its neighbours", () => {
+    const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
+    // Neither 5.1.24 nor 5.1.26 lies between 22.5.26 and 3.7.26; the newest row has no later neighbour.
+    const middle = parseRecedingHareline(`<table>${row("17.7.26", 74)}${row("3.7.26", 73)}${row("5.1.25", 72)}${row("22.5.26", 71)}${row("8.5.26", 70)}</table>`);
+    const newest = parseRecedingHareline(`<table>${row("5.6.25", 72)}${row("22.5.26", 71)}${row("8.5.26", 70)}</table>`);
+    for (const result of [middle, newest]) {
+      expect(result.events.map((e) => e.runNumber)).not.toContain(72);
+      expect(result).toMatchObject({ droppedTypos: 1, correctedTypos: 0 });
+    }
   });
 
   it("maps fields", () => {

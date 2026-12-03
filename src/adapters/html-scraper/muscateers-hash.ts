@@ -15,7 +15,8 @@
  * Diary dates with no hareline row on the same day are emitted as bare upcoming
  * meets. Both pages drop or rewrite rows over time, so the source ships
  * `upcomingOnly: true`. A numbered row whose date runs backwards against the
- * meet numbering is a year typo ("5.6.25" for #72 among 2026 rows) and is
+ * meet numbering is a year typo ("5.6.25" for #72 among 2026 rows): it takes
+ * the adjacent year that fits between its neighbouring meets, else it is
  * dropped. No start times are published (meets are by prior registration).
  */
 
@@ -74,8 +75,25 @@ function isCancelled(cells: string[]): boolean {
   return cells.some((c) => c.toLowerCase().includes("cancel"));
 }
 
+/**
+ * The year before or after `date` that puts it strictly between the previous and
+ * next meets' dates; null if neither does or a neighbour is missing.
+ */
+function correctYear(date: string, prev?: RawEventData, next?: RawEventData): string | null {
+  if (!prev || !next) return null;
+  const [year, month, day] = date.split("-").map(Number);
+  const fits = [year - 1, year + 1]
+    .map((y) => toIso(y, month, day))
+    .find((iso) => iso !== null && iso > prev.date && iso < next.date);
+  return fits ?? null;
+}
+
 /** Parse the receding-hareline table (newest first). Exported for tests. */
-export function parseRecedingHareline(html: string): { events: RawEventData[]; droppedTypos: number } {
+export function parseRecedingHareline(html: string): {
+  events: RawEventData[];
+  droppedTypos: number;
+  correctedTypos: number;
+} {
   const $ = cheerio.load(html);
   const rows: RawEventData[] = [];
   $("table tr").each((_i, tr) => {
@@ -104,13 +122,20 @@ export function parseRecedingHareline(html: string): { events: RawEventData[]; d
   // is left alone.
   const numbered = rows.filter((e) => e.runNumber !== undefined).sort((a, b) => a.runNumber! - b.runNumber!);
   const typos = new Set<RawEventData>();
+  const corrections = new Map<RawEventData, string>();
   numbered.forEach((e, i) => {
     const t = Date.parse(e.date);
     const far = (other: RawEventData | undefined) => !other || Math.abs(t - Date.parse(other.date)) > TYPO_GAP_MS;
     const hasNeighbour = i > 0 || i < numbered.length - 1;
-    if (hasNeighbour && far(numbered[i - 1]) && far(numbered[i + 1])) typos.add(e);
+    if (!hasNeighbour || !far(numbered[i - 1]) || !far(numbered[i + 1])) return;
+    const fixed = correctYear(e.date, numbered[i - 1], numbered[i + 1]);
+    if (fixed) corrections.set(e, fixed);
+    else typos.add(e);
   });
-  return { events: rows.filter((e) => !typos.has(e)), droppedTypos: typos.size };
+  const events = rows
+    .filter((e) => !typos.has(e))
+    .map((e) => ({ ...e, date: corrections.get(e) ?? e.date }));
+  return { events, droppedTypos: typos.size, correctedTypos: corrections.size };
 }
 
 function diaryParagraphs($: CheerioAPI): string[] {
@@ -152,7 +177,7 @@ export class MuscateersHashAdapter implements SourceAdapter {
 
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-    const { events, droppedTypos } = parseRecedingHareline(hareline.html);
+    const { events, droppedTypos, correctedTypos } = parseRecedingHareline(hareline.html);
     if (events.length === 0) errors.push(`MusH3: no meets parsed from ${url}`);
 
     let diaryEvents: RawEventData[] = [];
@@ -174,6 +199,7 @@ export class MuscateersHashAdapter implements SourceAdapter {
         harelineRows: events.length,
         diaryOnly: diaryEvents.length,
         droppedTypos,
+        correctedTypos,
         eventsParsed: windowed.length,
         fetchDurationMs: hareline.fetchDurationMs,
       },
