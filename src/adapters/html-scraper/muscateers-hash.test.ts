@@ -58,6 +58,16 @@ describe("parseRecedingHareline", () => {
     }
   });
 
+  it("does not shift the year when the meet number is on another row too", () => {
+    const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
+    // "5.6.26 | 47" has a mistyped meet number, not year: 5.6.25 would fit between #46 and the real #47.
+    const result = parseRecedingHareline(
+      `<table>${row("5.6.26", 47)}${row("20.6.25", 48)}${row("6.6.25", 47)}${row("23.5.25", 46)}${row("16.5.25", 45)}</table>`,
+    );
+    expect(result).toMatchObject({ droppedTypos: 1, correctedTypos: 0 });
+    expect(result.events.map((e) => e.date)).not.toContain("2025-06-05");
+  });
+
   it("maps fields", () => {
     expect(events[0]).toMatchObject({
       kennelTags: ["mush3"],

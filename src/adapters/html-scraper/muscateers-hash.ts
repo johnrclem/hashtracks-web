@@ -128,7 +128,9 @@ export function parseRecedingHareline(html: string): {
     const far = (other: RawEventData | undefined) => !other || Math.abs(t - Date.parse(other.date)) > TYPO_GAP_MS;
     const hasNeighbour = i > 0 || i < numbered.length - 1;
     if (!hasNeighbour || !far(numbered[i - 1]) || !far(numbered[i + 1])) return;
-    const fixed = correctYear(e.date, numbered[i - 1], numbered[i + 1]);
+    // A meet number used twice means the number may be the typo, not the year.
+    const repeated = numbered.some((o) => o !== e && o.runNumber === e.runNumber);
+    const fixed = repeated ? null : correctYear(e.date, numbered[i - 1], numbered[i + 1]);
     if (fixed) corrections.set(e, fixed);
     else typos.add(e);
   });
