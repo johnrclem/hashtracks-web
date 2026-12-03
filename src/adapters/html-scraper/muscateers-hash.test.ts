@@ -21,6 +21,7 @@ describe("helpers", () => {
 });
 
 describe("parseRecedingHareline", () => {
+  const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
   const { events, droppedTypos, correctedTypos } = parseRecedingHareline(HARELINE);
 
   it("keeps numbered meets with venue, socials with a title, drops cancelled rows and corrects year typos", () => {
@@ -48,7 +49,6 @@ describe("parseRecedingHareline", () => {
   });
 
   it("drops a mistyped row when no adjacent year fits between its neighbours", () => {
-    const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
     // Neither 5.1.24 nor 5.1.26 lies between 22.5.26 and 3.7.26; the newest row has no later neighbour.
     const middle = parseRecedingHareline(`<table>${row("17.7.26", 74)}${row("3.7.26", 73)}${row("5.1.25", 72)}${row("22.5.26", 71)}${row("8.5.26", 70)}</table>`);
     const newest = parseRecedingHareline(`<table>${row("5.6.25", 72)}${row("22.5.26", 71)}${row("8.5.26", 70)}</table>`);
@@ -59,7 +59,6 @@ describe("parseRecedingHareline", () => {
   });
 
   it("does not shift the year when the meet number is on another row too", () => {
-    const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
     // "5.6.26 | 47" has a mistyped meet number, not year: 5.6.25 would fit between #46 and the real #47.
     const result = parseRecedingHareline(
       `<table>${row("5.6.26", 47)}${row("20.6.25", 48)}${row("6.6.25", 47)}${row("23.5.25", 46)}${row("16.5.25", 45)}</table>`,

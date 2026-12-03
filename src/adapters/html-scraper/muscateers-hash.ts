@@ -119,7 +119,8 @@ export function parseRecedingHareline(html: string): {
   // Year-typo guard: a numbered meet whose date is far (>120 days) from BOTH of
   // its run-number neighbours has a mistyped year ("5.6.25" for #72 among 2026
   // rows). A small disagreement between neighbours (#43 28.4.25 vs #44 25.4.25)
-  // is left alone.
+  // is left alone. The row is re-dated when correctYear finds a fit, else
+  // dropped.
   const numbered = rows.filter((e) => e.runNumber !== undefined).sort((a, b) => a.runNumber! - b.runNumber!);
   const typos = new Set<RawEventData>();
   const corrections = new Map<RawEventData, string>();
