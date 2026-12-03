@@ -6,8 +6,14 @@
  * kennel's published "Receding Hareline" Google Sheet. The sheet stops there.
  * Three rows have no run number (DH3, 2154b, 2175b: second or extra runs).
  *
- * Binds to "Agana H3 Static Schedule". Its reconcile window is 120 days
- * (scrapeDays), so these rows are far outside it and are never cancelled.
+ * Binds to "Agana H3 Static Schedule". Scheduled scrapes use scrapeDays (120),
+ * so they never reach these rows. Do NOT scrape this source with a `days`
+ * override that reaches back to 2024: the schedule would generate past
+ * Saturdays that can overwrite these rows, and reconcile can cancel the extra
+ * ones.
+ *
+ * If an apply reports eventErrors, check 2023-09-23 and 2024-02-17 before
+ * re-running: a second run of the day can merge onto its already-loaded sibling.
  *
  *   Dry run:  npx tsx scripts/backfill-ah3-gu-history.ts
  *   Apply:    BACKFILL_APPLY=1 npx tsx scripts/backfill-ah3-gu-history.ts
