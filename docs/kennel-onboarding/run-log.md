@@ -1780,3 +1780,41 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - **Issue premise updated:** #396 has already run (2026-11-15). The next run #397 (2026-12-13, 15:00) exists only as an RSS item and detail-page placeholder (`TBD` place, hare "Who knows... maybe you?"), not in the hareline list. Handoff tells the adapter to probe RSS and drop both placeholder strings.
 - History: #1–#376 (1996-01 → 2025-03) missing from HashTracks. Handoff carries a PII checklist (32 pages with phone numbers, 30 with `@`).
 - Follow-ups: refill still owed (`queued` rows 4 ≤ 5; not done this run). Other `*.harrier.eu.org` kennel sites are an unprobed lead.
+
+## 2026-11-19 — City of Exeter H3 Hash Diary calendar, source-add (Exeter, England 🇬🇧) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `johnrclem`, no `onboarding-blocked` issue, no open handoff PRs, backlog 3 (< 10), no no-op streak. Target: oldest untriaged `onboarding-candidate` issue with no handoff, **#2911** (#1526/#2048/#2315/#2400 carry deferral comments; #2861 Cambridge, #2947 DA2B and #2952 Devonport already have handoffs for those kennels).
+- Source: `GOOGLE_CALENDAR`, id `cityofexeterh3@gmail.com` (from the base64 `src=` of the iframe on `cityofexeterhhh.blogspot.com/p/hash-diary.html`). **Config-only**; adapter exists. Trust 7 beside the existing blog row (6).
+- Events verified: real `GoogleCalendarAdapter.fetch` run (days 3000, no DB): 329 events, 2019-09-08 → 2026-12-27, `errors: []`; 6 upcoming (Nov 22 → Dec 27), `timezone: Europe/London` required (feed is UTC). iCal HEAD `text/calendar`, 336 VEVENT, 0 RRULE.
+- History: 196 of 325 distinct calendar dates match the frozen blog JSON; 123 past calendar-only dates (21 pre-2020-10-04, 102 after, incl. Nov 1/8/15 the blog has not posted). One-shot `backfillGCalSource` at `days: 3000`; recurring `scrapeDays` stays 365 (no permanent wide window).
+- Premise note: the summaries are hand-typed in 4+ shapes; hares are parsed for shape A only (comma-split for older rows mis-parsed in a test), and ~half the rows (shape D) glue hare onto venue.
+- Follow-ups: `#2916` (pre-2020 blog archive, 720 posts, no run numbers) stays a separate task. Refill still owed (`queued` ≤ 5; not done this run).
+
+
+## 2026-11-21 — Cambridge H3 /calendar + /runlist archive, source-add (Cambridge, England 🇬🇧) — ✅ handed off
+- Desktop runner. Preflight: login `johnrclem`, no `onboarding-blocked`, open handoff PR #3067 (coeh3) merged first, backlog 2 (< 10), no no-op streak. Target: oldest untriaged `onboarding-candidate` with no handoff and no triage comment, **#2861** (#1526/#2048/#2315/#2400 carry triage comments and stay parked).
+- Source: `HTML_SCRAPER` browserRender of `https://www.ch3.co.uk/calendar` (Blazor; curl returns a 3.8 KB shell). Extension of existing `CambridgeHashAdapter` (~40–70 LoC).
+- Events verified: 1 future row (Fri 2026-12-11 "Girton College - Dinner Dance", Event col "Run 2500" — collides with real trail #2500 on 2026-11-22, so no runNumber).
+- Bonus: `/runlist` is a full archive "Sep 2006 to the present" (runs ~1458→2504+; ~1,326 rows); only the newest season block was expanded/sampled, older blocks collapsed. `/past` is a 404 (seed comment stale). Backfill plan in handoff; prod overlap not checked.
+- Follow-ups: refill still owed (`queued` rows ≤ 5). Not done this run.
+
+## 2026-11-28 — City of Exeter H3 pre-Oct-2020 history backfill (Exeter, England 🇬🇧) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, backlog 3 (< 10), no no-op streak. Open handoff PR #3087 (Cambridge) was CONFLICTING; the force-push was denied by the runner's classifier, so it was rebuilt on `-r2` as #3173 (merged) and #3087 closed. Target: oldest untriaged `onboarding-candidate` with no handoff, **#2916** (history gap on live `coeh3`; no prior `coeh3-history*` handoff or PR).
+- Source: Blogger JSON feed `cityofexeterhhh.blogspot.com/feeds/posts/default` (curl 200). Script-only: frozen JSON + loader, no adapter change. Reachable 987 of the reported 1,089 posts (windowed per-year queries agree), 720 published before 2020-10-04.
+- Events verified: 466 dated titles → 450 distinct dates (438 Sundays), 2008-08-31 → 2020-09; expect about 380–430 loadable runs. 2013 has only 4 posts (source gap).
+- Key finding: no run numbers in pre-2020 titles. Anchors (400th 2009-05-10, 500th 2011-03-20, 600th 2013-01-06, #949/#957/#973 in 2019-20) allow numbers only from 2019-08-25 onward; handoff says leave earlier rows unnumbered. Two source year typos (2017 posts published 2016) and 17 out-of-window dates documented.
+- Follow-ups: prod overlap at the 2020-09 seam not checked (no DB). Refill still owed (`queued` ≤ 5; not done this run).
+
+## 2026-11-29 — Devon A2B H3 (da2b) 2007-2021 history backfill (Plymouth, England 🇬🇧) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `hashtracks-agent[bot]` (flag `LOG`), no `onboarding-blocked` issue, no open handoff PRs, backlog 5 (< 10), no no-op streak. Target: oldest `onboarding-candidate` without a handoff, **#2947** (da2b has handoff `2026-09-28-da2b.md` but no backfill; #2952 Devonport already has a script + data).
+- Sources: Blogger feed `devonatobh3.blogspot.com` (81/81 posts, 2011-02-05 → 2018-08-27, curl 200), blog `/p/words.html` (inline reports Sep 2016 → Nov 2017, Drive links to Apr 2019), archived Google Site `sites.google.com/site/devona2bh3/` (Words Archive 2007-08 lists runs 1-19 with dates), public Google Calendar (62 items). Script-only: frozen JSON + loader, no adapter change.
+- Events verified: 90 loadable rows, 2007-06-02 → 2021-10-02 (19 Sites + 55 blog + 8 Words page + 1+7 calendar). Month-count formula reproduces ten source-stated run numbers (#1, #19, #45, #66, #72, #75, #82, #91, #118, #150) with one documented skip (Mar 2018).
+- Key findings: calendar is mostly `vytbc` placeholders (46) not runs; prod has nothing before #189 (2024-06-01); runs #20-#44 unrecoverable; Sites run 7 date `03-Dec-07` is a Monday (typo). Drive-linked words Dec 2017 → Apr 2019 not opened (optional follow-up, ~12 rows).
+- Follow-ups: refill still owed (`queued` ≤ 5; not done this run).
+
+
+## 2026-12-01 — Agana H3 (ah3-gu) 2023-2024 history backfill (Guam 🇬🇺) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `hashtracks-agent[bot]` (flag `LOG`), no `onboarding-blocked` issue, no open handoff PRs, backlog 6 (< 10), no no-op streak. Target: oldest `onboarding-candidate` without a handoff or a deferral comment, **#2961** (#1526/#2048/#2400 carry deferral comments; #2795, #2861, #2911, #2916, #2947 and #2952 already have handoffs). Kennel already live (`2026-09-05-ah3-gu.md`, PR #2884, STATIC_SCHEDULE source).
+- Sources: published Google Sheet `docs.google.com/spreadsheets/d/e/2PACX-1vSyc9o2…` (4 tabs, curl 200); the "Alt View" page embeds `gid=0`; the main-view Wix Table Master iframe is newer but only screenshot-readable.
+- Events verified: **107 rows**, 2023-01-07 → 2024-12-28 (43 in a second tab `gid=267381146` the issue did not mention + 65 in `gid=0`, minus 1 shared); 97 with hares, 44 with run names; 104 integer run numbers weekly with 0 gaps, plus `DH3` (a Friday), `2154b` and `2175b` (second same-day events) flagged with load rules. Script-only: frozen JSON + loader, no adapter change.
+- Key finding: the Table Master has ~97 more runs (2025-01 → 2026-11, hares + names) that no machine-readable path reaches; run numbers are a verified clean weekly sequence (#2220 → #2317 in 97 weeks). Not transcribed from screenshots; follow-up options in the handoff.
+- Follow-ups: refill still owed (`queued` is 0 ≤ 5; not done this run).

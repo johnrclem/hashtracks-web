@@ -45,7 +45,7 @@ const UPDATES: Array<{ kennelCode: string; description: string }> = [
 
 async function main() {
   const dryRun = !process.argv.includes("--apply");
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: dryRun });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 

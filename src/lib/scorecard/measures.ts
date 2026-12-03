@@ -1,0 +1,570 @@
+/**
+ * Computes this week's value for every scorecard measure (`config.ts`) that has a server source:
+ * production SQL (read-only SELECTs), GitHub through the server App, Google Search Console and
+ * Sentry. A source that is missing its credential or fails reports its measures as "not available"
+ * with the reason, and never fails the run.
+ */
+import { prisma } from "@/lib/db";
+import { inspectHubCoverage, type HubCoverage } from "@/lib/gsc/coverage";
+import { GSC_KEY_ENV, type Gsc } from "@/lib/gsc/client";
+import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
+import { LANE_LABELS } from "@/lib/audit-labels";
+import {
+  agentBotLogin,
+  AUDIT_FIX_BRANCH_PREFIX,
+  isAgentOrWorkstreamPr,
+  isWaitingOnOwner,
+  mergedSince,
+  numberList,
+  OWNER_LABELLED_BRANCH_PREFIXES,
+  PULL_SEARCH_LIMIT,
+  type GhIssue,
+  type GhPull,
+  type OpsGithub,
+} from "@/lib/ops-github";
+import { OPS_MARKER_PREFIX } from "@/lib/automation-registry";
+import { APPROVAL_LABEL, ownerGithubLogin } from "@/lib/backfill/approval-stamp";
+import { median as medianOf } from "@/lib/backfill/canonical";
+import { DEFAULT_SITE_URL } from "@/lib/site-url";
+import type { Prisma } from "@/generated/prisma/client";
+import { getTodayUtcNoon } from "@/lib/date";
+import {
+  DISPLAY_EVENT_WHERE,
+  SCHEDULE_ONLY_DISPLAY_HORIZON_DAYS,
+  withinScheduleOnlyDisplayHorizon,
+} from "@/lib/event-filters";
+
+import { PREDICTION_GATE_MERGED_AT, SENTRY_N1_ISSUE, type MeasureValue, type Values } from "./config";
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const GOOGLEBOT_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+
+const num = (v: unknown): number => (v == null ? 0 : Number(v));
+const na = (note: string): MeasureValue => ({ value: null, note });
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 160);
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** The median of `xs`, or null when empty. */
+export const median = (xs: number[]): number | null => (xs.length ? medianOf(xs) : null);
+
+/** Fill `ids` with "not available" and the reason. */
+function unavailable(ids: string[], note: string): Values {
+  return Object.fromEntries(ids.map((id) => [id, na(note)]));
+}
+
+/** Run one source's measures; on failure each of `ids` becomes "not available" with the error. */
+async function guarded(ids: string[], compute: () => Promise<Values>): Promise<Values> {
+  try {
+    return await compute();
+  } catch (err) {
+    console.error(`[weekly-scorecard] ${ids.join(", ")} failed:`, err);
+    return unavailable(ids, `failed: ${errText(err)}`);
+  }
+}
+
+// ── Prod SQL ────────────────────────────────────────────────────────────────
+
+const SQL_IDS = [
+  "o2_active_users_28d",
+  "o6_failing_sources",
+  "o6_paused_sources",
+  "o6_alerts_week",
+  "o6_scrape_success_7d",
+  "o7_projections_beyond_horizon",
+  "o7_far_future_rows",
+  "o7_kennels_real_run_60d",
+  "o8_finding_filed_median_min",
+  "o9_new_kennels_week",
+  "o11_break_cleared_median_h",
+  "o11_break_cleared_p90_h",
+];
+
+/**
+ * O7: runs nobody posted (schedule-only, or no RawEvent at all) that the hareline
+ * and home listings would show more than the display horizon (D5) ahead. Counts
+ * through the same fragments the listings use, so it measures what is shown,
+ * not what is stored for Travel.
+ */
+export function unpostedShownBeyondHorizonWhere(today: Date): Prisma.EventWhereInput {
+  return {
+    ...DISPLAY_EVENT_WHERE,
+    date: { gt: new Date(today.getTime() + SCHEDULE_ONLY_DISPLAY_HORIZON_DAYS * DAY_MS) },
+    AND: [withinScheduleOnlyDisplayHorizon(today), { OR: [{ isScheduleOnly: true }, { rawEvents: { none: {} } }] }],
+  };
+}
+
+/** Kennels whose far-future rows WS11 removes (plan section 1). */
+const FAR_FUTURE_KENNELS = ["bobbh3", "pormeh3", "bullmoon"];
+
+export async function sqlMeasures(ownerEmail: string | undefined): Promise<Values> {
+  return guarded(SQL_IDS, async () => {
+    const owner = (ownerEmail ?? "").trim().toLowerCase();
+    const [users, sources, alerts, scrapes, beyond, farFuture, live60, filed, newKennels, cleared] = await Promise.all([
+      prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(DISTINCT a."userId") AS n
+        FROM "Attendance" a JOIN "User" u ON u.id = a."userId"
+        WHERE a."createdAt" > now() - interval '28 days' AND a.status = 'CONFIRMED'
+          AND lower(u.email) <> ${owner}`,
+      // Paused (WS4, D2): disabled with `config.pausedReason` and not replaced by another source.
+      prisma.$queryRaw<Array<{ failing: bigint; paused: bigint }>>`
+        SELECT count(*) FILTER (WHERE enabled AND "healthStatus" = 'FAILING') AS failing,
+               count(*) FILTER (WHERE NOT enabled AND "replacedById" IS NULL AND config->>'pausedReason' IS NOT NULL) AS paused
+        FROM "Source"`,
+      prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM "Alert" WHERE "createdAt" > now() - interval '7 days'`,
+      prisma.$queryRaw<Array<{ ok: bigint; total: bigint }>>`
+        SELECT count(*) FILTER (WHERE status = 'SUCCESS') AS ok, count(*) AS total
+        FROM "ScrapeLog" WHERE "startedAt" > now() - interval '7 days' AND status IN ('SUCCESS', 'FAILED')`,
+      prisma.event.count({ where: unpostedShownBeyondHorizonWhere(new Date(getTodayUtcNoon())) }),
+      prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM "Event" e JOIN "Kennel" k ON k.id = e."kennelId"
+        WHERE e."isCanonical" AND e.status = 'CONFIRMED' AND e.date > now() + interval '365 days'
+          AND k."kennelCode" = ANY(${FAR_FUTURE_KENNELS})`,
+      prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(DISTINCT ek."kennelId") AS n
+        FROM "Event" e
+        JOIN "EventKennel" ek ON ek."eventId" = e.id
+        JOIN "Kennel" k ON k.id = ek."kennelId"
+        WHERE e."isCanonical" AND e.status = 'CONFIRMED' AND NOT e."isScheduleOnly" AND NOT e."isManualEntry"
+          AND NOT k."isHidden" AND e.date >= date_trunc('day', now()) AND e.date < now() + interval '60 days'`,
+      prisma.$queryRaw<Array<{ median: number | null; n: bigint }>>`
+        SELECT percentile_cont(0.5) WITHIN GROUP (
+                 ORDER BY extract(epoch FROM ("promotedAt" - "submittedAt")) / 60) AS median,
+               count(*) AS n
+        FROM "AuditFindingDraft"
+        WHERE "issueNumber" IS NOT NULL AND "promotedAt" > now() - interval '7 days'`,
+      prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM "Kennel"
+        WHERE "createdAt" > now() - interval '7 days' AND NOT "isHidden" AND NOT "listingOnly"`,
+      // O11 break → cleared: the review's definition (alerts created in 28 days that resolved).
+      prisma.$queryRaw<Array<{ median: number | null; p90: number | null; resolved: bigint; open: bigint }>>`
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ("resolvedAt" - "createdAt")) / 3600)
+                 FILTER (WHERE "resolvedAt" IS NOT NULL) AS median,
+               percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM ("resolvedAt" - "createdAt")) / 3600)
+                 FILTER (WHERE "resolvedAt" IS NOT NULL) AS p90,
+               count(*) FILTER (WHERE "resolvedAt" IS NOT NULL) AS resolved,
+               count(*) FILTER (WHERE "resolvedAt" IS NULL) AS open
+        FROM "Alert"
+        WHERE type = 'CONSECUTIVE_FAILURES' AND "createdAt" > now() - interval '28 days'`,
+    ]);
+
+    const s = scrapes[0];
+    const scrapeTotal = num(s?.total);
+    const f = filed[0];
+    return {
+      o2_active_users_28d: {
+        value: num(users[0]?.n),
+        note: owner ? "users with a check-in, OWNER_EMAIL's account excluded" : "OWNER_EMAIL unset: owner not excluded",
+      },
+      o6_failing_sources: { value: num(sources[0]?.failing), note: "enabled sources with healthStatus FAILING" },
+      o6_paused_sources: { value: num(sources[0]?.paused), note: "disabled with config.pausedReason, not replaced" },
+      o6_alerts_week: { value: num(alerts[0]?.n) },
+      o6_scrape_success_7d: scrapeTotal
+        ? { value: Math.round((num(s?.ok) / scrapeTotal) * 1000) / 10 }
+        : na("no finished scrapes in 7 days"),
+      o7_projections_beyond_horizon: { value: beyond },
+      o7_far_future_rows: { value: num(farFuture[0]?.n) },
+      o7_kennels_real_run_60d: { value: num(live60[0]?.n) },
+      o8_finding_filed_median_min:
+        f?.median == null ? na("no findings filed in 7 days") : { value: Math.round(Number(f.median)), note: `${num(f.n)} filed` },
+      o9_new_kennels_week: { value: num(newKennels[0]?.n), note: "visible, not listing-only, created in 7 days" },
+      ...breakToCleared(cleared[0]),
+    };
+  });
+}
+
+/** O11 break → cleared, median and p90; "not available" when no alert in the window resolved. */
+export function breakToCleared(row: { median: number | null; p90: number | null; resolved: bigint; open: bigint } | undefined): Values {
+  const resolved = num(row?.resolved);
+  if (row?.median == null || row.p90 == null) {
+    const none = na("no CONSECUTIVE_FAILURES alert created in 28 days has resolved");
+    return { o11_break_cleared_median_h: none, o11_break_cleared_p90_h: none };
+  }
+  const note = `n=${resolved} resolved` + (num(row.open) ? `; ${num(row.open)} still open, not counted` : "");
+  return {
+    o11_break_cleared_median_h: { value: round1(Number(row.median)), note },
+    o11_break_cleared_p90_h: { value: round1(Number(row.p90)), note },
+  };
+}
+
+// ── GitHub ──────────────────────────────────────────────────────────────────
+
+const GITHUB_IDS = [
+  "o3_defects_closed_week",
+  "o3_defects_opened_week",
+  "o3_open_defects",
+  "o3_not_planned_share",
+  "o4_oldest_waiting_h",
+  "o4_waiting_prs",
+  "o4_handoffs_self_merged",
+  "o5_agent_prs_merged_14d",
+  "o10_ruleset_on",
+  "o11_defect_filed_to_fixed_median_h",
+];
+
+const issuesOnly = (rows: GhIssue[]) => rows.filter((i) => !i.pull);
+
+/** A percentage measure shown with its fraction, or "not available" with `empty` when there's no denominator. */
+function share(n: number, of: number, empty: string): MeasureValue {
+  if (!of) return na(empty);
+  const pct = Math.round((n / of) * 100);
+  return { value: pct, display: `${pct}% (${n}/${of})` };
+}
+
+export async function githubMeasures(github: OpsGithub | null, now: Date): Promise<Values> {
+  if (!github) return unavailable(GITHUB_IDS, NO_GITHUB_CREDENTIAL);
+  return guarded(GITHUB_IDS, async () => {
+    const since = new Date(now.getTime() - 7 * DAY_MS);
+    const since14 = new Date(now.getTime() - 14 * DAY_MS);
+    const [defectsTouched, open, pulls, handoffs, fixerClosed, implClosed, rules] = await Promise.all([
+      // Every lane:defect issue updated this week: it holds both this week's opens and its closes.
+      github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: 500 }),
+      github.listIssues({ labels: LANE_LABELS.defect, state: "open", limit: 1000 }),
+      github.listOpenPulls(),
+      github.listIssues({ labels: "onboarding-handoff", state: "all", sort: "created", limit: 50 }),
+      github.listIssues({ labels: "audit-fix", state: "closed", sort: "updated", since: since14, limit: 100 }),
+      github.listIssues({ labels: "onboarding-impl", state: "closed", sort: "updated", since: since14, limit: 100 }),
+      github.branchRuleCount("main").catch(() => null),
+    ]);
+
+    const defects = issuesOnly(defectsTouched);
+    const closedThisWeek = defects.filter((i) => i.closedAt && i.closedAt >= since);
+    const completed = closedThisWeek.filter((i) => i.stateReason === "completed");
+    const notPlanned = closedThisWeek.filter((i) => i.stateReason === "not_planned").length;
+
+    const waiting = pulls.filter((pr) => isWaitingOnOwner(pr) && isAgentOrWorkstreamPr(pr));
+    const oldest = waiting.reduce<GhPull | null>((o, pr) => (!o || pr.createdAt < o.createdAt ? pr : o), null);
+    const oldestHours = oldest ? Math.floor((now.getTime() - oldest.createdAt.getTime()) / HOUR_MS) : 0;
+
+    // Handoffs old enough that the research task should have merged them (2–14 days).
+    const window = handoffs.filter((i) => {
+      const age = now.getTime() - i.createdAt.getTime();
+      return i.pull && age >= 2 * DAY_MS && age <= 14 * DAY_MS;
+    });
+
+    // Opened in the window and merged: a backlog cleared in one sitting doesn't count as flow.
+    const agentMerged = [...mergedSince(fixerClosed, since14), ...mergedSince(implClosed, since14)].filter(
+      (i) => i.createdAt >= since14,
+    );
+    const fixHours = median(completed.map((i) => ((i.closedAt as Date).getTime() - i.createdAt.getTime()) / HOUR_MS));
+
+    return {
+      o3_defects_closed_week: { value: completed.length, note: `${closedThisWeek.length} closed in all` },
+      o3_defects_opened_week: { value: defects.filter((i) => i.createdAt >= since).length },
+      o3_open_defects: { value: issuesOnly(open).length },
+      o3_not_planned_share: share(notPlanned, closedThisWeek.length, "no lane:defect closes in 7 days"),
+      o4_oldest_waiting_h: { value: oldestHours, display: oldest ? `${oldestHours} h (#${oldest.number})` : "none waiting" },
+      o4_waiting_prs: { value: waiting.length, display: numberList(waiting) },
+      o4_handoffs_self_merged: share(window.filter((i) => i.pull?.mergedAt).length, window.length, "no handoff PRs opened 2–14 days ago"),
+      o5_agent_prs_merged_14d: { value: agentMerged.length, display: numberList(agentMerged) },
+      o10_ruleset_on: rules === null ? na("couldn't read main's rules") : { value: rules, display: rules > 0 ? `on (${rules} rules)` : "off" },
+      o11_defect_filed_to_fixed_median_h:
+        fixHours === null
+          ? na("no lane:defect closed as completed in 7 days")
+          : { value: Math.round(fixHours), display: `${Math.round(fixHours)} h (${round1(fixHours / 24)} d, n=${completed.length})` },
+    };
+  });
+}
+
+// ── GitHub: O11 autonomy ────────────────────────────────────────────────────
+// Each group is guarded on its own: one failed read blanks only its own rows, never O3/O4's.
+
+/** O11: lane:defect issues closed as completed in 7 days by the agent bot or by a merged `audit-fix/` PR. */
+async function autonomousCloses(github: OpsGithub, since: Date): Promise<Values> {
+  const closed = issuesOnly(
+    await github.listIssues({ labels: LANE_LABELS.defect, state: "closed", sort: "updated", since, limit: 300 }),
+  ).filter((i) => i.closedAt && i.closedAt >= since && i.stateReason === "completed");
+  if (closed.length === 0) return { o11_autonomous_close_share: na("no lane:defect closed as completed in 7 days") };
+  const closers = await github.issueClosers(closed.map((i) => i.number));
+  const bot = agentBotLogin();
+  const autonomous = closers.filter(
+    (c) => c.actor === bot || (c.pull?.merged === true && c.pull.headRef.startsWith(AUDIT_FIX_BRANCH_PREFIX)),
+  );
+  const v = share(autonomous.length, closed.length, "no lane:defect closed as completed in 7 days");
+  return { o11_autonomous_close_share: { ...v, note: autonomous.length ? `autonomous: ${numberList(autonomous)}` : undefined } };
+}
+
+/**
+ * O11 owner touches and agent-PR latency, from every `owner-approved` label the owner added in 7
+ * days. A label after an earlier one on the same PR (any week) is a re-label: the PR moved after
+ * the owner had approved it.
+ */
+async function ownerApprovals(github: OpsGithub, since: Date): Promise<Values> {
+  const owner = ownerGithubLogin();
+  const pulls = await github.pullsUpdatedSince(since);
+  const week = pulls
+    .flatMap((pr) =>
+      pr.labeled
+        .filter((e) => e.label === APPROVAL_LABEL && e.actor === owner)
+        .map((e, i) => ({ pr, at: e.createdAt, first: i === 0, hours: (e.createdAt.getTime() - pr.createdAt.getTime()) / HOUR_MS })),
+    )
+    .filter((l) => l.at >= since);
+  const capped = pulls.length >= PULL_SEARCH_LIMIT ? `only the first ${PULL_SEARCH_LIMIT} updated PRs read` : undefined;
+  /** `note` with the search-cap caveat appended; undefined when both are empty. */
+  const withCap = (note?: string) => [note, capped].filter(Boolean).join("; ") || undefined;
+  const prList = (rows: typeof week) => uniqueByNumber(rows.map((l) => l.pr)).map((pr) => `#${pr.number}`).join(", ");
+
+  const relabels = week.filter((l) => !l.first);
+  const agentFirsts = week.filter((l) => l.first && OWNER_LABELLED_BRANCH_PREFIXES.some((p) => l.pr.headRef.startsWith(p)));
+  const latency = median(agentFirsts.map((l) => l.hours));
+  const relabelDisplay = relabels.length ? `${relabels.length} (${prList(relabels)})` : "0";
+  const noLabel = (what: string) => na(withCap(what) as string);
+  return {
+    o11_owner_approvals_week: { value: week.length, note: withCap(week.length ? `on ${prList(week)}` : undefined) },
+    o11_owner_relabels_week: week.length
+      ? { value: relabels.length, display: relabelDisplay, note: withCap() }
+      : noLabel(`the owner added no ${APPROVAL_LABEL} label in 7 days`),
+    o11_agent_pr_latency_h:
+      latency === null
+        ? noLabel(`no ${OWNER_LABELLED_BRANCH_PREFIXES.join(", ")} PR got its first ${APPROVAL_LABEL} in 7 days`)
+        : {
+            value: Math.round(latency),
+            display: `${Math.round(latency)} h (n=${agentFirsts.length})`,
+            note: agentFirsts.map((l) => `#${l.pr.number} ${Math.round(l.hours)} h`).join(", "),
+          },
+  };
+}
+
+function uniqueByNumber<T extends { number: number }>(rows: T[]): T[] {
+  return [...new Map(rows.map((r) => [r.number, r])).values()];
+}
+
+/**
+ * The watchdog's `lane:ops` alarms (issues carrying its `<!-- ops:` marker): how many opened in 7
+ * days (O11), and how many hours they were open inside the window (O5's guardrail). An alarm is
+ * open from the issue's creation to its close, so the hours run from filing, at most an hour after
+ * the automation went overdue.
+ */
+async function watchdogAlarms(github: OpsGithub, now: Date, since: Date): Promise<Values> {
+  const [open, closed] = await Promise.all([
+    github.listIssues({ labels: LANE_LABELS.ops, state: "open", limit: 100 }),
+    github.listIssues({ labels: LANE_LABELS.ops, state: "closed", sort: "updated", since, limit: 100 }),
+  ]);
+  const alarms = uniqueByNumber(issuesOnly([...open, ...closed]).filter((i) => i.body.includes(OPS_MARKER_PREFIX)));
+  const spans = alarms
+    .map((i) => {
+      const from = Math.max(i.createdAt.getTime(), since.getTime());
+      const to = Math.min(i.closedAt?.getTime() ?? now.getTime(), now.getTime());
+      return { number: i.number, hours: Math.max(0, to - from) / HOUR_MS };
+    })
+    .filter((s) => s.hours > 0)
+    .sort((a, b) => b.hours - a.hours);
+  const hours = Math.round(spans.reduce((sum, s) => sum + s.hours, 0));
+  const spanList = spans.map((s) => `#${s.number} ${Math.round(s.hours)} h`).join(", ");
+  const opened = alarms.filter((i) => i.createdAt >= since).sort((a, b) => a.number - b.number);
+  return {
+    o5_overdue_hours_week: {
+      value: hours,
+      note: spans.length ? `${spanList} (from each alarm's filing, up to an hour after it went overdue)` : "no watchdog alarm open in 7 days",
+    },
+    o11_ops_alarms_week: { value: opened.length, display: numberList(opened) },
+  };
+}
+
+const AUTONOMY_IDS = {
+  closes: ["o11_autonomous_close_share"],
+  approvals: ["o11_owner_approvals_week", "o11_owner_relabels_week", "o11_agent_pr_latency_h"],
+  alarms: ["o5_overdue_hours_week", "o11_ops_alarms_week"],
+};
+
+export async function autonomyMeasures(github: OpsGithub | null, now: Date): Promise<Values> {
+  const ids = Object.values(AUTONOMY_IDS).flat();
+  if (!github) return unavailable(ids, NO_GITHUB_CREDENTIAL);
+  const since = new Date(now.getTime() - 7 * DAY_MS);
+  const parts = await Promise.all([
+    guarded(AUTONOMY_IDS.closes, () => autonomousCloses(github, since)),
+    guarded(AUTONOMY_IDS.approvals, () => ownerApprovals(github, since)),
+    guarded(AUTONOMY_IDS.alarms, () => watchdogAlarms(github, now, since)),
+  ]);
+  return Object.assign({}, ...parts);
+}
+
+// ── Public site (soft 404s) ─────────────────────────────────────────────────
+
+/** One unknown id per route family; each should answer 404 to Googlebot, not 200 + noindex. */
+export const SOFT_404_PROBES = [
+  "/kennels/zz-scorecard-no-such-kennel",
+  "/kennels/region/zz-scorecard-no-such-region",
+  "/hareline/zz-scorecard-no-such-event",
+];
+
+export async function soft404Measure(fetchImpl: typeof fetch = fetch): Promise<Values> {
+  return guarded(["o1_soft404_families"], async () => {
+    const statuses = await Promise.all(
+      SOFT_404_PROBES.map(async (path) => {
+        const res = await fetchImpl(`${DEFAULT_SITE_URL}${path}`, {
+          headers: { "User-Agent": GOOGLEBOT_UA },
+          redirect: "manual",
+          signal: AbortSignal.timeout(20_000),
+        });
+        await res.body?.cancel();
+        return { path, status: res.status };
+      }),
+    );
+    const soft = statuses.filter((s) => s.status === 200);
+    return {
+      o1_soft404_families: {
+        value: soft.length,
+        note: statuses.map((s) => `${s.path.split("/zz-")[0] || "/"} ${s.status}`).join(", "),
+      },
+    };
+  });
+}
+
+// ── Google Search Console ───────────────────────────────────────────────────
+
+const GSC_IDS = ["o1_sitemap_read", "o1_hubs_indexed", "o1_impressions_28d"];
+const SITEMAP_FRESH_DAYS = 7;
+
+/** The GSC client, or why there is none (no key yet, or a key that can't be used). */
+export interface GscSetup {
+  client: Gsc | null;
+  error?: string;
+}
+
+export async function gscMeasures({ client: gsc, error }: GscSetup, now: Date, fetchImpl?: typeof fetch): Promise<Values> {
+  if (!gsc) return unavailable(GSC_IDS, error ? `GSC key unusable: ${error}` : `no ${GSC_KEY_ENV} (owner action A7)`);
+  const ymd = (d: Date) => d.toISOString().slice(0, 10);
+  const [sitemap, impressions, coverage] = await Promise.all([
+    guarded(["o1_sitemap_read"], async () => {
+      const sitemaps = await gsc.listSitemaps();
+      const main = sitemaps.find((s) => s.path.endsWith("/sitemap.xml")) ?? sitemaps[0];
+      if (!main) return { o1_sitemap_read: { value: 0, display: "no sitemap submitted" } };
+      const fresh = main.lastDownloaded !== null && now.getTime() - main.lastDownloaded.getTime() <= SITEMAP_FRESH_DAYS * DAY_MS;
+      const ok = fresh && main.errors === 0;
+      const read = main.lastDownloaded ? `read ${ymd(main.lastDownloaded)}` : "never read";
+      const pending = main.isPending ? ", pending" : "";
+      return {
+        o1_sitemap_read: {
+          value: ok ? 1 : 0,
+          display: `${ok ? "yes" : "no"}: ${read}, ${main.errors} errors, ${main.warnings} warnings${pending}`,
+          note: `${main.path}; ${main.submitted} URLs submitted`,
+        },
+      };
+    }),
+    guarded(["o1_impressions_28d"], async () => {
+      const t = await gsc.searchTotals(ymd(new Date(now.getTime() - 28 * DAY_MS)), ymd(new Date(now.getTime() - DAY_MS)));
+      return { o1_impressions_28d: { value: t.impressions, note: `${t.clicks} clicks` } };
+    }),
+    guarded(["o1_hubs_indexed"], async () => {
+      const c = await inspectHubCoverage(gsc, now, { fetchImpl });
+      const states = Object.entries(c.byState)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([state, n]) => `${state} ${n}`)
+        .join("; ");
+      return {
+        o1_hubs_indexed: {
+          value: c.indexed,
+          display: `${c.indexed} of ${c.hubUrls}`,
+          note: coverageNote(c, states),
+          ...(c.inspected < c.hubUrls ? { partial: true } : {}),
+        },
+      };
+    }),
+  ]);
+  return { ...sitemap, ...impressions, ...coverage };
+}
+
+// ── Sentry ──────────────────────────────────────────────────────────────────
+
+function coverageNote(c: HubCoverage, states: string): string {
+  const parts = [`${c.inspected} inspected`];
+  if (c.slice) parts.push(`slice ${c.slice.start}–${c.slice.end}`);
+  if (c.failed) parts.push(`${c.failed} failed`);
+  if (c.skipped) parts.push(`${c.skipped} not reached (time budget)`);
+  return `${parts.join(", ")}; ${states}`;
+}
+
+export const SENTRY_TOKEN_ENV = "SENTRY_READ_TOKEN";
+const SENTRY_IDS = ["o10_sentry_n1_week", "o10_sentry_other_week"];
+
+/** Event counts over 7 days from Sentry's Discover API. Needs a token with `event:read`. */
+export async function sentryMeasures(fetchImpl: typeof fetch = fetch): Promise<Values> {
+  const token = process.env[SENTRY_TOKEN_ENV]?.trim();
+  const org = process.env.SENTRY_ORG?.trim();
+  if (!token || !org) return unavailable(SENTRY_IDS, `no ${SENTRY_TOKEN_ENV} or SENTRY_ORG (owner action A8)`);
+  const base = (process.env.SENTRY_API_URL?.trim() || "https://sentry.io").replace(/\/$/, "");
+  const count = async (dataset: string, query: string): Promise<number> => {
+    const params = new URLSearchParams({ field: "count()", query, statsPeriod: "7d", dataset });
+    const res = await fetchImpl(`${base}/api/0/organizations/${encodeURIComponent(org)}/events/?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(`Sentry ${dataset}: HTTP ${res.status}`);
+    const body = (await res.json()) as { data?: Array<Record<string, unknown>> };
+    return num(body.data?.[0]?.["count()"]);
+  };
+  const [n1, other] = await Promise.all([
+    guarded(["o10_sentry_n1_week"], async () => ({
+      o10_sentry_n1_week: { value: await count("issuePlatform", `issue:${SENTRY_N1_ISSUE}`) },
+    })),
+    guarded(["o10_sentry_other_week"], async () => ({
+      o10_sentry_other_week: { value: await count("errors", "event.type:error") },
+    })),
+  ]);
+  return { ...n1, ...other };
+}
+
+// ── Not yet measurable on the server ────────────────────────────────────────
+
+export { errText };
+
+/** A measure the server has no source for: the digest or the checkpoint review fills it in, never a stand-in. */
+const byReview = (how: string): MeasureValue => na(`filled in by the digest or checkpoint review: ${how}`);
+
+export const MANUAL_MEASURES: Values = {
+  o11_productive_runs: byReview(
+    "the digest's productive-runs line (a stalled run leaves no server trace; scheduled-task run history on the Mac)",
+  ),
+  o11_owner_touches_avoidable: byReview("sort the week's owner-approved labels (the approvals row) into keep and avoidable"),
+  o11_owner_latency_alarms_week: byReview("sort the week's lane:ops alarms (the alarms row) by cause"),
+  o11_real_alerts_no_session: byReview("REAL alerts (WS4's classification) whose fix came from an agent PR"),
+  o11_owner_prod_commands_week: byReview("count the owner's prod commands from the week's sessions and digests"),
+  o2_human_visitors_week: na("needs WS8's bot filter, the internal_user filter and a PostHog personal API key (A8)"),
+  o3_reopened_share: na("needs per-issue timeline reads; the review counts reopened closes"),
+  o7_dark_dispositions: na("counted from WS5's docs/ops/dark-kennels-2026-11.md once it exists"),
+  o7_dark_to_live: na("counted from WS5's dark-kennel list once it exists"),
+  o9_handoff_to_live_median: na("needs handoff ↔ implementer PR links; the review computes it"),
+};
+
+// ── Dated checks ────────────────────────────────────────────────────────────
+
+/** Precision (HIT / (HIT + MISS)) of matured snapshots, by confidence tier. */
+async function precisionByTier(where: { horizonBucket: number; snapshotAfter?: Date }) {
+  const rows = await prisma.$queryRaw<Array<{ confidence: string; hit: bigint; miss: bigint }>>`
+    SELECT confidence::text AS confidence,
+           count(*) FILTER (WHERE outcome = 'HIT') AS hit,
+           count(*) FILTER (WHERE outcome = 'MISS') AS miss
+    FROM "PredictionSnapshot"
+    WHERE "horizonBucket" = ${where.horizonBucket}
+      AND "snapshotAt" >= ${where.snapshotAfter ?? new Date(0)}
+      AND outcome IN ('HIT', 'MISS')
+    GROUP BY confidence`;
+  return Object.fromEntries(
+    rows.map((r) => {
+      const n = num(r.hit) + num(r.miss);
+      return [r.confidence, { n, precision: n ? num(r.hit) / n : null }];
+    }),
+  ) as Record<string, { n: number; precision: number | null }>;
+}
+
+const pct = (p: number | null) => (p === null ? "—" : `${(p * 100).toFixed(1)}%`);
+
+export async function horizon180Check(): Promise<{ ok: boolean; detail: string }> {
+  const tiers = await precisionByTier({ horizonBucket: 180 });
+  const n = Object.values(tiers).reduce((s, t) => s + t.n, 0);
+  if (n === 0) return { ok: false, detail: "no matured 180-day snapshots yet (expected from 6 Dec)" };
+  const parts = Object.entries(tiers).map(([tier, t]) => `${tier} ${pct(t.precision)} (n=${t.n})`);
+  return { ok: true, detail: `${n} matured 180-day snapshots: ${parts.join(", ")}` };
+}
+
+export async function postGateCohortCheck(): Promise<{ ok: boolean | null; detail: string }> {
+  const tiers = await precisionByTier({ horizonBucket: 30, snapshotAfter: new Date(PREDICTION_GATE_MERGED_AT) });
+  const high = tiers.HIGH;
+  const medium = tiers.MEDIUM;
+  const detail = `30-day snapshots since the gate (${PREDICTION_GATE_MERGED_AT.slice(0, 10)}): HIGH ${pct(high?.precision ?? null)} (n=${high?.n ?? 0}), MEDIUM ${pct(medium?.precision ?? null)} (n=${medium?.n ?? 0})`;
+  if (high?.precision == null || medium?.precision == null) return { ok: null, detail: `${detail}; not enough matured rows to compare` };
+  return { ok: high.precision > medium.precision, detail };
+}

@@ -146,14 +146,23 @@ function buildOfh3Description(bodyFields: ReturnType<typeof parseOfh3Body>): str
  *
  * Titles without the OFH3 prefix pass through trimmed.
  */
+/** The "OFH3 Trail #NNN -" boilerplate prefix on post titles. */
+const OFH3_PREFIX_RE = /^OFH3\s+Trail\s+#\d+\s*-\s*/i;
+
 export function cleanOfh3Title(title: string): string {
   let t = title.trim();
-  // Strip the "OFH3 Trail #NNN -" boilerplate prefix.
-  t = t.replace(/^OFH3\s+Trail\s+#\d+\s*-\s*/i, "");
+  t = t.replace(OFH3_PREFIX_RE, "");
   // Strip a leading long-form date ("June 1, 2025" / "July 12, 2025"). Any
   // dangling separator it leaves is cleaned by the trailing/leading-dash tidy
   // below — kept out of this regex to avoid an `\s*-?\s*` ReDoS shape (S5852).
   t = t.replace(/^[A-Za-z]+\s+\d{1,2},?\s+\d{4}/, "");
+  // Date-first titles ("November 14, 2026 | OFH3 Trail #404 - Theme", #2909)
+  // leave a "|" separator ahead of the boilerplate prefix: drop it and strip
+  // the prefix again.
+  t = t.trim();
+  if (t.startsWith("|")) {
+    t = t.slice(1).trim().replace(OFH3_PREFIX_RE, "");
+  }
   // Strip dot-form dates ("5.9.26", "12.20.25") wherever they appear. No
   // surrounding `\s*` (S5852) — the whitespace collapse below tidies the gap.
   t = t.replace(/\d{1,2}\.\d{1,2}\.\d{2,4}/g, " ");

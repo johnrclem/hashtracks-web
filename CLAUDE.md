@@ -50,7 +50,7 @@ logbook + kennel directory.
 - Use `cuid()` for all IDs (Prisma default)
 - Dates stored as UTC noon to avoid DST issues (see PRD Appendix F.4)
 - `startTime` is a string "HH:MM" not a DateTime (many sources lack full timestamps)
-- Kennel resolution: kennelCode exact match → shortName exact match → alias match → pattern match (retries kennelCode + shortName + alias) → flag for admin
+- Kennel resolution: kennelCode exact match → shortName exact match → alias match → full name (source-linked kennels only) → the source's own `config.kennelPatterns` (retries kennelCode + shortName + alias) → flag for admin. Each lookup is source-scoped first, then global; a lookup that finds 2+ kennels never picks one, so the tag goes unmatched as "ambiguous" with the candidates in the alert sample
 - Source-kennel guard: merge pipeline blocks events for kennels not linked via `SourceKennel` → generates `SOURCE_KENNEL_MISMATCH` alert
 - EventLink: extensible link table (Hash Rego, Meetup, etc.) — created by merge pipeline from `RawEventData.externalLinks` or when a second source provides a different sourceUrl
 - Multi-day events: split into separate Event records linked via `parentEventId` + `isSeriesParent`, grouped by `RawEventData.seriesId`
@@ -69,6 +69,10 @@ logbook + kennel directory.
 - HALF_MIND_SYNC_ENABLED= # Weekly Half-Mind refresh cron; off unless exactly "true". Set it after Half-Mind's maintainer is OK with weekly reads.
 - AUDIT_QUEUE_TOKEN_SECRET= # HMAC secret for deep-dive queue-snapshot tokens (issue #1160). 32+ random bytes; rotate independently from CRON_SECRET.
 - AUDIT_AGENT_TOKEN=      # Bearer token for the scheduled audit agent (`/api/audit/agent/*`: next deep-dive kennel, hareline prompt, suppressions, submit-finding). 32+ chars; unset = agent API disabled. Also in the local `.env` the scheduled task reads.
+- BACKFILL_AUTOMATION=    # Onboarding backfill kill switch (G16): `off` (default, every agent call refused), `shadow` (plan/preview/verify only), `apply`. See docs/onboarding-backfill-automation-design.md.
+- BACKFILL_AGENT_TOKEN=   # Bearer token for `/api/agent/backfill/*`. 32+ chars; unset = backfill agent API disabled. Production only.
+- GITHUB_APPROVAL_READ_TOKEN= # Fine-grained read-only PAT for the backfill approval checks (pull requests, contents, commit statuses, issues for label events and search). Production only.
+- OWNER_CLERK_USER_ID=    # The owner's Clerk user id: the only account that may step up on /admin/backfills (unset = every step-up refused), and the digest's second-factor check.
 - QSTASH_TOKEN=           # Upstash QStash API token (fan-out job dispatch)
 - QSTASH_CURRENT_SIGNING_KEY= # QStash signature verification (current key)
 - QSTASH_NEXT_SIGNING_KEY=    # QStash signature verification (next key for rotation)

@@ -1,0 +1,24 @@
+/**
+ * Which map links give merge a pin, so the venue was never geocoded. Mirrors
+ * `extractCoordsFromMapsUrl` and `resolveShortMapsUrl` in src/lib/geo.ts. A search link
+ * (`maps/search/?api=1&query=<venue>`) or a place-name query gives none, so merge geocoded
+ * that venue and a repair must check it. One literal per link shape keeps each regex
+ * simple enough for Sonar (S5843, S8786); `\d+(?:\.\d*)?` matches what merge's
+ * `\d+\.?\d*` does without its backtracking.
+ */
+export const MAPS_PIN_RES: readonly RegExp[] = [
+  /^https?:\/\/(?:maps\.app\.goo\.gl\/|goo\.gl\/maps)/i, // a short link merge follows
+  /!3d-?\d+(?:\.\d*)?!4d-?\d/i, // a place pin
+  /@-?\d+(?:\.\d*)?,-?\d/i, // an @lat,lng path
+  /[?&](?:q|ll|query)=-?\d+(?:\.\d*)?(?:,|%2C)-?\d+(?:\.\d*)?(?:&|$)/i, // a q=, ll= or query= coordinate pair
+];
+
+export function mapsLinkGivesPin(url: string | null | undefined): boolean {
+  return !!url && MAPS_PIN_RES.some((re) => re.test(url));
+}
+
+/** The same test as a SQL boolean over a text expression (Postgres ARE regexes, `~*`). */
+export function mapsLinkGivesPinSql(expr: string): string {
+  const tests = MAPS_PIN_RES.map((re) => `${expr} ~* '${re.source}'`);
+  return `(${tests.join(" OR ")})`;
+}

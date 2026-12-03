@@ -3265,3 +3265,29 @@ Verified by `curl` of `https://lagosh3.com/wp-json/wp/v2/posts?per_page=100` (69
 - The list carries no time, coords or description. The detail page `runs.php?run=N` has `Date:`, `Time:` (always present), `Place:`, `Hare(s):`, `Details:` and, on ~57% of pages, `var lat = …; var lng = …;` (else `Coordinates: Unknown`). Hare emails are obfuscated as `write_mail("id","domain","Name")` before the plain name. Detail text can hold phone numbers/emails: scrub.
 - The list shows only runs that have venue/hare data. The **next run is an auto-created placeholder** visible only on `runs.php?run=N+1` and in `rss.php` (one `<item>`, title `Run #N: <Month> <D>th <YYYY>`): Place `TBD`, hare `Who knows... maybe you?`. Filter both strings.
 - Intermittent `HTTP/2 framing` / connection-reset errors on single detail pages: retry (worked with `--http1.1`).
+
+## Google Calendar with hand-typed summaries — shape census before writing hare patterns (learned from City of Exeter H3, 2026-11-19, VERIFIED via real adapter run)
+- `cityofexeterhhh.blogspot.com/p/hash-diary.html` embeds the calendar in an iframe; the id is the base64 `src=` param (`atob(...)` gives a gmail address). The public iCal (`.../ical/<id>/public/basic.ics`) returned `text/calendar` to plain `curl` here, and the Calendar API v3 call with the project key returned 200.
+- **Census the SUMMARY shapes across ALL years before choosing `titleHarePattern`.** This calendar mixes `Kennel - venue - hares`, `Kennel - venue`, `Kennel, venue, HARES` and a no-delimiter `Kennel venue hare`. A "last comma token = hare" rule mis-parsed `Blackborough Woods (Broad Road, near Forest Glade holiday park)` into a hare. Parse only the unambiguous shape; leave the rest blank.
+- Feed is UTC (`...Z`): without `config.timezone` summer 11:00 BST runs read 10:00.
+- Compare calendar dates with any frozen backfill JSON (`scripts/data/<code>-history.json`) to size the real gap before promising a backfill count.
+
+
+
+## Blogger public feed — `totalResults` overstates what is served (added 2026-11-28, City of Exeter H3)
+- `openSearch$totalResults` was 1089, but paging `start-index` 1…1051 at `max-results=150` returned 987 entries, and per-year `published-min/max` windows (2008–2020) matched those counts exactly. Treat the served count as the real archive and do not loop until `totalResults`.
+- Hand-typed recap titles drift: `Date - Venue - Hares` (2008–12), `Venue: Date` (2014), `Venue - Hares - Date` (2015–20). Explicit title years can be wrong (two "July 2017" posts were published July 2016); weekday and publish-window checks catch it.
+
+## Blogger blog with a hidden "Words" static page + classic Google Sites archive (learned from Devon A2B H3, 2026-11-29 — verified with curl)
+- **A Blogger blog's post feed is not its whole archive.** `/feeds/posts/default?alt=json&max-results=500` returned all 81 posts (2011-02 → 2018-08, no 150-entry cap hit), but `/feeds/pages/default?alt=json` listed 5 static pages and `/p/words.html` held 45,910 chars of run reports (Sep 2016 → Nov 2017 inline, then Google Drive links only). Always list the pages feed too.
+- **Classic Google Sites (`sites.google.com/site/<name>/`) are still served** and fetch fine with curl (HTTP 200, ~126 KB). An archive list page (`words-archive-2007-08`) gave run number + date verbatim; the sibling `words-archive-2009-10` page was empty even in a browser (attachments gone). Check each page's text, not just that it exists.
+- **Public Google Calendar placeholders:** a recurring template series (summary `<Kennel> - vytbc`, created in one batch, `updated` identical on every entry) is NOT evidence that runs happened. Count entries with a venue/hares in the summary or description before treating the calendar as history; ignore personal appointments sharing the calendar.
+- **Run-number formula check:** when a kennel runs monthly, test `months since first run + 1` against every number the source states. Here it matched ten anchors over 12 years with one documented skip, which makes derived numbers defensible. Do not extend it across cancellations or COVID gaps without anchors.
+
+
+
+## Wix site: published Google Sheet has several tabs, and the "Table Master" iframe can be newer than the sheet (learned from Agana H3 / guamhash.com, 2026-12-01, VERIFIED via curl + built-in browser)
+- A Wix "Receding Hareline" page can embed the same published Google Sheet two ways: the main view is a Wix **Table Master** iframe (`wix-visual-data.appspot.com`, cross-origin; the iframe gets its `src` only after a scroll; opened on its own it renders an empty body; `get_page_text`/`find` do not see inside it), and the "Alt View" page is an `html` embed (`*.filesusr.com/html/<id>.html`) holding a plain `<iframe src="docs.google.com/spreadsheets/d/e/<key>/pubhtml?gid=0&single=true&widget=true&headers=false">`. Curl the filesusr file to get the sheet key.
+- **Always list every tab.** `GET <sheet>/pubhtml` shows all tabs (`grep -o 'gid=[0-9]*'`); each is `pub?gid=<n>&single=true&output=csv`. The embed's `gid=0` held 65 rows (2023-10 → 2024-12) while a second tab held 43 more (2023-01 → 2023-10); the issue only saw the first. Other tabs were rule tables (annual runs) and an invasion-run lookup, not events.
+- **The sheet can be stale while the Table Master is current.** On Agana H3 both CSV tabs stop at 2024-12-28, yet the Table Master main view shows weekly rows to at least 2026-11. The widget's data is not reachable by curl; screenshots are the only read from the built-in browser. Do not transcribe from screenshots into a frozen dataset; use `browserRender` on the NAS or ask the kennel to re-publish the sheet.
+- Run-number cells can be non-integers (`2154b`, `2175b` for a second same-day event, `DH3` on a Friday extra run). Do not coerce them.

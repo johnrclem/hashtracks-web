@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    event: { findMany: vi.fn() },
+    event: { findMany: vi.fn(), findFirst: vi.fn() },
   },
 }));
 
@@ -16,7 +16,7 @@ vi.mock("next/cache", () => ({
 }));
 
 import { prisma } from "@/lib/db";
-import { loadEventsForTimeMode, loadMorePastEvents } from "./actions";
+import { loadEventsForTimeMode, loadMorePastEvents, getEventDetail } from "./actions";
 import { PAST_EVENTS_LIMIT } from "./constants";
 
 /** The kennel OR-match lives in the second AND clause (the first is the end-date bound, #2452). */
@@ -25,6 +25,7 @@ function kennelOr(where: Record<string, unknown>): unknown {
 }
 
 const mockFindMany = vi.mocked(prisma.event.findMany);
+const mockFindFirst = vi.mocked(prisma.event.findFirst);
 
 // Fixed clock so cache-key assertions are deterministic across runs.
 // 2026-05-26T12:00:00Z → todayDateStr is "2026-05-26".
@@ -386,6 +387,17 @@ describe("upcoming/past bucket on the day an event ends (#2452)", () => {
     expect(dateClause.OR.map((c) => Object.keys(c)[0])).toEqual(["date", "endDate"]);
   });
 
+  it("upcoming hides schedule-only runs past the 90-day display horizon (D5); past does not", async () => {
+    await loadEventsForTimeMode("upcoming", NOW_MS, []);
+    const upcoming = mockFindMany.mock.calls[0][0]?.where as { AND: unknown[] };
+    expect(upcoming.AND).toContainEqual({ NOT: { isScheduleOnly: true, date: { gt: expect.any(Date) } } });
+
+    mockFindMany.mockClear();
+    await loadMorePastEvents("cursor-id");
+    const past = mockFindMany.mock.calls[0][0]?.where as { AND: unknown[] };
+    expect(JSON.stringify(past.AND)).not.toContain("isScheduleOnly");
+  });
+
   it("past excludes an event whose endDate is still ahead", async () => {
     await loadMorePastEvents("cursor-id");
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
@@ -436,5 +448,44 @@ describe("hareline row mapper", () => {
     expect(events.map((e) => e.isScheduleOnly)).toEqual([true, undefined]);
     expect("isScheduleOnly" in JSON.parse(JSON.stringify(events[1]))).toBe(false);
     expect(mockFindMany.mock.calls[0][0]?.select).toMatchObject({ isScheduleOnly: true });
+  });
+});
+
+// #2711 — Event.onAfter is a detail-only field. It rides `getEventDetail` (the
+// desktop panel's lazy fetch) and the full event page; it must NOT join the slim
+// list select, because that payload sits inside an `unstable_cache` entry that
+// is capped near 2 MB and silently stops caching past it.
+describe("Event.onAfter plumbing (#2711)", () => {
+  it("getEventDetail selects onAfter and returns it to the panel", async () => {
+    mockFindFirst.mockResolvedValueOnce({
+      description: null,
+      sourceUrl: null,
+      locationStreet: null,
+      locationAddress: null,
+      cost: null,
+      onAfter: "The Pub, 8pm",
+      eventLinks: [],
+      parentEvent: null,
+    } as never);
+
+    const detail = await getEventDetail("evt_1");
+
+    const args = mockFindFirst.mock.calls[0][0] as { select: Record<string, unknown> };
+    expect(args.select.onAfter).toBe(true);
+    expect(detail?.onAfter).toBe("The Pub, 8pm");
+  });
+
+  it("getEventDetail passes a null onAfter through (the panel renders nothing for it)", async () => {
+    mockFindFirst.mockResolvedValueOnce({ onAfter: null, eventLinks: [], parentEvent: null } as never);
+    const detail = await getEventDetail("evt_1");
+    expect(detail?.onAfter).toBeNull();
+  });
+
+  it("the slim list select leaves onAfter out so the cached payload does not grow", async () => {
+    await loadEventsForTimeMode("upcoming", NOW_MS);
+
+    const args = mockFindMany.mock.calls[0][0] as { select: Record<string, unknown> };
+    expect(args.select).toBeDefined();
+    expect(args.select).not.toHaveProperty("onAfter");
   });
 });

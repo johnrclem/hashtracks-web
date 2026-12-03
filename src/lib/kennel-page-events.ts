@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { HIDE_STOPPED_SCHEDULE_RUNS } from "@/lib/event-filters";
+import { getTodayUtcNoon } from "@/lib/date";
+import { HIDE_STOPPED_SCHEDULE_RUNS, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 
 /**
  * The events a kennel's public page shows, and how it counts them. Shared by
@@ -30,6 +31,15 @@ export function kennelPageEventWhere(
   return { eventKennels: { some: { kennelId } }, ...(options?.ignoreStop ? withoutStop : VISIBLE_EVENT) };
 }
 
+/**
+ * What the kennel page itself shows: `kennelPageEventWhere` plus the page's
+ * schedule-only display horizon (D5). Shared with the outreach kit script so
+ * its run counts match the page.
+ */
+export function kennelPageVisibleWhere(kennelId: string, today: Date): Prisma.EventWhereInput {
+  return { AND: [kennelPageEventWhere(kennelId), withinScheduleOnlyDisplayHorizon(today)] };
+}
+
 export async function getKennelPageEvents(kennelId: string) {
   return prisma.event.findMany({
     // #1023 step 5: filter via EventKennel join so co-host events
@@ -42,7 +52,9 @@ export async function getKennelPageEvents(kennelId: string) {
     // #1023 step 2. The umbrella itself only appears on its host kennel's
     // page (its `kennelId` is the host's), so dropping the filter doesn't
     // pollute other kennel pages with parents they don't host.
-    where: kennelPageEventWhere(kennelId),
+    // The page (not kennelPageEventWhere, which the backfill checks share)
+    // hides schedule-only runs past the display horizon (D5).
+    where: kennelPageVisibleWhere(kennelId, new Date(getTodayUtcNoon())),
     include: {
       kennel: {
         select: { id: true, shortName: true, fullName: true, slug: true, region: true, country: true },

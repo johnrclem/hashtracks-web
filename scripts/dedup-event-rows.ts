@@ -16,7 +16,7 @@ import { pickCanonicalEventIds } from "@/pipeline/merge";
 const dryRun = !process.argv.includes("--apply");
 
 async function main() {
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: dryRun });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter } as never);
 
@@ -48,7 +48,7 @@ async function main() {
         locationCity: true, locationAddress: true, latitude: true, longitude: true,
         startTime: true, endTime: true, cost: true, sourceUrl: true,
         runNumber: true, description: true, eventLabel: true,
-        trailType: true, dogFriendly: true, prelube: true,
+        trailType: true, dogFriendly: true, prelube: true, onAfter: true,
         endDate: true,
       },
     });

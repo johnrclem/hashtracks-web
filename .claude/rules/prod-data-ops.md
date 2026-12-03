@@ -27,6 +27,27 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
 - **Re-attribute misrouted history; don't delete it** if the right kennel exists in HashTracks
   (see memory `feedback_aggregator_misroute_reassign_not_insert`).
 
+## Event times in SQL
+- **Railway's Postgres has older zone rules than the app.** It ships tzdata 2026b, so `AT TIME ZONE
+  'America/Edmonton'` still gives UTC-7 after 2026-11-01; Alberta is on UTC-6 year-round (tzdata
+  2026c), and prod's Node knows it. The Nov 2026 `repair_event_dateutc` migration trusted Postgres
+  and put the Alberta runs an hour late (#3084).
+- **Don't recompute `Event."dateUtc"` with `AT TIME ZONE` in a migration.** Compute the values with
+  `composeUtcStart` and ship them as literals guarded on the row's date, start time, timezone and old
+  value (`20261130180000_repair_event_dateutc_tzdata`). A read-only check may use `AT TIME ZONE` if it
+  treats America/Edmonton from 2026-11-01 as local + 6 h.
+- `TZDATA_PATCHES` in `src/lib/timezone.ts` fills in rules a runtime's tzdata lacks. Add a zone there
+  before onboarding a kennel where the rules changed recently (Manitoba, the Northwest Territories,
+  Cuba, Morocco: tzdata 2026c–f), and raise `MIN_TZDATA` in `src/lib/tzdata-guard.ts` once Node ships
+  that release. Code that reads a UTC instant as local time uses `localDateTimeInZone`, never its own
+  `Intl.DateTimeFormat`, so it gets the patches.
+- **Scripts that write to prod run on Node 24.20+ (`.nvmrc`) or 26.6+.** On older tzdata,
+  `createScriptPool()` refuses a non-local database and the app's `prisma` refuses writes
+  (`src/lib/tzdata-guard.ts`); reads only warn. `createScriptPool({ readOnly: true })` is for scripts
+  that only read; the shared dry-run runners pass it for dry runs. A script or seed that builds its
+  own client (`new PrismaPg({ connectionString })`) wraps it in `guardScriptWrites`;
+  `scripts/lib/db-connections.test.ts` fails on any connection that skips both.
+
 ## Writing
 - **Long-running scripts need a long transaction timeout.** Prisma's interactive `$transaction`
   defaults to 5 s. A 1,112-row delete hit P2028 at 76 s and rolled back. Pass

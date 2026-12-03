@@ -46,12 +46,30 @@ else
 fi
 
 [[ -x "$ROOT/bin/gh" && -x "$ROOT/bin/mint-token.sh" ]] || problems+=("the gh shim or minter is missing")
+# The task prompts call these by their fixed paths (docs/ops/system.md#the-wrappers).
+for wrapper in sync-clone.sh merge-handoff.sh; do
+  [[ -x "$ROOT/bin/$wrapper" ]] || problems+=("bin/$wrapper is missing (re-run install.sh)")
+done
 [[ -r "$ROOT/.agent/config" ]] || problems+=("no .agent/config")
+real_gh="$(sed -n 's/^REAL_GH=//p' "$ROOT/.agent/config" 2>/dev/null | head -1)"
+if [[ ! -x "$real_gh" ]] || grep -q 'HashTracks gh dispatcher' "$real_gh" 2>/dev/null; then
+  problems+=("REAL_GH ($real_gh) isn't the real gh, so the shim would loop (re-run install.sh)")
+fi
 # gh keeps logins in hosts.yml; the empty config dir must never get one.
 if [[ -s "$ROOT/.agent/gh-empty/hosts.yml" ]]; then
   problems+=("gh has a stored login in .agent/gh-empty")
 fi
 git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 && problems+=("the root is inside a git repository")
+# A task's shell is Claude Code's latest snapshot of the user's shell plus the settings' env, and the
+# snapshot sets PATH. Rebuild one that way and check plain `gh` reaches this root's shim.
+# shellcheck disable=SC2012 # snapshot names are Claude Code's own, no odd characters
+snapshot="$(ls -t "$HOME"/.claude/shell-snapshots/snapshot-*.sh 2>/dev/null | head -1)"
+if [[ -n "$snapshot" ]]; then
+  login="$(env -i HOME="$HOME" GH_CONFIG_DIR="$ROOT/.agent/gh-empty" GITHUB_TOKEN= GH_TOKEN= PATH=/usr/bin:/bin \
+    zsh -c "source '$snapshot' 2>/dev/null; gh api user --jq .login" 2>/dev/null)"
+  bot="$(sed -n 's/^BOT_LOGIN=//p' "$ROOT/.agent/config" 2>/dev/null | head -1)"
+  [[ -n "$bot" && "$login" == "$bot" ]] || problems+=("a task's shell runs gh as '${login:-unknown}', not the bot (is ~/.local/bin/gh the dispatcher, ahead of Homebrew?)")
+fi
 
 # Each task clone still pushes only through the shim, over HTTPS.
 clones="$(sed -n 's/^CLONES=//p' "$ROOT/.agent/config" 2>/dev/null | head -1)"

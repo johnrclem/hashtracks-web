@@ -142,6 +142,36 @@ describe("generateFingerprint", () => {
     );
   });
 
+  // #2711 — onAfter must participate in the fingerprint so an on-after edit
+  // ("The Pub" → "Other Bar") re-fingerprints and the canonical UPDATE fires;
+  // otherwise the dedup map swallows the new venue.
+  it("different onAfter values produce different fingerprints (#2711)", () => {
+    const none = generateFingerprint(buildRawEvent({ onAfter: undefined }));
+    const pub = generateFingerprint(buildRawEvent({ onAfter: "The Pub" }));
+    const bar = generateFingerprint(buildRawEvent({ onAfter: "Other Bar" }));
+    expect(pub).not.toBe(none);
+    expect(bar).not.toBe(pub);
+  });
+
+  it("onAfter null (explicit clear) differs from undefined and from empty (#2711)", () => {
+    const undef = generateFingerprint(buildRawEvent({ onAfter: undefined }));
+    const cleared = generateFingerprint(buildRawEvent({ onAfter: null }));
+    const empty = generateFingerprint(buildRawEvent({ onAfter: "" }));
+    expect(cleared).not.toBe(undef);
+    expect(cleared).not.toBe(empty);
+  });
+
+  // Gating regression, same shape as the locationStreet / eventLabel guards.
+  // No adapter emits onAfter yet, so every existing RawEvent must hash exactly
+  // as it did before the field existed; an unconditional token would
+  // re-fingerprint the whole table on the next scrape. The hash below is the
+  // same pinned pre-change value the recurringSeriesId guard asserts.
+  it("onAfter=undefined contributes no token (no global re-merge wave, #2711)", () => {
+    expect(generateFingerprint(buildRawEvent({ onAfter: undefined }))).toBe(
+      "1762145116564be677bf903067f26218803e69c062c87915d2532ae60781c977",
+    );
+  });
+
   // #1624 — eventLabel must participate in the fingerprint so a label edit
   // (e.g. "Birthday" → "Pink Moon") re-fingerprints and the canonical UPDATE
   // fires; otherwise the dedup map silently swallows the new label.
@@ -216,6 +246,7 @@ describe("generateFingerprint", () => {
       ["trailType", { trailType: null }],
       ["dogFriendly", { dogFriendly: null }],
       ["prelube", { prelube: null }],
+      ["onAfter", { onAfter: null }],
     ];
     for (const [field, override] of cases) {
       const cleared = generateFingerprint(buildRawEvent(override));

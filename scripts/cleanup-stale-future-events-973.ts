@@ -257,7 +257,7 @@ async function main() {
     console.log("Proceeding...\n");
   }
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !EXECUTE });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) } as never);
 
   try {

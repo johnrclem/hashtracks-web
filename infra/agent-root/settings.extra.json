@@ -8,7 +8,9 @@
       "Bash(gh api user*)",
       "Bash(git fetch*)",
       "Bash(git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push*)",
-      "Bash(*/hashtracks-agents/bin/check-root.sh*)"
+      "Bash(*/hashtracks-agents/bin/check-root.sh*)",
+      "Bash(/Users/johnclem/Developer/hashtracks-agents/bin/sync-clone.sh *)",
+      "Bash(/Users/johnclem/Developer/hashtracks-agents/bin/merge-handoff.sh *)"
     ],
     "deny": [
       "Bash(*GH_CONFIG_DIR=*)",

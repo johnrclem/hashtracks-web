@@ -131,7 +131,7 @@ async function main() {
     process.exit(1);
   }
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !APPLY });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {

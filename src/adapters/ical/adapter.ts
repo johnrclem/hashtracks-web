@@ -3,6 +3,7 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { safeFetch } from "../safe-fetch";
+import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { sync as icalSync } from "node-ical";
@@ -35,6 +36,8 @@ export interface ICalSourceConfig {
   descriptionStripPatterns?: string[]; // #2890 Cheltenham & Cotswold H3: regexes (case-insensitive) for DESCRIPTION lines that repeat other fields ("Hare(s): …", "Map: <url>", the event's own URL). Matching lines are dropped from the stored description; when nothing is left the description is explicitly cleared (`null`). Hares/location/cost are still read from the full DESCRIPTION.
   ignoreEndTime?: boolean;             // #2891 Cheltenham & Cotswold H3: the feed's DTEND is a generator default (always DTSTART + 2h), not a finish time. Emits an explicit `null` endTime so stored values are cleared too.
   sourceUrlOverride?: string;          // #2892 Cheltenham & Cotswold H3: the per-event URL redirects logged-out visitors to a login page; link every event to this public page instead.
+  useResidentialProxy?: boolean;       // fetch through the NAS residential proxy. hashstats.org (Dayton H3) serves Cloudflare's "Just a moment…" 403 to Vercel's datacenter IPs but the feed itself to a residential IP.
+  timezone?: string;                   // IANA zone for DTSTART/DTEND values written in UTC ("…Z"). Not for floating values (no Z, no TZID): node-ical already reads those in the server's zone. hashstats.org's calendar.ics (Dayton H3) sends UTC times and no X-WR-TIMEZONE, so without this a 2 pm EST run reads 19:00. A TZID on the value still wins.
   locationOmitIfMatches?: string[];    // Cheltenham & Cotswold H3: regexes (case-insensitive) for a LOCATION that is a placeholder, not a venue ("TORCHLIT"). A match drops the location AND the VEVENT's GEO, because the publisher geocoded the placeholder text into a bogus pin. Same semantics as the GenericHtml/GCal knob of the same name.
 }
 
@@ -552,45 +555,50 @@ export function extractMapsUrlFromDescription(description: string): string | und
   return undefined;
 }
 
+
 /**
- * Format a DateWithTimeZone as YYYY-MM-DD date string in the event's original timezone.
- * node-ical stores dates as UTC JS Dates — we use Intl.DateTimeFormat to convert back
- * to the original TZID timezone for correct local date/time extraction.
+ * Zone to read a timed value in: its own TZID; for a UTC value ("…Z", which
+ * node-ical tags Etc/UTC), the source's configured `timezone`; else UTC.
+ * A floating value (no Z, no TZID) has no tz and keeps the old UTC reading.
  */
-function formatDate(dt: DateWithTimeZone): string {
+function displayZone(dt: DateWithTimeZone, fallbackTz?: string): string {
+  if (!dt.tz) return "UTC";
+  // node-ical tags a "…Z" value Etc/UTC; an explicit TZID=UTC keeps its own zone.
+  if (dt.tz === "Etc/UTC" && fallbackTz && isValidTimezone(fallbackTz)) return fallbackTz;
+  return dt.tz;
+}
+
+/**
+ * Local date and time of a timed DateWithTimeZone in its display zone.
+ * node-ical stores dates as UTC JS Dates. A UTC value read in the source's
+ * zone takes the tzdata patches (#3084). A TZID value was turned into an
+ * instant with this runtime's own tzdata, so it is read back with the same
+ * data, which returns the feed's wall-clock time even where that data is
+ * stale. An unknown zone throws RangeError, as Intl did, so the event lands
+ * in the scrape's parse errors.
+ */
+function localParts(dt: DateWithTimeZone, fallbackTz?: string): { date: string; time: string } {
+  const tz = displayZone(dt, fallbackTz);
+  const local = localDateTimeInZone(dt, tz, { runtimeTzdata: tz === dt.tz });
+  if (!local) throw new RangeError(`Invalid time zone specified: ${tz}`);
+  return local;
+}
+
+/** Format a DateWithTimeZone as a YYYY-MM-DD date string in the event's original timezone. */
+function formatDate(dt: DateWithTimeZone, fallbackTz?: string): string {
   if (dt.dateOnly) {
     return dt.toISOString().split("T")[0];
   }
-  // Use the event's original timezone (or UTC fallback) to get the correct local date
-  const tz = dt.tz || "UTC";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(dt);
-  const y = parts.find((p) => p.type === "year")!.value;
-  const m = parts.find((p) => p.type === "month")!.value;
-  const d = parts.find((p) => p.type === "day")!.value;
-  return `${y}-${m}-${d}`;
+  return localParts(dt, fallbackTz).date;
 }
 
 /**
  * Format a DateWithTimeZone as HH:MM time string in the event's original timezone.
  * Returns undefined for date-only events.
  */
-function formatTime(dt: DateWithTimeZone): string | undefined {
+function formatTime(dt: DateWithTimeZone, fallbackTz?: string): string | undefined {
   if (dt.dateOnly) return undefined;
-  const tz = dt.tz || "UTC";
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(dt);
-  const h = parts.find((p) => p.type === "hour")!.value;
-  const m = parts.find((p) => p.type === "minute")!.value;
-  return `${h}:${m}`;
+  return localParts(dt, fallbackTz).time;
 }
 
 const mapsUrl = googleMapsSearchUrl;
@@ -612,11 +620,13 @@ async function fetchAndValidateIcsContent(
   url: string,
   fetchStart: number,
   allowEmptyBody: boolean,
+  useResidentialProxy: boolean,
 ): Promise<{ icsText: string; contentType: string | undefined } | { error: ScrapeResult }> {
   let contentType: string | undefined;
   try {
     const resp = await safeFetch(url, {
       headers: { "User-Agent": "HashTracks-Scraper" },
+      useResidentialProxy,
     });
 
     contentType = resp.headers.get("content-type") ?? undefined;
@@ -753,13 +763,15 @@ function buildRawEventFromVEvent(
   // branches below (the summary doesn't change within this event).
   const hasPlaceholderRun = hasPlaceholderRunNumber(summary);
 
-  const dateStr = formatDate(vevent.start);
+  const feedTz = config?.timezone;
+  const dateStr = formatDate(vevent.start, feedTz);
   // Tri-state: `undefined` = preserve, `null` = explicit clear (merge.ts only
   // writes startTime/endTime when the field is not `undefined`).
-  let startTime: string | null | undefined = formatTime(vevent.start);
+  let startTime: string | null | undefined = formatTime(vevent.start, feedTz);
   // endTime is HH:MM only, so cross-date DTEND values (overnight runs) are dropped.
   const endDt = vevent.end as DateWithTimeZone | undefined;
-  let endTime: string | null | undefined = endDt && formatDate(endDt) === dateStr ? formatTime(endDt) : undefined;
+  let endTime: string | null | undefined =
+    endDt && formatDate(endDt, feedTz) === dateStr ? formatTime(endDt, feedTz) : undefined;
   if (config?.ignoreEndTime) endTime = null;
   // endDate (#1560) — populated only for multi-day ALL-DAY VEVENTs (DTSTART
   // and DTEND both VALUE=DATE, spanning >1 day). RFC 5545 makes all-day DTEND
@@ -1069,7 +1081,12 @@ export class ICalAdapter implements SourceAdapter {
       : null;
 
     // Step 1: Fetch the ICS content
-    const fetchResult = await fetchAndValidateIcsContent(source.url, fetchStart, config?.allowEmptyBody ?? false);
+    const fetchResult = await fetchAndValidateIcsContent(
+      source.url,
+      fetchStart,
+      config?.allowEmptyBody ?? false,
+      config?.useResidentialProxy ?? false,
+    );
     if ("error" in fetchResult) return fetchResult.error;
 
     const { icsText, contentType } = fetchResult;

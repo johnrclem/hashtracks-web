@@ -14,6 +14,7 @@
 
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { guardScriptWrites } from "@/lib/tzdata-guard";
 
 interface MergePair {
   /** Record to DELETE (empty duplicate) */
@@ -95,7 +96,7 @@ async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const { PrismaClient } = await import("../src/generated/prisma/client.js");
   const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
-  const prisma = new PrismaClient({ adapter });
+  const prisma = guardScriptWrites(new PrismaClient({ adapter }));
 
   console.log(dryRun ? "\n[DRY RUN] No changes will be made.\n" : "\n[LIVE] Merging duplicate kennels...\n");
 

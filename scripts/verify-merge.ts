@@ -1,12 +1,13 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { guardScriptWrites } from "@/lib/tzdata-guard";
 
 async function main() {
   const { PrismaClient } = await import("../src/generated/prisma/client.js");
   const adapter = new PrismaPg({
     connectionString: process.env.DATABASE_URL,
   });
-  const prisma = new PrismaClient({ adapter });
+  const prisma = guardScriptWrites(new PrismaClient({ adapter }));
 
   console.log("=== Merge Verification ===\n");
 

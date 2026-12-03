@@ -759,7 +759,13 @@ describe("buildEventFromSheetRow", () => {
   it.each([
     ["Bring a dry bag", undefined, "rejects instruction verb 'bring'"],
     ["Check the website for details", undefined, "rejects instruction verb 'check'"],
+    ["Formerly Alice; flying home the night before", undefined, "rejects hare-swap note 'formerly'"],
+    ["Covering for Bob", undefined, "rejects hare-swap note 'covering for'"],
+    ["Makeup trail for 8/17/26", undefined, "rejects reschedule note 'makeup trail for'"],
+    ["Make-up trail for the rained-out run", undefined, "rejects reschedule note 'make-up trail for'"],
+    ["Makeup Trail", "Makeup Trail", "keeps a theme that is just 'Makeup Trail'"],
     ["Halloween Hash", "Halloween Hash", "keeps legitimate title"],
+    ["Coverings Party", "Coverings Party", "keeps title that only starts with 'covering'"],
   ])("instruction-title guard: %s → %s (%s)", (titleInput, expected, _desc) => {
     const row = ["100", "3/11/26", "Alice", "Park", titleInput];
     const event = buildEventFromSheetRow(row, baseConfig, "https://example.com", "2026-03-11");

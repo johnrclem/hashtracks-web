@@ -71,11 +71,38 @@ const sfh3IcalConfig = {
   // The iCal feed is a rolling window (~3 months back); reconcile must not cancel
   // past runs that age out of it (118 wrongly cancelled by Nov 2026).
   upcomingOnly: true,
+  // DTEND is always DTSTART + 3h, a generator default: run pages give only a
+  // start time. It went stale when Agnews moved from 17:00 to 18:30 (#3131).
+  ignoreEndTime: true,
 };
 
 const sfh3KennelCodes = [
   "sfh3", "gph3", "ebh3", "svh3", "fhac-u", "agnews",
   "barh3", "marinh3", "fch3", "sffmh3", "vmh3", "mwh3", "262h3",
+];
+
+// ── SHARED PHOENIX CONFIG ──
+// Phoenix H3 (phoenixhhh.org): one calendar, served as an iCal feed and as the
+// Big Ass Calendar, lists every hash in the valley. First match wins (#3103):
+// Wrong Way before Hump, so a "Wrong Way #N: Hump …" theme stays Wrong Way, and
+// Hump before Throw Down, so "Hump D'Throwdown" stays Hump D. \bHump\b catches
+// "Hump Hash – Saltfire" / "One Last Hump for ’25"; FDTDD is the Friday-the-13th
+// hash; BASH titles are "<Month> Bash …". Everything else is a Phoenix H3 special.
+const phoenixKennelPatterns: Array<[string, string]> = [
+  [String.raw`^LBH\b|Lost Boobs`, "lbh-phx"],
+  ["Wrong Way", "wrong-way"],
+  [String.raw`Hump D|\bHump\b`, "hump-d"],
+  ["Dusk.*Down|FDTDD|Friday the 13th", "fdtdd"],
+  [String.raw`\bFull\b.*\bMoon\b`, "fmh3-phx"],
+  [String.raw`\bJHOT\b`, "jhot-phx"],
+  ["Throw ?down", "tdt-phx"],
+  [String.raw`\bPBR\b`, "pbr-phx"],
+  [String.raw`\bRising H3\b`, "rising-phx"],
+  [String.raw`(?:January|February|March|April|May|June|July|August|September|October|November|December)\b[^#]*\bBash\b|Free Beer Bash|Crank ?wank`, "bash-phx"],
+];
+const phoenixKennelCodes = [
+  "lbh-phx", "hump-d", "wrong-way", "fdtdd",
+  "ph3-phx", "fmh3-phx", "jhot-phx", "tdt-phx", "pbr-phx", "rising-phx", "bash-phx",
 ];
 
 // ── SHARED BRISTOL CONFIG (bristolhash.org.uk hosts three kennels) ──
@@ -269,7 +296,13 @@ export const SOURCES = [
         // #1891: BH3 events carry a "BH3:" title prefix and stash the run
         // number in the description ("BH #2805"). Strip the prefix; pull the
         // run number from the description. (Same precedent as Morgantown #1726.)
-        titleStripPatterns: [String.raw`^BH3:\s*`],
+        // #3155: Ballbuster H4 (B3H4) titles carry the kennel name ("Ballbuster H4 : no snow trail",
+        // "The Taco BellBuster (Ballbuster H4)"); the kennel is already shown.
+        titleStripPatterns: [
+          String.raw`^BH3:\s*`,
+          String.raw`^Ball\s*Buster\s+H4(?!\s*Trail\b)\s*[-:]?\s*`, // "Ballbuster H4 Trail[ #N]" stays whole
+          String.raw`\s*\(Ball\s*Buster\s+H4\)$`,
+        ],
         runNumberPatterns: [String.raw`BH\s*#\s*(\d+)`],
       },
       kennelCodes: ["boh3", "bobbh3", "beantown", "bos-moon", "pink-taco", "zigzag", "e4b"],
@@ -1173,13 +1206,15 @@ export const SOURCES = [
         // #2159: hares + venue live in the DESCRIPTION body, not structured
         // fields. The ai1ec WordPress export labels hares "Hares:" / "Hares~"
         // / "Hare:" and the venue "Where:" / "Start:" / "Location:" (inline) or
-        // a "Location\n<value>" heading (the #340 form).
-        harePatterns: ["(?:^|\\n)\\s*Hares?\\s*[:~]\\s*([^\\n]+)"],
+        // a "Location\n<value>" heading (the #340 form). #2941: newer posts put an
+        // emoji before the label ("🐇 HARES:", "📍 WHERE:"), so allow a short
+        // non-word prefix.
+        harePatterns: [String.raw`(?:^|\n)[^\n\w]{0,8}Hares?\s*[:~]\s*([^\n]+)`],
         locationPatterns: [
-          "(?:^|\\n)\\s*Where:\\s*([^\\n]+)",
-          "(?:^|\\n)\\s*Start:\\s*([^\\n]+)",
-          "(?:^|\\n)\\s*Location:\\s*([^\\n]+)",
-          "(?:^|\\n)\\s*Location\\s*\\n\\s*([^\\n]+)",
+          String.raw`(?:^|\n)[^\n\w]{0,8}Where:\s*([^\n]+)`,
+          String.raw`(?:^|\n)[^\n\w]{0,8}Start:\s*([^\n]+)`,
+          String.raw`(?:^|\n)[^\n\w]{0,8}Location:\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*Location\s*\n\s*([^\n]+)`,
         ],
         cleanDescriptionLocation: true,
         // #2175: a `#TBD` placeholder run with a junk 03:02 DTSTART trips the
@@ -1343,13 +1378,49 @@ export const SOURCES = [
       // #2501 — Pinelake has no Hash Rego account; its joint trails with AH4 come
       // from the shared "AH4_PLH3" account, filed under ph3-atl like the Atlanta
       // Hash Board does (host-name alias in aliases.ts).
-      kennelCodes: ["bfm", "ewh3", "wh4", "gfh3", "ch3", "dch4", "dcfmh3", "flour-city", "oh3", "wsh3", "mrh3", "bfh3", "moa2h3", "nych3", "ggfm", "mosh3", "tkdh3", "ph3-atl", "t3h3-va"],
+      //
+      // Hash Rego link repair (docs/kennel-directory-mapping-review.md, R1):
+      // this map is THE list of scraped Hash Rego accounts. The discovery page
+      // records identity only and never adds or changes a link, and the seed
+      // prunes any link not listed here, so every scraped account belongs here.
+      // - ch3 is "ChiH3": Hash Rego's "CH3" is Charlotte, NC.
+      // - gfh3 is gone: Hash Rego's "GFH3" is Great Falls, MT, not Virginia
+      //   (kennel hidden by migration 20261119000000_hashrego_link_repair).
+      // - philly-h3 is "PhillyH3" (Philadelphia Hash House Harriers), not the
+      //   "Philly Events" account.
+      // - The rest of the second block were linked in prod by discovery
+      //   auto-matches and verified 2026-11-18; listing them here keeps a
+      //   reseed from deleting them.
+      // Routing (R4): each event is filed under the kennel its account maps to
+      // here, not the detail page's host display name. The display name is only
+      // a cross-check: if it resolves to a different kennel, the event is held
+      // and reported in a SOURCE_KENNEL_MISMATCH alert.
+      kennelCodes: [
+        "bfm", "ewh3", "wh4", "ch3", "dch4", "dcfmh3", "flour-city", "oh3", "wsh3", "mrh3", "bfh3", "moa2h3", "nych3", "ggfm", "mosh3", "tkdh3", "ph3-atl", "t3h3-va",
+        "noh3", "soco-h3", "mh3-wv", "chh3", "philly-h3", "gh3-gd", "hch3", "hellgate-h3", "hoboh3", "hoth3", "mobh3", "oxford-h3", "sembach-h3", "sgh3", "ssh3-wa", "sbh3-ph", "blhhh", "dsmh3", "vbfmh3",
+        "bh4", "clh3-sd", "ctrh3", "eph3", "fth3", "gatr-h3", "gsh3", "ih3", "jhav-h3", "lbh3", "mh3-tn", "pch3", "pfh3", "rch3", "rumson", "rvah3", "savh3", "sdh3", "summit", "tbh3-fl", "twh3",
+      ],
       kennelSlugMap: {
-        bfm: "BFMH3", ewh3: "EWH3", wh4: "WH4", gfh3: "GFH3",
-        ch3: "CH3", dch4: "DCH4", dcfmh3: "DCFMH3", "flour-city": "FCH3", oh3: "OregonH3",
+        bfm: "BFMH3", ewh3: "EWH3", wh4: "WH4",
+        ch3: "ChiH3", dch4: "DCH4", dcfmh3: "DCFMH3", "flour-city": "FCH3", oh3: "OregonH3",
         wsh3: "WSH3", mrh3: "MRH3", bfh3: "BFH3", moa2h3: "MoA2H3",
         nych3: "NYCH3", ggfm: "GGFMH3", mosh3: "MoSH3", tkdh3: "TKDH3",
         "ph3-atl": "AH4_PLH3", "t3h3-va": "T3H3",
+        noh3: "NOH3", "soco-h3": "SoCoH3", "mh3-wv": "MOTOWNH3", chh3: "CHH3", "philly-h3": "PhillyH3",
+        "gh3-gd": "GndH3", hch3: "HCH3", "hellgate-h3": "HellgateH3", hoboh3: "HOBO", hoth3: "HOTH3",
+        mobh3: "MOBH3", "oxford-h3": "OxfordH3", "sembach-h3": "SembachH3", sgh3: "SHH3", "ssh3-wa": "SouthH3",
+        "sbh3-ph": "SubicH3", blhhh: "TBLH3", dsmh3: "DSMH3", vbfmh3: "VBFMH3",
+        // Special events (docs/kennel-external-ids-plan.md section 5, PR C):
+        // accounts that post weekends, campouts and dress runs we didn't
+        // scrape. Each was confirmed against its kennel; lbh3 is "LBH3" and
+        // rvah3 is "RH3", the accounts that post. twh3's "TH3" is Tidewater.
+        // Held back: mh3-mn (No Wimps is 01-15 on the calendar, 01-16 on Hash
+        // Rego) and soh4 (its Holiday Party would overwrite the same-day trail).
+        bh4: "BigHumpH3", "clh3-sd": "CLH3", ctrh3: "CTrH3", eph3: "EPH3", fth3: "Foothill",
+        "gatr-h3": "GATRH3", gsh3: "GStrH3", ih3: "IH3", "jhav-h3": "jHavH3", lbh3: "LBH3",
+        "mh3-tn": "MemphisH3", pch3: "PCH3", pfh3: "PFH3", rch3: "RCH3-OH", rumson: "Rumson",
+        rvah3: "RH3", savh3: "SavH3", sdh3: "SDH3", summit: "SummitH3", "tbh3-fl": "TBH3",
+        twh3: "TH3",
       },
       // Per-day kennel attribution config (PR D.5). Patterns matched
       // against each day's section text in a multi-day event's
@@ -1367,6 +1438,12 @@ export const SOURCES = [
           // `\s*` allows zero spaces so this also covers the no-space form
           // "NYCH3" — no separate entry needed (Claude bot review).
           [String.raw`NYC\s*H3`, "nych3"],
+          // R6: the resolver no longer has a global regex list, so it reads
+          // these patterns for tags no code/name/alias settles. BFM's Hash
+          // Rego host name "Ben Franklin Mob H3" relied on the old global
+          // `ben franklin|bfm` rule. Anchored so a per-day section that only
+          // mentions BFM in passing isn't re-attributed.
+          [String.raw`^Ben Franklin Mob\b`, "bfm"],
         ],
       },
     },
@@ -1538,7 +1615,23 @@ export const SOURCES = [
       config: { upcomingOnly: true },
       kennelCodes: ["dh3-tx", "duhhh", "noduhhh", "fwh3", "yakh3"],
     },
-    // --- El Paso (1 Google Calendar) ---
+    // --- El Paso (2 Google Calendars) ---
+    // El Paso H3 calendar: added in prod through the admin UI (2026-03-05) and
+    // never seeded. Copied from prod 2026-11-20 so a reseed or fresh DB keeps it.
+    {
+      name: "El Paso Hash House Harriers GCal",
+      url: "elpasohash@gmail.com",
+      type: "GOOGLE_CALENDAR" as const,
+      trustLevel: 9,
+      scrapeFreq: "every_6h",
+      scrapeDays: 90,
+      config: {
+        calendarId: "elpasohash@gmail.com",
+        harePatterns: [String.raw`(?:^|\n)\s*WHO ARE THE HARES:\s*(.+)`],
+        defaultKennelTag: "EPH4",
+      },
+      kennelCodes: ["eph3"],
+    },
     {
       name: "BJH3 Google Calendar",
       url: "borderjumpersh3@gmail.com",
@@ -1638,7 +1731,9 @@ export const SOURCES = [
       // (includeAllDayEvents off).
       // futureHorizonDays: the kennel edits instances of a biweekly template
       // series in place; un-edited instances past ~3 months carry a stale
-      // "#760" run number. Real curated instances reach ~91 days ahead.
+      // "#760" run number. Real curated instances reach ~91 days ahead. Inside
+      // that window the adapter clears the template's number from un-edited
+      // ("Hares: ???") instances (#2994, clearTemplateRunNumbers).
       name: "Hill Country H3 Google Calendar",
       url: "i98lot5sfibirmdp9kjp8jn604@group.calendar.google.com",
       type: "GOOGLE_CALENDAR" as const,
@@ -1655,6 +1750,9 @@ export const SOURCES = [
         strictKennelRouting: true,
         skipPatterns: ["Miss Management", "Pub Call"],
         futureHorizonDays: 100,
+        // #2993: most titles omit the "#" ("Hill Country H3 Trail 650 WARNO").
+        // A sub-run ("Trail 399.1") is not run 399.
+        summaryRunNumberPatterns: [String.raw`^Hill Country H3 Trail\s+(\d{3,4})\b(?!\.\d)`],
       },
       kennelCodes: ["hch3", "hoth3", "hoth3-humpin"],
     },
@@ -2178,6 +2276,18 @@ export const SOURCES = [
       kennelCodes: ["ctrh3"],
     },
     // ===== FLORIDA =====
+    // BVD H3 calendar: added in prod through the admin UI (2026-03-10) and never
+    // seeded. Copied from prod 2026-11-20 so a reseed or fresh DB keeps it.
+    {
+      name: "BVD H3 (Melbourne, FL)",
+      url: "bvdhashhouseharriers@gmail.com",
+      type: "GOOGLE_CALENDAR" as const,
+      trustLevel: 8,
+      scrapeFreq: "every_6h",
+      scrapeDays: 90,
+      config: { defaultKennelTag: "BVDH3" },
+      kennelCodes: ["bvd-h3"],
+    },
     // --- API-based sources ---
     {
       name: "Miami H3 Meetup",
@@ -2442,35 +2552,11 @@ export const SOURCES = [
       kennelCodes: ["ah4", "ph3-atl", "bsh3", "sobh3", "whh3", "mlh4", "duffh3", "sluth3", "soco-h3"],
     },
     // --- Georgia Static Schedule sources ---
-    // Southern Comfort H3 (sch3-atl) has NO live enrichable source: it has no
-    // forum on board.atlantahash.com (the old `viewforum.php?f=3` returns "forum
-    // does not exist" — #2514; f=11 is the DISTINCT Southern Coven), no Meetup,
-    // no HashRego kennel feed, and no active Facebook page (verified 2026-07-06,
-    // #2515). Its only genuine homepage is onin.com/sc — a static club page with
-    // no hareline. So this stays a STATIC_SCHEDULE generator; the url points at
-    // the real (live) club page rather than the dead forum, and the description
-    // no longer sends users to a non-existent board section. Recurring audit
-    // alerts (dead-source-url / stale-default-title / source-coverage-gap /
-    // location-geodata-not-backfilled) are suppressed in the companion migration
-    // 20260706170000_atlanta_sch3_retarget_and_soco_suppression.
-    {
-      name: "SCH3 Static Schedule",
-      url: "https://onin.com/sc/",
-      type: "STATIC_SCHEDULE" as const,
-      trustLevel: 3,
-      scrapeFreq: "weekly",
-      scrapeDays: 90,
-      config: {
-        kennelTag: "sch3-atl",
-        rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR",
-        anchorDate: "2026-03-06",
-        startTime: "19:00",
-        defaultTitle: "SCH3 Biweekly Run",
-        defaultLocation: "Atlanta, GA",
-        defaultDescription: "Alternate Friday evening trail in southwest Atlanta. Club info at onin.com/sc.",
-      },
-      kennelCodes: ["sch3-atl"],
-    },
+    // Southern Comfort H3 (sch3-atl) was retired into SoCo (soco-h3), which the Atlanta
+    // Hash Board source above already covers (#2516, migration
+    // 20261130130000_retire_sch3_atl_into_soco): it never had a confirmed run, only
+    // STATIC_SCHEDULE projections. Its "SCH3 Static Schedule" source stays in prod as a
+    // disabled row and is no longer seeded; do not re-add it.
     // HMH3 + CUNT H3 ATL static-schedule sources: prior URLs were dead anchors
     // (`board.atlantahash.com#hmh3` / `#cunth3` — neither kennel has a dedicated
     // sub-forum on the phpBB board, verified by site-wide search returning
@@ -3735,9 +3821,17 @@ export const SOURCES = [
         // #2218: Kimchi's active recurring master is the bare placeholder
         // "Kimchi #" (no run number / hares / location until the kennel fills in
         // a per-week override). Substitute a readable trail name for the bare
-        // kennel-code/placeholder forms. Per-kennel keys leave pph4/dim-h3 alone.
-        defaultTitles: { "kimchi-h3": "Kimchi H3 Trail" },
+        // kennel-code/placeholder forms. Per-kennel keys leave dim-h3 alone.
+        defaultTitles: { "kimchi-h3": "Kimchi H3 Trail", pph4: "PPH4 Trail" },
         staleTitleAliases: { "kimchi-h3": ["Kimchi #", "Kimchi"] },
+        // #3059: a bare "PPH4" SUMMARY took the description's first sentence as
+        // its title ("Our great hare Vibrator will take you down…"); use the
+        // default title instead, and read the hare from that sentence.
+        preferDefaultTitleOverDescription: true,
+        harePatterns: [
+          String.raw`(?:^|\n)[^\n\w]{0,8}Hares?\s*:\s*(.+)`,
+          String.raw`\bour\s+(?:great\s+|fearless\s+)?hares?\s+([A-Z][\w'’-]*(?:\s+(?:&|and)\s+[A-Z][\w'’-]*)?)\s+will\b`,
+        ],
       },
       kennelCodes: ["pph4", "kimchi-h3", "dim-h3"],
     },
@@ -3826,7 +3920,12 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "demon-h3",
-        harePatterns: [String.raw`(?:^|\n)\s*WHO\s*\(?(?:hares?)?\)?\s*:?\s*(.+)`],
+        // #3120: besides "WHO (hares):", posts use "HARES:" / "🐰 Hares:" and,
+        // on moon hashes, "Wolves - <names>".
+        harePatterns: [
+          String.raw`(?:^|\n)\s*WHO\s*\(?(?:hares?)?\)?\s*:?\s*(.+)`,
+          String.raw`(?:^|\n)[^\n\w]{0,8}(?:Hares?|Wolves)\s*[-–:]\s*(.+)`,
+        ],
       },
       kennelCodes: ["demon-h3"],
     },
@@ -3852,15 +3951,10 @@ export const SOURCES = [
       scrapeFreq: "daily",
       scrapeDays: 90,
       config: {
-        kennelPatterns: [
-          ["^LBH\\b|Lost Boobs", "lbh-phx"],
-          ["Hump D", "hump-d"],
-          ["Wrong Way", "wrong-way"],
-          ["Dusk.*Down|FDTDD", "fdtdd"],
-        ],
-        defaultKennelTag: "wrong-way",
+        kennelPatterns: phoenixKennelPatterns,
+        defaultKennelTag: "ph3-phx",
       },
-      kennelCodes: ["lbh-phx", "hump-d", "wrong-way", "fdtdd"],
+      kennelCodes: phoenixKennelCodes,
     },
     // --- Phoenix (HTML Scraper — Big Ass Calendar) ---
     {
@@ -3883,21 +3977,16 @@ export const SOURCES = [
         // source" and was cancelled (89 in one scrape on 2026-11-05).
         // upcomingOnly clamps reconcile to future dates (reconcile.ts).
         upcomingOnly: true,
-        kennelPatterns: [
-          ["^LBH\\b|Lost Boobs", "lbh-phx"],
-          ["Hump D", "hump-d"],
-          ["Wrong Way", "wrong-way"],
-          ["Dusk.*Down|FDTDD", "fdtdd"],
-        ],
-        defaultKennelTag: "wrong-way",
+        kennelPatterns: phoenixKennelPatterns,
+        defaultKennelTag: "ph3-phx",
         // Two-Tier Hash Cash (#1349): detail pages carry a `Hash Cash:` line on
         // every event; promote it to Event.cost ONLY when it differs from these
-        // kennel standards. Hump D ($1) and LBH ($5) match their profile hashCash,
-        // so their per-event cost stays null. wrong-way/fdtdd have no seeded
-        // standard, so any cost on their pages surfaces verbatim.
-        kennelHashCash: { "hump-d": "$1", "lbh-phx": "$5" },
+        // kennel standards, which match each kennel's profile hashCash, so their
+        // per-event cost stays null. Kennels without a seeded standard surface
+        // any cost on their pages verbatim.
+        kennelHashCash: { "hump-d": "$1", "lbh-phx": "$5", "fmh3-phx": "$8", "jhot-phx": "$2", "pbr-phx": "$5" },
       },
-      kennelCodes: ["lbh-phx", "hump-d", "wrong-way", "fdtdd"],
+      kennelCodes: phoenixKennelCodes,
     },
     // --- Tucson (Google Calendar — per-kennel) ---
     {
@@ -4280,6 +4369,9 @@ export const SOURCES = [
       name: "Dayton H3 Events Calendar",
       url: "https://daytonhhh.org",
       type: "HTML_SCRAPER" as const,
+      // Retired (WS4, migration 20261125200000): the site dropped The Events Calendar;
+      // replaced by "Dayton H3 HashStats iCal" (replacedById set in the migration).
+      enabled: false,
       trustLevel: 8,
       scrapeFreq: "daily",
       scrapeDays: 180,
@@ -4289,6 +4381,29 @@ export const SOURCES = [
         upcomingOnly: true,
         haresFromOrganizers: true,
         runNumberFromTitle: true,
+      },
+      kennelCodes: ["dh3-oh"],
+    },
+    {
+      // Dayton H3 publishes its runs through hashstats.org since the 2026 site rebuild
+      // (daytonhhh.org /calendar/ links this feed). The feed writes UTC DTSTARTs with no
+      // TZID, so `timezone` reads them in Dayton's zone. Rolling window (#1681 → next
+      // few runs): the reconcile coverage guard protects runs that age off it.
+      name: "Dayton H3 HashStats iCal",
+      url: "https://hashstats.org/calendar.ics?k=dh3",
+      type: "ICAL_FEED" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 180,
+      config: {
+        defaultKennelTag: "dh3-oh",
+        // hashstats.org answers Vercel's datacenter IPs with Cloudflare's
+        // "Just a moment…" 403; a residential IP gets the feed.
+        useResidentialProxy: true,
+        timezone: "America/New_York",
+        titleStripPrefixAliases: ["Dayton H3"],
+        harePatterns: ["^Hares?:\\s*(.+)$"],
+        costPatterns: ["^Cost:\\s*(.+)$"],
       },
       kennelCodes: ["dh3-oh"],
     },
@@ -4367,10 +4482,14 @@ export const SOURCES = [
       name: "SCH4 HashStats",
       url: "https://hashingstats.com/SCH4",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): host down, D2 pause
+      enabled: false,
       trustLevel: 6,
       scrapeFreq: "weekly",
       scrapeDays: 20000,
       config: {
+        pausedReason: "hashingstats.com unreachable since 2026-11-04; hashstats.org has no listhashes2 API (D2). Recheck weekly.",
+        pausedAt: "2026-11-25",
         kennelSlugMap: { sch4: "SCH4" },
       },
       kennelCodes: ["sch4"],
@@ -4385,10 +4504,14 @@ export const SOURCES = [
       name: "QCH4 HashStats",
       url: "https://hashingstats.com/QCH4",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): host down, D2 pause
+      enabled: false,
       trustLevel: 6,
       scrapeFreq: "weekly",
       scrapeDays: 20000,
       config: {
+        pausedReason: "hashingstats.com unreachable since 2026-11-04; hashstats.org has no listhashes2 API (D2). Recheck weekly.",
+        pausedAt: "2026-11-25",
         kennelSlugMap: { qch4: "QCH4" },
       },
       kennelCodes: ["qch4"],
@@ -4397,10 +4520,14 @@ export const SOURCES = [
       name: "SWOT HashStats",
       url: "https://hashingstats.com/SWOT",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): host down, D2 pause
+      enabled: false,
       trustLevel: 6,
       scrapeFreq: "weekly",
       scrapeDays: 20000,
       config: {
+        pausedReason: "hashingstats.com unreachable since 2026-11-04; hashstats.org has no listhashes2 API (D2). Recheck weekly.",
+        pausedAt: "2026-11-25",
         kennelSlugMap: { "swot-h3": "SWOT" },
       },
       kennelCodes: ["swot-h3"],
@@ -4409,10 +4536,14 @@ export const SOURCES = [
       name: "LVH3 HashStats",
       url: "https://hashingstats.com/LVH3",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): host down, D2 pause
+      enabled: false,
       trustLevel: 6,
       scrapeFreq: "weekly",
       scrapeDays: 20000,
       config: {
+        pausedReason: "hashingstats.com unreachable since 2026-11-04; hashstats.org has no listhashes2 API (D2). Recheck weekly.",
+        pausedAt: "2026-11-25",
         kennelSlugMap: { "lvh3-cin": "LVH3" },
       },
       kennelCodes: ["lvh3-cin"],
@@ -4428,10 +4559,14 @@ export const SOURCES = [
       name: "SCH4BASH HashStats",
       url: "https://hashingstats.com/SCH4BASH",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): host down, D2 pause
+      enabled: false,
       trustLevel: 6,
       scrapeFreq: "weekly",
       scrapeDays: 20000,
       config: {
+        pausedReason: "hashingstats.com unreachable since 2026-11-04; hashstats.org has no listhashes2 API (D2). Recheck weekly.",
+        pausedAt: "2026-11-25",
         kennelSlugMap: { sch4bash: "SCH4BASH" },
       },
       kennelCodes: ["sch4bash"],
@@ -4741,14 +4876,14 @@ export const SOURCES = [
     },
     {
       name: "Taipei Hash Run List",
-      url: "https://www.taipeihash.com.tw/run_site.php",
+      url: "https://www.taipeihash.com.tw/runs",
       type: "HTML_SCRAPER" as const,
       trustLevel: 6,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      // run_site.php is a rolling ~6-month window (current + 3 future + ~23
-      // history rows). upcomingOnly keeps reconcile.ts from false-CANCELLing the
-      // history rows as they age off the page (they still ingest on first scrape).
+      // /runs (Nov 2026 rebuild; run_site.php 301s here) shows this week, the
+      // next few runs and this year's past runs, so January drops last year's.
+      // upcomingOnly keeps reconcile.ts from false-CANCELLing runs as they age off.
       config: { upcomingOnly: true },
       kennelCodes: ["taipei-h3"],
     },
@@ -5099,6 +5234,20 @@ export const SOURCES = [
         // Not anchored: anchoring only accepts a leading code, so it loses #393. Socials
         // ("October Hash in Olten") carry no "#", so they stay unnumbered.
         extractRunNumber: true,
+      },
+      kennelCodes: ["bsh3-ch"],
+    },
+    {
+      name: "Basel-Stadt H3 Hareline",
+      url: "https://basel.harrier.eu.org/hareline.php",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 6, // kennel's own site; Meetup (7) keeps title/venue precedence, this fills run numbers/times
+      scrapeFreq: "daily",
+      scrapeDays: 365, // recent + forward window only; 1996–2025 history is the one-shot backfill
+      config: {
+        // Past rows age out of the adapter's window; reconcile must not cancel them or the backfilled history.
+        upcomingOnly: true,
+        kennelTag: "bsh3-ch",
       },
       kennelCodes: ["bsh3-ch"],
     },
@@ -5538,11 +5687,13 @@ export const SOURCES = [
       name: "Kampong H3 Website",
       url: "https://kampong.hash.org.sg",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): hash.org.sg DNS outage
+      enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 90,
       // Fetch drops past runs; reconcile must not cancel them (Nov 2026 sweep).
-      config: { upcomingOnly: true },
+      config: { upcomingOnly: true, pausedReason: "hash.org.sg nameservers (ns*.temasek.net) do not resolve since 2026-11-19. Re-enable when DNS returns; recheck weekly.", pausedAt: "2026-11-25" },
       kennelCodes: ["kampong-h3"],
     },
 
@@ -5785,10 +5936,14 @@ export const SOURCES = [
       name: "Seletar H3 PWA",
       url: "https://sh3app.hash.org.sg/php/util/HashController.php",
       type: "HTML_SCRAPER" as const,
+      // Paused (WS4, migration 20261125200000): hash.org.sg DNS outage
+      enabled: false,
       trustLevel: 8,
       scrapeFreq: "daily",
       scrapeDays: 90,
       config: {
+        pausedReason: "hash.org.sg nameservers (ns*.temasek.net) do not resolve since 2026-11-19. Re-enable when DNS returns; recheck weekly.",
+        pausedAt: "2026-11-25",
         // The adapter fetches UPCOMING_SQL (hl_datetime >= CURDATE()), so it is
         // future-only. Without upcomingOnly the reconciler would cancel
         // sole-source CONFIRMED past events inside the now±90d window that the
@@ -5869,7 +6024,7 @@ export const SOURCES = [
     // --- St. Louis ---
     {
       name: "Big Hump H3 Hareline",
-      url: "http://www.big-hump.com/hareline.php",
+      url: "https://big-hump.com/hareline.html",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -6256,7 +6411,9 @@ export const SOURCES = [
         // optional "#". rejectTitleHareThemeSuffix drops theme captures like
         // "West Coast 4 seasons run".
         runNumberPatterns: [String.raw`^Run\s*(?:#\s*)?(\d+)\b`],
-        titleHarePattern: String.raw`^Run\s*(?:#\s*)?\d+\s*-\s*([^@]+?)\s*(?:@.*)?$`,
+        // #3028: "Run 2950 - Horse and Pitt : 4 seasons summer run with WCH3"
+        // puts the theme after " : " (and a venue after "@"); stop the hares there.
+        titleHarePattern: String.raw`^Run\s*(?:#\s*)?\d+\s*[-–]\s*([^@:]+?)\s*(?:[@:].*)?$`,
         rejectTitleHareThemeSuffix: true,
         // Alert fixes 2026-11-10: holiday gaps are posted as Monday rows titled
         // "NO RUN TODAY- see you on 24th for the Breakfast run!". (The 8
@@ -6334,7 +6491,7 @@ export const SOURCES = [
     // ─── Australia Phase 1b: Sydney + Adelaide + Gold Coast ───
     {
       name: "Sydney H3 Hareline",
-      url: "https://www.sh3.link/?page_id=9470",
+      url: "https://www.sh3.link/upcoming-runs/",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",

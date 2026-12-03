@@ -133,7 +133,7 @@ export async function runProfileOverrides(
   console.log(`\n=== ${scriptName} ===`);
   console.log(`Mode: ${execute ? "EXECUTE (will update DB)" : "DRY-RUN (read-only)"}\n`);
 
-  const pool = createScriptPool();
+  const pool = createScriptPool({ readOnly: !execute });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     let plannedUpdates = 0;

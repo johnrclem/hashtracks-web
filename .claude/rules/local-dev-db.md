@@ -20,7 +20,7 @@ This repo supports (and encourages) running a **local Postgres instance** that m
 
 - macOS with Homebrew
 - **Postgres 17** (must match Railway's major version — `pg_dump` refuses cross-version dumps)
-- Node 20 via `fnm`
+- Node 24 (`.nvmrc`) via `fnm`
 
 ## First-time setup
 
@@ -66,7 +66,7 @@ The worktree's `.env` is gitignored via the repo-wide `.gitignore` (`.env*.local
 **Verify the wrapper accepts it:**
 
 ```bash
-eval "$(fnm env)" && fnm use 20
+eval "$(fnm env)" && fnm use 24
 npm run prisma -- migrate status
 # Should show "Database schema is up to date!" and reference localhost
 ```
@@ -77,7 +77,7 @@ npm run prisma -- migrate status
 
 ```bash
 # Edit prisma/schema.prisma, then:
-eval "$(fnm env)" && fnm use 20
+eval "$(fnm env)" && fnm use 24
 npm run prisma -- migrate dev --name <descriptive_name>
 # Wrapper verifies localhost, then prisma generates the migration file
 # and applies it to the local DB. Review SQL, commit with schema change.
@@ -88,7 +88,7 @@ npm run prisma -- migrate dev --name <descriptive_name>
 The local copy drifts as Railway accumulates new events/scrapes. Refresh with a fresh dump:
 
 ```bash
-eval "$(fnm env)" && fnm use 20
+eval "$(fnm env)" && fnm use 24
 RAILWAY_URL=$(grep '^DATABASE_URL' /Users/johnclem/Developer/hashtracks-web/.env | sed 's/^DATABASE_URL=//' | tr -d '"')
 dropdb hashtracks_dev && createdb hashtracks_dev
 pg_dump --format=custom --no-owner --no-privileges "$RAILWAY_URL" -f /tmp/hashtracks-dump/railway-$(date +%Y%m%d).dump
@@ -100,7 +100,7 @@ npm run prisma -- migrate deploy
 ### Reset local DB (no Railway copy — pure schema)
 
 ```bash
-eval "$(fnm env)" && fnm use 20
+eval "$(fnm env)" && fnm use 24
 dropdb hashtracks_dev && createdb hashtracks_dev
 npm run prisma -- migrate deploy
 npx prisma db seed   # optional — seeds 390+ kennels, 265 sources, 225 regions

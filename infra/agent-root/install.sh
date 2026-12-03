@@ -52,12 +52,20 @@ if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then die "$ROOT is inside
 # directories, which vanish when that shell exits. When Node comes from one of those, keep the
 # directory it links to (fnm's installed version) instead.
 NODE_DIR=""
+is_dispatcher() {
+  local file="$1"
+  grep -q 'HashTracks gh dispatcher' "$file" 2>/dev/null
+}
 NODE_BIN="$(command -v node || true)"
 if [[ "$NODE_BIN" == *fnm_multishells* ]]; then NODE_DIR="$(readlink -f "$(dirname "$NODE_BIN")")"; fi
-# Any directory whose gh is an agent-root shim goes too (this root's, or an older install's).
-BASE_PATH="$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
+# Any directory whose gh is an agent-root shim or the dispatcher (step 6) goes too: the shim must
+# record the real gh, or shim -> dispatcher -> shim loops forever, minting a token each time.
+# The trailing newline matters: `read` drops a last line without one, which lost the last PATH
+# entry (Homebrew's, on the owner's Mac, so node and gh went missing).
+BASE_PATH="$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   [[ -z "$dir" || "$dir" == *fnm_multishells* ]] && continue
   [[ "$(basename "$(readlink -f "$dir/gh" 2>/dev/null)")" == agent-gh.sh ]] && continue
+  is_dispatcher "$dir/gh" && continue
   printf '%s\n' "$dir"
 done | paste -sd: -)"
 if [[ -n "$NODE_DIR" && ":$BASE_PATH:" != *":$NODE_DIR:"* ]]; then
@@ -73,15 +81,17 @@ on_base_path() {
 
 # 2. Scripts, the key and the config.
 REAL_GH="$(on_base_path gh || true)"
-[[ -n "$REAL_GH" && "$(basename "$(readlink -f "$REAL_GH")")" != agent-gh.sh ]] \
-  || die "couldn't find the real gh on PATH (brew install gh)"
+if [[ -z "$REAL_GH" || "$(basename "$(readlink -f "$REAL_GH")")" == agent-gh.sh ]] || is_dispatcher "$REAL_GH"; then
+  die "couldn't find the real gh on PATH (brew install gh)"
+fi
 [[ -x "$REAL_GH" ]] || die "gh isn't installed (brew install gh)"
 mkdir -p "$ROOT/bin" "$ROOT/.agent/gh-empty" "$ROOT/.claude"
 chmod 700 "$ROOT/.agent"
-install -m 755 "$SRC/bin/agent-gh.sh" "$SRC/bin/mint-token.sh" "$SRC/bin/check-root.sh" "$ROOT/bin/"
+install -m 755 "$SRC/bin/agent-gh.sh" "$SRC/bin/mint-token.sh" "$SRC/bin/check-root.sh" "$SRC/bin/sync-clone.sh" "$SRC/bin/merge-handoff.sh" "$ROOT/bin/"
 ln -sf agent-gh.sh "$ROOT/bin/gh"
 KEY_FILE="$ROOT/.agent/app.pem"
-install -m 600 "$KEY" "$KEY_FILE"
+# A re-install may pass the root's own copy of the key; install(1) refuses to copy a file onto itself.
+if [[ "$KEY" -ef "$KEY_FILE" ]]; then chmod 600 "$KEY_FILE"; else install -m 600 "$KEY" "$KEY_FILE"; fi
 umask 077
 write_config() {
   printf 'APP_ID=%s\nINSTALLATION_ID=%s\nKEY_FILE=%s\nREAL_GH=%s\nBOT_LOGIN=%s\nCLONES=%s\n' \
@@ -132,6 +142,18 @@ for clone in "${CLONES[@]}"; do
   git -C "$clone" config --local user.email "${BOT_ID}+${BOT}@users.noreply.github.com"
   echo "clone: $clone now pushes and commits as $BOT"
 done
+
+# 6. Claude Code starts each session's shell from a snapshot of the user's shell, and the snapshot
+#    sets PATH itself, so the settings' PATH (shim first) never applies. The settings' GH_CONFIG_DIR
+#    does. So a dispatcher goes where the snapshot's PATH finds it before Homebrew: ~/.local/bin/gh.
+#    It runs this root's shim when GH_CONFIG_DIR is an agent root's empty config, else the real gh.
+DISPATCHER="$HOME/.local/bin/gh"
+if [[ -e "$DISPATCHER" ]] && ! is_dispatcher "$DISPATCHER"; then
+  die "$DISPATCHER exists and isn't the HashTracks dispatcher; move it aside and re-run"
+fi
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$SRC/bin/gh-dispatcher.sh" "$DISPATCHER"
+echo "Installed the gh dispatcher at $DISPATCHER"
 
 "$ROOT/bin/check-root.sh" "$REPO/.claude/settings.json" || true
 cat <<EOF

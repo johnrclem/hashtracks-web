@@ -8,6 +8,10 @@ vi.mock("@/lib/archive-source", () => ({
   isArchiveSource: vi.fn().mockResolvedValue(false),
   kennelHasArchiveSource: vi.fn().mockResolvedValue(false),
 }));
+vi.mock("@/lib/hashrego-links", () => ({
+  HASHREGO_TAG_LINK_REFUSAL: "hash rego needs a slug",
+  isHashRegoSource: vi.fn().mockResolvedValue(false),
+}));
 vi.mock("@/lib/auth", () => ({
   getAdminUser: vi.fn(),
 }));
@@ -49,8 +53,8 @@ vi.mock("@/pipeline/scrape", () => ({
 
 vi.mock("@/pipeline/kennel-resolver", () => ({
   resolveKennelTag: vi.fn(),
+  resolveKennelTags: vi.fn(),
   clearResolverCache: vi.fn(),
-  mapKennelTag: vi.fn(() => null),
 }));
 
 vi.mock("next/cache", () => ({
@@ -58,9 +62,10 @@ vi.mock("next/cache", () => ({
 }));
 
 import { getAdminUser } from "@/lib/auth";
+import { isHashRegoSource } from "@/lib/hashrego-links";
 import { prisma } from "@/lib/db";
 import { scrapeSource } from "@/pipeline/scrape";
-import { resolveKennelTag, clearResolverCache } from "@/pipeline/kennel-resolver";
+import { resolveKennelTag, resolveKennelTags, clearResolverCache } from "@/pipeline/kennel-resolver";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import {
   acknowledgeAlert,
@@ -90,6 +95,7 @@ const mockSourceKennelFindMany = vi.mocked(prisma.sourceKennel.findMany);
 const mockSourceKennelCreate = vi.mocked(prisma.sourceKennel.create);
 const mockScrape = vi.mocked(scrapeSource);
 const mockResolve = vi.mocked(resolveKennelTag);
+const mockResolveTags = vi.mocked(resolveKennelTags);
 const mockClearCache = vi.mocked(clearResolverCache);
 const mockRegionFind = vi.mocked(prisma.region.findFirst);
 
@@ -417,7 +423,7 @@ describe("createAliasFromAlert", () => {
     mockAliasFind.mockResolvedValueOnce(null as never);
     mockAliasCreate.mockResolvedValueOnce({} as never);
     mockKennelFind.mockResolvedValueOnce({ shortName: "NYCH3" } as never);
-    mockAliasFindMany.mockResolvedValueOnce([{ alias: "NewKennel", kennelId: "kennel_1" }] as never);
+    mockResolveTags.mockResolvedValueOnce([{ matched: true, kennelId: "kennel_1" }]);
     mockAlertUpdate.mockResolvedValueOnce({} as never); // repair log update
     mockAlertUpdate.mockResolvedValueOnce({} as never); // auto-resolve update
 
@@ -429,6 +435,26 @@ describe("createAliasFromAlert", () => {
     expect(mockAlertUpdate.mock.calls[1][0].data).toEqual(
       expect.objectContaining({ status: "RESOLVED" }),
     );
+    // Asks the resolver, scoped to the alert's source
+    expect(mockResolveTags).toHaveBeenCalledWith(["newkennel"], "src_1");
+  });
+
+  it("keeps the alert open while another tag is still ambiguous (R6)", async () => {
+    mockAlertFind.mockResolvedValueOnce(
+      baseAlert({ context: { tags: ["NewKennel", "Full Moon"] } }) as never,
+    );
+    mockAliasFind.mockResolvedValueOnce(null as never);
+    mockAliasCreate.mockResolvedValueOnce({} as never);
+    mockKennelFind.mockResolvedValueOnce({ shortName: "NYCH3" } as never);
+    mockResolveTags.mockResolvedValueOnce([
+      { matched: true, kennelId: "kennel_1" },
+      { matched: false, kennelId: null, reason: "ambiguous", candidates: ["cfmh3", "fmh3-sd"] },
+    ]);
+    mockAlertUpdate.mockResolvedValueOnce({} as never); // repair log update
+
+    await createAliasFromAlert("alert_1", "NewKennel", "kennel_1", false);
+
+    expect(mockAlertUpdate).toHaveBeenCalledTimes(1); // repair log only
   });
 
   it("triggers rescrape when rescrapeAfter=true", async () => {
@@ -453,6 +479,15 @@ describe("createKennelFromAlert", () => {
 
   beforeEach(() => {
     mockRegionFind.mockResolvedValue({ id: "region_1", name: "NYC" } as never);
+  });
+
+  it("refuses a Hash Rego alert before creating a kennel", async () => {
+    mockAlertFind.mockResolvedValueOnce(baseAlert() as never);
+    vi.mocked(isHashRegoSource).mockResolvedValueOnce(true);
+
+    const result = await createKennelFromAlert("alert_1", "Siete Cerveza H3", kennelData, false);
+    expect(result).toEqual({ error: "hash rego needs a slug" });
+    expect(prisma.sourceKennel.create).not.toHaveBeenCalled();
   });
 
   it("returns error when unauthorized", async () => {
@@ -490,9 +525,7 @@ describe("createKennelFromAlert", () => {
     );
     mockKennelFindFirst.mockResolvedValueOnce(null as never); // uniqueness check
     mockKennelCreate.mockResolvedValueOnce({ id: "new_kennel_1" } as never);
-    mockKennelFindMany.mockResolvedValueOnce([
-      { id: "new_kennel_1", kennelCode: "testtag", shortName: "TestH3" },
-    ] as never);
+    mockResolveTags.mockResolvedValueOnce([{ matched: true, kennelId: "new_kennel_1" }]);
     mockSourceKennelCreate.mockResolvedValueOnce({} as never);
     mockAlertUpdate.mockResolvedValueOnce({} as never); // repair log
     mockAlertUpdate.mockResolvedValueOnce({} as never); // auto-resolve
@@ -514,6 +547,15 @@ describe("linkKennelToSource", () => {
     mockAuth.mockResolvedValueOnce(null as never);
     const result = await linkKennelToSource("alert_1", "NYCH3", false);
     expect(result).toEqual({ error: "Unauthorized" });
+  });
+
+  it("refuses a Hash Rego alert: a display-name tag is not an account slug", async () => {
+    mockAlertFind.mockResolvedValueOnce(baseAlert() as never);
+    vi.mocked(isHashRegoSource).mockResolvedValueOnce(true);
+
+    const result = await linkKennelToSource("alert_1", "Hash House Harriettes", false);
+    expect(result).toEqual({ error: "hash rego needs a slug" });
+    expect(prisma.sourceKennel.create).not.toHaveBeenCalled();
   });
 
   it("returns error when tag cannot be resolved", async () => {
@@ -558,10 +600,7 @@ describe("linkKennelToSource", () => {
     mockSourceKennelCreate.mockResolvedValueOnce({} as never);
     mockKennelFind.mockResolvedValueOnce({ shortName: "NYCH3" } as never);
     mockAlertUpdate.mockResolvedValueOnce({} as never); // repair log
-    // Batched auto-resolve reads kennels/aliases/sourceKennels via findMany.
-    mockKennelFindMany.mockResolvedValueOnce([
-      { id: "kennel_1", kennelCode: "nych3", shortName: "NYCH3" },
-    ] as never);
+    mockResolveTags.mockResolvedValueOnce([{ matched: true, kennelId: "kennel_1" }]);
     mockSourceKennelFindMany.mockResolvedValueOnce([{ kennelId: "kennel_1" }] as never);
     mockAlertUpdate.mockResolvedValueOnce({} as never); // auto-resolve
 
@@ -572,9 +611,11 @@ describe("linkKennelToSource", () => {
     expect(mockAlertUpdate.mock.calls[1][0].data).toEqual(
       expect.objectContaining({ status: "RESOLVED" }),
     );
-    // Only the initial tag resolution should hit resolveKennelTag;
-    // the per-tag loop has been replaced with batched findMany lookups.
+    // The repair lookup is scoped to the alert's source, so tags that only
+    // the source's kennelPatterns settle still resolve (R6).
     expect(mockResolve).toHaveBeenCalledTimes(1);
+    expect(mockResolve).toHaveBeenCalledWith("NYCH3", "src_1");
+    expect(mockResolveTags).toHaveBeenCalledWith(["nych3"], "src_1");
   });
 });
 

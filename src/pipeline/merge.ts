@@ -5,10 +5,11 @@ import type { RawEventData, MergeResult } from "@/adapters/types";
 import { parseUtcNoonDate } from "@/lib/date";
 import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from "@/lib/format";
 import { composeUtcStart } from "@/lib/timezone";
+import { isRecordNotFound } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
-import { resolveKennelTag, resolveKennelTags, clearResolverCache } from "./kennel-resolver";
+import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
-import { isPlaceholder, isThemelessPlaceholderTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
+import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
 import { levenshtein } from "@/lib/fuzzy";
@@ -142,6 +143,9 @@ function sanitizeRawFields(event: RawEventData): void {
   }
 }
 
+// "Pick-Up Hash!", or with a comment: "Pick Up Hash - it's you!", "Pick-up Hash (unless …)".
+const PICK_UP_HASH_RE = /^pick[\s-]?up\s+hash(?:[!.]*$|\s*[-–—(])/i;
+
 /**
  * Sanitize hares text: strip placeholders, truncate at boilerplate markers,
  * and cap length at 200 chars with smart truncation at last delimiter.
@@ -165,6 +169,10 @@ export function sanitizeHares(hares: string | undefined | null): string | null {
 
   // Reject single-character values (no real hash name is 1 char — likely a scraping artifact)
   if (h.length === 1) return null;
+
+  // #3158 BARH3 "Hare: Pick-Up Hash!": a pick-up hash has no set hare, the
+  // pack picks one on the day. A statement that there is no hare, not a name.
+  if (PICK_UP_HASH_RE.test(h)) return null;
 
   // #2392 Tacoma H3 — a bare 4-digit year leaked from an "… Analversary (1987)"
   // title parenthetical is never a hare name. Reject as an explicit clear.
@@ -418,6 +426,7 @@ const EVENT_CACHE_SELECT = {
   trailType: true,
   dogFriendly: true,
   prelube: true,
+  onAfter: true,
   sourceUrl: true,
   trustLevel: true,
   isSeriesParent: true,
@@ -454,6 +463,13 @@ interface MergeContext {
    *  once before the loop; updated in-place when `processNewRawEvent` creates a
    *  new RawEvent so duplicate fingerprints later in the same batch still resolve. */
   existingByFingerprint: Map<string, ExistingRawEventEntry>;
+  /** Snapshots of the canonical Events behind processed duplicates, read in one
+   *  query the first time `refreshExistingEvent` runs (Sentry JAVASCRIPT-NEXTJS-3:
+   *  was one `event.findUnique` per unchanged event, ~150 queries per scrape). */
+  duplicateEventSnapshots?: Map<string, DuplicateEventSnapshot>;
+  /** Events this batch has written through the non-duplicate path. Their
+   *  snapshots may be stale, so `refreshExistingEvent` re-reads them. */
+  eventsWrittenInBatch: Set<string>;
   /** Per-kennel event-cache + write buffers driving the #1287 batching
    *  (one `event.findMany` per kennel touched, one `kennel.updateMany` per
    *  kennel after the loop). Lazily populated by `ensureKennelEventCache`;
@@ -524,6 +540,19 @@ const RAW_EVENT_DEDUP_SELECT = {
 } as const satisfies Prisma.RawEventSelect;
 type ExistingRawEventEntry = Prisma.RawEventGetPayload<{ select: typeof RAW_EVENT_DEDUP_SELECT }>;
 
+/** Event fields `refreshExistingEvent` reads for a processed duplicate. */
+const DUPLICATE_EVENT_SELECT = {
+  id: true,
+  trustLevel: true,
+  date: true,
+  dateUtc: true,
+  timezone: true,
+  startTime: true,
+  status: true,
+  adminCancelledAt: true,
+} as const satisfies Prisma.EventSelect;
+type DuplicateEventSnapshot = Prisma.EventGetPayload<{ select: typeof DUPLICATE_EVENT_SELECT }>;
+
 /** Cap on `WHERE fingerprint IN (...)` size per query — keeps Postgres planner
  *  cost linear and stays well below the 65535 bind-parameter limit. Historical
  *  re-scrapes (e.g. SDH3 ~7649 events) chunk transparently. */
@@ -551,6 +580,47 @@ function precomputeFingerprints(
   return fingerprintByEvent;
 }
 
+/** Split ids into `IN (...)` lists of at most DEDUP_PREFETCH_CHUNK_SIZE. */
+function chunkIds(ids: string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += DEDUP_PREFETCH_CHUNK_SIZE) {
+    chunks.push(ids.slice(i, i + DEDUP_PREFETCH_CHUNK_SIZE));
+  }
+  return chunks;
+}
+
+/** Read, in one query per chunk, every canonical Event a processed duplicate
+ *  in this batch points at. */
+async function prefetchDuplicateEvents(
+  ctx: MergeContext,
+): Promise<Map<string, DuplicateEventSnapshot>> {
+  const ids = [
+    ...new Set(
+      [...ctx.existingByFingerprint.values()]
+        .filter((r) => r.processed && r.eventId)
+        .map((r) => r.eventId as string),
+    ),
+  ];
+  const rows = await Promise.all(
+    chunkIds(ids).map((chunk) =>
+      prisma.event.findMany({ where: { id: { in: chunk } }, select: DUPLICATE_EVENT_SELECT }),
+    ),
+  );
+  return new Map(rows.flat().map((row) => [row.id, row]));
+}
+
+/** The duplicate's canonical Event: from the batch prefetch, or a fresh read
+ *  when this batch already wrote it (or it was created after the prefetch). */
+async function loadDuplicateEvent(
+  eventId: string,
+  ctx: MergeContext,
+): Promise<DuplicateEventSnapshot | null> {
+  ctx.duplicateEventSnapshots ??= await prefetchDuplicateEvents(ctx);
+  const snapshot = ctx.duplicateEventSnapshots.get(eventId);
+  if (snapshot && !ctx.eventsWrittenInBatch.has(eventId)) return snapshot;
+  return prisma.event.findUnique({ where: { id: eventId }, select: DUPLICATE_EVENT_SELECT });
+}
+
 async function prefetchExistingByFingerprint(
   sourceId: string,
   fingerprints: string[],
@@ -562,12 +632,8 @@ async function prefetchExistingByFingerprint(
       select: RAW_EVENT_DEDUP_SELECT,
     });
   }
-  const chunks: string[][] = [];
-  for (let i = 0; i < fingerprints.length; i += DEDUP_PREFETCH_CHUNK_SIZE) {
-    chunks.push(fingerprints.slice(i, i + DEDUP_PREFETCH_CHUNK_SIZE));
-  }
   const results = await Promise.all(
-    chunks.map((chunk) =>
+    chunkIds(fingerprints).map((chunk) =>
       prisma.rawEvent.findMany({
         where: { sourceId, fingerprint: { in: chunk } },
         select: RAW_EVENT_DEDUP_SELECT,
@@ -577,31 +643,59 @@ async function prefetchExistingByFingerprint(
   return results.flat();
 }
 
-/** Resolve kennel data (name + region + coords + country + region centroid), using the per-batch cache to avoid N+1 queries. */
+const KENNEL_DATA_SELECT = {
+  id: true,
+  kennelCode: true, shortName: true, fullName: true, region: true,
+  latitude: true, longitude: true, country: true,
+  regionRef: { select: { centroidLat: true, centroidLng: true } },
+  aliases: { select: { alias: true } },
+} as const;
+
+type KennelDataRow = Prisma.KennelGetPayload<{ select: typeof KENNEL_DATA_SELECT }>;
+
+function toKennelCacheEntry(kennel: KennelDataRow | null): KennelCacheEntry {
+  return {
+    kennelCode: kennel?.kennelCode ?? "",
+    shortName: kennel?.shortName ?? "",
+    fullName: kennel?.fullName ?? null,
+    region: kennel?.region ?? "",
+    latitude: kennel?.latitude ?? null,
+    longitude: kennel?.longitude ?? null,
+    country: kennel?.country ?? "",
+    regionCentroidLat: kennel?.regionRef?.centroidLat ?? null,
+    regionCentroidLng: kennel?.regionRef?.centroidLng ?? null,
+    aliases: kennel?.aliases?.map((a) => a.alias) ?? [],
+  };
+}
+
+/** The source's linked kennels with the data merge needs, read with the source itself. */
+const LINKED_KENNELS_SELECT = {
+  select: { kennelId: true, kennel: { select: KENNEL_DATA_SELECT } },
+} as const;
+
+type LinkedKennel = { kennelId: string; kennel: KennelDataRow };
+
+/**
+ * Start a merge run for a source: reset the resolver, seed it with the linked
+ * kennels' codes, and return a kennel cache already holding their data. Both
+ * used to cost queries per kennel on every scrape (Sentry JAVASCRIPT-NEXTJS-3).
+ */
+function startSourceRun(sourceId: string, linked: LinkedKennel[]): Map<string, KennelCacheEntry> {
+  clearResolverCache();
+  primeSourceKennelCodes(sourceId, linked.map((l) => ({ id: l.kennelId, kennelCode: l.kennel.kennelCode })));
+  return new Map(linked.map((l) => [l.kennelId, toKennelCacheEntry(l.kennel)]));
+}
+
+/**
+ * Resolve kennel data (name + region + coords + country + region centroid),
+ * using the per-batch cache. Linked kennels are already in it (startSourceRun);
+ * any other kennel is read once.
+ */
 async function resolveKennelData(kennelId: string, ctx: MergeContext): Promise<KennelCacheEntry> {
   let cached = ctx.kennelCache.get(kennelId);
   if (cached === undefined) {
-    const kennel = await prisma.kennel.findUnique({
-      where: { id: kennelId },
-      select: {
-        kennelCode: true, shortName: true, fullName: true, region: true,
-        latitude: true, longitude: true, country: true,
-        regionRef: { select: { centroidLat: true, centroidLng: true } },
-        aliases: { select: { alias: true } },
-      },
-    });
-    cached = {
-      kennelCode: kennel?.kennelCode ?? "",
-      shortName: kennel?.shortName ?? "",
-      fullName: kennel?.fullName ?? null,
-      region: kennel?.region ?? "",
-      latitude: kennel?.latitude ?? null,
-      longitude: kennel?.longitude ?? null,
-      country: kennel?.country ?? "",
-      regionCentroidLat: kennel?.regionRef?.centroidLat ?? null,
-      regionCentroidLng: kennel?.regionRef?.centroidLng ?? null,
-      aliases: kennel?.aliases?.map((a) => a.alias) ?? [],
-    };
+    const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
+    cached = toKennelCacheEntry(kennel);
     ctx.kennelCache.set(kennelId, cached);
   }
   return cached;
@@ -762,18 +856,18 @@ async function refreshExistingEvent(
   const region = await resolveRegion(kennelId, ctx);
   const timezone = regionTimezone(region);
   const eventDate = parseUtcNoonDate(event.date);
-  const composedUtc = composeUtcStart(eventDate, event.startTime, timezone);
 
-  const existingEvent = await prisma.event.findUnique({
-    where: { id: existingEventId },
-    select: {
-      trustLevel: true,
-      dateUtc: true,
-      timezone: true,
-      status: true,
-      adminCancelledAt: true,
-    },
-  });
+  const existingEvent = await loadDuplicateEvent(existingEventId, ctx);
+  // Compose from the start time the event stores, not this raw's: the stored
+  // time may come from another source, and dateUtc must agree with what
+  // startTime shows (h5-hi showed 17:30 with a dateUtc of 03:15Z). Compose on
+  // the event's own date too: a cross-window match can move Event.date away
+  // from this raw's date. No stored time means nothing to compose.
+  const composedUtc = composeUtcStart(
+    existingEvent?.date ?? eventDate,
+    existingEvent?.startTime,
+    timezone,
+  );
   // Auto-restore cancelled events when source still returns them. Runs even
   // when we can't compose a dateUtc (scraped row has no startTime) — otherwise
   // processed=true duplicates for rows without startTime stay CANCELLED forever
@@ -790,13 +884,22 @@ async function refreshExistingEvent(
   const shouldRefreshDateUtc = !!composedUtc && isHigherOrEqualTrust && !isAlreadyCurrent;
   if (!shouldRestore && !shouldRefreshDateUtc) return;
 
-  await prisma.event.update({
-    where: { id: existingEventId },
-    data: {
-      ...(shouldRefreshDateUtc ? { dateUtc: composedUtc, timezone } : {}),
-      ...(shouldRestore ? { status: "CONFIRMED" as const } : {}),
-    },
-  });
+  try {
+    await prisma.event.update({
+      // existingEvent may be a snapshot read at the start of the batch, so an
+      // admin may have cancelled the event since. The where re-checks the lock.
+      where: { id: existingEventId, ...(shouldRestore ? { adminCancelledAt: null } : {}) },
+      data: {
+        ...(shouldRefreshDateUtc ? { dateUtc: composedUtc, timezone } : {}),
+        ...(shouldRestore ? { status: "CONFIRMED" as const } : {}),
+      },
+    });
+  } catch (err) {
+    if (shouldRestore && isRecordNotFound(err)) return;
+    throw err;
+  }
+  // A second raw for the same Event later in the batch must see this write.
+  ctx.eventsWrittenInBatch.add(existingEventId);
   if (shouldRestore) ctx.result.restored++;
 }
 
@@ -811,8 +914,8 @@ async function collectSkippedAndBlockedSamples(
   const needBlockedSamples = ctx.result.sampleBlocked && ctx.result.sampleBlocked.length < 3;
   if (!needSkippedSamples && !needBlockedSamples) return;
 
-  const { kennelId: resolvedId, matched: resolvedMatch } =
-    await resolveKennelTag(event.kennelTags[0], ctx.sourceId);
+  const resolution = await resolveKennelTag(event.kennelTags[0], ctx.sourceId);
+  const { kennelId: resolvedId, matched: resolvedMatch } = resolution;
 
   if (!resolvedMatch || !resolvedId) {
     if (needSkippedSamples) {
@@ -820,7 +923,7 @@ async function collectSkippedAndBlockedSamples(
         reason: "UNMATCHED_TAG",
         kennelTag: event.kennelTags[0],
         event,
-        suggestedAction: `Create kennel or alias for "${event.kennelTags[0]}"`,
+        suggestedAction: describeUnmatched(event.kennelTags[0], resolution),
       });
     }
   } else if (!ctx.linkedKennelIds.has(resolvedId)) {
@@ -884,10 +987,12 @@ async function resolveAndGuardKennel(
   event: RawEventData,
   ctx: MergeContext,
 ): Promise<string | null> {
-  const { kennelId, matched } = await resolveKennelTag(event.kennelTags[0], ctx.sourceId);
+  const resolution = await resolveKennelTag(event.kennelTags[0], ctx.sourceId);
+  const { kennelId, matched } = resolution;
 
   if (!matched || !kennelId) {
-    // Flag for review — leave unprocessed
+    // Flag for review — leave unprocessed. Ambiguous tags (2+ kennels, R6)
+    // take this path too; the sample names the competing kennels.
     if (!ctx.result.unmatched.includes(event.kennelTags[0])) {
       ctx.result.unmatched.push(event.kennelTags[0]);
     }
@@ -896,7 +1001,7 @@ async function resolveAndGuardKennel(
         reason: "UNMATCHED_TAG",
         kennelTag: event.kennelTags[0],
         event,
-        suggestedAction: `Create kennel or alias for "${event.kennelTags[0]}"`,
+        suggestedAction: describeUnmatched(event.kennelTags[0], resolution),
       });
     }
     return null;
@@ -1035,14 +1140,42 @@ export function resolveUpdatedTitle(
   if (incoming && !isReplaceableDefaultTitle(incoming, kennelData)) {
     return rewriteStaleDefaultTitle(incoming, kennelData.kennelCode, kennelData.shortName, kennelData.fullName, kennelData.aliases);
   }
+  // A "(Day N)" fallback loses only to a real title. Over an empty, default or
+  // older fallback title it wins, so an umbrella rename reaches every day.
+  if (
+    incoming
+    && isDayNumberFallbackTitle(incoming)
+    && (!existingTitle || isReplaceableDefaultTitle(existingTitle, kennelData))
+  ) {
+    return incoming;
+  }
   // A synthesized default carries the run number it was built with, so a run-number
   // correction must rebuild it ("Trail #2543" on run 2544, #2811). Real titles stay.
-  const existingIsStaleDefault = !!runNumber && isReplaceableDefaultTitle(existingTitle, kennelData);
+  // A "(Day N)" fallback is a name, not a synthesized default: keep it.
+  const existingIsStaleDefault =
+    !!runNumber
+    && isReplaceableDefaultTitle(existingTitle, kennelData)
+    && !isDayNumberFallbackTitle(existingTitle ?? "");
   if (existingTitle && !isThemelessPlaceholderTitle(existingTitle) && !existingIsStaleDefault) {
     return rewriteStaleDefaultTitle(existingTitle, kennelData.kennelCode, kennelData.shortName, kennelData.fullName, kennelData.aliases);
   }
   const displayName = friendlyKennelName(kennelData.shortName, kennelData.fullName) || fallbackTag;
   return runNumber ? `${displayName} Trail #${runNumber}` : `${displayName} Trail`;
+}
+
+/**
+ * Whether a title is the "<umbrella> (Day N)" fallback the Hash Rego adapter
+ * gives later days of a multi-day event that have no name of their own
+ * (plan section 5.6, PR A). It is the only name such a day has, so a new event
+ * keeps it, but it must never replace another source's real per-day title, and
+ * a real title arriving later should replace it.
+ */
+export function isDayNumberFallbackTitle(title: string): boolean {
+  const trimmed = title.trim();
+  if (!trimmed.endsWith(")")) return false;
+  const open = trimmed.lastIndexOf(" (Day ");
+  if (open <= 0) return false;
+  return /^\d{1,2}$/.test(trimmed.slice(open + 6, -1));
 }
 
 /**
@@ -1064,6 +1197,7 @@ export function isReplaceableDefaultTitle(
 ): boolean {
   if (!title?.trim()) return true;
   if (isThemelessPlaceholderTitle(title)) return true;
+  if (isDayNumberFallbackTitle(title)) return true;
   const displayName = friendlyKennelName(kennelData.shortName, kennelData.fullName) || kennelData.kennelCode;
   if (!displayName) return false;
   const normalized = rewriteStaleDefaultTitle(
@@ -1078,6 +1212,27 @@ export function isReplaceableDefaultTitle(
   // trailing " #<run>" is a no-op on the bare default, so this one comparison
   // covers both.
   return normalized.replace(/\s+#\d+$/, "") === base;
+}
+
+/**
+ * Whether a title names only the kennel and a run number: "Agnews Run #1528",
+ * "SFH3 #2325", "26.2H3 Trail #7". sfh3.com's run pages give every unnamed run
+ * the "Run #N" form. Like the synthesized "<Kennel> Trail #N" default it names
+ * no theme, so in the enrich branch a lower-trust source's real name replaces
+ * it (#3130); another run-number-only title does not. Kept apart from
+ * isReplaceableDefaultTitle so a full update doesn't rewrite it to "Trail #N".
+ */
+export function isRunMarkerOnlyTitle(
+  title: string | null | undefined,
+  kennelData: TitleKennelData,
+): boolean {
+  if (!title?.trim()) return false;
+  return isKennelRunMarkerTitle(title, [
+    friendlyKennelName(kennelData.shortName, kennelData.fullName),
+    kennelData.shortName,
+    kennelData.kennelCode,
+    ...kennelData.aliases,
+  ], { requireNumber: true });
 }
 
 /**
@@ -1175,6 +1330,34 @@ function deduplicateAddressPrefix(location: string): string {
   return location;
 }
 
+const LOCATION_PLACEHOLDER_RE = /^(?:start\s+)?location\s+(?:tbd|tba|tbc)\.?$/i;
+
+function isLocationPlaceholder(value: string): boolean {
+  return LOCATION_PLACEHOLDER_RE.test(value);
+}
+
+// "[800 Race St](https://…)" → "800 Race St"; "Montgomery Park (https://…)" →
+// "Montgomery Park". The URL strip below would otherwise leave "](" or "(".
+const MARKDOWN_LINK_RE = /\[([^\]\n]{1,200})\]\(https?:\/\/[^\s)]*\)/g;
+const PAREN_URL_RE = / ?\(https?:\/\/[^\s()]*\)/g;
+// Rows stored before the two rules above end in a half link "[text](" or a bare
+// " (", which the coordinate strip in sanitizeLocation can also leave behind.
+const STORED_LINK_TAIL_RE = /\[([^\]\n]{1,200})\]\($/;
+const DANGLING_PAREN_RE = / ?\($/;
+
+/** #3124: drop links wrapped in parentheses or markdown, keeping their text. */
+function unwrapLocationLinks(location: string): string {
+  if (!location.includes("(")) return location;
+  return location
+    .replace(MARKDOWN_LINK_RE, "$1")
+    .replace(PAREN_URL_RE, "")
+    .replace(STORED_LINK_TAIL_RE, "$1")
+    // Also needed before the coordinate strip: "Renton (47.54, -122.09 (" only
+    // loses its coords once the trailing " (" is gone, and then leaves another.
+    .replace(DANGLING_PAREN_RE, "")
+    .trim();
+}
+
 /**
  * Sanitize location names: filter placeholders (TBA/TBD) and bare URLs.
  * Returns null for locations that are not meaningful display text. Accepts
@@ -1186,6 +1369,10 @@ export function sanitizeLocation(location: string | null | undefined): string | 
   let t = location.trim();
   if (!t) return null;
   if (isPlaceholder(t)) return null;
+  // "Start Location TBA" / "Location TBD" (Hash Rego and some calendars): a
+  // location-only placeholder, so it lives here rather than in isPlaceholder,
+  // which titles and hares share.
+  if (isLocationPlaceholder(t)) return null;
   // Strip embedded DMS coordinates (e.g., "Fort Misery, 34°08'52.8"N 112°22'05.6"W") — coords stored separately
   t = stripDMSFromLocation(t);
   // Filter "Online event" (Meetup/Calendar default for virtual events — not valid for hash runs)
@@ -1194,6 +1381,8 @@ export function sanitizeLocation(location: string | null | undefined): string | 
   if (/^registration\s*:/i.test(t)) return null;
   // Strip bare URLs (not useful as location names)
   if (/^https?:\/\/\S+$/.test(t)) return null;
+  t = unwrapLocationLinks(t);
+  if (!t) return null;
   // Strip trailing "(text/call/… for address)" CTA so geocoding stays clean (#831).
   t = stripTrailingContactCtaParen(t);
   if (!t) return null;
@@ -1206,6 +1395,7 @@ export function sanitizeLocation(location: string | null | undefined): string | 
     .replace(/^-?\d+\.\d{3,},\s*-?\d+\.\d{3,}[,\s]*/, "")
     // Strip trailing decimal coordinate pairs (e.g., ". 35.898606, -78.579631" or bare "35.898, -78.579")
     .replace(/[.,]?\s*-?\d+\.\d{3,},\s*-?\d+\.\d{3,}\s*$/, "")
+    .replace(DANGLING_PAREN_RE, "") // "Montgomery Park (", or "Renton (47.54, -122.09" after the coords go
     .replace(/\.\s*$/, "")  // clean up trailing period left behind
     // Strip instruction suffixes after em-dash or period ("— check Facebook for details")
 .replace(/(\s*[—–]|\.)\s*(?:check|see|visit|call|contact|email|for)\b.*/i, "")
@@ -1219,7 +1409,7 @@ export function sanitizeLocation(location: string | null | undefined): string | 
     .replace(/^,+|,+$/g, "")
     .trim()
     .replace(/,\s*([a-z]{2})$/i, (_, st: string) => `, ${st.toUpperCase()}`);
-  if (!cleaned || isPlaceholder(cleaned)) return null;
+  if (!cleaned || isPlaceholder(cleaned) || isLocationPlaceholder(cleaned)) return null;
   cleaned = deduplicateAddressPrefix(cleaned);
   // Deduplicate comma-separated segments (case-insensitive, keep first occurrence)
   const segments = cleaned.split(", ");
@@ -1428,7 +1618,7 @@ const FUZZY_LOCATION_DISTANCE = 8;
 // a phantom duplicate. Window chosen to cover observed corrections (#1613
 // MarinH3 +14d, #1648 Narwhal +4d) without colliding with annual recurrences
 // (#1643 OFH3 year-rollover is ~365d apart — handled by the adapter fix).
-const SAME_SOURCE_URL_DEDUP_WINDOW_DAYS = 30;
+export const SAME_SOURCE_URL_DEDUP_WINDOW_DAYS = 30;
 // 120 min: setup-day vs main-day in #886 diverges by 60 min (14:00 vs 15:00),
 // AM/PM ambiguity can shift 12h but title/location gates catch those, and
 // >2h dayparts are reliably distinct trails worth keeping split.
@@ -1654,6 +1844,7 @@ function eventScalarFields(event: RawEventData, kennelId: string, eventDate: Dat
     trailType: event.trailType,
     dogFriendly: event.dogFriendly,
     prelube: event.prelube,
+    onAfter: event.onAfter,
     sourceUrl: event.sourceUrl ?? null,
     trustLevel,
   };
@@ -1824,12 +2015,21 @@ async function findCanonicalMatch(
     // runNumber or a genuine title. A stub never stands as its own card beside
     // the real run.
     if (!existingEvent) {
+      // A "(Day N)" fallback names a day of a multi-day event: replaceable as a
+      // title, but never a content-free stub for identity matching.
+      const isContentFreeTitle = (title: string | null): boolean =>
+        isReplaceableDefaultTitle(title, kennelData) && !isDayNumberFallbackTitle(title ?? "");
+      // A series child ("Campout (Day 2)") is a real day of an event, never a
+      // content-free stub, even without hares.
       const rowIsPlaceholder = (e: (typeof sameDayEvents)[number]): boolean =>
-        e.runNumber == null && !e.haresText && isReplaceableDefaultTitle(e.title, kennelData);
+        e.runNumber == null
+        && !e.haresText
+        && e.parentEventId == null
+        && isContentFreeTitle(e.title);
       const incomingIsPlaceholder =
         event.runNumber == null
         && !sanitizeHares(event.hares)
-        && isReplaceableDefaultTitle(sanitizeTitle(event.title), kennelData);
+        && isContentFreeTitle(sanitizeTitle(event.title));
       if (incomingIsPlaceholder) {
         // Incoming stub → merge into the unique real sibling (prefer the
         // run-numbered one; fall back to a sole real row).
@@ -1970,9 +2170,6 @@ async function upsertCanonicalEvent(
   const region = kennelData.region;
 
   const timezone = regionTimezone(region);
-  const composedUtc = composeUtcStart(eventDate, event.startTime, timezone);
-  // Default to noon if no start time is provided, or composition fails
-  const dateUtc = composedUtc ?? eventDate;
 
   let targetEventId: string;
 
@@ -2095,6 +2292,12 @@ async function upsertCanonicalEvent(
       // `null`, which is not "implausible") still flows through.
       const effectiveStartTime = event.startTime !== undefined ? event.startTime : existingEvent.startTime;
       const skipInvertedEndTime = isImplausibleEndTime(effectiveStartTime, event.endTime);
+      // dateUtc must follow the start time this update leaves on the event.
+      // A raw with no startTime keeps the existing one (below), so composing
+      // from the raw alone reset dateUtc to UTC noon while startTime kept its
+      // value: 215 prod events showed 8 AM-ish times (2026-11-20). An explicit
+      // null clears the time, and noon is then right.
+      const updateDateUtc = composeUtcStart(eventDate, effectiveStartTime, timezone) ?? eventDate;
 
       const updated = await prisma.event.update({
         where: { id: existingEvent.id },
@@ -2168,6 +2371,9 @@ async function upsertCanonicalEvent(
           ...(event.prelube === undefined
             ? {}
             : { prelube: event.prelube ?? null }),
+          ...(event.onAfter === undefined
+            ? {}
+            : { onAfter: event.onAfter ?? null }),
           // endDate (#1560): multi-day series parents + standalone date-range
           // events. Tri-state: undefined preserve, string overwrite, "" / null
           // clear (single-day). String parses through parseUtcNoonDate so it
@@ -2183,7 +2389,7 @@ async function upsertCanonicalEvent(
           // recomputeCanonical for the new bucket. Same-day matches: `date`
           // unchanged, dateUtc/timezone refresh as before.
           ...(crossWindowMatch ? { date: eventDate } : {}),
-          dateUtc,
+          dateUtc: updateDateUtc,
           timezone,
           // Preserve first source's URL; subsequent sources get EventLinks
           sourceUrl: existingEvent.sourceUrl ?? event.sourceUrl,
@@ -2226,8 +2432,8 @@ async function upsertCanonicalEvent(
     // data set by the higher-trust primary source. Sanitizers that return
     // null (e.g. placeholder "TBD" values) are excluded from the payload so
     // we don't write null over null and trigger a redundant DB round-trip.
-    // dateUtc is intentionally NOT updated here — it stays at noon UTC by
-    // design (CLAUDE.md Appendix F.4); startTime is a display-only string.
+    // The only dateUtc write here is the recompose when this branch fills a
+    // missing startTime (#1654, below); the event keeps its date.
     else {
       const enrichData: Record<string, unknown> = {};
       if (!existingEvent.description && event.description) {
@@ -2253,8 +2459,12 @@ async function upsertCanonicalEvent(
       // #2130 / #2145 — backfill the title when the canonical holds only a
       // generic default/placeholder and this source carries a real run name
       // (the sheet's Theme / Headline column). Gated via isReplaceableDefaultTitle
-      // so a real, human-authored primary title is never clobbered.
-      if (event.title && isReplaceableDefaultTitle(existingEvent.title, kennelData)) {
+      // so a real, human-authored primary title is never clobbered. A
+      // run-number-only title ("Agnews Run #1528") counts as generic too, but
+      // only a real name replaces it (#3130).
+      const titleIsGeneric = isReplaceableDefaultTitle(existingEvent.title, kennelData)
+        || (isRunMarkerOnlyTitle(existingEvent.title, kennelData) && !isRunMarkerOnlyTitle(event.title, kennelData));
+      if (event.title && titleIsGeneric) {
         const newTitle = resolveUpdatedTitle(
           event.title,
           existingEvent.title,
@@ -2342,16 +2552,17 @@ async function upsertCanonicalEvent(
         enrichData.startTime = event.startTime;
         // #1654: keep dateUtc in sync with the newly-enriched startTime.
         // When the higher-trust primary lacks a startTime, dateUtc is
-        // initially set to noon-UTC (the eventDate fallback) and the upper
-        // branch's "dateUtc intentionally NOT updated here" comment keeps
-        // that stable on enrichment for non-time fields. But the moment we
+        // initially set to noon-UTC (the eventDate fallback), and enriching
+        // other fields leaves it there. But the moment we
         // backfill startTime, the noon-UTC anchor goes stale: the hareline
         // card formats `dateUtc` directly via formatTimeInZone (renders the
         // noon value), while the detail panel recomposes from startTime+tz
         // and renders the real time — producing the SeaMon Trail #556
         // card/detail mismatch (card 5:00 AM PDT vs. detail 5:30 PM PDT).
         // Recompose here so both render paths agree.
-        const enrichedComposed = composeUtcStart(eventDate, event.startTime, timezone);
+        // Compose on the event's own date: this branch never moves it, and a
+        // fuzzy-window match leaves it a day or two from this raw's (#3084).
+        const enrichedComposed = composeUtcStart(existingEvent.date ?? eventDate, event.startTime, timezone);
         if (enrichedComposed) {
           enrichData.dateUtc = enrichedComposed;
           // Always write timezone alongside dateUtc so the two stay in sync
@@ -2413,6 +2624,9 @@ async function upsertCanonicalEvent(
       }
       if (existingEvent.prelube == null && event.prelube != null) {
         enrichData.prelube = event.prelube;
+      }
+      if (existingEvent.onAfter == null && event.onAfter != null) {
+        enrichData.onAfter = event.onAfter;
       }
       // endDate (#1560) — lower-trust source can promote a single-day canonical
       // to multi-day when the higher-trust source omitted the range entirely.
@@ -2903,6 +3117,7 @@ type CanonicalCandidate = {
   trailType: string | null;
   dogFriendly: boolean | null;
   prelube: string | null;
+  onAfter: string | null;
   endDate: Date | null;
 };
 
@@ -2934,6 +3149,7 @@ const COMPLETENESS_TRUTHY_FIELDS: ReadonlyArray<
   "eventLabel",
   "trailType",
   "prelube",
+  "onAfter",
 ];
 
 export function completenessScore(e: Omit<CanonicalCandidate, "id" | "trustLevel" | "createdAt" | "status">): number {
@@ -3429,6 +3645,7 @@ function simulatedEventRow(
     trailType: f.trailType ?? null,
     dogFriendly: f.dogFriendly ?? null,
     prelube: f.prelube ?? null,
+    onAfter: f.onAfter ?? null,
     dateUtc: eventDate,
     timezone: null,
     locationName: sanitizeLocation(event.location),
@@ -3575,7 +3792,7 @@ async function processBackfillBatch(
   const result = emptyMergeResult();
   const source = await prisma.source.findUnique({
     where: { id: sourceId },
-    select: { trustLevel: true, type: true, archiveOnly: true, enabled: true, kennels: { select: { kennelId: true } } },
+    select: { trustLevel: true, type: true, archiveOnly: true, enabled: true, kennels: LINKED_KENNELS_SELECT },
   });
   if (!source) throw new Error(`Source not found: ${sourceId}`);
   if (!source.archiveOnly || source.enabled) {
@@ -3618,7 +3835,7 @@ async function processBackfillBatch(
 
   const valid = fingerprints.filter((f): f is string => f !== null);
   const prefetched = await prefetchExistingByFingerprint(sourceId, [...new Set(valid)]);
-  clearResolverCache();
+  const kennelCache = startSourceRun(sourceId, source.kennels);
   const batchDates = collectBatchDates(events.filter((_, i) => fingerprints[i] !== null));
   const linkedKennelIds = new Set(source.kennels.map((sk) => sk.kennelId));
   const ctx = createMergeContext({
@@ -3631,6 +3848,7 @@ async function processBackfillBatch(
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
+    kennelCache,
   });
 
   for (let i = 0; i < events.length; i++) {
@@ -3707,17 +3925,20 @@ function createMergeContext(args: {
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
+  /** Linked kennels' data from `startSourceRun`. */
+  kennelCache: Map<string, KennelCacheEntry>;
 }): MergeContext {
   return {
     sourceId: args.sourceId,
     trustLevel: args.trustLevel,
     sourceType: args.sourceType,
     linkedKennelIds: args.linkedKennelIds,
-    kennelCache: new Map(),
+    kennelCache: args.kennelCache,
     shortUrlCache: new Map(),
     geocodeCache: createGeocodeCache(),
     batchMatchedEvents: new Map(),
     existingByFingerprint: new Map(args.prefetched.map((r) => [r.fingerprint, r])),
+    eventsWrittenInBatch: new Set(),
     eventBatch: {
       dates: args.batchDates,
       sameDayByKennel: new Map(),
@@ -3807,7 +4028,7 @@ export async function processRawEvents(
         trustLevel: true,
         type: true,
         archiveOnly: true,
-        kennels: { select: { kennelId: true } },
+        kennels: LINKED_KENNELS_SELECT,
       },
     }),
     prefetchExistingByFingerprint(sourceId, uniqueFingerprints),
@@ -3816,7 +4037,7 @@ export async function processRawEvents(
   const sourceType: SourceType | null = source?.type ?? null;
   const linkedKennelIds = new Set((source?.kennels ?? []).map((sk) => sk.kennelId));
 
-  clearResolverCache();
+  const kennelCache = startSourceRun(sourceId, source?.kennels ?? []);
 
   // Skip events whose fingerprint precompute failed (their dates may be unparseable).
   const batchDates = collectBatchDates(events.filter((e) => fingerprintByEvent.has(e)));
@@ -3830,6 +4051,7 @@ export async function processRawEvents(
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,
+    kennelCache,
   });
 
   const seriesGroups = new Map<string, SeriesMember[]>();
@@ -3864,6 +4086,7 @@ export async function processRawEvents(
       }
 
       const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
+      if (targetEventId) ctx.eventsWrittenInBatch.add(targetEventId);
 
       if (targetEventId && event.seriesId) {
         const group = seriesGroups.get(event.seriesId) ?? [];

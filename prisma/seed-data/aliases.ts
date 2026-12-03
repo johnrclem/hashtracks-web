@@ -10,13 +10,13 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "queens-h3": ["Queens", "Queens Hash", "Queens H3", "Queens HHH", "Queens Hash House Harriers"],
     "lil": ["Long Island Lunatics", "LIL", "Long Island", "LI Hash", "Lunatics"],
     "bfm": ["Ben Franklin Mob", "BFM", "BFM H3", "BFMH3"],
-    "philly-h3": ["Philly Hash", "Philly H3", "Philadelphia H3", "Philadelphia Hash", "hashphilly"],
+    "philly-h3": ["Philly Hash", "Philly H3", "Philadelphia H3", "Philadelphia Hash", "hashphilly", "Philadelphia Hash House Harriers"],
     "bos-moon": ["Moon", "Moom", "Boston Moon", "Bos Moon", "Bos Moom", "Boston Moon H3", "Boston Moon Hash"],
     "pink-taco": ["Pink Taco", "Pink Taco Hash", "PT2H3", "Pink Taco Trotters"],
     "beantown": ["Beantown", "Beantown Hash", "Beantown City", "Beantown City H3", "Beantown City Hash"],
     "knick": ["Knick", "Knickerbocker", "Knickerbocker Hash"],
     "columbia": ["Columbia", "Columbia Hash"],
-    "ggfm": ["GGFM", "GGFM Hash"],
+    "ggfm": ["GGFM", "GGFM Hash", "Greater Gotham Full Moon Hash"],
     "harriettes-nyc": ["Harriettes", "Harriettes Hash", "Harriettes (NYC)", "Harriettes NYC"],
     "si": ["Staten Island", "SI", "SI Hash", "Staten Island Hash"],
     "drinking-practice-nyc": ["Drinking Practice", "NYC Drinking Practice", "NYC DP", "DP"],
@@ -49,8 +49,8 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     // taken (Minneapolis t3h3 / Wellington t3h3-nz); the adapter routes by
     // kennelCode so no bare alias is needed for ingest.
     "t3h3-va": ["Tuesday Tuesday Tuesday H3", "Tuesday Tuesday Tuesday Hash House Harriers", "Tuesday Hash Norfolk", "Tuesday, Tuesday, Tuesday"],
-    "hoboh3": ["HOBO H3", "HOBO Hash House Harriers"],
-    "vbfmh3": ["VB Full Moon H3", "Virginia Beach Full Moon H3", "VBFM H3"],
+    "hoboh3": ["HOBO H3", "HOBO Hash House Harriers", "Tidewater HOBO Hash House Harriers"],
+    "vbfmh3": ["VB Full Moon H3", "Virginia Beach Full Moon H3", "VBFM H3", "Virginia Beach Full Moon Hash House Harriers"],
     "mosh3": ["Men of Shenanigans H3", "Men of Shenanigans"],
     "tkdh3": ["TKDH3 Hash", "Tidewater Knuckledraggers Hash House Harriers", "Tidewater Knuckledraggers"],
     "7h4": ["7H4", "Seven Hills Hash", "Seven Hills", "7 Hills Hash"],
@@ -118,12 +118,12 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "shith3": ["SHIT H3", "S.H.I.T. H3", "So Happy It's Tuesday"],
     "cch3": ["Charm City", "Charm City Hash", "Charm City H3", "CCH3"],
     "w3h3": ["Wild and Wonderful Wednesday"],
-    "dch4": ["DC Harriettes", "DC Harriettes and Harriers", "Harriettes and Harriers"],
+    "dch4": ["DC Harriettes", "DC Harriettes and Harriers", "Harriettes and Harriers", "DC Harriettes and Harriers Hash House"],
     "wh4": ["White House Hash", "White House H3", "White House"],
     "bah3": ["Baltimore Annapolis", "Baltimore Annapolis Hash"],
     "mvh3": ["Mount Vernon Hash", "Mount Vernon H3", "Mount Vernon"],
     "ofh3": ["Old Frederick", "Old Frederick Hash"],
-    "dcfmh3": ["DC Full Moon", "DC Full Moon Hash"],
+    "dcfmh3": ["DC Full Moon", "DC Full Moon Hash", "DC Full mOOn Hash House Harriers"],
     "gfh3": ["Great Falls", "Great Falls Hash"],
     "dch3": ["DC Hash", "DC Hash House Harriers", "the Men's Hash"],
     "oth4": ["Over the Hump"],
@@ -185,7 +185,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     // ===== UK — CORNWALL =====
     "titsh3": ["TITs", "TITS", "Try it Thursdays", "Try It Thursdays H3", "TIT H3"],
     "wfh3": ["Wyre Forest H3", "WFHHH", "WFH3", "Wyre Forest Hash", "Wyre Forest Hash House Harriers"],
-    // Bare "SCH3" OMITTED — claimed by sch3-atl (Southern Comfort) + sch3-ca (Surf City).
+    // Bare "SCH3" belongs to sch3-ca (Surf City) alone since sch3-atl (Southern Comfort) was retired into soco-h3 (#2516).
     "sch3-gb": ["Steel City H3", "Steel City Hash House Harriers", "SCH3-GB"],
     // Bare "MH3" OMITTED — globally taken (Munich/Montreal/Minneapolis/Miami/Madrid/Memphis/Morgantown/Manila/Dubai).
     "mh3-gb": ["Manchester H3", "Manchester Hash House Harriers", "MH3-GB"],
@@ -212,7 +212,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "duhhh": ["Dallas Urban Hash", "DUHHH", "DUH H3", "Dallas Urban"],
     "noduhhh": ["NODUHHH", "North Dallas Hash", "North of Dallas Urban", "NoDUHHH"],
     "fwh3": ["Fort Worth Hash", "Fort Worth H3", "FWH3", "Ft Worth Hash"],
-    "yakh3": ["Yak Hash", "YAKH3", "YakH3", "DFW Yak Hash"],
+    "yakh3": ["Yak Hash", "YAKH3", "YakH3", "DFW Yak Hash", "Yak Hash House Harriers"],
     "sah3": ["San Antonio Hash", "San Antonio H3", "SAH3", "SA Hash"],
     "c2h3": ["Corpus Christi Hash", "Corpus Christi H3", "C2H3", "CC Hash"],
     "hch3": ["Hill Country H3", "HCH3", "Hill Country Hash", "Hill Country Hash House Harriers"],
@@ -261,8 +261,10 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "whh3": ["Wheelhopper Hash", "Wheelhopper H3", "Mountain Bike Hash"],
     "sluth3": ["SLUT Hash", "Short Lazy Urban Thursday"],
     "duffh3": ["DUFF Hash", "DUFF H3"],
-    "soco-h3": ["Southern Coven", "SoCo Hash", "SoCo H3"],
-    "sch3-atl": ["Southern Comfort Hash", "Southern Comfort H3", "SCH3 ATL", "SCH3"],
+    // Southern Comfort H3 (sch3-atl) was retired into SoCo (#2516): atlantahash.com lists them as one
+    // kennel ("SOCO, Southern Comfort"), and Hash Rego's "SoCoH3" account is named "Southern Comfort H3".
+    // Bare "SCH3" is not added here: it stays an alias of Surf City (sch3-ca).
+    "soco-h3": ["Southern Coven", "SoCo Hash", "SoCo H3", "Southern Comfort H3", "Southern Comfort Hash", "SCH3 ATL", "SoCoH3"],
     "hmh3": ["Hog Mountain Hash", "Hog Mountain H3"],
     "cunth3-atl": ["C U Next Tuesday", "CUNT Hash ATL"],
     "dsh3-atl": ["Dark Side Hash", "Dark Side H3", "DSH3 ATL"],
@@ -290,7 +292,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "ph4": ["Hump Hash", "Portland Hump Hash", "Portland Humpin Hash", "PH4", "Humpin Hash"],
     "stumph3": ["Stumptown Hash", "Stumptown H3", "StumpH3", "Stump"],
     "dwh3": ["Dead Whores Hash", "Dead Whores H3", "DWH3", "DWH"],
-    "oh3": ["Oregon Hash", "Oregon H3", "OH3", "OregonH3", "PDXGDRH3"],
+    "oh3": ["Oregon Hash", "Oregon H3", "OH3", "OregonH3", "Oregon Hash House Harriers"],
     "swh3-or": ["SWH3"],
     "tgif": ["TGIF Hash", "TGIF H3"],
     "salemh3": ["Salem Hash", "Salem H3", "SalemH3", "SH3 Salem"],
@@ -337,6 +339,13 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "hump-d": ["Hump D Hash", "Hump D H3", "HumpD"],
     "wrong-way": ["Wrong Way Hash", "Wrong Way H3", "Phoenix Wrong Way"],
     "fdtdd": ["From Dusk Till Down-Downs", "Dusk Till Down", "FDTDD"],
+    "ph3-phx": ["Phoenix Hash", "Phoenix HHH", "Phoenix Hash House Harriers"],
+    "fmh3-phx": ["Phoenix Full Moon Hash", "Phoenix Full Moon H3", "Phoenix FMH3"],
+    "jhot-phx": ["Just a Hash on Tuesday", "JHOT H3", "JHoT"],
+    "tdt-phx": ["Throwdown Thursday", "Thursday Throwdown", "Throw Down Thursday H3"],
+    "pbr-phx": ["Phoenix PBR Hash", "PBR Hash", "PBR H3"],
+    "rising-phx": ["Rising Hash", "Phoenix Rising H3"],
+    "bash-phx": ["Crank Wankers BASH", "Crankwankers Bike Hash", "Phoenix BASH"],
     "jhav-h3": ["jHavelina Hash", "jHavelina H3", "jHav", "Tucson Hash"],
     "mrhappy": ["Mr Happy's Hash", "Mr Happy's H3", "Mr Happy"],
     "pedalfiles": ["Pedal Files Hash", "Pedal Files H3", "Tucson Bike Hash"],
@@ -461,7 +470,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "vienna-fmh3": ["Vienna Full Moon", "Vienna Full Moon Hash", "Vindobona Full Moon", "Vienna FMH3", "VFMH3"],
 
     // ===== LOUISIANA =====
-    "noh3": ["NOH3", "New Orleans Hash", "New Orleans HHH", "New Orleans H3", "NOLA Hash"],
+    "noh3": ["NOH3", "New Orleans Hash", "New Orleans HHH", "New Orleans H3", "NOLA Hash", "New Orleans Hash House Harriers"],
     "voodoo-h3": ["Voodoo Hash", "Voodoo H3", "Voodoo HHH", "VoodooH3"],
 
     // ===== NETHERLANDS =====
@@ -507,7 +516,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "abqh3": ["ABQ H3", "ABQ Hash", "Albuquerque Hash", "Albuquerque HHH", "ABQHHH"],
 
     // ===== ALABAMA =====
-    "mrh3": ["MRH3", "Mutha Rucker", "Mutha Rucker H3", "Mutha Rucker Hash", "Mutha Rucker HHH"],
+    "mrh3": ["MRH3", "Mutha Rucker", "Mutha Rucker H3", "Mutha Rucker Hash", "Mutha Rucker HHH", "Mutha Rucker Hash House Harriers"],
     "gch3": ["GCH3", "Gulf Coast", "Gulf Coast H3", "Gulf Coast Hash", "Gulf Coast HHH"],
     "wsh3": ["WSH3", "Wandering Soul", "Wandering Soul H3", "Wandering Soul Hash", "Wandering Soul HHH"],
 
@@ -521,7 +530,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "thicch3": ["THICC", "THICC H3", "THICC Hash", "THICC HHH"],
 
     // ===== WEST VIRGINIA =====
-    "mh3-wv": ["MH3-US", "Morgantown H3", "Morgantown Hash", "Morgantown HHH", "MH3 Morgantown", "Mountaineer H3", "Morgantown Full Moon H3", "Morgantown Full Moon"],
+    "mh3-wv": ["MH3-US", "Morgantown H3", "Morgantown Hash", "Morgantown HHH", "MH3 Morgantown", "Mountaineer H3", "Morgantown Full Moon H3", "Morgantown Full Moon", "Morgantown Hash House Harriers"],
 
     // ===== ARKANSAS =====
     "lrh3": ["LRH3", "LRHHH", "Little Rock Hash", "Little Rock H3", "Little Rock HHH", "Little Rock Hash House Harriers"],
@@ -701,7 +710,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "mijash3": ["Mijas", "Mijas HHH", "MijasH3", "MH3 Spain", "Burro Hash", "Mijas Hash House Harriers"],
     // Madrid — 2nd Spain kennel (bare "MH3" omitted: collides with Memphis/Munich/Montreal/Miami/Minneapolis)
     "madrid-h3": ["Madrid H3", "Madrid Hash", "Madrid HHH", "Madrid Hash House Harriers"],
-    // France — bare "PH3" omitted (collides with ph3-my/pattaya-h3); bare "SCH3" omitted (collides with sch3-atl/sch3-ca)
+    // France — bare "PH3" omitted (collides with ph3-my/pattaya-h3); bare "SCH3" is sch3-ca (Surf City) only
     "paris-h3": ["Paris H3", "Paris Hash", "Paris Hash House Harriers"],
     "toulouse-h3": ["Toulouse H3", "Toulouse Hash House Harriers", "TH3-FR"],
     // Lyon — bare "LH3" OMITTED (maps to London H3 + Lakeland H3, a 3-way collision)
@@ -785,7 +794,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "ph3-sr": ["PH3-SR", "Paramaribo HHH", "Paramaribo Hash", "Paramaribo Hash House Harriers"],
     // bare "AH3" OMITTED — taken by Aloha / Amsterdam / Adelaide / Auckland.
     "abujah3": ["Abuja Hash", "Abuja HHH", "Abuja Hash House Harriers"],
-    "blhhh": ["BLHHH", "Big Lik HHH", "Big Lik Hash House Harriers", "Incirlik Hash"],
+    "blhhh": ["BLHHH", "Big Lik HHH", "Big Lik Hash House Harriers", "Incirlik Hash", "The Big Lik Hash House Harriers"],
     "hannover-h3": ["Hannover", "Hannover Hash House Harriers", "HANH3"],
     "mobh3": ["MOBH3", "Moon Over Barbados"],
     "bbh3": ["BBH3", "Barbados Bike", "Barbados Bike Hash"],
@@ -815,7 +824,8 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     // bare "BH3" OMITTED — Buffalo H3 owns it globally.
     "bicester-h3": ["Bicester Hash", "Bicester HHH", "BH3 Bicester"],
     "hwh3": ["HWH3", "High Wycombe Hash", "High Wycombe HHH", "Wycombe Hash"],
-    "oxford-h3": ["Oxford Hash", "Oxford HHH", "OxfordH3", "Oxford Hash House Harriers"],
+    // "Harrirers" (sic) is Hash Rego's own spelling of the host name; keep it.
+    "oxford-h3": ["Oxford Hash", "Oxford HHH", "OxfordH3", "Oxford Hash House Harriers", "Oxford Hash House Harrirers"],
     "newch3": ["NEW Cotswold H3", "N.E.W. Cotswold HHH", "NEWCH3", "Cotswold H3", "Cotswold Hash", "New Cotswold Hash House Harriers"],
     // bare "MH3"/"MVH3" OMITTED — taken (Munich/Montreal/…; Mount Vernon).
     "malvern-h3": ["Malvern Hash House Harriers", "Malvern H3", "Malvern HHH"],

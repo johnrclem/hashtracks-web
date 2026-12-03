@@ -4,7 +4,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getKennelPageEvents, countKennelPageEvents } from "@/lib/kennel-page-events";
 import { toSlug } from "@/lib/kennel-utils";
-import { formatSchedule, stripMarkdown } from "@/lib/format";
+import { formatSchedule, scheduleInSentence, stripMarkdown } from "@/lib/format";
 import { SCHEDULE_RULES_SELECT } from "@/lib/schedule-season";
 import { getOrCreateUser } from "@/lib/auth";
 import { Users } from "lucide-react";
@@ -23,11 +23,12 @@ import { KennelLogo } from "@/components/kennels/KennelLogo";
 import { TrailLocationMapClient } from "@/components/kennels/TrailLocationMapClient";
 import { EventTabs } from "@/components/kennels/EventTabs";
 import { RegionBadge } from "@/components/hareline/RegionBadge";
-import { getRegionColor, regionNameToSlug } from "@/lib/region";
+import { getRegionColor, regionNameToSlug, regionPath } from "@/lib/region";
 import { FadeInSection } from "@/components/home/HeroAnimations";
 import { buildKennelJsonLd, buildBreadcrumbJsonLd, safeJsonLd, kennelRobots } from "@/lib/seo";
 import { getCanonicalSiteUrl } from "@/lib/site-url";
 import { ShareButton } from "@/components/shared/ShareButton";
+import { kennelOutreachUrl } from "@/lib/outreach";
 import { eventEndMs } from "@/lib/event-filters";
 
 /**
@@ -78,7 +79,7 @@ export async function generateMetadata({
     parts.push(kennel.fullName);
   }
   const schedule = formatSchedule(kennel);
-  if (schedule) parts.push(`Runs ${schedule}`);
+  if (schedule) parts.push(`Runs ${scheduleInSentence(schedule)}`);
   if (kennel.foundedYear) parts.push(`Founded ${kennel.foundedYear}`);
   if (kennel.description) parts.push(stripMarkdown(kennel.description));
   const raw = parts.join(". ") || `${kennel.shortName} on HashTracks`;
@@ -136,7 +137,7 @@ export default async function KennelDetailPage({
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: "Kennels", url: `${baseUrl}/kennels` },
     ...(regionSlug
-      ? [{ name: kennel.region, url: `${baseUrl}/kennels/region/${regionSlug}` }]
+      ? [{ name: kennel.region, url: `${baseUrl}${regionPath(regionSlug)}` }]
       : []),
     { name: kennel.shortName, url: `${baseUrl}/kennels/${kennel.slug}` },
   ]);
@@ -144,11 +145,11 @@ export default async function KennelDetailPage({
   const [user, events, parentKennel, howWeKnow] = await Promise.all([
     getOrCreateUser(),
     getKennelPageEvents(kennel.id),
-    // Skip hidden parents — linking would 404. Card falls back to raw text.
+    // Hidden parents too: the card shows their name without a link (#3152).
     kennel.parentKennelCode
-      ? prisma.kennel.findFirst({
-          where: { kennelCode: kennel.parentKennelCode, isHidden: false },
-          select: { slug: true, shortName: true },
+      ? prisma.kennel.findUnique({
+          where: { kennelCode: kennel.parentKennelCode },
+          select: { slug: true, shortName: true, isHidden: true },
         })
       : Promise.resolve(null),
     // Evidence already came with the kennel; a failure renders the section empty.
@@ -362,7 +363,7 @@ export default async function KennelDetailPage({
                 isAuthenticated={!!user}
               />
               <ShareButton
-                url={`${baseUrl}/kennels/${kennel.slug}`}
+                url={kennelOutreachUrl(kennel.slug, "share", baseUrl)}
                 title={`${kennel.shortName} · HashTracks`}
               />
             </div>

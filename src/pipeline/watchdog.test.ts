@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
-import { fresh, MAC_MINI_ID, type AutomationSpec } from "@/lib/automation-registry";
+import { CRON_JOBS, fresh, MAC_MINI_ID, unlessBlocked, type AutomationSpec } from "@/lib/automation-registry";
 import type { NotifyResult, OwnerEmail } from "@/lib/notify";
 import type { GhIssue, OpsGithub } from "@/lib/ops-github";
 import {
+  blockedIds,
+  WATCHDOG_AUTOMATION,
   issueMarker,
   OPS_LABEL,
   runWatchdog,
@@ -62,8 +64,10 @@ class MemoryStore implements WatchdogStore {
   async loadStates() {
     return new Map([...this.rows].map(([k, v]) => [k, { ...v }]));
   }
-  async recordCheck(id: string, _verdict: string, detail: string) {
-    this.rows.get(id)!.detail = detail;
+  recordCheckCalls = 0;
+  async recordChecks(checks: Array<{ id: string; detail: string }>) {
+    this.recordCheckCalls++;
+    for (const { id, detail } of checks) this.rows.get(id)!.detail = detail;
   }
   private update(id: string, where: (r: StateRow) => boolean, data: Partial<StateRow>): StateRow | null {
     const row = this.rows.get(id);
@@ -110,6 +114,15 @@ class MemoryStore implements WatchdogStore {
     this.housekeepingRuns.push(now);
     return 0;
   }
+  /** Each finished run's `blockedAutomations`, as the route's run row stores it. */
+  runs: Array<{ at: Date; blockedAutomations: string }> = [];
+  async lastBlockedAt(ids: string[], since: Date) {
+    const out = new Map<string, Date>();
+    for (const run of this.runs.filter((r) => r.at >= since)) {
+      for (const id of blockedIds(run)) if (ids.includes(id)) out.set(id, run.at);
+    }
+    return out;
+  }
 }
 
 interface FakeIssue {
@@ -133,12 +146,29 @@ class FakeGithub implements OpsGithub {
     this.check();
     return this.issues
       .filter((i) => i.labels.includes(labels) && (state === "all" || (state === "open") === i.open))
-      .map((i) => ({ ...i, createdAt: T0, closedAt: null, pull: null }));
+      .map((i) => ({ ...i, createdAt: T0, closedAt: null, stateReason: null, pull: null }));
   }
   async listOpenPulls() {
     return [];
   }
+  async commitStatus() {
+    return null;
+  }
+  headChecksResult: { failing: string[]; pending: string[] } | Error = { failing: [], pending: [] };
+  async headChecks() {
+    if (this.headChecksResult instanceof Error) throw this.headChecksResult;
+    return this.headChecksResult;
+  }
+  async branchRuleCount() {
+    return 0;
+  }
   async listIssueComments() {
+    return [];
+  }
+  async issueClosers() {
+    return [];
+  }
+  async pullsUpdatedSince() {
     return [];
   }
   async createIssue({ title, body, labels }: { title: string; body: string; labels: string[] }) {
@@ -224,7 +254,9 @@ function harness(specs: AutomationSpec[]) {
     },
     tick: async (d: Date) => {
       now = d;
-      return runWatchdogExclusive(deps());
+      const result = await runWatchdogExclusive(deps());
+      if ("blockedAutomations" in result) store.runs.push({ at: d, blockedAutomations: result.blockedAutomations });
+      return result;
     },
     deps,
   };
@@ -503,6 +535,85 @@ describe("runWatchdog: verdicts that raise no alarm", () => {
     expect(h.store.rows.get("cron:rule-drift")!.status).toBe("OK");
     await h.tick(at(175));
     expect(h.store.rows.get("cron:rule-drift")!.status).toBe("OVERDUE");
+  });
+});
+
+describe("runWatchdog: after a blocked spell", () => {
+  // The implementer: blocked while 2 PRs wait; the owner labels one at hour 100.
+  function implementer() {
+    const state = { blocked: true };
+    const spec: AutomationSpec = {
+      id: "kennel-implementer",
+      label: "Kennel implementer",
+      host: "mac-mini",
+      cadence: "daily",
+      check: async (ctx) => {
+        const blocked = state.blocked ? "2 `onboarding-impl` PRs wait on the owner" : undefined;
+        // Its last PR was at T0, far past the 78 h window by hour 100.
+        return { expectations: [fresh("an onboarding-impl PR", T0, 78, unlessBlocked(ctx, blocked))], blockedOnOwner: blocked };
+      },
+    };
+    // A second desktop task that keeps producing, so the Mac itself isn't silent.
+    const other = controllable("ops-digest", 28, "mac-mini");
+    return { spec, state, other };
+  }
+
+  it("counts the gap from the last blocked run, so an unblock doesn't alarm at once (#3203)", async () => {
+    const { spec, state, other } = implementer();
+    const h = harness([spec, other.spec]);
+    for (let hour = 0; hour <= 100; hour++) {
+      other.output.lastSeen = at(hour);
+      await h.tick(at(hour));
+    }
+    expect(h.store.runs.at(-1)!.blockedAutomations).toBe(",kennel-implementer,");
+    // Blocked the whole time: the digest keeps seeing BLOCKED_ON_OWNER, never OK.
+    expect(h.store.rows.get("kennel-implementer")!.detail).toMatch(/^2 `onboarding-impl` PRs wait on the owner/);
+    state.blocked = false;
+    for (let hour = 101; hour <= 100 + 78; hour++) {
+      other.output.lastSeen = at(hour);
+      const run = await h.tick(at(hour));
+      expect(run).toMatchObject({ overdue: 0 });
+    }
+    expect(h.alarms.overdueEvents).toHaveLength(0);
+    expect(h.store.rows.get("kennel-implementer")!.detail).toMatch(/counted from when it was last blocked on the owner/);
+    // 78 h after the last blocked run (hour 100) with still no PR: now it's overdue.
+    other.output.lastSeen = at(179);
+    await h.tick(at(179));
+    expect(h.alarms.overdueEvents.map((e) => e.automation)).toEqual(["kennel-implementer"]);
+  });
+
+  it("reads its own run rows (the watchdog's CRON_JOBS id) and the stored list back", () => {
+    expect(CRON_JOBS.map((j) => j.id)).toContain(WATCHDOG_AUTOMATION);
+    expect(blockedIds({ blockedAutomations: ",audit-fixer,kennel-research," })).toEqual(["audit-fixer", "kennel-research"]);
+    expect(blockedIds({ blockedAutomations: "" })).toEqual([]);
+    expect(blockedIds(null)).toEqual([]);
+  });
+
+  it("forgets a blocked spell older than the longest window it could affect", async () => {
+    const { spec, state, other } = implementer();
+    const h = harness([spec, other.spec]);
+    other.output.lastSeen = at(0);
+    await h.tick(at(0));
+    state.blocked = false;
+    // 200 h later, still no PR and the spell long over: overdue, as before this change.
+    other.output.lastSeen = at(200);
+    await h.tick(at(200));
+    expect(h.alarms.overdueEvents.map((e) => e.automation)).toEqual(["kennel-implementer"]);
+  });
+
+  it("records every automation's check in one store call per run (Sentry NEXTJS-1F)", async () => {
+    const a = controllable("cron:audit", 26);
+    const b = controllable("cron:rule-drift", 174);
+    const h = harness([a.spec, b.spec]);
+    await h.tick(at(1));
+    expect(h.store.recordCheckCalls).toBe(1);
+  });
+
+  it("records no blocked automations when none is blocked", async () => {
+    const job = controllable("cron:audit", 26);
+    job.output.lastSeen = T0;
+    const h = harness([job.spec]);
+    expect(await h.tick(at(1))).toMatchObject({ blockedAutomations: "" });
   });
 });
 

@@ -76,6 +76,10 @@ export interface KennelSeed {
   longitude?: number;
   walkersWelcome?: boolean; // null/undefined = unknown; surfaces the "walkers welcome" badge
   dogFriendly?: boolean; // null/undefined = unknown; surfaces the "dog-friendly" badge
+  // Applied when the seed creates the kennel. An existing kennel's hidden flag
+  // is never null, so the seed's null-fill leaves it alone: change it with a
+  // data migration.
+  isHidden?: boolean;
 }
 
 export const KENNELS: KennelSeed[] = [
@@ -309,6 +313,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://bostonhash.com/about/kennels",
       instagramHandle: "bostonh3",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly",
+      hashCash: "$5 + 6-pack",
     },
     {
       kennelCode: "beantown", shortName: "Beantown", fullName: "Beantown City Hash House Harriers", region: "Boston, MA", hashCash: "$5", contactEmail: "HashCash@beantown.cityhash.org",
@@ -582,6 +587,9 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "1st Tuesday. $2 hash cash, 4 miles, 2 beers.", hashCash: "$2",
       description: "Monthly 1st Tuesday evening hash. $2 hash cash, ~4 mile trail, 2 beers, brief circle.",
+      foundedYear: 2015,
+      founder: "Snotcho Mama",
+      parentKennelCode: "wwh3",
     },
     {
       kennelCode: "rth3", shortName: "Ragtime H3", fullName: "Ragtime Hash House Harriers", region: "Chicago, IL",
@@ -697,6 +705,9 @@ export const KENNELS: KennelSeed[] = [
       website: "http://www.gfh3.org", foundedYear: 1982,
       scheduleNotes: "Wednesday 7:00 PM (Spring/Summer), Saturday 3:00 PM (Fall/Winter)",
       description: "Seasonal schedule: Wednesday evenings (spring/summer), Saturday afternoons (fall/winter). Est. 1982, 1400+ runs.",
+      // Hidden: no source. Hash Rego's "GFH3" account is Great Falls, MT, not
+      // this kennel (migration 20261119000000_hashrego_link_repair).
+      isHidden: true,
     },
     {
       kennelCode: "dch3", shortName: "DCH3", fullName: "DC Hash House Harriers", region: "Washington, DC",
@@ -814,6 +825,9 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Thursday", scheduleTime: "6:30 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Alternates Thursdays with FHAC-U",
       description: "Biweekly Thursday evening hash in the South Bay. Longer trails, more family-friendly. Alternates with FHAC-U.",
+      foundedYear: 1984,
+      founder: "Eron 'No Hands' Flory",
+      parentKennelCode: "svh3",
     },
     {
       kennelCode: "barh3", shortName: "BARH3", fullName: "Bay Area Rabble Hash", region: "San Francisco, CA",
@@ -1435,6 +1449,8 @@ export const KENNELS: KennelSeed[] = [
       latitude: 51.5558,
       longitude: -1.7797,
       // foundedYear / hashCash: not published on nwh3.net (2026-11-05) — omitted. No club crest on the site.
+      logoUrl: "/kennel-logos/nwh3.png",
+      contactEmail: "info@nwh3.net",
     },
     {
       kennelCode: "nwh3-moon",
@@ -1534,7 +1550,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/BerlinHashHouseHarriers/",
       mailingListUrl: "https://list.berlin-h3.eu/subscription/form",
       logoUrl: "/kennel-logos/berlinh3.png",
-      description: "Berlin's flagship weekly hash, running every Sunday afternoon since 1979. Run #2329+ and counting.",
+      description: "Berlin's flagship weekly hash, running every Sunday afternoon since 1979, plus a monthly Full Moon run on varying weekdays.",
       latitude: 52.52, longitude: 13.41,
     },
     {
@@ -2059,6 +2075,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly",
       description: "Weekly Sunday runs in Austin.",
       latitude: 30.27, longitude: -97.74,
+      twitterHandle: "austin_h3",
     },
     {
       kennelCode: "kawh3", shortName: "KAW!H3", fullName: "Keep Austin Weird Hash House Harriers", region: "Austin, TX",
@@ -2187,13 +2204,14 @@ export const KENNELS: KennelSeed[] = [
       latitude: 32.75, longitude: -97.33,
     },
     {
-      kennelCode: "yakh3", shortName: "YakH3", fullName: "Yak Hash House Harriers", region: "Dallas-Fort Worth, TX",
+      kennelCode: "yakh3", shortName: "YakH3", fullName: "Kayak Hash House Harriers", region: "Dallas-Fort Worth, TX",
       website: "http://www.dfwhhh.org", // NOSONAR — source has expired SSL
       scheduleDayOfWeek: "Sunday", scheduleTime: "12:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Seasonal kayak hash — paddle trails on DFW-area lakes (Grapevine Lake, Campion Trail canals). Roughly biweekly Sundays when in season; start time varies (noon to early afternoon).",
       hashCash: "BYOB",
-      description: "DFW-area kayak hash. A-to-A paddle trails on Grapevine Lake, the Campion Trail canals in Valley Ranch, and other Metroplex waterways. Bring a kayak, paddleboard, canoe, or anything that floats.",
+      description: "Kayak hash on the lakes, rivers and creeks around Dallas-Fort Worth, held occasionally on Thursdays and Sundays: day trips, overnight and multi-day trips. Most trips suit beginners.",
       latitude: 32.97, longitude: -97.07,
+      foundedYear: 2018,
     },
     // --- San Antonio ---
     {
@@ -2280,7 +2298,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Every other Saturday at 2 PM, year-round, around Killeen / Fort Cavazos / Temple / Belton.",
       scheduleRules: [
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-11-14", startTime: "14:00", label: "Biweekly Saturday", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-11-14", startTime: "14:00", displayOrder: 0 },
       ],
       foundedYear: 2001, // hch3.net/hashhistory.htm "founded the Hill Country H3 on 02 Feb 01"; Half-Mind #448 agrees
       logoUrl: "/kennel-logos/hch3.png", // self-hosted from hch3.net/images/HCH gunbunny patch.png; magic bytes confirmed PNG
@@ -2630,15 +2648,13 @@ export const KENNELS: KennelSeed[] = [
       description: "Monthly Wednesday hashing in Atlanta.",
     },
     {
+      // The former sch3-atl "Southern Comfort H3" was retired into this kennel (#2516,
+      // migration 20261130130000_retire_sch3_atl_into_soco): atlantahash.com lists one
+      // kennel, "SOCO, Southern Comfort: one Friday a month, 7:00 PM".
       kennelCode: "soco-h3", shortName: "SoCo", fullName: "Southern Coven Hash House Harriers", region: "Atlanta, GA",
-      scheduleFrequency: "Monthly", scheduleNotes: "3rd Friday.",
+      scheduleDayOfWeek: "Friday", scheduleTime: "7:00 PM", scheduleFrequency: "Monthly", scheduleNotes: "3rd Friday.",
       hashCash: "$10 / $15", foundedYear: 2023, // active since Jul 2023 (earlier than the shown first-run year)
       description: "Monthly Friday hashing in Atlanta.",
-    },
-    {
-      kennelCode: "sch3-atl", shortName: "Southern Comfort H3", fullName: "Southern Comfort Hash House Harriers", region: "Atlanta, GA",
-      scheduleDayOfWeek: "Friday", scheduleTime: "7:00 PM", scheduleFrequency: "Biweekly",
-      description: "Alternate Friday evening runs in Atlanta.",
     },
     {
       // #1585: move schedule out of scheduleNotes into structured fields.
@@ -2694,6 +2710,8 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$5",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       description: "Alternate Saturday runs in the Augusta area.",
+      foundedYear: 2012,
+      parentKennelCode: "sech3",
     },
     // --- Macon ---
     {
@@ -2714,7 +2732,9 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "w3h3-ga", shortName: "W3H3", fullName: "Wednesday Wednesday Wednesday H3", region: "Macon, GA",
       scheduleDayOfWeek: "Wednesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
-      description: "Weekly Wednesday evening runs in Macon.",
+      description: "Weekly Wednesday evening hash in Macon, except on the first Wednesday of the month. Trails are usually 2-5 miles with beer stops. Shares its website and mismanagement with sister kennel MGH4.",
+      website: "https://mgh4.com",
+      scheduleNotes: "Meet 6:30 PM, hare away 7:00 PM. No trail on the first Wednesday of the month (drinking practice at a local bar).",
     },
     // --- Columbus ---
     {
@@ -3292,6 +3312,7 @@ export const KENNELS: KennelSeed[] = [
     // Phoenix
     {
       kennelCode: "lbh-phx", shortName: "LBH", fullName: "Lost Boobs Hash House Harriers", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
       website: "https://www.phoenixhhh.org",
       logoUrl: "/kennel-logos/lbh-phx.png",
       scheduleDayOfWeek: "Monday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
@@ -3302,6 +3323,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "hump-d", shortName: "Hump D", fullName: "Hump D Hash House Harriers", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
       website: "https://www.phoenixhhh.org",
       logoUrl: "https://www.phoenixhhh.org/wp-content/uploads/2013/10/Hump_Logo_150x150.jpg",
       hashCash: "$1",
@@ -3319,6 +3341,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "wrong-way", shortName: "Wrong Way", fullName: "Phoenix Wrong Way Hash House Harriers", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
       website: "https://www.phoenixhhh.org",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "1st, 3rd, and 5th Saturday. 2 PM most of the year; 5 PM in summer (Jun–Sep).",
@@ -3337,10 +3360,101 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "fdtdd", shortName: "FDTDD", fullName: "From Dusk Till Down-Downs Hash", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
       website: "https://www.phoenixhhh.org",
       scheduleDayOfWeek: "Friday", scheduleTime: "6:30 PM", scheduleFrequency: "Irregular",
       scheduleNotes: "Friday the 13th only — convenes ~2-3 times per year whenever the calendar permits.",
       description: "Phoenix's Friday-the-13th-only hash. Convenes when the calendar permits — typically two to three times a year. \"The most evil hash in all of Phoenix\" with horror-movie-themed runs.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    // Phoenix H3 (phoenixhhh.org) runs the valley's hashes; the four above and the ones
+    // below share its calendar. Its specials (Red Dress Run, campouts, …) sit on the
+    // umbrella kennel, which is also both Phoenix sources' default (#3103).
+    {
+      kennelCode: "ph3-phx", shortName: "Phoenix H3", slug: "phoenix-h3", fullName: "Phoenix Hash House Harriers", region: "Phoenix, AZ",
+      website: "https://www.phoenixhhh.org",
+      foundedYear: 1988,
+      founder: "Wrong Way and Lazarus Arnold",
+      description: "The Phoenix Hash House Harriers, founded in October 1988 at North Mountain Park. It is the umbrella for the valley's hashes (Wrong Way, Hump D, LBH, Full Moon, JHOT and others); its specials, such as the Red Dress Run, campouts and anniversary hashes, are listed here.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    {
+      kennelCode: "fmh3-phx", shortName: "Phoenix Full Moon", slug: "phoenix-full-moon", fullName: "Phoenix Full Moon Hash", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
+      website: "https://www.phoenixhhh.org/?page_id=31",
+      scheduleFrequency: "Full Moon",
+      scheduleNotes: "On the night of the full moon, usually from a park. Hares away about 7 PM Sunday–Thursday. 21+.",
+      hashCash: "$8",
+      description: "Phoenix's full moon hash: a trail on the night of every full moon, usually starting at a park with hash beer before trail. $8 hash cash; first-time hashers are free.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    {
+      kennelCode: "jhot-phx", shortName: "JHOT", slug: "jhot", fullName: "Just a Hash on Tuesday", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
+      website: "https://www.phoenixhhh.org/?page_id=1240",
+      scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Biweekly",
+      scheduleNotes: "2nd & 4th Tuesdays. A to A, 2–4 miles with one beer near. 21+.",
+      // The calendar lists fewer runs than the schedule (7 in 14 months), so LOW.
+      scheduleRules: [
+        { rrule: "FREQ=MONTHLY;BYDAY=2TU", startTime: "18:30", confidence: "LOW", displayOrder: 0 },
+        { rrule: "FREQ=MONTHLY;BYDAY=4TU", startTime: "18:30", confidence: "LOW", displayOrder: 1 },
+      ],
+      foundedYear: 2013,
+      hashCash: "$2",
+      walkersWelcome: true,
+      description: "Phoenix's Tuesday evening hash, started in September 2013: 2nd and 4th Tuesdays, an A-to-A trail of 2–4 miles with one beer near. $2 goes to the hares.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    {
+      kennelCode: "tdt-phx", shortName: "Throw Down Thursday", slug: "throw-down-thursday", fullName: "Throw Down Thursday Hash", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
+      website: "https://www.phoenixhhh.org/?page_id=1572",
+      scheduleDayOfWeek: "Thursday", scheduleTime: "6:30 PM", scheduleFrequency: "Biweekly",
+      scheduleNotes: "2nd & 4th Thursdays, except when there is a full moon hash. 21+.",
+      // The calendar lists fewer runs than the schedule (6 in 15 months), so LOW.
+      scheduleRules: [
+        { rrule: "FREQ=MONTHLY;BYDAY=2TH", startTime: "18:30", confidence: "LOW", displayOrder: 0 },
+        { rrule: "FREQ=MONTHLY;BYDAY=4TH", startTime: "18:30", confidence: "LOW", displayOrder: 1 },
+      ],
+      foundedYear: 2013,
+      founder: "Sidewalk Slap",
+      description: "Phoenix's Thursday hash, started in 2013 by Sidewalk Slap: a non-stop trail with one hare, who carries the beer and flour, built to match the mileage of the Hump.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    {
+      kennelCode: "pbr-phx", shortName: "Phoenix PBR", slug: "phoenix-pbr", fullName: "Phoenix PBR Hash", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
+      website: "https://www.phoenixhhh.org",
+      scheduleDayOfWeek: "Friday", scheduleTime: "6:30 PM", scheduleFrequency: "Monthly",
+      scheduleNotes: "2nd Friday of the month. Meet 6:30 PM, hares off 6:45, pack away 7:00.",
+      scheduleRules: [
+        { rrule: "FREQ=MONTHLY;BYDAY=2FR", startTime: "18:30", confidence: "MEDIUM", displayOrder: 0 },
+      ],
+      hashCash: "$5",
+      description: "Phoenix's monthly Friday evening hash on the 2nd Friday, with Pabst Blue Ribbon as the beer. $5 hash cash, the same for virgins.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    {
+      kennelCode: "rising-phx", shortName: "Rising H3", slug: "rising-h3", fullName: "Rising Hash House Harriers", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
+      website: "https://www.phoenixhhh.org",
+      scheduleFrequency: "Irregular",
+      scheduleNotes: "Phoenix Rising FC home matches, often after a Wrong Way trail.",
+      description: "Phoenix hashers' social at Phoenix Rising FC home matches: they take over the south end of the stadium, often after a Wrong Way trail.",
+      latitude: 33.45, longitude: -112.07,
+    },
+    {
+      kennelCode: "bash-phx", shortName: "Crankwankers BASH", slug: "crankwankers-bash", fullName: "Phoenix Crank Wankers Bikes, Beer & Brunch Bike Hash", region: "Phoenix, AZ",
+      parentKennelCode: "ph3-phx",
+      website: "https://www.phoenixhhh.org/?page_id=131",
+      scheduleFrequency: "Monthly",
+      scheduleNotes: "2nd Sunday morning (Oct–May); 2nd Saturday evening (Jun–Sep). Bike hash of up to 15 miles. 21+.",
+      scheduleRules: [
+        { rrule: "FREQ=MONTHLY;BYDAY=2SA;BYMONTH=6,7,8,9", startTime: "17:00", label: "Summer (Jun–Sep)", validFrom: "06-01", validUntil: "09-30", confidence: "MEDIUM", displayOrder: 0 },
+        { rrule: "FREQ=MONTHLY;BYDAY=2SU;BYMONTH=1,2,3,4,5,10,11,12", startTime: "10:00", label: "Oct–May", validFrom: "10-01", validUntil: "05-31", confidence: "MEDIUM", displayOrder: 1 },
+      ],
+      hashCash: "Free (BYOB)",
+      description: "Phoenix's monthly bike hash: Bikes, Beer & Brunch on a flat route of up to 15 miles, finishing at a local spot for brunch. 2nd Sunday morning in winter, 2nd Saturday evening in summer.",
       latitude: 33.45, longitude: -112.07,
     },
     // Tucson
@@ -3386,6 +3500,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1991, hashCash: "$5",
       description: "Oahu's flagship weekly Saturday hash. Hashing in paradise since 1991.",
       latitude: 21.31, longitude: -157.86,
+      founder: "Ed 'Hazukashii' Howell (co-founders Scott 'Anal Farmer' Sheldon, Kip 'DOT' Carpenter)",
     },
     {
       // #644: Fool Moon H3 runs its own full-moon trails (own run numbering, e.g.
@@ -3997,7 +4112,8 @@ export const KENNELS: KennelSeed[] = [
       region: "Brussels", country: "Belgium",
       website: "https://divahhh.webnode.page/",
       logoUrl: "/kennel-logos/divahhh.avif",
-      scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Monthly",
+      // No scheduleDayOfWeek/scheduleTime: day and time vary (#2959), and a NULL would be refilled by the seed.
+      scheduleFrequency: "Monthly",
       scheduleNotes: "Brussels women's hash — 'Hash House Harriers who prefer the finer things in life.' Roughly monthly trails (day and time vary), often around the Forêt de Soignes, plus an annual 'bubbly weekend' away trip (2026: Carcassonne; past: Bairrada, Penina, Sekt, Cava, Prosecco, Champagne).",
       hashCash: "€10 members / €20 non-members", // HC prices on home runs; away/ski events were free
       walkersWelcome: true, // evidenced by run #39 "…- Walkers" split
@@ -4174,6 +4290,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1999,
       description: "St. Louis' primary hash kennel since 1999. Weekly Wednesday + biweekly Saturday trails. ~1,990 runs and counting.",
       latitude: 38.63, longitude: -90.20,
+      facebookUrl: "https://www.facebook.com/groups/BigHump",
     },
     {
       kennelCode: "stlh3", shortName: "STLH3", fullName: "St. Louis Hash House Harriers", region: "St. Louis, MO",
@@ -4222,8 +4339,8 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/AmsterdamH3",
       logoUrl: "https://ah3.nl/wp-content/uploads/2022/03/cropped-Amsterdam-original-192x192.png",
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:45 PM", scheduleFrequency: "Weekly",
-      hashCash: "€5",
-      description: "Amsterdam's weekly hash, usually Sundays at 14:45. Trails through parks, streets, and hidden gems, 6-10 km. Annual Canal Hash on boats through UNESCO canals.",
+      hashCash: "€7.50",
+      description: "Amsterdam's hash, running on the first and third weekend of each month (Saturday or Sunday afternoon, usually 15:00). Trails through parks, streets, and hidden gems, 6-10 km. Annual Canal Hash on boats through UNESCO canals.",
       latitude: 52.37, longitude: 4.90,
     },
     // FILTH H3 (Haarlem / Heemstede — greater-Amsterdam commuter belt) — HC batch
@@ -4343,7 +4460,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$7-8",
       contactEmail: "Fido@BrewCityH3.com",
       logoUrl: "https://static.wixstatic.com/media/5b98c7_0b8ba7cdd4114a479765ea7e0d64d4ea~mv2.png/v1/fill/w_657,h_534,al_c/5b98c7_0b8ba7cdd4114a479765ea7e0d64d4ea~mv2.png",
-      description: "Milwaukee's weekly Thursday evening hash. Trail #359+.",
+      description: "Milwaukee's weekly Thursday evening hash.",
       latitude: 43.04, longitude: -87.91,
     },
 
@@ -4575,6 +4692,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Saturdays at 2pm (1pm in winter). Tuesdays at 6pm year-round (CLiT). Full Moon trails on Wednesdays March-October at 6pm.",
       description: "Albuquerque's hash kennel. Saturday trails + Tuesday CLiT + monthly Full Moon Wednesdays.",
       latitude: 35.08, longitude: -106.65,
+      foundedYear: 1983,
+      founder: "Ray 'Vegemite' Cody (co-founder Dick 'Penile Anchor' Danforth)",
     },
 
     // ── Alabama ──
@@ -4996,7 +5115,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$25 drinkers / $15 non-drinkers",
       scheduleDayOfWeek: "Monday", scheduleTime: "7:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly Monday hash around Adelaide.",
-      description: "Adelaide's main mixed hash kennel in South Australia. Weekly Monday evening runs, currently around Run #2645+.",
+      description: "Adelaide's main mixed hash kennel in South Australia. Weekly Monday evening runs.",
       latitude: -34.9285, longitude: 138.6007,
     },
     {
@@ -5194,15 +5313,12 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "jb-h3", shortName: "JB H3", fullName: "Johor Bahru Hash House Harriers",
       region: "Johor Bahru, MY", country: "Malaysia",
       facebookUrl: "https://www.facebook.com/tjbhhh",
-      // #1942: the Saturday 17:00 slot has NO verifiable live provenance. The only
-      // source (facebook.com/tjbhhh) is login-walled and no Malaysian hash directory
-      // reachable from here lists JB H3's current cadence. Conflicting historical
-      // evidence points to Wednesday (a 2010 JBHHH circular + colahhh.blogspot.com,
-      // last updated 2012, both list Wednesday runs). Kept as Saturday 17:00 —
-      // accepted-as-documented (triage PR #1512) — until a Johor-area hasher or a
-      // logged-in FB session confirms the current day/time. Low priority.
-      scheduleDayOfWeek: "Saturday", scheduleTime: "5:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Saturday runs around Johor Bahru, just across the causeway from Singapore. Founded 1969.",
+      // #1942 / #2651: Wednesday, verified from facebook.com/tjbhhh run dates
+      // (29-Oct-2025, 12-Nov-2025, 13-May-2026, all Wednesdays). This is the
+      // original JBHHH. Matches the static source and migration
+      // 20261120130000_seed_drift_repair, which moved prod off the old Saturday.
+      scheduleDayOfWeek: "Wednesday", scheduleTime: "5:00 PM", scheduleFrequency: "Weekly",
+      scheduleNotes: "Weekly Wednesday evening runs around Johor Bahru, just across the causeway from Singapore. Founded 1969 (the original JBHHH).",
       foundedYear: 1969,
       description: "Founded in 1969 in Johor Bahru, JB H3 is the oldest hash kennel in Johor state. Located at the southern tip of peninsular Malaysia, just across the causeway from Singapore.",
       latitude: 1.4927, longitude: 103.7414,
@@ -5349,13 +5465,15 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Monthly",
       scheduleRules: [
         {
-          rrule: "FREQ=MONTHLY;BYDAY=1SA",
+          // #2651: 3rd Saturday (the original BYSETPOS=3 intent; 1SA came from a
+          // parser bug). Migration 20261120130000_seed_drift_repair moved prod.
+          rrule: "FREQ=MONTHLY;BYDAY=3SA",
           startTime: "15:00",
           label: "Monthly",
           displayOrder: 0,
         },
       ],
-      scheduleNotes: "1st Saturday of the month at 3:00 PM in the Sai Kung area. Founded 2019.",
+      scheduleNotes: "3rd Saturday of the month at 3:00 PM in the Sai Kung area. Founded 2019.",
       foundedYear: 2019,
       description: "Hong Kong's Sai Kung-area hash, founded in 2019. Monthly Saturday afternoon trails in the scenic eastern New Territories.",
       latitude: 22.3813, longitude: 114.2707,
@@ -5485,6 +5603,7 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "/kennel-logos/bfmh3.png",
       description: "Bangkok's monthly full moon hash, running on the Friday nearest to each full moon since Run #1 on 31 May 2004. BYO beer. Part of the bangkokhash.com network.",
       latitude: 13.76, longitude: 100.5,
+      facebookUrl: "https://www.facebook.com/bfmh3/",
     },
     {
       kennelCode: "s2h3", shortName: "S2H3", fullName: "Siam Sunday Hash House Harriers",
@@ -6714,7 +6833,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Every second Friday, late afternoon. All meets require prior registration.",
       scheduleRules: [
         // anchorDate = meet #77 (28 Aug 2026); the Diary's 25 Sep … 20 Nov dates follow this phase.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", anchorDate: "2026-08-28", label: "Fortnightly Friday" },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR", anchorDate: "2026-08-28" },
       ],
       hashCash: "BYOB", // /mush3-meets/: "Meets are BYOB … Food may be provided occasionally at a nominal cost"
       dogFriendly: true, // /mush3-meets/: "Dogs are also usually welcome, however please check in advance …"
@@ -7062,7 +7181,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM", scheduleFrequency: "Biweekly",
       scheduleRules: [
         // anchorDate 2026-09-20 = run #2209 (a confirmed fortnightly Sunday); INTERVAL=2 needs a phase anchor.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-09-20", label: "Fortnightly Sunday" },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-09-20" },
       ],
       foundedYear: 1981, // run #1500 = 30th anniversary, 22 Jan 2011 (kennel blog)
       hashCash: "£1.50 (visitors; members free)", // HC EventPriceForMembers 0 / NonMembers 1.5
@@ -7184,7 +7303,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [
         // MEDIUM: fortnightly since 2026-10-17 (10-17, 10-31, 11-14), but the phase shifted in Sep 2026.
         // anchorDate 2026-10-31 = a confirmed run; INTERVAL=2 needs a phase anchor.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", confidence: "MEDIUM", startTime: "17:00", anchorDate: "2026-10-31", label: "Fortnightly Saturday" },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", confidence: "MEDIUM", startTime: "17:00", anchorDate: "2026-10-31" },
       ],
       // hashCash omitted — HC "5 TL" is implausible for a run fee; foundedYear unverifiable.
       facebookUrl: "https://www.facebook.com/IncirlikH3/", // FB page "Incirlik Hash House Harriers"
@@ -7216,6 +7335,10 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "/kennel-logos/mobh3.png", // self-hosted from HC blob; magic bytes confirmed PNG
       scheduleFrequency: "Full Moon", scheduleTime: "7:00 PM", // full-moon cadence → Pass-2 FREQ=LUNAR LOW rule; no weekday
       description: "Moon Over Barbados H3 — the Barbados full-moon hash, running monthly on or near the full moon.",
+      foundedYear: 2001,
+      founder: "Francie 'China Brush' Ammon (co-founder Carlos 'Bandana' Freitas)",
+      parentKennelCode: "barbados-h3",
+      facebookUrl: "https://www.facebook.com/groups/256241394710860/",
     },
     {
       kennelCode: "bbh3", shortName: "Barbados Bike H3", fullName: "Barbados Bike H3",
@@ -7628,6 +7751,7 @@ export const KENNELS: KennelSeed[] = [
       description:
         "Weekly Tuesday-evening hash through the Chilterns countryside, starting from a pub within about 10 miles of High Wycombe. Long (~5 mi) and short (~3.4 mi) trails; dogs and walkers welcome. Running since 1991.",
       // hashCash: unpublished. lat/lng: omitted — the kennel roams between pubs.
+      founder: "Mike Gilby & Gill Gilby (co-founder Robin Higgons)",
     },
     {
       kennelCode: "newch3",
@@ -7737,7 +7861,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Biweekly",
       scheduleRules: [
         // INTERVAL=2 needs an anchor for phase: 2026-10-18 is Run 1096.
-        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-10-18", label: "Alternate Sundays", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", startTime: "11:00", anchorDate: "2026-10-18", displayOrder: 0 },
       ],
       description:
         "Chichester Hash House Harriers — a small group of runners and walkers hashing the South West Sussex " +
