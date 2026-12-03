@@ -115,7 +115,7 @@ Same base number on different dates (617/617A, 971/971G, 980/980A, 1628A/1628): 
 
 ## Source anomalies (keep verbatim; do not "fix")
 - Numbers out of date order: 499→500 (500 is 8 days earlier), 555/556, 666/667, 700/701,
-  776/777, 1009/1010, 1111/1112, 1218/1219, 1399/1400. Dates and weekdays are self-consistent,
+  776/777, 1009/1010, 1111/1112, 1218/1219, 1399/1400, 1500/1501. Dates and weekdays are self-consistent,
   and nothing pins a correction. This will trip a monotonic-number check; allowlist these.
 - Numbers absent from the page (37): 13, 16, 18, 38–40, 52, 59, 87, 89–91, 94–99, 101–106,
   400, 401, 434–436, 438, 456, 457, 740, 933, 934, 1007, 1008. Date gaps follow some of them.
