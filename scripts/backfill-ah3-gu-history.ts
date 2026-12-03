@@ -1,0 +1,40 @@
+/**
+ * One-shot historical backfill for Agana H3 (ah3-gu).
+ *
+ * The live source is a weekly static schedule with no hares or run names. This
+ * loads 107 frozen runs (2023-01-07 → 2024-12-28) from the two run tabs of the
+ * kennel's published "Receding Hareline" Google Sheet. The sheet stops there.
+ * Three rows have no run number (DH3, 2154b, 2175b: second or extra runs).
+ *
+ * Binds to "Agana H3 Static Schedule". Its reconcile window is 120 days
+ * (scrapeDays), so these rows are far outside it and are never cancelled.
+ *
+ *   Dry run:  npx tsx scripts/backfill-ah3-gu-history.ts
+ *   Apply:    BACKFILL_APPLY=1 npx tsx scripts/backfill-ah3-gu-history.ts
+ */
+import "dotenv/config";
+import { runBackfillScript } from "./lib/backfill-runner";
+import type { RawEventData } from "@/adapters/types";
+import history from "./data/ah3-gu-history.json";
+
+const LAST_SHEET_DATE = "2024-12-28";
+
+runBackfillScript({
+  sourceName: "Agana H3 Static Schedule",
+  kennelTimezone: "Pacific/Guam",
+  label: "Loading frozen Agana H3 (ah3-gu) receding-hareline history",
+  fetchEvents: async () => {
+    const events = history as RawEventData[];
+    if (events.length === 0) {
+      throw new Error("ah3-gu-history.json is empty — expected 107 frozen runs. Aborting.");
+    }
+    const late = events.filter((e) => e.date > LAST_SHEET_DATE);
+    if (late.length > 0) {
+      throw new Error(`ah3-gu-history.json has ${late.length} row(s) after ${LAST_SHEET_DATE}, past the sheet's end. Aborting.`);
+    }
+    return events;
+  },
+}).catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
