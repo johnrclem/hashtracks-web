@@ -24,7 +24,7 @@ describe("parseRecedingHareline", () => {
   const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
   const { events, droppedTypos, correctedTypos } = parseRecedingHareline(HARELINE);
 
-  it("keeps numbered meets with venue, socials with a title, drops cancelled rows and corrects year typos", () => {
+  it("keeps numbered and un-numbered meets, drops cancelled rows and corrects year typos", () => {
     expect(events.map((e) => [e.date, e.runNumber])).toEqual([
       ["2026-09-11", 78],
       ["2026-08-14", 76],
@@ -92,7 +92,7 @@ describe("un-numbered rows (#2956)", () => {
     expect(parse(date, details, hares)).toMatchObject({ title: undefined, location: details });
   });
 
-  // The other un-numbered rows on the live page, plus a special named after a beach.
+  // The other un-numbered rows on the live page, plus specials named after a beach.
   it.each([
     ["30.5.25", "Social", "Crowne Plaza Qurum"],
     ["12.4.25", "Intergulf", "EMB, SeaMan"],
@@ -103,6 +103,7 @@ describe("un-numbered rows (#2956)", () => {
     ["28.9.23", "Full Moon Beach Camp", "Social"],
     ["25.8.23", "Dhow, Bandar Khairan", "Social"],
     ["12.12.25", "Christmas Social at the Beach", "Social"],
+    ["13.12.25", "Walk along the beach", "Hike"],
   ])("keeps a special's Details as the title (%s %s)", (date, details, hares) => {
     expect(parse(date, details, hares)).toMatchObject({ title: details, location: undefined });
   });
