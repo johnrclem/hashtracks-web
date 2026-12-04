@@ -870,6 +870,17 @@ describe("groupEventsByDate", () => {
     ]);
   });
 
+  it("groups newest-first lists too, and one date split across two loaded pages", () => {
+    const e = (id: string, day: string) => ({ id, date: `2026-11-${day}T12:00:00.000Z` });
+    const firstPage = [e("p5", "27"), e("p4", "20")];
+    const nextPage = [e("p3", "20"), e("p2", "13")];
+    expect(groupEventsByDate([...firstPage, ...nextPage]).map((g) => [g.dateKey, g.events.map((x) => x.id)])).toEqual([
+      ["2026-11-27", ["p5"]],
+      ["2026-11-20", ["p4", "p3"]],
+      ["2026-11-13", ["p2"]],
+    ]);
+  });
+
   it("returns no groups for no events", () => {
     expect(groupEventsByDate([])).toEqual([]);
   });

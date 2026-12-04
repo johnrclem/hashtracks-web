@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { EventCard, type HarelineEvent } from "@/components/hareline/EventCard";
+import type { HarelineEvent } from "@/components/hareline/EventCard";
+import { EventCardsByDate } from "@/components/hareline/EventCardsByDate";
 import { Button } from "@/components/ui/button";
 import { loadKennelPageEvents } from "@/app/kennels/actions";
 import type { KennelPageTab } from "@/lib/kennel-page-events";
@@ -74,9 +75,7 @@ export function CollapsibleEventList({ kennelId, tab, initial, pageSize, default
 
   return (
     <div className="space-y-3">
-      {visible.map((event) => (
-        <EventCard key={event.id} event={event} density="medium" />
-      ))}
+      <EventCardsByDate events={visible} />
       <div className="flex flex-wrap items-center gap-2">
         {nextCount > 0 && (
           <Button variant="ghost" size="sm" className={LINK_BUTTON} onClick={showMore} disabled={loading}>
