@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip";
-import { formatTime, formatTimeRange, formatDateRange } from "@/lib/format";
+import { formatTime, formatTimeRange, formatDateRange, spansMultipleDays } from "@/lib/format";
 import { AttendanceBadge } from "@/components/logbook/AttendanceBadge";
 import type { AttendanceData } from "@/components/logbook/CheckInButton";
 import { RegionBadge } from "./RegionBadge";
@@ -379,9 +379,7 @@ export function EventCard({ event, density, onSelect, isSelected, attendance, hi
   // and never matched, so the same-day suppression guard was silently
   // unreachable.
   const isSeriesParent = event.isSeriesParent === true;
-  const endDay = event.endDate ? event.endDate.split("T")[0] : null;
-  const startDay = event.date.split("T")[0];
-  const hasDateRange = !!endDay && endDay !== startDay;
+  const hasDateRange = spansMultipleDays(event);
   const isMultiDay = isSeriesParent || hasDateRange;
   const childCount = event.childEvents?.length ?? 0;
   const rangeDisplay = isMultiDay ? formatDateRange(event.date, event.endDate) : displayDateStr;

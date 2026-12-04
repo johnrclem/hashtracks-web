@@ -207,6 +207,19 @@ export function formatDateLong(iso: string): string {
   });
 }
 
+/**
+ * Whether an event ends on a later day than it starts. Both dates are ISO
+ * strings (`toISOString()`), so the comparison is on their YYYY-MM-DD part.
+ */
+export function spansMultipleDays(event: { date: string; endDate?: string | null }): boolean {
+  return !!event.endDate && event.endDate.slice(0, 10) !== event.date.slice(0, 10);
+}
+
+/** Whether an event card shows a date range: a series parent, or an event that spans several days. */
+export function isMultiDayEvent(event: { date: string; endDate?: string | null; isSeriesParent?: boolean | null }): boolean {
+  return event.isSeriesParent === true || spansMultipleDays(event);
+}
+
 /** One calendar date's events, with its `formatDateLong` heading. */
 export interface DateGroup<T> {
   dateKey: string;

@@ -25,6 +25,8 @@ import {
   collectKennelWeekdays,
   collectKennelFrequencies,
   groupEventsByDate,
+  isMultiDayEvent,
+  spansMultipleDays,
 } from "./format";
 
 describe("formatTime", () => {
@@ -883,5 +885,22 @@ describe("groupEventsByDate", () => {
 
   it("returns no groups for no events", () => {
     expect(groupEventsByDate([])).toEqual([]);
+  });
+});
+
+describe("spansMultipleDays / isMultiDayEvent", () => {
+  const d = (day: string) => `2026-12-${day}T12:00:00.000Z`;
+
+  it("is true only when the event ends on a later day", () => {
+    expect(spansMultipleDays({ date: d("05"), endDate: d("07") })).toBe(true);
+    expect(spansMultipleDays({ date: d("05"), endDate: "2026-12-05T23:00:00.000Z" })).toBe(false);
+    expect(spansMultipleDays({ date: d("05"), endDate: null })).toBe(false);
+    expect(spansMultipleDays({ date: d("05") })).toBe(false);
+  });
+
+  it("counts a series parent as multi-day even without an end date", () => {
+    expect(isMultiDayEvent({ date: d("05"), isSeriesParent: true })).toBe(true);
+    expect(isMultiDayEvent({ date: d("05"), endDate: d("06"), isSeriesParent: false })).toBe(true);
+    expect(isMultiDayEvent({ date: d("05"), isSeriesParent: null })).toBe(false);
   });
 });

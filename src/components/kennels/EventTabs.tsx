@@ -33,6 +33,8 @@ export function EventTabs({ kennelId, upcoming, past, pageSize }: EventTabsProps
 
   return (
     <Tabs defaultValue={upcoming.total > 0 ? "upcoming" : "past"}>
+      {/* Parent heading for the cards' date headings (h3). */}
+      <h2 className="sr-only">Runs</h2>
       <TabsList variant="line" className="w-full justify-start border-b border-border/40 pb-0">
         {tabs.map(({ tab, label, Icon, page }) => (
           <TabsTrigger key={tab} value={tab} className="gap-1.5">
