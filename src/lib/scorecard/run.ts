@@ -17,6 +17,7 @@ import { DATED_CHECKS, type AutomatedCheckId, type Values } from "./config";
 import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, type DatedCheckResult, type Scorecard } from "./evaluate";
 import {
   autonomyMeasures,
+  darkKennelMeasures,
   errText,
   githubMeasures,
   gscMeasures,
@@ -134,6 +135,7 @@ export async function buildScorecard(
   const cp = checkpoint?.id ?? null;
   const values = Promise.all([
     sqlMeasures(process.env.OWNER_EMAIL),
+    darkKennelMeasures(),
     githubMeasures(deps.github, now),
     autonomyMeasures(deps.github, now),
     soft404Measure(deps.fetchImpl),

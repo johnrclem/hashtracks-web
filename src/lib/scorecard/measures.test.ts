@@ -9,9 +9,13 @@ import { isAgentOrWorkstreamPr } from "@/lib/ops-github";
 
 import { DISPLAY_EVENT_WHERE, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 
+import { DARK_KENNELS_2026_11, type DarkKennel } from "./dark-kennels-2026-11";
+
 import {
   autonomyMeasures,
   breakToCleared,
+  darkKennelMeasures,
+  darkKennelValues,
   githubMeasures,
   MANUAL_MEASURES,
   sqlMeasures,
@@ -271,3 +275,44 @@ describe("sqlMeasures (O6 paused, O11 break → cleared)", () => {
     expect(v).not.toHaveProperty("o5_watchdog_not_ok");
   });
 });
+
+describe("darkKennelValues (O7, WS5)", () => {
+  const k = (code: string, disposition: DarkKennel["disposition"]): DarkKennel => ({
+    code, shortName: code, bucket: "stale_source", region: "x", lastRealRun: null, disposition, note: "n",
+  });
+  const cohort = [k("a", "STOPPED"), k("b", "STOPPED"), k("c", "LISTING_ONLY"), k("d", "FIX_SOURCE"), k("e", "NO_ACTION")];
+
+  it("counts every recorded disposition and how many prod writes have landed", () => {
+    const v = darkKennelValues(cohort, [
+      { code: "a", listingOnly: false, stopped: true, live: false },
+      { code: "c", listingOnly: false, stopped: false, live: false },
+    ]);
+    expect(v.o7_dark_dispositions).toEqual({
+      value: 5,
+      note: "stopped 2 (1 applied), listing-only 1 (0 applied), fix source 1, no action 1",
+    });
+  });
+
+  it("counts cohort kennels with a real run in the next 60 days as moved to live", () => {
+    const v = darkKennelValues(cohort, [
+      { code: "d", listingOnly: false, stopped: false, live: true },
+      { code: "zz", listingOnly: false, stopped: false, live: true },
+    ]);
+    expect(v.o7_dark_to_live).toEqual({ value: 1, note: "d" });
+    expect(darkKennelValues(cohort, []).o7_dark_to_live).toEqual({ value: 0, note: "none yet" });
+  });
+
+  it("reads the frozen cohort from prod and reports both measures as not available on failure", async () => {
+    const db = prisma as unknown as { $queryRaw: ReturnType<typeof vi.fn> };
+    db.$queryRaw = vi.fn().mockResolvedValueOnce([{ code: "lh4-hk", listingOnly: false, stopped: false, live: true }]);
+    const v = await darkKennelMeasures();
+    expect(v.o7_dark_dispositions.value).toBe(DARK_KENNELS_2026_11.length);
+    expect(v.o7_dark_to_live).toEqual({ value: 1, note: "lh4-hk" });
+
+    db.$queryRaw = vi.fn().mockRejectedValueOnce(new Error("down"));
+    const failed = await darkKennelMeasures();
+    expect(failed.o7_dark_to_live).toMatchObject({ value: null });
+    expect(failed.o7_dark_dispositions.note).toMatch(/^failed: down/);
+  });
+});
+
