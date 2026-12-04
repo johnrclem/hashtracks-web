@@ -86,11 +86,13 @@ describe("un-numbered rows (#2956)", () => {
   it.each([
     ["19.6.26", "Qurum Public beach", "Groucho, Baby Dogs Bollux"],
     ["24.4.26", "Rock Bottom Bar Carpark", "Live Hares Groucho, Tuneless"],
+    ["1.5.26", "Qurum Public beach.", ""],
+    ["8.5.26", "Rock Bottom Bar Car-park", "Tuneless"],
   ])("routes a venue in Details to location (%s %s)", (date, details, hares) => {
     expect(parse(date, details, hares)).toMatchObject({ title: undefined, location: details });
   });
 
-  // The other un-numbered rows on the live page keep Details as the title.
+  // The other un-numbered rows on the live page, plus a special named after a beach.
   it.each([
     ["30.5.25", "Social", "Crowne Plaza Qurum"],
     ["12.4.25", "Intergulf", "EMB, SeaMan"],
@@ -100,6 +102,7 @@ describe("un-numbered rows (#2956)", () => {
     ["6.10.23", "Crowne Plaza OCEC", "Social"],
     ["28.9.23", "Full Moon Beach Camp", "Social"],
     ["25.8.23", "Dhow, Bandar Khairan", "Social"],
+    ["12.12.25", "Christmas Social at the Beach", "Social"],
   ])("keeps a special's Details as the title (%s %s)", (date, details, hares) => {
     expect(parse(date, details, hares)).toMatchObject({ title: details, location: undefined });
   });

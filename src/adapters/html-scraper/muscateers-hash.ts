@@ -40,8 +40,10 @@ const DOTTED_DATE_RE = /^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})$/;
 const MONTH_HEADING_RE = /^([A-Za-z]{3,9}) (\d{4})$/;
 const DIARY_DAY_RE = /^(\d{1,2})(?:st|nd|rd|th)? ([A-Za-z]{3,9})\b/;
 const RUN_RE = /^\d{1,4}$/;
-// An un-numbered Details cell ending in one of these is a meeting place, not an event name.
-const VENUE_SUFFIX_RE = /\b(?:beach|car ?park)$/i;
+// An un-numbered Details cell ending in one of these is a meeting place, not an event name,
+// unless the Hares cell marks the row as a special ("Social", "Hike").
+const VENUE_SUFFIX_RE = /\b(?:beach|car[ -]?park)\.?$/i;
+const SPECIAL_MARKER_RE = /^(?:social|hike)$/i;
 const TYPO_GAP_MS = 120 * 86_400_000;
 
 function clean(text: string): string {
@@ -106,7 +108,7 @@ export function parseRecedingHareline(html: string): {
     if (!date) return; // header / spacer rows
     const numbered = RUN_RE.test(cells[1]);
     const details = cells[2] || undefined;
-    const isVenue = numbered || VENUE_SUFFIX_RE.test(cells[2]);
+    const isVenue = numbered || (VENUE_SUFFIX_RE.test(cells[2]) && !SPECIAL_MARKER_RE.test(cells[3]));
     rows.push({
       date,
       kennelTags: [KENNEL_TAG],
