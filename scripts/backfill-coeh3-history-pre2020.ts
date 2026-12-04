@@ -3,13 +3,13 @@
  * run numbers appear in the blog titles (#2916). Complements
  * `backfill-coeh3-history.ts`, which holds #984 (4 Oct 2020) onwards.
  *
- * 434 runs, 2008-08-31 → 2020-09-20, curated once from the titles of the public
+ * 431 runs, 2008-08-31 → 2020-09-20, curated once from the titles of the public
  * Blogger feed (frozen 2026-12-04; the feed serves 987 posts, 720 of them
  * published before 4 Oct 2020). Venue and hares only; recap prose is not loaded.
  *
  * - Notices, directions, AGMs, Autumn Gatherings, virtual "Coronacircles" and
  *   undated titles are left out, as are rows whose title date can't be squared
- *   with the publish date.
+ *   with the publish date. Non-Sundays are kept only for Boxing Day runs.
  * - Two July "2017" titles published in July 2016 are filed in 2016.
  * - Two 2010 rows are filed on the Sunday their recap text points to, not the
  *   title date: "29th May" → 2010-05-30 and "14th June" → 2010-06-13.
