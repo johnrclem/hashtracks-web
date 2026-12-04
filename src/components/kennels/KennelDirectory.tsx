@@ -35,10 +35,16 @@ const KennelMapView = dynamic(() => import("./KennelMapView"), {
 
 /** Props for the KennelDirectory — searchable, filterable, sortable directory of all kennels. */
 interface KennelDirectoryProps {
-  kennels: KennelCardData[];
+  readonly kennels: KennelCardData[];
+  /**
+   * Retitle the tab from the region filter (the /kennels hub). A page with its
+   * own server title (a region page) passes false, so crawlers that run JS
+   * keep that title.
+   */
+  readonly syncDocumentTitle?: boolean;
 }
 
-export function KennelDirectory({ kennels }: KennelDirectoryProps) {
+export function KennelDirectory({ kennels, syncDocumentTitle = true }: KennelDirectoryProps) {
   const searchParams = useSearchParams();
   const [geoState, requestLocation] = useGeolocation();
 
@@ -398,12 +404,13 @@ export function KennelDirectory({ kennels }: KennelDirectoryProps) {
 
   // Dynamic page title based on selected regions
   useEffect(() => {
+    if (!syncDocumentTitle) return;
     if (selectedRegions.length === 1) {
       document.title = `${regionAbbrev(selectedRegions[0])} Kennels | HashTracks`;
     } else {
       document.title = "Kennels | HashTracks";
     }
-  }, [selectedRegions]);
+  }, [selectedRegions, syncDocumentTitle]);
 
   return (
     <div className="mt-6 space-y-4">

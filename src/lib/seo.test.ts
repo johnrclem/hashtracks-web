@@ -1,11 +1,13 @@
 import {
   buildBreadcrumbJsonLd,
+  buildEventItemListJsonLd,
   buildEventJsonLd,
   buildKennelJsonLd,
   buildRegionItemListJsonLd,
   buildWebSiteJsonLd,
   generateRegionIntro,
   kennelRobots,
+  regionRobots,
   safeJsonLd,
 } from "@/lib/seo";
 
@@ -255,5 +257,51 @@ describe("kennelRobots", () => {
   it("adds nothing for a normal kennel", () => {
     expect(kennelRobots(false)).toBeUndefined();
     expect(kennelRobots(null)).toBeUndefined();
+  });
+});
+
+describe("regionRobots", () => {
+  it("noindexes a region the sitemap leaves out, but lets crawlers follow its links", () => {
+    expect(regionRobots(false)).toEqual({ index: false, follow: true });
+  });
+
+  it("adds nothing for an indexed region", () => {
+    expect(regionRobots(true)).toBeUndefined();
+  });
+});
+
+describe("buildEventItemListJsonLd", () => {
+  const kennel = { shortName: "NYCH3", fullName: "New York City Hash House Harriers", slug: "nych3", region: "New York City, NY" };
+  const event = (id: string, day: number) => ({
+    id,
+    date: new Date(Date.UTC(2026, 11, day, 12, 0, 0)),
+    startTime: "15:00",
+    timezone: "America/New_York",
+    title: `Trail ${id}`,
+    description: null,
+    locationName: "Central Park",
+    locationStreet: null,
+    latitude: null,
+    longitude: null,
+    status: "CONFIRMED" as const,
+  });
+
+  it("wraps each run's detail-page Event in a ListItem, in order", () => {
+    const list = buildEventItemListJsonLd(
+      "Upcoming hash runs in New York City, NY",
+      [{ event: event("a", 6), kennel }, { event: event("b", 13), kennel }],
+      BASE_URL,
+    );
+    expect(list["@context"]).toBe("https://schema.org");
+    expect(list["@type"]).toBe("ItemList");
+    expect(list.numberOfItems).toBe(2);
+    expect(list.itemListElement.map((li) => li.position)).toEqual([1, 2]);
+    const first = list.itemListElement[0];
+    expect(first["@type"]).toBe("ListItem");
+    // Same Event as the detail page, minus the nested @context.
+    const { "@context": _ctx, ...detail } = buildEventJsonLd(event("a", 6), kennel, BASE_URL);
+    expect(first.item).toEqual(detail);
+    expect(first.item).not.toHaveProperty("@context");
+    expect(first.item.url).toBe("https://hashtracks.xyz/hareline/a");
   });
 });

@@ -24,6 +24,7 @@ import {
   parseRegionParam,
   collectKennelWeekdays,
   collectKennelFrequencies,
+  groupEventsByDate,
 } from "./format";
 
 describe("formatTime", () => {
@@ -852,5 +853,24 @@ describe("scheduleInSentence", () => {
   it("leaves other schedules alone", () => {
     expect(scheduleInSentence("1st Saturday, every other month")).toBe("1st Saturday, every other month");
     expect(scheduleInSentence("Mondays at 7:00 PM")).toBe("Mondays at 7:00 PM");
+  });
+});
+
+describe("groupEventsByDate", () => {
+  it("groups date-sorted events under one long-date heading per UTC date", () => {
+    const e = (id: string, date: string) => ({ id, date });
+    const groups = groupEventsByDate([
+      e("a", "2026-12-05T12:00:00.000Z"),
+      e("b", "2026-12-05T12:00:00.000Z"),
+      e("c", "2026-12-07T12:00:00.000Z"),
+    ]);
+    expect(groups.map((g) => [g.dateKey, g.dateLabel, g.events.map((x) => x.id)])).toEqual([
+      ["2026-12-05", "Saturday, December 5, 2026", ["a", "b"]],
+      ["2026-12-07", "Monday, December 7, 2026", ["c"]],
+    ]);
+  });
+
+  it("returns no groups for no events", () => {
+    expect(groupEventsByDate([])).toEqual([]);
   });
 });
