@@ -4404,6 +4404,7 @@ export const SOURCES = [
         titleStripPrefixAliases: ["Dayton H3"],
         harePatterns: ["^Hares?:\\s*(.+)$"],
         costPatterns: ["^Cost:\\s*(.+)$"],
+        shiggyFromDescription: true,
       },
       kennelCodes: ["dh3-oh"],
     },
