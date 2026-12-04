@@ -11,6 +11,8 @@
  *   undated titles are left out, as are rows whose title date can't be squared
  *   with the publish date.
  * - Two July "2017" titles published in July 2016 are filed in 2016.
+ * - Two 2010 rows are filed on the Sunday their recap text points to, not the
+ *   title date: "29th May" → 2010-05-30 and "14th June" → 2010-06-13.
  * - Run numbers: explicit ones (400, 500, 600, 949, 957, 973, 979, 982, 983)
  *   plus those fixed by weekly counting between 949 → 957 → 973 and by row
  *   count between 973 → 979. Every other row has none.
