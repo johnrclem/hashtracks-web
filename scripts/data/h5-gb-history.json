@@ -42,7 +42,7 @@
   ],
   "sourceUrl": "https://www.h5hashers.org.uk/runsList.php",
   "runNumber": 4,
-  "location": "The Wrestlers - now Re Opened",
+  "location": "The Wrestlers",
   "locationStreet": "Langford, SG18 9NX",
   "latitude": 52.0551,
   "longitude": -0.27239,
@@ -3645,7 +3645,7 @@
   ],
   "sourceUrl": "https://www.h5hashers.org.uk/runsList.php",
   "runNumber": 319,
-  "location": "The Wrestlers - now Re Opened",
+  "location": "The Wrestlers",
   "locationStreet": "Langford, SG18 9NX",
   "latitude": 52.0551,
   "longitude": -0.27239,
@@ -5708,7 +5708,7 @@
   ],
   "sourceUrl": "https://www.h5hashers.org.uk/runsList.php",
   "runNumber": 495,
-  "location": "The Wrestlers - now Re Opened",
+  "location": "The Wrestlers",
   "locationStreet": "Langford, SG18 9NX",
   "latitude": 52.0551,
   "longitude": -0.27239,
@@ -6699,7 +6699,7 @@
   ],
   "sourceUrl": "https://www.h5hashers.org.uk/runsList.php",
   "runNumber": 571,
-  "location": "The Wrestlers - now Re Opened",
+  "location": "The Wrestlers",
   "locationStreet": "Langford, SG18 9NX",
   "latitude": 52.0551,
   "longitude": -0.27239,
@@ -9357,7 +9357,7 @@
   ],
   "sourceUrl": "https://www.h5hashers.org.uk/runsList.php",
   "runNumber": 775,
-  "location": "The Wrestlers - now Re Opened",
+  "location": "The Wrestlers",
   "locationStreet": "Langford, SG18 9NX",
   "latitude": 52.0551,
   "longitude": -0.27239,
@@ -16229,7 +16229,8 @@
   "locationStreet": "Tempsford - Church End, SG19 2AT",
   "latitude": 52.16442,
   "longitude": -0.30186,
-  "hares": "Shagpile & Underlay"
+  "hares": "Shagpile & Underlay",
+  "startTime": "12:00"
  },
  {
   "date": "2016-01-10",
@@ -20376,7 +20377,8 @@
   "locationStreet": "Charlton, SG5 2AE",
   "latitude": 51.93809,
   "longitude": -0.28745,
-  "hares": "Rapid W & Globes"
+  "hares": "Rapid W & Globes",
+  "startTime": "12:00"
  },
  {
   "date": "2022-01-03",
