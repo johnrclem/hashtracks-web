@@ -1825,3 +1825,8 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Events verified: 1,860 rows; **1,856 before the prod seam** (2026-11-08), 1991-10-13 → 2026-11-01.
 - Key findings: live adapter's date parser puts 1990s runs in 2090s and stamps all Mondays 16:00, so don't reuse it; 16 same-day equal-number pairs may collapse in merge (must test); hare column carries event notes.
 - Follow-ups: 8 queued rows remain (no refill). Drive-by: #2961 (handoff landed via #3215) may still lack its link comment.
+
+## 2026-12-05 — Devonport H3 (devonport-h3) history backfill — ✅ handed off
+- Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, merged open handoff PR #3268 first, backlog 4 (< 10), no no-op streak. Target: `onboarding-candidate` **#2952**. Earlier runs counted it as handled, but the existing script predates the issue and does not cover its gaps.
+- Verified: 366 missing runs, 2012-02-20 → 2025-07-14 (28 in the 2025 gap), from the Blogger feed by blog ID. Data file beside the handoff.
+- Follow-ups: `dhash.com` is NXDOMAIN (registry `client hold`), so check the live source; PR search found only #2738; refill still owed (`queued` is 0); #2970 (Hannover) not decided.
