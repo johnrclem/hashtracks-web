@@ -1515,6 +1515,30 @@ describe("double-header support", () => {
     expect(mockEventUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "evt_a" } }));
   });
 
+  // h5-gb history backfill: 16 dates hold two runs with one base number (1533A/1533B).
+  it.each([
+    { label: "an equal runNumber collapses the pair", second: { runNumber: 1533 }, created: 1, updated: 1 },
+    { label: "omitting runNumber on the second row keeps both", second: {}, created: 2, updated: 0 },
+  ])("same-day A/B sub-runs on one sourceUrl: $label", async ({ second, created, updated }) => {
+    const first = { id: "evt_a", trustLevel: 5, sourceUrl: "https://h5.example/runs", startTime: null, runNumber: 1533, title: "A" };
+    mockFingerprint.mockReturnValueOnce("fp_a").mockReturnValueOnce("fp_b");
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce(first as never);
+    // Queue only what is consumed: leftover "once" values leak into later tests.
+    if (created === 2) mockEventCreate.mockResolvedValueOnce(eventRow("evt_b"));
+    else mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    const base = { date: "2020-07-20", startTime: undefined, title: undefined, sourceUrl: first.sourceUrl };
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ ...base, runNumber: 1533, eventLabel: "A" }),
+      buildRawEvent({ ...base, runNumber: undefined, eventLabel: "B", ...second }),
+    ]);
+
+    expect(result.created).toBe(created);
+    expect(result.updated).toBe(updated);
+  });
+
   it("cross-source: matches single existing event with different sourceUrl and creates EventLink", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
     mockEventFindMany.mockResolvedValueOnce([
