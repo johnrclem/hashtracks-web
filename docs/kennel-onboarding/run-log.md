@@ -1818,3 +1818,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Events verified: **107 rows**, 2023-01-07 → 2024-12-28 (43 in a second tab `gid=267381146` the issue did not mention + 65 in `gid=0`, minus 1 shared); 97 with hares, 44 with run names; 104 integer run numbers weekly with 0 gaps, plus `DH3` (a Friday), `2154b` and `2175b` (second same-day events) flagged with load rules. Script-only: frozen JSON + loader, no adapter change.
 - Key finding: the Table Master has ~97 more runs (2025-01 → 2026-11, hares + names) that no machine-readable path reaches; run numbers are a verified clean weekly sequence (#2220 → #2317 in 97 weeks). Not transcribed from screenshots; follow-up options in the handoff.
 - Follow-ups: refill still owed (`queued` is 0 ≤ 5; not done this run).
+
+## 2026-12-03 — H5 Hare & Hounds (h5-gb) 1991-2026 history backfill (Bedford, England 🇬🇧) — ✅ handed off
+- Desktop runner (persistent `hashtracks-research` clone). Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, open handoff PR #3215 merged first, backlog 5 (< 10), no no-op streak. Target: oldest untriaged `onboarding-candidate` with no handoff, **#2969** (no prior h5-gb history handoff, script or data; `backfill-h5-history.ts` is Honolulu). No queue row (issue-sourced).
+- Source: `https://www.h5hashers.org.uk/runsList.php` inline `runData` JSON (curl 200). Script-only: frozen JSON + loader, no adapter change.
+- Events verified: 1,860 rows; **1,856 before the prod seam** (2026-11-08), 1991-10-13 → 2026-11-01.
+- Key findings: live adapter's date parser puts 1990s runs in 2090s and stamps all Mondays 16:00, so don't reuse it; 16 same-day equal-number pairs may collapse in merge (must test); hare column carries event notes.
+- Follow-ups: 8 queued rows remain (no refill). Drive-by: #2961 (handoff landed via #3215) may still lack its link comment.
