@@ -1516,6 +1516,7 @@ describe("double-header support", () => {
   });
 
   // h5-gb history backfill: 16 dates hold two runs with one base number (1533A/1533B).
+  // The collapse case records a known matcher limit (eventLabel is ignored here), not a wanted behaviour.
   it.each([
     { label: "an equal runNumber collapses the pair", second: { runNumber: 1533 }, created: 1, updated: 1 },
     { label: "omitting runNumber on the second row keeps both", second: {}, created: 2, updated: 0 },
