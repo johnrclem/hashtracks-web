@@ -3298,3 +3298,7 @@ Verified by `curl` of `https://lagosh3.com/wp-json/wp/v2/posts?per_page=100` (69
 
 ## Blogger: custom domain down, posts still readable (2026-12-05, devonport-h3)
 When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<blogId>/posts/default?alt=json&max-results=150&start-index=N` still returned every post (verified with curl). Take the blog ID from an earlier capture or fixture.
+
+## Weebly / Square Online static page; Very Simple Event List (2026-12-06, mh3-gb, hannover-h3)
+- **Weebly / Square Online** (`manchesterh3.co.uk/past-rns.html`): plain `curl` returns the full page (95 KB) with the run list as text lines inside the content block; no JS needed. Kennel pages like this are hand-edited and go stale (this one stopped 11 Oct 2026 while the kennel kept running), so treat them as a one-shot backfill source, not a feed.
+- **Very Simple Event List (WordPress plugin, `vsel`)** (`hannoverhash.de/hareline/`): the shortcode renders only upcoming events (`div.vsel-content`, `Date: DD.MM.YYYY`, `Time:`, ACF `Hare:`). The `event` post type is in REST (`/wp-json/wp/v2/event`, `x-wp-total: 117`) but dates and hares are post meta that REST does not return (`acf: []`, empty content), so there is no machine-readable history. UNVERIFIED beyond these two sites.
