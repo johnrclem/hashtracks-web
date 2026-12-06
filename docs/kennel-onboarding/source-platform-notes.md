@@ -3295,3 +3295,6 @@ Verified by `curl` of `https://lagosh3.com/wp-json/wp/v2/posts?per_page=100` (69
 ### H5 Hare & Hounds `runsList.php` (inline `runData` archive, verified 2026-12-03)
 - A kennel whose hareline is a JS-built table may have a sibling "previous runs" page with the **whole archive** in the same inline `runData` array. Look for it before saying there's no history.
 - Two-digit years need a century pivot (the forward-hareline parser's `2000 + yy` breaks on 1990s rows), and run labels in an old archive are much messier (`V1520`, `971G`, `EQ3`, `41?`) than in the forward list.
+
+## Blogger: custom domain down, posts still readable (2026-12-05, devonport-h3)
+When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<blogId>/posts/default?alt=json&max-results=150&start-index=N` still returned every post (verified with curl). Take the blog ID from an earlier capture or fixture.
