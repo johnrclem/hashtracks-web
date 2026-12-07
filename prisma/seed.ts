@@ -754,11 +754,10 @@ async function main() {
 
   console.log("\n━━━ Seeding ScheduleRules for Travel Mode ━━━");
   const { created, updated, skipped, errored } = await runScheduleRuleBackfill(prisma);
-  console.log(
-    `  ✓ Created: ${created}, Updated: ${updated}` +
-      `${skipped ? `, Skipped (kennel stopped or listing-only): ${skipped}` : ""}` +
-      `${errored ? `, Errored: ${errored}` : ""}`,
-  );
+  const counts = [`Created: ${created}`, `Updated: ${updated}`];
+  if (skipped) counts.push(`Skipped (kennel stopped or listing-only): ${skipped}`);
+  if (errored) counts.push(`Errored: ${errored}`);
+  console.log(`  ✓ ${counts.join(", ")}`);
   if (errored > 0) {
     throw new Error(
       `ScheduleRule backfill had ${errored} upsert error(s) — investigate before considering seed successful.`,
