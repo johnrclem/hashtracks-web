@@ -319,7 +319,7 @@ default in public repositories
 The gate runs only because the owner added a repo Actions policy on 4 Dec 2026. **Don't remove,
 disable or widen it.**
 
-- **The policy:** id 23021, "write-gate: allow pull_request_target". Enforcement `active`; its
+- **The policy:** id 23021 (the id changes if it's recreated; the list call below finds it), "write-gate: allow pull_request_target". Enforcement `active`; its
   `workflow_path` includes only `.github/workflows/write-gate.yml`; its one rule,
   `restrict_action_events`, allows only `pull_request_target`. Settings page:
   [Actions → Rules → 23021](https://github.com/johnrclem/hashtracks-web/settings/actions/rules/23021).
@@ -351,9 +351,12 @@ so read that first.
    - **No stamp yet** (the owner labelled it during the outage): remove and re-add `owner-approved`.
    - **Any other PR:** close and reopen it. The `reopened` event starts a new run and leaves the
      head as it was.
-   - **An owner-authored PR** also needs its `write-gate/pusher` record. The `record-pusher` job
-     never ran for a head pushed or opened during the outage, and reopening records nothing, so
-     push a new commit to it.
+   - **An owner-authored PR on the low-risk path** (no migration, no workflow change) also needs
+     its `write-gate/pusher` record. The `record-pusher` job never ran for a head pushed or opened
+     during the outage, and reopening records nothing, so push a new commit to it.
+   - **A PR that needs `owner-approved`** (a migration, a workflow change, an agent PR) doesn't
+     need that record, but any push after the label voids the stamp. If it must be pushed, push
+     first, then add the label.
 
 #### The ruleset
 
