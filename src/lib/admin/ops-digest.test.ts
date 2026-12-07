@@ -177,13 +177,14 @@ describe("buildOpsDigest", () => {
     });
   });
 
-  it("lists merged backfill-pending PRs, oldest merge first, with hours since the merge", async () => {
+  it("lists merged backfill-pending PRs, oldest merge first, with hours since the merge and lateness", async () => {
     queryRaw.mockResolvedValue([] as never);
     const github = githubWith([], [
       closedPr(3305, "2026-12-05T12:32:04Z"),
       closedPr(3290, null),
       closedPr(3216, "2026-12-03T10:07:27Z"),
       closedPr(3269, "2026-12-05T11:21:28Z"),
+      closedPr(3150, "2026-11-30T11:00:00Z"),
     ]);
 
     const digest = await buildOpsDigest(new Date("2026-12-07T12:00:00Z"), github);
@@ -191,9 +192,10 @@ describe("buildOpsDigest", () => {
     expect(github.listIssues).toHaveBeenCalledWith(expect.objectContaining({ labels: "backfill-pending", state: "closed" }));
     expect(digest.backfillPending).toEqual({
       prs: [
-        { number: 3216, title: "PR 3216", mergedAt: "2026-12-03T10:07:27.000Z", ageHours: 97 },
-        { number: 3269, title: "PR 3269", mergedAt: "2026-12-05T11:21:28.000Z", ageHours: 48 },
-        { number: 3305, title: "PR 3305", mergedAt: "2026-12-05T12:32:04.000Z", ageHours: 47 },
+        { number: 3150, title: "PR 3150", mergedAt: "2026-11-30T11:00:00.000Z", ageHours: 169, late: true },
+        { number: 3216, title: "PR 3216", mergedAt: "2026-12-03T10:07:27.000Z", ageHours: 97, late: false },
+        { number: 3269, title: "PR 3269", mergedAt: "2026-12-05T11:21:28.000Z", ageHours: 48, late: false },
+        { number: 3305, title: "PR 3305", mergedAt: "2026-12-05T12:32:04.000Z", ageHours: 47, late: false },
       ],
       error: null,
     });

@@ -136,9 +136,8 @@ For each PR:
    `curl -X POST https://www.hashtracks.xyz/api/cron/scrape/<sourceId> -H "Authorization: Bearer $CRON_SECRET"`
    with `CRON_SECRET` read inline from the owner's `.env`; then query the newest `ScrapeLog` row.
 6. If the PR lists a history backfill, **don't run it.** Report the exact command for the owner.
-   Check that the PR carries `backfill-pending`; if it doesn't, add it now
-   (`gh pr edit <n> --add-label backfill-pending`; once merged, a label no longer affects the gate).
-   The label is how the owner's digest tracks the apply.
+   If the PR predates step 8's `backfill-pending` label and lacks it, add it:
+   `gh pr edit <n> --add-label backfill-pending`.
 
 ## Phase B — build one handoff
 
@@ -216,8 +215,7 @@ adapter.
    `Migration kind: insert-only` or `Migration kind: updates`, next to the dry-run counts.
 6. **History backfill** (only if the handoff has one): follow the recent precedent (frozen JSON under
    `scripts/data/` + a loader routed through the merge pipeline). Run it in **dry-run mode only** and
-   record per-kennel counts and the exact apply command for the owner. The PR gets the
-   `backfill-pending` label (step 8).
+   record per-kennel counts and the exact apply command for the owner.
    **Redact phone numbers and email addresses in every string field** of the frozen JSON. Hashers
    write numbers in every format: `254-681-7657`, `254 681 7657`, `(254) 681-7657`, `5042311566`,
    and 7-digit local numbers like `286-0444`. After scrubbing, re-scan all string fields with
@@ -226,10 +224,9 @@ adapter.
 7. Checks: `npx tsc --noEmit`, `npm run lint`, `npm test`.
 8. Commit, push, and open the PR, with the body scrubbed as in [Posting](#posting):
    `gh pr create --base main --label onboarding-impl --title "feat(onboard): <shortName> (<region>)" --body-file "$TMPDIR/body.clean.md"`.
-   **If the body has a backfill apply command, add `--label backfill-pending` to that command.** The
-   ops digest lists every merged PR with that label until the owner has applied its backfill; the
-   approval sitting then swaps it for `backfill-applied`. Add it when you open the PR, not later:
-   every label event re-runs the write gate.
+   **If the body has a backfill apply command, add `--label backfill-pending` to that command**:
+   the owner's digest tracks the apply by it
+   ([`system.md`](../ops/system.md#automations)).
    The body has: what was added, the live-verify sample, the migration dry-run counts and its
    `Migration kind:` line, any backfill
    dry-run counts plus its apply command, and this line: **"Owner: review, then add the

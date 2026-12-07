@@ -50,8 +50,9 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    automation's state; use those states when present. It also carries `approvalsWaiting.prs` (the
    approval packet: each PR waiting on the owner with its `writeClass`, `ageHours`, `gate` (the
    `write-gate` status), `migration` flag and `agent` flag), `backfillPending.prs` (merged PRs
-   still labelled `backfill-pending`, oldest merge first, each with `mergedAt` and `ageHours` since
-   the merge: their history backfill waits for the owner's hand-run apply) and `scorecard` (the
+   still labelled `backfill-pending`, oldest merge first, each with `mergedAt`, `ageHours` since
+   the merge and `late` (unapplied over 7 days): their history backfill waits for the owner's
+   hand-run apply) and `scorecard` (the
    latest weekly scorecard run: `ranAt`, `status`, and `scorecard.values` per measure with `shown`,
    `target` and `status`; null before the first Monday run). A `prs` of null means GitHub couldn't
    be read (`error` says why), not that nothing waits. If the call fails, say so at the top of the
@@ -142,7 +143,7 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    latency (target: under 24 hours).
 4. **Decision questions:** each issue from Gather 3, with its one-line question and age.
 5. **Backfills:** first, each `backfillPending.prs` row as "#N title: merged N days ago, backfill
-   not applied", oldest first, marking any over 7 days (the watchdog counts those as owner
+   not applied", oldest first, marking each `late` one (the watchdog counts those as owner
    latency). The next approval sitting applies them
    ([`approval-sitting-prompt.md`](approval-sitting-prompt.md), step 5). If `backfillPending.prs`
    is null, say the list couldn't be read and give its `error`. Then every `backfills.needsYou` row

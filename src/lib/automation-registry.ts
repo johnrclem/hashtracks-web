@@ -13,6 +13,9 @@
 import { prisma } from "@/lib/db";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import {
+  BACKFILL_APPLY_MAX_HOURS,
+  BACKFILL_PENDING_LABEL,
+  isLateBackfill,
   isWaitingOnOwner,
   mergedPendingBackfills,
   mergedSince,
@@ -89,7 +92,6 @@ export const AGENT_CALLS = {
 } as const;
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 // ── Expectation helpers ─────────────────────────────────────────────────────
 
@@ -264,7 +266,7 @@ const SKIPPY_MAX_AGE = 78;
 export const BLOCKED_LOOKBACK_HOURS = SKIPPY_MAX_AGE;
 /** The research task merges its own handoff PRs; one still open after this is stuck (gate, checks). */
 const HANDOFF_MAX_OPEN_HOURS = 24;
-const WEEK_MS = 7 * DAY_MS;
+const WEEK_MS = 7 * 24 * HOUR_MS;
 /** The fixer and implementer are blocked, not down, once this many of their PRs wait on the owner. */
 const FIXER_BLOCKED_AT = 2;
 const IMPLEMENTER_BLOCKED_AT = 2;
@@ -415,8 +417,6 @@ const desktopSpecs: AutomationSpec[] = [
 
 /** A PENDING draft older than this has missed at least one hourly promoter run. */
 export const PROMOTER_MAX_PENDING_HOURS = 2;
-/** A merged `backfill-pending` PR unapplied for longer than this is owner latency. */
-export const BACKFILL_APPLY_MAX_DAYS = 7;
 /** An unfinished migration younger than this may still be running in a production build. */
 const MIGRATION_IN_FLIGHT_MINUTES = 15;
 
@@ -490,23 +490,23 @@ const pipelineSpecs: AutomationSpec[] = [
     },
   },
   {
-    // Owner latency, not downtime: a late apply shows as BLOCKED_ON_OWNER and raises no alarm. An
-    // alarm would book the owner's wait as automation hours overdue (scorecard O5's guardrail).
+    // Owner latency, not downtime: BLOCKED_ON_OWNER, never an alarm (system.md, scorecard O5).
     id: "backfill-applies",
     label: "History backfill applies",
     host: "vercel",
-    cadence: "the owner applies each merged `backfill-pending` PR's backfill by hand",
+    cadence: `the owner applies each merged \`${BACKFILL_PENDING_LABEL}\` PR's backfill by hand`,
     check: async (ctx) => {
       const pending = await mergedPendingBackfills(requireGithub(ctx));
-      const late = pending.filter((pr) => ctx.now.getTime() - pr.mergedAt.getTime() > BACKFILL_APPLY_MAX_DAYS * DAY_MS);
+      const late = pending.filter((pr) => isLateBackfill(pr, ctx.now));
+      const days = BACKFILL_APPLY_MAX_HOURS / 24;
       return {
         expectations: [
           {
-            what: `no \`backfill-pending\` PR merged more than ${BACKFILL_APPLY_MAX_DAYS} days ago`,
+            what: `no \`${BACKFILL_PENDING_LABEL}\` PR merged more than ${days} days ago`,
             ok: late.length === 0,
             seen: late.length
               ? late.map((pr) => `#${pr.number} merged ${hoursAgo(pr.mergedAt, ctx.now)}`).join(", ")
-              : `${pending.length} pending, none merged over ${BACKFILL_APPLY_MAX_DAYS} days ago`,
+              : `${pending.length} pending, none merged over ${days} days ago`,
           },
         ],
         blockedOnOwner: late.length

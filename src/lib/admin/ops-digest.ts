@@ -15,6 +15,7 @@ import { buildBackfillDigest, ownerSecondFactors, type BackfillDigest, type Seco
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import {
   isAgentOrWorkstreamPr,
+  isLateBackfill,
   isWaitingOnOwner,
   mergedPendingBackfills,
   opsGithubFromEnv,
@@ -93,6 +94,8 @@ export interface PendingBackfillPr {
   mergedAt: string;
   /** Hours since the merge. */
   ageHours: number;
+  /** Unapplied longer than `BACKFILL_APPLY_MAX_HOURS` (7 days): the watchdog's owner latency. */
+  late: boolean;
 }
 
 /** A list read from GitHub: `prs` is null and `error` says why when it couldn't be read. */
@@ -223,6 +226,7 @@ async function loadBackfillPending(client: OpsGithub, now: Date): Promise<Pendin
     title: pr.title,
     mergedAt: pr.mergedAt.toISOString(),
     ageHours: hoursSince(pr.mergedAt, now),
+    late: isLateBackfill(pr, now),
   }));
 }
 
