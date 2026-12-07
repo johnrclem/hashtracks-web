@@ -226,7 +226,8 @@ adapter.
    `gh pr create --base main --label onboarding-impl --title "feat(onboard): <shortName> (<region>)" --body-file "$TMPDIR/body.clean.md"`.
    **If the body has a backfill apply command, add `--label backfill-pending` to that command**:
    the owner's digest tracks the apply by it
-   ([`system.md`](../ops/system.md#automations)).
+   ([`system.md`](../ops/system.md#automations)). If a later PR is what makes the apply runnable
+   (it adds the source by migration or rebinds the loader), move the label to that PR.
    The body has: what was added, the live-verify sample, the migration dry-run counts and its
    `Migration kind:` line, any backfill
    dry-run counts plus its apply command, and this line: **"Owner: review, then add the

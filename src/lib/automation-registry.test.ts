@@ -219,6 +219,16 @@ describe("registry", () => {
       expect(result.blockedOnOwner).toBe("2 merged history backfills wait for the owner's apply");
       expect(result.alarmTitle).toBeUndefined();
     });
+
+    it("is late only past exactly 7 days since the merge", async () => {
+      const result = await applies([pr(3305, ago(10 * DAY), ago(7 * DAY)), pr(3216, ago(10 * DAY), ago(7 * DAY + 1))]);
+      expect(result.expectations[0]).toMatchObject({ ok: false, seen: "#3216 merged 169 h ago" });
+    });
+
+    it("fails loudly on a full read rather than dropping the oldest, longest-waiting PRs", async () => {
+      const full = Array.from({ length: 300 }, (_, i) => pr(4000 + i, ago(10 * DAY), ago(DAY)));
+      await expect(applies(full)).rejects.toThrow("300+ closed PRs carry backfill-pending; the oldest may be cut off");
+    });
   });
 
   describe("audit fixer", () => {

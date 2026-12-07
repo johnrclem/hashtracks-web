@@ -440,9 +440,18 @@ export interface MergedPull {
   mergedAt: Date;
 }
 
-/** Merged pull requests still labelled {@link BACKFILL_PENDING_LABEL}, oldest merge first. */
+const PENDING_BACKFILL_READ_LIMIT = 300;
+
+/**
+ * Merged pull requests still labelled {@link BACKFILL_PENDING_LABEL}, oldest merge first. Throws on
+ * a full read: the newest come first, so the cut would drop the longest-waiting ones unseen.
+ */
 export async function mergedPendingBackfills(github: OpsGithub): Promise<MergedPull[]> {
-  const closed = await github.listIssues({ labels: BACKFILL_PENDING_LABEL, state: "closed", limit: 300 });
+  const limit = PENDING_BACKFILL_READ_LIMIT;
+  const closed = await github.listIssues({ labels: BACKFILL_PENDING_LABEL, state: "closed", limit });
+  if (closed.length >= limit) {
+    throw new Error(`${limit}+ closed PRs carry ${BACKFILL_PENDING_LABEL}; the oldest may be cut off`);
+  }
   return closed
     .flatMap((i) => (i.pull?.mergedAt ? [{ number: i.number, title: i.title, mergedAt: i.pull.mergedAt }] : []))
     .sort((a, b) => a.mergedAt.getTime() - b.mergedAt.getTime());
