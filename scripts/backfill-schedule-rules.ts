@@ -14,6 +14,10 @@
  * enforced by a unique constraint in the schema. Retries are safe — existing rules
  * are updated in place (non-destructive for lastValidatedAt, sourceReference).
  *
+ * Rules for stopped or listing-only kennels are never written (see
+ * `findStoppedOrListingOnlyKennelIds`), so a seed can't switch back on the rules
+ * a stop or a listing-only mark turned off.
+ *
  * Unparseable frequencies (Annual, Irregular, Multiple, Quarterly, Twice monthly,
  * "Varies" days) are SKIPPED intentionally — the projection engine cannot generate
  * dates for them, and they'd create noise. The kennel still has its display fields
@@ -1195,15 +1199,21 @@ export async function runKennelSeedPass(
  * Print the dry-run plan summary (counts by confidence + source). Pure
  * function over the `planned` array.
  */
-function printPlanSummary(planned: PlannedRule[], options: BackfillOptions = {}): void {
+function printPlanSummary(
+  planned: PlannedRule[],
+  stoppedOrListingOnly: ReadonlySet<string>,
+  options: BackfillOptions = {},
+): void {
   console.log("━━━ Plan summary ━━━");
-  console.log(`  Total rules to upsert: ${planned.length}`);
-  const byConfidence = planned.reduce<Record<string, number>>((acc, r) => {
+  const { toWrite, skipped } = splitStoppedOrListingOnly(planned, stoppedOrListingOnly);
+  console.log(`  Total rules to upsert: ${toWrite.length}`);
+  logSkipped(skipped);
+  const byConfidence = toWrite.reduce<Record<string, number>>((acc, r) => {
     acc[r.confidence] = (acc[r.confidence] ?? 0) + 1;
     return acc;
   }, {});
   console.log(`  By confidence: ${JSON.stringify(byConfidence)}`);
-  const bySource = planned.reduce<Record<string, number>>((acc, r) => {
+  const bySource = toWrite.reduce<Record<string, number>>((acc, r) => {
     acc[r.source] = (acc[r.source] ?? 0) + 1;
     return acc;
   }, {});
@@ -1211,7 +1221,7 @@ function printPlanSummary(planned: PlannedRule[], options: BackfillOptions = {})
 
   if (options.verbose) {
     console.log("━━━ First 20 planned rules ━━━");
-    for (const r of planned.slice(0, 20)) {
+    for (const r of toWrite.slice(0, 20)) {
       console.log(
         `  ${r.kennelDisplay.padEnd(20)} ${r.rrule.padEnd(35)} ${r.confidence.padEnd(6)} ${r.source.padEnd(16)} time=${r.startTime ?? "-"}`,
       );
@@ -1220,23 +1230,76 @@ function printPlanSummary(planned: PlannedRule[], options: BackfillOptions = {})
   }
 }
 
+/** Split the plan into the rules to write and those for stopped or listing-only kennels. */
+function splitStoppedOrListingOnly(
+  planned: readonly PlannedRule[],
+  stoppedOrListingOnly: ReadonlySet<string>,
+): { toWrite: PlannedRule[]; skipped: PlannedRule[] } {
+  const toWrite: PlannedRule[] = [];
+  const skipped: PlannedRule[] = [];
+  for (const r of planned) {
+    if (stoppedOrListingOnly.has(r.kennelId)) skipped.push(r);
+    else toWrite.push(r);
+  }
+  return { toWrite, skipped };
+}
+
+/** Log the rules skipped for stopped or listing-only kennels, naming the kennels. */
+function logSkipped(skipped: readonly PlannedRule[]): void {
+  if (skipped.length === 0) return;
+  const kennels = [...new Set(skipped.map((r) => r.kennelDisplay))].sort((a, b) => a.localeCompare(b));
+  console.log(`  ⊘ Skipped (kennel stopped or listing-only): ${skipped.length} — ${kennels.join(", ")}`);
+}
+
+/**
+ * Kennels whose ScheduleRules this backfill must not write: listing-only
+ * kennels, and kennels with an open (un-reverted) STOPPED confirmation. A stop
+ * (`stopKennelFor`) or a listing-only mark turns the kennel's rules off; an
+ * upsert here would turn them back on and Travel would project runs again.
+ *
+ * Keyed on the open confirmation, not on the cached `Kennel.stoppedAt`: the
+ * evidence refresh clears `stoppedAt` once later evidence appears, but the stop
+ * stays open, with its rules off, until an admin restarts the kennel.
+ */
+export async function findStoppedOrListingOnlyKennelIds(
+  prisma: PrismaClientLike,
+): Promise<Set<string>> {
+  const rows = await prisma.kennel.findMany({
+    where: {
+      OR: [
+        { listingOnly: true },
+        { confirmations: { some: { kind: "STOPPED", revertedAt: null } } },
+      ],
+    },
+    select: { id: true },
+  });
+  return new Set(rows.map((k) => k.id));
+}
+
 /**
  * Apply the planned rules via upserts on the natural key (kennelId, rrule,
  * source). Returns counts for the run summary; main() keys off `errored`
  * for the cleanup gate.
+ *
+ * Rules for stopped or listing-only kennels are skipped: no create and no
+ * update. They stay in the caller's plan, so `deactivateStaleRules` treats them
+ * as it always has.
  */
 export async function applyUpserts(
   prisma: PrismaClientLike,
   planned: PlannedRule[],
-): Promise<{ created: number; updated: number; errored: number }> {
+): Promise<{ created: number; updated: number; skipped: number; errored: number }> {
   console.log("━━━ Applying upserts ━━━");
-  const preExistingIds = new Set(
-    (await prisma.scheduleRule.findMany({ select: { id: true } })).map((r) => r.id),
-  );
+  const [existingRules, stoppedOrListingOnly] = await Promise.all([
+    prisma.scheduleRule.findMany({ select: { id: true } }),
+    findStoppedOrListingOnlyKennelIds(prisma),
+  ]);
+  const preExistingIds = new Set(existingRules.map((r) => r.id));
+  const { toWrite, skipped } = splitStoppedOrListingOnly(planned, stoppedOrListingOnly);
   let created = 0;
   let updated = 0;
   let errored = 0;
-  for (const r of planned) {
+  for (const r of toWrite) {
     try {
       const result = await prisma.scheduleRule.upsert({
         where: {
@@ -1271,6 +1334,10 @@ export async function applyUpserts(
           validFrom: r.validFrom,
           validUntil: r.validUntil,
           displayOrder: r.displayOrder,
+          // Keep: this turns a rule back on when its key returns to the plan
+          // after `deactivateStaleRules` switched it off (a source paused and
+          // re-enabled, a kennel hidden and shown again). Stopped and
+          // listing-only kennels are skipped above, so it never undoes a stop.
           isActive: true,
           // Only STATIC_SCHEDULE rules bump lastValidatedAt on every run —
           // the scrape's lastSuccessAt IS the validation moment. SEED_DATA
@@ -1303,8 +1370,9 @@ export async function applyUpserts(
   }
   console.log(`  ✓ Created: ${created}`);
   console.log(`  ✓ Updated: ${updated}`);
+  logSkipped(skipped);
   if (errored > 0) console.log(`  ✗ Errored: ${errored}`);
-  return { created, updated, errored };
+  return { created, updated, skipped: skipped.length, errored };
 }
 
 /**
@@ -1366,7 +1434,7 @@ async function deactivateStaleRules(
 export async function runScheduleRuleBackfill(
   prisma: PrismaClientLike,
   options: BackfillOptions = {},
-): Promise<{ created: number; updated: number; errored: number }> {
+): Promise<{ created: number; updated: number; skipped: number; errored: number }> {
   const planned: PlannedRule[] = [];
   await runStaticSchedulePass(prisma, planned, options);
   await runKennelDisplayPass(prisma, planned, options);
@@ -1392,7 +1460,7 @@ async function main() {
   await runStaticSchedulePass(prisma, planned, options);
   await runKennelDisplayPass(prisma, planned, options);
   await runKennelSeedPass(prisma, planned, options);
-  printPlanSummary(planned, options);
+  printPlanSummary(planned, await findStoppedOrListingOnlyKennelIds(prisma), options);
 
   if (dryRun) {
     console.log("Dry run complete. Re-run with --apply to upsert rules.");

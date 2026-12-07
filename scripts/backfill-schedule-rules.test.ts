@@ -8,6 +8,7 @@ import {
   runKennelDisplayPass,
   applyUpserts,
   planSeedRule,
+  runScheduleRuleBackfill,
 } from "./backfill-schedule-rules";
 import type { KennelScheduleRuleSeed } from "../prisma/seed-data/kennels";
 import { KENNELS } from "../prisma/seed-data/kennels";
@@ -1380,6 +1381,7 @@ function makeSpyingPrismaForUpsert() {
   const upsertCalls: any[] = [];
   return {
     prisma: {
+      kennel: { findMany: async () => [] },
       scheduleRule: {
         findMany: async () => [],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1545,5 +1547,215 @@ describe("planSeedRule — per-rule confidence + CADENCE sentinels", () => {
     const planned: Parameters<typeof planSeedRule>[3] = [];
     const result = planSeedRule({ rrule: "CADENCE=WEEKLYISH;BYDAY=SU" }, dbKennel, "dh3-ae", planned, {});
     expect(result).toBe("skipped-unparseable");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// runScheduleRuleBackfill — stopped and listing-only kennels
+// ---------------------------------------------------------------------------
+//
+// `prisma db seed` runs runScheduleRuleBackfill, whose upsert sets
+// isActive: true on update. These tests run it against an in-memory
+// ScheduleRule table and check each row's final isActive.
+
+interface FakeStatusKennel {
+  id: string;
+  kennelCode: string;
+  shortName: string;
+  scheduleDayOfWeek: string;
+  scheduleTime: string | null;
+  scheduleFrequency: string;
+  scheduleNotes: null;
+  isHidden: boolean;
+  listingOnly: boolean;
+  stops: Array<{ revertedAt: Date | null }>;
+}
+
+interface FakeRuleRow {
+  id: string;
+  kennelId: string;
+  rrule: string;
+  source: "STATIC_SCHEDULE" | "SEED_DATA";
+  isActive: boolean;
+}
+
+function statusKennel(
+  id: string,
+  day: string,
+  status: { listingOnly?: boolean; stops?: Array<{ revertedAt: Date | null }> } = {},
+): FakeStatusKennel {
+  return {
+    id,
+    kennelCode: `fake-${id}`,
+    shortName: id,
+    scheduleDayOfWeek: day,
+    scheduleTime: "7:00 PM",
+    scheduleFrequency: "Weekly",
+    scheduleNotes: null,
+    isHidden: false,
+    listingOnly: status.listingOnly ?? false,
+    stops: status.stops ?? [],
+  };
+}
+
+const RUNNING = statusKennel("k_running", "Saturday");
+const STOPPED = statusKennel("k_stopped", "Monday", { stops: [{ revertedAt: null }] });
+const LISTING_ONLY = statusKennel("k_listing", "Tuesday", { listingOnly: true });
+const RESTARTED = statusKennel("k_restarted", "Wednesday", {
+  stops: [{ revertedAt: new Date("2026-12-03T12:00:00Z") }],
+});
+
+/** One STATIC_SCHEDULE source shared by a running and a stopped kennel: a stop leaves it enabled. */
+const SHARED_STATIC_SOURCE = {
+  id: "src_shared",
+  name: "Shared Static Schedule",
+  url: "https://example.org/shared",
+  type: "STATIC_SCHEDULE" as const,
+  enabled: true,
+  lastSuccessAt: null,
+  lastScrapeAt: null,
+  config: { rrule: "FREQ=WEEKLY;BYDAY=SU", anchorDate: "2026-01-04", startTime: "10:00" },
+  kennels: [RUNNING, STOPPED].map((k) => ({
+    kennel: { id: k.id, shortName: k.shortName, isHidden: k.isHidden },
+  })),
+};
+
+/**
+ * A Prisma stand-in covering what runScheduleRuleBackfill calls, with a
+ * stateful ScheduleRule table. kennel.findMany dispatches on the where shape:
+ * the stopped/listing-only lookup (OR), Pass 3 (kennelCode in) or Pass 2.
+ */
+function makeStatefulBackfillPrisma(kennels: FakeStatusKennel[], existingRules: FakeRuleRow[]) {
+  const rows: FakeRuleRow[] = existingRules.map((r) => ({ ...r }));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const statusLookups: any[] = [];
+  let nextId = 0;
+  const prisma = {
+    source: { findMany: async () => [SHARED_STATIC_SOURCE] },
+    kennel: {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      findMany: async ({ where }: any) => {
+        if (where.OR) {
+          statusLookups.push(where);
+          return kennels
+            .filter((k) => k.listingOnly || k.stops.some((s) => s.revertedAt === null))
+            .map((k) => ({ id: k.id }));
+        }
+        if (where.kennelCode) return [];
+        return kennels.filter((k) => !k.isHidden);
+      },
+    },
+    scheduleRule: {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      findMany: async (args: any) =>
+        args?.where
+          ? rows.filter((r) => r.isActive && args.where.source.in.includes(r.source))
+          : rows,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      upsert: async ({ where, create, update }: any) => {
+        const key = where.ScheduleRule_kennel_rrule_source_key;
+        const row = rows.find(
+          (r) => r.kennelId === key.kennelId && r.rrule === key.rrule && r.source === key.source,
+        );
+        if (row) return Object.assign(row, update);
+        // Schema default: isActive = true on create.
+        const created = { id: `r_new_${++nextId}`, isActive: true, ...create };
+        rows.push(created);
+        return created;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      updateMany: async ({ where, data }: any) => {
+        const hit = rows.filter((r) => where.id.in.includes(r.id));
+        for (const r of hit) Object.assign(r, data);
+        return { count: hit.length };
+      },
+    },
+  } as unknown as Parameters<typeof runScheduleRuleBackfill>[0];
+  return { prisma, rows, statusLookups };
+}
+
+function inactiveRule(id: string, kennelId: string, rrule: string, source: FakeRuleRow["source"]): FakeRuleRow {
+  return { id, kennelId, rrule, source, isActive: false };
+}
+
+describe("runScheduleRuleBackfill — stopped and listing-only kennels", () => {
+  it("leaves a stopped kennel's inactive rules inactive, including the one a shared STATIC_SCHEDULE source still plans", async () => {
+    const { prisma, rows } = makeStatefulBackfillPrisma(
+      [RUNNING, STOPPED],
+      [
+        inactiveRule("r_stopped_display", STOPPED.id, "FREQ=WEEKLY;BYDAY=MO", "SEED_DATA"),
+        inactiveRule("r_stopped_static", STOPPED.id, "FREQ=WEEKLY;BYDAY=SU", "STATIC_SCHEDULE"),
+      ],
+    );
+    const result = await runScheduleRuleBackfill(prisma);
+    expect(result.errored).toBe(0);
+    expect(result.skipped).toBe(2);
+    expect(rows.filter((r) => r.kennelId === STOPPED.id)).toEqual([
+      expect.objectContaining({ id: "r_stopped_display", isActive: false }),
+      expect.objectContaining({ id: "r_stopped_static", isActive: false }),
+    ]);
+  });
+
+  it("leaves a listing-only kennel's inactive rule inactive", async () => {
+    const { prisma, rows } = makeStatefulBackfillPrisma(
+      [LISTING_ONLY],
+      [inactiveRule("r_listing", LISTING_ONLY.id, "FREQ=WEEKLY;BYDAY=TU", "SEED_DATA")],
+    );
+    const result = await runScheduleRuleBackfill(prisma);
+    expect(result.skipped).toBe(1);
+    expect(rows.find((r) => r.id === "r_listing")).toMatchObject({ isActive: false });
+  });
+
+  it("creates no rule for a stopped or listing-only kennel that has none", async () => {
+    const { prisma, rows } = makeStatefulBackfillPrisma([RUNNING, STOPPED, LISTING_ONLY], []);
+    const result = await runScheduleRuleBackfill(prisma);
+    expect(result.skipped).toBe(3);
+    expect(rows.filter((r) => r.kennelId === STOPPED.id || r.kennelId === LISTING_ONLY.id)).toEqual([]);
+    // The running kennel on the same shared source still gets its rules.
+    expect(rows.filter((r) => r.kennelId === RUNNING.id).map((r) => [r.rrule, r.isActive])).toEqual([
+      ["FREQ=WEEKLY;BYDAY=SU", true],
+      ["FREQ=WEEKLY;BYDAY=SA", true],
+    ]);
+  });
+
+  // Why the update keeps isActive: true. deactivateStaleRules turns a rule off
+  // when its key drops out of the plan (source paused, kennel hidden), and the
+  // update is the only thing that turns it back on when the key returns.
+  it("still turns a running kennel's rule back on when its key returns to the plan, and a reverted stop no longer counts", async () => {
+    const { prisma, rows } = makeStatefulBackfillPrisma(
+      [RUNNING, RESTARTED],
+      [
+        inactiveRule("r_running", RUNNING.id, "FREQ=WEEKLY;BYDAY=SA", "SEED_DATA"),
+        inactiveRule("r_restarted", RESTARTED.id, "FREQ=WEEKLY;BYDAY=WE", "SEED_DATA"),
+      ],
+    );
+    const result = await runScheduleRuleBackfill(prisma);
+    expect(result.skipped).toBe(0);
+    expect(rows.find((r) => r.id === "r_running")).toMatchObject({ isActive: true });
+    expect(rows.find((r) => r.id === "r_restarted")).toMatchObject({ isActive: true });
+  });
+
+  // The onboarding runbooks call runKennelSeedPass + applyUpserts directly, so
+  // the guard has to live in applyUpserts, not only in runScheduleRuleBackfill.
+  it("applyUpserts on its own makes no upsert for a stopped kennel's rule", async () => {
+    const { prisma, rows } = makeStatefulBackfillPrisma([STOPPED], []);
+    const result = await applyUpserts(prisma, [
+      { ...makePlannedRuleForUpsert({ source: "SEED_DATA", lastValidatedAt: null }), kennelId: STOPPED.id },
+    ]);
+    expect(result).toEqual({ created: 0, updated: 0, skipped: 1, errored: 0 });
+    expect(rows).toEqual([]);
+  });
+
+  it("looks up listing-only kennels and kennels with an open STOPPED confirmation", async () => {
+    const { prisma, statusLookups } = makeStatefulBackfillPrisma([RUNNING], []);
+    await runScheduleRuleBackfill(prisma);
+    expect(statusLookups).toEqual([
+      {
+        OR: [
+          { listingOnly: true },
+          { confirmations: { some: { kind: "STOPPED", revertedAt: null } } },
+        ],
+      },
+    ]);
   });
 });
