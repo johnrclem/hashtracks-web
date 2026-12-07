@@ -203,18 +203,20 @@ WHERE "kennelCode" = 'chh3'
 
 -- #3347 Choo-Choo H3. choochooh3.com: "The Hash - second Saturday of the month"; prod events
 -- are 2nd Sundays through 2027-01-10 and 2nd Saturdays from 2027-02-13. Founder Ghost Rider
--- (mismanagement page and Half-Mind #64) and the WhatsApp community from the home page. The
--- founded year (2024 stored; the site says Ghost Rider "started this shit back in 2004") is
--- left for the owner. Half-Mind's parent "Okinawa H3" is not oph3 (Okinawa Poofters).
+-- (mismanagement page and Half-Mind #64) and the WhatsApp community from the home page.
+-- Founded 2004: the site says Ghost Rider "started this shit back in 2004" and Half-Mind's
+-- first hash is 2004-06-09; the stored 2024 is the relaunch (owner's call, 2026-12-07).
+-- Half-Mind's parent "Okinawa H3" is not oph3 (Okinawa Poofters).
 UPDATE "Kennel"
 SET
     "scheduleDayOfWeek" = CASE WHEN "scheduleDayOfWeek" = 'Sunday' THEN 'Saturday' ELSE "scheduleDayOfWeek" END,
     "scheduleNotes" = CASE WHEN "scheduleNotes" = 'Monthly hash (usually Sundays) plus a fourth-Tuesday Drinking Practice. Check the events page for the current trail.' THEN 'Second Saturday of the month at 2:00 PM (second Sundays through January 2027), plus a fourth-Tuesday Drinking Practice at 6:00 PM. Check the events page for the current trail.' ELSE "scheduleNotes" END,
     "founder" = CASE WHEN "founder" IS NULL THEN 'Ghost Rider' ELSE "founder" END,
     "whatsappUrl" = CASE WHEN "whatsappUrl" IS NULL THEN 'https://chat.whatsapp.com/BBSj0oza0U10SN32O8SDFx' ELSE "whatsappUrl" END,
+    "foundedYear" = CASE WHEN "foundedYear" = 2024 THEN 2004 ELSE "foundedYear" END,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'choochooh3'
-  AND ("scheduleDayOfWeek" = 'Sunday'
+  AND ("scheduleDayOfWeek" = 'Sunday' OR "foundedYear" = 2024
        OR "scheduleNotes" = 'Monthly hash (usually Sundays) plus a fourth-Tuesday Drinking Practice. Check the events page for the current trail.'
        OR "founder" IS NULL OR "whatsappUrl" IS NULL);
 

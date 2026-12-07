@@ -4278,7 +4278,7 @@ export const KENNELS: KennelSeed[] = [
       // #3347: the site says "second Saturday of the month"; events moved there from 2027-02-13.
       scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=2SA", startTime: "14:00" }],
       hashCash: "Free",
-      foundedYear: 2024,
+      foundedYear: 2004, // #3347: Ghost Rider started it in 2004 (site + Half-Mind); relaunched 2024
       description: "The Scenic City's favorite drinking club with a running (and walking) problem.",
       logoUrl: "https://choochooh3.com/wp-content/uploads/2025/12/ChooChoo-H3.png",
       latitude: 35.05, longitude: -85.31,
