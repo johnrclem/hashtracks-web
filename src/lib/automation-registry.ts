@@ -499,6 +499,7 @@ const pipelineSpecs: AutomationSpec[] = [
       const pending = await mergedPendingBackfills(requireGithub(ctx));
       const late = pending.filter((pr) => isLateBackfill(pr, ctx.now));
       const days = BACKFILL_APPLY_MAX_HOURS / 24;
+      const waits = late.length === 1 ? "backfill waits" : "backfills wait";
       return {
         expectations: [
           {
@@ -510,7 +511,7 @@ const pipelineSpecs: AutomationSpec[] = [
           },
         ],
         blockedOnOwner: late.length
-          ? `${late.length} merged history backfill${late.length === 1 ? " waits" : "s wait"} for the owner's apply`
+          ? `${late.length} merged history ${waits} for the owner's apply`
           : undefined,
       };
     },
