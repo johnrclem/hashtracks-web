@@ -280,9 +280,10 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/1692560221019401/",
       contactEmail: "hashinthebuff@gmail.com",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly", scheduleTime: "1:00 PM",
-      scheduleNotes: "3rd Saturday monthly. Occasional 1st Tuesday at 6:00 PM.",
+      // #3230: the kennel calendar has a First Friday hash every month (6 PM Apr–Oct, 5 PM Nov–Mar).
+      scheduleNotes: "3rd Saturday monthly at 1:00 PM, plus a First Friday evening hash (6:00 PM April to October, 5:00 PM November to March).",
       hashCash: "$10", foundedYear: 1990,
-      description: "Monthly Saturday hash in the Buffalo area, running since 1990.",
+      description: "Buffalo-area hash running since 1990, with a 3rd Saturday afternoon trail and a First Friday evening hash each month.",
       latitude: 42.89, longitude: -78.88,
     },
     // --- Hudson Valley ---
@@ -525,8 +526,10 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "chicagohash@gmail.com",
       hashCash: "$10",
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Summer: Mondays 7pm. Winter: Sundays 2pm.",
-      description: "Chicago's original kennel (est. 1978). Weekly Sunday afternoon runs (winter) / Monday evening runs (summer).",
+      // #3312: chicagohash.org says every Sunday; 2026 summer ran 22 Sundays, 2 Mondays.
+      scheduleNotes: "Every Sunday at 2:00 PM, year-round.",
+      founder: "Guy \"Sir Guy of Guy\" Woodford", // #3310: chicagohash.org founding page
+      description: "Chicago's original kennel, founded June 19, 1978. Weekly Sunday afternoon runs.",
     },
     {
       kennelCode: "th3", shortName: "Thirstday H3", fullName: "Thirstday Hash House Harriers", region: "Chicago, IL",
@@ -635,6 +638,8 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/CharmCityH3",
       hashCash: "$10",
       scheduleFrequency: "Biweekly", scheduleNotes: "Alternating Friday 7:00 PM and Saturday afternoons",
+      // #3327: Half-Mind #706 only (verification not recorded).
+      foundedYear: 2011, founder: "ATM (co-founders She Has Small Hands, Regurgasex, Im Tho Thor)", parentKennelCode: "bah3",
       description: "Biweekly hash in Baltimore, alternating Friday evenings and Saturday afternoons.",
     },
     {
@@ -1111,6 +1116,10 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "£2 / £35 annual",
       contactEmail: "GM@cityhash.org.uk",
       foundedYear: 1989,
+      // #3334: cityhash.org.uk/hashtory and /faq.
+      founder: "Phil \"Myrtle\" Mertell",
+      mailingListUrl: "https://mailchi.mp/8389e2a30f2c/signup",
+      whatsappUrl: "https://chat.whatsapp.com/IGxObk8EhnkKgbZmUvlen7",
     },
     {
       kennelCode: "wlh3", shortName: "West London H3", fullName: "West London Hash House Harriers", region: "London", country: "UK",
@@ -1302,6 +1311,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://bristolhash.org.uk",
       logoUrl: "/kennel-logos/bristolh3.jpg",
       scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM", scheduleFrequency: "Weekly",
+      foundedYear: 1983, founder: "Aza Adlam", // #3221: bristolhash.org.uk/bh3intro.php
       description: "Bristol's weekly Sunday morning hash. Part of the West of England hashing scene.",
       latitude: 51.45, longitude: -2.59,
     },
@@ -1860,7 +1870,11 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "chain-gang-hhh", shortName: "Chain Gang", fullName: "Chain Gang Hash House Harriers", region: "Richmond, VA",
+      website: "https://rh3.run/",
       facebookUrl: "https://www.facebook.com/groups/2606571919485199",
+      // #3285: Half-Mind #866 (Alive and Verified).
+      founder: "Walter \"I-Feel Tower\" Moore (co-founders Beth \"2nd Cumming\" Moore, Ira \"Choo Choo\" Birch, Serenity \"17/18\" Rowland)",
+      parentKennelCode: "rvah3",
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "Monthly Saturday ride near the new moon.",
       foundedYear: 2023,
@@ -2017,11 +2031,14 @@ export const KENNELS: KennelSeed[] = [
     // --- Charlotte ---
     {
       kennelCode: "ch3-nc", shortName: "Charlotte H3", fullName: "Charlotte Hash House Harriers", region: "Charlotte, NC",
+      website: "https://www.meetup.com/charlotte-hash-house-harriers/",
       facebookUrl: "https://www.facebook.com/groups/CharlotteH3/",
+      // #3275: founder, parent and Hornets Nest origin from Half-Mind #323 (unverified).
+      founder: "Paul \"Fleet Stryder\" Meyer (co-founder Stephenie \"Honey Thighs\" Meyer)", parentKennelCode: "bah3",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Biweekly", scheduleTime: "2:00 PM",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-05-30", startTime: "14:00" }],
-      hashCash: "$10", foundedYear: 1992,
-      description: "Biweekly Saturday runs in Charlotte.",
+      hashCash: "$10 (first visit free)", foundedYear: 1992,
+      description: "Charlotte's chapter of the Hash House Harriers, an adult-humored, non-competitive running group, with biweekly Saturday trails. Founded in 1992 as Hornets Nest H3.",
       latitude: 35.23, longitude: -80.84,
     },
     // --- Asheville ---
@@ -2256,10 +2273,13 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "c2h3", shortName: "C2H3", fullName: "Corpus Christi Hash House Harriers", region: "Corpus Christi, TX",
       facebookUrl: "https://www.facebook.com/groups/corpuschristih3/",
-      scheduleDayOfWeek: "Thursday", scheduleTime: "6:30 PM", scheduleFrequency: "Biweekly",
-      scheduleNotes: "Bi-weekly Thursday evenings, plus occasional second-Saturday-of-the-month runs.",
+      scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Monthly",
+      scheduleNotes: "2nd Saturday of the month, 4:00 to 7:00 PM.",
+      // #3358: the calendar's C2H3 series is FREQ=MONTHLY;BYDAY=2SA, 4-7 PM. The Thursday
+      // 6:30 PM series belongs to BALH3 / Bay Area Larrikins.
+      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=2SA", startTime: "16:00" }],
       hashCash: "$5–$7",
-      description: "Bi-weekly Thursday-evening hash in Corpus Christi, with occasional Saturday runs.",
+      description: "Monthly second-Saturday afternoon hash in Corpus Christi.",
       latitude: 27.80, longitude: -97.40,
     },
     // Bay Area Larrikins + Coastal Bend share the Corpus Christi area calendar
@@ -2499,7 +2519,9 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.bvdh3.com",
       facebookUrl: "https://www.facebook.com/groups/506635549502193/",
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Biweekly",
-      hashCash: "$5", foundedYear: 1999,
+      // #3337: founder and seasonal times from Half-Mind #180; drinking practice from bvdh3.net/about.
+      scheduleNotes: "Every other Saturday: 4:00 PM during daylight saving time, 2:00 PM in winter. Drinking practice most Thursdays at various venues.",
+      hashCash: "$5", foundedYear: 1999, founder: "Nick Green",
       description: "Hashing in the Melbourne / Palm Bay / Brevard County area.",
     },
     {
@@ -2777,12 +2799,17 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=MONTHLY;BYDAY=4SA;BYMONTH=1,2,3,4,5,9,10,11,12", startTime: "14:00", label: "Winter (Sep–May)", displayOrder: 3 },
       ],
       hashCash: "$5", foundedYear: 1997,
+      logoUrl: "/kennel-logos/chh3.jpg", // #3344: Meetup group crest
+      // #3344: Half-Mind #416.
+      founder: "Chuck \"Shit Happens\" Magera (co-founders Larry \"Melon Molester\" Ford, Laurie \"Bo Peep\" Smith)",
+      parentKennelCode: "ch3-sc",
       description: "Biweekly Saturday runs in Charleston. Free for virgins.",
     },
     {
       kennelCode: "budh3", shortName: "BUDH3", fullName: "Beaufort Ugly Dog Hash House Harriers", region: "Charleston, SC",
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
       foundedYear: 2008,
+      founder: "Soraja \"MoneyShot\" Davis", // #3258: Half-Mind #413 only (unverified)
       description: "Alternate Saturday runs in the Beaufort area. Spawned from Savannah H3.",
     },
     // --- Columbia ---
@@ -2954,9 +2981,13 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "cch3-or", shortName: "CCH3", fullName: "Cherry City Hash House Harriers",
       region: "Salem, OR",
-      scheduleFrequency: "Monthly",
+      facebookUrl: "https://www.facebook.com/groups/2434970443548095/",
+      // #3293: Half-Mind #891 and prod events (1st and 3rd Saturdays, 12:30 PM).
+      scheduleDayOfWeek: "Saturday", scheduleTime: "12:30 PM", scheduleFrequency: "Biweekly",
+      scheduleNotes: "1st and 3rd Saturdays: meet 12:30 PM, hares away 1:00 PM.",
+      hashCash: "$5–$7",
       foundedYear: 2025,
-      description: "Salem-area monthly hash. Named for Salem's cherry blossom heritage. Events held at parks around the Salem-Wilsonville area.",
+      description: "Salem-area hash on the 1st and 3rd Saturdays. Named for Salem's cherry blossom heritage. Events held at parks around the Salem-Wilsonville area.",
       latitude: 44.94, longitude: -123.04,
     },
     // --- Eugene ---
@@ -3628,6 +3659,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "cleh4", shortName: "Cleveland H4", fullName: "Cleveland Hash House Harriers and Harriettes", region: "Cleveland, OH",
       facebookUrl: "https://www.facebook.com/clevelandhash",
+      logoUrl: "/kennel-logos/cleh4.jpg", // #3351: Facebook page profile picture
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Biweekly", scheduleTime: "3:00 PM",
       scheduleNotes: "1st and 3rd Saturday 3 PM + Full Moon 6:30 PM.",
       hashCash: "$15",
@@ -4238,9 +4270,13 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/choochooh3",
       instagramHandle: "choochooh3",
       contactEmail: "choochooh3@gmail.com",
-      scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM",
+      whatsappUrl: "https://chat.whatsapp.com/BBSj0oza0U10SN32O8SDFx",
+      founder: "Ghost Rider", // #3347: choochooh3.com/mismanagement
+      scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM",
       scheduleFrequency: "Monthly",
-      scheduleNotes: "Monthly hash (usually Sundays) plus a fourth-Tuesday Drinking Practice. Check the events page for the current trail.",
+      scheduleNotes: "Second Saturday of the month at 2:00 PM (second Sundays through January 2027), plus a fourth-Tuesday Drinking Practice at 6:00 PM. Check the events page for the current trail.",
+      // #3347: the site says "second Saturday of the month"; events moved there from 2027-02-13.
+      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=2SA", startTime: "14:00" }],
       hashCash: "Free",
       foundedYear: 2024,
       description: "The Scenic City's favorite drinking club with a running (and walking) problem.",
@@ -5075,7 +5111,8 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.capitalhash.com",
       logoUrl: "https://www.capitalhash.com/images/cap_head.jpg",
       contactEmail: "capitalhash82@gmail.com",
-      hashCash: "$10 AUD",
+      hashCash: "$15 AUD", // #3300: capitalhash.com
+      founder: "Brian \"Ewor\" Rowe",
       scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Mondays 6 PM most of the year; Sundays in the austral winter (May–Aug).",
       // Seasonal (southern hemisphere): austral-winter Sundays (May–Aug), Mondays 6 PM otherwise (Sep–Apr).
@@ -5414,11 +5451,16 @@ export const KENNELS: KennelSeed[] = [
       latitude: 22.2700, longitude: 114.2400,
     },
     {
-      kennelCode: "lh4-hk", shortName: "Ladies H4", fullName: "Hong Kong Ladies Hash House Harriers & Harriets",
+      kennelCode: "lh4-hk", shortName: "Ladies H4", fullName: "Hong Kong Ladies Hash House Harriers",
       region: "Hong Kong", country: "Hong Kong",
       website: "https://hkladiesh4.wixsite.com/hklh4",
+      // #3320: hkladiesh4.wixsite.com history and about pages.
+      logoUrl: "/kennel-logos/lh4-hk.jpg",
+      facebookUrl: "https://www.facebook.com/groups/ladiesofthehongkonghashhouseharriers/",
+      hashCash: "Visitors HK$50 (men) / HK$40 (women)",
+      foundedYear: 1971,
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:45 PM", scheduleFrequency: "Weekly",
-      description: "Hong Kong's ladies hash. Weekly Tuesday evening runs with a published hareline showing dates, hares, locations, and on-on venues.",
+      description: "Hong Kong's ladies hash, open to adults (ladies and men), runners and walkers. Weekly Tuesday evening runs of about an hour, with a published hareline showing dates, hares, locations, and on-on venues.",
       latitude: 22.2800, longitude: 114.1600,
     },
     {
@@ -5486,10 +5528,12 @@ export const KENNELS: KennelSeed[] = [
       website: "https://bangkoksaturdayhash.com",
       logoUrl: "/kennel-logos/bssh3.jpg",
       contactEmail: "info@bangkoksaturdayhash.com",
+      whatsappUrl: "https://chat.whatsapp.com/KJ4cqbfWFj4GdKADyvLDbq",
       foundedYear: 2024,
-      hashCash: "200 THB",
-      scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly",
-      scheduleNotes: "Monthly Saturday runs. Trail details posted on Meetup (Bangkok Weekend Walk Run Adventure Group).",
+      // #3267: bangkoksaturdayhash.com FAQ and next-run page.
+      hashCash: "500 THB (200 THB run/walk fee + 300 THB return bus)",
+      scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly", scheduleTime: "1:45 PM",
+      scheduleNotes: "Monthly Saturday runs. Meet by 1:45 PM at CHARM Bistro (On Nut BTS); the bus leaves at 2:00 PM sharp. Trail details posted on Meetup (Bangkok Weekend Walk Run Adventure Group).",
       description: "Bangkok's monthly Saturday hash — easy-paced run or walk, family-friendly, on countryside trails outside the city.",
       latitude: 13.76, longitude: 100.5,
     },
@@ -5699,11 +5743,14 @@ export const KENNELS: KennelSeed[] = [
       region: "Chiang Mai", country: "Thailand",
       website: "http://www.chiangmaihhh.com/cgh3-hareline/",
       contactEmail: "cmhashing@gmail.com",
+      facebookUrl: "https://www.facebook.com/chiangmaihashhouseharriershhh/",
+      mailingListUrl: "mailto:chiang-mai-male-hash+subscribe@googlegroups.com",
       foundedYear: 2020,
-      scheduleDayOfWeek: "Monday", scheduleFrequency: "Biweekly",
+      // #3260: the hareline went weekly in late 2026 (Mondays 7 and 14 Dec, runs #275-#276).
+      scheduleDayOfWeek: "Monday", scheduleFrequency: "Weekly",
       scheduleTime: "5:00 PM",
-      scheduleNotes: "Biweekly Monday runs (every 2nd Monday). Male only, BYO hash. Bus from Loi Kroh Soi 3.",
-      description: "Chiang Mai's biweekly gentlemen's hash. BYO beer, water, chair. Bus from Loi Kroh Soi 3, Monta Hotel area.",
+      scheduleNotes: "Weekly Monday runs. Male only, BYO hash. Bus from Loi Kroh Soi 3.",
+      description: "Chiang Mai's weekly gentlemen's hash. BYO beer, water, chair. Bus from Loi Kroh Soi 3, Monta Hotel area.",
       latitude: 18.79, longitude: 98.99,
     },
     {
