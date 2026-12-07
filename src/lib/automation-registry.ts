@@ -499,14 +499,13 @@ const pipelineSpecs: AutomationSpec[] = [
     check: async (ctx) => {
       const pending = await mergedPendingBackfills(requireGithub(ctx));
       const late = pending.filter((pr) => ctx.now.getTime() - pr.mergedAt.getTime() > BACKFILL_APPLY_MAX_DAYS * DAY_MS);
-      const days = (at: Date) => Math.floor((ctx.now.getTime() - at.getTime()) / DAY_MS);
       return {
         expectations: [
           {
             what: `no \`backfill-pending\` PR merged more than ${BACKFILL_APPLY_MAX_DAYS} days ago`,
             ok: late.length === 0,
             seen: late.length
-              ? late.map((pr) => `#${pr.number} merged ${days(pr.mergedAt)} days ago`).join(", ")
+              ? late.map((pr) => `#${pr.number} merged ${hoursAgo(pr.mergedAt, ctx.now)}`).join(", ")
               : `${pending.length} pending, none merged over ${BACKFILL_APPLY_MAX_DAYS} days ago`,
           },
         ],

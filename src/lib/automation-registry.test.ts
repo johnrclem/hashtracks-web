@@ -215,7 +215,7 @@ describe("registry", () => {
         pr(3100, ago(20 * DAY), null), // closed without merging
         pr(3150, ago(30 * DAY), ago(12 * DAY)),
       ]);
-      expect(result.expectations[0]).toMatchObject({ ok: false, seen: "#3150 merged 12 days ago, #3216 merged 9 days ago" });
+      expect(result.expectations[0]).toMatchObject({ ok: false, seen: "#3150 merged 288 h ago, #3216 merged 216 h ago" });
       expect(result.blockedOnOwner).toBe("2 merged history backfills wait for the owner's apply");
       expect(result.alarmTitle).toBeUndefined();
     });

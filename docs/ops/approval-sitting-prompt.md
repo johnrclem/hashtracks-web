@@ -105,21 +105,25 @@ Node 24.20+ (`.nvmrc`); [`prod-data-ops.md`](../../.claude/rules/prod-data-ops.m
 
 1. **Read the body.** Take each command under "Backfill apply command". If the body asks for a
    decision first (#3269 did), put that question to the owner and skip the PR until they answer.
-2. **Dry run:** the same command without `BACKFILL_APPLY=1`. Show the owner the counts per kennel and
-   which kennel each event is filed under. If the dry run would insert nothing new, the backfill was
-   probably applied already: go to step 4.
-3. **Apply only on the owner's OK** to those counts, given in this chat for this PR:
-   `BACKFILL_APPLY=1 npx tsx scripts/backfill-….ts`, exactly as the body gives it. If the session
-   isn't allowed to run it (auto mode can refuse a prod write), give the owner the command to run in
-   their own terminal and wait for them.
-4. **Verify in prod** on the public kennel page. The slug is `toSlug(shortName)`
-   (`src/lib/kennel-utils.ts`), not the kennelCode:
+2. **Dry run:** the same command without `BACKFILL_APPLY=1`. It reads only the frozen JSON, not
+   the database: it prints how many past rows it would load, their date range and three samples.
+   Show the owner that output.
+3. **Look at prod before,** on the public kennel page of each kennel in the archive. The slug is
+   `toSlug(shortName)` (`src/lib/kennel-utils.ts`), not the kennelCode:
    ```bash
    curl -s https://www.hashtracks.xyz/kennels/<slug> | grep -o -E '(totalEvents|oldestEventDate)[^,]*' | sort -u
    ```
-   Applied means `oldestEventDate` is on or before the archive's earliest date for that kennel, and
-   `totalEvents` grew by about the dry run's new-event count.
-5. **Swap the label,** only once every command in the PR has verified:
+   If `oldestEventDate` is already on or before the dry run's first date, the backfill was applied
+   earlier: skip to step 6.
+4. **Apply only on the owner's OK** to that output, given in this chat for this PR:
+   `BACKFILL_APPLY=1 npx tsx scripts/backfill-….ts`, exactly as the body gives it. If the session
+   isn't allowed to run it (auto mode can refuse a prod write), give the owner the command to run in
+   their own terminal and wait for them. Show the owner the apply's own summary; if it reports
+   blocked events or unmatched kennel tags, stop there and ask.
+5. **Verify** with the same page check: applied means `oldestEventDate` is now on or before the dry
+   run's first date and `totalEvents` went up (by at most the dry run's row count: rows that match
+   events already there add none).
+6. **Swap the label,** only once every command in the PR has verified:
    `gh pr edit <n> --remove-label backfill-pending --add-label backfill-applied`.
 
 ## 6. Report
