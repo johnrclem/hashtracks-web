@@ -5648,6 +5648,23 @@ export const SOURCES = [
       },
       kennelCodes: ["ah3-gu"],
     },
+    {
+      // Backfill-only provenance (#2961 / #3269): the 2023–2024 runs are inserted
+      // once by scripts/backfill-ah3-gu-history.ts, never by scraping this row.
+      // A separate disabled row keeps them out of the static schedule's
+      // reconcile window (archive-source safety pattern); upcomingOnly is
+      // belt-and-suspenders should it ever be enabled.
+      // Provisioned in prod by migration 20261207160000_add_ah3_gu_archive_source.
+      name: "Agana H3 Receding Hareline Archive",
+      url: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSyc9o20YSO4VFIrvsJi84Oq13pI7V-KlZxCuHTMiXvKpGs1tjAqy37Bqib4e9B68apAs75j3J-tJ2Q/pubhtml",
+      type: "GOOGLE_SHEETS" as const,
+      enabled: false,
+      trustLevel: 7,
+      scrapeFreq: "weekly",
+      scrapeDays: 90,
+      config: { upcomingOnly: true },
+      kennelCodes: ["ah3-gu"],
+    },
 
     // ===== SINGAPORE =====
     // Singapore is the second-oldest hash scene in the world (after Mother Hash KL).

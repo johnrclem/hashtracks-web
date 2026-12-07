@@ -6,11 +6,14 @@
  * kennel's published "Receding Hareline" Google Sheet. The sheet stops there.
  * Three rows have no run number (DH3, 2154b, 2175b: second or extra runs).
  *
- * Binds to "Agana H3 Static Schedule". Scheduled scrapes use scrapeDays (120),
- * so they never reach these rows. Do NOT scrape this source with a `days`
- * override that reaches back to 2024: the schedule would generate past
- * Saturdays that can overwrite these rows, and reconcile can cancel the extra
- * ones.
+ * Binds to the disabled "Agana H3 Receding Hareline Archive" source
+ * (migration 20261207160000_add_ah3_gu_archive_source), not to the live
+ * "Agana H3 Static Schedule". The archive RawEvent shields every row from the
+ * schedule's reconcile, so no scrape of the schedule can cancel them. Still
+ * don't scrape the schedule with a `days` override that reaches back to 2024:
+ * its trust (5) is below the archive's (7), so it can't overwrite these rows,
+ * but it would fill their empty location, description and start time with
+ * the weekly defaults.
  *
  * If an apply reports eventErrors, check 2023-09-23 and 2024-02-17 before
  * re-running: a second run of the day can merge onto its already-loaded sibling.
@@ -26,7 +29,7 @@ import history from "./data/ah3-gu-history.json";
 const LAST_SHEET_DATE = "2024-12-28";
 
 runBackfillScript({
-  sourceName: "Agana H3 Static Schedule",
+  sourceName: "Agana H3 Receding Hareline Archive",
   kennelTimezone: "Pacific/Guam",
   label: "Loading frozen Agana H3 (ah3-gu) receding-hareline history",
   fetchEvents: async () => {
