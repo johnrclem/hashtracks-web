@@ -127,6 +127,7 @@ describe("registry", () => {
         "scraping",
         "promoter-queue",
         "migrations",
+        "backfill-applies",
       ]),
     );
   });
@@ -187,6 +188,47 @@ describe("registry", () => {
 
   it("GitHub-based checks throw without a token (the watchdog records UNKNOWN)", async () => {
     await expect(spec("audit-fixer").check(ctx())).rejects.toThrow(/no GitHub credential/);
+    await expect(spec("backfill-applies").check(ctx())).rejects.toThrow(/no GitHub credential/);
+  });
+
+  describe("backfill applies", () => {
+    const DAY = 24;
+    const applies = (closed: GhIssue[]) => {
+      const gh = github({ issues: (q) => (q.labels === "backfill-pending" && q.state === "closed" ? closed : []) });
+      return spec("backfill-applies").check(ctx({ github: gh }));
+    };
+
+    it("is OK while every merged backfill-pending PR is at most 7 days old", async () => {
+      const result = await applies([pr(3305, ago(10 * DAY), ago(2 * DAY)), pr(3216, ago(10 * DAY), ago(7 * DAY - 1))]);
+      expect(result.expectations[0]).toEqual({
+        what: "no `backfill-pending` PR merged more than 7 days ago",
+        ok: true,
+        seen: "2 pending, none merged over 7 days ago",
+      });
+      expect(result.blockedOnOwner).toBeUndefined();
+    });
+
+    it("flags an older merge as owner latency (BLOCKED_ON_OWNER), never as an alarm", async () => {
+      const result = await applies([
+        pr(3305, ago(20 * DAY), ago(2 * DAY)),
+        pr(3216, ago(20 * DAY), ago(9 * DAY)),
+        pr(3100, ago(20 * DAY), null), // closed without merging
+        pr(3150, ago(30 * DAY), ago(12 * DAY)),
+      ]);
+      expect(result.expectations[0]).toMatchObject({ ok: false, seen: "#3150 merged 288 h ago, #3216 merged 216 h ago" });
+      expect(result.blockedOnOwner).toBe("2 merged history backfills wait for the owner's apply");
+      expect(result.alarmTitle).toBeUndefined();
+    });
+
+    it("is late only past exactly 7 days since the merge", async () => {
+      const result = await applies([pr(3305, ago(10 * DAY), ago(7 * DAY)), pr(3216, ago(10 * DAY), ago(7 * DAY + 1))]);
+      expect(result.expectations[0]).toMatchObject({ ok: false, seen: "#3216 merged 169 h ago" });
+    });
+
+    it("fails loudly on a full read rather than dropping the oldest, longest-waiting PRs", async () => {
+      const full = Array.from({ length: 300 }, (_, i) => pr(4000 + i, ago(10 * DAY), ago(DAY)));
+      await expect(applies(full)).rejects.toThrow("300+ closed PRs carry backfill-pending; the oldest may be cut off");
+    });
   });
 
   describe("audit fixer", () => {

@@ -136,6 +136,8 @@ For each PR:
    `curl -X POST https://www.hashtracks.xyz/api/cron/scrape/<sourceId> -H "Authorization: Bearer $CRON_SECRET"`
    with `CRON_SECRET` read inline from the owner's `.env`; then query the newest `ScrapeLog` row.
 6. If the PR lists a history backfill, **don't run it.** Report the exact command for the owner.
+   If the PR predates step 8's `backfill-pending` label and lacks it, add it:
+   `gh pr edit <n> --add-label backfill-pending`.
 
 ## Phase B — build one handoff
 
@@ -222,6 +224,10 @@ adapter.
 7. Checks: `npx tsc --noEmit`, `npm run lint`, `npm test`.
 8. Commit, push, and open the PR, with the body scrubbed as in [Posting](#posting):
    `gh pr create --base main --label onboarding-impl --title "feat(onboard): <shortName> (<region>)" --body-file "$TMPDIR/body.clean.md"`.
+   **If the body has a backfill apply command, add `--label backfill-pending` to that command**:
+   the owner's digest tracks the apply by it
+   ([`system.md`](../ops/system.md#automations)). If a later PR is what makes the apply runnable
+   (it adds the source by migration or rebinds the loader), move the label to that PR.
    The body has: what was added, the live-verify sample, the migration dry-run counts and its
    `Migration kind:` line, any backfill
    dry-run counts plus its apply command, and this line: **"Owner: review, then add the

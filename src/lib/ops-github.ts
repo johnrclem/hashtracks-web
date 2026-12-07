@@ -3,7 +3,7 @@
  *
  * The watchdog reads pull requests, issues and comments to judge the desktop tasks by what they
  * left on GitHub, and files, comments on and closes its own `lane:ops` issues. The digest lists
- * the pull requests waiting on the owner.
+ * the pull requests waiting on the owner and the merged history backfills still to apply.
  *
  * Auth is the server GitHub App (`src/lib/github-app.ts`), with a fresh installation token per call
  * from its cache. Every call fails loudly with
@@ -427,4 +427,37 @@ const SELF_MERGED_LABEL = "onboarding-handoff";
  */
 export function isWaitingOnOwner(pr: GhPull): boolean {
   return !pr.draft && !pr.labels.includes(OWNER_APPROVED_LABEL) && !pr.labels.includes(SELF_MERGED_LABEL);
+}
+
+/** A PR whose history backfill the owner applies by hand after it merges (docs/ops/system.md). */
+export const BACKFILL_PENDING_LABEL = "backfill-pending";
+/** A merged {@link BACKFILL_PENDING_LABEL} PR still unapplied this long after its merge is late. */
+export const BACKFILL_APPLY_MAX_HOURS = 7 * 24;
+
+export interface MergedPull {
+  number: number;
+  title: string;
+  mergedAt: Date;
+}
+
+const PENDING_BACKFILL_READ_LIMIT = 300;
+
+/**
+ * Merged pull requests still labelled {@link BACKFILL_PENDING_LABEL}, oldest merge first. Throws on
+ * a full read: the newest come first, so the cut would drop the longest-waiting ones unseen.
+ */
+export async function mergedPendingBackfills(github: OpsGithub): Promise<MergedPull[]> {
+  const limit = PENDING_BACKFILL_READ_LIMIT;
+  const closed = await github.listIssues({ labels: BACKFILL_PENDING_LABEL, state: "closed", limit });
+  if (closed.length >= limit) {
+    throw new Error(`${limit}+ closed PRs carry ${BACKFILL_PENDING_LABEL}; the oldest may be cut off`);
+  }
+  return closed
+    .flatMap((i) => (i.pull?.mergedAt ? [{ number: i.number, title: i.title, mergedAt: i.pull.mergedAt }] : []))
+    .sort((a, b) => a.mergedAt.getTime() - b.mergedAt.getTime());
+}
+
+/** Whether `pr`'s backfill has waited longer than {@link BACKFILL_APPLY_MAX_HOURS} since its merge. */
+export function isLateBackfill(pr: MergedPull, now: Date): boolean {
+  return now.getTime() - pr.mergedAt.getTime() > BACKFILL_APPLY_MAX_HOURS * 3_600_000;
 }

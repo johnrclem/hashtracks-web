@@ -12,7 +12,18 @@
  */
 import { prisma } from "@/lib/db";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
-import { isWaitingOnOwner, mergedSince, numberList, type GhIssue, type GhPull, type OpsGithub } from "@/lib/ops-github";
+import {
+  BACKFILL_APPLY_MAX_HOURS,
+  BACKFILL_PENDING_LABEL,
+  isLateBackfill,
+  isWaitingOnOwner,
+  mergedPendingBackfills,
+  mergedSince,
+  numberList,
+  type GhIssue,
+  type GhPull,
+  type OpsGithub,
+} from "@/lib/ops-github";
 import { RECUR_COMMENT_PREFIX } from "@/pipeline/audit-filer";
 
 export type AutomationHost = "vercel" | "mac-mini";
@@ -475,6 +486,33 @@ const pipelineSpecs: AutomationSpec[] = [
             seen: failed.length === 0 ? "none" : `${failed.map((m) => m.name).join(", ")}: deploys can't migrate`,
           },
         ],
+      };
+    },
+  },
+  {
+    // Owner latency, not downtime: BLOCKED_ON_OWNER, never an alarm (system.md, scorecard O5).
+    id: "backfill-applies",
+    label: "History backfill applies",
+    host: "vercel",
+    cadence: `the owner applies each merged \`${BACKFILL_PENDING_LABEL}\` PR's backfill by hand`,
+    check: async (ctx) => {
+      const pending = await mergedPendingBackfills(requireGithub(ctx));
+      const late = pending.filter((pr) => isLateBackfill(pr, ctx.now));
+      const days = BACKFILL_APPLY_MAX_HOURS / 24;
+      const waits = late.length === 1 ? "backfill waits" : "backfills wait";
+      return {
+        expectations: [
+          {
+            what: `no \`${BACKFILL_PENDING_LABEL}\` PR merged more than ${days} days ago`,
+            ok: late.length === 0,
+            seen: late.length
+              ? late.map((pr) => `#${pr.number} merged ${hoursAgo(pr.mergedAt, ctx.now)}`).join(", ")
+              : `${pending.length} pending, none merged over ${days} days ago`,
+          },
+        ],
+        blockedOnOwner: late.length
+          ? `${late.length} merged history ${waits} for the owner's apply`
+          : undefined,
       };
     },
   },

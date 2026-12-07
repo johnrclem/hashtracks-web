@@ -142,6 +142,12 @@ the task runs (productive runs per task) covers what the watchdog can't.
 - **A stuck handoff names its PR.** When research is overdue because a handoff PR has been open
   more than 24 hours, the alarm's title names the PR and its failing check (or "waiting on checks"),
   not just "automation overdue".
+- **A late backfill apply is owner latency, not downtime.** An onboarding PR whose history backfill
+  the owner applies by hand carries `backfill-pending` until the
+  [approval sitting](approval-sitting-prompt.md) applies and verifies it, then `backfill-applied`.
+  The digest lists every merged one with its age. One merged more than 7 days ago turns "History
+  backfill applies" `BLOCKED_ON_OWNER`, with no alarm: a `lane:ops` alarm would count the owner's
+  wait as hours automations spent overdue (O5).
 - The watchdog (`/api/cron/watchdog`, hourly through QStash with a daily Vercel backstop) moves an
   automation to `OVERDUE` with a conditional update, so overlapping runs act once. On that change it
   opens one `lane:ops` issue and sends a Sentry error event that emails the owner; on recovery it

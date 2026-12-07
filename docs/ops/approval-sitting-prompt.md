@@ -3,7 +3,8 @@
 The owner's approvals come in sittings, not as a daily queue: two or three a week, about 15 minutes
 of the owner's time each (plan v3.3 §4). Agent PRs that nobody fixes reach the owner not ready, so the
 sitting makes every waiting PR ready first, then shows each one with its packet, and takes the
-owner's labels in one pass.
+owner's labels in one pass. It then applies the history backfills of merged PRs (step 5), on the
+owner's OK.
 
 The owner opens a fresh session in `~/Developer/hashtracks-web` and pastes:
 
@@ -17,8 +18,10 @@ The owner opens a fresh session in `~/Developer/hashtracks-web` and pastes:
    found after that waits for a new PR or the next sitting, or the owner removes and re-adds the
    label. Pushes after an offer caused five re-labels in the week of 23 Nov.
 3. **Never merge.** A labelled agent PR is merged by its own task; the owner merges their own PRs.
-4. **Prod is read-only.** SQL with `PGOPTIONS='-c default_transaction_read_only=on'`; migrations
-   only through `npm run migration:dry-run` ([`system.md#dry-run`](system.md#dry-run)).
+4. **Prod is read-only,** with one exception: step 5's backfill apply, run only after the owner
+   says OK in this chat to that PR's dry-run counts. Otherwise, SQL with
+   `PGOPTIONS='-c default_transaction_read_only=on'`; migrations only through
+   `npm run migration:dry-run` ([`system.md#dry-run`](system.md#dry-run)).
 
 ## 1. List what waits on the owner
 
@@ -83,8 +86,55 @@ Then check each one, now that it carries the label: the `backfill/approved` stam
 If a label's gate run was dropped from the queue (no stamp), ask the owner to re-add that label.
 Don't push to a labelled PR.
 
-## 5. Report
+## 5. Apply merged history backfills
 
-One line per PR in the session: approved, asked (the question), closed, or not ready (why). The
-weekly scorecard counts the labels on its own (O11: owner approvals, re-labels, agent-PR review
-latency), so there is nothing else to record.
+An onboarding PR can ship a history backfill (`scripts/backfill-<kennel>-history*.ts` and its frozen
+JSON in `scripts/data/`). The owner applies it by hand after the merge; nothing else runs it. The
+implementer labels such a PR `backfill-pending`. When a later PR is what makes the apply runnable
+(it adds the source by migration or rebinds the loader, as #3372 did for #3269), that later PR
+carries the label instead. The ops digest lists the merged ones with their age, and once one is
+more than 7 days old the watchdog shows "History backfill applies" as `BLOCKED_ON_OWNER`.
+
+```bash
+gh pr list --state merged --label backfill-pending --limit 100 --json number,title,mergedAt,body
+```
+
+Take them oldest merge first. Run the scripts in `~/Developer/hashtracks-web` on `main`, pulled
+(`git switch main && git pull --ff-only`), because the script reads that checkout's `.env`. If the
+checkout has uncommitted work or sits on another branch, ask the owner before switching. Use
+Node 24.20+ (`.nvmrc`); [`prod-data-ops.md`](../../.claude/rules/prod-data-ops.md) explains why.
+
+1. **Read the body.** Take each command under "Backfill apply command". If the body asks for a
+   decision first (#3269 did), put that question to the owner and skip the PR until they answer.
+2. **Dry run:** the same command without `BACKFILL_APPLY=1`. It reads only the frozen JSON, not
+   the database: it prints how many past rows it would load, their date range and three samples.
+   Show the owner that output.
+3. **Note prod before,** on the public kennel page of each kennel in the archive. The slug is
+   `toSlug(shortName)` (`src/lib/kennel-utils.ts`), not the kennelCode:
+   ```bash
+   curl -s https://www.hashtracks.xyz/kennels/<slug> | grep -o -E '(totalEvents|oldestEventDate)[^,]*' | sort -u
+   ```
+   These numbers don't show whether this archive was applied: a backfill that fills a gap inside
+   the existing history (`backfill-fishhh-run13-fix.ts`) leaves `oldestEventDate` where it was.
+   Apply anyway (step 4).
+4. **Apply only on the owner's OK** to that output, given in this chat for this PR:
+   `BACKFILL_APPLY=1 npx tsx scripts/backfill-….ts`, exactly as the body gives it. If the session
+   isn't allowed to run it (auto mode can refuse a prod write), give the owner the command to run in
+   their own terminal and wait for them. An apply is safe to repeat: the merge pipeline skips rows
+   it already holds, so a backfill applied earlier prints `created=0` with its rows under `skipped`.
+   Show the owner the apply's own summary; if it reports blocked events, event errors or unmatched
+   kennel tags, stop there and ask.
+5. **Verify** from that summary: `blocked=0` and `eventErrors=0`, with the rows created or skipped
+   as already there. Then check the page again: `totalEvents` went up by no more than `created`,
+   and an archive that reaches back past the old history has moved `oldestEventDate` to the dry
+   run's first date.
+6. **Swap the label,** only once every command in the PR has verified:
+   `gh pr edit <n> --remove-label backfill-pending --add-label backfill-applied`.
+
+## 6. Report
+
+One line per PR in the session: approved, asked (the question), closed, or not ready (why). One line
+per backfill: applied and verified (the apply's summary line, old and new `oldestEventDate` and
+`totalEvents`), waiting on a
+decision (the question), or not applied (why). The weekly scorecard counts the labels on its own
+(O11: owner approvals, re-labels, agent-PR review latency), so there is nothing else to record.
