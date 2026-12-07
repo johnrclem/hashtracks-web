@@ -337,11 +337,16 @@ disable or widen it.**
 
 **Symptom when the policy is missing.** Every gate run ends `startup_failure` with 0 jobs, so no
 `write-gate` status is set and an `owner-approved` label writes no `backfill/approved` stamp. The
-required `write-gate` check never reports and nothing merges. This happened from 3 Dec 08:10 to
+required `write-gate` check never reports, so a PR with no status can't merge. This happened from 3 Dec 08:10 to
 4 Dec 14:14 UTC (every run in that window; the policy went in at 14:20 and runs passed from 14:21).
 `gh run view` says only "likely failed because of a workflow file issue". The real reason is the
 annotation on the run's web page (`https://github.com/johnrclem/hashtracks-web/actions/runs/<id>`),
 so read that first.
+
+**Stale successes.** A `write-gate` success already on a head stays while the policy is missing:
+the run that would revoke it (the owner removing `owner-approved`, or a label change) never starts,
+and the ruleset and `agent-merge-pr.sh` still accept the old status. Hold merges of any PR whose
+approval changed during the outage until the policy is back and the PR has been re-evaluated.
 
 **Recovery** (owner only):
 
