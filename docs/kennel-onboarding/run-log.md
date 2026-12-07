@@ -1837,3 +1837,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Source: `manchesterh3.co.uk/past-rns.html` (Weebly static page, curl 200): 15 past lines 2026-05-23 → 2026-10-11, no times or venues. Prod (read in the in-app browser) already has 8 of them from HC; **6 missing** (2026-05-23 → 07-05).
 - Events verified: 6 rows, 2026-05-23 → 2026-07-05, weekday-checked. Handoff = frozen JSON + loader, no new source; #3014 answered (HC now has the titles it cited, page is stale since 11 Oct).
 - Follow-ups: `suppressRunNumber` on the MH3 HC source may be obsolete (HC now sends #294–#299); 2026-08-09 hares differ (page `Dr. Fingers and Carlos`, prod `Finger F**ker`). Refill not owed (queue has queued rows).
+
+## 2026-12-07 — Steel City H3 (sch3-gb) 6-run history backfill (Sheffield, England 🇬🇧) — ✅ handed off
+- Desktop runner. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 6 (< 10), no no-op streak. Target: oldest untriaged `onboarding-candidate` with a usable source, **#3072**.
+- #3019 (Moon Over Barbados) outcome: skipped, no handoff. `hashruns.org global-runs?isFuture=0` half-year windows 2023-07 → 2026-12 return exactly 8 MOBH3 rows (#297, 299, 300, 301, 306, 325, 335, 336), all already on prod; 2023-H1 and 2022 windows timed out (kennel joined HC Oct 2023).
+- #3034 (Paramaribo) outcome: skipped. No dynamic source found (web search shows only a Google Groups write-up; Facebook-only), so no source to hand off.
+- Source: kennel Google Site (`sites.google.com/view/steelcityh3/{home,events}`, read in the in-app browser). Events verified: 6 rows, 2025-04-12 → 2025-07-26. Frozen JSON + loader, no adapter change.
+- Follow-ups: #7–#21 not recoverable (Facebook only); refill still owed (`queued` is 0).
