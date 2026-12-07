@@ -3,7 +3,7 @@
  *
  * The watchdog reads pull requests, issues and comments to judge the desktop tasks by what they
  * left on GitHub, and files, comments on and closes its own `lane:ops` issues. The digest lists
- * the pull requests waiting on the owner.
+ * the pull requests waiting on the owner and the merged history backfills still to apply.
  *
  * Auth is the server GitHub App (`src/lib/github-app.ts`), with a fresh installation token per call
  * from its cache. Every call fails loudly with
@@ -427,4 +427,27 @@ const SELF_MERGED_LABEL = "onboarding-handoff";
  */
 export function isWaitingOnOwner(pr: GhPull): boolean {
   return !pr.draft && !pr.labels.includes(OWNER_APPROVED_LABEL) && !pr.labels.includes(SELF_MERGED_LABEL);
+}
+
+/**
+ * A PR whose history backfill the owner applies by hand after it merges. The implementer adds it;
+ * the approval sitting swaps it for `backfill-applied` once the apply is verified in prod.
+ */
+export const BACKFILL_PENDING_LABEL = "backfill-pending";
+
+export interface MergedPull {
+  number: number;
+  title: string;
+  mergedAt: Date;
+}
+
+/**
+ * Merged pull requests still labelled {@link BACKFILL_PENDING_LABEL}, oldest merge first: each one's
+ * history backfill still waits for the owner's apply. PRs closed without merging are left out.
+ */
+export async function mergedPendingBackfills(github: OpsGithub): Promise<MergedPull[]> {
+  const closed = await github.listIssues({ labels: BACKFILL_PENDING_LABEL, state: "closed", limit: 300 });
+  return closed
+    .flatMap((i) => (i.pull?.mergedAt ? [{ number: i.number, title: i.title, mergedAt: i.pull.mergedAt }] : []))
+    .sort((a, b) => a.mergedAt.getTime() - b.mergedAt.getTime());
 }

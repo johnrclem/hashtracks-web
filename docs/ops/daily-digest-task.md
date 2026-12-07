@@ -49,9 +49,12 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    load) and `ownerSecondFactors` (null until `OWNER_CLERK_USER_ID` is set). Once the watchdog lands (S2), it also carries each
    automation's state; use those states when present. It also carries `approvalsWaiting.prs` (the
    approval packet: each PR waiting on the owner with its `writeClass`, `ageHours`, `gate` (the
-   `write-gate` status), `migration` flag and `agent` flag) and `scorecard` (the latest weekly
-   scorecard run: `ranAt`, `status`, and `scorecard.values` per measure with `shown`, `target` and
-   `status`; null before the first Monday run). If the call fails, say so at the top of the
+   `write-gate` status), `migration` flag and `agent` flag), `backfillPending.prs` (merged PRs
+   still labelled `backfill-pending`, oldest merge first, each with `mergedAt` and `ageHours` since
+   the merge: their history backfill waits for the owner's hand-run apply) and `scorecard` (the
+   latest weekly scorecard run: `ranAt`, `status`, and `scorecard.values` per measure with `shown`,
+   `target` and `status`; null before the first Monday run). A `prs` of null means GitHub couldn't
+   be read (`error` says why), not that nothing waits. If the call fails, say so at the top of the
    digest and carry on with the rest. Do NOT fall back to psql.
 2. **Scheduled automations:** use the scheduled-tasks tools to list the last runs of
    `hashtracks-kennel-deep-dive`, `hashtracks-hareline-audit`, `hashtracks-kennel-onboarding`,
@@ -128,7 +131,8 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
 2. **Overdue automations:** a task that hasn't run on schedule, whose last run failed, or that
    reported "preflight failed"; `auditQueue.stalePending` above 0 (the hourly filing run is stuck or
    failing); and any automation the watchdog marks `OVERDUE`. An automation the watchdog marks
-   `BLOCKED_ON_OWNER` is waiting on approvals (below), not down.
+   `BLOCKED_ON_OWNER` is waiting on approvals or, for "History backfill applies", on backfill
+   applies (both below), not down.
 3. **Approvals waiting (the approval packet):** each PR from Gather 3, oldest first, as one line:
    number, write class, age, gate status, checks, and for a migration its dry-run counts and kind
    (an `updates` migration waits one at a time; the daily-slot session re-runs the dry run before
@@ -137,9 +141,14 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    close). Add any PR an agent reported as "re-approval needed". The oldest age is the owner review
    latency (target: under 24 hours).
 4. **Decision questions:** each issue from Gather 3, with its one-line question and age.
-5. **Backfills:** every `backfills.needsYou` row (a blocked, halted or verify-failed run, a run
-   waiting over 24 hours, a lease expired over an hour) and every `backfills.piiLeaks` row. A PII
-   leak is already public: the response is in `docs/onboarding-backfill-automation-design.md` 8.2
+5. **Backfills:** first, each `backfillPending.prs` row as "#N title: merged N days ago, backfill
+   not applied", oldest first, marking any over 7 days (the watchdog counts those as owner
+   latency). The next approval sitting applies them
+   ([`approval-sitting-prompt.md`](approval-sitting-prompt.md), step 5). If `backfillPending.prs`
+   is null, say the list couldn't be read and give its `error`. Then every `backfills.needsYou` row
+   (a blocked, halted or verify-failed run, a run waiting over 24 hours, a lease expired over an
+   hour) and every `backfills.piiLeaks` row. A PII leak is already public: the response is in
+   `docs/onboarding-backfill-automation-design.md` 8.2
    (close the PR, ask GitHub to purge its refs, rebuild in a new PR). Also `backfills.watch.stale`
    (the daily backfill-watch cron hasn't finished in 26 hours) and `ownerSecondFactors.ok` false
    (TOTP or backup codes off, or a phone second factor).
@@ -186,4 +195,4 @@ If "Needs you today" isn't empty and a push-notification tool is available, send
 notification naming the top item and how many items there are. If it's empty, send nothing.
 
 End with a one-line summary: needs-you count | failing sources | open alerts | audit queue |
-approvals waiting | anything urgent.
+approvals waiting | backfills to apply | anything urgent.

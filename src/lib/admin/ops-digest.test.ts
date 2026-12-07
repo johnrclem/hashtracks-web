@@ -6,7 +6,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/backfill/digest", () => ({ buildBackfillDigest: vi.fn().mockResolvedValue(null), ownerSecondFactors: vi.fn().mockResolvedValue(null) }));
 
 import { prisma } from "@/lib/db";
-import type { GhPull, OpsGithub } from "@/lib/ops-github";
+import type { GhIssue, GhPull, OpsGithub } from "@/lib/ops-github";
 import { buildOpsDigest } from "./ops-digest";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 
@@ -14,15 +14,31 @@ const queryRaw = vi.mocked(prisma.$queryRaw);
 const findStates = vi.mocked(prisma.automationState.findMany);
 const findRun = vi.mocked(prisma.automationRun.findFirst);
 
-function githubWith(pulls: GhPull[] | Error): OpsGithub {
+function githubWith(pulls: GhPull[] | Error, closedBackfills: GhIssue[] | Error = []): OpsGithub {
   return {
     listOpenPulls: vi.fn(async () => {
       if (pulls instanceof Error) throw pulls;
       return pulls;
     }),
+    listIssues: vi.fn(async () => {
+      if (closedBackfills instanceof Error) throw closedBackfills;
+      return closedBackfills;
+    }),
     commitStatus: vi.fn(async (sha: string) => (sha === "sha2940" ? "pending" : sha === "sha2974" ? "success" : null)),
   } as unknown as OpsGithub;
 }
+
+/** A closed PR as the issues API lists it; `mergedAt` null means closed without merging. */
+const closedPr = (n: number, mergedAt: string | null): GhIssue => ({
+  number: n,
+  title: `PR ${n}`,
+  body: "",
+  labels: ["onboarding-impl", "backfill-pending"],
+  createdAt: new Date("2026-11-30T00:00:00Z"),
+  closedAt: new Date(mergedAt ?? "2026-12-01T00:00:00Z"),
+  stateReason: null,
+  pull: { mergedAt: mergedAt ? new Date(mergedAt) : null, draft: false },
+});
 
 const pull = (n: number, labels: string[], createdAt: string, draft = false): GhPull => ({
   number: n,
@@ -161,14 +177,52 @@ describe("buildOpsDigest", () => {
     });
   });
 
+  it("lists merged backfill-pending PRs, oldest merge first, with hours since the merge", async () => {
+    queryRaw.mockResolvedValue([] as never);
+    const github = githubWith([], [
+      closedPr(3305, "2026-12-05T12:32:04Z"),
+      closedPr(3290, null),
+      closedPr(3216, "2026-12-03T10:07:27Z"),
+      closedPr(3269, "2026-12-05T11:21:28Z"),
+    ]);
+
+    const digest = await buildOpsDigest(new Date("2026-12-07T12:00:00Z"), github);
+
+    expect(github.listIssues).toHaveBeenCalledWith(expect.objectContaining({ labels: "backfill-pending", state: "closed" }));
+    expect(digest.backfillPending).toEqual({
+      prs: [
+        { number: 3216, title: "PR 3216", mergedAt: "2026-12-03T10:07:27.000Z", ageHours: 97 },
+        { number: 3269, title: "PR 3269", mergedAt: "2026-12-05T11:21:28.000Z", ageHours: 48 },
+        { number: 3305, title: "PR 3305", mergedAt: "2026-12-05T12:32:04.000Z", ageHours: 47 },
+      ],
+      error: null,
+    });
+  });
+
+  it("reads approvals and pending backfills apart, so one failing read never blanks the other", async () => {
+    queryRaw.mockResolvedValue([] as never);
+    const at = new Date("2026-12-07T12:00:00Z");
+
+    const pullsDown = await buildOpsDigest(at, githubWith(new Error("GitHub GET /pulls: HTTP 502"), [closedPr(3216, "2026-12-03T10:07:27Z")]));
+    expect(pullsDown.approvalsWaiting).toEqual({ prs: null, error: "GitHub GET /pulls: HTTP 502" });
+    expect(pullsDown.backfillPending.prs?.map((p) => p.number)).toEqual([3216]);
+
+    const issuesDown = await buildOpsDigest(at, githubWith([pull(3046, [], "2026-12-07T09:00:00Z")], new Error("GitHub GET /issues: HTTP 502")));
+    expect(issuesDown.backfillPending).toEqual({ prs: null, error: "GitHub GET /issues: HTTP 502" });
+    expect(issuesDown.approvalsWaiting.prs?.map((p) => p.number)).toEqual([3046]);
+  });
+
   it("keeps the rest of the digest when GitHub can't be read", async () => {
     queryRaw.mockResolvedValue([] as never);
-    const digest = await buildOpsDigest(new Date(), githubWith(new Error("GitHub GET /pulls: HTTP 502")));
-    expect(digest.approvalsWaiting).toEqual({ prs: null, error: "GitHub GET /pulls: HTTP 502" });
+    const down = new Error("GitHub GET: HTTP 502");
+    const digest = await buildOpsDigest(new Date(), githubWith(down, down));
+    expect(digest.approvalsWaiting).toEqual({ prs: null, error: "GitHub GET: HTTP 502" });
+    expect(digest.backfillPending).toEqual({ prs: null, error: "GitHub GET: HTTP 502" });
     expect(digest.scrapes24h.runs).toBe(0);
 
     const noToken = await buildOpsDigest(new Date(), null);
     expect(noToken.approvalsWaiting).toEqual({ prs: null, error: NO_GITHUB_CREDENTIAL });
+    expect(noToken.backfillPending).toEqual({ prs: null, error: NO_GITHUB_CREDENTIAL });
   });
 
   it("keeps the rest of the digest when the env-built GitHub client can't be made", async () => {
@@ -178,6 +232,7 @@ describe("buildOpsDigest", () => {
     try {
       const digest = await buildOpsDigest(new Date());
       expect(digest.approvalsWaiting).toEqual({ prs: null, error: "Invalid GITHUB_REPOSITORY format: not a repo" });
+      expect(digest.backfillPending).toEqual({ prs: null, error: "Invalid GITHUB_REPOSITORY format: not a repo" });
       expect(digest.scrapes24h.runs).toBe(0);
     } finally {
       vi.unstubAllEnvs();

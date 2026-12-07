@@ -12,7 +12,15 @@
  */
 import { prisma } from "@/lib/db";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
-import { isWaitingOnOwner, mergedSince, numberList, type GhIssue, type GhPull, type OpsGithub } from "@/lib/ops-github";
+import {
+  isWaitingOnOwner,
+  mergedPendingBackfills,
+  mergedSince,
+  numberList,
+  type GhIssue,
+  type GhPull,
+  type OpsGithub,
+} from "@/lib/ops-github";
 import { RECUR_COMMENT_PREFIX } from "@/pipeline/audit-filer";
 
 export type AutomationHost = "vercel" | "mac-mini";
@@ -81,6 +89,7 @@ export const AGENT_CALLS = {
 } as const;
 
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 
 // ── Expectation helpers ─────────────────────────────────────────────────────
 
@@ -255,7 +264,7 @@ const SKIPPY_MAX_AGE = 78;
 export const BLOCKED_LOOKBACK_HOURS = SKIPPY_MAX_AGE;
 /** The research task merges its own handoff PRs; one still open after this is stuck (gate, checks). */
 const HANDOFF_MAX_OPEN_HOURS = 24;
-const WEEK_MS = 7 * 24 * HOUR_MS;
+const WEEK_MS = 7 * DAY_MS;
 /** The fixer and implementer are blocked, not down, once this many of their PRs wait on the owner. */
 const FIXER_BLOCKED_AT = 2;
 const IMPLEMENTER_BLOCKED_AT = 2;
@@ -406,6 +415,8 @@ const desktopSpecs: AutomationSpec[] = [
 
 /** A PENDING draft older than this has missed at least one hourly promoter run. */
 export const PROMOTER_MAX_PENDING_HOURS = 2;
+/** A merged `backfill-pending` PR unapplied for longer than this is owner latency. */
+export const BACKFILL_APPLY_MAX_DAYS = 7;
 /** An unfinished migration younger than this may still be running in a production build. */
 const MIGRATION_IN_FLIGHT_MINUTES = 15;
 
@@ -475,6 +486,33 @@ const pipelineSpecs: AutomationSpec[] = [
             seen: failed.length === 0 ? "none" : `${failed.map((m) => m.name).join(", ")}: deploys can't migrate`,
           },
         ],
+      };
+    },
+  },
+  {
+    // Owner latency, not downtime: a late apply shows as BLOCKED_ON_OWNER and raises no alarm. An
+    // alarm would book the owner's wait as automation hours overdue (scorecard O5's guardrail).
+    id: "backfill-applies",
+    label: "History backfill applies",
+    host: "vercel",
+    cadence: "the owner applies each merged `backfill-pending` PR's backfill by hand",
+    check: async (ctx) => {
+      const pending = await mergedPendingBackfills(requireGithub(ctx));
+      const late = pending.filter((pr) => ctx.now.getTime() - pr.mergedAt.getTime() > BACKFILL_APPLY_MAX_DAYS * DAY_MS);
+      const days = (at: Date) => Math.floor((ctx.now.getTime() - at.getTime()) / DAY_MS);
+      return {
+        expectations: [
+          {
+            what: `no \`backfill-pending\` PR merged more than ${BACKFILL_APPLY_MAX_DAYS} days ago`,
+            ok: late.length === 0,
+            seen: late.length
+              ? late.map((pr) => `#${pr.number} merged ${days(pr.mergedAt)} days ago`).join(", ")
+              : `${pending.length} pending, none merged over ${BACKFILL_APPLY_MAX_DAYS} days ago`,
+          },
+        ],
+        blockedOnOwner: late.length
+          ? `${late.length} merged history backfill${late.length === 1 ? " waits" : "s wait"} for the owner's apply`
+          : undefined,
       };
     },
   },
