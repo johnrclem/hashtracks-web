@@ -272,7 +272,8 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
 - **`write-gate.yml`** runs on `pull_request_target` (opened, synchronize, reopened, labeled,
   unlabeled), always from main's copy of the workflow and of `scripts/ci/write-gate*.ts`. It checks
   out `main` only and reads the PR's files through the API, as data; it never runs the PR's code.
-  On each event it:
+  It runs only while a repo Actions policy allows `pull_request_target`
+  ([The Actions policy](#the-actions-policy)). On each event it:
   1. **Stamps.** When `owner-approved` is added by the owner's account (`OWNER_GITHUB_LOGIN`,
      `johnrclem`, sender type `User`, in a run the owner triggered), it sets the commit status
      `backfill/approved` on the head GitHub reported with that event, described
@@ -310,6 +311,50 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
   head, then runs `gh pr merge --squash --match-head-commit <head>`. The manuals switch to it in a
   follow-up to the STOP flag ([Identity](#identity), step 3); until then they merge as before.
 
+#### The Actions policy
+
+`write-gate.yml` runs on `pull_request_target`, and since 2 Dec 2026 GitHub blocks that event by
+default in public repositories
+([default policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)).
+The gate runs only because the owner added a repo Actions policy on 4 Dec 2026. **Don't remove,
+disable or widen it.**
+
+- **The policy:** id 23021, "write-gate: allow pull_request_target". Enforcement `active`; its
+  `workflow_path` includes only `.github/workflows/write-gate.yml`; its one rule,
+  `restrict_action_events`, allows only `pull_request_target`. Settings page:
+  [Actions → Rules → 23021](https://github.com/johnrclem/hashtracks-web/settings/actions/rules/23021).
+- **Reading it** takes repository Administration rights even for a `GET` (per GitHub's permission
+  table), so only the owner's `gh` can; neither App has it, which is why the digest doesn't check
+  it. Detection is manual for now: the symptom below is the alarm:
+
+  ```bash
+  gh api repos/johnrclem/hashtracks-web/actions/policies/23021   # or .../actions/policies for the list
+  ```
+- **Why allowing the event is safe here:** the workflow checks out `main` only (`ref: main`,
+  `persist-credentials: false`) and reads the PR through the API as data. It never runs the PR's
+  code. Don't extend the policy to another workflow, or change this one to check out a PR ref,
+  without the same review.
+
+**Symptom when the policy is missing.** Every gate run ends `startup_failure` with 0 jobs, so no
+`write-gate` status is set and an `owner-approved` label writes no `backfill/approved` stamp. The
+required `write-gate` check never reports and nothing merges. This happened from 3 Dec 08:10 to
+4 Dec 14:14 UTC (every run in that window; the policy went in at 14:20 and runs passed from 14:21).
+`gh run view` says only "likely failed because of a workflow file issue". The real reason is the
+annotation on the run's web page (`https://github.com/johnrclem/hashtracks-web/actions/runs/<id>`),
+so read that first.
+
+**Recovery** (owner only):
+
+1. Restore the policy with the values above (Settings → Actions → Rules).
+2. Give each PR that missed its run a new one. A run that ended in `startup_failure` can't be
+   re-run: `gh run rerun` says it cannot be retried.
+   - **No stamp yet** (the owner labelled it during the outage): remove and re-add `owner-approved`.
+   - **Any other PR:** close and reopen it. The `reopened` event starts a new run and leaves the
+     head as it was.
+   - **An owner-authored PR** also needs its `write-gate/pusher` record. The `record-pusher` job
+     never ran for a head pushed or opened during the outage, and reopening records nothing, so
+     push a new commit to it.
+
 #### The ruleset
 
 One ruleset on `main`, [`infra/github-rulesets/main.json`](../../infra/github-rulesets/main.json),
@@ -345,6 +390,11 @@ The ruleset has no bypass, so a broken gate blocks every merge, including the fi
 Switching it off is justified only for that: the gate or CI itself is broken (a GitHub outage, a
 bug in `write-gate.yml` or its scripts, a required check that can no longer report), or prod needs a
 fix that can't wait for a gate that won't pass. Not to save time on a review, and never for an agent.
+
+**If `write-gate` shows `startup_failure`, open the run page's annotation first** (see
+[The Actions policy](#the-actions-policy)). If it's a blocked `pull_request_target`, restore the
+policy and re-trigger the stuck PRs as described there. That needs no break glass; use the steps
+below only if prod needs a fix before the policy is back.
 
 1. GitHub → repository Settings → Rules → Rulesets → the `main` ruleset → Enforcement status
    **Disabled**. Note the time and why, in the PR you then merge.
