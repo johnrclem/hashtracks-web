@@ -4,9 +4,9 @@
 -- The Sheets adapter gains columns.onAfter (the venue → Event.onAfter) and, for Summit's
 -- full-moon rows, columns.moonName (a Notes cell's traditional moon name → eventLabel), plus
 -- columnHeaders: header labels that vouch for each column per season tab, so a tab laid out
--- differently never fills the field from the wrong cell. Source.config is merged with
--- jsonb_set, not ||, so the existing columns object keeps its keys. prisma/seed-data/sources.ts
--- carries the same config. Each statement is guarded on the key it adds, so a re-run is a no-op.
+-- differently never fills the field from the wrong cell. The columns keys are added with
+-- jsonb_set, so the existing columns object keeps its keys; columnHeaders is appended with ||.
+-- prisma/seed-data/sources.ts carries the same config. Each statement is guarded on the key it adds, so a re-run is a no-op.
 -- The next scrape of each source re-merges the rows whose on-after (or moon label) it now emits.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
