@@ -83,6 +83,8 @@ ${row("5 March, Thursday &#8211; Hotel California")}
 ${row("19 November, Thursday &#8211; Need Hare")}
 ${row("3 December, Thursday &#8211; Need Hare")}
 ${row("17 December, Thursday &#8211; Need Hare")}
+${row("18 December, Friday &#8211; Possible travel hasher Hares: Somebody")}
+${row("19 December, Saturday &#8211; TBD")}
 ${row("20 December, Sunday &#8211; Annual Dirty Santa Holiday Drinking Practice. ")}
 ${row("Off Cycle &#8211; 22 December, Tuesday &#8211; Boozy Lights Walk, Hare: Hotel California.")}
 </div></aside>`;
@@ -130,6 +132,7 @@ describe("parseWhere", () => {
 
   it("keeps the whole text when the parenthesis isn't coordinates", () => {
     expect(parseWhere("(behind the store) Wegmans")).toEqual({ location: "(behind the store) Wegmans" });
+    expect(parseWhere("(TBD")).toEqual({ location: "(TBD" });
   });
 });
 
@@ -208,6 +211,16 @@ describe("parseTrailPost", () => {
       hares: "Grape Gape, Pegachu",
       difficulty: null,
     });
+  });
+
+  it("puts a year-less January date posted in late December into the next year", () => {
+    const parsed = parseTrailPost(post({ title: "CHHH Trail #722", date: "2026-12-28T09:00:00-05:00", content: "<p>Date: Sunday, January 3</p>" }));
+    expect(parsed.kind === "event" && parsed.event.date).toBe("2027-01-03");
+  });
+
+  it("keeps a year-less date posted on the evening of the run in the same year", () => {
+    const parsed = parseTrailPost(post({ title: "Trail 705 6-18-26", date: "2026-06-18T21:30:00-04:00", content: "<p>Date: Thursday 18 June</p>" }));
+    expect(parsed.kind === "event" && parsed.event.date).toBe("2026-06-18");
   });
 
   it("skips a post with no Date line", () => {

@@ -15,6 +15,7 @@ import {
   stripPlaceholder,
   trimEdgeChars,
 } from "../utils";
+import { inferYearClosestToPublish } from "../year-inference";
 import { parseShiggy, parseTrailLength } from "./tidewater-h3";
 
 /**
@@ -83,11 +84,11 @@ export function parseWhere(value: string): Where {
   if (/^https?:\/\//i.test(value)) return { locationUrl: value };
   if (!value.startsWith("(")) return { location: stripPlaceholder(value) };
   const close = value.indexOf(")");
-  if (close < 0) return { location: value };
+  if (close < 0) return { location: stripPlaceholder(value) };
   const [lat, lng] = value.slice(1, close).split(",").map((part) => Number.parseFloat(part));
   const location = stripPlaceholder(trimEdgeChars(value.slice(close + 1), " ,;"));
   const valid = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-  return valid ? { location, latitude: lat, longitude: lng } : { location: value };
+  return valid ? { location, latitude: lat, longitude: lng } : { location: stripPlaceholder(value) };
 }
 
 /**
@@ -139,9 +140,7 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
   const lines = htmlLines(post.content);
   const dateText = labelValue(lines, ["date"]);
   if (!dateText) return { kind: "skip" };
-  // A year-less "Sunday, April 19" takes the year of the post's publish date.
-  const published = post.date ? new Date(post.date) : undefined;
-  const date = chronoParseDate(normalizeMonthWord(dateText), "en-US", published, { requireCertainDate: true });
+  const date = parsePostDate(dateText, post.date);
   if (!date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
 
   const where = parseWhere(labelValue(lines, ["where", "location"]) ?? "");
@@ -176,15 +175,32 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
   };
 }
 
+/**
+ * A post's "Date:" line. A year-less "Sunday, April 19" takes the year closest to
+ * the publish date: "January 3" posted on 28 Dec is next year's, and "18 June"
+ * posted that evening stays this year's.
+ */
+function parsePostDate(dateText: string, publishedIso: string): string | null {
+  const text = normalizeMonthWord(dateText);
+  const parsed = chronoParseDate(text, "en-US", publishedIso ? new Date(publishedIso) : undefined, {
+    requireCertainDate: true,
+  });
+  if (!parsed || /\b\d{4}\b/.test(text) || !publishedIso) return parsed;
+  const [, month, day] = parsed.split("-").map(Number);
+  return inferYearClosestToPublish(day, month, publishedIso) ?? parsed;
+}
+
 /** The site writes "3 Sept 2026"; chrono reads "Sep". */
 function normalizeMonthWord(text: string): string {
   return text.replace(/\bSept\b/gi, "Sep");
 }
 
-/** Rows whose text means no run: "Need Hare", "No Trail", "NO TRAIL". */
+/** Row openings that mean no confirmed run: "Need Hare", "No Trail", "Possible travel hasher …", "TBD". */
+const EMPTY_ROW_PREFIXES = ["need hare", "hare needed", "hares needed", "no trail", "possible", "tbd", "tba"];
+
 function isEmptyRow(text: string): boolean {
   const lower = text.toLowerCase();
-  return lower.startsWith("need hare") || lower.startsWith("no trail");
+  return EMPTY_ROW_PREFIXES.some((prefix) => lower.startsWith(prefix)) || stripPlaceholder(text) === undefined;
 }
 
 /** "20 December, Sunday" → day and month; undefined for anything else. */
@@ -277,8 +293,12 @@ export class CvilleH3Adapter implements SourceAdapter {
       const parsed = parseTrailPost(post);
       if (parsed.kind === "error") {
         parseErrors.push({ row: post.ID, error: parsed.error, rawText: post.title.slice(0, 200) });
-      } else if (parsed.kind === "event" && !byDate.has(parsed.event.date)) {
-        byDate.set(parsed.event.date, parsed.event);
+      } else if (parsed.kind === "event") {
+        if (byDate.has(parsed.event.date)) {
+          console.warn(`CvilleH3: two posts for ${parsed.event.date}; keeping the newer one, dropping "${post.title}"`);
+        } else {
+          byDate.set(parsed.event.date, parsed.event);
+        }
       }
     }
 
