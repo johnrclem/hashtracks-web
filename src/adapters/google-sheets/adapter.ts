@@ -866,6 +866,49 @@ export function buildEventFromSheetRow(
   };
 }
 
+/**
+ * Leave the rows where the sheet disagrees with itself out of the on-after /
+ * moon-name rollout. Summit's season tabs repeat each other's first runs, numbered
+ * differently (the 2024-06-24 run is #2291 in one block and #2292 in another), and
+ * `sheetEventKey` only drops a copy whose run number matches. Both copies are
+ * emitted today, and they sit on the canonical events as they are. A new `onAfter`
+ * / `eventLabel` token re-fingerprints a row and sends it through merge again,
+ * which on a fresh copy of prod created 5 events, 8 doubled dates and 14 date and
+ * 19 run-number changes at exactly these seams. Two kinds of row therefore emit
+ * neither field and keep the fingerprint they have now:
+ *   - a (kennel, run number) that sits on two different dates, in any tab (the 2024-25
+ *     tab carries two blocks that number 2024-06-23 to 2024-07-08 one apart), and
+ *   - a (kennel, date) that two different tabs both emit.
+ * Two runs on one date in one tab (a double-header) are untouched. Once the sheet's
+ * owners reconcile the tabs, the rows start carrying the fields.
+ */
+function holdBackSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventData, string>): void {
+  const byDate = new Map<string, RawEventData[]>();
+  const byRun = new Map<string, RawEventData[]>();
+  const add = (groups: Map<string, RawEventData[]>, key: string, ev: RawEventData) => {
+    const group = groups.get(key);
+    if (group) group.push(ev);
+    else groups.set(key, [ev]);
+  };
+  for (const ev of events) {
+    const kennel = ev.kennelTags[0] ?? "";
+    add(byDate, `${kennel}|${ev.date}`, ev);
+    if (ev.runNumber != null) add(byRun, `${kennel}|${ev.runNumber}`, ev);
+  }
+  const hold = (group: RawEventData[]) => {
+    for (const ev of group) {
+      ev.onAfter = undefined;
+      ev.eventLabel = undefined;
+    }
+  };
+  for (const group of byDate.values()) {
+    if (group.length >= 2 && new Set(group.map((ev) => tabOf.get(ev))).size >= 2) hold(group);
+  }
+  for (const group of byRun.values()) {
+    if (group.length >= 2 && new Set(group.map((ev) => ev.date)).size >= 2) hold(group);
+  }
+}
+
 /** Per-fetch context for `processRows`. Bundled to keep the method arity
  *  below the Sonar S107 limit (max 7 params) while still threading the
  *  pre-normalized `groupFilterSet` through per-tab calls. */
@@ -959,6 +1002,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
 
     // Step 2: Process each tab (newest first, stop when all events are too old)
     const seenKeys = new Set<string>();
+    const tabOf = new Map<RawEventData, string>();
     for (const tabName of tabNames) {
       let csvText: string;
       const csvUrl = config.gid != null
@@ -1008,6 +1052,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         if (seenKeys.has(key)) continue;
         tabKeys.add(key);
         events.push(ev);
+        tabOf.set(ev, tabName);
       }
       for (const key of tabKeys) seenKeys.add(key);
       errors.push(...processed.errors);
@@ -1018,6 +1063,10 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       if (!processed.hasEventsInWindow && events.length > 0) {
         break;
       }
+    }
+
+    if (config.columns.onAfter != null || config.columns.moonName != null) {
+      holdBackSeamRows(events, tabOf);
     }
 
     const hasErrorDetails = hasAnyErrors(errorDetails);

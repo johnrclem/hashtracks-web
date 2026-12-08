@@ -1922,3 +1922,93 @@ describe("GoogleSheetsAdapter.fetch — columnHeaders guard (#2334)", () => {
     expect(new Map(result.events.map((e) => [e.runNumber, e])).get(90)?.onAfter).toBe("Summit H3 album (Old Hare)");
   });
 });
+
+describe("GoogleSheetsAdapter.fetch — season-tab seams keep their fingerprint (#2334)", () => {
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    mockedSafeFetch.mockReset();
+  });
+
+  const config: GoogleSheetsConfig = {
+    sheetId: "summit",
+    columns: { runNumber: 0, date: 1, hares: 2, location: 3, onAfter: 5 },
+    kennelTagRules: { default: "summit" },
+  };
+  const header = "Run#,Date,Hares,Location,Pack,On-After";
+
+  async function run(newer: string[], older: string[]) {
+    mockedSafeFetch
+      .mockResolvedValueOnce(mockFetchResponse(
+        JSON.stringify({ sheets: [{ properties: { title: "2026-2027" } }, { properties: { title: "2025-2026" } }] }),
+      ))
+      .mockResolvedValueOnce(mockFetchResponse([header, ...newer].join("\n")))
+      .mockResolvedValueOnce(mockFetchResponse([header, ...older].join("\n")));
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: config as unknown as null, scrapeDays: 365 }));
+    return new Map(result.events.map((e) => [`${e.runNumber ?? "-"}@${e.date}`, e]));
+  }
+
+  const d = (n: number) => {
+    const t = new Date();
+    t.setUTCDate(t.getUTCDate() + n);
+    return t.toISOString().slice(0, 10);
+  };
+
+  it("emits neither field for rows that two tabs number differently, and for both copies", async () => {
+    // The older tab repeats the newer tab's first runs, one number off.
+    const byKey = await run(
+      [`100,${dMonYY(1)},Fresh,Spot,16,River Grille`, `101,${dMonYY(8)},Next,Spot,12,Pub A`],
+      [`99,${dMonYY(-6)},Old,Spot,9,Old Pub`, `100,${dMonYY(8)},Next,Spot,12,Stale Pub`],
+    );
+    // 100@+1 and 101@+8 (newer) and 100@+8 (older) conflict on date or run number.
+    for (const key of [`100@${d(1)}`, `101@${d(8)}`, `100@${d(8)}`]) {
+      expect(byKey.get(key), key).toBeDefined();
+      expect(byKey.get(key)?.onAfter, key).toBeUndefined();
+      expect(byKey.get(key)?.eventLabel, key).toBeUndefined();
+    }
+    // A row only one tab has keeps its venue.
+    expect(byKey.get(`99@${d(-6)}`)?.onAfter).toBe("Old Pub");
+  });
+
+  it("leaves a double-header inside one tab alone", async () => {
+    const byKey = await run(
+      [`100,${dMonYY(1)},A,Spot,16,Pub A`, `101,${dMonYY(1)},B,Spot,12,Pub B`],
+      [`99,${dMonYY(-6)},Old,Spot,9,Old Pub`],
+    );
+    expect(byKey.get(`100@${d(1)}`)?.onAfter).toBe("Pub A");
+    expect(byKey.get(`101@${d(1)}`)?.onAfter).toBe("Pub B");
+  });
+
+  it("holds back a run number that one tab puts on two dates (two blocks numbered one apart)", async () => {
+    // Summit's 2024-25 tab: a top block numbers 6/24 as #2291, a bottom block as #2292,
+    // and the same #2292 is 7/1 in the top block. All in one tab.
+    const byKey = await run(
+      [
+        `100,${dMonYY(1)},A,Spot,16,Pub A`,
+        `101,${dMonYY(8)},B,Spot,12,Pub B`,
+        `100,${dMonYY(8)},B,Spot,12,Stale Pub`,
+        `105,${dMonYY(15)},C,Spot,12,Pub C`,
+      ],
+      [`99,${dMonYY(-6)},Old,Spot,9,Old Pub`],
+    );
+    for (const key of [`100@${d(1)}`, `100@${d(8)}`]) {
+      expect(byKey.get(key)?.onAfter, key).toBeUndefined();
+    }
+    // 101@+8 shares a date with a held-back row in the same tab: a double-header, left alone.
+    expect(byKey.get(`101@${d(8)}`)?.onAfter).toBe("Pub B");
+    expect(byKey.get(`105@${d(15)}`)?.onAfter).toBe("Pub C");
+    expect(byKey.get(`99@${d(-6)}`)?.onAfter).toBe("Old Pub");
+  });
+
+  it("changes nothing for a sheet that maps neither column", async () => {
+    const { onAfter: _drop, ...columns } = config.columns;
+    mockedSafeFetch
+      .mockResolvedValueOnce(mockFetchResponse(
+        JSON.stringify({ sheets: [{ properties: { title: "2026-2027" } }, { properties: { title: "2025-2026" } }] }),
+      ))
+      .mockResolvedValueOnce(mockFetchResponse([header, `101,${dMonYY(8)},Next,Spot,12,Pub A`].join("\n")))
+      .mockResolvedValueOnce(mockFetchResponse([header, `100,${dMonYY(8)},Next,Spot,12,Stale Pub`].join("\n")));
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: { ...config, columns } as unknown as null, scrapeDays: 365 }));
+    expect(result.events).toHaveLength(2);
+    expect(result.events.every((e) => e.onAfter === undefined)).toBe(true);
+  });
+});
