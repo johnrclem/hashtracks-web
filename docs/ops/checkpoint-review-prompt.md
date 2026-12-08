@@ -1,8 +1,9 @@
 # Checkpoint review — prompt for an interactive session
 
-Every Monday at 06:00 UTC the `weekly-scorecard` cron computes the round's scorecard, stores it in
-its `AutomationRun` row, files a `lane:decision` issue titled **"Checkpoint CPn — <date>"** and
-emails the owner the same summary. The checkpoints of the November–December 2026 round are CP1
+Every Monday at 08:30 UTC, after the 08:00 prediction ledger has scored the week's snapshots, the
+`weekly-scorecard` cron computes the round's scorecard, stores it in its `AutomationRun` row,
+files a `lane:decision` issue titled **"Checkpoint CPn — <date>"** and emails the owner the same
+summary. The checkpoints of the November–December 2026 round are CP1
 30 Nov, CP2 7 Dec, CP3 14 Dec and CP4 21 Dec; between rounds the issue is titled "Weekly scorecard".
 
 The owner opens a fresh session in `~/Developer/hashtracks-web` and pastes:
@@ -49,6 +50,11 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
   for the same kennel.
 - **O1 (GSC) and O10 (Sentry):** only until the owner adds `GSC_SERVICE_ACCOUNT_JSON` (A7) and
   `SENTRY_READ_TOKEN` (A8); read them in Search Console and Sentry meanwhile.
+- **O10 scrape-route DB queries per trace** (target ≤30): always by hand, even with A8. In Sentry,
+  take the last 7 days of `/api/cron/scrape/[sourceId]` transactions, count the `span.op:db` spans
+  in each and report the median (with mean and p90). Traces are sampled whole at 10%, so the
+  per-trace numbers stand as read; only totals scale ×10. The Sentry N+1 event count beside it is
+  tracked only: the detector still fires on about 17% of scrape traces after the fix.
 - **O11 rows the server can't see** (their note starts "filled in by the digest or checkpoint
   review"). Write each as a number with how you got it, never an estimate passed off as a count:
   - **Productive scheduled-task runs:** the last seven digests' "Productive runs, 7 days" line

@@ -2,7 +2,8 @@
  * The November–December 2026 round's scorecard: objectives O1–O11, their measures and the target
  * at each checkpoint. Source: plan v3.3 section 2
  * (`~/.claude/plans/hashtracks-next-round-2026-11/next-round-plan.md`), approved 25 Nov 2026;
- * v3.3 (O11 and amendment 8's target fixes) accepted 1 Dec 2026.
+ * v3.3 (O11 and amendment 8's target fixes) accepted 1 Dec 2026; v3.4 (CP2 review change 4: O9
+ * counts coverage additions, O10 judges the N+1 by queries per scrape) accepted 8 Dec 2026.
  *
  * Change a target here, in a PR, and the next weekly run judges against it. A new round replaces
  * this file's CHECKPOINTS and MEASURES.
@@ -111,11 +112,17 @@ export const MEASURES: readonly Measure[] = [
   // O8 Audit pipeline fast
   { id: "o8_finding_filed_median_min", objective: "O8", label: "Finding → filed median, 7 days", baseline: "50 min", unit: "min", targets: { CP1: atMost(90), CP2: atMost(90), CP3: atMost(90), CP4: atMost(90) }, guardrail: true },
   // O9 Coverage grows
-  { id: "o9_new_kennels_week", objective: "O9", label: "New visible kennels created, 7 days", baseline: "0", targets: { CP2: atLeast(2), CP4: atLeast(3) } },
+  // v3.4: the onboarding queue now sends history backfills and source-adds (14 days to CP2: 7 history,
+  // 2 source-adds, 0 new kennels), so O9 counts all three; new kennels alone is tracked.
+  { id: "o9_coverage_additions_week", objective: "O9", label: "Coverage additions live, 7 days (new visible kennels + non-schedule sources first live for existing kennels + backfill-applied PRs)", baseline: "—", targets: { CP3: atLeast(2), CP4: atLeast(3) } },
+  { id: "o9_new_kennels_week", objective: "O9", label: "New visible kennels created, 7 days", baseline: "0", targets: { CP2: atLeast(2), CP3: tracked, CP4: tracked } },
   { id: "o9_handoff_to_live_median", objective: "O9", label: "Handoff → live median", baseline: "unknown", targets: { CP2: tracked, CP4: tracked } },
   // O10 Safe and stable
   { id: "o10_ruleset_on", objective: "O10", label: "Active ruleset rules on main (>0 = on)", baseline: "off", targets: { CP2: atLeast(1), CP4: atLeast(1) } },
-  { id: "o10_sentry_n1_week", objective: "O10", label: "Sentry events, scrape-route N+1, 7 days", baseline: "~125", targets: { CP2: atMost(25), CP4: atMost(25) } },
+  // v3.4: the N+1 is judged by DB queries per scrape trace. The Sentry event count can't show the fix:
+  // the N+1 detector still fires on ~17% of scrape traces after it (CP2 review).
+  { id: "o10_scrape_db_queries_median", objective: "O10", label: "Scrape-route DB queries per trace, median, 7 days (Sentry span.op:db)", baseline: "72 (Chicagoland, before #3217); 25 at CP2", targets: { CP3: atMost(30), CP4: atMost(30) } },
+  { id: "o10_sentry_n1_week", objective: "O10", label: "Sentry events, scrape-route N+1, 7 days", baseline: "~125", targets: { CP2: atMost(25), CP3: tracked, CP4: tracked } },
   { id: "o10_sentry_other_week", objective: "O10", label: "Other Sentry error events, 7 days", baseline: "measured at CP1", targets: { CP2: tracked, CP4: tracked } },
   // O11 Runs without you (v3.3). Rows with only a CP4 target say `CP2: tracked`, so CP2 doesn't
   // show them as "not yet". Productive runs, the keep/avoidable split, alarm causes, real alerts
@@ -140,6 +147,12 @@ export const SENTRY_N1_ISSUE = "JAVASCRIPT-NEXTJS-3";
 
 /** WS3's evidence gate merged here (PR #2779); later 30-day snapshots are its first cohorts. */
 export const PREDICTION_GATE_MERGED_AT = "2026-11-07T14:20:10Z";
+
+/**
+ * The prediction checks judge a horizon band (180/90/30 days) only once this many of its snapshots
+ * have matured to HIT or MISS; below it they report "not enough data", not a fail.
+ */
+export const MIN_MATURED_PER_BAND = 20;
 
 /**
  * One-off checks tied to a checkpoint (plan section 9). An automated check runs from

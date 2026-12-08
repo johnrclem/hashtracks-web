@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MEASURES, type Values } from "./config";
-import { checkpointFor, evaluate, misses, renderMarkdown, scorecardTitle, targetFor, type Scorecard } from "./evaluate";
+import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, targetFor, type Scorecard } from "./evaluate";
 
 const measure = (id: string) => {
   const m = MEASURES.find((x) => x.id === id);
@@ -28,6 +28,14 @@ describe("targetFor", () => {
     expect(targetFor(measure("o11_autonomous_close_share"), "CP2")).toEqual({ target: { kind: "tracked" }, from: "CP2" });
     expect(targetFor(measure("o11_autonomous_close_share"), "CP4")).toEqual({ target: { kind: "atLeast", value: 25 }, from: "CP4" });
     expect(targetFor(measure("o11_agent_pr_latency_h"), "CP2")).toEqual({ target: { kind: "atMost", value: 48 }, from: "CP2" });
+  });
+
+  it("v3.4: O9 judges coverage additions and tracks new kennels; O10 judges queries per scrape and tracks the N+1 count", () => {
+    expect(targetFor(measure("o9_coverage_additions_week"), "CP3")).toEqual({ target: { kind: "atLeast", value: 2 }, from: "CP3" });
+    expect(targetFor(measure("o9_coverage_additions_week"), "CP4")).toEqual({ target: { kind: "atLeast", value: 3 }, from: "CP4" });
+    expect(targetFor(measure("o9_new_kennels_week"), "CP3")).toEqual({ target: { kind: "tracked" }, from: "CP3" });
+    expect(targetFor(measure("o10_scrape_db_queries_median"), "CP3")).toEqual({ target: { kind: "atMost", value: 30 }, from: "CP3" });
+    expect(targetFor(measure("o10_sentry_n1_week"), "CP4")).toEqual({ target: { kind: "tracked" }, from: "CP4" });
   });
 
   it("uses the checkpoint's own target, else the next one's", () => {
@@ -91,7 +99,11 @@ describe("rendering", () => {
     checkpoint: "CP1",
     preview: false,
     rows: evaluate({ o6_scrape_success_7d: { value: 97 }, o6_failing_sources: { value: 3 } }, "CP1", null),
-    datedChecks: [{ id: "cp1_sitemap_read", title: "Google reads the sitemap", ok: false, detail: "no: never read" }],
+    datedChecks: [
+      { id: "cp1_sitemap_read", title: "Google reads the sitemap", status: "failed", detail: "no: never read" },
+      { id: "cp3_cohorts", title: "Post-gate cohorts", status: "not enough data", detail: "HIGH 1/2, MEDIUM 2/3; 5 matured" },
+      { id: "cp2_usage", title: "Usage", status: "manual", detail: "Manual: read the dashboards" },
+    ],
   };
 
   it("titles the issue by checkpoint and date", () => {
@@ -106,6 +118,12 @@ describe("rendering", () => {
     expect(md).toContain("## Misses (1)");
     expect(md).toContain("| O6 | Failing enabled sources | 17 | **3** | ≤10 (CP2) | ✅ met |");
     expect(md).toContain("❌ **Google reads the sitemap**: no: never read");
+    // Too few rows is its own mark: neither a fail nor a manual check.
+    expect(md).toContain("⏳ not enough data **Post-gate cohorts**: HIGH 1/2, MEDIUM 2/3; 5 matured");
+    expect(md).toContain("📝 manual **Usage**");
+    const text = renderText(card, null);
+    expect(text).toContain("[not enough data] Post-gate cohorts:");
+    expect(text).toContain("[FAIL] Google reads the sitemap:");
     expect(md).toContain("## Not available from the server");
     expect(md).toContain("docs/ops/checkpoint-review-prompt.md");
   });
