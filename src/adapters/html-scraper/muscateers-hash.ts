@@ -60,9 +60,13 @@ export function parseDottedDate(text: string): string | null {
   return toIso(year, Number.parseInt(m[2], 10), Number.parseInt(m[1], 10));
 }
 
+/** Trail-style descriptor some rows put before the names: "Live Hares Groucho, Tuneless". */
+const LIVE_HARE_PREFIX_RE = /^live\s+hares?\b\s*:?\s*/i;
+
 /** "Prozac man, Omar Sharifa" → sorted "Omar Sharifa, Prozac man"; blank → undefined. */
 export function splitHares(text: string): string | undefined {
   const names = clean(text)
+    .replace(LIVE_HARE_PREFIX_RE, "")
     .replaceAll("&", ",")
     .split(",")
     .map((s) => s.trim())
