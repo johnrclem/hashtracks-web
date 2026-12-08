@@ -7,9 +7,11 @@ import {
   fetchBrowserRenderedPage,
   fetchHTMLPage,
   isoDate,
+  MONTHS,
   normalizeHaresField,
   stripPlaceholder,
   stripZeroWidth,
+  trimEdgeChars,
 } from "../utils";
 import { inferYearClosestToPublish } from "../year-inference";
 
@@ -37,10 +39,7 @@ const KENNEL_TAG = "bkk-h3";
 const FUTURE_EVENTS_PATH = "/future-events";
 const SATURDAY = 6;
 
-const MONTH_NAMES = [
-  "january", "february", "march", "april", "may", "june",
-  "july", "august", "september", "october", "november", "december",
-];
+const QUOTES = `'"‘’“”`;
 
 /** "BH3 run no 2541 on 12 December at 1630 hrs" (year and time optional). */
 const RUN_HEADER_RE =
@@ -52,12 +51,10 @@ const FUTURE_EVENT_RE = /^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?\s+(\d{4
 /** Lines after a header that still belong to it; the page puts 3–4 there. */
 const MAX_BLOCK_LINES = 8;
 
-/** "Dec", "December", "Sept" → 12/12/9; undefined for any non-month word. */
-export function monthNumber(word: string): number | undefined {
+/** "Dec", "December", "Sept" → 12/12/9; undefined for any other word. */
+function monthFromName(word: string): number | undefined {
   const w = word.toLowerCase();
-  if (w.length < 3) return undefined;
-  const index = MONTH_NAMES.findIndex((name) => name.startsWith(w));
-  return index === -1 ? undefined : index + 1;
+  return MONTHS[w] ?? (w === "sept" ? 9 : undefined);
 }
 
 /**
@@ -73,7 +70,7 @@ export function wixTextLines($: CheerioAPI): string[] {
     const $root = $(root).clone();
     $root.find("br").replaceWith("\n");
     $root.find("p, h1, h2, h3, h4, h5, h6, li, div").append("\n");
-    const text = stripZeroWidth(decodeEntities($root.text())).replace(/ /g, " ");
+    const text = stripZeroWidth(decodeEntities($root.text()));
     for (const raw of text.split("\n")) {
       const line = raw.replace(/\s+/g, " ").trim();
       if (line) lines.push(line);
@@ -82,16 +79,10 @@ export function wixTextLines($: CheerioAPI): string[] {
   return lines;
 }
 
-/** Value of a "Label: value" line, or undefined when the label differs. */
-function labelValue(line: string, labels: RegExp): string | undefined {
-  const m = labels.exec(line);
-  return m ? m[1].trim() : undefined;
-}
-
 /** "''Agent Orange''" → "Agent Orange"; "t b a" → undefined. */
 function cleanValue(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  const unquoted = value.replace(/^['"‘’“”\s]+|['"‘’“”\s]+$/g, "").trim();
+  const unquoted = trimEdgeChars(value, ` \t${QUOTES}`);
   if (!unquoted || /^t\.?\s*b\.?\s*[ac]\.?$/i.test(unquoted)) return undefined;
   return stripPlaceholder(unquoted);
 }
@@ -107,7 +98,7 @@ export function parseHomeRuns(lines: string[], now: Date, sourceUrl: string): Ra
     const m = RUN_HEADER_RE.exec(lines[i]);
     if (!m) continue;
     const [, runNo, dayStr, monthWord, yearStr, hh, mm] = m;
-    const month = monthNumber(monthWord);
+    const month = monthFromName(monthWord);
     if (month === undefined) continue;
     const day = Number.parseInt(dayStr, 10);
     const date = yearStr
@@ -119,8 +110,8 @@ export function parseHomeRuns(lines: string[], now: Date, sourceUrl: string): Ra
     let location: string | undefined;
     for (let j = i + 1; j < lines.length && j <= i + MAX_BLOCK_LINES; j++) {
       if (RUN_HEADER_RE.test(lines[j])) break;
-      hares ??= cleanValue(labelValue(lines[j], /^Hares?\s*:\s*(.+)$/i));
-      location ??= cleanValue(labelValue(lines[j], /^Location\s*:\s*(.+)$/i));
+      hares ??= cleanValue(/^Hares?\s*:\s*(.+)$/i.exec(lines[j])?.[1]);
+      location ??= cleanValue(/^Location\s*:\s*(.+)$/i.exec(lines[j])?.[1]);
     }
 
     const startTime =
@@ -149,7 +140,7 @@ export function parseFutureEvents(lines: string[], sourceUrl: string): RawEventD
     const m = FUTURE_EVENT_RE.exec(line);
     if (!m) continue;
     const [, dayStr, monthWord, yearStr, rest] = m;
-    const month = monthNumber(monthWord);
+    const month = monthFromName(monthWord);
     if (month === undefined) continue;
     const date = isoDate(Number.parseInt(yearStr, 10), month, Number.parseInt(dayStr, 10));
     if (!date) continue;
@@ -158,14 +149,14 @@ export function parseFutureEvents(lines: string[], sourceUrl: string): RawEventD
     const runMatch = /^Run\s+No\.?\s*(\d{3,5})\s*/i.exec(text);
     const afterRun = runMatch ? text.slice(runMatch[0].length) : text;
     const firstSentence = afterRun.split(/\.\s/)[0].replace(/\.$/, "");
-    const title = firstSentence.replace(/^['"‘’“”]+|['"‘’“”]+$/g, "").trim() || undefined;
+    const title = trimEdgeChars(firstSentence, ` ${QUOTES}`) || undefined;
 
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
-      ...(runMatch ? { runNumber: Number.parseInt(runMatch[1], 10) } : {}),
+      runNumber: runMatch ? Number.parseInt(runMatch[1], 10) : undefined,
       title,
-      ...(text === title ? {} : { description: text }),
+      description: text === title ? undefined : text,
       sourceUrl,
     });
   }
@@ -206,6 +197,10 @@ export class BangkokH3Adapter implements SourceAdapter {
     const now = new Date();
     const errors: string[] = [];
 
+    // The specials page doesn't depend on the home page, so fetch it alongside.
+    const futureUrl = `${baseUrl}${FUTURE_EVENTS_PATH}`;
+    const futurePagePromise = fetchHTMLPage(futureUrl);
+
     let page = await fetchHTMLPage(baseUrl);
     if (!page.ok) return page.result;
     let fetchMethod = "fetchHTMLPage";
@@ -225,8 +220,7 @@ export class BangkokH3Adapter implements SourceAdapter {
       errors.push("BangkokH3: no 'BH3 run no …' header found on the home page");
     }
 
-    const futureUrl = `${baseUrl}${FUTURE_EVENTS_PATH}`;
-    const futurePage = await fetchHTMLPage(futureUrl);
+    const futurePage = await futurePagePromise;
     let specials: RawEventData[] = [];
     if (futurePage.ok) {
       specials = parseFutureEvents(wixTextLines(futurePage.$), futureUrl);

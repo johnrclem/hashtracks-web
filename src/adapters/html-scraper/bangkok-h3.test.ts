@@ -3,7 +3,6 @@ import type { Source } from "@/generated/prisma/client";
 import {
   BangkokH3Adapter,
   mergeByDate,
-  monthNumber,
   parseFutureEvents,
   parseHomeRuns,
   wixTextLines,
@@ -69,21 +68,6 @@ function htmlResponse(html: string) {
   return { ok: true, status: 200, statusText: "OK", text: async () => html } as Response;
 }
 
-describe("monthNumber", () => {
-  it.each([
-    ["Dec", 12],
-    ["December", 12],
-    ["sept", 9],
-    ["March", 3],
-  ])("%s → %i", (word, expected) => {
-    expect(monthNumber(word)).toBe(expected);
-  });
-
-  it.each(["Ma", "Marching", "Location", "Hares"])("rejects %s", (word) => {
-    expect(monthNumber(word)).toBeUndefined();
-  });
-});
-
 describe("wixTextLines", () => {
   it("splits rich-text blocks on <br> and drops zero-width characters", () => {
     const lines = wixTextLines(cheerio.load(HOME_HTML));
@@ -123,6 +107,15 @@ describe("parseHomeRuns", () => {
   it("puts a January run in the next year when read in December", () => {
     const runs = parseHomeRuns(["BH3 run no 2544 on 2 January at 1630 hrs"], NOW, "u");
     expect(runs[0].date).toBe("2027-01-02");
+  });
+
+  it("reads 'Sept' and abbreviated months", () => {
+    expect(parseHomeRuns(["BH3 run no 2575 on 4 Sept 2027 at 1630 hrs"], NOW, "u")[0].date).toBe("2027-09-04");
+    expect(parseHomeRuns(["BH3 run no 2545 on 9 Jan at 1630 hrs"], NOW, "u")[0].date).toBe("2027-01-09");
+  });
+
+  it("skips a header whose month word is not a month", () => {
+    expect(parseHomeRuns(["BH3 run no 2545 on 9 Marching at 1630 hrs"], NOW, "u")).toEqual([]);
   });
 
   it("keeps an explicit year", () => {

@@ -7,9 +7,10 @@ import {
   decodeEntities,
   fetchHTMLPage,
   isoDate,
+  MONTHS,
   normalizeHaresField,
 } from "../utils";
-import { monthNumber } from "./bangkok-h3";
+import { withConcurrency } from "@/lib/travel/url";
 
 /**
  * Bangkok Hash House Bikers (BHHB) adapter.
@@ -28,12 +29,17 @@ import { monthNumber } from "./bangkok-h3";
  * on a single Saturday keeps the label in the title instead).
  *
  * Archive years are read only as far back as the date window reaches, so a
- * daily scrape reads the current year (and last year near January), while a
- * wide-window backfill can walk the whole archive.
+ * daily 365-day scrape reads this year's and last year's archive pages, while
+ * a wide-window backfill can walk the whole archive. Detail pages are fetched
+ * a few at a time.
  */
 
 const KENNEL_TAG = "bhhb";
 const DEFAULT_BASE_URL = "https://www.bangkokbikehash.org";
+/** Parallel page fetches; the site is a small hobby server. */
+const FETCH_CONCURRENCY = 3;
+/** A run number in a card label ("724", "AGM 725 / 726"). */
+const RUN_NO_RE = /\b\d{3,4}\b/g;
 
 /**
  * The day list and year at the end of a detail header: "30/31 Jan 2027",
@@ -65,6 +71,12 @@ export interface WeekendDetail {
   description?: string;
 }
 
+/** "Jan", "January", "Sept" → 1/1/9; undefined for any other word. */
+function monthFromName(word: string): number | undefined {
+  const w = word.toLowerCase();
+  return MONTHS[w] ?? (w === "sept" ? 9 : undefined);
+}
+
 function cleanText(text: string): string {
   // Some venue names start with stray Thai combining marks ("ฺฺBokkhorani").
   return decodeEntities(text).replace(/\s+/g, " ").trim().replace(/^\p{M}+/u, "");
@@ -94,7 +106,7 @@ export function parseWeekendCards($: CheerioAPI): WeekendCard[] {
     const href = $card.find("a.main").attr("href");
     const id = href ? /\/hash_weekends\/(\d+)/.exec(href)?.[1] : undefined;
     const monthYear = /^([A-Za-z]{3,9})\s+(\d{4})$/.exec(cleanText($card.find(".plan-name h3").text()));
-    const month = monthYear ? monthNumber(monthYear[1]) : undefined;
+    const month = monthYear ? monthFromName(monthYear[1]) : undefined;
     if (!href || !id || !monthYear || month === undefined) return;
 
     // The run label is the bare text node between .plan-name and .plan-description.
@@ -131,7 +143,7 @@ export function parseDetailDates(header: string): string[] {
     const part = DAY_PART_RE.exec(parts[i]);
     if (!part) return [];
     if (part[2] !== undefined) {
-      const named = monthNumber(part[2]);
+      const named = monthFromName(part[2]);
       if (named === undefined) return [];
       if (month !== undefined && named > month) year -= 1;
       month = named;
@@ -207,32 +219,30 @@ export function parseWeekendDetail($: CheerioAPI): WeekendDetail {
 /** Turn a card plus its detail page into one event per ride day. */
 export function buildWeekendEvents(card: WeekendCard, detail: WeekendDetail, sourceUrl: string): RawEventData[] {
   const { dates } = detail;
-  if (dates.length === 0) return [];
-
-  const runNumbers = (card.label.match(/\b\d{3,4}\b/g) ?? []).map(Number);
-  const prefix = card.label.replace(/\b\d{3,4}\b/g, "").replace(/[/&,]/g, " ").replace(/\s+/g, " ").trim();
+  const runNumbers = (card.label.match(RUN_NO_RE) ?? []).map(Number);
+  const prefix = card.label.replace(RUN_NO_RE, "").replace(/[/&,]/g, " ").replace(/\s+/g, " ").trim();
   const runsMatchDays = runNumbers.length === dates.length;
   const baseTitle = [prefix, card.area].filter(Boolean).join(": ") || undefined;
   const titleLabel =
     runsMatchDays || runNumbers.length === 0 ? baseTitle : `${baseTitle ?? "Ride"} (${runNumbers.join("/")})`;
   const location = [detail.venue, card.area].filter(Boolean).join(", ") || undefined;
   const multiDay = dates.length > 1;
+  const hares = normalizeHaresField(splitHareList(card.hares));
 
   return dates.map((date, i) => ({
     date,
     kennelTags: [KENNEL_TAG],
-    ...(runsMatchDays ? { runNumber: runNumbers[i] } : {}),
-    ...(titleLabel ? { title: multiDay ? `${titleLabel} (Day ${i + 1})` : titleLabel } : {}),
-    hares: normalizeHaresField(splitHareList(card.hares)),
+    runNumber: runsMatchDays ? runNumbers[i] : undefined,
+    title: titleLabel && multiDay ? `${titleLabel} (Day ${i + 1})` : titleLabel,
+    hares,
     location,
-    ...(detail.address ? { locationStreet: detail.address } : {}),
-    ...(detail.locationUrl ? { locationUrl: detail.locationUrl } : {}),
-    ...(detail.latitude !== undefined && detail.longitude !== undefined
-      ? { latitude: detail.latitude, longitude: detail.longitude }
-      : {}),
-    ...(detail.description ? { description: detail.description } : {}),
+    locationStreet: detail.address,
+    locationUrl: detail.locationUrl,
+    latitude: detail.latitude,
+    longitude: detail.longitude,
+    description: detail.description,
     sourceUrl,
-    ...(multiDay ? { seriesId: `bhhb-weekend-${card.id}` } : {}),
+    seriesId: multiDay ? `bhhb-weekend-${card.id}` : undefined,
   }));
 }
 
@@ -265,16 +275,17 @@ export class BangkokBikersAdapter implements SourceAdapter {
     }
 
     // Past weekends from the yearly archive pages the window reaches.
+    const years: number[] = [];
+    for (let year = minDate.getUTCFullYear(); year <= new Date().getUTCFullYear(); year++) years.push(year);
+    // fetchHTMLPage reports failures in its result and never throws.
+    const archivePages = await withConcurrency(years, FETCH_CONCURRENCY, (year) =>
+      fetchHTMLPage(`${baseUrl}/hash_weekends/archives?year=${year}`),
+    );
     const archiveCards: WeekendCard[] = [];
-    const now = new Date();
-    for (let year = minDate.getUTCFullYear(); year <= now.getUTCFullYear(); year++) {
-      const archivePage = await fetchHTMLPage(`${baseUrl}/hash_weekends/archives?year=${year}`);
-      if (!archivePage.ok) {
-        errors.push(`BangkokBikers: archive ${year}: ${archivePage.result.errors.join("; ")}`);
-        continue;
-      }
-      archiveCards.push(...parseWeekendCards(archivePage.$));
-    }
+    archivePages.forEach((archivePage, i) => {
+      if (archivePage.ok) archiveCards.push(...parseWeekendCards(archivePage.$));
+      else errors.push(`BangkokBikers: archive ${years[i]}: ${archivePage.result.errors.join("; ")}`);
+    });
 
     const upcomingIds = new Set(upcomingCards.map((c) => c.id));
     const seen = new Set<string>();
@@ -284,10 +295,13 @@ export class BangkokBikersAdapter implements SourceAdapter {
       return cardInWindow(card, minDate, maxDate);
     });
 
+    const detailUrls = cards.map((card) => new URL(card.href, `${baseUrl}/`).toString());
+    const detailPages = await withConcurrency(detailUrls, FETCH_CONCURRENCY, (url) => fetchHTMLPage(url));
+
     const events: RawEventData[] = [];
-    for (const card of cards) {
-      const detailUrl = new URL(card.href, `${baseUrl}/`).toString();
-      const detailPage = await fetchHTMLPage(detailUrl);
+    for (const [i, card] of cards.entries()) {
+      const detailUrl = detailUrls[i];
+      const detailPage = detailPages[i];
       if (!detailPage.ok) {
         errors.push(`BangkokBikers: weekend ${card.id}: ${detailPage.result.errors.join("; ")}`);
         continue;
@@ -308,7 +322,7 @@ export class BangkokBikersAdapter implements SourceAdapter {
         events,
         errors,
         structureHash: upcomingPage.structureHash,
-        ...(parseErrors.length > 0 ? { errorDetails: { parse: parseErrors } } : {}),
+        errorDetails: parseErrors.length > 0 ? { parse: parseErrors } : undefined,
         diagnosticContext: {
           fetchMethod: "fetchHTMLPage",
           upcomingCards: upcomingCards.length,
