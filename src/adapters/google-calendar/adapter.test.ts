@@ -787,7 +787,7 @@ describe("extractRunNumber", () => {
 
   // #2089 PH4 (Portland Humpin') — the source embeds the run number as #NNNN in
   // a handful of shapes; all must parse via the shared extractHashRunNumber path
-  // (incl. the bang-terminated form the read-only delimiter guard misses).
+  // (incl. the bang-terminated form).
   it.each([
     ["PH4 #1315 - Gay!Gay!Gay! Hash!!!", 1315, "space after #"],
     ["#1314 PH4 - Chubby Chaser", 1314, "leading #NNNN"],
@@ -800,6 +800,45 @@ describe("extractRunNumber", () => {
 
   it("does not invent a run number for themed PH4 titles (no #)", () => {
     expect(extractRunNumber("PH4 - Taco Flavored Pisses")).toBeUndefined();
+  });
+
+  // Seeded per-source patterns, compiled with the flags `compileSourceConfigPatterns` uses.
+  const seededPatterns = (name: string) => {
+    const cfg = (SOURCES.find((s) => s.name === name)?.config ?? {}) as {
+      runNumberPatterns?: string[];
+      summaryRunNumberPatterns?: string[];
+    };
+    return {
+      description: cfg.runNumberPatterns && compilePatterns(cfg.runNumberPatterns),
+      summary: cfg.summaryRunNumberPatterns && compilePatterns(cfg.summaryRunNumberPatterns, "i"),
+    };
+  };
+
+  // #3282 Surf City: "Surf City Hash 1445 - Krampuslauf" has no "#".
+  it.each([
+    ["Surf City Hash 1445 - Krampuslauf", 1445],
+    ["Surf City Hash 1444 - Turkey Trot", 1444],
+    ["Surf City Hash - Toys for Tots", undefined],
+    ["Surf City Hash", undefined],
+  ])("Surf City summary %j → run %s", (summary, expected) => {
+    const p = seededPatterns("Surf City H3 Google Calendar");
+    expect(extractRunNumber(summary, undefined, p.description, p.summary)).toBe(expected);
+  });
+
+  // #3307 Chicagoland: every kennel writes its number on the description's "What:" line.
+  it.each([
+    ["Chicago H3", "What: Chicago HHH No. 2623\nWhen: Sunday 6 December, 2:00 PM", 2623],
+    ["Big Dogs", "What: Big Dogs HHH No. 258", 258],
+    // Tag-stripped HTML leaves a newline after the label (#1009 Bushman).
+    ["Bushman", "What:\n Bushman HHH No. 251\n", 251],
+    ["Full Moon H3", "What: Chicago Full Moon Hash #454 - Winter Moon Hash", 454],
+    ["Whiskey Wednesday H3", "What: WWH3 No. 142", 142],
+    // A theme on the "What:" line carries no number.
+    ["Chicago H3", "What: B.L.T. - Black Tie, Lingerie, and Toga\nWhen: Sunday", undefined],
+    ["Chicago H3", "What: Casino 21 night at the pub", undefined],
+  ])("Chicagoland %j with %j → run %s", (summary, description, expected) => {
+    const p = seededPatterns("Chicagoland Hash Calendar");
+    expect(extractRunNumber(summary, description, p.description)).toBe(expected);
   });
 
   // #2184 Reno H3 — dominant title form is "Trail NNN:" with no `#`. The `#`
@@ -824,7 +863,7 @@ describe("extractRunNumber", () => {
     expect(extractRunNumber("Trail 11:30 meet at the bar")).toBeUndefined();
   });
 
-  it("bang normalization does not defeat the #30X? placeholder guard (#2089)", () => {
+  it("the bang delimiter does not defeat the #30X? placeholder guard (#2089)", () => {
     expect(extractRunNumber("FCH3 #30X?!: Frisky Whisk-her")).toBeNull();
   });
 
@@ -936,6 +975,19 @@ describe("buildRawEventFromGCalItem — placeholder summary promotion (#1761)", 
       startTime: "18:00",
     });
     expect(result?.hares).toContain("Flybrator");
+  });
+
+  it("takes the header's number, not an earlier '#N!' on the same line", () => {
+    const result = buildRawEventFromGCalItem(
+      {
+        summary: "NBH3 #? (Tea Party)",
+        start: { date: "2026-05-27" },
+        status: "confirmed",
+        description: "Last week #447! was a blast. NBH3 #448: Time to Spill the Tea",
+      },
+      config,
+    );
+    expect(result?.runNumber).toBe(448);
   });
 
   it("leaves a normal numbered summary untouched", () => {

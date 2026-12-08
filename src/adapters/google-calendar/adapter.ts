@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE } from "../utils";
+import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
@@ -59,16 +59,8 @@ const LEADING_HASH_WORD_RE = /^Hash\s+(?:#\s*)?(\d{2,})\s*:/i;
  * delimiter guard before this is reached.
  */
 const LEADING_TRAIL_WORD_RE = /^Trail\s+(?:#\s*)?(\d{2,})\s*:(?!\d)/i;
+const LEADING_WORD_RUN_RES = [LEADING_HASH_WORD_RE, LEADING_TRAIL_WORD_RE];
 
-/** Run the capture-group-1 digits of a leading-word run-number regex (e.g.
- *  LEADING_HASH_WORD_RE / LEADING_TRAIL_WORD_RE) against `summary`, returning the
- *  positive integer or `undefined`. */
-function matchLeadingWordRunNumber(re: RegExp, summary: string): number | undefined {
-  const m = re.exec(summary);
-  if (!m) return undefined;
-  const n = Number.parseInt(m[1], 10);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-}
 
 /**
  * Extract run number from summary (e.g. "#2781") or description.
@@ -91,33 +83,25 @@ export function extractRunNumber(
   customPatterns?: string[] | RegExp[],
   summaryPatterns?: string[] | RegExp[],
 ): number | null | undefined {
-  // 1. Check summary first (e.g., "Beantown #255: ...", "BH3: ... #2781", "Cunth # 40: ...").
-  // Shared `extractHashRunNumber` enforces the delimiter guard (#1147) — "#30X?"
-  // rejects rather than parsing as 30. The fallback re-runs the same parser with
-  // "!" normalized to whitespace so a bang-terminated run number ("PH4 - #1269!",
-  // and the numerology "#1322 Centum!" titles) still parses — "!" isn't in the
-  // shared lookahead delimiter set (utils.ts is read-only) (#2089). Normalizing
-  // "!"→space only helps the lookahead; it can't manufacture a number where the
-  // first pass already saw a clean run, and "#30X?" still falls through to the
-  // placeholder check below.
-  const fromSummary = extractHashRunNumber(summary)
-    ?? (summary.includes("!") ? extractHashRunNumber(summary.replaceAll("!", " ")) : undefined);
+  // 1. Check summary first (e.g., "Beantown #255: ...", "BH3: ... #2781", "Cunth # 40: ...",
+  // "PH4 - #1269!" #2089). Shared `extractHashRunNumber` enforces the delimiter
+  // guard (#1147) — "#30X?" rejects rather than parsing as 30, and falls through
+  // to the placeholder check below.
+  const fromSummary = extractHashRunNumber(summary);
   if (fromSummary !== undefined) return fromSummary;
 
   // 1a. Per-source SUMMARY run-number patterns (#2349 Stuttgart "SH3 871"): only
   // reached when the shared `#`-delimited parser found nothing, so a `#`-style
   // number always wins. Anchored, capture-group patterns from source config.
   if (summaryPatterns?.length) {
-    const fromSummaryPattern = extractRunNumberFromDescription(summary, summaryPatterns);
+    const fromSummaryPattern = extractNumberFromPatterns(summary, resolveRunNumberPatterns(summaryPatterns));
     if (fromSummaryPattern !== undefined) return fromSummaryPattern;
   }
 
   // 1b/1c. Leading "<word> NNNN:" run markers that omit the `#`, colon-anchored
   // so a year-shaped digit run in prose can't false-match: "Hash NNNN:" (#2007
   // PGH H3) and "Trail NNN:" (#2184 Reno H3).
-  const fromLeadingWord =
-    matchLeadingWordRunNumber(LEADING_HASH_WORD_RE, summary)
-    ?? matchLeadingWordRunNumber(LEADING_TRAIL_WORD_RE, summary);
+  const fromLeadingWord = extractNumberFromPatterns(summary, LEADING_WORD_RUN_RES);
   if (fromLeadingWord !== undefined) return fromLeadingWord;
 
   // 2. Summary placeholder takes precedence over description fallback. A
@@ -167,12 +151,8 @@ function extractRunNumberFromDescription(
   description: string,
   customPatterns?: string[] | RegExp[],
 ): number | undefined {
-  for (const pattern of resolveRunNumberPatterns(customPatterns)) {
-    const match = pattern.exec(description);
-    if (!match?.[1]) continue;
-    const num = Number.parseInt(match[1], 10);
-    if (Number.isFinite(num) && num > 0) return num;
-  }
+  const fromPatterns = extractNumberFromPatterns(description, resolveRunNumberPatterns(customPatterns));
+  if (fromPatterns !== undefined) return fromPatterns;
 
   // Standalone run number in description (e.g., "#2792" on its own line)
   const standaloneMatch = /(?:^|\n)[ \t]*#(\d{3,})[ \t]*(?:\n|$)/m.exec(description);
@@ -1497,6 +1477,10 @@ export interface BuildRawEventFromGCalItemOptions {
   summaryMap?: WeakMap<RawEventData, string>;
 }
 
+// #1761 placeholder-header promotion: a description header's "#NNN" followed
+// by a title delimiter ("NBH3 #448: …").
+const PROMOTED_HEADER_RUN_RE = /#\s*\d+\s*[:–—-]/;
+
 /** Build a RawEventData from a single Google Calendar event item. Returns null if the item should be skipped. */
 export function buildRawEventFromGCalItem(
   item: GCalEvent,
@@ -1789,11 +1773,14 @@ export function buildRawEventFromGCalItem(
     // that carries a real "#NNN" followed by a title delimiter (":"/"-"). The
     // delimiter requirement rejects retrospective references in prose
     // ("Last week #447 was a blast") that have no delimiter after the number.
+    // The number is read from the same "#" the delimiter matched, so an earlier
+    // "#447!" on the line can't stand in for the "#448:" header.
     const descLines = rawDescription.split("\n");
     for (let i = 0; i < descLines.length; i++) {
       const line = descLines[i].trim();
-      const num = extractHashRunNumber(line);
-      if (typeof num === "number" && /#\s*\d+\s*[:–—-]/.test(line)) {
+      const header = PROMOTED_HEADER_RUN_RE.exec(line);
+      const num = header ? extractHashRunNumber(line.slice(header.index)) : undefined;
+      if (typeof num === "number") {
         title = line;
         promotedRunNumber = num;
         // Search for the start time from the header line onward, so a time in

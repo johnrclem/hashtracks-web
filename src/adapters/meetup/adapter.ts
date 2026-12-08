@@ -2,7 +2,7 @@ import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS, splitDescriptionBlocks, normalizeDescriptionKey } from "../utils";
+import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, extractNumberFromPatterns, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS, splitDescriptionBlocks, normalizeDescriptionKey } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
 import { isPlatformDepartureTitle } from "../skip-rules";
@@ -104,6 +104,17 @@ export interface MeetupConfig {
    * not mint run #15.
    */
   anchorTrailRunNumber?: boolean;
+  /**
+   * Per-source regexes (capture group 1 = the number) for titles that write
+   * the run number without a "#" the parsers above accept: BSSH3's ordinals
+   * ("The 28th Bangkok Weekend Trail", #3266) and Chain Gang's "Chain Gang Hash
+   * House Harriers #2", which Richmond's trail anchor rejects (#3284). Tried
+   * after the `extractRunNumber` title parse and before the description; they
+   * work without `extractRunNumber`. Anchor each one (`^The\s+(\d+)th\b`) so a
+   * date or theme ("4th of July") can't match. Mirrors GCal's
+   * `summaryRunNumberPatterns`.
+   */
+  titleRunNumberPatterns?: string[];
   /**
    * Opt out of the structural boilerplate-block stripping (#2058/#2059/#2062).
    * The default detector treats any paragraph block that repeats verbatim across
@@ -673,14 +684,6 @@ function resolveMeetupHares(
 }
 
 /**
- * Resolve a run number from a Meetup title. Off unless `extractRunNumber` is
- * opted in per source. When a kennel stylizes its run number with a literal
- * prefix instead of "#" (e.g. Paris/Sans Clue "R*n", #1975), that prefix is
- * rewritten to "#" first — a literal `String.replaceAll`, not regex, so a `*`
- * in the token needs no escaping — and the shared `extractHashRunNumber` does
- * the parsing. Returns undefined when extraction is off or no number is found.
- */
-/**
  * Extract a run number from a Meetup title. With `anchorTrail` (aggregate feeds)
  * only a trail-context "#N" counts: the `TITLE_TRAIL_RUN_ANCHOR_RE` locator
  * finds the trail "#", then the shared `extractHashRunNumber` parses the slice
@@ -700,23 +703,23 @@ function runNumberFromTitle(
     if (anchor) return extractHashRunNumber(title!.slice(anchor.index));
     // #2414: fall back to the no-"#" "Trail <N>" form (TMFMH3) — only after the
     // "#"-anchored form misses, so a "#"-style run number still takes precedence.
-    const noHash = title ? TITLE_TRAIL_RUN_NOHASH_RE.exec(title) : null;
-    if (noHash) {
-      const n = Number.parseInt(noHash[1], 10);
-      if (n > 0) return n;
-    }
-    return undefined;
+    return title ? extractNumberFromPatterns(title, [TITLE_TRAIL_RUN_NOHASH_RE]) : undefined;
   }
   const normalized = runNumberPrefix && title ? title.replaceAll(runNumberPrefix, "#") : title;
   return extractHashRunNumber(normalized);
 }
 
+interface RunNumberOptions {
+  extractRunNumber: boolean;
+  runNumberPrefix?: string;
+  anchorTrail?: boolean;
+  titleRunNumberPatterns?: readonly RegExp[];
+}
+
 function resolveRunNumber(
   title: string | undefined,
   description: string | null | undefined,
-  extractRunNumber: boolean,
-  runNumberPrefix: string | undefined,
-  anchorTrail = false,
+  { extractRunNumber, runNumberPrefix, anchorTrail = false, titleRunNumberPatterns }: RunNumberOptions,
 ): number | undefined {
   // Title extraction stays opt-in (#1562): free-form Meetup titles can promote
   // non-hash tokens ("Pub Crawl #2") into a runNumber that then poisons
@@ -725,6 +728,12 @@ function resolveRunNumber(
   if (extractRunNumber) {
     const fromTitle = runNumberFromTitle(title, anchorTrail, runNumberPrefix);
     if (fromTitle !== undefined) return fromTitle;
+  }
+  // Per-source title patterns (#3266 ordinals, #3284 Chain Gang): explicit
+  // config, so they need no `extractRunNumber` opt-in.
+  if (title && titleRunNumberPatterns) {
+    const fromPattern = extractNumberFromPatterns(title, titleRunNumberPatterns);
+    if (fromPattern !== undefined) return fromPattern;
   }
   // Description extraction is default-on but anchored to a "trail" line so it
   // only fires on the hash-canonical "Trail #N" shape (#2167 Savannah, whose
@@ -866,7 +875,12 @@ export function buildRawEventFromApollo(
   // recompute) to avoid a second heavy cleanMeetupDescription (cheerio) pass per
   // event. `anchorTrail` opts the title run-number extractor into the
   // trail-context anchor (see `anchorTrailRunNumber`).
-  opts?: { blocks?: Set<string>; preCleaned?: { value: string | undefined }; anchorTrail?: boolean },
+  opts?: {
+    blocks?: Set<string>;
+    preCleaned?: { value: string | undefined };
+    anchorTrail?: boolean;
+    titleRunNumberPatterns?: readonly RegExp[];
+  },
 ): RawEventData {
   const { date, startTime } = ev.dateTime
     ? extractDateTime(ev.dateTime)
@@ -926,7 +940,12 @@ export function buildRawEventFromApollo(
     // Use finalDesc (Apollo-ref-resolved + boilerplate-stripped), not the raw
     // ev.description, so a "$44" cache ref or a stale group-template "Trail #N"
     // can't drive the run number (#2200 review).
-    runNumber: resolveRunNumber(ev.title, finalDesc, extractRunNumber, runNumberPrefix, opts?.anchorTrail),
+    runNumber: resolveRunNumber(ev.title, finalDesc, {
+      extractRunNumber,
+      runNumberPrefix,
+      anchorTrail: opts?.anchorTrail,
+      titleRunNumberPatterns: opts?.titleRunNumberPatterns,
+    }),
     description: finalDesc,
     hares,
     cost,
@@ -1038,6 +1057,7 @@ export function apolloEventsToRawEvents(
 
   const compiledPatterns = compileKennelPatterns(config.kennelPatterns);
   const anchorTrailRunNumber = config.anchorTrailRunNumber === true;
+  const titleRunNumberPatterns = compilePatterns(config.titleRunNumberPatterns ?? [], "i");
   const skipTitleRes = compilePatterns(config.skipTitlePatterns ?? [], "i");
   let foreignKennelSkipped = 0;
   let cancelledSkipped = 0;
@@ -1084,7 +1104,7 @@ export function apolloEventsToRawEvents(
       // Reuse the pre-pass cleaned value (index-aligned) so the builder
       // doesn't re-run the heavy cleanMeetupDescription/cheerio parse.
       const cleanedBefore = cleanedDescriptions[i];
-      const rawEvent = buildRawEventFromApollo(ev, mergedState, config.kennelTag, compiledPatterns, shouldExtractRunNumber, config.runNumberPrefix, { blocks: boilerplateBlocks, preCleaned: { value: cleanedBefore }, anchorTrail: anchorTrailRunNumber });
+      const rawEvent = buildRawEventFromApollo(ev, mergedState, config.kennelTag, compiledPatterns, shouldExtractRunNumber, config.runNumberPrefix, { blocks: boilerplateBlocks, preCleaned: { value: cleanedBefore }, anchorTrail: anchorTrailRunNumber, titleRunNumberPatterns });
       // Count events whose description had boilerplate removed (fully nulled
       // or partially stripped) vs. its pre-strip cleaned value.
       if (cleanedBefore !== undefined && rawEvent.description !== cleanedBefore) {
