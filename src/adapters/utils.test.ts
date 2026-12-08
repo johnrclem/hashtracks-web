@@ -22,7 +22,7 @@ import {
   applyWeekdayShift,
   hasPlaceholderRunNumber,
   hasHalfRunNumber,
-  extractHashRunNumber,
+  extractHashRunNumber, extractNumberFromPatterns,
   buildRunHareTitle,
   normalizeCostSigil,
   cleanLocationName,
@@ -1039,8 +1039,14 @@ describe("extractHashRunNumber", () => {
     ["fullwidth Kyoto", `Run＃132 Sunday June 25th "Bunter's North Side Trail!"`, 132],
     ["fullwidth with space", "＃55 trail", 55],
     ["fullwidth Tokyo style", "Tokyo H3 Run＃2080", 2080],
+    // `~` and `!` end a run number (#3326 Charm City, #2089)
+    ["tilde, no space before #", "CCH3#347~ PPPPPPP Pirate Ghosts, Zoinks!!!!", 347],
+    ["tilde after spaced #", "CCH3 Trail # 331~ Lickitys 3rd?", 331],
+    ["bang", "Aloha H3 Run #1100!!!", 1100],
+    ["bang before a later #", "Boulder #900! (#2 of the year)", 900],
     // Placeholder forms still rejected (#1147 delimiter guard)
     ["ASCII placeholder X rejected", "Run #30X?", undefined],
+    ["question mark is not a delimiter", "Run #30? TBD", undefined],
     ["fullwidth placeholder X rejected", "Run＃30X?", undefined],
     // No run number present
     ["no hash", "Just a regular run", undefined],
@@ -1049,6 +1055,19 @@ describe("extractHashRunNumber", () => {
     ["undefined", undefined, undefined],
   ])("%s: %j → %p", (_, input, expected) => {
     expect(extractHashRunNumber(input)).toBe(expected);
+  });
+});
+
+describe("extractNumberFromPatterns", () => {
+  const patterns = [/^The\s+(\d{1,3})(?:st|nd|rd|th)\b/i, /No\.\s*(\d+)/];
+  it("returns the first positive capture across patterns, in order", () => {
+    expect(extractNumberFromPatterns("The 28th Bangkok Weekend Trail", patterns)).toBe(28);
+    expect(extractNumberFromPatterns("What: Chicago HHH No. 2623", patterns)).toBe(2623);
+  });
+  it("skips zero and non-matching patterns", () => {
+    expect(extractNumberFromPatterns("No. 0", patterns)).toBeUndefined();
+    expect(extractNumberFromPatterns("The Inaugural run", patterns)).toBeUndefined();
+    expect(extractNumberFromPatterns("anything", [])).toBeUndefined();
   });
 });
 

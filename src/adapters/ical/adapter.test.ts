@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  parseDashedTrailSummary, ICalAdapter, parseICalSummary, extractHaresFromDescription, extractRunNumberFromDescription, extractLocationFromDescription, extractOnOnVenueFromDescription, extractCostFromDescription, extractMapsUrlFromDescription, coalesceEndpointDuplicates, stripTitleKennelRunPrefix, paramValue, normalizeLocMapUrl, splitGridRefSummary, gridRefPreambleHares } from "./adapter";
+  parseDashedTrailSummary, ICalAdapter, parseICalSummary, extractHaresFromDescription, extractLocationFromDescription, extractOnOnVenueFromDescription, extractCostFromDescription, extractMapsUrlFromDescription, coalesceEndpointDuplicates, stripTitleKennelRunPrefix, paramValue, normalizeLocMapUrl, splitGridRefSummary, gridRefPreambleHares } from "./adapter";
 import type { RawEventData } from "../types";
 import type { Source } from "@/generated/prisma/client";
 import type { ParameterValue } from "node-ical";
@@ -388,43 +388,6 @@ describe("extractHaresFromDescription", () => {
     ];
     expect(extractHaresFromDescription(desc2331, berlinPattern)).toBe("Silent P");
     expect(extractHaresFromDescription(desc2332, berlinPattern)).toBe("Love Balls");
-  });
-});
-
-describe("extractRunNumberFromDescription", () => {
-  it("extracts run number with custom pattern", () => {
-    expect(
-      extractRunNumberFromDescription("Hash # 2658\nSome details", [
-        /Hash\s*#\s*(\d+)/i,
-      ]),
-    ).toBe(2658);
-  });
-
-  it("returns first match from multiple patterns", () => {
-    expect(
-      extractRunNumberFromDescription("Run #42\nHash # 100", [
-        /Run\s*#\s*(\d+)/i,
-        /Hash\s*#\s*(\d+)/i,
-      ]),
-    ).toBe(42);
-  });
-
-  it("returns undefined when no pattern matches", () => {
-    expect(
-      extractRunNumberFromDescription("No numbers here", [/Hash\s*#\s*(\d+)/i]),
-    ).toBeUndefined();
-  });
-
-  it("returns undefined for empty pattern list", () => {
-    expect(
-      extractRunNumberFromDescription("Hash # 2658", []),
-    ).toBeUndefined();
-  });
-
-  it("skips non-positive numbers", () => {
-    expect(
-      extractRunNumberFromDescription("Hash # 0", [/Hash\s*#\s*(\d+)/i]),
-    ).toBeUndefined();
   });
 });
 

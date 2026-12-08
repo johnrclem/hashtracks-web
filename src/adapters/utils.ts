@@ -862,8 +862,12 @@ export const BARE_KENNEL_CODE_RE = /^[A-Za-z][A-Za-z\d]*H\d$/;
  * colon form parses (#1796) alongside the spaced `# 1882` and bare `#2355`
  * variants. A single char-class quantifier (no `\s*`-adjacent alternation)
  * keeps the pattern provably linear for Sonar S5852/S5843.
+ *
+ * `~` and `!` also end a run number: Charm City writes "CCH3#347~ Pirate
+ * Ghosts" (#3326) and many kennels "Run #2200!" (#2089). `?` stays out, so
+ * "#30?" still reads as an unknown number.
  */
-const HASH_RUN_NUMBER_RE = /[#＃][\s:]*(\d+)(?=$|[\s:\-–—,.()/])/;
+const HASH_RUN_NUMBER_RE = /[#＃][\s:]*(\d+)(?=$|[\s:\-–—,.()/~!])/;
 /**
  * What follows a half run's number: "Trail# 1799.5", "Run #1154 & 1/2". Only
  * ".5" — other decimals are jokes on a real run (SFH3 "#2274.69" is run 2274).
@@ -889,6 +893,22 @@ export function extractHashRunNumber(text: string | undefined): number | undefin
   if (!m || isHalfRunMatch(text, m)) return undefined;
   const n = Number.parseInt(m[1], 10);
   return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * First positive integer captured (group 1) by any of `patterns`, in order.
+ * For per-source run-number regexes from config (GCal `runNumberPatterns` /
+ * `summaryRunNumberPatterns`, iCal `runNumberPatterns`, Meetup
+ * `titleRunNumberPatterns`): the caller compiles them once with `compilePatterns`.
+ */
+export function extractNumberFromPatterns(text: string, patterns: readonly RegExp[]): number | undefined {
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match?.[1]) continue;
+    const n = Number.parseInt(match[1], 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return undefined;
 }
 
 /**

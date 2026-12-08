@@ -588,6 +588,8 @@ export function validateSourceConfig(
   validatePatternArray(obj, "skipPatterns", errors);
   validatePatternArray(obj, "harePatterns", errors);
   validatePatternArray(obj, "runNumberPatterns", errors);
+  validatePatternArray(obj, "summaryRunNumberPatterns", errors);
+  validatePatternArray(obj, "titleRunNumberPatterns", errors);
   validatePatternArray(obj, "locationPatterns", errors);
   validatePatternArray(obj, "costPatterns", errors);
   validatePatternArray(obj, "titleStripPatterns", errors);

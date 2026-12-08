@@ -570,15 +570,15 @@ export const SOURCES = [
         // The C2B3H4 leak (#938) is fixed by the explicit kennelPattern above,
         // not by strict routing.
         defaultKennelTag: "ch3",
-        // Per-kennel `What: <kennel> No. N` run-number patterns. Each entry is
-        // narrow enough that sibling Chicagoland kennels can't accidentally match.
-        // - 4X2H4: "What: 4x2 H4 No. 124"
-        // - BDH3 (#861): "What: Big Dogs HHH No. 258" (HHH suffix optional)
+        // Every kennel on this calendar writes its run number on the "What:"
+        // line, as "No. N" or "#N": "What: 4x2 H4 No. 124", "What: Big Dogs HHH
+        // No. 258" (#861), "<b>What:</b> Bushman HHH No. 251" (#1009, a newline
+        // after the label once tags are stripped), "What: Chicago HHH No. 2623"
+        // (#3307), "What: Chicago Full Moon Hash #454", "What: WWH3 No. 142".
+        // One pattern for all of them, instead of one per kennel; checked against
+        // the calendar's full archive (no number changed or lost).
         runNumberPatterns: [
-          String.raw`What:\s*4x2\s*H4\s*No\.?\s*(\d+)`,
-          String.raw`What:\s*Big\s+Dogs(?:\s+HHH)?\s*No\.?\s*(\d+)`,
-          // #1009 Bushman H3: "<b>What:</b> Bushman HHH No. 251<br>"
-          String.raw`What:\s*Bushman(?:\s+HHH)?\s*No\.?\s*(\d+)`,
+          String.raw`What:\s*[^\n]{0,60}?(?:\bNo\b\.?|#)\s*(\d+)`,
         ],
         // Only the soonest-upcoming 4X2H4 event has a populated description; it
         // carries an inline hareline block listing future dates → hares.
@@ -2029,6 +2029,15 @@ export const SOURCES = [
         // the stat. TMFMH3's "Trail 299" form (no `#`) stays null either way.
         extractRunNumber: true,
         anchorTrailRunNumber: true,
+        // #3284: Chain Gang's own titles name the kennel in full, which the
+        // trail anchor rejects: "Chain Gang Hash House Harriers #2 - …",
+        // "… Ride #6!", "Chain Gang H3 #21" and "…: Our 8th Ride!". Anchored to
+        // the title start, so "Inter-Kennel Drinking Practice #5 hosted by
+        // Chain Gang" stays unnumbered.
+        titleRunNumberPatterns: [
+          String.raw`^Chain Gang (?:Hash House Harriers|H3)\b[^#]{0,8}#\s*(\d{1,4})\b`,
+          String.raw`^Chain Gang Hash House Harriers: Our (\d{1,3})(?:st|nd|rd|th) Ride\b`,
+        ],
         // Word-boundary patterns (not anchored) so prefixed Meetup titles like
         // "ANNUAL GENERAL MEEING: Chain Gang ... Trail #40" route correctly.
         // Closes #992. Alt names (Belle Isle, Titanic) included since the same
@@ -2064,7 +2073,11 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 90,
-      config: { groupUrlname: "FEH3-Hash", kennelTag: "feh3", upcomingOnly: true },
+      config: {
+        groupUrlname: "FEH3-Hash", kennelTag: "feh3", upcomingOnly: true,
+        // Titles carry the run: "Trail #2591 - …", "FEH3 Trail # 2587".
+        extractRunNumber: true,
+      },
       kennelCodes: ["feh3"],
     },
     // --- BDSM H3 (Meetup) ---
@@ -2239,7 +2252,13 @@ export const SOURCES = [
       scrapeDays: 90,
       config: {
         // Fetch drops past runs; reconcile must not cancel them (Nov 2026 sweep).
-        upcomingOnly: true, groupUrlname: "charlotte-hash-house-harriers", kennelTag: "ch3-nc" },
+        upcomingOnly: true, groupUrlname: "charlotte-hash-house-harriers", kennelTag: "ch3-nc",
+        // #3273: trails are titled "Charlotte H3 Trail #1246", "Trail# 1215" or
+        // "Trail 1192"; the socials ("Thirsty Thursday", "Drinking Practice")
+        // carry no number. Anchored to the trail context, as Richmond is.
+        extractRunNumber: true,
+        anchorTrailRunNumber: true,
+      },
       kennelCodes: ["ch3-nc"],
     },
     // --- Asheville (Meetup) ---
@@ -2250,7 +2269,12 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 90,
-      config: { groupUrlname: "AVLH3-On-On", kennelTag: "avlh3", upcomingOnly: true },
+      config: {
+        groupUrlname: "AVLH3-On-On", kennelTag: "avlh3", upcomingOnly: true,
+        // Titles carry the run: "AVLH3 #873 - …", "#874 …", "AH3 Trail #875 - …".
+        // Placeholders ("#86?", "#8??", "#???") stay unnumbered.
+        extractRunNumber: true,
+      },
       kennelCodes: ["avlh3"],
     },
     // --- Wilmington / Cape Fear (WordPress.com blog API) ---
@@ -4110,7 +4134,12 @@ export const SOURCES = [
       // all-day events, which the adapter drops by default. Surf City publishes
       // regular weekly trails with explicit times, so these all-day rows are
       // genuine special events to admit, not noise.
-      config: { defaultKennelTag: "sch3-ca", includeAllDayEvents: true },
+      config: {
+        defaultKennelTag: "sch3-ca",
+        includeAllDayEvents: true,
+        // #3282: "Surf City Hash 1445 - Krampuslauf" carries the run number without a "#".
+        summaryRunNumberPatterns: [String.raw`^Surf City Hash\s+(\d{3,5})\b`],
+      },
       kennelCodes: ["sch3-ca"],
     },
     // --- Sacramento (HTML_SCRAPER, Squarespace events ?format=json) ---
@@ -6687,6 +6716,9 @@ export const SOURCES = [
         upcomingOnly: true,
         groupUrlname: "melbourne-new-moon-running-group",
         kennelTag: "mel-new-moon",
+        // Each kennel numbers its own titles: "Melbourne New Moon #182- …",
+        // "City Hash Beer Run #151 …", "Bike hash ride #137 …".
+        extractRunNumber: true,
         kennelPatterns: [
           // Mel-NM's own runs — anchor "Melbourne New Moon" so a bare
           // "New Moon" prefix elsewhere doesn't shadow it.
@@ -7109,6 +7141,9 @@ export const SOURCES = [
         kennelTag: "bssh3",
         // Forward-only fetch (HC getEvents / logged-out Meetup's ~10 past) — keep reconcile off past runs.
         upcomingOnly: true,
+        // #3266: "The 28th Bangkok Weekend Trail Walk & Run (BSSH3)" — an ordinal, no "#".
+        // "The 22th & 23rd" (one event, two runs) takes the first.
+        titleRunNumberPatterns: [String.raw`^The\s+(\d{1,3})(?:st|nd|rd|th)\b`],
       },
       kennelCodes: ["bssh3"],
     },
