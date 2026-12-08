@@ -20,14 +20,19 @@ review page, the issue comment and closing the issue, which the owner approves i
    ```bash
    gh issue list --state open --label lane:decision --search 'in:title Checkpoint' --json number,title,createdAt,body
    ```
-   If there is none, the cron didn't deliver: check the ops digest's `scorecard` block (below) and
+   If there is none, the cron didn't deliver: check the scorecard's `AutomationRun` row (below) and
    the watchdog's `cron:weekly-scorecard` state, and compute the scorecard by hand from the targets
    in [`src/lib/scorecard/config.ts`](../../src/lib/scorecard/config.ts).
-2. **The stored scorecard:** the ops digest API returns the latest run as `scorecard`:
+2. **The stored scorecard:** the checkpoint issue's body is the full table. For the raw values, read
+   the latest run row with a read-only query:
    ```bash
-   TOKEN=$(grep -m1 '^AUDIT_AGENT_TOKEN=' .env | cut -d= -f2- | tr -d '"'); curl -s -H "Authorization: Bearer $TOKEN" https://www.hashtracks.xyz/api/audit/agent/ops-digest | jq '.data.scorecard'
+   PGOPTIONS='-c default_transaction_read_only=on' psql "$(grep -m1 '^DATABASE_URL=' .env | cut -d= -f2- | tr -d '"')" -At -c \
+     "SELECT \"startedAt\", status, jsonb_pretty(metrics->'values'), jsonb_pretty(metrics->'datedChecks') FROM \"AutomationRun\" WHERE automation = 'cron:weekly-scorecard' ORDER BY \"startedAt\" DESC LIMIT 1"
    ```
-   `scorecard.values` holds each measure's value, what the table showed, its target and status.
+   `values` holds each measure's value, what the table showed, its target and status;
+   `datedChecks` the dated checks. **Don't call the ops-digest API for this:** an agent API call is
+   a liveness signal (see "Watchdog" in [`system.md#automations`](system.md#automations)), so the
+   watchdog reads it as the digest having run (on 8 Dec this wrongly closed alarm #3375).
    Last week's issue (closed) gives the previous values.
 3. **The plan:** `~/.claude/plans/hashtracks-next-round-2026-11/next-round-plan.md`, sections 2
    (objectives and targets), 6 (workstreams and their levers) and 9 (checkpoints).

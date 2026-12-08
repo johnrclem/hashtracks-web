@@ -129,6 +129,9 @@ the task runs (productive runs per task) covers what the watchdog can't.
 - Every cron route runs inside `withCronRun()` (`src/lib/cron-run.ts`), which writes an
   `AutomationRun` row and sends exceptions to Sentry. `/api/cron/scrape/[sourceId]` is left out;
   `ScrapeLog` covers it. Each authenticated agent API call is recorded the same way, by the server.
+  So an agent API call is never a read: it tells the watchdog that agent ran. Read its data with
+  read-only SQL instead (on 8 Dec a manual `ops-digest` call closed alarm #3375 for a digest that
+  hadn't run).
 - `src/lib/automation-registry.ts` gives each automation a cadence, a grace period and the side
   effects it must leave: deep-dive AuditLog rows and submit or discard calls; a daily
   `hareline-prompt` call and a hareline draft at least every 7 days; a daily `ops-digest` call; a
@@ -312,7 +315,8 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
   records nothing, so a head pushed while the PR was closed doesn't get the owner path. The gate
   judges only PRs into `main`.
   Gate runs for one PR queue in order. If a label's run is dropped from the queue (two newer events
-  arrived while one ran), its stamp is never written: re-add the label.
+  arrived while one ran), its stamp is never written: re-add the label, but only once that run has
+  finished (about 4 minutes) with no stamp. A re-add while it is still queued starts another run.
 - **`scripts/agent-merge-pr.sh <pr>`** is how a task will merge. It stops unless `gh` acts as the
   bot, waits for CI's `test` check and a `write-gate` success set by `github-actions[bot]` on the
   head, then runs `gh pr merge --squash --match-head-commit <head>`. The manuals switch to it in a
