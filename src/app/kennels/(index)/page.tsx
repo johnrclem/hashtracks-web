@@ -53,12 +53,11 @@ export default async function KennelsPage() {
     }),
     // #1023 spec D8: include co-hosted events. The nested `eventKennels`
     // selector pushes the not-hidden filter into SQL so we only return the
-    // kennel-link rows the directory actually attributes to.
+    // kennel-link rows the directory actually attributes to. No outer
+    // `eventKennels: { some }`: link-less events add nothing to the map, and
+    // that EXISTS hashed all of EventKennel per render (JAVASCRIPT-NEXTJS-28).
     prisma.event.findMany({
-      where: {
-        ...upcomingConfirmedEventWhere(todayUtc),
-        eventKennels: { some: { kennel: { isHidden: false } } },
-      },
+      where: upcomingConfirmedEventWhere(todayUtc),
       orderBy: { date: "asc" },
       select: {
         date: true,

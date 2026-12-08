@@ -87,7 +87,9 @@ export interface UpcomingEventForNextMap {
  *
  * The events should already be filtered (e.g. via
  * `eventKennels.where: { kennel: { region, isHidden: false } }`) so we
- * don't attribute to kennels the directory wouldn't render anyway.
+ * don't attribute to kennels the directory wouldn't render anyway. An event
+ * with no link rows adds nothing, so an outer `some` filter is needed only to
+ * limit the rows fetched, never for correctness.
  */
 export function buildNextEventMap(
   events: ReadonlyArray<UpcomingEventForNextMap>,

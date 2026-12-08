@@ -25,6 +25,13 @@ describe("buildNextEventMap", () => {
     ]);
     expect(map.get("k1")).toMatchObject({ isScheduleOnly: true });
   });
+
+  it("ignores an event with no kennel links", () => {
+    const map = buildNextEventMap([
+      { date: new Date("2026-11-19T12:00:00Z"), title: "Hidden kennel's run", isScheduleOnly: false, eventKennels: [] },
+    ]);
+    expect(map.size).toBe(0);
+  });
 });
 
 describe("serializeKennelWithNext", () => {
