@@ -76,7 +76,18 @@ const MOON_NAMES: ReadonlyMap<string, string> = new Map([
   ["blue", "Blue Moon"],
 ]);
 
-const MOON_WORD_RE = /([\p{L}'\u2019]+)\s+moon\b/giu;
+/** A letter or apostrophe: what a moon name's own word is made of. */
+const NAME_CHAR_RE = /[\p{L}'\u2019]/u;
+/** The word "moon" at the start of a token, not the front of a longer word ("Moonglow"). */
+const MOON_TOKEN_RE = /^moon(?![a-z0-9_])/i;
+
+/** The run of letters and apostrophes that ends `token` ("(Wolf" → "Wolf"). Walks back
+ *  from the end instead of using a regex, which backtracks quadratically on long words. */
+function trailingName(token: string): string {
+  let start = token.length;
+  while (start > 0 && NAME_CHAR_RE.test(token[start - 1])) start--;
+  return token.slice(start);
+}
 
 /**
  * Pull the traditional moon name ("Wolf Moon", "Hunter's Moon") out of a
@@ -89,8 +100,10 @@ const MOON_WORD_RE = /([\p{L}'\u2019]+)\s+moon\b/giu;
  */
 export function extractMoonName(cell: string | undefined): string | null {
   if (!cell) return null;
-  for (const match of cell.matchAll(MOON_WORD_RE)) {
-    const name = MOON_NAMES.get(match[1].replaceAll("\u2019", "'").toLowerCase());
+  const tokens = cell.split(/\s+/);
+  for (let i = 1; i < tokens.length; i++) {
+    if (!MOON_TOKEN_RE.test(tokens[i])) continue;
+    const name = MOON_NAMES.get(trailingName(tokens[i - 1]).replaceAll("\u2019", "'").toLowerCase());
     if (name) return name;
   }
   return null;

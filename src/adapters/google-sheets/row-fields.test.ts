@@ -101,6 +101,19 @@ describe("extractMoonName (#2336)", () => {
   it("returns null for an undefined cell", () => {
     expect(extractMoonName(undefined)).toBeNull();
   });
+
+  it("stays fast on a very long run of letters and apostrophes", () => {
+    const started = Date.now();
+    expect(extractMoonName(`${"a'".repeat(50_000)} moonglow`)).toBeNull();
+    expect(extractMoonName(`${"a".repeat(50_000)} Wolf Moon`)).toBe("Wolf Moon");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("reads the name from the end of a token and 'moon' from its start", () => {
+    expect(extractMoonName("(Wolf Moon)")).toBe("Wolf Moon");
+    expect(extractMoonName("Wolf\u00a0Moon")).toBe("Wolf Moon");
+    expect(extractMoonName("Wolf Moonglow")).toBeNull();
+  });
 });
 
 describe("header guards", () => {
