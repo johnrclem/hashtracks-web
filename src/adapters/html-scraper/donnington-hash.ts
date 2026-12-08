@@ -108,7 +108,10 @@ export function parseDonningtonRow(
   const venue = cellValue(cells.venue);
   const area = cellValue(cells.area);
   const postcode = cellValue(cells.postcode);
-  const street = [area, postcode].filter(Boolean).join(", ");
+  const squash = (t: string) => t.replaceAll(/\s+/g, "").toLowerCase();
+  // The Area cell sometimes already ends with the postcode the Post Code cell repeats.
+  const postcodeInArea = !!area && !!postcode && squash(area).includes(squash(postcode));
+  const street = [area, postcodeInArea ? undefined : postcode].filter(Boolean).join(", ");
   const hares = [hareValue(cells.hare1), hareValue(cells.hare2)].filter(Boolean).join(", ");
 
   return {
