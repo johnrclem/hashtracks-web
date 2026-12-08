@@ -58,7 +58,7 @@ what `stopKennelFor` does (`src/lib/kennel-confirmations.ts`).
 | `bhhb` Bangkok Bike Hash | #724 on 13 Dec 2026 | #3240 |
 | `melbourne-full-moon` Melbourne Full Moon H3 | #315 on 20 Dec 2026 | #3247 |
 | `cvilleh3` cHARLOTtesville H3 | hareline lists 3, 17 and 20 Dec 2026 | #3248 |
-| `snash-eh3` SNASH | weekly in winter (#292 on 1 Dec 2026) | #3242 |
+| `snash-eh3` SNASH | weekly in winter; adapter fixed, but #292 (1 Dec) is the latest run posted on 7 Dec | #3242 |
 | `bnh3` Brazil Nuts H3 | runs every few days on Harrier Central | #3241 |
 
 Each one that moves gets a post-deploy scrape showing its events before it counts.
@@ -135,9 +135,9 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `bkk-h3` | BKK H3 | Bangkok | no source | never | Fix source | #3240 | bangkokhhh.org lists run #2540 on 5 Dec 2026; the disabled adapter's guessed selectors parse nothing. |
 | `yakh3` | YakH3 | Dallas-Fort Worth, TX | stale source | 2026-09-24 | Fix source | #3112 | Last real run 24 Sep 2026; its 'upcoming' Apr 2027 rows are not backed by the DFW calendar (#3112). |
 | `swot-h3` | SWOT | Dayton, OH | stale source | 2026-08-30 | Fix source | #3245 | Google Calendar returns 0 and HashStats is paused; last run 30 Aug 2026; Half-Mind: Alive and Verified. |
-| `bash-eh3` | BASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/bash/ shows BASH #881 on 13 Oct 2026 (seasonal); same adapter gap. |
-| `rash-eh3` | RASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/rash/ shows RASH #89 on 4 May 2025; same adapter gap. |
-| `snash-eh3` | SNASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/snash/ shows Snash #292 on 1 Dec 2026; the adapter reads only the area hareline. |
+| `bash-eh3` | BASH | Edmonton, AB | stale source | never | Fix source | #3242 | Adapter now joins fields spread over separate `<p>`s; live run on 7 Dec reads BASH #881 (13 Oct 2026). No later run posted; seasonal. |
+| `rash-eh3` | RASH | Edmonton, AB | stale source | never | Fix source | #3242 | Adapter now reads the page's `<div>` blocks; RASH #89 (4 May 2025) parses but is older than the 365-day window. No later run posted. |
+| `snash-eh3` | SNASH | Edmonton, AB | stale source | never | Fix source | #3242 | Adapter now joins fields spread over separate `<p>`s; live run on 7 Dec reads Snash #292 (1 Dec 2026). The next run is not posted yet. |
 | `lh4-hk` | Hong Kong Ladies H4 | Hong Kong | no source | never | Fix source |  | Its source was created disabled on 11 Apr 2026 and the seed change that enabled it never reached prod. The adapter returns 18 upcoming runs from #2895; this PR's migration enables it. |
 | `massh3` | MASS H3 | Munich | stale source | 2026-07-25 | Fix source | #3243 | Its hareline sheet returns 0 rows; last run 25 Jul 2026. |
 | `hhhorrors` | Hash House Horrors | Singapore | stale source | 2026-08-09 | Fix source | #3244 | Hareline stops at #1019 (9 Aug 2026); run #1020 (13 Sep) was posted but never ingested. |

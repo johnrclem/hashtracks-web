@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import * as chrono from "chrono-node";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
@@ -224,7 +225,7 @@ export function parseEh3EventBlock(
       if (d) {
         headerDate = d;
         // Also try to extract time from the same line
-        const t = parse12HourTime(line);
+        const t = parseLineTime(line);
         if (t) startTime = t;
         continue;
       }
@@ -255,7 +256,8 @@ export function parseEh3EventBlock(
       continue;
     }
 
-    const oo = extractField(line, "On on", "On On", "ON IN");
+    // "On on", "ONON" (BASH/SNASH), "On-On" (RASH), "ON IN".
+    const oo = extractField(line, "On[\\s-]*On", "ON IN");
     if (oo) { onOn = oo; continue; }
 
     const hc = extractField(line, "Hash Cash");
@@ -309,6 +311,65 @@ export function parseEh3EventBlock(
     description,
     onOn,
   };
+}
+
+/** Block elements whose text is read as one block of lines. */
+const BLOCK_SELECTOR = "p, div, li, h1, h2, h3, h4, h5, h6";
+
+/** A header plus its field lines; caps how much trailing page text one event can absorb. */
+const MAX_EVENT_LINES = 12;
+
+/**
+ * Text lines of each leaf block (a `<p>`, `<div>`, `<li>` or heading with no
+ * block inside it), in page order. `<br>` becomes a line break. RASH's page is
+ * built from `<div>`s, the others from `<p>`s.
+ */
+export function pageBlocks($: CheerioAPI): string[][] {
+  const blocks: string[][] = [];
+  $(BLOCK_SELECTOR).each((_, el) => {
+    const $el = $(el);
+    if ($el.find(BLOCK_SELECTOR).length > 0) return;
+    const lines = decodeEntities(stripHtmlTags($el.html() || "", "\n"))
+      .split("\n")
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (lines.length > 0) blocks.push(lines);
+  });
+  return blocks;
+}
+
+/**
+ * Group page blocks into one line list per event. A block that starts with a
+ * run header opens an event; blocks after it (until the next header) are added
+ * to it, because BASH and SNASH put the date and each field in its own `<p>`
+ * and RASH in its own `<div>`. Blocks before the first header are intro text.
+ */
+export function groupEventBlocks(blocks: string[][], kennelTag: string): string[][] {
+  const groups: string[][] = [];
+  let current: string[] | undefined;
+  for (const lines of blocks) {
+    if (parseEh3EventBlock([lines[0]], kennelTag, "") !== null) {
+      current = [...lines];
+      groups.push(current);
+    } else if (current && current.length < MAX_EVENT_LINES) {
+      current.push(...lines.slice(0, MAX_EVENT_LINES - current.length));
+    }
+  }
+  return groups;
+}
+
+/**
+ * Start time on a date line: "6:30pm" via parse12HourTime, or a bare hour
+ * ("Sunday, May 4, 2025, 11 am") that chrono reads with a certain hour.
+ */
+export function parseLineTime(line: string): string | undefined {
+  const t = parse12HourTime(line);
+  if (t) return t;
+  const start = chrono.en.parse(line, { instant: new Date() })[0]?.start;
+  if (!start?.isCertain("hour")) return undefined;
+  const hour = start.get("hour") ?? 0;
+  const minute = start.get("minute") ?? 0;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 /**
@@ -385,27 +446,12 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
         const html = json.content.rendered;
         const $ = cheerio.load(html);
 
-        // Each event is in a <p> element. Convert <br> to newlines, then split.
-        const paragraphs = $("p").toArray();
+        const groups = groupEventBlocks(pageBlocks($), kennelTag);
         let pageEventCount = 0;
 
-        for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+        for (let pIdx = 0; pIdx < groups.length; pIdx++) {
           try {
-            const pEl = $(paragraphs[pIdx]);
-            // Convert <br> to newlines for field parsing
-            const rawHtml = pEl.html() || "";
-            const decoded = decodeEntities(
-              stripHtmlTags(rawHtml, "\n"),
-            )
-              .replace(/\s*\n\s*/g, "\n")
-              .trim();
-
-            if (!decoded) continue;
-
-            const lines = decoded.split("\n").map((l) => l.trim()).filter(Boolean);
-            if (lines.length === 0) continue;
-
-            // Check if this paragraph starts with a header pattern
+            const lines = groups[pIdx];
             const parsed = parseEh3EventBlock(lines, kennelTag, defaultStartTime);
             if (!parsed || !parsed.date) continue;
 
@@ -415,7 +461,8 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
 
             const event: RawEventData = {
               date: parsed.date,
-              kennelTags: [kennelTag],              runNumber: parsed.runNumber,
+              kennelTags: [kennelTag],
+              runNumber: parsed.runNumber,
               title: parsed.title,
               hares: parsed.hares,
               location: parsed.location,
@@ -431,7 +478,7 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
             parseErrors.push({
               row: pIdx,
               field: "block",
-              error: `Parse error in paragraph ${pIdx} (${kennelTag}): ${pErr}`,
+              error: `Parse error in event block ${pIdx} (${kennelTag}): ${pErr}`,
             });
           }
         }
