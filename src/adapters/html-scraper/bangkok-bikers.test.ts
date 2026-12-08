@@ -4,6 +4,7 @@ import {
   BangkokBikersAdapter,
   buildWeekendEvents,
   parseDetailDates,
+  splitHareList,
   parseWeekendCards,
   parseWeekendDetail,
 } from "./bangkok-bikers";
@@ -193,17 +194,29 @@ describe("parseWeekendCards", () => {
   });
 });
 
+describe("splitHareList", () => {
+  it.each([
+    ["A 'X' B, C 'Y' D, and E 'Z' F", "A 'X' B, C 'Y' D, E 'Z' F"],
+    ["A 'X' B and C 'Y' D", "A 'X' B, C 'Y' D"],
+    ["Bob 'Salt and Pepper' B, and Sue 'Q' T", "Bob 'Salt and Pepper' B, Sue 'Q' T"],
+  ])("%s", (input, expected) => {
+    expect(splitHareList(input)).toBe(expected);
+  });
+});
+
 describe("parseDetailDates", () => {
   it.each([
     ["Nong Chok, Sun 13 Dec 2026", ["2026-12-13"]],
     ["Petchaburi, 30/31 Jan 2027", ["2027-01-30", "2027-01-31"]],
     ["Mae Taeng, Chiang Mai, 07/08 Feb 2026", ["2026-02-07", "2026-02-08"]],
     ["Petchaburi, Sat 31 Jan 2026", ["2026-01-31"]],
+    ["Rayong, 31 Jan/1 Feb 2027", ["2027-01-31", "2027-02-01"]],
+    ["Rayong, 31 Dec/01 Jan 2028", ["2027-12-31", "2028-01-01"]],
   ])("%s", (header, expected) => {
     expect(parseDetailDates(header)).toEqual(expected);
   });
 
-  it.each(["Petchaburi", "Petchaburi, 31/32 Jan 2027", "Petchaburi, TBA"])("returns [] for %s", (header) => {
+  it.each(["Petchaburi", "Petchaburi, 31/32 Jan 2027", "Petchaburi, TBA", "Petchaburi, 30/31 Foo 2027"])("returns [] for %s", (header) => {
     expect(parseDetailDates(header)).toEqual([]);
   });
 });

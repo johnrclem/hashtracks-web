@@ -175,7 +175,11 @@ export function parseFutureEvents(lines: string[], sourceUrl: string): RawEventD
 /** Home-page runs win; a future-events row on the same date only adds its title. */
 export function mergeByDate(homeRuns: RawEventData[], specials: RawEventData[]): RawEventData[] {
   const byDate = new Map<string, RawEventData>();
-  for (const run of homeRuns) if (!byDate.has(run.date)) byDate.set(run.date, run);
+  for (const run of homeRuns) {
+    const kept = byDate.get(run.date);
+    if (!kept) byDate.set(run.date, run);
+    else console.warn(`BangkokH3: runs ${kept.runNumber} and ${run.runNumber} share ${run.date}; kept ${kept.runNumber}`);
+  }
   for (const special of specials) {
     const run = byDate.get(special.date);
     if (!run) {

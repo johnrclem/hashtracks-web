@@ -21,7 +21,7 @@ const mockedBrowserRender = vi.mocked(browserRender);
 const ZW = "​";
 const NOW = new Date("2026-12-08T03:00:00Z");
 
-/** Home page rich-text blocks, verbatim shape from bangkokhhh.org on 8 Dec 2026. */
+/** Home page rich-text blocks, verbatim shape from bangkokhhh.org on 7 Dec 2026. */
 const HOME_HTML = `<html><body>
 <div data-testid="richTextElement"><p>Visitors info</p></div>
 <div data-testid="richTextElement"><h4 class="font_4"><br>
@@ -41,7 +41,7 @@ ${ZW}<span><span><span>Hare: 'Pussy Virus'</span></span></span><br>
 <span><span><span>Location: t b a</span></span></span></a></h5></div>
 </body></html>`;
 
-/** /future-events rich-text blocks (8 Dec 2026). The year-less rows must be skipped. */
+/** /future-events rich-text blocks (7 Dec 2026). The year-less rows must be skipped. */
 const FUTURE_HTML = `<html><body>
 <div data-testid="richTextElement"><h5><span>28 November: BH3 Open outstation in Buriram.&nbsp;<br>
 <br>

@@ -35,9 +35,12 @@ import { monthNumber } from "./bangkok-h3";
 const KENNEL_TAG = "bhhb";
 const DEFAULT_BASE_URL = "https://www.bangkokbikehash.org";
 
-/** "30/31 Jan 2027", "Sun 13 Dec 2026", "07/08 Feb 2026" at the end of the detail header. */
-const DETAIL_DATES_RE =
-  /(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\.?\s+)?(\d{1,2}(?:\s*[/&]\s*\d{1,2})*)\s+([A-Za-z]{3,9})\.?\s+(\d{4})\s*$/;
+/**
+ * The day list and year at the end of a detail header: "30/31 Jan 2027",
+ * "Sun 13 Dec 2026", or a weekend across a month end, "31 Jan/1 Feb 2027".
+ */
+const DETAIL_DATES_RE = /(\d{1,2}(?:\s+[A-Za-z]{3,9}\.?)?(?:\s*[/&]\s*\d{1,2}(?:\s+[A-Za-z]{3,9}\.?)?)*)\s+(\d{4})\s*$/;
+const DAY_PART_RE = /^(\d{1,2})(?:\s+([A-Za-z]{3,9})\.?)?$/;
 
 export interface WeekendCard {
   /** Detail page path, e.g. "/hash_weekends/590-Dec-2026-The%20Barn%20Coffee". */
@@ -67,9 +70,20 @@ function cleanText(text: string): string {
   return decodeEntities(text).replace(/\s+/g, " ").trim().replace(/^\p{M}+/u, "");
 }
 
-/** "A, B, and C" / "A and B" → "A, B, C" so the hare list splits cleanly. */
-function splitHareList(text: string | undefined): string | undefined {
-  return text?.replace(/,?\s+and\s+/gi, ", ");
+/**
+ * "A, B, and C" / "A and B" → "A, B, C" so the hare list splits cleanly. An
+ * "and" inside a quoted hash name ("Bob 'Salt and Pepper' B") is kept.
+ */
+export function splitHareList(text: string | undefined): string | undefined {
+  if (!text) return text;
+  let out = "";
+  let quotes = 0;
+  for (const part of text.split(/(,?\s+and\s+)/i)) {
+    const isSeparator = /^,?\s+and\s+$/i.test(part);
+    out += isSeparator && quotes % 2 === 0 ? ", " : part;
+    if (!isSeparator) quotes += (part.match(/['‘’]/g) ?? []).length;
+  }
+  return out;
 }
 
 /** Parse the weekend cards of an upcoming or archive page. */
@@ -100,16 +114,34 @@ export function parseWeekendCards($: CheerioAPI): WeekendCard[] {
   return cards;
 }
 
-/** "30/31 Jan 2027" → ["2027-01-30", "2027-01-31"]; [] when the header has no date. */
+/**
+ * "30/31 Jan 2027" → ["2027-01-30", "2027-01-31"]; "31 Jan/1 Feb 2027" and
+ * "31 Dec/1 Jan 2028" cross the month or year end. [] when any day is unreadable.
+ */
 export function parseDetailDates(header: string): string[] {
   const m = DETAIL_DATES_RE.exec(cleanText(header));
   if (!m) return [];
-  const month = monthNumber(m[2]);
-  if (month === undefined) return [];
-  const year = Number.parseInt(m[3], 10);
-  const dates = m[1].split(/\s*[/&]\s*/).map((d) => isoDate(year, month, Number.parseInt(d, 10)));
-  if (dates.some((d) => d === null)) return [];
-  return (dates as string[]).sort((a, b) => a.localeCompare(b));
+  const parts = m[1].split(/\s*[/&]\s*/);
+  let year = Number.parseInt(m[2], 10);
+  let month: number | undefined;
+  const dates: string[] = [];
+  // Walk back from the last day, which always carries the month; an earlier
+  // day takes the month of the day after it unless it names its own.
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = DAY_PART_RE.exec(parts[i]);
+    if (!part) return [];
+    if (part[2] !== undefined) {
+      const named = monthNumber(part[2]);
+      if (named === undefined) return [];
+      if (month !== undefined && named > month) year -= 1;
+      month = named;
+    }
+    if (month === undefined) return [];
+    const date = isoDate(year, month, Number.parseInt(part[1], 10));
+    if (!date) return [];
+    dates.push(date);
+  }
+  return dates.sort((a, b) => a.localeCompare(b));
 }
 
 /** Read one weekend detail page. Resort phone and email are left out on purpose. */
