@@ -2810,7 +2810,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
       foundedYear: 2008,
       founder: "Soraja \"MoneyShot\" Davis", // #3258: Half-Mind #413 only (unverified)
-      description: "Alternate Saturday runs in the Beaufort area. Spawned from Savannah H3.",
+      // #3258: lineage per Half-Mind #413
+      description: "Alternate Saturday runs in Beaufort and the surrounding area. Parented by Iwakuni White Snake H3; no longer part of Savannah H3.",
     },
     // --- Columbia ---
     {
