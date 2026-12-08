@@ -7317,31 +7317,33 @@ export const SOURCES = [
       config: { upcomingOnly: true },
       kennelCodes: ["pattaya-h3"],
     },
-    // --- Bangkok H3 (Wix — disabled, needs browser render) ---
+    // --- Bangkok H3 (Wix home page + /future-events, #3240) ---
+    // Wix server-renders the run text, so a plain fetch reads it (browser
+    // render is the adapter's fallback). The home page shows only the next
+    // one or two runs, so reconcile must leave aged-off runs alone.
     {
       name: "Bangkok H3 Website",
       url: "https://www.bangkokhhh.org",
       type: "HTML_SCRAPER" as const,
       trustLevel: 5,
       scrapeFreq: "daily",
-      scrapeDays: 90,
-      enabled: false,
-      config: {},
+      scrapeDays: 365,
+      config: { upcomingOnly: true },
       kennelCodes: ["bkk-h3"],
     },
-    // --- Bangkok Bikers ---
-    // DISABLED: adapter fetches /hash_weekends/upcoming but selectors
-    // (#next-hash, .hash-weekend, .ride-card) are unverified guesses.
-    // Needs live Chrome verification before enabling.
+    // --- Bangkok Bikers (Rails: upcoming + yearly archive cards, #3240) ---
+    // Each weekend's ride days come from its detail page; the archive goes
+    // back to 1992, read only as far as the window reaches. A past weekend
+    // whose detail page fails to parse is only a parse error, so reconcile
+    // must not cancel it.
     {
       name: "Bangkok Bikers Website",
       url: "https://www.bangkokbikehash.org",
       type: "HTML_SCRAPER" as const,
-      enabled: false,
       trustLevel: 5,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      config: {},
+      config: { upcomingOnly: true },
       kennelCodes: ["bhhb"],
     },
 
