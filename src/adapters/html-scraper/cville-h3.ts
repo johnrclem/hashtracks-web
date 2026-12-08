@@ -83,13 +83,25 @@ export function parseWhere(value: string): Where {
   return { location: stripPlaceholder(trimEdgeChars(value.slice(close + 1), " ,;")), latitude: lat, longitude: lng };
 }
 
+/** "4-16-2026" or "6-18-26" (month first) as a whole word. */
+const NUMERIC_DATE_RE = /^(\d{1,2})-(\d{1,2})-(\d{2}|\d{4})$/;
+
+export interface PostTitle {
+  runNumber?: number;
+  /** The post's own name: "CHHH Trail 796: Who's Your Daddy" → "Who's Your Daddy". */
+  name?: string;
+  /** A numeric date written in the title: "CHHH Trail #701 4-16-2026 …" → "2026-04-16". */
+  date?: string;
+  /** The text after the run number when it holds a spelled-out date: "Trail 677 – 1 May" → "1 May". */
+  dateText?: string;
+}
+
 /**
- * Run number and the post's own name from its title: "CHHH Trail 796: Who's Your
- * Daddy" → 796 and "Who's Your Daddy". The name is whatever follows the run
- * number; none when that is empty, a date ("Trail #697 Thursday 15 January
- * 2026") or an "updated!" note.
+ * Run number, name and any numeric date in a post title. The name is whatever
+ * follows the run number, without a numeric date; none when that is empty, a
+ * spelled-out date ("Trail #697 Thursday 15 January 2026") or an "updated!" note.
  */
-export function parsePostTitle(title: string): { runNumber?: number; name?: string } {
+export function parsePostTitle(title: string): PostTitle {
   const words = title.split(/\s+/).filter(Boolean);
   let at = -1;
   let runNumber: number | undefined;
@@ -97,10 +109,16 @@ export function parsePostTitle(title: string): { runNumber?: number; name?: stri
     runNumber = runNumberWord(words[i], words[i - 1]);
     if (runNumber !== undefined) at = i;
   }
-  const name = stripPlaceholder(trimEdgeChars(words.slice(at + 1).join(" "), " :;,.–—-"));
-  if (!name || name.toLowerCase().startsWith("updated")) return { runNumber };
+  const dateWord = words.map((word) => NUMERIC_DATE_RE.exec(word)).find(Boolean);
+  const year = dateWord ? Number.parseInt(dateWord[3], 10) : 0;
+  const date = dateWord
+    ? (isoDate(year < 100 ? 2000 + year : year, Number.parseInt(dateWord[1], 10), Number.parseInt(dateWord[2], 10)) ?? undefined)
+    : undefined;
+  const rest = words.slice(at + 1).filter((word) => !NUMERIC_DATE_RE.test(word));
+  const name = stripPlaceholder(trimEdgeChars(rest.join(" "), " :;,.–—-"));
+  if (!name || name.toLowerCase().startsWith("updated")) return { runNumber, date };
   const hasDate = chronoParseDate(name, "en-US", undefined, { requireCertainDate: true }) !== null;
-  return { runNumber, name: hasDate ? undefined : name };
+  return hasDate ? { runNumber, date, dateText: name } : { runNumber, name, date };
 }
 
 /** "#719", "#713:", or "699" right after "Trail" → the run number. */
@@ -123,23 +141,30 @@ export type PostParse =
   | { kind: "error"; error: string };
 
 /**
- * One trail post → one event. Posts without a "Date:" line (no-trail notices,
- * "details will post soon", the hareline call for hares) are skipped.
+ * One trail post → one event. The date comes from a "Date:" or "When:" line, or
+ * else a numeric date in the title ("CHHH Trail #701 4-16-2026 …"). Posts with
+ * neither are skipped when they aren't numbered trails (no-trail notices, the
+ * call for hares) or only promise details; a numbered trail with no date is an error.
  */
 export function parseTrailPost(post: WordPressComPage): PostParse {
   const lines = htmlLines(post.content);
-  const dateText = labelValue(lines, ["date"]);
-  if (!dateText) return { kind: "skip" };
-  const date = parsePostDate(dateText, post.date);
-  if (!date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
+  const title = parsePostTitle(post.title);
+  const { runNumber, name } = title;
+  const dateText = labelValue(lines, ["date", "when"]);
+  const date = dateText ? parsePostDate(dateText, post.date) : titleDate(title, post.date);
+  if (dateText && !date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
+  if (!date) {
+    const numberedTrail = runNumber !== undefined && !/\bsoon\b/i.test(post.title);
+    return numberedTrail ? { kind: "error", error: "trail post has no date" } : { kind: "skip" };
+  }
 
-  const where = parseWhere(labelValue(lines, ["where", "location"]) ?? "");
+  const where = parseWhere(labelValue(lines, ["where", "location", "start"]) ?? "");
   const length = parseTrailLength(labelValue(lines, ["distance"]));
   const shiggy = parseShiggy(labelValue(lines, ["shiggy"]));
-  const notes = [labelValue(lines, ["what to expect"]), labelValue(lines, ["what to bring"])];
+  const notes = [labelValue(lines, ["what to expect"]), labelValue(lines, ["what to bring", "bring"])];
   const description = notes.filter(Boolean).join("\n") || undefined;
-  const timeText = labelValue(lines, ["time", "start time", "meet-up", "meet up"]);
-  const { runNumber, name } = parsePostTitle(post.title);
+  // "When: Sunday July 19th, 2026 1pm" carries the time too.
+  const timeText = labelValue(lines, ["time", "start time", "meet-up", "meet up"]) ?? dateText;
 
   return {
     kind: "event",
@@ -154,7 +179,7 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
       locationUrl: where.locationUrl,
       latitude: where.latitude,
       longitude: where.longitude,
-      cost: labelValue(lines, ["hash cash"]),
+      cost: labelValue(lines, ["hash cash", "cost"]),
       trailLengthText: length.text,
       trailLengthMinMiles: length.min,
       trailLengthMaxMiles: length.max,
@@ -163,6 +188,17 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
       sourceUrl: post.URL || undefined,
     },
   };
+}
+
+/**
+ * The date a numbered trail's title gives: "4-16-2026", or a spelled-out "1 May"
+ * after the run number. Un-numbered titles give none: "No trail tonight- Thursday
+ * 2-5-26" is a notice, not a run.
+ */
+function titleDate(title: PostTitle, publishedIso: string): string | undefined {
+  if (title.runNumber === undefined) return undefined;
+  if (title.date) return title.date;
+  return (title.dateText && parsePostDate(title.dateText, publishedIso)) || undefined;
 }
 
 /**
@@ -253,11 +289,12 @@ export class CvilleH3Adapter implements SourceAdapter {
     const today = new Date().toISOString().slice(0, 10);
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
+    const config = (source.config ?? {}) as { useResidentialProxy?: unknown };
     const parseErrors: NonNullable<ErrorDetails["parse"]> = [];
 
     const [postsResult, home] = await Promise.all([
       fetchWordPressComPosts(SITE_DOMAIN, { number: POSTS_PER_FETCH }),
-      fetchHTMLPage(baseUrl),
+      fetchHTMLPage(baseUrl, { useResidentialProxy: config.useResidentialProxy === true }),
     ]);
 
     const byDate = new Map<string, RawEventData>();

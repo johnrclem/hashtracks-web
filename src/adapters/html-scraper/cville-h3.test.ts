@@ -142,10 +142,11 @@ describe("parsePostTitle", () => {
     ["CHHH Trail 713: Hunt for the Pabst Truck", { runNumber: 713, name: "Hunt for the Pabst Truck" }],
     ["CHHH Trail #710 – 709s Do-Over with our visit-whores!", { runNumber: 710, name: "709s Do-Over with our visit-whores!" }],
     ["Thursday 4 Dec : CHHH Trail #694 I Can’t Feel My Face", { runNumber: 694, name: "I Can’t Feel My Face" }],
-    ["Trail #697 Thursday 15 January 2026", { runNumber: 697 }],
+    ["Trail #697 Thursday 15 January 2026", { runNumber: 697, dateText: "Thursday 15 January 2026" }],
+    ["CHHH Trail #701 4-16-2026 It’s Getting Hot In Here", { runNumber: 701, name: "It’s Getting Hot In Here", date: "2026-04-16" }],
     ["CHHH Trail 711 updated!!", { runNumber: 711 }],
     ["CHHH Ttail #712", { runNumber: 712 }],
-    ["Details Updated!!! 30 Years of Harlots – 13 April 2024", {}],
+    ["Details Updated!!! 30 Years of Harlots – 13 April 2024", { dateText: "Details Updated!!! 30 Years of Harlots – 13 April 2024" }],
   ])("%s", (title, expected) => {
     expect(parsePostTitle(title)).toEqual(expected);
   });
@@ -221,6 +222,49 @@ describe("parseTrailPost", () => {
   it("keeps a year-less date posted on the evening of the run in the same year", () => {
     const parsed = parseTrailPost(post({ title: "Trail 705 6-18-26", date: "2026-06-18T21:30:00-04:00", content: "<p>Date: Thursday 18 June</p>" }));
     expect(parsed.kind === "event" && parsed.event.date).toBe("2026-06-18");
+  });
+
+  it("reads a When: line, with its time, and the Start/Cost labels", () => {
+    const parsed = parseTrailPost(post({
+      title: "CHHH Trail #708 Slipping Around the World (We have visit whores!)",
+      date: "2026-07-15T10:00:00-04:00",
+      content: "<p>When: Sunday July 19th, 2026 1pm<br>Start: Riverview Park (Rivanna River Trailhead) 1909 Chesapeake St<br>Hares: Slip and Swallow, and Around the World in 6 Dicks<br>Cost: $7</p>",
+    }));
+    expect(parsed.kind === "event" && parsed.event).toMatchObject({
+      date: "2026-07-19",
+      runNumber: 708,
+      title: "Slipping Around the World (We have visit whores!)",
+      startTime: "13:00",
+      location: "Riverview Park (Rivanna River Trailhead) 1909 Chesapeake St",
+      hares: "Around the World in 6 Dicks, Slip and Swallow",
+      cost: "$7",
+    });
+  });
+
+  it("takes the date from a numbered trail's title when the body has none", () => {
+    const parsed = parseTrailPost(post({
+      title: "CHHH Trail #701 4-16-2026 It’s Getting Hot In Here",
+      content: "<p>Hares: Hotel California<br>Time: 6pm</p>",
+    }));
+    expect(parsed.kind === "event" && parsed.event).toMatchObject({
+      date: "2026-04-16",
+      runNumber: 701,
+      title: "It’s Getting Hot In Here",
+      startTime: "18:00",
+    });
+  });
+
+  it("reads a spelled-out date after a numbered trail's run number", () => {
+    const parsed = parseTrailPost(post({ title: "CHHH Trail 677 – 1 May", date: "2025-04-28T10:00:00-04:00", content: "<p>Hares: Almost In</p>" }));
+    expect(parsed.kind === "event" && parsed.event).toMatchObject({ date: "2025-05-01", runNumber: 677, title: undefined });
+  });
+
+  it("reports a numbered trail with no date, but skips notices and 'details soon' posts", () => {
+    expect(parseTrailPost(post({ title: "CHHH Trail 700 Pink Moon Trail updated!", content: "<p>Time: 6pm</p>" }))).toEqual({
+      kind: "error",
+      error: "trail post has no date",
+    });
+    expect(parseTrailPost(post({ title: "No trail tonight- Thursday 2-5-26", content: "<p>Sorry!</p>" }))).toEqual({ kind: "skip" });
   });
 
   it("skips a post with no Date line", () => {
@@ -337,6 +381,14 @@ describe("CvilleH3Adapter.fetch", () => {
     const result = await new CvilleH3Adapter().fetch(source, { days: 1095 });
     expect(result.errors).toEqual(["CvilleH3 posts: WordPress.com API HTTP 503"]);
     expect(result.events.map((e) => e.date)).toEqual(["2026-12-20", "2026-12-22"]);
+  });
+
+  it("passes useResidentialProxy from config to the home-page fetch", async () => {
+    vi.mocked(fetchWordPressComPosts).mockResolvedValue(okPosts);
+    vi.mocked(fetchHTMLPage).mockResolvedValue(homePage() as never);
+    const proxied = { ...source, config: { upcomingOnly: true, useResidentialProxy: true } } as unknown as Source;
+    await new CvilleH3Adapter().fetch(proxied, { days: 1095 });
+    expect(fetchHTMLPage).toHaveBeenCalledWith("https://cvillehash.com/", { useResidentialProxy: true });
   });
 
   it("records an unreadable Date line and a stale widget as parse errors only", async () => {
