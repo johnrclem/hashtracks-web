@@ -862,7 +862,9 @@ export function buildEventFromSheetRow(
  * repeat each other's first runs, one number apart) shuffle dates and run numbers
  * when that happens. A row emits neither field, and keeps its current fingerprint,
  * when its (kennel, run number) sits on two different dates, or when two tabs both
- * emit its (kennel, date). A double-header inside one tab is untouched.
+ * emit its (kennel, date). A double-header inside one tab is untouched. The tabs
+ * are compared as fetched, so a scrape with a failed tab fetch withholds the
+ * fields from every row instead (see the call in `fetch`).
  *
  * Temporary shield. The cause is in merge's same-sourceUrl date-correction probe,
  * which moves a canonical event when it sees its run number on another date and
@@ -881,12 +883,15 @@ function holdBackSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventDat
   for (const { groups, spread } of seams) {
     for (const group of groups.values()) {
       if (new Set(group.map(spread)).size < 2) continue;
-      for (const ev of group) {
-        ev.onAfter = undefined;
-        ev.eventLabel = undefined;
-      }
+      group.forEach(withholdRolloutFields);
     }
   }
+}
+
+/** Emit neither `onAfter` nor `eventLabel`, so the row keeps its pre-rollout fingerprint. */
+function withholdRolloutFields(ev: RawEventData): void {
+  ev.onAfter = undefined;
+  ev.eventLabel = undefined;
 }
 
 /** Per-fetch context for `processRows`. Bundled to keep the method arity
@@ -1046,7 +1051,10 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     }
 
     if (config.columns.onAfter != null || config.columns.moonName != null) {
-      holdBackSeamRows(events, tabOf);
+      // Seam rows are found by comparing tabs, so a tab that failed to fetch hides
+      // them. Fail closed: with a tab missing, no row carries the new fields.
+      if (errorDetails.fetch?.length) events.forEach(withholdRolloutFields);
+      else holdBackSeamRows(events, tabOf);
     }
 
     const hasErrorDetails = hasAnyErrors(errorDetails);

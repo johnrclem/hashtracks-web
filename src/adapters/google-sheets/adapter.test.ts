@@ -2001,6 +2001,19 @@ describe("GoogleSheetsAdapter.fetch — season-tab seams keep their fingerprint 
     expect(byKey.get(`99@${d(-6)}`)?.onAfter).toBe("Old Pub");
   });
 
+  it("withholds the fields from every row when a tab fails to fetch, so seam rows can't slip through", async () => {
+    // The older tab (which would reveal the seam) 500s; the newer tab's rows alone look conflict-free.
+    mockedSafeFetch
+      .mockResolvedValueOnce(tabsResponse("2026-2027", "2025-2026"))
+      .mockResolvedValueOnce(mockFetchResponse([header, `100,${dMonYY(8)},Next,Spot,12,Pub A`].join("\n")))
+      .mockResolvedValueOnce(mockFetchResponse("boom", false, 500));
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: config as unknown as null, scrapeDays: 365 }));
+    expect(result.errors.some((e) => e.includes("2025-2026"))).toBe(true);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0].onAfter).toBeUndefined();
+    expect(result.events[0].eventLabel).toBeUndefined();
+  });
+
   it("changes nothing for a sheet that maps neither column", async () => {
     const result = await runWith(
       { ...config, columns: { ...config.columns, onAfter: undefined } },
