@@ -41,6 +41,23 @@ export interface TribeEventsConfig {
    * host is listed first, which is true for the opted-in sources.
    */
   runNumberFromTitle?: boolean;
+  /**
+   * Parse `runNumber` from a title that starts "Run NNNN" (no `#`), e.g.
+   * "Run 2159 – The Golden Lion". Opt-in and fixed-pattern, so the existing
+   * `#NNN` sources are untouched. Takes precedence over `runNumberFromTitle`.
+   */
+  runNumberFromRunTitle?: boolean;
+  /**
+   * Titles shaped "Run NNNN – <segment>" carry a venue (or a theme) in the segment,
+   * not a title. Opt-in (Worthy Winchester H3). Per event:
+   *   - segment is "TBC"                       -> no title, no location from the segment
+   *   - segment ends in a UK postcode          -> location = segment, no title
+   *   - Tribe venue present, no postcode       -> segment kept as the title (a theme)
+   *   - no Tribe venue, no postcode            -> location = segment, no title
+   * Also normalizes the description (see `cleanTribeDescription`). With no title
+   * the merge step synthesizes "<Kennel> Trail #N".
+   */
+  titleVenueSegment?: boolean;
   /** Defensive cap on total events returned. */
   maxEvents?: number;
   /**
@@ -59,8 +76,60 @@ export function isTribeEventsConfig(config: unknown): config is TribeEventsConfi
   return c.tribeEvents === true && typeof c.kennelTag === "string" && c.kennelTag.length > 0;
 }
 
+/** "Run 2159 – Venue": run number then a dash (en dash, em dash or hyphen). */
+const RUN_TITLE_RE = /^Run\s+(\d+)\s*[\u2013\u2014-]\s*(.*)$/;
+/** UK postcode at the end of a segment ("SO23 0JZ", "SO23 7AB"). */
+const UK_POSTCODE_END_RE = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/;
+
+/** Parse the number from a "Run NNNN – …" title (no `#`). */
+function extractRunTitleNumber(title: string): number | undefined {
+  const m = RUN_TITLE_RE.exec(title);
+  if (!m) return undefined;
+  const n = Number.parseInt(m[1], 10);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/**
+ * Split a "Run NNNN – <segment>" title into the event's `title` and `location`
+ * (see `TribeEventsConfig.titleVenueSegment`). A title that doesn't match the
+ * shape is kept as is.
+ */
+function splitRunTitle(e: TribeEvent): { title?: string; location?: string } {
+  const venueLocation = e.location || e.venue;
+  const segment = RUN_TITLE_RE.exec(e.title)?.[2].trim();
+  if (segment === undefined) return { title: e.title, location: venueLocation };
+  if (segment === "" || /^TBC$/i.test(segment)) return { title: undefined, location: venueLocation };
+  if (UK_POSTCODE_END_RE.test(segment)) return { title: undefined, location: segment };
+  if (e.venue) return { title: segment, location: venueLocation };
+  return { title: undefined, location: segment };
+}
+
+/**
+ * Tidy a Tribe description: cut the "Add to calendar" widget footer and everything
+ * after it, drop the stray "@" the schedule block leaves behind, drop lines that
+ * only echo the organizer names (they are already the hares), and collapse blank
+ * lines. Returns undefined when nothing meaningful remains.
+ */
+export function cleanTribeDescription(description: string | undefined, organizers: string[]): string | undefined {
+  if (!description) return undefined;
+  const echoes = new Set([organizers.join(" & ").toLowerCase(), ...organizers.map((o) => o.toLowerCase())]);
+  const lines: string[] = [];
+  for (const raw of description.split("\n")) {
+    const line = raw.trim();
+    if (/^add to calendar$/i.test(line)) break;
+    if (line === "" || line === "@" || echoes.has(line.toLowerCase())) continue;
+    lines.push(line.replace(/^@\s+/, ""));
+  }
+  return lines.length > 0 ? lines.join("\n") : undefined;
+}
+
 /** Map one normalized Tribe event to RawEventData under the source's config. */
 function toRawEvent(e: TribeEvent, config: TribeEventsConfig, sourceUrl: string): RawEventData {
+  const split = config.titleVenueSegment ? splitRunTitle(e) : { title: e.title, location: e.location || e.venue };
+  const hares = config.haresFromOrganizers && e.organizers.length > 0 ? e.organizers.join(", ") : undefined;
+  let runNumber: number | undefined;
+  if (config.runNumberFromRunTitle) runNumber = extractRunTitleNumber(e.title);
+  else if (config.runNumberFromTitle) runNumber = extractHashRunNumber(e.title);
   return {
     date: e.date,
     // Multi-day span (campout weekend) — undefined for single-day events,
@@ -70,12 +139,12 @@ function toRawEvent(e: TribeEvent, config: TribeEventsConfig, sourceUrl: string)
     // the configured fallback) so the card doesn't render "midnight".
     startTime: e.allDay ? config.defaultStartTime : (e.startTime ?? config.defaultStartTime),
     kennelTags: [config.kennelTag],
-    title: e.title,
-    description: e.description,
-    location: e.location || e.venue,
+    title: split.title,
+    description: config.titleVenueSegment ? cleanTribeDescription(e.description, e.organizers) : e.description,
+    location: split.location,
     cost: e.cost,
-    hares: config.haresFromOrganizers && e.organizers.length > 0 ? e.organizers.join(", ") : undefined,
-    runNumber: config.runNumberFromTitle ? extractHashRunNumber(e.title) : undefined,
+    hares,
+    runNumber,
     sourceUrl: e.url ?? sourceUrl,
   };
 }
