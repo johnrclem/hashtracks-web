@@ -1,22 +1,24 @@
-import * as cheerio from "cheerio";
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { ErrorDetails, ParseError, RawEventData, ScrapeResult, SourceAdapter } from "../types";
+import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
+import { hasAnyErrors } from "../types";
 import { fetchWordPressComPosts, type WordPressComPage } from "../wordpress-api";
 import {
   applyDateWindow,
   chronoParseDate,
-  decodeEntities,
   extractHashRunNumber,
   fetchHTMLPage,
+  formatAmPmTime,
   isoDate,
   MONTHS,
   normalizeHaresField,
+  stripHtmlTags,
   stripPlaceholder,
   trimEdgeChars,
 } from "../utils";
+import { isValidCoords } from "@/lib/geo";
+import { parseShiggy, parseTrailLength } from "../trail-metrics";
 import { inferYearClosestToPublish } from "../year-inference";
-import { parseShiggy, parseTrailLength } from "./tidewater-h3";
 
 /**
  * cHARLOTtesville H3 (cvilleh3), cvillehash.com, a WordPress.com blog.
@@ -36,18 +38,12 @@ const DEFAULT_BASE_URL = "https://cvillehash.com/";
 const KENNEL_TAG = "cvilleh3";
 /** Posts per fetch: the newest 100 reach back about two and a half years. */
 const POSTS_PER_FETCH = 100;
-const DASHES = ["–", "—", " - "];
+/** Separators between a widget row's parts: "Off Cycle – 22 December, Tuesday – Boozy Lights Walk". */
+const ROW_SEPARATOR = /–|—| - /;
 
 /** Text lines of an HTML fragment: `<br>` and block ends become line breaks. */
 export function htmlLines(html: string): string[] {
-  const $ = cheerio.load(html);
-  $("br").replaceWith("\n");
-  $("p, div, li, h1, h2, h3, h4, h5, h6").append("\n");
-  return $.root()
-    .text()
-    .split("\n")
-    .map((line) => decodeEntities(line).replace(/\s+/g, " ").trim())
-    .filter(Boolean);
+  return stripHtmlTags(html, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
 /** Value of the first "Label: value" line whose label is one of `labels` (lower-case). */
@@ -68,8 +64,7 @@ export function parseMeridiemClock(text: string): string | undefined {
   const hour = Number.parseInt(m[1], 10);
   const minute = m[2] ? Number.parseInt(m[2], 10) : 0;
   if (hour < 1 || hour > 12 || minute > 59) return undefined;
-  const hour24 = (hour % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
-  return `${String(hour24).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return formatAmPmTime(hour, minute, `${m[3]}m`);
 }
 
 interface Where {
@@ -82,13 +77,10 @@ interface Where {
 /** "(38.1063731, -78.4542083) , Near Archer …" → coordinates plus the venue text; a bare map link → locationUrl. */
 export function parseWhere(value: string): Where {
   if (/^https?:\/\//i.test(value)) return { locationUrl: value };
-  if (!value.startsWith("(")) return { location: stripPlaceholder(value) };
-  const close = value.indexOf(")");
-  if (close < 0) return { location: stripPlaceholder(value) };
-  const [lat, lng] = value.slice(1, close).split(",").map((part) => Number.parseFloat(part));
-  const location = stripPlaceholder(trimEdgeChars(value.slice(close + 1), " ,;"));
-  const valid = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-  return valid ? { location, latitude: lat, longitude: lng } : { location: stripPlaceholder(value) };
+  const close = value.startsWith("(") ? value.indexOf(")") : -1;
+  const [lat, lng] = close > 0 ? value.slice(1, close).split(",").map((part) => Number.parseFloat(part)) : [];
+  if (lat === undefined || lng === undefined || !isValidCoords(lat, lng)) return { location: stripPlaceholder(value) };
+  return { location: stripPlaceholder(trimEdgeChars(value.slice(close + 1), " ,;")), latitude: lat, longitude: lng };
 }
 
 /**
@@ -99,12 +91,15 @@ export function parseWhere(value: string): Where {
  */
 export function parsePostTitle(title: string): { runNumber?: number; name?: string } {
   const words = title.split(/\s+/).filter(Boolean);
-  const at = words.findIndex((word, i) => runNumberWord(word, words[i - 1]) !== undefined);
-  const runNumber = at >= 0 ? runNumberWord(words[at], words[at - 1]) : undefined;
-  const rest = trimEdgeChars(words.slice(at + 1).join(" "), " :;,.–—-");
-  const name = stripPlaceholder(rest);
+  let at = -1;
+  let runNumber: number | undefined;
+  for (let i = 0; i < words.length && runNumber === undefined; i++) {
+    runNumber = runNumberWord(words[i], words[i - 1]);
+    if (runNumber !== undefined) at = i;
+  }
+  const name = stripPlaceholder(trimEdgeChars(words.slice(at + 1).join(" "), " :;,.–—-"));
   if (!name || name.toLowerCase().startsWith("updated")) return { runNumber };
-  const hasDate = chronoParseDate(normalizeMonthWord(name), "en-US", undefined, { requireCertainDate: true }) !== null;
+  const hasDate = chronoParseDate(name, "en-US", undefined, { requireCertainDate: true }) !== null;
   return { runNumber, name: hasDate ? undefined : name };
 }
 
@@ -119,12 +114,7 @@ function runNumberWord(word: string, previous: string | undefined): number | und
 
 /** "Grape Gape, and Pegachu" → "Grape Gape, Pegachu" before the shared normalizer sorts the names. */
 function cleanHares(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const names = value.split(",").map((name) => {
-    const trimmed = name.trim();
-    return trimmed.toLowerCase().startsWith("and ") ? trimmed.slice(4) : trimmed;
-  });
-  return normalizeHaresField(names.filter(Boolean).join(", "));
+  return normalizeHaresField(value?.replaceAll(/,\s*and\s/gi, ", "));
 }
 
 export type PostParse =
@@ -181,18 +171,12 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
  * posted that evening stays this year's.
  */
 function parsePostDate(dateText: string, publishedIso: string): string | null {
-  const text = normalizeMonthWord(dateText);
-  const parsed = chronoParseDate(text, "en-US", publishedIso ? new Date(publishedIso) : undefined, {
+  const parsed = chronoParseDate(dateText, "en-US", publishedIso ? new Date(publishedIso) : undefined, {
     requireCertainDate: true,
   });
-  if (!parsed || /\b\d{4}\b/.test(text) || !publishedIso) return parsed;
+  if (!parsed || /\b\d{4}\b/.test(dateText) || !publishedIso) return parsed;
   const [, month, day] = parsed.split("-").map(Number);
   return inferYearClosestToPublish(day, month, publishedIso) ?? parsed;
-}
-
-/** The site writes "3 Sept 2026"; chrono reads "Sep". */
-function normalizeMonthWord(text: string): string {
-  return text.replace(/\bSept\b/gi, "Sep");
 }
 
 /** Row openings that mean no confirmed run: "Need Hare", "No Trail", "Possible travel hasher …", "TBD". */
@@ -203,18 +187,13 @@ function isEmptyRow(text: string): boolean {
   return EMPTY_ROW_PREFIXES.some((prefix) => lower.startsWith(prefix)) || stripPlaceholder(text) === undefined;
 }
 
-/** "20 December, Sunday" → day and month; undefined for anything else. */
+/** "20 December, Sunday" or "3 Sept" → day and month; undefined for anything else. */
 function readDayMonth(text: string): { day: number; month: number } | undefined {
-  const [dayToken, monthToken] = text.split(/[\s,]+/);
-  const month = MONTHS[(monthToken ?? "").toLowerCase()];
-  const day = /^\d{1,2}$/.test(dayToken ?? "") ? Number.parseInt(dayToken, 10) : undefined;
+  const [dayToken, monthToken = ""] = text.split(/[\s,]+/);
+  const word = monthToken.toLowerCase();
+  const month = MONTHS[word] ?? (word === "sept" ? 9 : undefined);
+  const day = /^\d{1,2}$/.test(dayToken) ? Number.parseInt(dayToken, 10) : undefined;
   return day !== undefined && month !== undefined ? { day, month } : undefined;
-}
-
-function splitOnDashes(row: string): string[] {
-  let parts = [row];
-  for (const dash of DASHES) parts = parts.flatMap((part) => part.split(dash));
-  return parts.map((part) => part.trim()).filter(Boolean);
 }
 
 export interface WidgetRows {
@@ -242,11 +221,11 @@ export function parseHarelineWidget($: CheerioAPI, today: string, sourceUrl: str
     .closest(".widget")
     .find("li, p")
     .each((_, el) => {
-      const parts = splitOnDashes($(el).text().replace(/\s+/g, " ").trim());
+      const parts = $(el).text().replace(/\s+/g, " ").split(ROW_SEPARATOR).map((part) => part.trim()).filter(Boolean);
       const dateAt = parts.findIndex((part) => readDayMonth(part) !== undefined);
-      if (dateAt < 0) return;
-      const when = readDayMonth(parts[dateAt]);
-      const date = when ? isoDate(year, when.month, when.day) : null;
+      const when = dateAt >= 0 ? readDayMonth(parts[dateAt]) : undefined;
+      if (!when) return;
+      const date = isoDate(year, when.month, when.day);
       const text = parts.slice(dateAt + 1).join(" – ");
       if (!date || date < today || !text || isEmptyRow(text)) return;
       events.push({ ...widgetFields(text), date, kennelTags: [KENNEL_TAG], sourceUrl });
@@ -274,7 +253,7 @@ export class CvilleH3Adapter implements SourceAdapter {
     const today = new Date().toISOString().slice(0, 10);
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-    const parseErrors: ParseError[] = [];
+    const parseErrors: NonNullable<ErrorDetails["parse"]> = [];
 
     const [postsResult, home] = await Promise.all([
       fetchWordPressComPosts(SITE_DOMAIN, { number: POSTS_PER_FETCH }),
@@ -302,13 +281,9 @@ export class CvilleH3Adapter implements SourceAdapter {
       }
     }
 
-    let widget: WidgetRows = { events: [] };
-    if (home.ok) {
-      widget = parseHarelineWidget(home.$, today, baseUrl);
-      if (widget.problem) parseErrors.push({ row: 0, error: widget.problem });
-    } else {
-      errors.push(...home.result.errors);
-    }
+    const widget: WidgetRows = home.ok ? parseHarelineWidget(home.$, today, baseUrl) : { events: [] };
+    if (!home.ok) errors.push(...home.result.errors);
+    if (widget.problem) parseErrors.push({ row: 0, error: widget.problem });
     // A trail post is the fuller record of the same run.
     for (const row of widget.events) if (!byDate.has(row.date)) byDate.set(row.date, row);
 
@@ -318,7 +293,7 @@ export class CvilleH3Adapter implements SourceAdapter {
       {
         events,
         errors,
-        errorDetails: errorDetails.fetch || errorDetails.parse ? errorDetails : undefined,
+        errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
         structureHash: home.ok ? home.structureHash : undefined,
         diagnosticContext: {
           fetchMethod: "wordpress-com-api+html",
