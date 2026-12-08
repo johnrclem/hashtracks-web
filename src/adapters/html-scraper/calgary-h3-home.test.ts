@@ -4,6 +4,7 @@ import {
   parseCalgaryRunNumber,
   parseCalgaryTitle,
   parseCalgaryTime,
+  parseCalgaryHares,
   CalgaryH3HomeAdapter,
 } from "./calgary-h3-home";
 import * as utils from "../utils";
@@ -85,6 +86,20 @@ describe("parseCalgaryTime", () => {
 // CalgaryH3HomeAdapter
 // ---------------------------------------------------------------------------
 
+describe("parseCalgaryHares (#3232)", () => {
+  it.each([
+    [" Pyro ", "Pyro"],
+    ["Liquor Lots and OPP", "Liquor Lots and OPP"],
+    ["Twisted Sister & Hardly", "Twisted Sister & Hardly"],
+    ["You could hare this run!", null],
+    ["Hare needed", null],
+    ["", undefined],
+    [undefined, undefined],
+  ])("reads %j", (text, expected) => {
+    expect(parseCalgaryHares(text)).toBe(expected);
+  });
+});
+
 describe("CalgaryH3HomeAdapter", () => {
   const adapter = new CalgaryH3HomeAdapter();
 
@@ -139,11 +154,44 @@ describe("CalgaryH3HomeAdapter", () => {
     expect(run2455.kennelTags[0]).toBe("ch3-ab");
     expect(run2455.sourceUrl).toBe("https://home.onon.org/events/2455/");
 
+    // No attendees line in these items: no hare signal.
+    expect(run2455.hares).toBeUndefined();
+
     const badThursday = result.events[1];
     expect(badThursday.runNumber).toBeUndefined();
     expect(badThursday.title).toBe("Bad Thursday Hash");
     expect(badThursday.date).toBe("2026-04-09");
     expect(badThursday.startTime).toBe("18:30");
+  });
+
+  it("reads the hare from the attendees meta line (live markup, #3232)", async () => {
+    const item = (title: string, date: string, hare: string) => `
+      <div class="em-event em-item">
+        <div class="em-item-info">
+          <h3 class="em-item-title"><a href="https://home.onon.org/events/x">${title}</a></h3>
+          <div class="em-event-meta em-item-meta">
+            <div class="em-item-meta-line em-event-date em-event-meta-datetime"><span class="em-icon-calendar em-icon"></span> ${date}&nbsp;&nbsp; </div>
+            <div class="em-item-meta-line em-event-time em-event-meta-datetime"><span class="em-icon-clock em-icon"></span> 7:00 pm – 10:00 pm </div>
+            <div class="em-item-meta-line em-event-location"><span class="em-icon-location em-icon"></span> <a href="https://home.onon.org/locations/tba">TBA</a></div>
+            <div class="em-item-meta-line em-item-taxonomy em-event-categories"><span class="em-icon-category em-icon"></span> <div><ul class="event-categories"><li><a href="https://home.onon.org/events/categories/hash">Hash</a></li></ul></div></div>
+            <div class="em-item-meta-line em-item-taxonomy em-event-categories"><span class="em-icon-attendees em-icon"></span> <div>${hare}</div></div>
+          </div>
+          <div class="em-item-desc"> ${hare} has volunteered to set trail. </div>
+        </div>
+      </div>`;
+    vi.mocked(utils.fetchBrowserRenderedPage).mockResolvedValue({
+      ok: true,
+      html: "",
+      $: cheerio.load(
+        item("Pyro Has a Plan – A Trail will Happen!", "April 6, 2026", "Pyro") +
+        item("#2499 –", "April 13, 2026", "You could hare this run!"),
+      ),
+      structureHash: "cal123",
+      fetchDurationMs: 3000,
+    } as FetchHTMLSuccess);
+
+    const result = await adapter.fetch(mockSource);
+    expect(result.events.map((e) => e.hares)).toEqual(["Pyro", null]);
   });
 
   it("returns error when browser render fails", async () => {

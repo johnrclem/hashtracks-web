@@ -263,6 +263,20 @@ describe("parseEventCell", () => {
     expect(event!.location).toContain("Omori station");
   });
 
+  // #3110. Only the prose patterns run: Y2H3's "Who:" line names the audience, not the hare.
+  it.each([
+    ["Come join your hare, Tiny Two Stroke at Yokohama Station!", "Tiny Two Stroke"],
+    ["LIVE HARES, Gerbil Stuffer and Just Jo (let's name this guy).", "Gerbil Stuffer and Just Jo"],
+    ["What: Its a hash<br />Who: That guy<br />Where: Kinugasa sta", undefined],
+  ])("reads a hare named only in prose: %s", (body, expected) => {
+    const cell = `
+<span class="eventheader"><a href="https://www.facebook.com/events/1">Hash #83 Halloweenie</a></span><br />
+<span class="eventdate">Friday, October 30, 2026 - 7:00 PM</span><br /><br />
+${body}<br /><br />
+`;
+    expect(parseEventCell(cell, "https://y2h3.net/")!.hares).toBe(expected);
+  });
+
   it("returns null for cell with no date", () => {
     const event = parseEventCell(CELL_NO_DATE, "https://y2h3.net/");
     expect(event).toBeNull();

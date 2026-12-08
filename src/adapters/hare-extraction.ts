@@ -40,7 +40,10 @@ const DEFAULT_HARE_PATTERNS = [
   // `(.*)` swallows the entire post-label remainder. See #1082.
   /(?:^|\n)[ \t]*WHO\s+ARE\s+THE\s+HARES?\s*:[ \t]*(.+?)(?=(?:WHO|WHAT|WHEN|WHERE|HOW)\s+\w+|\n|$)/im, // NOSONAR — non-greedy, bounded by literal lookahead alternation; description is trusted GCal field
   /(?:^|\n)[ \t]*Who\s*\(?(?:hares?)?\)?:[ \t]*(.*)/im,  // Who:, WHO (hares):, Who(hare):
-  /(?:^|\n)[ \t]*Hare[ \t]+([A-Z*].+)/im,  // "Hare C*ck Swap" (no colon, name starts uppercase/special)
+  // "Hare C*ck Swap" (no colon, name starts uppercase/special). No /i flag: it would
+  // let [A-Z*] match lowercase, and "Hare says it is the easiest trail" (#3036) is prose.
+  // "Hare Raiser: …" is a committee post (AGM nominations), not this run's hare.
+  /(?:^|\n)[ \t]*(?:[Hh]are|HARE)[ \t]+(?!(?:Raiser|RAISER)\b)([A-Z*].+)/m,
   // Natural-language form (#1584 Austin H3 #2278, #1615 mid-sentence follow-up):
   // "Hares are Smegma Balls and Dry Hose." Anchored to start-of-line OR after a
   // sentence terminator (period/exclam/question + whitespace) so forms like
@@ -62,10 +65,84 @@ const DEFAULT_HARE_PATTERNS = [
 ];
 /* eslint-enable */
 
+/* eslint-disable -- security/detect-unsafe-regex (Codacy ESLint plugin not loaded locally); bounded patterns on trusted description fields */
+/** Hares named in a sentence rather than after a label. Exported for adapters
+ *  whose own label parser misses them (Y2H3). */
+export const PROSE_HARE_PATTERNS: readonly RegExp[] = [
+  // #3340 SacH3: "What to expect: Shitmare is your hare." The name opens the
+  // sentence (or follows a colon) and starts with a capital; "This Tuesday Mr
+  // Frodo will be your hare", "Hello this is your hares …", a pronoun or question
+  // ("He is your hare", "Who is your hare?") and "your hare's birthday" don't match.
+  /(?:^|[.!?:][ \t]|\n)[ \t]*(?!(?:This|That|Next|Today|Tonight|Tomorrow|He|She|It|They|We|Who|What|Which)\b)(?![^\n.!?:]*\bthis\s+(?:is|are)\b)([A-Z][^\n.!?:]{0,40}?)\s+(?:is|are|will\s+be)\s+your\s+hares?\b(?!['’])/,  // NOSONAR — bounded lazy class, literal tail
+  // #3110 Y2H3: "join your hare, Tiny Two Stroke at Yokohama Station", or a list,
+  // "join your hares, Cock, Anal, and Shart."
+  // A ", for the …" or ", on …" clause ends the list.
+  /\byour\s+hares?,\s+([A-Z][^\n.!?]{0,80}?)(?=,\s+and,|,\s+(?!and\b)[a-z]|\s+at\b|[.!?]|\n|$)/,  // NOSONAR — bounded lazy class, literal lookahead
+  // #3036 Music City: "… plans in order. Your hares will be Whore with No Name and
+  // Semen Commander that promise …". Only at a sentence start or after a comma or
+  // "and" ("both of your hares are Boston natives" is prose). The names end at a relative clause, ", lowercase",
+  // a phone number, ", On-After …", " and,", " - ", "to celebrate" / "for this", or
+  // a bracket.
+  /(?:^|[.!?:,][ \t]|\n|\band[ \t])[ \t]*[Yy]our\s+hares?\s+(?:will\s+be|are|is)\s+([A-Z][^\n.!?(]{0,80}?)(?=\s+(?:that|who|which|and\s+they)\b|,\s+(?:[a-z]|\(?\d|On[- ]?(?:Afters?|On)\b)|\s+and,|\s+[-–—](?:\s|$)|\s+(?:to\s+celebrate|for\s+(?:this|these|that|tonight|today|our))\b|\s*\(|[.!?]|\n|$)/,  // NOSONAR — bounded lazy class, literal lookahead
+  // #3036 Music City: "Join your hares (Fee Fi Fo Fuck, Diddy Kong M.D. & Just Jeff)".
+  /\byour\s+hares?\s+\(([A-Z][^()\n]{0,80})\)/,  // NOSONAR — bounded class, literal brackets
+  // #3110 Y2H3: "LIVE HARES, Gerbil Stuffer and Just Jo (let's name this guy)."
+  /\b(?:LIVE|Live|live)\s+(?:HARES?|Hares?|hares?),\s+([A-Z][^\n.!?(]{0,60}?)(?=\s*\(|[.!?]|\n|$)/,  // NOSONAR — bounded lazy class, literal lookahead
+];
+// Tried after DEFAULT_HARE_PATTERNS, so they only fill a hare those missed, and a
+// capture that reads as a sentence is refused (isProseClause).
+const LATE_HARE_PATTERNS = [
+  // #3288 Cherry City: the "Hare:" label behind an emoji, bullet or markdown bold
+  // ("🐇 HARES: Blowhard & Circle Twerk", "• Hares: …", "**HARES:** …"). The
+  // label still needs its colon, so "🐇 Hares off: 1:00 PM" never matches.
+  /(?:^|\n)[^\nA-Za-z0-9]{1,8}H{1,3}are(?:\s*&\s*Co-Hares?)?\(?s?\)?[ \t]*[:;]\**[ \t]*(.*)/im,  // NOSONAR — bounded prefix class, single quantifiers
+  // #3336 BVDH3: "Hares Happy Meal/Little Fin", no colon. Case-sensitive, and only
+  // a short line holding nothing but names: "Hares Away: 3:15 PM" (a colon) and
+  // "Hares … have gone to great lengths …" (a sentence) don't match.
+  /(?:^|\n)[ \t]*Hares[ \t]+([A-Z*][^\n:]{0,60}?)[ \t,.]*(?=\n|$)/,  // NOSONAR — bounded lazy class, anchored to line end
+  // #3339 Houston: "Laid by Forrest Green and CockTails! Woo-oo! 30 lbs of flour …".
+  // The names end at a sentence break followed by a non-capital, a ", lowercase"
+  // clause, "hosted by" or the line end. A "!" between names ("CockTails! Woo-oo")
+  // is kept because a capital follows it.
+  /(?:^|\n)[ \t]*Laid\s+by(?:\s*:)?\s*([A-Z*].{0,199}?)(?=[.!?]\s+(?![A-Z*])|,\s+[a-z]|\s+(?:and\s+)?hosted\s+by\b|[.!?]?[ \t]*(?:\n|$))/,  // NOSONAR — bounded lazy capture, literal lookahead alternation
+  ...PROSE_HARE_PATTERNS,
+];
+/* eslint-enable */
+const DEFAULT_AND_LATE_HARE_PATTERNS = [...DEFAULT_HARE_PATTERNS, ...LATE_HARE_PATTERNS];
+
 const MAX_CONTINUATION_LINES = 6;
 const MAX_LINE_LEN = 80;
 const MAX_HARES_LEN = 200;
-const GENERIC_WHO_ANSWER_RE = /^(?:that be you|your|all|everyone)/i;
+// An audience answer ("Who: All the hashers", "Everyone!", "Your lame ass"), not a
+// hare. "All" counts only before an audience word or alone: "All Shaft, no Head"
+// and "All Balls" are hash names.
+const GENERIC_WHO_ANSWER_RE = /^(?:that be you|everyone|your(?:s|self|selves)?\b|all(?:\s+(?:are|the|you|of|us|hashers?|partners|invited|welcome|star)\b|[\s!.]*$))/i; // NOSONAR — anchored literal alternation
+// #3288 "Hares: Your dynamic duo — Blowhard & Fluffer", "Your favorite hare, Dick in
+// a Box", "Your Hare will be Red Rim Jim Job": a short "Your …" intro, then the
+// names after a dash, colon, comma, "!" or "is / are / will be". Case-sensitive so
+// the names must start with a capital; without one the generic rule rejects it.
+const YOUR_INTRO_RE = /^[Yy]ours?\b[^\n]{0,40}?(?:\s*(?:[—–:,!]|--)\s*|\s+-\s+|\s+(?:is|are|will\s+be)\s+)(?=[A-Z*])/; // NOSONAR — bounded lazy prefix, literal separators
+// A sentence, not a name list: "All Shaft no Head invites you to his yearly impromptu
+// Formal Affair." Hash names keep most words capitalised; lowercase words in them
+// are mostly the connectors below ("Dick in a Box", "Pussy of the Caribbean").
+const NAME_CONNECTORS = new Set([
+  "and", "or", "of", "the", "a", "an", "in", "on", "at", "to", "for", "with", "n",
+  "de", "la", "le", "du", "von", "van", "da", "del", "y", "e",
+]);
+const MAX_LOWERCASE_NAME_WORDS = 3;
+// Every value opening "All…"/"Your…" was rejected before #3288; the ones now let
+// through must not read as a sentence.
+const YOUR_OR_ALL_OPENING_RE = /^(?:all|your)/i;
+// "A$$hole and Maple Valley rules will apply": a lowercase modal verb makes it a clause.
+const MODAL_CLAUSE_RE = /\b(?:will|shall|must|would|should)\s+[a-z]/;
+function isProseClause(value: string): boolean {
+  if (MODAL_CLAUSE_RE.test(value)) return true;
+  let lowercaseWords = 0;
+  for (const word of value.split(/\s+/)) {
+    if (/^[a-z]/.test(word) && !NAME_CONNECTORS.has(word.replaceAll(/[^a-z]/g, ""))) lowercaseWords++;
+  }
+  return lowercaseWords > MAX_LOWERCASE_NAME_WORDS;
+}
 const PROSE_PREFIX_RE = /^(?:away|at|from|drop|is|was|has|had|can|will|would|should|could|for|and|or|off)\b/i;
 // First-word prose denylist — captured "hares" text whose first token is one
 // of these common kennel-prose words is grammatical filler, not a name list.
@@ -121,6 +198,10 @@ const DATE_RANGE_RE = /\b\d{1,2}\s*\/\s*\d{1,2}\b/;
 // can capture the label along with the value. Strip a residual
 // "Hares:/Hare:/Who:/Sweep:/Hare Raiser:" prefix so it never surfaces.
 const LEADING_HARE_LABEL_RE = /^(?:hares?|who|sweep|hare\s*raiser)\s*:\s*/i; // NOSONAR — anchored, bounded literal alternation
+/** Drop a leading "Hares:/Hare:/Who:/Sweep:/Hare Raiser:" label from a captured value. */
+export function stripLeadingHareLabel(value: string): string {
+  return value.replace(LEADING_HARE_LABEL_RE, "");
+}
 // #2368 StumpH3 — descriptions wrap the hashers in hash ROLE labels with a dash
 // OR colon: "Hare-Deaf Dick. Jedi-Premature Evacuation", "Hares- A and B, Jedi-
 // C", plus the combined "Hare and Jedi:" / "Hare/Jedi double doody:" forms. The
@@ -131,9 +212,9 @@ const LEADING_HARE_LABEL_RE = /^(?:hares?|who|sweep|hare\s*raiser)\s*:\s*/i; // 
 // state) so the fast-path test is stable. When it misses, stripHareRoleLabels is
 // a byte-identical no-op — preserving fingerprint stability for the ~all hares
 // that have no role label (no separator/punctuation normalization → no churn).
-const HAS_ROLE_LABEL_RE = /\b(?:hares?\s*[-:]|jedi\s*[-:]|hared\s+by|hare\s*(?:and|\/)\s*jedi)/i; // NOSONAR S5852 — single quantifiers, char class
+const HAS_ROLE_LABEL_RE = /\b(?:hares?\s*[-–—:]|jedi\s*[-:]|hared\s+by|hare\s*(?:and|\/)\s*jedi)/i; // NOSONAR S5852 — single quantifiers, char class
 const COMBINED_HARE_JEDI_LABEL_RE = /\bhare\s*(?:and|\/)\s*jedi\b[^:]{0,30}:\s*/gi; // NOSONAR S5852 — bounded {0,30}, single quantifiers
-const LEADING_ROLE_LABEL_RE = /^\s*(?:hares?\s*[-:]|hared\s+by)\s*/i; // NOSONAR S5852 — anchored, single quantifiers
+const LEADING_ROLE_LABEL_RE = /^\s*(?:hares?\s*[-–—:]|hared\s+by)\s*/i; // NOSONAR S5852 — anchored, single quantifiers
 const JEDI_ROLE_LABEL_RE = /[\s.,/]*\bjedi\s*[-:]\s*/gi; // NOSONAR S5852 — single quantifiers, char class not alternation
 const MID_HARE_ROLE_LABEL_RE = /[\s.,/]+hares?\s*[-:]\s*/gi; // NOSONAR S5852 — leading separator required, single quantifiers
 function stripHareRoleLabels(value: string): string {
@@ -209,11 +290,11 @@ const COHARE_LABEL_GLOBAL_RE = /(?:^|\n)[ \t]*Co-?Hares?:[ \t]*([^\n]+)/gim; // 
 // e.g., "<b>WHO (hares)</b>: Name" → after stripHtmlTags → "WHO (hares)\n: Name"
 const LABEL_COLON_REJOIN_RE = /(\b(?:Who|Hares?)\s*\(?[^)]*\)?)\s*\n\s*:/gim; // NOSONAR — bounded by literal `\n` and char classes; capture is `[^)]*` (no nesting)
 
-function selectPatterns(customPatterns?: string[] | RegExp[]): RegExp[] {
-  if (!customPatterns || customPatterns.length === 0) return DEFAULT_HARE_PATTERNS;
+function selectPatterns(customPatterns?: readonly string[] | readonly RegExp[]): readonly RegExp[] {
+  if (!customPatterns || customPatterns.length === 0) return DEFAULT_AND_LATE_HARE_PATTERNS;
   return typeof customPatterns[0] === "string"
-    ? compilePatterns(customPatterns as string[])
-    : (customPatterns as RegExp[]);
+    ? compilePatterns([...(customPatterns as readonly string[])])
+    : (customPatterns as readonly RegExp[]);
 }
 
 /** Returns true if the line should terminate continuation collection. */
@@ -336,9 +417,12 @@ export function cleanAndFilterHares(raw: string): string | null | undefined {
   // Welcome/Going" line can imply hares exist, and a date-range is a mis-field.
   // Promoting any of these to an explicit clear could wipe a real haresText set
   // by another field/source on a same-trust rescrape (Codex PR #2038 review).
+  const hadYourOrAllOpening = YOUR_OR_ALL_OPENING_RE.test(hares);
+  hares = hares.replace(YOUR_INTRO_RE, "");
   if (GENERIC_WHO_ANSWER_RE.test(hares)) return undefined;
   if (PROSE_PREFIX_RE.test(hares)) return undefined;
   if (HARES_ARE_PROSE_FIRST_WORD_RE.test(hares) && !isLookingForName(hares)) return undefined;
+  if (hadYourOrAllOpening && isProseClause(hares)) return undefined;
   // Bare kennel-code reject (#2008 PGH H3 "Who: PGHH3") returns `null` — an
   // EXPLICIT clear. This is the one high-confidence non-hare: the hare field
   // literally holds the kennel's own code, never a hash name. Emitting null
@@ -358,7 +442,7 @@ export function cleanAndFilterHares(raw: string): string | null | undefined {
  * Accepts pre-compiled RegExp[] or raw string[] (compiled on the fly for one-off use).
  * The adapter fetch() pre-compiles once per scrape for efficiency.
  */
-export function extractHares(description: string, customPatterns?: string[] | RegExp[]): string | null | undefined {
+export function extractHares(description: string, customPatterns?: readonly string[] | readonly RegExp[]): string | null | undefined {
   const normalized = description.replaceAll(LABEL_COLON_REJOIN_RE, "$1:");
   const patterns = selectPatterns(customPatterns);
 
@@ -376,7 +460,9 @@ export function extractHares(description: string, customPatterns?: string[] | Re
     if (!raw) raw = collectContinuationLines(normalized, match);
 
     const cleaned = cleanAndFilterHares(raw);
-    if (typeof cleaned === "string") return mergeCoHareIfPresent(cleaned, normalized);
+    if (typeof cleaned === "string" && !(LATE_HARE_PATTERNS.includes(pattern) && isProseClause(cleaned))) {
+      return mergeCoHareIfPresent(cleaned, normalized);
+    }
     if (cleaned === null) sawRejection = true;
   }
 

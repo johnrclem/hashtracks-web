@@ -17,6 +17,7 @@ import {
 } from "../utils";
 import { formatYmdInTimezone, isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { withConcurrency } from "@/lib/travel/url";
+import { extractHares } from "../hare-extraction";
 
 /**
  * Shared adapter for Squarespace-hosted Events collections.
@@ -345,6 +346,8 @@ export function parseSquarespaceEvent(
     runNumber: extractHashRunNumber(title),
     title,
     description: description || undefined,
+    // #3340: SacH3 names the hare only in the body ("Shitmare is your hare.").
+    hares: description ? extractHares(description) : undefined,
     location: loc.addressTitle?.trim() || street || undefined,
     locationStreet: street,
     latitude,

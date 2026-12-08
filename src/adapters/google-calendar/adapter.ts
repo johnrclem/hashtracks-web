@@ -6,7 +6,7 @@ import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
 import { localDateTimeInZone } from "@/lib/timezone";
-import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares } from "../hare-extraction";
+import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares, stripLeadingHareLabel } from "../hare-extraction";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
 
 /**
@@ -177,11 +177,14 @@ export function extractRunDescriptorTheme(summary: string): string {
 
 /** #1787 — split a Capital H3 timed-event summary into hare (+ optional
  *  location). The summary is the hare name, optionally "Hare - Location".
- *  Pure `indexOf`/`slice` (no regex) — ReDoS N/A. */
+ *  A leading kennel code ("CH3 - Hidden Flagon", #3296) is not the hare and is
+ *  dropped first. Pure `indexOf`/`slice` (no regex) — ReDoS N/A. */
 export function splitTimedSummaryHareLocation(title: string): { hare: string; location?: string } {
-  const i = title.indexOf(" - ");
-  if (i < 0) return { hare: title.trim() };
-  return { hare: title.slice(0, i).trim(), location: title.slice(i + 3).trim() || undefined };
+  const lead = title.indexOf(" - ");
+  const rest = lead >= 0 && BARE_KENNEL_CODE_RE.test(title.slice(0, lead).trim()) ? title.slice(lead + 3) : title;
+  const i = rest.indexOf(" - ");
+  if (i < 0) return { hare: rest.trim() };
+  return { hare: rest.slice(0, i).trim(), location: rest.slice(i + 3).trim() || undefined };
 }
 
 /** Strip the "Kennel: " or "Kennel #N: " prefix from a calendar summary to extract the event title. */
@@ -544,7 +547,12 @@ const INSTRUCTIONAL_PAREN_RE = /\b(?:posted|website|email|check|details|usually|
  * ("(canceled)", "(postponed)") that were slipping through and being
  * stored as hare names.
  */
-const NON_NAME_PAREN_RE = /\b(?:to|from|no|not|only|all|free|via|and back|cancel(?:l?ed)?|postponed)\b/i;
+// #3295 Capital: "(Labour Day Public Holiday)" and a time hedge, "Birthday Run (ish)".
+const NON_NAME_PAREN_RE = /\b(?:to|from|no|not|only|all|free|via|and back|cancel(?:l?ed)?|postponed|public holiday|ish)\b/i;
+/** #3295: a relative clause, "(who has been volunteered by HF)", is an aside about the hares. */
+const RELATIVE_CLAUSE_PAREN_RE = /^who\s+(?:has|have|is|are|was|will)\b/i;
+/** #3295: a descriptor's timed sibling titled with a run or hash theme ("Christmas run"). */
+const RUN_THEME_RE = /\b(?:run|hash)\b/i;
 /**
  * Allowlist of acronym/numeric tokens that are CTAs or units, never hash
  * names: "(5K)", "(10K)", "(AM)", "(PM)", "(BYOB)", "(TBD)", "(TBA)",
@@ -1582,8 +1590,9 @@ export function buildRawEventFromGCalItem(
         // #1210: lazy `^(.+?)\s+AH3\s+#` leaves a trailing " -" on titles like
         // "Alice and Bob - AH3 #2351". Anchored char-class strip is SonarCloud
         // safe (≤20 complexity, no nesting).
-        const cleaned = titleMatch[1]
-          .trim()
+        // A capture that opens with its own "Hare:" label ("CH3 2187 - Hareskov
+        // Station - Hare: Alligator Dundee") keeps only the names.
+        const cleaned = stripLeadingHareLabel(titleMatch[1].trim())
           .replace(/^\s*[-–—:]+\s*|\s*[-–—:]+\s*$/g, "") // NOSONAR — anchored char-class alternation
           .trim();
         if (cleaned) {
@@ -1932,6 +1941,7 @@ export function buildRawEventFromGCalItem(
     const isNameLike =
       looksLikeHareName(inner) &&
       !NON_NAME_PAREN_RE.test(inner) &&
+      !RELATIVE_CLAUSE_PAREN_RE.test(inner) &&
       !ACRONYM_PAREN_RE.test(inner) &&
       !isInitialsWordplay(title, inner, parenMatch.index);
     if (!isInstructional && isNameLike && !hares) {
@@ -2180,7 +2190,12 @@ export function buildRawEventFromGCalItem(
   // → undefined → merge.ts synthesizes the default "<Kennel> Trail #N").
   const isRunDescriptor =
     sourceConfig?.mergeAllDayRunDescriptor === true && isAllDay && typeof runNumber === "number";
-  const finalTitle = isRunDescriptor ? (extractRunDescriptorTheme(summary) || undefined) : title;
+  // #3296: a "Run #2419 Gerbils" descriptor whose theme was taken as the hare
+  // has no theme left.
+  const descriptorTheme = isRunDescriptor ? extractRunDescriptorTheme(summary) : undefined;
+  const finalTitle = isRunDescriptor
+    ? (haresFromTitle && descriptorTheme === hares ? undefined : descriptorTheme || undefined)
+    : title;
 
   // #2231 Larryville — a venue is never a verbatim copy of the event title.
   // Some kennels paste the event name into the GCal LOCATION field instead of an
@@ -2256,7 +2271,7 @@ function compileMaybeArray(p: string | string[] | undefined, flags?: string): Re
   return compilePatterns(Array.isArray(p) ? p : [p], flags);
 }
 
-function compileSourceConfigPatterns(sourceConfig: CalendarSourceConfig | null) {
+export function compileSourceConfigPatterns(sourceConfig: CalendarSourceConfig | null) {
   return {
     compiledHarePatterns: sourceConfig?.harePatterns?.length
       ? compilePatterns(sourceConfig.harePatterns)
@@ -2354,7 +2369,10 @@ function applyDescriptorToTimed(
   // "hare" ("6pm CH3") nor the "location" ("vacant…") is real. Drop both (#1882).
   const slotVacant = !!location && (isPlaceholder(location) || containsPlaceholderToken(location));
   if (!slotVacant) {
-    if (!timed.hares && hare && looksLikeHareName(hare)) timed.hares = hare;
+    // #3295: a timed title like "Pink Pussy run" or "Joint run with Belconnen
+    // Hash." is the run's theme, and one with a parenthetical aside is a
+    // sentence about the hares; neither is a hare.
+    if (!timed.hares && hare && looksLikeHareName(hare) && !RUN_THEME_RE.test(hare) && !hare.includes("(")) timed.hares = hare;
     if (!timed.location && location) timed.location = location;
   }
   timed.runNumber ??= descriptor.runNumber;

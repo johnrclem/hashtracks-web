@@ -25,9 +25,11 @@ import {
   parse12HourTime,
   stripPlaceholder,
   buildDateWindow,
+  CTA_EMBEDDED_PATTERNS,
 } from "../utils";
 
 const DEFAULT_START_TIME = "19:00";
+const OPEN_HARE_SLOT_RE = /\bcould hare\b/i;
 const KENNEL_TAG = "ch3-ab";
 
 /**
@@ -51,6 +53,17 @@ export function parseCalgaryTitle(title: string): string {
   const trimmed = title.trim();
   const stripped = trimmed.replace(/^#\d+\s*[-–—]\s*/, "").trim();
   return stripped || trimmed;
+}
+
+/**
+ * Hare names from the listing's attendees line. An open slot ("You could hare this
+ * run!") is `null`, so a hare who dropped out is cleared; no line is `undefined`.
+ */
+export function parseCalgaryHares(text: string | undefined): string | null | undefined {
+  const hares = text?.replace(/\s+/g, " ").trim();
+  if (!hares) return undefined;
+  if (OPEN_HARE_SLOT_RE.test(hares) || CTA_EMBEDDED_PATTERNS.some((re) => re.test(hares))) return null;
+  return hares;
 }
 
 /**
@@ -126,6 +139,10 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
         // Location
         const location = stripPlaceholder($el.find(".em-event-location").text().trim());
 
+        // #3232: the hare sits in the attendees meta line (an "em-icon-attendees"
+        // icon, then "<div>Pyro</div>").
+        const hares = parseCalgaryHares($el.find(".em-icon-attendees").first().parent().text());
+
         events.push({
           date: dateStr,
           kennelTags: [KENNEL_TAG],
@@ -133,6 +150,7 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
           title: title || undefined,
           location,
           startTime,
+          hares,
           sourceUrl,
         });
       } catch (err) {

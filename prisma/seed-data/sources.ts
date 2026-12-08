@@ -5365,12 +5365,20 @@ export const SOURCES = [
         // 2. CH3:  "CH3 2730 - Nørreport St - Mr Petit" — third dash segment
         //    is the hare (#1209/#1221). The kennel slug `^CH3\b` constraint
         //    keeps this pattern from misfiring on CH4/RDH3 titles.
+        // 3. CH3:  "CH3 2765 - Oh My Dog!" / "CH3 2714 Biggles" — one segment
+        //    after the run number is the hare (#3301). The lookaheads skip the
+        //    themes and venues this calendar also puts there ("Gispert Memorial
+        //    Run", "Scottish Invasion!!!", "Måløv Station"; checked against all
+        //    845 CH3 titles since 2012), keeping "Party Penis" as a name.
         // Patterns fire only when description has no hares. The first
         // capture-group hit wins.
         titleHarePattern: [
           String.raw`[.]\s*Hare:\s*(.+)$`,
           String.raw`^CH3\s+\d+\s+-\s+[^-]+\s+-\s+(.+)$`,
+          String.raw`^CH3\s+\d{3,5}(?:\s*-\s*|\s+)(?![^-]*\b(?:run|hash|trail|st|station|metro|invasion|memorial|weekend|bbq|birthday|note|summerhouse|prelube|wedding|stop|jyllinge|palindrome|halloween|christmas|xmas|hares?|party(?!\s+penis))\b)([A-Za-z0-9ÆØÅæøå][^-]*?)\s*$`,
         ],
+        // #3301: CH3 titles carry the run number with no "#" ("CH3 2765 - …").
+        summaryRunNumberPatterns: [String.raw`^CH3\s+(\d{4})\b`],
         // #2146 — RDH3 TBA rows ("RDH3 XX Walkers. Hare: ") carry an empty hare,
         // so titleHarePattern (which needs a non-empty capture) never fires and
         // the dangling ". Hare:" label stays on the title. Strip it when no hare
@@ -6516,8 +6524,23 @@ export const SOURCES = [
         // location "68 Macleay Street Turner" (#1222). The hare pattern stops
         // at the first run of digits (street number); the location pattern
         // captures from that digit run to end-of-string.
-        titleHarePattern: String.raw`^(.+?)\s+\d+\s+[A-Z]`,
-        titleLocationPattern: String.raw`(\d+\s+.+?)\.?\s*$`,
+        // #3296/#3295: the hare before a street number never crosses a dash or
+        // "#" ("Blue Hawaii - No. 8 Thai on Griffith." kept "Blue Hawaii - No."), and
+        // is never "Run" (the archive's "Run 1810 McTaff" / "Run No 2054 …").
+        // The calendar also writes "CH3 - <hare>" / "CH - <hare>" and, since
+        // Nov 2026, "Run #N <hare>". Those slots also carry themes ("Founders
+        // run", "AGPU", "Back to Monday nights"), which the lookaheads skip. The
+        // location's street number must follow a space or the start, so a run
+        // number ("Run #2424 Scarlet") is never read as an address.
+        titleHarePattern: [
+          String.raw`^(?!Run\b)([^-#]+?)\s+\d+\s+[A-Z]`,
+          String.raw`^CH3?\s*-\s*(?![^-.(]*\b(?:run|weekend|away|agpu|father|christmas|xmas|founders|hash|restaurant|potluck)\b)([A-Za-z][^-.(]*?)\s*(?:[-.(]|$)`,
+          String.raw`^Run\s*#\s*\d+\s+(?![^-.(]*\b(?:run|monday|nights?|public|holiday|vacant|agpu|restaurant|founders|christmas|xmas|weekend|away|start)\b)([A-Za-z][^-.(]*?)\s*$`,
+        ],
+        titleLocationPattern: String.raw`(?:^|\s)(\d+\s+.+?)\.?\s*$`,
+        // A "CH3 - <hare>" or "Run #N <hare>" title is left as the bare code or
+        // run number once the hare is taken; drop it so the default title shows.
+        titleStripPatterns: [String.raw`^CH3?$`, String.raw`^Run\s*#\s*\d+$`],
         // #1787: run number + theme live on an all-day "Run #2397 …"
         // descriptor; start time + hare live on a same-date timed event
         // ("3pm Scarlet"). Merge the pair into one event.

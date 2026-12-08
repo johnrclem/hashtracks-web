@@ -201,6 +201,28 @@ Pub - TBA</div>
     expect(event?.hares).toBe("We need a Hare, Contact Full Load!");
   });
 
+  // #3332: live Makesweat cards (2026-12-07) use a colon as well as a dash, and
+  // a card asking for a hare has no "Hare -/:" line at all.
+  it.each([
+    ["Hare: Sort Yourself out \n\nPub - Edgar Wallace\n\nStation - Temple", "Sort Yourself out"],
+    ["Hare: 3 Ways\n\nPub - TBA\n\nStation - TBA", "3 Ways"],
+    ["Hare - Bottle Job\n\nPub - Stags Head\n\nTheme: Xmas lights hash!", "Bottle Job"],
+    // The merge's sanitizeHares clears this CTA value.
+    ["Hare: Hare needed - contact the hareraiser\n\nPub - TBA", "Hare needed - contact the hareraiser"],
+    // No hare line, only a request for one: clear any hare listed before.
+    ["Hare needed contact the hareraiser \n\nPub - The Bishops Finger\n\nStation - Farringdon", null],
+    ["Pub - TBA\n\nStation - TBA", undefined],
+  ])("reads hares from %j", (description, expected) => {
+    const $card = cheerio.load(`<div class="ms_event makesweatevent-1">
+      <div class="ms_eventtitle">City Hash R*n #1953 @ Edgar Wallace</div>
+      <div class="ms_event_startdate">Tue 15th Dec 26</div>
+      <div class="ms_eventstart">7:00pm</div>
+      <div class="ms_eventdescription">${description}</div>
+    </div>`);
+    const event = parseMakesweatEvent($card, $card(".ms_event").eq(0), "https://makesweat.com/cityhash#hashes");
+    expect(event?.hares).toBe(expected);
+  });
+
   it("does not collapse a matched-but-trim-empty hare value to undefined (#949)", () => {
     // Regression guard for the `|| undefined` footgun removed in this PR.
     // The merge UPDATE branch only writes `haresText` when

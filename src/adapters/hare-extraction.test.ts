@@ -541,3 +541,132 @@ describe("extractHares — 'Looking for' (#2995 HCH3)", () => {
     },
   );
 });
+
+describe("extractHares — hare lines the labelled patterns missed (#3288, #3336, #3339)", () => {
+  it.each([
+    // #3288 Cherry City: emoji, bullet or markdown before the label.
+    ["⏰ Meet: 12:30 PM\n🐇 Hares off: 1:00 PM HST\n\n🐇 HARES: Blowhard & Circle Twerk\n💰 HASH CASH: $5", "Blowhard & Circle Twerk"],
+    ["⏰ Meet: 12:30 PM | Hares off: 1:00 PM\n\n🎯 Hare: ButtTalez\n\nLocation: Turner Lake", "ButtTalez"],
+    ["Start: Gallon House\n• Hares: Not Flick, Not Hurl\n• Cost: $5", "Not Flick, Not Hurl"],
+    ["**HARES:** Free Hand & High Strung\n**WHERE:** TBA", "Free Hand & High Strung"],
+    ["**Hare(s): Dingle & Good Girl**", "Dingle & Good Girl"],
+    // #3336 BVDH3: "Hares <names>" with no colon, on a line of its own.
+    ["Hares Happy Meal/Little Fin\n\nShitty Trail in a grass skirt. Luau afterwards.", "Happy Meal/Little Fin"],
+    ["Hares Jack the Ripper,\nOn on!", "Jack the Ripper"],
+    // #3339 Houston: "Laid by", up to the end of the names.
+    ["Greed Trail!\n\nLaid by Forrest Green and CockTails! Woo-oo! 30 lbs of flour because they're greedy.", "Forrest Green and CockTails! Woo-oo"],
+    ["Laid by Forrest Green and CockTails! Woo-oo.\n\nTrail is free.", "Forrest Green and CockTails! Woo-oo"],
+    ["Laid by Whale's Vagina & Dot and hosted by Geek & Lorna Doones, come for a trail", "Whale's Vagina & Dot"],
+  ])("reads %j", (description, expected) => {
+    expect(extractHares(description)).toBe(expected);
+  });
+
+  it.each([
+    "🐇 Hares off: 1:00 PM HST",
+    "Hares Away: 3:15 PM",
+    "Hares Needed!",
+    "Hares Gayzelle and Genital Direction have got ants in their pants and they're ready to dance. Break out your costumes.",
+    "Trail laid by 6pm. Prelube at Craft Beer Cellar.",
+    "Laid by none other than Tube of Goo, you can expect a short trail",
+    "Laid by Your Favorite Hare.",
+    "🐰 Hares: a select crew of some of Bern H3's finest",
+  ])("finds no hare in %j", (description) => {
+    expect(extractHares(description)).toBeUndefined();
+  });
+});
+
+describe("cleanAndFilterHares — 'Your …' intros and 'All …' names (#3288)", () => {
+  it.each([
+    ["Your dynamic duo — Blowhard & Fluffer", "Blowhard & Fluffer"],
+    ["Your favorite hare, Dick in a Box", "Dick in a Box"],
+    ["Your Hare will be Red Rim Jim Job", "Red Rim Jim Job"],
+    ["your outgoing JGMS: Jolly Green Knob and Corn on the Cock", "Jolly Green Knob and Corn on the Cock"],
+    ["Yours Truly: Dustballs", "Dustballs"],
+    ["All Shaft, no Head", "All Shaft, no Head"],
+    ["All Balls & Team Hoi!t", "All Balls & Team Hoi!t"],
+    // Hash names that open with "Everybody" were never treated as an audience.
+    ["Everybody's Twerkin' for the Weekend", "Everybody's Twerkin' for the Weekend"],
+  ])("keeps the names in %j", (value, expected) => {
+    expect(cleanAndFilterHares(value)).toBe(expected);
+  });
+
+  it.each([
+    "All the hashers",
+    "All you silly hashers",
+    "All are invited",
+    "All!",
+    "Everyone who wants to start the year off right!",
+    "Your lame ass",
+    "Yourself!",
+    "Yourselves",
+    "Your Best Friend Cougar Rican",
+    "Your guess is as good as mine!",
+    "Your New GMs!",
+    // The "All" names now let through must not be a sentence.
+    "All Shaft no Head invites you to his yearly impromptu Formal Affair.",
+    "Your Majesty, Wankers Dozen, first of his name & Bangus Some Angus, a 69th-level wizard",
+  ])("rejects %j as an audience or a sentence", (value) => {
+    expect(cleanAndFilterHares(value)).toBeUndefined();
+  });
+});
+
+describe("extractHares — hares named in prose (#3340, #3110, #3036)", () => {
+  it.each([
+    // #3340 SacH3: the name opens the sentence.
+    ["What to expect: Shitmare is your hare. Bring a headlamp.", "Shitmare"],
+    ["Butt Pirate and Suck Master will be your hares in celebration of 79 laps around the sun.", "Butt Pirate and Suck Master"],
+    // #3110 Y2H3: "your hare(s), <names>" and "LIVE HARES, <names>".
+    ["Come join your hare, Tiny Two Stroke at Yokohama Station.", "Tiny Two Stroke"],
+    ["Join your hares, Cock, Anal, and Shart, for the Summer Solstice.", "Cock, Anal, and Shart"],
+    ["LIVE HARES, Gerbil Stuffer and Just Jo (let's name this guy).", "Gerbil Stuffer and Just Jo"],
+    // #3036 Music City: "Your hares will be / are / is <names>".
+    ["We are getting our plans in order. Your hares will be Whore with No Name and Semen Commander that promise an A to A trail.", "Whore with No Name and Semen Commander"],
+    ["Cost will be $1 and your hare will be A$$hole. There is beer left over.", "A$$hole"],
+    ["Wizard of Oz Trail is here, your hare will be Ranger Smurf. Wear a costume.", "Ranger Smurf"],
+    ["Questions: Your hare is Spike, 206-550-8681", "Spike"],
+    ["Your hare is Gropey, On-Afters at Casa FlyDirty. More detrails to cum!", "Gropey"],
+    ["Your hare is Just Beggin' for it and, if you find yourself still here, you are elite.", "Just Beggin' for it"],
+    ["your hare is DICKLESS ARMSTRONG -\nRobin (206) 935-7916", "DICKLESS ARMSTRONG"],
+    ["Your hares are Top Shelf and Ffigawi to celebrate Ffigawi's relocation to Houston!", "Top Shelf and Ffigawi"],
+    ["Your hares are Smegma Balls and Squeef for this wonderful, but short, trail.", "Smegma Balls and Squeef"],
+    ["BEER!! Join your hares (Fee Fi Fo Fuck, Diddy Kong M.D. & Just Jeff) for a romp.", "Fee Fi Fo Fuck, Diddy Kong M.D. & Just Jeff"],
+  ])("reads %j", (description, expected) => {
+    expect(extractHares(description)).toBe(expected);
+  });
+
+  it.each([
+    "Hhhello this is your hares speaking.",
+    "This Tuesday Mr Frodo will be your hare.",
+    "He is your hare. Meet at the pub.",
+    "Who is your hare? Guess.",
+    "Start at 6.\nIt is your hare's birthday!",
+    "Thanks for coming out for my virgin haring! Since both of your hares are Boston natives, wear Red Sox gear.",
+    // A modal verb makes it a clause, not a name list.
+    "Your hare will be A$$hole and Maple Valley rules will apply.",
+  ])("finds no hare in %j", (description) => {
+    expect(extractHares(description)).toBeUndefined();
+  });
+});
+
+describe("extractHares — the no-colon 'Hare <Name>' line (#3036)", () => {
+  it("keeps a capitalised name", () => {
+    expect(extractHares("Hare C*ck Swap\nStart: the park")).toBe("C*ck Swap");
+  });
+
+  it.each([
+    // Under /i, [A-Z*] matched lowercase and these became hares.
+    "Other-A to B.\nHare says it is the easiest trail he has ever laid.",
+    "Hare recommends parking at the end and walking over to the start.",
+    // A committee post in AGM nominations, not this run's hare.
+    "RA: Grab me by the Pussy\nHare Raiser: Cavity Search and Stick a Dick in it\nWeb Slave: Canada Wet",
+    "HARE RAISER: Bob",
+  ])("finds no hare in %j", (description) => {
+    expect(extractHares(description)).toBeUndefined();
+  });
+
+  it("drops a dashed 'Hares –' label inside a 'Who:' answer", () => {
+    expect(extractHares("Hello, halfminds.\nWHO: Hares – Clitterbug and Princess Lay Me\nWHAT: Trail #808")).toBe(
+      "Clitterbug and Princess Lay Me",
+    );
+  });
+});

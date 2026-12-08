@@ -175,6 +175,51 @@ describe("TribeEventsAdapter.fetch", () => {
     expect(on.events[0].hares).toBeUndefined();
   });
 
+  it("reads hares from the description and drops a title segment that only repeats them (#3036 Music City)", async () => {
+    const d = isoDate(7);
+    const d2 = isoDate(21);
+    mockedSafeFetch.mockResolvedValue(jsonResponse({
+      events: [
+        {
+          id: 31, title: "MCH3 #1054 &#8211; Hashmas &#8211; Whore with no Name and Semen Commander",
+          description: "<p>We are getting our plans in order. Your hares will be Whore with No Name and Semen Commander that promise an A to A trail.</p>",
+          start_date: `${d} 14:00:00`, start_date_details: details(d, "14", "00"),
+        },
+        {
+          id: 32, title: "MCH3 #1055 &#8211; New Years Trail &#8211; Clitterbug",
+          description: "<p>Ring in the new year.</p>",
+          start_date: `${d2} 14:00:00`, start_date_details: details(d2, "14", "00"),
+        },
+      ],
+      total: 2, total_pages: 1,
+    }));
+    const res = await new TribeEventsAdapter().fetch(
+      mkSource({ tribeEvents: true, kennelTag: "mch3-tn", upcomingOnly: true }), { days: 180 },
+    );
+    expect(res.events[0]).toMatchObject({
+      title: "MCH3 #1054 \u2013 Hashmas", hares: "Whore with No Name and Semen Commander",
+    });
+    // No hares named, so a title segment that may be a hare or a theme stays.
+    expect(res.events[1].title).toBe("MCH3 #1055 \u2013 New Years Trail \u2013 Clitterbug");
+    expect(res.events[1].hares).toBeUndefined();
+  });
+
+  it("prefers organizer hares over the description when opted in", async () => {
+    const d = isoDate(7);
+    mockedSafeFetch.mockResolvedValue(jsonResponse({
+      events: [{
+        id: 33, title: "Dayton H3 #1690", description: "Hares: Somebody Else",
+        start_date: `${d} 16:00:00`, start_date_details: details(d, "16", "00"),
+        organizer: [{ organizer: "Lil John" }],
+      }],
+      total: 1, total_pages: 1,
+    }));
+    const res = await new TribeEventsAdapter().fetch(
+      mkSource({ tribeEvents: true, kennelTag: "dh3-oh", upcomingOnly: true, haresFromOrganizers: true }), { days: 180 },
+    );
+    expect(res.events[0].hares).toBe("Lil John");
+  });
+
   it("carries a multi-day span through as RawEventData.endDate", async () => {
     const d = isoDate(20);
     const end = isoDate(22);
