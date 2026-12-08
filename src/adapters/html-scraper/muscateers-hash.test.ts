@@ -24,7 +24,7 @@ describe("parseRecedingHareline", () => {
   const row = (date: string, run: number) => `<tr><td>${date}</td><td>${run}</td><td>Seeb</td><td></td></tr>`;
   const { events, droppedTypos, correctedTypos } = parseRecedingHareline(HARELINE);
 
-  it("keeps numbered meets with venue, socials with a title, drops cancelled rows and corrects year typos", () => {
+  it("keeps numbered and un-numbered meets, drops cancelled rows and corrects year typos", () => {
     expect(events.map((e) => [e.date, e.runNumber])).toEqual([
       ["2026-09-11", 78],
       ["2026-08-14", 76],
@@ -75,7 +75,37 @@ describe("parseRecedingHareline", () => {
       title: undefined,
     });
     expect(events[1]).toMatchObject({ runNumber: 76, location: undefined, hares: undefined });
-    expect(events[2]).toMatchObject({ title: "Qurum Public beach", location: undefined });
+    expect(events[2]).toMatchObject({ title: undefined, location: "Qurum Public beach" });
+  });
+});
+
+describe("un-numbered rows (#2956)", () => {
+  const parse = (date: string, details: string, hares: string) =>
+    parseRecedingHareline(`<table><tr><td>${date}</td><td></td><td>${details}</td><td>${hares}</td></tr></table>`).events[0];
+
+  it.each([
+    ["19.6.26", "Qurum Public beach", "Groucho, Baby Dogs Bollux"],
+    ["24.4.26", "Rock Bottom Bar Carpark", "Live Hares Groucho, Tuneless"],
+    ["1.5.26", "Qurum Public beach.", ""],
+    ["8.5.26", "Rock Bottom Bar Car-park", "Tuneless"],
+  ])("routes a venue in Details to location (%s %s)", (date, details, hares) => {
+    expect(parse(date, details, hares)).toMatchObject({ title: undefined, location: details });
+  });
+
+  // The other un-numbered rows on the live page, plus specials named after a beach.
+  it.each([
+    ["30.5.25", "Social", "Crowne Plaza Qurum"],
+    ["12.4.25", "Intergulf", "EMB, SeaMan"],
+    ["12.7.24", "Riyam Walks", "Hike"],
+    ["17.5.24", "Crowne Plaza OCEC", "Social"],
+    ["14.4.24", "Dhow Trip", "Social"],
+    ["6.10.23", "Crowne Plaza OCEC", "Social"],
+    ["28.9.23", "Full Moon Beach Camp", "Social"],
+    ["25.8.23", "Dhow, Bandar Khairan", "Social"],
+    ["12.12.25", "Christmas Social at the Beach", "Social"],
+    ["13.12.25", "Walk along the beach", "Hike"],
+  ])("keeps a special's Details as the title (%s %s)", (date, details, hares) => {
+    expect(parse(date, details, hares)).toMatchObject({ title: details, location: undefined });
   });
 });
 

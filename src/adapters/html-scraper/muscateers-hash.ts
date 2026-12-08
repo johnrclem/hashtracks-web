@@ -5,8 +5,9 @@
  *
  *   1. Receding Hareline (`/mush3-meets/receding-hareline/`) — one `<table>` of
  *      every meet since #1 (1.9.23): `Date | Meet | Details | Hares`, newest
- *      first. Dates are dotted D.M.YY. Rows without a meet number are socials or
- *      specials; their Details cell becomes the title. The kennel only fills a row
+ *      first. Dates are dotted D.M.YY. Rows without a meet number are mostly socials
+ *      or specials; their Details cell becomes the title, unless it is a venue (see
+ *      VENUE_SUFFIX_RE). The kennel only fills a row
  *      in after the meet, so this page is the archive.
  *   2. Diary (`/mush3-meets/calendar/`) — the forward schedule: bold "Month YYYY"
  *      headings followed by one paragraph per meet ("25th September",
@@ -39,6 +40,10 @@ const DOTTED_DATE_RE = /^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})$/;
 const MONTH_HEADING_RE = /^([A-Za-z]{3,9}) (\d{4})$/;
 const DIARY_DAY_RE = /^(\d{1,2})(?:st|nd|rd|th)? ([A-Za-z]{3,9})\b/;
 const RUN_RE = /^\d{1,4}$/;
+// An un-numbered Details cell ending in one of these is a meeting place, not an event name,
+// unless the Hares cell marks the row as a special ("Social", "Hike").
+const VENUE_SUFFIX_RE = /\b(?:beach|car[ -]?park)\.?$/i;
+const SPECIAL_MARKER_RE = /^(?:social|hike)$/i;
 const TYPO_GAP_MS = 120 * 86_400_000;
 
 function clean(text: string): string {
@@ -103,14 +108,15 @@ export function parseRecedingHareline(html: string): {
     if (!date) return; // header / spacer rows
     const numbered = RUN_RE.test(cells[1]);
     const details = cells[2] || undefined;
+    const detailsIsLocation = numbered || (VENUE_SUFFIX_RE.test(cells[2]) && !SPECIAL_MARKER_RE.test(cells[3]));
     rows.push({
       date,
       kennelTags: [KENNEL_TAG],
       runNumber: numbered ? Number.parseInt(cells[1], 10) : undefined,
       // Numbered meets: Details is the venue and merge synthesizes the title.
-      // Un-numbered socials/specials: Details names the event itself.
-      title: numbered ? undefined : details,
-      location: numbered ? details : undefined,
+      // Un-numbered rows: Details names the event, with the VENUE_SUFFIX_RE exception.
+      title: detailsIsLocation ? undefined : details,
+      location: detailsIsLocation ? details : undefined,
       hares: splitHares(cells[3]),
       sourceUrl: DEFAULT_URL,
     });
