@@ -114,6 +114,11 @@ describe("parseHomeRuns", () => {
     expect(parseHomeRuns(["BH3 run no 2545 on 9 Jan at 1630 hrs"], NOW, "u")[0].date).toBe("2027-01-09");
   });
 
+  it("reads a header with punctuation after the month or year", () => {
+    expect(parseHomeRuns(["BH3 run no 2545 on 9 January, at 1630 hrs"], NOW, "u")[0]).toMatchObject({ date: "2027-01-09", startTime: "16:30" });
+    expect(parseHomeRuns(["BH3 run no 2600 on 4 March 2028, at 1630hrs."], NOW, "u")[0]).toMatchObject({ date: "2028-03-04", startTime: "16:30" });
+  });
+
   it("skips a header whose month word is not a month", () => {
     expect(parseHomeRuns(["BH3 run no 2545 on 9 Marching at 1630 hrs"], NOW, "u")).toEqual([]);
   });
@@ -208,6 +213,49 @@ describe("BangkokH3Adapter.fetch", () => {
     const result = await new BangkokH3Adapter().fetch(makeSource(), { days: 365 });
     expect(result.errors).toEqual([]);
     expect(result.diagnosticContext).toMatchObject({ fetchMethod: "browser-render", homeRuns: 2 });
+  });
+
+  it("falls back to the browser render when the plain fetch is blocked", async () => {
+    mockedSafeFetch.mockImplementation(async (url) =>
+      String(url).endsWith("/future-events")
+        ? htmlResponse(FUTURE_HTML)
+        : ({ ok: false, status: 403, statusText: "Forbidden" } as Response),
+    );
+    mockedBrowserRender.mockResolvedValue(HOME_HTML);
+    const result = await new BangkokH3Adapter().fetch(makeSource(), { days: 365 });
+    expect(result.errors).toEqual([]);
+    expect(result.diagnosticContext).toMatchObject({ fetchMethod: "browser-render", homeRuns: 2 });
+  });
+
+  it("reports both failures when the plain fetch and the render fail", async () => {
+    mockedSafeFetch.mockImplementation(async (url) =>
+      String(url).endsWith("/future-events")
+        ? htmlResponse(FUTURE_HTML)
+        : ({ ok: false, status: 403, statusText: "Forbidden" } as Response),
+    );
+    mockedBrowserRender.mockRejectedValue(new Error("render down"));
+    const result = await new BangkokH3Adapter().fetch(makeSource(), { days: 365 });
+    expect(result.errors[0]).toBe("HTTP 403: Forbidden");
+    expect(result.errors.length).toBeGreaterThan(1);
+    expect(result.events.every((e) => e.runNumber === undefined || e.runNumber === 2555)).toBe(true);
+  });
+
+  it("reports a run header it cannot read instead of dropping the run silently", async () => {
+    const html = HOME_HTML.replace("BH3 Run no 2542 on 19 December", "BH3 Run no 2542 on 19 Decembre");
+    mockedSafeFetch.mockImplementation(async (url) =>
+      htmlResponse(String(url).endsWith("/future-events") ? FUTURE_HTML : html),
+    );
+    const result = await new BangkokH3Adapter().fetch(makeSource(), { days: 365 });
+    expect(result.events.map((e) => e.runNumber)).toContain(2541);
+    expect(result.errors).toEqual(['BangkokH3: unreadable run header: "BH3 Run no 2542 on 19 Decembre at 1630hrs"']);
+  });
+
+  it("sends requests through the residential proxy when the config asks", async () => {
+    mockedSafeFetch.mockImplementation(async (url) =>
+      htmlResponse(String(url).endsWith("/future-events") ? FUTURE_HTML : HOME_HTML),
+    );
+    await new BangkokH3Adapter().fetch(makeSource({ config: { upcomingOnly: true, useResidentialProxy: true } }), { days: 365 });
+    expect(mockedSafeFetch.mock.calls.every(([, init]) => (init as { useResidentialProxy?: boolean }).useResidentialProxy === true)).toBe(true);
   });
 
   it("reports an error when neither fetch finds a run", async () => {

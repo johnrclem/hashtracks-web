@@ -6,6 +6,7 @@ import {
   decodeEntities,
   fetchBrowserRenderedPage,
   fetchHTMLPage,
+  type FetchHTMLSuccess,
   isoDate,
   MONTHS,
   normalizeHaresField,
@@ -98,10 +99,15 @@ interface DayMonth {
   next: number;
 }
 
-/** "12 December", "12th Dec.", "4 March 2028" at the start of `tokens`. */
+/** Whitespace-separated words with trailing punctuation dropped ("December," → "December"). */
+function tokenize(text: string): string[] {
+  return text.trim().split(/\s+/).map((token) => token.replace(/[.,;]+$/, ""));
+}
+
+/** "12 December", "12th Dec.", "4 March 2028" at the start of `tokens` (from `tokenize`). */
 function readDayMonth(tokens: string[]): DayMonth | undefined {
   const day = /^(\d{1,2})(?:st|nd|rd|th)?$/i.exec(tokens[0] ?? "");
-  const month = tokens[1] ? monthFromName(tokens[1].replace(/\.$/, "")) : undefined;
+  const month = tokens[1] ? monthFromName(tokens[1]) : undefined;
   if (!day || month === undefined) return undefined;
   const year = /^\d{4}$/.test(tokens[2] ?? "") ? Number.parseInt(tokens[2], 10) : undefined;
   return { day: Number.parseInt(day[1], 10), month, year, next: year === undefined ? 2 : 3 };
@@ -124,7 +130,7 @@ interface RunHeader {
 function parseRunHeader(line: string, now: Date): RunHeader | undefined {
   const m = RUN_PREFIX_RE.exec(line);
   if (!m) return undefined;
-  const tokens = m[2].split(/\s+/);
+  const tokens = tokenize(m[2]);
   const when = readDayMonth(tokens);
   if (!when) return undefined;
   const date =
@@ -178,7 +184,7 @@ export function parseFutureEvents(lines: string[], sourceUrl: string): RawEventD
   for (const line of lines) {
     const colon = line.indexOf(":");
     if (colon < 0) continue;
-    const tokens = line.slice(0, colon).trim().split(/\s+/);
+    const tokens = tokenize(line.slice(0, colon));
     const when = readDayMonth(tokens);
     // The whole text before the colon must be the date, and it must carry a year.
     if (when?.year === undefined || tokens.length !== when.next) continue;
@@ -226,6 +232,13 @@ export function mergeByDate(homeRuns: RawEventData[], specials: RawEventData[]):
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** The home page's runs, plus any "BH3 run no …" line whose date or time can't be read. */
+function readHomePage($: CheerioAPI, now: Date, sourceUrl: string): { runs: RawEventData[]; unreadable: string[] } {
+  const lines = wixTextLines($);
+  const unreadable = lines.filter((line) => RUN_PREFIX_RE.test(line) && parseRunHeader(line, now) === undefined);
+  return { runs: parseHomeRuns(lines, now, sourceUrl), unreadable };
+}
+
 export class BangkokH3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -237,27 +250,37 @@ export class BangkokH3Adapter implements SourceAdapter {
     const now = new Date();
     const errors: string[] = [];
 
+    const config = (source.config ?? {}) as { useResidentialProxy?: unknown };
+    const fetchOptions = { useResidentialProxy: config.useResidentialProxy === true };
+
     // The specials page doesn't depend on the home page, so fetch it alongside.
     const futureUrl = `${baseUrl}${FUTURE_EVENTS_PATH}`;
-    const futurePagePromise = fetchHTMLPage(futureUrl);
+    const futurePagePromise = fetchHTMLPage(futureUrl, fetchOptions);
 
-    let page = await fetchHTMLPage(baseUrl);
-    if (!page.ok) return page.result;
+    // Plain fetch first. The browser render covers a failed fetch (a block from
+    // the server's IP) and a page whose run text Wix stopped server-rendering.
+    const plain = await fetchHTMLPage(baseUrl, fetchOptions);
+    let page: FetchHTMLSuccess | undefined = plain.ok ? plain : undefined;
     let fetchMethod = "fetchHTMLPage";
-    let homeRuns = parseHomeRuns(wixTextLines(page.$), now, baseUrl);
-
-    if (homeRuns.length === 0) {
+    let home = page ? readHomePage(page.$, now, baseUrl) : undefined;
+    if (!home?.runs.length) {
       const rendered = await fetchBrowserRenderedPage(baseUrl, { waitFor: "body", timeout: 25000 });
       if (rendered.ok) {
         page = rendered;
         fetchMethod = "browser-render";
-        homeRuns = parseHomeRuns(wixTextLines(rendered.$), now, baseUrl);
+        home = readHomePage(rendered.$, now, baseUrl);
       } else {
+        if (!plain.ok) errors.push(...plain.result.errors);
         errors.push(...rendered.result.errors);
       }
     }
-    if (homeRuns.length === 0) {
+    const homeRuns = home?.runs ?? [];
+    if (page && homeRuns.length === 0) {
       errors.push("BangkokH3: no 'BH3 run no …' header found on the home page");
+    }
+    if (home?.unreadable.length) {
+      // A header we can't read would otherwise drop its run, and reconcile would cancel it.
+      errors.push(`BangkokH3: unreadable run header: "${home.unreadable[0]}"`);
     }
 
     const futurePage = await futurePagePromise;
@@ -275,12 +298,12 @@ export class BangkokH3Adapter implements SourceAdapter {
       {
         events,
         errors,
-        structureHash: page.structureHash,
+        structureHash: page?.structureHash,
         diagnosticContext: {
           fetchMethod,
           homeRuns: homeRuns.length,
           futureEvents: specials.length,
-          fetchDurationMs: page.fetchDurationMs,
+          fetchDurationMs: page?.fetchDurationMs,
         },
       },
       days,

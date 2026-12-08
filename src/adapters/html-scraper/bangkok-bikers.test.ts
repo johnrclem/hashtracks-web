@@ -158,14 +158,14 @@ const PAGES: Record<string, string> = {
   [`${BASE}/hash_weekends/580-Feb-2026-Chiang%20Mai%20-Butsaba%20Garden%20Resort`]: DETAIL_580,
 };
 
-function makeSource(): Source {
+function makeSource(config: Record<string, unknown> = { upcomingOnly: true }): Source {
   return {
     id: "src-bhhb",
     name: "Bangkok Bikers Website",
     url: BASE,
     type: "HTML_SCRAPER",
     scrapeDays: 365,
-    config: { upcomingOnly: true },
+    config,
   } as unknown as Source;
 }
 
@@ -316,6 +316,14 @@ describe("BangkokBikersAdapter.fetch", () => {
     await new BangkokBikersAdapter().fetch(makeSource(), { days: 30 });
     const archiveUrls = mockedSafeFetch.mock.calls.map(([url]) => String(url)).filter((u) => u.includes("archives"));
     expect(archiveUrls).toEqual([`${BASE}/hash_weekends/archives?year=2026`]);
+  });
+
+  it("sends every request through the residential proxy when the config asks", async () => {
+    serve(PAGES);
+    await new BangkokBikersAdapter().fetch(makeSource({ upcomingOnly: true, useResidentialProxy: true }), { days: 365 });
+    const proxied = mockedSafeFetch.mock.calls.map(([, init]) => (init as { useResidentialProxy?: boolean }).useResidentialProxy);
+    expect(proxied.length).toBeGreaterThan(3);
+    expect(proxied.every(Boolean)).toBe(true);
   });
 
   it("blocks reconcile when an upcoming weekend has no readable date", async () => {

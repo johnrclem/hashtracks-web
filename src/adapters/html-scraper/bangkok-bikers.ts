@@ -287,9 +287,11 @@ export class BangkokBikersAdapter implements SourceAdapter {
     const { minDate, maxDate } = buildDateWindow(days);
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
+    const config = (source.config ?? {}) as { useResidentialProxy?: unknown };
+    const fetchOptions = { useResidentialProxy: config.useResidentialProxy === true };
 
     const upcomingUrl = `${baseUrl}/hash_weekends/upcoming`;
-    const upcomingPage = await fetchHTMLPage(upcomingUrl);
+    const upcomingPage = await fetchHTMLPage(upcomingUrl, fetchOptions);
     if (!upcomingPage.ok) return upcomingPage.result;
     const upcomingCards = parseWeekendCards(upcomingPage.$);
     if (upcomingCards.length === 0) {
@@ -301,7 +303,7 @@ export class BangkokBikersAdapter implements SourceAdapter {
     for (let year = minDate.getUTCFullYear(); year <= new Date().getUTCFullYear(); year++) years.push(year);
     // fetchHTMLPage reports failures in its result and never throws.
     const archivePages = await withConcurrency(years, FETCH_CONCURRENCY, (year) =>
-      fetchHTMLPage(`${baseUrl}/hash_weekends/archives?year=${year}`),
+      fetchHTMLPage(`${baseUrl}/hash_weekends/archives?year=${year}`, fetchOptions),
     );
     const archiveCards: WeekendCard[] = [];
     archivePages.forEach((archivePage, i) => {
@@ -318,7 +320,7 @@ export class BangkokBikersAdapter implements SourceAdapter {
     });
 
     const detailUrls = cards.map((card) => new URL(card.href, `${baseUrl}/`).toString());
-    const detailPages = await withConcurrency(detailUrls, FETCH_CONCURRENCY, (url) => fetchHTMLPage(url));
+    const detailPages = await withConcurrency(detailUrls, FETCH_CONCURRENCY, (url) => fetchHTMLPage(url, fetchOptions));
 
     const events: RawEventData[] = [];
     for (const [i, card] of cards.entries()) {
