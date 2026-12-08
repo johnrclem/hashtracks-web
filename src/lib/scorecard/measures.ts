@@ -180,9 +180,12 @@ const COVERAGE_IDS = ["o9_new_kennels_week", "o9_coverage_additions_week"];
  * Prod's additions in the last 7 days: visible, non-listing-only kennels created, and sources first
  * live for a kennel that already existed. A source counts when it is enabled, not an archive and not
  * a STATIC_SCHEDULE (a schedule shows no posted run), and replaces no other source (a type change
- * isn't new coverage); its first RawEvent is from the window
- * (there's no enabledAt column, and ScrapeLog is pruned); and it feeds a visible kennel created
- * before the window (a new kennel's own source is counted with the kennel).
+ * isn't new coverage); it feeds a visible kennel created before the window (a new kennel's own
+ * source is counted with the kennel); and it went live in the window. There's no enabledAt column,
+ * so "went live" takes two signs, each covering the other's gap: its oldest RawEvent is from the
+ * window (a forced re-scrape deletes and recreates them all, so alone that would count an old
+ * source again), and it has no ScrapeLog from before the window (GC keeps a source's newest 30, so
+ * alone a burst of manual scrapes could hide an old one).
  */
 async function liveAdditions(): Promise<{ kennels: string[]; sources: string[] }> {
   const [kennels, sources] = await Promise.all([
@@ -195,6 +198,8 @@ async function liveAdditions(): Promise<{ kennels: string[]; sources: string[] }
       WHERE s.enabled AND NOT s."archiveOnly" AND s.type <> 'STATIC_SCHEDULE'
         AND NOT EXISTS (SELECT 1 FROM "Source" o WHERE o."replacedById" = s.id)
         AND (SELECT min(r."scrapedAt") FROM "RawEvent" r WHERE r."sourceId" = s.id) > now() - interval '7 days'
+        AND NOT EXISTS (
+          SELECT 1 FROM "ScrapeLog" l WHERE l."sourceId" = s.id AND l."startedAt" <= now() - interval '7 days')
         AND EXISTS (
           SELECT 1 FROM "SourceKennel" sk JOIN "Kennel" k ON k.id = sk."kennelId"
           WHERE sk."sourceId" = s.id AND NOT k."isHidden" AND k."createdAt" <= now() - interval '7 days')
