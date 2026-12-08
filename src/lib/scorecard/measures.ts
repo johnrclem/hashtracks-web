@@ -36,7 +36,7 @@ import {
 } from "@/lib/event-filters";
 
 import { MIN_MATURED_PER_BAND, PREDICTION_GATE_MERGED_AT, SENTRY_N1_ISSUE, type MeasureValue, type Values } from "./config";
-import type { CheckStatus } from "./evaluate";
+import type { CheckOutcome } from "./evaluate";
 import { DARK_KENNELS_2026_11, DISPOSITION_LABELS, type DarkDisposition, type DarkKennel } from "./dark-kennels-2026-11";
 
 const HOUR_MS = 3_600_000;
@@ -178,8 +178,9 @@ const COVERAGE_IDS = ["o9_new_kennels_week", "o9_coverage_additions_week"];
 
 /**
  * Prod's additions in the last 7 days: visible, non-listing-only kennels created, and sources first
- * live for a kennel that already existed. A source counts when it is enabled, not an archive, and
- * replaces no other source (a type change isn't new coverage); its first RawEvent is from the window
+ * live for a kennel that already existed. A source counts when it is enabled, not an archive and not
+ * a STATIC_SCHEDULE (a schedule shows no posted run), and replaces no other source (a type change
+ * isn't new coverage); its first RawEvent is from the window
  * (there's no enabledAt column, and ScrapeLog is pruned); and it feeds a visible kennel created
  * before the window (a new kennel's own source is counted with the kennel).
  */
@@ -191,7 +192,7 @@ async function liveAdditions(): Promise<{ kennels: string[]; sources: string[] }
       ORDER BY "kennelCode"`,
     prisma.$queryRaw<Array<{ name: string }>>`
       SELECT s.name FROM "Source" s
-      WHERE s.enabled AND NOT s."archiveOnly"
+      WHERE s.enabled AND NOT s."archiveOnly" AND s.type <> 'STATIC_SCHEDULE'
         AND NOT EXISTS (SELECT 1 FROM "Source" o WHERE o."replacedById" = s.id)
         AND (SELECT min(r."scrapedAt") FROM "RawEvent" r WHERE r."sourceId" = s.id) > now() - interval '7 days'
         AND EXISTS (
@@ -234,24 +235,24 @@ export async function coverageMeasures(github: OpsGithub | null, now: Date): Pro
     const since = new Date(now.getTime() - 7 * DAY_MS);
     const [live, applied] = await Promise.all([
       liveAdditions(),
-      github ? appliedBackfills(github, since).catch((err: unknown) => errText(err)) : Promise.resolve(NO_GITHUB_CREDENTIAL),
+      github ? appliedBackfills(github, since).catch((err: unknown) => ({ error: errText(err) })) : { error: NO_GITHUB_CREDENTIAL },
     ]);
-    const backfills = typeof applied === "string" ? null : applied;
-    const total = live.kennels.length + live.sources.length + (backfills?.numbers.length ?? 0);
+    const read = "error" in applied ? null : applied;
+    const total = live.kennels.length + live.sources.length + (read ? read.numbers.length : 0);
     const parts = [
       `kennels: ${live.kennels.join(", ") || "none"}`,
       `sources: ${live.sources.join(", ") || "none"}`,
-      backfills
-        ? `${BACKFILL_APPLIED_LABEL}: ${backfills.numbers.map((n) => `#${n}`).join(", ") || "none"}${backfills.complete ? "" : " (read capped)"}`
-        : `${BACKFILL_APPLIED_LABEL} PRs not read (${applied as string}): a lower bound`,
+      "error" in applied
+        ? `${BACKFILL_APPLIED_LABEL} PRs not read (${applied.error}): a lower bound`
+        : `${BACKFILL_APPLIED_LABEL}: ${applied.numbers.map((n) => `#${n}`).join(", ") || "none"}${applied.complete ? "" : " (read capped)"}`,
     ];
     return {
       o9_new_kennels_week: { value: live.kennels.length, note: "visible, not listing-only, created in 7 days" },
       o9_coverage_additions_week: {
         value: total,
-        display: `${total} (${live.kennels.length} kennels, ${live.sources.length} sources, ${backfills ? backfills.numbers.length : "?"} backfills)`,
+        display: `${total} (kennels ${live.kennels.length}, sources ${live.sources.length}, backfills ${read ? read.numbers.length : "?"})`,
         note: parts.join("; "),
-        ...(backfills?.complete ? {} : { partial: true }),
+        ...(read?.complete ? {} : { partial: true }),
       },
     };
   });
@@ -692,11 +693,6 @@ async function precisionByTier(where: { horizonBucket: number; snapshotAfter?: D
 
 const pct = (p: number | null) => (p === null ? "—" : `${(p * 100).toFixed(1)}%`);
 
-export interface CheckOutcome {
-  status: CheckStatus;
-  detail: string;
-}
-
 /** "not enough data" while a band has fewer than {@link MIN_MATURED_PER_BAND} HIT + MISS rows. */
 function tooFew(n: number, detail: string): CheckOutcome | null {
   return n < MIN_MATURED_PER_BAND
@@ -710,7 +706,7 @@ export async function horizon180Check(): Promise<CheckOutcome> {
   const tiers = await precisionByTier({ horizonBucket: 180 });
   const n = bandTotal(tiers);
   const parts = Object.entries(tiers).map(([tier, t]) => `${tier} ${pct(t.precision)} (n=${t.n})`);
-  const detail = n ? `matured 180-day snapshots: ${parts.join(", ")}` : "no matured 180-day snapshots yet (expected from 6 Dec)";
+  const detail = `matured 180-day snapshots: ${parts.join(", ") || "none yet"}`;
   return tooFew(n, detail) ?? { status: "passed", detail: `${n} ${detail}` };
 }
 

@@ -114,7 +114,7 @@ export const MEASURES: readonly Measure[] = [
   // O9 Coverage grows
   // v3.4: the onboarding queue now sends history backfills and source-adds (14 days to CP2: 7 history,
   // 2 source-adds, 0 new kennels), so O9 counts all three; new kennels alone is tracked.
-  { id: "o9_coverage_additions_week", objective: "O9", label: "Coverage additions live, 7 days (new visible kennels + sources first live for existing kennels + backfill-applied PRs)", baseline: "—", targets: { CP3: atLeast(2), CP4: atLeast(3) } },
+  { id: "o9_coverage_additions_week", objective: "O9", label: "Coverage additions live, 7 days (new visible kennels + non-schedule sources first live for existing kennels + backfill-applied PRs)", baseline: "—", targets: { CP3: atLeast(2), CP4: atLeast(3) } },
   { id: "o9_new_kennels_week", objective: "O9", label: "New visible kennels created, 7 days", baseline: "0", targets: { CP2: atLeast(2), CP3: tracked, CP4: tracked } },
   { id: "o9_handoff_to_live_median", objective: "O9", label: "Handoff → live median", baseline: "unknown", targets: { CP2: tracked, CP4: tracked } },
   // O10 Safe and stable

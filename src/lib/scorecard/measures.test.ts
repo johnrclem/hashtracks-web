@@ -356,7 +356,7 @@ describe("prediction dated checks (minimum sample per band)", () => {
     mockRows(tiers([1, 2], [2, 3]));
     expect((await horizon180Check()).status).toBe("not enough data");
     mockRows([]);
-    expect(await horizon180Check()).toMatchObject({ status: "not enough data", detail: expect.stringContaining("no matured 180-day snapshots yet") });
+    expect(await horizon180Check()).toMatchObject({ status: "not enough data", detail: expect.stringContaining("snapshots: none yet; 0 matured HIT + MISS") });
   });
 });
 
@@ -400,7 +400,7 @@ describe("coverageMeasures (O9, v3.4)", () => {
     expect(v.o9_new_kennels_week).toEqual({ value: 1, note: "visible, not listing-only, created in 7 days" });
     expect(v.o9_coverage_additions_week).toEqual({
       value: 4,
-      display: "4 (1 kennels, 1 sources, 2 backfills)",
+      display: "4 (kennels 1, sources 1, backfills 2)",
       note: "kennels: lagos-h3; sources: Barbados Bike H3 Hareline; backfill-applied: #3216, #3305",
     });
   });
@@ -408,7 +408,7 @@ describe("coverageMeasures (O9, v3.4)", () => {
   it("is a lower bound, never a miss, when the backfill labels can't be read", async () => {
     mockLive([], ["Basel-Stadt H3 Hareline"]);
     const offline = await coverageMeasures(null, NOW);
-    expect(offline.o9_coverage_additions_week).toMatchObject({ value: 1, partial: true, display: "1 (0 kennels, 1 sources, ? backfills)" });
+    expect(offline.o9_coverage_additions_week).toMatchObject({ value: 1, partial: true, display: "1 (kennels 0, sources 1, backfills ?)" });
     expect(offline.o9_coverage_additions_week.note).toContain("backfill-applied PRs not read");
 
     mockLive([], []);

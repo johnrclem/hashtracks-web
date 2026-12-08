@@ -27,11 +27,14 @@ export interface ScoreRow {
  */
 export type CheckStatus = "passed" | "failed" | "not enough data" | "not available" | "manual";
 
-export interface DatedCheckResult {
-  id: string;
-  title: string;
+export interface CheckOutcome {
   status: CheckStatus;
   detail: string;
+}
+
+export interface DatedCheckResult extends CheckOutcome {
+  id: string;
+  title: string;
 }
 
 export interface Scorecard {
@@ -155,13 +158,8 @@ const CHECK_MARK: Record<CheckStatus, string> = {
   manual: "📝 manual",
 };
 
-const CHECK_TAG: Record<CheckStatus, string> = {
-  passed: "ok",
-  failed: "FAIL",
-  "not enough data": "not enough data",
-  "not available": "not available",
-  manual: "manual",
-};
+/** The plain-text tag of a check; the statuses not listed here stand as they are. */
+const CHECK_TAG: Partial<Record<CheckStatus, string>> = { passed: "ok", failed: "FAIL" };
 
 function tableRow(r: ScoreRow): string {
   const guard = r.guardrail ? " *(guardrail)*" : "";
@@ -222,7 +220,7 @@ export function renderText(card: Scorecard, issueUrl: string | null): string {
     "",
     ...lines,
     "",
-    ...card.datedChecks.map((c) => `[${CHECK_TAG[c.status]}] ${c.title}: ${c.detail}`),
+    ...card.datedChecks.map((c) => `[${CHECK_TAG[c.status] ?? c.status}] ${c.title}: ${c.detail}`),
     "",
     issueUrl ? `Checkpoint issue: ${issueUrl}` : "The checkpoint issue could not be filed; see the run's summary.",
     "Review: open a session with docs/ops/checkpoint-review-prompt.md.",
