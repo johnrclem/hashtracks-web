@@ -41,12 +41,6 @@ const FETCH_CONCURRENCY = 3;
 /** A run number in a card label ("724", "AGM 725 / 726"). */
 const RUN_NO_RE = /\b\d{3,4}\b/g;
 
-/**
- * The day list and year at the end of a detail header: "30/31 Jan 2027",
- * "Sun 13 Dec 2026", or a weekend across a month end, "31 Jan/1 Feb 2027".
- */
-const DETAIL_DATES_RE = /(\d{1,2}(?:\s+[A-Za-z]{3,9}\.?)?(?:\s*[/&]\s*\d{1,2}(?:\s+[A-Za-z]{3,9}\.?)?)*)\s+(\d{4})\s*$/;
-const DAY_PART_RE = /^(\d{1,2})(?:\s+([A-Za-z]{3,9})\.?)?$/;
 
 export interface WeekendCard {
   /** Detail page path, e.g. "/hash_weekends/590-Dec-2026-The%20Barn%20Coffee". */
@@ -88,14 +82,18 @@ function cleanText(text: string): string {
  */
 export function splitHareList(text: string | undefined): string | undefined {
   if (!text) return text;
-  let out = "";
+  const out: string[] = [];
   let quotes = 0;
-  for (const part of text.split(/(,?\s+and\s+)/i)) {
-    const isSeparator = /^,?\s+and\s+$/i.test(part);
-    out += isSeparator && quotes % 2 === 0 ? ", " : part;
-    if (!isSeparator) quotes += (part.match(/['‘’]/g) ?? []).length;
+  for (const word of text.split(/\s+/)) {
+    if (word.toLowerCase() === "and" && quotes % 2 === 0 && out.length > 0) {
+      const last = out.length - 1;
+      out[last] = out[last].endsWith(",") ? out[last] : `${out[last]},`;
+      continue;
+    }
+    out.push(word);
+    quotes += (word.match(/['‘’]/g) ?? []).length;
   }
-  return out;
+  return out.join(" ");
 }
 
 /** Parse the weekend cards of an upcoming or archive page. */
@@ -126,30 +124,54 @@ export function parseWeekendCards($: CheerioAPI): WeekendCard[] {
   return cards;
 }
 
+interface DayGroup {
+  day: number;
+  month?: number;
+}
+
+const isDaySeparator = (token: string | undefined): boolean => token === "/" || token === "&";
+
+/**
+ * The ride days just before the year, read backwards: "30 / 31 Jan",
+ * "31 Jan / 1 Feb", "13 Dec". Stops at the first token that is not part of
+ * the day list ("Petchaburi,", "Sun"); undefined when the list is malformed.
+ */
+function trailingDayGroups(tokens: string[]): DayGroup[] | undefined {
+  const groups: DayGroup[] = [];
+  let i = tokens.length - 1;
+  for (;;) {
+    const month = monthFromName(tokens[i]?.replace(/\.$/, "") ?? "");
+    if (month !== undefined) i--;
+    if (!/^\d{1,2}$/.test(tokens[i] ?? "")) return undefined;
+    groups.unshift({ day: Number.parseInt(tokens[i], 10), month });
+    i--;
+    if (!isDaySeparator(tokens[i])) return groups;
+    i--;
+  }
+}
+
 /**
  * "30/31 Jan 2027" → ["2027-01-30", "2027-01-31"]; "31 Jan/1 Feb 2027" and
  * "31 Dec/1 Jan 2028" cross the month or year end. [] when any day is unreadable.
  */
 export function parseDetailDates(header: string): string[] {
-  const m = DETAIL_DATES_RE.exec(cleanText(header));
-  if (!m) return [];
-  const parts = m[1].split(/\s*[/&]\s*/);
-  let year = Number.parseInt(m[2], 10);
-  let month: number | undefined;
-  const dates: string[] = [];
+  const tokens = cleanText(header).replace(/[/&]/g, " $& ").split(/\s+/);
+  const yearToken = tokens.pop() ?? "";
+  if (!/^\d{4}$/.test(yearToken)) return [];
+  const groups = trailingDayGroups(tokens);
+  if (!groups || groups.at(-1)?.month === undefined) return [];
+
   // Walk back from the last day, which always carries the month; an earlier
   // day takes the month of the day after it unless it names its own.
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const part = DAY_PART_RE.exec(parts[i]);
-    if (!part) return [];
-    if (part[2] !== undefined) {
-      const named = monthFromName(part[2]);
-      if (named === undefined) return [];
-      if (month !== undefined && named > month) year -= 1;
-      month = named;
+  let year = Number.parseInt(yearToken, 10);
+  let month = 0;
+  const dates: string[] = [];
+  for (const group of [...groups].reverse()) {
+    if (group.month !== undefined) {
+      if (month !== 0 && group.month > month) year -= 1;
+      month = group.month;
     }
-    if (month === undefined) return [];
-    const date = isoDate(year, month, Number.parseInt(part[1], 10));
+    const date = isoDate(year, month, group.day);
     if (!date) return [];
     dates.push(date);
   }

@@ -41,12 +41,8 @@ const SATURDAY = 6;
 
 const QUOTES = `'"‘’“”`;
 
-/** "BH3 run no 2541 on 12 December at 1630 hrs" (year and time optional). */
-const RUN_HEADER_RE =
-  /^BH3\s+run\s+no\.?\s*(\d{3,5})\s+on\s+(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?(?:\s+(\d{4}))?(?:\s+at\s+(\d{1,2})[:.]?(\d{2})\s*hrs?)?/i;
-
-/** "27 Feb 2027: Vichai Senator Annual Snakehead run" (year required). */
-const FUTURE_EVENT_RE = /^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?\s+(\d{4})\s*:\s*(.+)$/;
+/** "BH3 run no 2541 on …": the run number and the text after "on". */
+const RUN_PREFIX_RE = /^BH3\s+run\s+no\.?\s*(\d{3,5})\s+on\s+(\S.*)$/i;
 
 /** Lines after a header that still belong to it; the page puts 3–4 there. */
 const MAX_BLOCK_LINES = 8;
@@ -87,6 +83,59 @@ function cleanValue(value: string | undefined): string | undefined {
   return stripPlaceholder(unquoted);
 }
 
+/** Value of a "Label: value" line when its label is one of `labels` (lower case). */
+function labelValue(line: string, labels: readonly string[]): string | undefined {
+  const colon = line.indexOf(":");
+  if (colon < 0 || !labels.includes(line.slice(0, colon).trim().toLowerCase())) return undefined;
+  return cleanValue(line.slice(colon + 1));
+}
+
+interface DayMonth {
+  day: number;
+  month: number;
+  year?: number;
+  /** Index of the first token after the date. */
+  next: number;
+}
+
+/** "12 December", "12th Dec.", "4 March 2028" at the start of `tokens`. */
+function readDayMonth(tokens: string[]): DayMonth | undefined {
+  const day = /^(\d{1,2})(?:st|nd|rd|th)?$/i.exec(tokens[0] ?? "");
+  const month = tokens[1] ? monthFromName(tokens[1].replace(/\.$/, "")) : undefined;
+  if (!day || month === undefined) return undefined;
+  const year = /^\d{4}$/.test(tokens[2] ?? "") ? Number.parseInt(tokens[2], 10) : undefined;
+  return { day: Number.parseInt(day[1], 10), month, year, next: year === undefined ? 2 : 3 };
+}
+
+/** "1630", "1630hrs", "16:30" → "16:30". */
+function readClock(token: string | undefined): string | undefined {
+  const m = /^(\d{1,2})[:.]?(\d{2})(?:hrs?)?$/i.exec(token ?? "");
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return undefined;
+  return `${m[1].padStart(2, "0")}:${m[2]}`;
+}
+
+interface RunHeader {
+  runNumber: number;
+  date: string;
+  startTime?: string;
+}
+
+/** "BH3 run no 2541 on 12 December at 1630 hrs" (year and time optional). */
+function parseRunHeader(line: string, now: Date): RunHeader | undefined {
+  const m = RUN_PREFIX_RE.exec(line);
+  if (!m) return undefined;
+  const tokens = m[2].split(/\s+/);
+  const when = readDayMonth(tokens);
+  if (!when) return undefined;
+  const date =
+    when.year === undefined
+      ? inferYearClosestToPublish(when.day, when.month, now.toISOString(), SATURDAY)
+      : isoDate(when.year, when.month, when.day);
+  if (!date) return undefined;
+  const startTime = tokens[when.next]?.toLowerCase() === "at" ? readClock(tokens[when.next + 1]) : undefined;
+  return { runNumber: Number.parseInt(m[1], 10), date, startTime };
+}
+
 /**
  * Parse the home page's run blocks. Each block starts at a "BH3 run no …"
  * header; Hare and Location are read only from the lines up to the next
@@ -95,35 +144,24 @@ function cleanValue(value: string | undefined): string | undefined {
 export function parseHomeRuns(lines: string[], now: Date, sourceUrl: string): RawEventData[] {
   const events: RawEventData[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const m = RUN_HEADER_RE.exec(lines[i]);
-    if (!m) continue;
-    const [, runNo, dayStr, monthWord, yearStr, hh, mm] = m;
-    const month = monthFromName(monthWord);
-    if (month === undefined) continue;
-    const day = Number.parseInt(dayStr, 10);
-    const date = yearStr
-      ? isoDate(Number.parseInt(yearStr, 10), month, day)
-      : inferYearClosestToPublish(day, month, now.toISOString(), SATURDAY);
-    if (!date) continue;
+    const header = parseRunHeader(lines[i], now);
+    if (!header) continue;
 
     let hares: string | undefined;
     let location: string | undefined;
-    for (let j = i + 1; j < lines.length && j <= i + MAX_BLOCK_LINES; j++) {
-      if (RUN_HEADER_RE.test(lines[j])) break;
-      hares ??= cleanValue(/^Hares?\s*:\s*(.+)$/i.exec(lines[j])?.[1]);
-      location ??= cleanValue(/^Location\s*:\s*(.+)$/i.exec(lines[j])?.[1]);
+    for (const line of lines.slice(i + 1, i + 1 + MAX_BLOCK_LINES)) {
+      if (RUN_PREFIX_RE.test(line)) break;
+      hares ??= labelValue(line, ["hare", "hares"]);
+      location ??= labelValue(line, ["location"]);
     }
 
-    const startTime =
-      hh !== undefined && Number(hh) < 24 && Number(mm) < 60 ? `${hh.padStart(2, "0")}:${mm}` : undefined;
-
     events.push({
-      date,
+      date: header.date,
       kennelTags: [KENNEL_TAG],
-      runNumber: Number.parseInt(runNo, 10),
+      runNumber: header.runNumber,
       hares: normalizeHaresField(hares),
       location,
-      startTime,
+      startTime: header.startTime,
       sourceUrl,
     });
   }
@@ -131,24 +169,26 @@ export function parseHomeRuns(lines: string[], now: Date, sourceUrl: string): Ra
 }
 
 /**
- * Parse /future-events rows that carry an explicit year. The title is the
- * row's first sentence; "Run No 2555 'Nowroz Run" also yields its run number.
+ * Parse /future-events rows that carry an explicit year ("27 Feb 2027:
+ * Vichai Senator Annual Snakehead run"). The title is the row's first
+ * sentence; "Run No 2555 'Nowroz Run" also yields its run number.
  */
 export function parseFutureEvents(lines: string[], sourceUrl: string): RawEventData[] {
   const events: RawEventData[] = [];
   for (const line of lines) {
-    const m = FUTURE_EVENT_RE.exec(line);
-    if (!m) continue;
-    const [, dayStr, monthWord, yearStr, rest] = m;
-    const month = monthFromName(monthWord);
-    if (month === undefined) continue;
-    const date = isoDate(Number.parseInt(yearStr, 10), month, Number.parseInt(dayStr, 10));
-    if (!date) continue;
+    const colon = line.indexOf(":");
+    if (colon < 0) continue;
+    const tokens = line.slice(0, colon).trim().split(/\s+/);
+    const when = readDayMonth(tokens);
+    // The whole text before the colon must be the date, and it must carry a year.
+    if (when?.year === undefined || tokens.length !== when.next) continue;
+    const date = isoDate(when.year, when.month, when.day);
+    const text = line.slice(colon + 1).trim();
+    if (!date || !text) continue;
 
-    const text = rest.trim();
-    const runMatch = /^Run\s+No\.?\s*(\d{3,5})\s*/i.exec(text);
-    const afterRun = runMatch ? text.slice(runMatch[0].length) : text;
-    const firstSentence = afterRun.split(/\.\s/)[0].replace(/\.$/, "");
+    const runMatch = /^Run\s+No\.?\s*(\d{3,5})\b/i.exec(text);
+    const afterRun = runMatch ? text.slice(runMatch[0].length).trim() : text;
+    const firstSentence = afterRun.split(". ")[0].replace(/\.$/, "");
     const title = trimEdgeChars(firstSentence, ` ${QUOTES}`) || undefined;
 
     events.push({
