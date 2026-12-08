@@ -214,6 +214,18 @@ describe("parseTrailPost", () => {
     });
   });
 
+  it("clears hares for a placeholder Hare line and leaves them alone when there is none", () => {
+    const tbd = parseTrailPost(post({ title: "CHHH Trail #722", date: "2026-12-10T09:00:00-05:00", content: "<p>Date: 20 Dec 2026<br>Hare: TBD</p>" }));
+    const none = parseTrailPost(post({ title: "CHHH Trail #722", date: "2026-12-10T09:00:00-05:00", content: "<p>Date: 20 Dec 2026</p>" }));
+    expect(tbd.kind === "event" && tbd.event.hares).toBeNull();
+    expect(none.kind === "event" && none.event.hares).toBeUndefined();
+  });
+
+  it("keeps a two-digit year written in the Date line", () => {
+    const parsed = parseTrailPost(post({ title: "CHHH Trail #696", date: "2026-01-02T09:00:00-05:00", content: "<p>Date: 3 Jan 27</p>" }));
+    expect(parsed.kind === "event" && parsed.event.date).toBe("2027-01-03");
+  });
+
   it("puts a year-less January date posted in late December into the next year", () => {
     const parsed = parseTrailPost(post({ title: "CHHH Trail #722", date: "2026-12-28T09:00:00-05:00", content: "<p>Date: Sunday, January 3</p>" }));
     expect(parsed.kind === "event" && parsed.event.date).toBe("2027-01-03");
@@ -307,6 +319,14 @@ describe("parseHarelineWidget", () => {
     });
   });
 
+  it("reports a widget with no dated rows", () => {
+    const html = '<aside class="widget"><h3 class="widget-title">2026 Hareline</h3><ul><li>Coming soon</li></ul></aside>';
+    expect(parseHarelineWidget(cheerio.load(html), "2026-12-08", url)).toEqual({
+      events: [],
+      problem: "the 2026 hareline widget has no dated rows",
+    });
+  });
+
   it("reports a missing widget", () => {
     expect(parseHarelineWidget(cheerio.load(widgetHtml("Archives")), "2026-12-08", url).problem).toBe(
       'no "YYYY Hareline" widget on the home page',
@@ -344,6 +364,7 @@ describe("CvilleH3Adapter.fetch", () => {
       ["2026-12-22", undefined, "Boozy Lights Walk"],
     ]);
     expect(result.structureHash).toBe("hash");
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
   });
 
   it("lets a trail post win over the widget row for the same date", async () => {
@@ -367,6 +388,7 @@ describe("CvilleH3Adapter.fetch", () => {
     } as never);
     const result = await new CvilleH3Adapter().fetch(source, { days: 1095 });
     expect(result.errors).toEqual(["HTTP 429: Too Many Requests"]);
+    expect(result.pagination?.kennelPageFetchErrors).toBe(1);
     expect(result.events.map((e) => e.date)).toEqual(["2026-09-03", "2026-11-15"]);
   });
 
@@ -391,7 +413,7 @@ describe("CvilleH3Adapter.fetch", () => {
     expect(fetchHTMLPage).toHaveBeenCalledWith("https://cvillehash.com/", { useResidentialProxy: true });
   });
 
-  it("records an unreadable Date line and a stale widget as parse errors only", async () => {
+  it("records an unreadable Date line and a stale widget as parse errors, and holds reconcile for the widget", async () => {
     const bad = post({ ID: 9, title: "CHHH Trail #720", content: "<p>Date: TBD soon</p>" });
     vi.mocked(fetchWordPressComPosts).mockResolvedValue({ ...okPosts, posts: [bad, TRAIL_719] });
     vi.mocked(fetchHTMLPage).mockResolvedValue(homePage(widgetHtml("2025 Hareline")) as never);
@@ -401,6 +423,8 @@ describe("CvilleH3Adapter.fetch", () => {
       'unreadable Date line "TBD soon"',
       "the hareline widget is still for 2025",
     ]);
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: "the hareline widget is still for 2025" });
+    expect(result.diagnosticContext).toMatchObject({ kennelPagesStopReason: "the hareline widget is still for 2025" });
     expect(result.events.map((e) => e.date)).toEqual(["2026-11-15"]);
   });
 });

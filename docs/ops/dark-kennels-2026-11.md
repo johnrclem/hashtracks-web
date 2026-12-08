@@ -4,8 +4,10 @@ Plan v3.3, WS5 and objective O7. Every kennel that went dark gets a recorded dis
 as possible move back to live.
 
 The data behind this page is `src/lib/scorecard/dark-kennels-2026-11.ts`. The weekly scorecard
-counts from it (`o7_dark_dispositions`, `o7_dark_to_live`). The table at the bottom is generated
-from the same data, and a test checks that every kennel appears here.
+counts from it (`o7_dark_dispositions`, `o7_dark_to_live`). The table at the bottom was generated
+from the same data on 2 Dec, and a test checks that every kennel appears here with its disposition.
+Since then the Evidence column is kept here by hand as kennels are fixed; the data file's `note`
+still holds the 2 Dec finding.
 
 ## The cohort
 
