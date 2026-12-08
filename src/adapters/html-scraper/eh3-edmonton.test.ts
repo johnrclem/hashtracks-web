@@ -431,6 +431,22 @@ describe("pageBlocks + groupEventBlocks", () => {
     ]);
   });
 
+  it("does not take a date from prose far below a header that has none", () => {
+    const groups = groupEventBlocks(
+      [["Snash#293 – TBA"], ["Location: TBA"], ["ONON: TBA"], ["NOTES: Bring lights"], ["Updated Jan 5, 2027 by the GM"]],
+      "snash-eh3",
+    );
+    expect(parseEh3EventBlock(groups[0], "snash-eh3", "18:30")?.date).toBeUndefined();
+  });
+
+  it("keeps a run's own fields when a following paragraph repeats a label", () => {
+    const groups = groupEventBlocks(
+      [["BASH#881- Millwoods Trails"], ["Tues, Oct 13 2026 6:30pm"], ["LOCATION: 35Ave & 36 St"], ["Location: changes in winter, see Facebook"]],
+      "bash-eh3",
+    );
+    expect(parseEh3EventBlock(groups[0], "bash-eh3", "18:30")?.location).toBe("35Ave & 36 St");
+  });
+
   it("starts a new event at each header and caps what one event absorbs", () => {
     const blocks = [["SNASH #1 – A"], ["Tuesday, Dec 1, 2026"], ["SNASH #2 – B"], ...Array.from({ length: 20 }, (_, i) => [`line ${i}`])];
     const groups = groupEventBlocks(blocks, "snash-eh3");

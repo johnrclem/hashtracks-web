@@ -55,6 +55,9 @@ const HEADER_PATTERNS: Record<string, RegExp[]> = {
   ],
 };
 
+/** Lines below a header searched for the run's date when the header has none. */
+const DATE_SEARCH_LINES = 3;
+
 /**
  * Parse EH3 seasonal start time: Monday → 18:30 (summer), Saturday → 14:00 (winter).
  */
@@ -219,8 +222,10 @@ export function parseEh3EventBlock(
     const line = lines[i].trim();
     if (!line) continue;
 
-    // Try to parse date from body lines (for kennels with date on next line)
-    if (!headerDate) {
+    // Try to parse date from body lines (for kennels with date on next line).
+    // Only just below the header: later lines may be prose absorbed from the
+    // paragraphs that follow, and a date there is not this run's.
+    if (!headerDate && i <= DATE_SEARCH_LINES) {
       const d = parseDate(line);
       if (d) {
         headerDate = d;
@@ -235,6 +240,7 @@ export function parseEh3EventBlock(
     // rather than "Hare(s):" — accept hostess/host variants so the hare isn't
     // dropped. Order: try the explicit hare labels first, then the hostess forms.
     const h = extractField(line, "Hares?", "Hare", "Hostess(?: and hare)?", "Host");
+    // Last value wins here: OSH3 lists "Hostess:" before "Hares:", and the hare is wanted.
     if (h) { hares = h; continue; }
 
     // Scribe credit (#1046) — no typed column, so fold into the description.
@@ -246,6 +252,8 @@ export function parseEh3EventBlock(
     // other six EH3 pages use "Location"/"Start", so this is purely additive.
     const loc = extractField(line, "Location", "Start", "Address");
     if (loc) {
+      // First value wins: a later line may come from a following paragraph.
+      if (location !== undefined) continue;
       locationUrl = extractMapUrl(line);
       // Strip trailing "(<map url>)" or stray "(" left after the URL was extracted
       // (e.g. "Gold Bar … NW (https://maps.app.goo.gl/…)" → "Gold Bar … NW")
@@ -258,7 +266,7 @@ export function parseEh3EventBlock(
 
     // "On on", "ONON" (BASH/SNASH), "On-On" (RASH), "ON IN".
     const oo = extractField(line, "On[\\s-]*On", "ON IN");
-    if (oo) { onOn = oo; continue; }
+    if (oo) { onOn ??= oo; continue; }
 
     const hc = extractField(line, "Hash Cash");
     if (hc) { continue; } // noted but not stored in RawEventData
@@ -313,15 +321,15 @@ export function parseEh3EventBlock(
   };
 }
 
-/** Block elements whose text is read as one block of lines. */
-const BLOCK_SELECTOR = "p, div, li, h1, h2, h3, h4, h5, h6";
+/** Block elements whose text is read as one block of lines (BASH/SNASH use <p>, RASH <div>). */
+const BLOCK_SELECTOR = "p, div";
 
 /** A header plus its field lines; caps how much trailing page text one event can absorb. */
 const MAX_EVENT_LINES = 12;
 
 /**
- * Text lines of each leaf block (a `<p>`, `<div>`, `<li>` or heading with no
- * block inside it), in page order. `<br>` becomes a line break. RASH's page is
+ * Text lines of each leaf block (a `<p>` or `<div>` with no `<p>`/`<div>`
+ * inside it), in page order. `<br>` becomes a line break. RASH's page is
  * built from `<div>`s, the others from `<p>`s.
  */
 export function pageBlocks($: CheerioAPI): string[][] {
