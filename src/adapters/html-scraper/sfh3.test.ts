@@ -305,6 +305,12 @@ describe("SFH3Adapter.fetch", () => {
     ["^FHAC-U", "fhac-u"],
     ["^Marin H3", "marinh3"],
   ];
+  // Cleanup runs even when an assertion fails, so no spy or fake clock leaks into the next test.
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   const HARELINE_URL = "https://www.sfh3.com/runs?kennels=all";
   // A run page with no fields: enrichment accepts it and changes nothing.
   const EMPTY_RUN_PAGE = '<html><body><label for="run_day_date">When</label></body></html>';
@@ -365,8 +371,6 @@ describe("SFH3Adapter.fetch", () => {
     const marinEvent = result.events[4];
     expect(marinEvent.kennelTags[0]).toBe("marinh3");
     expect(marinEvent.runNumber).toBe(292);
-
-    vi.restoreAllMocks();
   });
 
   it("skips rows matching skipPatterns", async () => {
@@ -424,8 +428,6 @@ describe("SFH3Adapter.fetch", () => {
       skippedPattern: 2,
       enrichmentFailures: 0,
     });
-
-    vi.restoreAllMocks();
   });
 
   it("applies skipPatterns to class-based rows with empty title cells", async () => {
@@ -476,8 +478,6 @@ describe("SFH3Adapter.fetch", () => {
       skippedPattern: 1,
       enrichmentFailures: 0,
     });
-
-    vi.restoreAllMocks();
   });
 
   it("emits all rows when no skipPatterns configured", async () => {
@@ -492,9 +492,7 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
@@ -507,8 +505,6 @@ describe("SFH3Adapter.fetch", () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0].kennelTags[0]).toBe("sfh3");
     expect(result.diagnosticContext).toMatchObject({ skippedPattern: 0 });
-
-    vi.restoreAllMocks();
   });
 
   it("uses default kennel tag for unrecognized titles", async () => {
@@ -523,9 +519,7 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
@@ -536,8 +530,6 @@ describe("SFH3Adapter.fetch", () => {
 
     expect(result.events).toHaveLength(1);
     expect(result.events[0].kennelTags[0]).toBe("sfh3");
-
-    vi.restoreAllMocks();
   });
 
   it("records parse error for unparseable dates", async () => {
@@ -552,9 +544,7 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
@@ -566,8 +556,6 @@ describe("SFH3Adapter.fetch", () => {
     expect(result.events).toHaveLength(0);
     expect(result.errorDetails?.parse).toHaveLength(1);
     expect(result.errorDetails!.parse![0].field).toBe("date");
-
-    vi.restoreAllMocks();
   });
 
   it("returns fetch error on network failure", async () => {
@@ -584,8 +572,6 @@ describe("SFH3Adapter.fetch", () => {
     expect(result.events).toHaveLength(0);
     expect(result.errors).toHaveLength(1);
     expect(result.errorDetails?.fetch).toHaveLength(1);
-
-    vi.restoreAllMocks();
   });
 
   it("returns fetch error on HTTP error", async () => {
@@ -601,8 +587,6 @@ describe("SFH3Adapter.fetch", () => {
 
     expect(result.events).toHaveLength(0);
     expect(result.errorDetails?.fetch?.[0].status).toBe(404);
-
-    vi.restoreAllMocks();
   });
 
   it("propagates detail-page enrichment failures into errors + errorDetails (#502 codex review)", async () => {
@@ -640,9 +624,6 @@ describe("SFH3Adapter.fetch", () => {
     expect(fetchEntry?.message).toContain("HTTP 500");
     // Diagnostic counters are populated
     expect(result.diagnosticContext?.enrichmentFailures).toBeGreaterThan(0);
-
-    vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 });
 
