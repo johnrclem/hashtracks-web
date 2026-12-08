@@ -3,6 +3,7 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
 import { safeFetch } from "../safe-fetch";
+import { cleanOnAfterCell, extractMoonName, headerMatches } from "./row-fields";
 
 /**
  * Titles starting with these verbs are instructions/notes, not event names.
@@ -102,6 +103,35 @@ export interface GoogleSheetsConfig {
      * should be routed via its own source row.
      */
     group?: number;
+    /**
+     * Optional column index for the post-run on-after venue ("On-After" /
+     * "On-On" on Summit, "Bash" on Wanchai) → `RawEventData.onAfter` (#2711).
+     * Once configured the adapter OWNS the field: a blank or placeholder cell
+     * ("?", "tba") emits an explicit `null`, so a venue the hares later delete
+     * is cleared rather than inherited. Unconfigured → `undefined`.
+     */
+    onAfter?: number;
+    /**
+     * Optional column index for a free-text Notes cell whose moon name
+     * ("Wolf Moon") becomes the event's `eventLabel` badge (#2336). Applies only
+     * to rows resolved to `kennelTagRules.numericSpecialTag` (the full-moon
+     * kennel): the same Notes column on the host kennel's rows holds directions
+     * and jokes. An sfm row whose Notes names no moon emits `null`.
+     */
+    moonName?: number;
+  };
+  /**
+   * Header labels that vouch for an optional column (case and punctuation are
+   * ignored: "On-After", "ON-on" and "on after" are one label). Season tabs of
+   * one sheet are not laid out alike: Summit's 2009-10 tab has "Photos" where
+   * 2012-26 have the on-on column, so a bare index would fill `onAfter` with
+   * photo links across years of history. A tab whose header row (the row above
+   * the data) does not carry an accepted label at the column's index loses that
+   * column for its rows (`undefined`: preserve whatever is stored).
+   */
+  columnHeaders?: {
+    onAfter?: string[];
+    moonName?: string[];
   };
   /**
    * Required group-cell value(s) for rows to be ingested when `columns.group`
@@ -729,6 +759,46 @@ function resolveDescription(row: string[], config: GoogleSheetsConfig): string |
   return writeUp.substring(0, 2000) || null;
 }
 
+/** Resolve the on-after venue for a sheet row. Tri-state like `resolveDescription`:
+ *  an unconfigured column → `undefined` (preserve); a configured cell that is
+ *  blank or a placeholder → `null` (clear a stale venue, #2237); otherwise the
+ *  cleaned venue text. */
+function resolveOnAfter(row: string[], config: GoogleSheetsConfig): string | null | undefined {
+  const idx = config.columns.onAfter;
+  if (idx == null) return undefined;
+  return cleanOnAfterCell(row[idx]) ?? null;
+}
+
+/** Resolve the moon-name badge for a row of the full-moon kennel (#2336). Rows
+ *  of any other kennel, or a sheet without the column, stay `undefined`; an
+ *  sfm row whose Notes names no moon is an explicit `null`. */
+function resolveMoonLabel(row: string[], config: GoogleSheetsConfig, kennelTag: string): string | null | undefined {
+  const idx = config.columns.moonName;
+  const moonKennel = config.kennelTagRules.numericSpecialTag;
+  if (idx == null || !moonKennel || kennelTag !== moonKennel) return undefined;
+  return extractMoonName(row[idx]);
+}
+
+/** Drop the optional columns whose header, in this tab, isn't one the source
+ *  config vouches for (see `GoogleSheetsConfig.columnHeaders`). Returns the
+ *  config unchanged when nothing needs dropping. */
+function guardColumnsByHeader(config: GoogleSheetsConfig, header: string[]): GoogleSheetsConfig {
+  const guards = config.columnHeaders;
+  if (!guards) return config;
+  const columns = { ...config.columns };
+  let changed = false;
+  for (const key of ["onAfter", "moonName"] as const) {
+    const idx = columns[key];
+    const accepted = guards[key];
+    if (idx == null || !accepted || accepted.length === 0) continue;
+    if (!headerMatches(header[idx], accepted)) {
+      columns[key] = undefined;
+      changed = true;
+    }
+  }
+  return changed ? { ...config, columns } : config;
+}
+
 /** Build a RawEventData from a sheet row. Returns null if the row should be skipped.
  *
  * `eventLabel` (#1624) is surfaced by `processRows` when the Group cell matched
@@ -770,6 +840,10 @@ export function buildEventFromSheetRow(
   }
 
   const description = resolveDescription(row, config);
+  const onAfter = resolveOnAfter(row, config);
+  // A Group-column label (shared sheets) outranks the moon name; the two never
+  // share a source today.
+  const label = eventLabel === undefined ? resolveMoonLabel(row, config, resolved.kennelTag) : eventLabel;
   // #923: prefer an explicit startTime cell when configured, fall back to
   // day-of-week inference. Cell may be "HH:MM", "H:MM am/pm", or empty/TBD.
   const startTimeCell = config.columns.startTime == null ? undefined : row[config.columns.startTime];
@@ -781,7 +855,8 @@ export function buildEventFromSheetRow(
     runNumber: resolved.runNumber,
     title,
     description,
-    eventLabel,
+    eventLabel: label,
+    onAfter,
     hares,
     location,
     locationStreet,
@@ -921,7 +996,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         sampleRows = rows.slice(0, 10);
       }
 
-      const processed = this.processRows(rows, config, { sourceUrl: source.url, minISO, maxISO, today: now, groupFilterSet, section: tabName });
+      const processed = this.processRows(rows, guardColumnsByHeader(config, rows[0]), { sourceUrl: source.url, minISO, maxISO, today: now, groupFilterSet, section: tabName });
       // Tabs are processed newest-first. Season tabs often overlap: Summit H3
       // left stale copies of the new season's first runs at the bottom of the
       // previous tab (#2332), and emitting both made the older copy's fields
@@ -1069,7 +1144,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const sampleRows = rows.slice(0, 10);
     const groupFilterSet = normalizeGroupFilter(config.groupFilter);
 
-    const processed = this.processRows(rows, config, { sourceUrl, minISO, maxISO, today, groupFilterSet });
+    const processed = this.processRows(rows, guardColumnsByHeader(config, rows[0]), { sourceUrl, minISO, maxISO, today, groupFilterSet });
     events.push(...processed.events);
     errors.push(...processed.errors);
     const errorDetails: ErrorDetails = {};
