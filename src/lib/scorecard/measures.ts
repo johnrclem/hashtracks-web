@@ -221,13 +221,20 @@ async function appliedBackfills(github: OpsGithub, since: Date): Promise<{ numbe
     github.pullsUpdatedSince(since),
   ]);
   const appliedAt = new Map(
-    pulls.map((pr) => [pr.number, pr.labeled.filter((e) => e.label === BACKFILL_APPLIED_LABEL).at(-1)?.createdAt]),
+    pulls.map((pr) => [pr.number, pr.labeled.findLast((e) => e.label === BACKFILL_APPLIED_LABEL)?.createdAt]),
   );
   const numbers = labelled
     .filter((i) => i.pull?.mergedAt && (appliedAt.get(i.number) ?? new Date(0)) >= since)
     .map((i) => i.number)
     .sort((a, b) => a - b);
   return { numbers, complete: labelled.length < APPLIED_READ_LIMIT && pulls.length < PULL_SEARCH_LIMIT };
+}
+
+/** "backfill-applied: #a, #b", or "none", flagged when the read hit its cap. */
+function appliedNote(read: { numbers: number[]; complete: boolean }): string {
+  const list = read.numbers.map((n) => "#" + n).join(", ") || "none";
+  const capped = read.complete ? "" : " (read capped)";
+  return `${BACKFILL_APPLIED_LABEL}: ${list}${capped}`;
 }
 
 /**
@@ -247,9 +254,7 @@ export async function coverageMeasures(github: OpsGithub | null, now: Date): Pro
     const parts = [
       `kennels: ${live.kennels.join(", ") || "none"}`,
       `sources: ${live.sources.join(", ") || "none"}`,
-      "error" in applied
-        ? `${BACKFILL_APPLIED_LABEL} PRs not read (${applied.error}): a lower bound`
-        : `${BACKFILL_APPLIED_LABEL}: ${applied.numbers.map((n) => `#${n}`).join(", ") || "none"}${applied.complete ? "" : " (read capped)"}`,
+      "error" in applied ? `${BACKFILL_APPLIED_LABEL} PRs not read (${applied.error}): a lower bound` : appliedNote(applied),
     ];
     return {
       o9_new_kennels_week: { value: live.kennels.length, note: "visible, not listing-only, created in 7 days" },
