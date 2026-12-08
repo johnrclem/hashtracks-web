@@ -70,6 +70,8 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   AucklandHussiesAdapter: ["Auckland Hussies Run List"],
   BFMAdapter: ["BFM Website"],
   BaliHash2Adapter: ["Bali Hash 2 Website"],
+  BangkokBikersAdapter: ["Bangkok Bikers Website"],
+  BangkokH3Adapter: ["Bangkok H3 Website"],
   BangkokHashAdapter: ["Bangkok Full Moon Hash", "Bangkok Thursday Hash", "Siam Sunday Hash"],
   BangkokMondayHashAdapter: ["Bangkok Monday H3 Hareline"],
   BarnesHashAdapter: ["Barnes Hash Hare Line"],
