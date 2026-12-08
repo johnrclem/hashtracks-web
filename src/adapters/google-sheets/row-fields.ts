@@ -100,11 +100,13 @@ function trailingName(token: string): string {
  */
 export function extractMoonName(cell: string | undefined): string | null {
   if (!cell) return null;
-  const tokens = cell.split(/\s+/);
-  for (let i = 1; i < tokens.length; i++) {
-    if (!MOON_TOKEN_RE.test(tokens[i])) continue;
-    const name = MOON_NAMES.get(trailingName(tokens[i - 1]).replaceAll("\u2019", "'").toLowerCase());
-    if (name) return name;
+  let previous: string | undefined;
+  for (const token of cell.split(/\s+/)) {
+    if (previous !== undefined && MOON_TOKEN_RE.test(token)) {
+      const name = MOON_NAMES.get(trailingName(previous).replaceAll("\u2019", "'").toLowerCase());
+      if (name) return name;
+    }
+    previous = token;
   }
   return null;
 }

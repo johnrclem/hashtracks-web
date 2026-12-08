@@ -82,17 +82,22 @@ function report(name: string, result: ScrapeResult): boolean {
   return events.length === 0 || suspicious.length > 0;
 }
 
-function fetchSource(name: string): Promise<ScrapeResult> {
+async function fetchSource(name: string): Promise<{ name: string; result: ScrapeResult }> {
   const seed = SOURCES.find((s) => s.name === name);
   if (!seed) throw new Error(`seed source not found: ${name}`);
   const source = { id: "verify", ...seed } as unknown as Source;
-  return new GoogleSheetsAdapter().fetch(source, { days: source.scrapeDays });
+  return { name, result: await new GoogleSheetsAdapter().fetch(source, { days: source.scrapeDays }) };
 }
 
 async function main() {
-  const results = await Promise.all(NAMES.map(fetchSource));
-  const failed = NAMES.map((name, i) => report(name, results[i])).some(Boolean);
-  if (failed) process.exit(1);
+  try {
+    const sources = await Promise.all(NAMES.map(fetchSource));
+    const failed = sources.map(({ name, result }) => report(name, result)).some(Boolean);
+    process.exitCode = failed ? 1 : 0;
+  } catch (err) {
+    console.error(err);
+    process.exitCode = 1;
+  }
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+void main();
