@@ -95,6 +95,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   CalgaryH3ScribeAdapter: ["Calgary H3 Scribe"],
   CambridgeHashAdapter: ["Cambridge H3 Website"],
   CapeFearH3Adapter: ["Cape Fear H3 Website"],
+  CvilleH3Adapter: ["cHARLOTtesville H3 Website"],
   CapitalH3Adapter: ["Capital H3 Website"],
   CebuHashAdapter: ["Cebu H3 Upcoming Events Widget"],
   Ch4DkAdapter: ["Copenhagen Howling H3 Runsheet"],
