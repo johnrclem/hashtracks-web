@@ -238,7 +238,7 @@ export function mergeByDate(homeRuns: RawEventData[], specials: RawEventData[]):
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** The home page's runs, plus any "BH3 run no …" line whose date or time can't be read. */
+/** The home page's runs, plus any "BH3 run no …" line whose date can't be read. */
 function readHomePage($: CheerioAPI, now: Date, sourceUrl: string): { runs: RawEventData[]; unreadable: string[] } {
   const lines = wixTextLines($);
   const unreadable = lines.filter((line) => RUN_PREFIX_RE.test(line) && parseRunHeader(line, now) === undefined);
