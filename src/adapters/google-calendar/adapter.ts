@@ -61,7 +61,6 @@ const LEADING_HASH_WORD_RE = /^Hash\s+(?:#\s*)?(\d{2,})\s*:/i;
 const LEADING_TRAIL_WORD_RE = /^Trail\s+(?:#\s*)?(\d{2,})\s*:(?!\d)/i;
 const LEADING_WORD_RUN_RES = [LEADING_HASH_WORD_RE, LEADING_TRAIL_WORD_RE];
 
-
 /**
  * Extract run number from summary (e.g. "#2781") or description.
  * Always checks summary first with `#(\d+)`. Then checks description with
