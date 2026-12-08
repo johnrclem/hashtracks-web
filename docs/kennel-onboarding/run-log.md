@@ -1844,3 +1844,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - #3034 (Paramaribo) outcome: skipped. No dynamic source found (web search shows only a Google Groups write-up; Facebook-only), so no source to hand off.
 - Source: kennel Google Site (`sites.google.com/view/steelcityh3/{home,events}`, read in the in-app browser). Events verified: 6 rows, 2025-04-12 → 2025-07-26. Frozen JSON + loader, no adapter change.
 - Follow-ups: #7–#21 not recoverable (Facebook only); refill still owed (`queued` is 0).
+
+## 2026-12-08 — Berlin Full Moon H3 (bh3fm) 48-run history backfill (Berlin, Germany 🇩🇪) — ✅ handed off
+- Manual run from the desktop app at the owner's request, after the write-gate `startup_failure` was fixed (PR #3268 merged on its own). Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 6 (< 10), no no-op streak. Target: oldest untriaged `onboarding-candidate` with a usable source, **#3170**.
+- #3019 (Moon Over Barbados) re-checked: `hashruns.org global-runs` per-year windows 2019–2026 plus 2005–2018 return exactly the 8 MOBH3 rows already on prod; no other source found. Skipped, no handoff.
+- Source: `https://www.berlin-h3.eu/api/v1/runs/all` (curl 200, 343 rows, 61 Full Moon). Existing source "Berlin H3 Run API"; script-only, frozen JSON + loader, no adapter change.
+- Events verified: **48 loadable rows**, #94 → #143, 2021-11-19 → 2025-11-05; all with hares, venue and coords, 23 with end times. #96 deleted in source; #97, #144, #149 absent.
+- Follow-ups: prod overlap not checked (dry run must); `berlinh3` likely has a similar history gap; queue has 0 `queued` rows, refill still owed.
