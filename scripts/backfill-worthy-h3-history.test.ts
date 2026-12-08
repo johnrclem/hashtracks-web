@@ -30,6 +30,12 @@ describe("worthy-h3 frozen history", () => {
     expect(rows.some((r) => /covid|zoom/i.test(r.location ?? ""))).toBe(false);
   });
 
+  it("has no mojibake and no private home address", () => {
+    const text = rows.map((r) => r.location ?? "").join("\n");
+    expect(text).not.toMatch(/[\u00c2\u00e2][\u0080-\u00bf\u20ac]/);
+    expect(text).not.toMatch(/Downlands/); // a hare's home, reduced to the locality
+  });
+
   it("carries no emails or phone-like numbers in any string field", () => {
     const text = rows.map((r) => `${r.location ?? ""} ${r.hares ?? ""}`).join("\n");
     expect(text).not.toMatch(/@/);
