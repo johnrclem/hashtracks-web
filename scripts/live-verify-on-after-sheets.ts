@@ -49,15 +49,16 @@ function isSuspiciousOnAfter(e: RawEventData): boolean {
 function printSamples(events: RawEventData[]): void {
   const withValue = events.filter((e) => e.onAfter).sort(newestFirst);
   for (const e of withValue.slice(0, 6)) {
-    console.log(`  sample ${e.date} ${e.kennelTags[0]} #${e.runNumber ?? "-"} onAfter=${JSON.stringify(e.onAfter)} label=${JSON.stringify(e.eventLabel)}`);
+    console.log(`  sample ${e.date} ${e.kennelTags[0]} #${e.runNumber ?? "-"} onAfter=${JSON.stringify(e.onAfter)} title=${JSON.stringify(e.title)}`);
   }
-  const sfm = events.filter((e) => e.kennelTags[0] === "sfm" && e.eventLabel).sort(newestFirst);
-  for (const e of sfm.slice(0, 6)) console.log(`  sfm ${e.date} #${e.runNumber} label=${JSON.stringify(e.eventLabel)}`);
-  const labels = new Map<string, number>();
-  for (const e of sfm) labels.set(e.eventLabel as string, (labels.get(e.eventLabel as string) ?? 0) + 1);
-  if (labels.size > 0) {
-    const sorted = [...labels].sort(([a], [b]) => compareText(a, b));
-    console.log("  moon labels:", Object.fromEntries(sorted));
+  // A moon title is any sfm title that is not the default "Summit #<run>".
+  const sfm = events.filter((e) => e.kennelTags[0] === "sfm" && !/^Summit #\d+$/.test(e.title ?? "")).sort(newestFirst);
+  for (const e of sfm.slice(0, 6)) console.log(`  sfm ${e.date} #${e.runNumber} title=${JSON.stringify(e.title)}`);
+  const titles = new Map<string, number>();
+  for (const e of sfm) titles.set(e.title as string, (titles.get(e.title as string) ?? 0) + 1);
+  if (titles.size > 0) {
+    const sorted = [...titles].sort(([a], [b]) => compareText(a, b));
+    console.log("  moon titles:", Object.fromEntries(sorted));
   }
 }
 

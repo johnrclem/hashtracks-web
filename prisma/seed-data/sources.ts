@@ -317,7 +317,7 @@ export const SOURCES = [
       config: {
         sheetId: "1wG-BNb5ekMHM5euiPJT1nxQXZ3UxNqFZMdQtCBbYaMk",
         // onAfter (col 7) is the "On-After" / "On-On" venue; moonName (col 6, Notes)
-        // becomes the full-moon kennel's eventLabel badge (#2334, #2336, #2711).
+        // becomes the full-moon kennel's event title (#2334, #2336, #2711).
         // Season tabs are not laid out alike (2009-10 has Photos at col 7), so
         // columnHeaders drops each column from any tab whose header disagrees.
         columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9, onAfter: 7, moonName: 6 },

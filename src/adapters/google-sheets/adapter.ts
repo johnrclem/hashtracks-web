@@ -113,10 +113,11 @@ export interface GoogleSheetsConfig {
     onAfter?: number;
     /**
      * Optional column index for a free-text Notes cell whose moon name
-     * ("Wolf Moon") becomes the event's `eventLabel` badge (#2336). Applies only
-     * to rows resolved to `kennelTagRules.numericSpecialTag` (the full-moon
-     * kennel): the same Notes column on the host kennel's rows holds directions
-     * and jokes. An sfm row whose Notes names no moon emits `null`.
+     * ("Wolf Moon") becomes the event title (#2336), in place of the default
+     * "Summit #316". Applies only to rows resolved to
+     * `kennelTagRules.numericSpecialTag` (the full-moon kennel): the same Notes
+     * column on the host kennel's rows holds directions and jokes. A row whose
+     * Notes names no moon keeps its default title.
      */
     moonName?: number;
   };
@@ -766,12 +767,12 @@ function resolveOnAfter(row: string[], config: GoogleSheetsConfig): string | nul
   return cleanOnAfterCell(row[idx]) ?? null;
 }
 
-/** Moon-name badge for a row of the full-moon kennel only (see `columns.moonName`). */
-function resolveMoonLabel(row: string[], config: GoogleSheetsConfig, kennelTag: string): string | null | undefined {
+/** Moon name for a row of the full-moon kennel only (see `columns.moonName`). */
+function resolveMoonName(row: string[], config: GoogleSheetsConfig, kennelTag: string): string | undefined {
   const idx = config.columns.moonName;
   const moonKennel = config.kennelTagRules.numericSpecialTag;
   if (idx == null || !moonKennel || kennelTag !== moonKennel) return undefined;
-  return extractMoonName(row[idx]);
+  return extractMoonName(row[idx]) ?? undefined;
 }
 
 /** Drop the optional columns whose header, in this tab, isn't one the source
@@ -830,9 +831,6 @@ export function buildEventFromSheetRow(
 
   const description = resolveDescription(row, config);
   const onAfter = resolveOnAfter(row, config);
-  // A Group-column label (shared sheets) outranks the moon name; the two never
-  // share a source today.
-  const label = eventLabel === undefined ? resolveMoonLabel(row, config, resolved.kennelTag) : eventLabel;
   // #923: prefer an explicit startTime cell when configured, fall back to
   // day-of-week inference. Cell may be "HH:MM", "H:MM am/pm", or empty/TBD.
   const startTimeCell = config.columns.startTime == null ? undefined : row[config.columns.startTime];
@@ -844,7 +842,7 @@ export function buildEventFromSheetRow(
     runNumber: resolved.runNumber,
     title,
     description,
-    eventLabel: label,
+    eventLabel,
     onAfter,
     hares,
     location,
@@ -856,22 +854,20 @@ export function buildEventFromSheetRow(
 }
 
 /**
- * Leave the rows where the sheet disagrees with itself out of the on-after /
- * moon-name rollout. A new `onAfter` / `eventLabel` token re-fingerprints a row
- * and re-merges it, and rows the sheet numbers two ways (Summit's season tabs
+ * Find the rows where the sheet disagrees with itself, to leave them out of the
+ * on-after / moon-title rollout. A new `onAfter` value or moon title re-fingerprints
+ * a row and re-merges it, and rows the sheet numbers two ways (Summit's season tabs
  * repeat each other's first runs, one number apart) shuffle dates and run numbers
- * when that happens. A row emits neither field, and keeps its current fingerprint,
- * when its (kennel, run number) sits on two different dates, or when two tabs both
- * emit its (kennel, date). A double-header inside one tab is untouched. The tabs
- * are compared as fetched, so a scrape with a failed tab fetch withholds the
- * fields from every row instead (see the call in `fetch`).
+ * when that happens. A row is held back, and keeps its current fingerprint, when its
+ * (kennel, run number) sits on two different dates, or when two tabs both emit its
+ * (kennel, date). A double-header inside one tab is untouched.
  *
  * Temporary shield. The cause is in merge's same-sourceUrl date-correction probe,
  * which moves a canonical event when it sees its run number on another date and
  * never checks whether the same batch lists that run on both. Delete this (and
  * `tabOf`) once that probe skips such runs, as `reconcile.findMovedRuns` already does.
  */
-function holdBackSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventData, string>): void {
+function findSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventData, string>): Set<RawEventData> {
   const kennel = (ev: RawEventData) => ev.kennelTags[0] ?? "";
   const seams = [
     { groups: Map.groupBy(events, (ev) => `${kennel(ev)}|${ev.date}`), spread: (ev: RawEventData) => tabOf.get(ev) },
@@ -880,18 +876,37 @@ function holdBackSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventDat
       spread: (ev: RawEventData) => ev.date,
     },
   ];
+  const held = new Set<RawEventData>();
   for (const { groups, spread } of seams) {
     for (const group of groups.values()) {
-      if (new Set(group.map(spread)).size < 2) continue;
-      group.forEach(withholdRolloutFields);
+      if (new Set(group.map(spread)).size >= 2) group.forEach((ev) => held.add(ev));
     }
   }
+  return held;
 }
 
-/** Emit neither `onAfter` nor `eventLabel`, so the row keeps its pre-rollout fingerprint. */
-function withholdRolloutFields(ev: RawEventData): void {
-  ev.onAfter = undefined;
-  ev.eventLabel = undefined;
+/**
+ * Apply the on-after / moon-title rollout to one fetch's events, minus the rows it
+ * must leave on their current fingerprint: seam rows (see `findSeamRows`) and, when a
+ * tab failed to fetch, every row, since the missing tab hides its seams.
+ */
+function applyRollout(
+  config: GoogleSheetsConfig,
+  events: RawEventData[],
+  moons: ReadonlyMap<RawEventData, string>,
+  tabOf: ReadonlyMap<RawEventData, string>,
+  fetchIncomplete: boolean,
+): void {
+  if (config.columns.onAfter == null && config.columns.moonName == null) return;
+  const held = fetchIncomplete ? new Set(events) : findSeamRows(events, tabOf);
+  for (const ev of events) {
+    if (held.has(ev)) {
+      ev.onAfter = undefined;
+      continue;
+    }
+    const moon = moons.get(ev);
+    if (moon) ev.title = moon;
+  }
 }
 
 /** Per-fetch context for `processRows`. Bundled to keep the method arity
@@ -988,6 +1003,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     // Step 2: Process each tab (newest first, stop when all events are too old)
     const seenKeys = new Set<string>();
     const tabOf = new Map<RawEventData, string>();
+    const moons = new Map<RawEventData, string>();
     for (const tabName of tabNames) {
       let csvText: string;
       const csvUrl = config.gid != null
@@ -1038,6 +1054,8 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         tabKeys.add(key);
         events.push(ev);
         tabOf.set(ev, tabName);
+        const moon = processed.moons.get(ev);
+        if (moon) moons.set(ev, moon);
       }
       for (const key of tabKeys) seenKeys.add(key);
       errors.push(...processed.errors);
@@ -1050,12 +1068,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       }
     }
 
-    if (config.columns.onAfter != null || config.columns.moonName != null) {
-      // Seam rows are found by comparing tabs, so a tab that failed to fetch hides
-      // them. Fail closed: with a tab missing, no row carries the new fields.
-      if (errorDetails.fetch?.length) events.forEach(withholdRolloutFields);
-      else holdBackSeamRows(events, tabOf);
-    }
+    applyRollout(config, events, moons, tabOf, Boolean(errorDetails.fetch?.length));
 
     const hasErrorDetails = hasAnyErrors(errorDetails);
 
@@ -1082,11 +1095,19 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     rows: string[][],
     sourceConfig: GoogleSheetsConfig,
     ctx: ProcessRowsCtx,
-  ): { events: RawEventData[]; errors: string[]; parseErrors: ParseError[]; hasEventsInWindow: boolean } {
+  ): {
+    events: RawEventData[];
+    /** Moon name of each full-moon row whose Notes names one (see `columns.moonName`). */
+    moons: Map<RawEventData, string>;
+    errors: string[];
+    parseErrors: ParseError[];
+    hasEventsInWindow: boolean;
+  } {
     const { sourceUrl, minISO, maxISO, today, groupFilterSet, section } = ctx;
     // Row 0 is this tab's header: it decides which optional columns the tab has.
     const config = guardColumnsByHeader(sourceConfig, rows[0]);
     const events: RawEventData[] = [];
+    const moons = new Map<RawEventData, string>();
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
     let hasEventsInWindow = false;
@@ -1127,7 +1148,11 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         }
 
         const event = buildEventFromSheetRow(row, config, sourceUrl, dateStr, eventLabel);
-        if (event) events.push(event);
+        if (event) {
+          events.push(event);
+          const moon = resolveMoonName(row, config, event.kennelTags[0]);
+          if (moon) moons.set(event, moon);
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const label = section ? `Row ${rowIdx} in tab "${section}"` : `Row ${rowIdx}`;
@@ -1141,7 +1166,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       }
     }
 
-    return { events, errors, parseErrors, hasEventsInWindow };
+    return { events, moons, errors, parseErrors, hasEventsInWindow };
   }
 
   /** Fetch from a direct CSV URL, bypassing tab discovery entirely. */
@@ -1185,6 +1210,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
 
     const processed = this.processRows(rows, config, { sourceUrl, minISO, maxISO, today, groupFilterSet });
     events.push(...processed.events);
+    applyRollout(config, events, processed.moons, new Map(), false);
     errors.push(...processed.errors);
     const errorDetails: ErrorDetails = {};
     if (processed.parseErrors.length > 0) {

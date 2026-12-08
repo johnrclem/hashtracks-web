@@ -1,6 +1,6 @@
 /**
  * Pure cell helpers for the optional Google Sheets columns that feed
- * `RawEventData.onAfter` and the moon-name `eventLabel` (#2711, #2334, #2336,
+ * `RawEventData.onAfter` and the moon-name event title (#2711, #2334, #2336,
  * #2446). Kept apart from `adapter.ts` so the cell-cleaning rules are unit-tested
  * against the real cells that motivated them.
  */
@@ -54,7 +54,7 @@ export function cleanOnAfterCell(cell: string | undefined): string | undefined {
  * The traditional full-moon names, keyed by how a cell may spell them. Only
  * these become a badge: Summit's older Notes cells also hold jokes before the
  * word "Moon" ("Ass Moon", "Man Moon", "Moonglow Moon") that must not surface as
- * an event label. "Hunter", "Hunters" and "Hunter's" are one moon.
+ * an event title. "Hunter", "Hunters" and "Hunter's" are one moon.
  */
 const MOON_NAMES: ReadonlyMap<string, string> = new Map([
   ["wolf", "Wolf Moon"],
