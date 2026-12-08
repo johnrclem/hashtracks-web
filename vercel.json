@@ -47,7 +47,7 @@
     },
     {
       "path": "/api/cron/weekly-scorecard",
-      "schedule": "0 6 * * 1"
+      "schedule": "30 8 * * 1"
     },
     {
       "path": "/api/cron/half-mind-sync",

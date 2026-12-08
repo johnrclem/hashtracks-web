@@ -12,6 +12,7 @@ import { LANE_LABELS } from "@/lib/audit-labels";
 import {
   agentBotLogin,
   AUDIT_FIX_BRANCH_PREFIX,
+  BACKFILL_APPLIED_LABEL,
   isAgentOrWorkstreamPr,
   isWaitingOnOwner,
   mergedSince,
@@ -34,7 +35,8 @@ import {
   withinScheduleOnlyDisplayHorizon,
 } from "@/lib/event-filters";
 
-import { PREDICTION_GATE_MERGED_AT, SENTRY_N1_ISSUE, type MeasureValue, type Values } from "./config";
+import { MIN_MATURED_PER_BAND, PREDICTION_GATE_MERGED_AT, SENTRY_N1_ISSUE, type MeasureValue, type Values } from "./config";
+import type { CheckStatus } from "./evaluate";
 import { DARK_KENNELS_2026_11, DISPOSITION_LABELS, type DarkDisposition, type DarkKennel } from "./dark-kennels-2026-11";
 
 const HOUR_MS = 3_600_000;
@@ -76,7 +78,6 @@ const SQL_IDS = [
   "o7_far_future_rows",
   "o7_kennels_real_run_60d",
   "o8_finding_filed_median_min",
-  "o9_new_kennels_week",
   "o11_break_cleared_median_h",
   "o11_break_cleared_p90_h",
 ];
@@ -101,7 +102,7 @@ const FAR_FUTURE_KENNELS = ["bobbh3", "pormeh3", "bullmoon"];
 export async function sqlMeasures(ownerEmail: string | undefined): Promise<Values> {
   return guarded(SQL_IDS, async () => {
     const owner = (ownerEmail ?? "").trim().toLowerCase();
-    const [users, sources, alerts, scrapes, beyond, farFuture, live60, filed, newKennels, cleared] = await Promise.all([
+    const [users, sources, alerts, scrapes, beyond, farFuture, live60, filed, cleared] = await Promise.all([
       prisma.$queryRaw<Array<{ n: bigint }>>`
         SELECT count(DISTINCT a."userId") AS n
         FROM "Attendance" a JOIN "User" u ON u.id = a."userId"
@@ -135,9 +136,6 @@ export async function sqlMeasures(ownerEmail: string | undefined): Promise<Value
                count(*) AS n
         FROM "AuditFindingDraft"
         WHERE "issueNumber" IS NOT NULL AND "promotedAt" > now() - interval '7 days'`,
-      prisma.$queryRaw<Array<{ n: bigint }>>`
-        SELECT count(*) AS n FROM "Kennel"
-        WHERE "createdAt" > now() - interval '7 days' AND NOT "isHidden" AND NOT "listingOnly"`,
       // O11 break → cleared: the review's definition (alerts created in 28 days that resolved).
       prisma.$queryRaw<Array<{ median: number | null; p90: number | null; resolved: bigint; open: bigint }>>`
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ("resolvedAt" - "createdAt")) / 3600)
@@ -169,8 +167,92 @@ export async function sqlMeasures(ownerEmail: string | undefined): Promise<Value
       o7_kennels_real_run_60d: { value: num(live60[0]?.n) },
       o8_finding_filed_median_min:
         f?.median == null ? na("no findings filed in 7 days") : { value: Math.round(Number(f.median)), note: `${num(f.n)} filed` },
-      o9_new_kennels_week: { value: num(newKennels[0]?.n), note: "visible, not listing-only, created in 7 days" },
       ...breakToCleared(cleared[0]),
+    };
+  });
+}
+
+// ── O9 coverage additions (v3.4) ────────────────────────────────────────────
+
+const COVERAGE_IDS = ["o9_new_kennels_week", "o9_coverage_additions_week"];
+
+/**
+ * Prod's additions in the last 7 days: visible, non-listing-only kennels created, and sources first
+ * live for a kennel that already existed. A source counts when it is enabled, not an archive, and
+ * replaces no other source (a type change isn't new coverage); its first RawEvent is from the window
+ * (there's no enabledAt column, and ScrapeLog is pruned); and it feeds a visible kennel created
+ * before the window (a new kennel's own source is counted with the kennel).
+ */
+async function liveAdditions(): Promise<{ kennels: string[]; sources: string[] }> {
+  const [kennels, sources] = await Promise.all([
+    prisma.$queryRaw<Array<{ code: string }>>`
+      SELECT "kennelCode" AS code FROM "Kennel"
+      WHERE "createdAt" > now() - interval '7 days' AND NOT "isHidden" AND NOT "listingOnly"
+      ORDER BY "kennelCode"`,
+    prisma.$queryRaw<Array<{ name: string }>>`
+      SELECT s.name FROM "Source" s
+      WHERE s.enabled AND NOT s."archiveOnly"
+        AND NOT EXISTS (SELECT 1 FROM "Source" o WHERE o."replacedById" = s.id)
+        AND (SELECT min(r."scrapedAt") FROM "RawEvent" r WHERE r."sourceId" = s.id) > now() - interval '7 days'
+        AND EXISTS (
+          SELECT 1 FROM "SourceKennel" sk JOIN "Kennel" k ON k.id = sk."kennelId"
+          WHERE sk."sourceId" = s.id AND NOT k."isHidden" AND k."createdAt" <= now() - interval '7 days')
+      ORDER BY s.name`,
+  ]);
+  return { kennels: kennels.map((k) => k.code), sources: sources.map((s) => s.name) };
+}
+
+/** How many issues `appliedBackfills` reads; at this many the read may be cut short. */
+const APPLIED_READ_LIMIT = 100;
+
+/**
+ * Merged PRs whose {@link BACKFILL_APPLIED_LABEL} was added in the window: the history went live
+ * then, which can be days after the merge. `complete` is false when either read hit its cap.
+ */
+async function appliedBackfills(github: OpsGithub, since: Date): Promise<{ numbers: number[]; complete: boolean }> {
+  const [labelled, pulls] = await Promise.all([
+    github.listIssues({ labels: BACKFILL_APPLIED_LABEL, state: "closed", sort: "updated", since, limit: APPLIED_READ_LIMIT }),
+    github.pullsUpdatedSince(since),
+  ]);
+  const appliedAt = new Map(
+    pulls.map((pr) => [pr.number, pr.labeled.filter((e) => e.label === BACKFILL_APPLIED_LABEL).at(-1)?.createdAt]),
+  );
+  const numbers = labelled
+    .filter((i) => i.pull?.mergedAt && (appliedAt.get(i.number) ?? new Date(0)) >= since)
+    .map((i) => i.number)
+    .sort((a, b) => a - b);
+  return { numbers, complete: labelled.length < APPLIED_READ_LIMIT && pulls.length < PULL_SEARCH_LIMIT };
+}
+
+/**
+ * O9 (v3.4): coverage additions live in 7 days = new visible kennels + sources first live for
+ * existing kennels + merged PRs whose history backfill was applied. Without GitHub the sum leaves
+ * out the backfills and is a lower bound (`partial`).
+ */
+export async function coverageMeasures(github: OpsGithub | null, now: Date): Promise<Values> {
+  return guarded(COVERAGE_IDS, async () => {
+    const since = new Date(now.getTime() - 7 * DAY_MS);
+    const [live, applied] = await Promise.all([
+      liveAdditions(),
+      github ? appliedBackfills(github, since).catch((err: unknown) => errText(err)) : Promise.resolve(NO_GITHUB_CREDENTIAL),
+    ]);
+    const backfills = typeof applied === "string" ? null : applied;
+    const total = live.kennels.length + live.sources.length + (backfills?.numbers.length ?? 0);
+    const parts = [
+      `kennels: ${live.kennels.join(", ") || "none"}`,
+      `sources: ${live.sources.join(", ") || "none"}`,
+      backfills
+        ? `${BACKFILL_APPLIED_LABEL}: ${backfills.numbers.map((n) => `#${n}`).join(", ") || "none"}${backfills.complete ? "" : " (read capped)"}`
+        : `${BACKFILL_APPLIED_LABEL} PRs not read (${applied as string}): a lower bound`,
+    ];
+    return {
+      o9_new_kennels_week: { value: live.kennels.length, note: "visible, not listing-only, created in 7 days" },
+      o9_coverage_additions_week: {
+        value: total,
+        display: `${total} (${live.kennels.length} kennels, ${live.sources.length} sources, ${backfills ? backfills.numbers.length : "?"} backfills)`,
+        note: parts.join("; "),
+        ...(backfills?.complete ? {} : { partial: true }),
+      },
     };
   });
 }
@@ -581,6 +663,10 @@ export const MANUAL_MEASURES: Values = {
   o2_human_visitors_week: na("needs WS8's bot filter, the internal_user filter and a PostHog personal API key (A8)"),
   o3_reopened_share: na("needs per-issue timeline reads; the review counts reopened closes"),
   o9_handoff_to_live_median: na("needs handoff ↔ implementer PR links; the review computes it"),
+  // The server has no SENTRY_READ_TOKEN yet (A8), and the count is a per-trace span query.
+  o10_scrape_db_queries_median: byReview(
+    "Sentry span.op:db spans per /api/cron/scrape/[sourceId] transaction over 7 days, median, corrected for the 10% trace sampling (whole traces are sampled, so the per-trace median stands as read; only totals scale ×10)",
+  ),
 };
 
 // ── Dated checks ────────────────────────────────────────────────────────────
@@ -606,19 +692,37 @@ async function precisionByTier(where: { horizonBucket: number; snapshotAfter?: D
 
 const pct = (p: number | null) => (p === null ? "—" : `${(p * 100).toFixed(1)}%`);
 
-export async function horizon180Check(): Promise<{ ok: boolean; detail: string }> {
-  const tiers = await precisionByTier({ horizonBucket: 180 });
-  const n = Object.values(tiers).reduce((s, t) => s + t.n, 0);
-  if (n === 0) return { ok: false, detail: "no matured 180-day snapshots yet (expected from 6 Dec)" };
-  const parts = Object.entries(tiers).map(([tier, t]) => `${tier} ${pct(t.precision)} (n=${t.n})`);
-  return { ok: true, detail: `${n} matured 180-day snapshots: ${parts.join(", ")}` };
+export interface CheckOutcome {
+  status: CheckStatus;
+  detail: string;
 }
 
-export async function postGateCohortCheck(): Promise<{ ok: boolean | null; detail: string }> {
+/** "not enough data" while a band has fewer than {@link MIN_MATURED_PER_BAND} HIT + MISS rows. */
+function tooFew(n: number, detail: string): CheckOutcome | null {
+  return n < MIN_MATURED_PER_BAND
+    ? { status: "not enough data", detail: `${detail}; ${n} matured HIT + MISS, ${MIN_MATURED_PER_BAND} needed to judge` }
+    : null;
+}
+
+const bandTotal = (tiers: Record<string, { n: number }>) => Object.values(tiers).reduce((s, t) => s + t.n, 0);
+
+export async function horizon180Check(): Promise<CheckOutcome> {
+  const tiers = await precisionByTier({ horizonBucket: 180 });
+  const n = bandTotal(tiers);
+  const parts = Object.entries(tiers).map(([tier, t]) => `${tier} ${pct(t.precision)} (n=${t.n})`);
+  const detail = n ? `matured 180-day snapshots: ${parts.join(", ")}` : "no matured 180-day snapshots yet (expected from 6 Dec)";
+  return tooFew(n, detail) ?? { status: "passed", detail: `${n} ${detail}` };
+}
+
+export async function postGateCohortCheck(): Promise<CheckOutcome> {
   const tiers = await precisionByTier({ horizonBucket: 30, snapshotAfter: new Date(PREDICTION_GATE_MERGED_AT) });
   const high = tiers.HIGH;
   const medium = tiers.MEDIUM;
   const detail = `30-day snapshots since the gate (${PREDICTION_GATE_MERGED_AT.slice(0, 10)}): HIGH ${pct(high?.precision ?? null)} (n=${high?.n ?? 0}), MEDIUM ${pct(medium?.precision ?? null)} (n=${medium?.n ?? 0})`;
-  if (high?.precision == null || medium?.precision == null) return { ok: null, detail: `${detail}; not enough matured rows to compare` };
-  return { ok: high.precision > medium.precision, detail };
+  const short = tooFew(bandTotal(tiers), detail);
+  if (short) return short;
+  if (high?.precision == null || medium?.precision == null) {
+    return { status: "not enough data", detail: `${detail}; one tier has no matured rows to compare` };
+  }
+  return { status: high.precision > medium.precision ? "passed" : "failed", detail };
 }

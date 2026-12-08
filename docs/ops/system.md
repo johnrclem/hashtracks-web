@@ -91,7 +91,8 @@ A `PENDING` draft older than 2 hours means filing is stuck: the daily digest fla
 **Vercel crons** (`vercel.json`, UTC): scrape dispatch 06:00 (fans out per-source scrapes
 through QStash), audit 12:00, audit-issue mirror 12:30, finding promoter 14:00 (backstop),
 travel-draft GC 03:00, scrape-log GC 03:30, Strava cache purge 03:45, prediction ledger Monday
-08:00, rule drift Monday 09:00.
+08:00, weekly scorecard Monday 08:30 (after the ledger, whose scoring its dated checks read),
+rule drift Monday 09:00.
 
 **QStash schedules** (`scripts/setup-qstash-schedule.ts`, run once by the owner after a change):
 the hourly finding promoter.

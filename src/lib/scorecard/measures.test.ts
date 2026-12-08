@@ -14,10 +14,13 @@ import { DARK_KENNELS_2026_11, type DarkKennel } from "./dark-kennels-2026-11";
 import {
   autonomyMeasures,
   breakToCleared,
+  coverageMeasures,
   darkKennelMeasures,
   darkKennelValues,
   githubMeasures,
+  horizon180Check,
   MANUAL_MEASURES,
+  postGateCohortCheck,
   sqlMeasures,
   median,
   soft404Measure,
@@ -243,7 +246,7 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
 
 describe("MANUAL_MEASURES", () => {
   it("leaves the rows the server can't see empty and says who fills them in", () => {
-    for (const id of ["o11_productive_runs", "o11_owner_touches_avoidable", "o11_owner_latency_alarms_week", "o11_real_alerts_no_session", "o11_owner_prod_commands_week"]) {
+    for (const id of ["o11_productive_runs", "o11_owner_touches_avoidable", "o11_owner_latency_alarms_week", "o11_real_alerts_no_session", "o11_owner_prod_commands_week", "o10_scrape_db_queries_median"]) {
       expect(MANUAL_MEASURES[id]).toMatchObject({ value: null });
       expect(MANUAL_MEASURES[id].note).toMatch(/^filled in by the digest or checkpoint review: /);
     }
@@ -263,7 +266,6 @@ describe("sqlMeasures (O6 paused, O11 break → cleared)", () => {
       .mockResolvedValueOnce([{ n: BigInt(0) }]) // far-future rows
       .mockResolvedValueOnce([{ n: BigInt(313) }]) // kennels with a real run
       .mockResolvedValueOnce([{ median: 50, n: BigInt(12) }]) // finding → filed
-      .mockResolvedValueOnce([{ n: BigInt(2) }]) // new kennels
       .mockResolvedValueOnce([{ median: 48.163, p90: 248.24, resolved: BigInt(24), open: BigInt(0) }]); // break → cleared
     db.event = { count: vi.fn(async () => 0) };
 
@@ -316,3 +318,110 @@ describe("darkKennelValues (O7, WS5)", () => {
   });
 });
 
+
+describe("prediction dated checks (minimum sample per band)", () => {
+  /** PredictionSnapshot HIT/MISS counts by tier, as precisionByTier's query returns them. */
+  const tiers = (high: [number, number], medium: [number, number]) => [
+    { confidence: "HIGH", hit: BigInt(high[0]), miss: BigInt(high[1] - high[0]) },
+    { confidence: "MEDIUM", hit: BigInt(medium[0]), miss: BigInt(medium[1] - medium[0]) },
+  ];
+  const mockRows = (rows: unknown[]) => {
+    (prisma as unknown as { $queryRaw: unknown }).$queryRaw = vi.fn(async () => rows);
+  };
+
+  it("CP3's 14 Dec 06:00 read (5 post-gate 30-day rows) is not enough data, not a fail", async () => {
+    mockRows(tiers([1, 2], [2, 3]));
+    const r = await postGateCohortCheck();
+    expect(r.status).toBe("not enough data");
+    expect(r.detail).toContain("HIGH 50.0% (n=2), MEDIUM 66.7% (n=3)");
+    expect(r.detail).toContain("5 matured HIT + MISS, 20 needed to judge");
+  });
+
+  it("judges the post-gate cohort once the band has 20 matured rows", async () => {
+    mockRows(tiers([9, 10], [7, 10]));
+    expect((await postGateCohortCheck()).status).toBe("passed");
+    mockRows(tiers([6, 10], [7, 10]));
+    expect((await postGateCohortCheck()).status).toBe("failed");
+    // Enough rows in the band, but nothing in one tier to compare against.
+    mockRows([{ confidence: "MEDIUM", hit: BigInt(15), miss: BigInt(5) }]);
+    expect((await postGateCohortCheck()).status).toBe("not enough data");
+  });
+
+  it("passes CP2's 180-day read (n=21: HIGH 7/8, MEDIUM 10/13) and holds off below 20", async () => {
+    mockRows(tiers([7, 8], [10, 13]));
+    expect(await horizon180Check()).toEqual({
+      status: "passed",
+      detail: "21 matured 180-day snapshots: HIGH 87.5% (n=8), MEDIUM 76.9% (n=13)",
+    });
+    mockRows(tiers([1, 2], [2, 3]));
+    expect((await horizon180Check()).status).toBe("not enough data");
+    mockRows([]);
+    expect(await horizon180Check()).toMatchObject({ status: "not enough data", detail: expect.stringContaining("no matured 180-day snapshots yet") });
+  });
+});
+
+describe("coverageMeasures (O9, v3.4)", () => {
+  const applied = (h: number) => ({ label: "backfill-applied", actor: "johnrclem", createdAt: ago(h) });
+  const merged = (n: number) => issue(n, { labels: ["backfill-applied"], pull: { mergedAt: ago(300), draft: false } });
+
+  function mockLive(kennels: string[], sources: string[]) {
+    // liveAdditions issues the kennels query, then the sources query.
+    (prisma as unknown as { $queryRaw: unknown }).$queryRaw = vi
+      .fn()
+      .mockResolvedValueOnce(kennels.map((code) => ({ code })))
+      .mockResolvedValueOnce(sources.map((name) => ({ name })));
+  }
+
+  function fakeGithub(over: Partial<OpsGithub> = {}): OpsGithub {
+    return {
+      listIssues: vi.fn(async (q: { labels: string }) =>
+        q.labels === "backfill-applied"
+          ? [
+              merged(3216),
+              merged(3305),
+              merged(3100), // applied last month, only updated (a comment) this week
+              issue(3390, { labels: ["backfill-applied"], pull: { mergedAt: null, draft: false } }), // closed unmerged
+            ]
+          : [],
+      ),
+      pullsUpdatedSince: vi.fn(async () => [
+        { number: 3216, headRef: "onboard/da2b", createdAt: ago(400), labeled: [applied(40)] },
+        { number: 3305, headRef: "onboard/coeh3", createdAt: ago(300), labeled: [applied(39)] },
+        { number: 3100, headRef: "onboard/x", createdAt: ago(900), labeled: [applied(600)] },
+        { number: 3390, headRef: "onboard/y", createdAt: ago(100), labeled: [applied(30)] },
+      ]),
+      ...over,
+    } as unknown as OpsGithub;
+  }
+
+  it("adds new kennels, sources first live for existing kennels and backfills applied in the window", async () => {
+    mockLive(["lagos-h3"], ["Barbados Bike H3 Hareline"]);
+    const v = await coverageMeasures(fakeGithub(), NOW);
+    expect(v.o9_new_kennels_week).toEqual({ value: 1, note: "visible, not listing-only, created in 7 days" });
+    expect(v.o9_coverage_additions_week).toEqual({
+      value: 4,
+      display: "4 (1 kennels, 1 sources, 2 backfills)",
+      note: "kennels: lagos-h3; sources: Barbados Bike H3 Hareline; backfill-applied: #3216, #3305",
+    });
+  });
+
+  it("is a lower bound, never a miss, when the backfill labels can't be read", async () => {
+    mockLive([], ["Basel-Stadt H3 Hareline"]);
+    const offline = await coverageMeasures(null, NOW);
+    expect(offline.o9_coverage_additions_week).toMatchObject({ value: 1, partial: true, display: "1 (0 kennels, 1 sources, ? backfills)" });
+    expect(offline.o9_coverage_additions_week.note).toContain("backfill-applied PRs not read");
+
+    mockLive([], []);
+    const down = await coverageMeasures(fakeGithub({ pullsUpdatedSince: vi.fn(async () => Promise.reject(new Error("GraphQL down"))) }), NOW);
+    expect(down.o9_coverage_additions_week).toMatchObject({ value: 0, partial: true });
+    expect(down.o9_coverage_additions_week.note).toContain("GraphQL down");
+    expect(down.o9_new_kennels_week.value).toBe(0);
+  });
+
+  it("reports both rows as not available when the prod read fails", async () => {
+    (prisma as unknown as { $queryRaw: unknown }).$queryRaw = vi.fn(async () => Promise.reject(new Error("down")));
+    const v = await coverageMeasures(fakeGithub(), NOW);
+    expect(v.o9_new_kennels_week).toMatchObject({ value: null, note: "failed: down" });
+    expect(v.o9_coverage_additions_week.value).toBeNull();
+  });
+});
