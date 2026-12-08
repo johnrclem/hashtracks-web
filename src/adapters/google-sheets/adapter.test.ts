@@ -844,10 +844,18 @@ const sheetConfig = {
 // D-Mon-YY (e.g. "10-May-26") for `now + offsetDays`, matching the live hareline
 // sheets. Relative so fixtures stay inside the adapter's date window over time.
 const TEST_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function dMonYY(offsetDays: number): string {
+function offsetDate(offsetDays: number): Date {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d;
+}
+function dMonYY(offsetDays: number): string {
+  const d = offsetDate(offsetDays);
   return `${d.getUTCDate()}-${TEST_MONTHS[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
+}
+/** The tab-discovery response of a sheet with these tab titles, newest first. */
+function tabsResponse(...titles: string[]) {
+  return mockFetchResponse(JSON.stringify({ sheets: titles.map((title) => ({ properties: { title } })) }));
 }
 
 describe("GoogleSheetsAdapter.fetch — overlapping season tabs (#2332)", () => {
@@ -1820,54 +1828,54 @@ describe("buildEventFromSheetRow — onAfter and moon name", () => {
     defaultTitle: "Summit",
     kennelTagRules: { default: "summit", specialRunMap: { ASSSH3: "asssh3" }, numericSpecialTag: "sfm" },
   };
+  const build = (row: string[], cfg = summitConfig, date = "2026-06-15", groupLabel?: string) =>
+    buildEventFromSheetRow(row, cfg, "https://example.com", date, groupLabel)!;
   const summitRow = (run: string, special: string, notes: string, onAfter: string) =>
     [run, special, "Mon 26-06-08", "Big Surprise", "Park", "16", notes, onAfter, "photos", "write-up"];
 
   it("maps the On-After cell to onAfter", () => {
-    const event = buildEventFromSheetRow(summitRow("2425", "", "Sandwiches anyone?", "Mr. Jackson's"), summitConfig, "https://example.com", "2026-06-15")!;
+    const event = build(summitRow("2425", "", "Sandwiches anyone?", "Mr. Jackson's"));
     expect(event.onAfter).toBe("Mr. Jackson's");
     expect(event.kennelTags).toEqual(["summit"]);
   });
 
   it("emits an explicit null for a blank or placeholder cell, never undefined", () => {
     for (const cell of ["", "?", "  "]) {
-      const event = buildEventFromSheetRow(summitRow("2425", "", "", cell), summitConfig, "https://example.com", "2026-06-15")!;
+      const event = build(summitRow("2425", "", "", cell));
       expect(event.onAfter).toBeNull();
     }
   });
 
   it("leaves onAfter undefined when the column isn't configured", () => {
-    const { onAfter: _drop, ...columns } = summitConfig.columns;
-    const event = buildEventFromSheetRow(summitRow("2425", "", "", "Mr. Jackson's"), { ...summitConfig, columns }, "https://example.com", "2026-06-15")!;
+    const event = build(summitRow("2425", "", "", "Mr. Jackson's"), { ...summitConfig, columns: { ...summitConfig.columns, onAfter: undefined } });
     expect(event.onAfter).toBeUndefined();
   });
 
   it("puts the moon name on the full-moon kennel's rows only", () => {
-    const sfm = buildEventFromSheetRow(summitRow("2728", "322", "June 29 (Mon) 19:56 — Strawberry Moon (Micro Moon)", "?"), summitConfig, "https://example.com", "2026-06-28")!;
+    const sfm = build(summitRow("2728", "322", "June 29 (Mon) 19:56 — Strawberry Moon (Micro Moon)", "?"), summitConfig, "2026-06-28");
     expect(sfm.kennelTags).toEqual(["sfm"]);
     expect(sfm.runNumber).toBe(322);
     expect(sfm.eventLabel).toBe("Strawberry Moon");
     expect(sfm.onAfter).toBeNull();
 
     // Same Notes text on a host-kennel row is not a moon name for that kennel.
-    const host = buildEventFromSheetRow(summitRow("2425", "", "Strawberry Moon", "River Grille"), summitConfig, "https://example.com", "2026-06-15")!;
+    const host = build(summitRow("2425", "", "Strawberry Moon", "River Grille"));
     expect(host.eventLabel).toBeUndefined();
   });
 
   it("clears the label of a full-moon row whose Notes name no moon", () => {
-    const sfm = buildEventFromSheetRow(summitRow("2416", "320", "Park in Middle Brook Park, Tea Street @ W. High St", "#1 Bar"), summitConfig, "https://example.com", "2026-04-30")!;
+    const sfm = build(summitRow("2416", "320", "Park in Middle Brook Park, Tea Street @ W. High St", "#1 Bar"), summitConfig, "2026-04-30");
     expect(sfm.eventLabel).toBeNull();
     expect(sfm.onAfter).toBe("#1 Bar");
   });
 
   it("leaves eventLabel undefined everywhere when moonName isn't configured", () => {
-    const { moonName: _drop, ...columns } = summitConfig.columns;
-    const sfm = buildEventFromSheetRow(summitRow("2728", "322", "Wolf Moon", ""), { ...summitConfig, columns }, "https://example.com", "2026-06-28")!;
+    const sfm = build(summitRow("2728", "322", "Wolf Moon", ""), { ...summitConfig, columns: { ...summitConfig.columns, moonName: undefined } }, "2026-06-28");
     expect(sfm.eventLabel).toBeUndefined();
   });
 
   it("lets a Group-column label outrank the moon name", () => {
-    const sfm = buildEventFromSheetRow(summitRow("2728", "322", "Wolf Moon", ""), summitConfig, "https://example.com", "2026-06-28", "Bayern Nash Hash")!;
+    const sfm = build(summitRow("2728", "322", "Wolf Moon", ""), summitConfig, "2026-06-28", "Bayern Nash Hash");
     expect(sfm.eventLabel).toBe("Bayern Nash Hash");
   });
 });
@@ -1898,9 +1906,7 @@ describe("GoogleSheetsAdapter.fetch — columnHeaders guard (#2334)", () => {
       `90,${dMonYY(-30)},Old Hare,Old Spot,n,Bar Cilento,Summit H3 album (Old Hare)`,
     ].join("\n");
     mockedSafeFetch
-      .mockResolvedValueOnce(mockFetchResponse(
-        JSON.stringify({ sheets: [{ properties: { title: "2026-2027" } }, { properties: { title: "2009-10" } }] }),
-      ))
+      .mockResolvedValueOnce(tabsResponse("2026-2027", "2009-10"))
       .mockResolvedValueOnce(mockFetchResponse(newer))
       .mockResolvedValueOnce(mockFetchResponse(older));
     return new GoogleSheetsAdapter().fetch(makeSource({ config: c as unknown as null, scrapeDays: 365 }));
@@ -1917,8 +1923,7 @@ describe("GoogleSheetsAdapter.fetch — columnHeaders guard (#2334)", () => {
   });
 
   it("trusts the bare index when no header guard is configured", async () => {
-    const { columnHeaders: _drop, ...unguarded } = config;
-    const result = await run(unguarded);
+    const result = await run({ ...config, columnHeaders: undefined });
     expect(new Map(result.events.map((e) => [e.runNumber, e])).get(90)?.onAfter).toBe("Summit H3 album (Old Hare)");
   });
 });
@@ -1936,22 +1941,19 @@ describe("GoogleSheetsAdapter.fetch — season-tab seams keep their fingerprint 
   };
   const header = "Run#,Date,Hares,Location,Pack,On-After";
 
-  async function run(newer: string[], older: string[]) {
+  async function runWith(c: GoogleSheetsConfig, newer: string[], older: string[]) {
     mockedSafeFetch
-      .mockResolvedValueOnce(mockFetchResponse(
-        JSON.stringify({ sheets: [{ properties: { title: "2026-2027" } }, { properties: { title: "2025-2026" } }] }),
-      ))
+      .mockResolvedValueOnce(tabsResponse("2026-2027", "2025-2026"))
       .mockResolvedValueOnce(mockFetchResponse([header, ...newer].join("\n")))
       .mockResolvedValueOnce(mockFetchResponse([header, ...older].join("\n")));
-    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: config as unknown as null, scrapeDays: 365 }));
+    return new GoogleSheetsAdapter().fetch(makeSource({ config: c as unknown as null, scrapeDays: 365 }));
+  }
+  async function run(newer: string[], older: string[]) {
+    const result = await runWith(config, newer, older);
     return new Map(result.events.map((e) => [`${e.runNumber ?? "-"}@${e.date}`, e]));
   }
 
-  const d = (n: number) => {
-    const t = new Date();
-    t.setUTCDate(t.getUTCDate() + n);
-    return t.toISOString().slice(0, 10);
-  };
+  const d = (n: number) => offsetDate(n).toISOString().slice(0, 10);
 
   it("emits neither field for rows that two tabs number differently, and for both copies", async () => {
     // The older tab repeats the newer tab's first runs, one number off.
@@ -2000,14 +2002,11 @@ describe("GoogleSheetsAdapter.fetch — season-tab seams keep their fingerprint 
   });
 
   it("changes nothing for a sheet that maps neither column", async () => {
-    const { onAfter: _drop, ...columns } = config.columns;
-    mockedSafeFetch
-      .mockResolvedValueOnce(mockFetchResponse(
-        JSON.stringify({ sheets: [{ properties: { title: "2026-2027" } }, { properties: { title: "2025-2026" } }] }),
-      ))
-      .mockResolvedValueOnce(mockFetchResponse([header, `101,${dMonYY(8)},Next,Spot,12,Pub A`].join("\n")))
-      .mockResolvedValueOnce(mockFetchResponse([header, `100,${dMonYY(8)},Next,Spot,12,Stale Pub`].join("\n")));
-    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: { ...config, columns } as unknown as null, scrapeDays: 365 }));
+    const result = await runWith(
+      { ...config, columns: { ...config.columns, onAfter: undefined } },
+      [`101,${dMonYY(8)},Next,Spot,12,Pub A`],
+      [`100,${dMonYY(8)},Next,Spot,12,Stale Pub`],
+    );
     expect(result.events).toHaveLength(2);
     expect(result.events.every((e) => e.onAfter === undefined)).toBe(true);
   });

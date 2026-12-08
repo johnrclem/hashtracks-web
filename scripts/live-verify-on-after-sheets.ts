@@ -14,6 +14,10 @@ import type { Source } from "@/generated/prisma/client";
 import { SOURCES } from "../prisma/seed-data/sources";
 
 const NAMES = ["Summit H3 Spreadsheet", "Wanchai H3 Hareline Sheet"];
+/** Mirrors `cleanOnAfterCell` on purpose: the verifier re-checks the output independently. */
+const MAX_ON_AFTER_LENGTH = 160;
+const BARE_URL_RE = /^https?:\/\/\S+$/i;
+const newestFirst = (a: RawEventData, b: RawEventData) => b.date.localeCompare(a.date);
 
 function tally(events: RawEventData[], pick: (e: RawEventData) => string | null | undefined) {
   let value = 0, cleared = 0, absent = 0;
@@ -31,7 +35,7 @@ async function main() {
   for (const name of NAMES) {
     const seed = SOURCES.find((s) => s.name === name);
     if (!seed) throw new Error(`seed source not found: ${name}`);
-    const source = { id: "verify", ...seed, config: seed.config } as unknown as Source;
+    const source = { id: "verify", ...seed } as unknown as Source;
     const result = await new GoogleSheetsAdapter().fetch(source, { days: source.scrapeDays });
     const events = result.events;
     console.log(`\n=== ${name}: ${events.length} events, ${result.errors.length} errors`);
@@ -42,21 +46,26 @@ async function main() {
     console.log(`  dates ${dates[0]} .. ${dates.at(-1)}`);
     console.log("  onAfter  ", tally(events, (e) => e.onAfter));
     const byKennel = new Map<string, RawEventData[]>();
-    for (const e of events) byKennel.set(e.kennelTags[0], [...(byKennel.get(e.kennelTags[0]) ?? []), e]);
+    for (const e of events) {
+      const list = byKennel.get(e.kennelTags[0]);
+      if (list) list.push(e);
+      else byKennel.set(e.kennelTags[0], [e]);
+    }
     for (const [k, list] of byKennel) {
       console.log(`  ${k}: ${list.length} events | onAfter`, tally(list, (e) => e.onAfter), "| eventLabel", tally(list, (e) => e.eventLabel));
     }
     // A bare link (a photo or event URL) or a paragraph is never a venue.
-    const suspicious = events.filter((e) => typeof e.onAfter === "string" && (/^https?:\/\/\S+$/i.test(e.onAfter) || e.onAfter.length > 160));
-    console.log(`  onAfter values that are a bare URL or over 160 chars: ${suspicious.length}`);
+    const suspicious = events.filter((e) => typeof e.onAfter === "string" && (BARE_URL_RE.test(e.onAfter) || e.onAfter.length > MAX_ON_AFTER_LENGTH));
+    console.log(`  onAfter values that are a bare URL or over ${MAX_ON_AFTER_LENGTH} chars: ${suspicious.length}`);
     if (suspicious.length > 0) failed = true;
-    const upcoming = events.filter((e) => e.date >= new Date().toISOString().slice(0, 10));
+    const today = new Date().toISOString().slice(0, 10);
+    const upcoming = events.filter((e) => e.date >= today);
     console.log(`  upcoming ${upcoming.length}; with onAfter ${upcoming.filter((e) => e.onAfter).length}`);
-    const withValue = events.filter((e) => e.onAfter).sort((a, b) => b.date.localeCompare(a.date));
+    const withValue = events.filter((e) => e.onAfter).sort(newestFirst);
     for (const e of withValue.slice(0, 6)) {
       console.log(`  sample ${e.date} ${e.kennelTags[0]} #${e.runNumber ?? "-"} onAfter=${JSON.stringify(e.onAfter)} label=${JSON.stringify(e.eventLabel)}`);
     }
-    const sfm = events.filter((e) => e.kennelTags[0] === "sfm" && e.eventLabel).sort((a, b) => b.date.localeCompare(a.date));
+    const sfm = events.filter((e) => e.kennelTags[0] === "sfm" && e.eventLabel).sort(newestFirst);
     for (const e of sfm.slice(0, 6)) console.log(`  sfm ${e.date} #${e.runNumber} label=${JSON.stringify(e.eventLabel)}`);
     const labels = new Map<string, number>();
     for (const e of sfm) labels.set(e.eventLabel as string, (labels.get(e.eventLabel as string) ?? 0) + 1);

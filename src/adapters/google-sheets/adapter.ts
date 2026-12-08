@@ -759,19 +759,14 @@ function resolveDescription(row: string[], config: GoogleSheetsConfig): string |
   return writeUp.substring(0, 2000) || null;
 }
 
-/** Resolve the on-after venue for a sheet row. Tri-state like `resolveDescription`:
- *  an unconfigured column → `undefined` (preserve); a configured cell that is
- *  blank or a placeholder → `null` (clear a stale venue, #2237); otherwise the
- *  cleaned venue text. */
+/** On-after venue for a row; tri-state like `resolveDescription` (see `columns.onAfter`). */
 function resolveOnAfter(row: string[], config: GoogleSheetsConfig): string | null | undefined {
   const idx = config.columns.onAfter;
   if (idx == null) return undefined;
   return cleanOnAfterCell(row[idx]) ?? null;
 }
 
-/** Resolve the moon-name badge for a row of the full-moon kennel (#2336). Rows
- *  of any other kennel, or a sheet without the column, stay `undefined`; an
- *  sfm row whose Notes names no moon is an explicit `null`. */
+/** Moon-name badge for a row of the full-moon kennel only (see `columns.moonName`). */
 function resolveMoonLabel(row: string[], config: GoogleSheetsConfig, kennelTag: string): string | null | undefined {
   const idx = config.columns.moonName;
   const moonKennel = config.kennelTagRules.numericSpecialTag;
@@ -780,23 +775,17 @@ function resolveMoonLabel(row: string[], config: GoogleSheetsConfig, kennelTag: 
 }
 
 /** Drop the optional columns whose header, in this tab, isn't one the source
- *  config vouches for (see `GoogleSheetsConfig.columnHeaders`). Returns the
- *  config unchanged when nothing needs dropping. */
+ *  config vouches for (see `GoogleSheetsConfig.columnHeaders`). */
 function guardColumnsByHeader(config: GoogleSheetsConfig, header: string[]): GoogleSheetsConfig {
   const guards = config.columnHeaders;
   if (!guards) return config;
   const columns = { ...config.columns };
-  let changed = false;
   for (const key of ["onAfter", "moonName"] as const) {
     const idx = columns[key];
     const accepted = guards[key];
-    if (idx == null || !accepted || accepted.length === 0) continue;
-    if (!headerMatches(header[idx], accepted)) {
-      columns[key] = undefined;
-      changed = true;
-    }
+    if (idx != null && accepted?.length && !headerMatches(header[idx], accepted)) columns[key] = undefined;
   }
-  return changed ? { ...config, columns } : config;
+  return { ...config, columns };
 }
 
 /** Build a RawEventData from a sheet row. Returns null if the row should be skipped.
@@ -868,44 +857,35 @@ export function buildEventFromSheetRow(
 
 /**
  * Leave the rows where the sheet disagrees with itself out of the on-after /
- * moon-name rollout. Summit's season tabs repeat each other's first runs, numbered
- * differently (the 2024-06-24 run is #2291 in one block and #2292 in another), and
- * `sheetEventKey` only drops a copy whose run number matches. Both copies are
- * emitted today, and they sit on the canonical events as they are. A new `onAfter`
- * / `eventLabel` token re-fingerprints a row and sends it through merge again,
- * which on a fresh copy of prod created 5 events, 8 doubled dates and 14 date and
- * 19 run-number changes at exactly these seams. Two kinds of row therefore emit
- * neither field and keep the fingerprint they have now:
- *   - a (kennel, run number) that sits on two different dates, in any tab (the 2024-25
- *     tab carries two blocks that number 2024-06-23 to 2024-07-08 one apart), and
- *   - a (kennel, date) that two different tabs both emit.
- * Two runs on one date in one tab (a double-header) are untouched. Once the sheet's
- * owners reconcile the tabs, the rows start carrying the fields.
+ * moon-name rollout. A new `onAfter` / `eventLabel` token re-fingerprints a row
+ * and re-merges it, and rows the sheet numbers two ways (Summit's season tabs
+ * repeat each other's first runs, one number apart) shuffle dates and run numbers
+ * when that happens. A row emits neither field, and keeps its current fingerprint,
+ * when its (kennel, run number) sits on two different dates, or when two tabs both
+ * emit its (kennel, date). A double-header inside one tab is untouched.
+ *
+ * Temporary shield. The cause is in merge's same-sourceUrl date-correction probe,
+ * which moves a canonical event when it sees its run number on another date and
+ * never checks whether the same batch lists that run on both. Delete this (and
+ * `tabOf`) once that probe skips such runs, as `reconcile.findMovedRuns` already does.
  */
 function holdBackSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventData, string>): void {
-  const byDate = new Map<string, RawEventData[]>();
-  const byRun = new Map<string, RawEventData[]>();
-  const add = (groups: Map<string, RawEventData[]>, key: string, ev: RawEventData) => {
-    const group = groups.get(key);
-    if (group) group.push(ev);
-    else groups.set(key, [ev]);
-  };
-  for (const ev of events) {
-    const kennel = ev.kennelTags[0] ?? "";
-    add(byDate, `${kennel}|${ev.date}`, ev);
-    if (ev.runNumber != null) add(byRun, `${kennel}|${ev.runNumber}`, ev);
-  }
-  const hold = (group: RawEventData[]) => {
-    for (const ev of group) {
-      ev.onAfter = undefined;
-      ev.eventLabel = undefined;
+  const kennel = (ev: RawEventData) => ev.kennelTags[0] ?? "";
+  const seams = [
+    { groups: Map.groupBy(events, (ev) => `${kennel(ev)}|${ev.date}`), spread: (ev: RawEventData) => tabOf.get(ev) },
+    {
+      groups: Map.groupBy(events.filter((ev) => ev.runNumber != null), (ev) => `${kennel(ev)}|${ev.runNumber}`),
+      spread: (ev: RawEventData) => ev.date,
+    },
+  ];
+  for (const { groups, spread } of seams) {
+    for (const group of groups.values()) {
+      if (new Set(group.map(spread)).size < 2) continue;
+      for (const ev of group) {
+        ev.onAfter = undefined;
+        ev.eventLabel = undefined;
+      }
     }
-  };
-  for (const group of byDate.values()) {
-    if (group.length >= 2 && new Set(group.map((ev) => tabOf.get(ev))).size >= 2) hold(group);
-  }
-  for (const group of byRun.values()) {
-    if (group.length >= 2 && new Set(group.map((ev) => ev.date)).size >= 2) hold(group);
   }
 }
 
@@ -1040,7 +1020,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         sampleRows = rows.slice(0, 10);
       }
 
-      const processed = this.processRows(rows, guardColumnsByHeader(config, rows[0]), { sourceUrl: source.url, minISO, maxISO, today: now, groupFilterSet, section: tabName });
+      const processed = this.processRows(rows, config, { sourceUrl: source.url, minISO, maxISO, today: now, groupFilterSet, section: tabName });
       // Tabs are processed newest-first. Season tabs often overlap: Summit H3
       // left stale copies of the new season's first runs at the bottom of the
       // previous tab (#2332), and emitting both made the older copy's fields
@@ -1092,10 +1072,12 @@ export class GoogleSheetsAdapter implements SourceAdapter {
    * the filter on every tab. (#1542) */
   private processRows(
     rows: string[][],
-    config: GoogleSheetsConfig,
+    sourceConfig: GoogleSheetsConfig,
     ctx: ProcessRowsCtx,
   ): { events: RawEventData[]; errors: string[]; parseErrors: ParseError[]; hasEventsInWindow: boolean } {
     const { sourceUrl, minISO, maxISO, today, groupFilterSet, section } = ctx;
+    // Row 0 is this tab's header: it decides which optional columns the tab has.
+    const config = guardColumnsByHeader(sourceConfig, rows[0]);
     const events: RawEventData[] = [];
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
@@ -1193,7 +1175,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const sampleRows = rows.slice(0, 10);
     const groupFilterSet = normalizeGroupFilter(config.groupFilter);
 
-    const processed = this.processRows(rows, guardColumnsByHeader(config, rows[0]), { sourceUrl, minISO, maxISO, today, groupFilterSet });
+    const processed = this.processRows(rows, config, { sourceUrl, minISO, maxISO, today, groupFilterSet });
     events.push(...processed.events);
     errors.push(...processed.errors);
     const errorDetails: ErrorDetails = {};

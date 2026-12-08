@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cleanOnAfterCell, extractMoonName, headerMatches, normalizeHeaderLabel } from "./row-fields";
+import { cleanOnAfterCell, extractMoonName, headerMatches } from "./row-fields";
 
 // Cells copied from the live Summit sheet (2026-12-07), Wanchai's Bash column and
 // the Notes column of the full-moon rows.
@@ -11,14 +11,8 @@ describe("cleanOnAfterCell (#2334, #2446)", () => {
     expect(cleanOnAfterCell("BBQ onsite")).toBe("BBQ onsite");
   });
 
-  it("returns undefined for blank and placeholder cells", () => {
-    expect(cleanOnAfterCell(undefined)).toBeUndefined();
-    expect(cleanOnAfterCell("")).toBeUndefined();
-    expect(cleanOnAfterCell("   ")).toBeUndefined();
-    expect(cleanOnAfterCell("?")).toBeUndefined();
-    expect(cleanOnAfterCell("tba")).toBeUndefined();
-    expect(cleanOnAfterCell("TBD")).toBeUndefined();
-    expect(cleanOnAfterCell("none")).toBeUndefined();
+  it.each([undefined, "", "   ", "?", "tba", "TBD", "none"])("returns undefined for the blank or placeholder cell %j", (cell) => {
+    expect(cleanOnAfterCell(cell)).toBeUndefined();
   });
 
   it("does not second-guess free-form answers", () => {
@@ -110,17 +104,11 @@ describe("extractMoonName (#2336)", () => {
 });
 
 describe("header guards", () => {
-  it("normalizes case and punctuation", () => {
-    expect(normalizeHeaderLabel("On-After")).toBe("onafter");
-    expect(normalizeHeaderLabel("ON-on")).toBe("onon");
-    expect(normalizeHeaderLabel(" Photos ")).toBe("photos");
-    expect(normalizeHeaderLabel(undefined)).toBe("");
-  });
-
   it("accepts the labels the source vouches for and rejects the rest", () => {
     const accepted = ["On-After", "On-On"];
     expect(headerMatches("On-After", accepted)).toBe(true);
     expect(headerMatches("On-ON", accepted)).toBe(true);
+    expect(headerMatches(" on after ", accepted)).toBe(true);
     expect(headerMatches("Photos", accepted)).toBe(false);
     expect(headerMatches("", accepted)).toBe(false);
     expect(headerMatches(undefined, accepted)).toBe(false);

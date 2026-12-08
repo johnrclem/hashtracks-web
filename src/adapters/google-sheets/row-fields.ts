@@ -36,8 +36,9 @@ function collapseLines(cell: string): string {
  * Clean an "On-After" / "On-On" / "Bash" cell into the venue text, or
  * `undefined` when the cell carries no venue (blank, or a placeholder such as
  * "?", "tba", "none"), a bare link, or prose too long to be a venue. Strips a
- * leading "On-after:" / "On-on:" label some hares type into the cell. Deliberately does NOT second-guess free-form
- * answers like "Home" or "Same as the start?": it is the hare's own words.
+ * leading "On-after:" / "On-on:" label some hares type into the cell. Deliberately
+ * does NOT second-guess free-form answers like "Home" or "Same as the start?":
+ * it is the hare's own words.
  */
 export function cleanOnAfterCell(cell: string | undefined): string | undefined {
   if (cell == null) return undefined;
@@ -96,7 +97,7 @@ export function extractMoonName(cell: string | undefined): string | null {
 }
 
 /** Lowercase letters and digits only, so "On-After", "ON-on" and "on after" compare equal. */
-export function normalizeHeaderLabel(label: string | undefined): string {
+function normalizeHeaderLabel(label: string | undefined): string {
   return (label ?? "").toLowerCase().replaceAll(/[^a-z0-9]/g, "");
 }
 
