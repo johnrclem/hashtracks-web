@@ -107,7 +107,8 @@ interface ParsedEh3Event {
 }
 
 /**
- * Parse a single event block (text lines from one `<p>` element).
+ * Parse one event: a header line plus the lines grouped after it
+ * (see `groupEventBlocks`).
  */
 export function parseEh3EventBlock(
   lines: string[],
@@ -253,14 +254,15 @@ export function parseEh3EventBlock(
     const loc = extractField(line, "Location", "Start", "Address");
     if (loc) {
       // First value wins: a later line may come from a following paragraph.
-      if (location !== undefined) continue;
-      locationUrl = extractMapUrl(line);
-      // Strip trailing "(<map url>)" or stray "(" left after the URL was extracted
-      // (e.g. "Gold Bar … NW (https://maps.app.goo.gl/…)" → "Gold Bar … NW")
-      location = loc
-        .replace(/\s*\(\s*https?:\/\/\S+\)?\s*$/i, "")
-        .replace(/\s*\(\s*$/, "")
-        .trim();
+      if (location === undefined) {
+        locationUrl = extractMapUrl(line);
+        // Strip trailing "(<map url>)" or stray "(" left after the URL was extracted
+        // (e.g. "Gold Bar … NW (https://maps.app.goo.gl/…)" → "Gold Bar … NW")
+        location = loc
+          .replace(/\s*\(\s*https?:\/\/\S+\)?\s*$/i, "")
+          .replace(/\s*\(\s*$/, "")
+          .trim();
+      }
       continue;
     }
 
@@ -457,11 +459,10 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
         const groups = groupEventBlocks(pageBlocks($), kennelTag);
         let pageEventCount = 0;
 
-        for (let pIdx = 0; pIdx < groups.length; pIdx++) {
+        for (const [groupIdx, lines] of groups.entries()) {
           try {
-            const lines = groups[pIdx];
             const parsed = parseEh3EventBlock(lines, kennelTag, defaultStartTime);
-            if (!parsed || !parsed.date) continue;
+            if (!parsed?.date) continue;
 
             // Date window filter
             const eventDate = new Date(parsed.date + "T12:00:00Z");
@@ -484,9 +485,9 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
             pageEventCount++;
           } catch (pErr) {
             parseErrors.push({
-              row: pIdx,
+              row: groupIdx,
               field: "block",
-              error: `Parse error in event block ${pIdx} (${kennelTag}): ${pErr}`,
+              error: `Parse error in event block ${groupIdx} (${kennelTag}): ${pErr}`,
             });
           }
         }
