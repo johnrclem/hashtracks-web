@@ -159,7 +159,7 @@ export function parseDetailDates(header: string): string[] {
   const yearToken = tokens.pop() ?? "";
   if (!/^\d{4}$/.test(yearToken)) return [];
   const groups = trailingDayGroups(tokens);
-  if (!groups || groups.at(-1)?.month === undefined) return [];
+  if (groups?.at(-1)?.month === undefined) return [];
 
   // Walk back from the last day, which always carries the month; an earlier
   // day takes the month of the day after it unless it names its own.

@@ -101,7 +101,13 @@ interface DayMonth {
 
 /** Whitespace-separated words with trailing punctuation dropped ("December," → "December"). */
 function tokenize(text: string): string[] {
-  return text.trim().split(/\s+/).map((token) => token.replace(/[.,;]+$/, ""));
+  return text.trim().split(/\s+/).map(stripTrailingPunctuation);
+}
+
+function stripTrailingPunctuation(token: string): string {
+  let end = token.length;
+  while (end > 0 && ".,;".includes(token[end - 1])) end--;
+  return token.slice(0, end);
 }
 
 /** "12 December", "12th Dec.", "4 March 2028" at the start of `tokens` (from `tokenize`). */
