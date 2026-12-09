@@ -42,9 +42,9 @@ const NEXT_RUN_RE = /^Next\s+Run\b[^#\d]*#?\s*(\d{1,4})?/i;
 const RUN_HEADER_RE = /^Run\s*(?:No\.?|#)\s*(\d{2,4})\b(.*)$/i;
 const END_OF_RUN_RE = /^About Us$/i;
 /** "20 December 2026", "27th September 2026", "16 th February 2025", "5 October, 2025". */
-const DATE_RE = /\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+([A-Za-z]{3,9}),?\s+(20\d\d)\b/;
+const DATE_RE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:(?:st|nd|rd|th)\s+)?([A-Za-z]{3,9}),?\s+(20\d\d)\b/;
 /** A day and month without a year: "Sunday 7 May at 3.00 pm". Read only on a line naming a weekday. */
-const DAY_MONTH_RE = /\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\b/;
+const DAY_MONTH_RE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:(?:st|nd|rd|th)\s+)?([A-Za-z]{3,9})\b/;
 const WEEKDAY_RE = /\b(?:Sun|Mon|Tues?|Wed|Thu|Thur|Thurs|Fri|Sat)(?:day|nesday|rsday|urday)?\b/i;
 /** First clock time with am/pm: "4.00 pm", "3:00pm", "4pm". "3:45 for a 4.00 pm start" gives the start. */
 const CLOCK_RE = /\b(\d{1,2})[:.]?(\d\d)?\s*([ap])\.?\s?m\b/i;
@@ -52,7 +52,7 @@ const CLOCK_RE = /\b(\d{1,2})[:.]?(\d\d)?\s*([ap])\.?\s?m\b/i;
 const START_AFTER_RE = /\bfor\s+(?:a\s+)?(\d.*)$/i;
 const FIELD_LABEL_RE = /\b(Date|Time|Hares?|Venue|Location|Run Site|On[- ]After|RSVP)\s*:/gi;
 /** The 2019 write-ups' form, at the start of a line: "Hares – Joan and Alan", "Location – Koomba Park". */
-const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s+(.+)$/i;
+const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s+(\S.*)$/i;
 /** A "location" that is driving directions ("Take Wellington Rd … and turn right"). */
 const DIRECTIONS_RE = /^(?:take|turn|drive|head|follow|from)\b/i;
 /** Australian mobile and landline shapes ("0419 637 129", "(03) 9876 5432"), which containsHarePii doesn't cover. */
@@ -165,7 +165,10 @@ export function parseNextRun(lines: string[], sourceUrl: string): NextRun {
   const fields = readFields(block);
   const dateText = fields.date ?? "";
   const date = parseRunDate(dateText);
-  if (!date) return { problem: `the next run${runNumber ? ` (#${runNumber})` : ""} has no readable date` };
+  if (!date) {
+    const which = runNumber ? ` (#${runNumber})` : "";
+    return { problem: `the next run${which} has no readable date` };
+  }
 
   // .search, not .test: FIELD_LABEL_RE is global, and .test would carry lastIndex between lines.
   const notes = block.filter(
