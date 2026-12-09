@@ -14,8 +14,8 @@
 -- unless the run's title starts with the adapter's; runs the adapter gives two hares for; cancelled runs.
 --
 -- Event ids come from the prod read. Fills need empty hares, corrections the exact old value, and title
--- resets the exact old title plus hares, so a re-run, an admin edit made since, or any other database
--- changes nothing.
+-- resets the exact old title plus the hare filled above; fills and title resets also skip a run no longer
+-- CONFIRMED. A re-run, an admin edit made since, or any other database therefore changes nothing.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -352,7 +352,7 @@ FROM jsonb_each_text('{
   "cmof6eo0e01etfdhnty99fyml": "Woodstock the Festival",
   "cmof68sou0065fdhnga8ybrid": "Woodstock the Festival and Bogey"
 }'::jsonb) AS u(id, hares)
-WHERE e.id = u.id AND e."haresText" IS NULL;
+WHERE e.id = u.id AND e."haresText" IS NULL AND e.status = 'CONFIRMED';
 
 -- CH4 full-moon runs whose hares hold the run's name instead of the hare.
 UPDATE "Event" e
@@ -378,19 +378,19 @@ WHERE e.id = v.id AND e."haresText" = v.old_hares;
 UPDATE "Event" e
 SET title = 'Capital H3 Trail' || COALESCE(' #' || e."runNumber", ''), "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
-  ('cmnrlsufb000m04l8mhnjxnbr', 'CH - Queen Latrine'),
-  ('cmnrlsrn5000404l87yku4cna', 'CH - Kwine 3pm'),
-  ('cmnrlsvpi001004l8cft8fxtw', 'CH - Grease Nipple'),
-  ('cmnrlsww7001a04l88v0i7u2p', 'CH - Just Ralph'),
-  ('cmnrlsxmr001i04l87dv9tium', 'CH - Rambo'),
-  ('cmnrlsxvp001k04l81ljk3cqq', 'CH - Box'),
-  ('cmnrlsy6x001m04l8d3q2uefr', 'CH - Mitzi'),
-  ('cmnrlsyg8001o04l8ce0tqi1e', 'CH - PP'),
-  ('cmnrlsyq7001q04l8vnv45t5z', 'CH - Infallible'),
-  ('cmnrlsyzv001s04l8k54tm3j9', 'CH - Dangles'),
-  ('cmnrlszkw001y04l8row6ph3o', 'CH - Dunny Gone'),
-  ('cmof6xabd00vx0qhnbxwspz68', 'CH3 - Hidden Flagon')
-) AS v(id, old_title)
-WHERE e.id = v.id AND e.title = v.old_title AND e."haresText" IS NOT NULL;
+  ('cmnrlsufb000m04l8mhnjxnbr', 'CH - Queen Latrine', 'Queen Latrine'),
+  ('cmnrlsrn5000404l87yku4cna', 'CH - Kwine 3pm', 'Kwine'),
+  ('cmnrlsvpi001004l8cft8fxtw', 'CH - Grease Nipple', 'Grease Nipple'),
+  ('cmnrlsww7001a04l88v0i7u2p', 'CH - Just Ralph', 'Just Ralph'),
+  ('cmnrlsxmr001i04l87dv9tium', 'CH - Rambo', 'Rambo'),
+  ('cmnrlsxvp001k04l81ljk3cqq', 'CH - Box', 'Box'),
+  ('cmnrlsy6x001m04l8d3q2uefr', 'CH - Mitzi', 'Mitzi'),
+  ('cmnrlsyg8001o04l8ce0tqi1e', 'CH - PP', 'PP'),
+  ('cmnrlsyq7001q04l8vnv45t5z', 'CH - Infallible', 'Infallible'),
+  ('cmnrlsyzv001s04l8k54tm3j9', 'CH - Dangles', 'Dangles'),
+  ('cmnrlszkw001y04l8row6ph3o', 'CH - Dunny Gone', 'Dunny Gone'),
+  ('cmof6xabd00vx0qhnbxwspz68', 'CH3 - Hidden Flagon', 'Hidden Flagon')
+) AS v(id, old_title, hares)
+WHERE e.id = v.id AND e.title = v.old_title AND e."haresText" = v.hares AND e.status = 'CONFIRMED';
 
 COMMIT;
