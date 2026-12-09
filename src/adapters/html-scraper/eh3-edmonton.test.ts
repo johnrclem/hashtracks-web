@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { parseEh3EventBlock, parseDate } from "./eh3-edmonton";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import * as cheerio from "cheerio";
+import { groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime } from "./eh3-edmonton";
 import type { Source } from "@/generated/prisma/client";
 
 const EH3_PAGE_HTML = `<p><span style="color: #ff0000;"><strong>EH3 Run # 1845 &#8211; Monday April 6 &#8211; Test Run</strong></span><br />
@@ -8,6 +9,49 @@ const EH3_PAGE_HTML = `<p><span style="color: #ff0000;"><strong>EH3 Run # 1845 &
 <strong>On on: </strong>Bud&#8217;s Lounge</p>
 <p><span style="color: #ff0000;"><strong>EH3 Run # 1846 Monday April 13</strong></span><br />
 <strong>Hares</strong>: More Dick Please</p>`;
+
+/** eh3.org page 433 (SNASH), 7 Dec 2026: every field in its own <p>. */
+const SNASH_PAGE_HTML = `<p><span style="color: #252525; font-size: 2.5em; font-weight: bold;">SNOWSHOE-HIKE SNASH </span></p>
+<p>1.5-2 hours of snowshoeing, ice-cleating or hiking  on mostly single track trails, the same ones on which we mountain bike. Join EH3 Bash and Snash Group on Facebook for more  info.  </p>
+<p>Snash#292 &#8211;  East Whitemud Park</p>
+<p>Tuesday, Dec 1, 2026  6:30pm</p>
+<p>Location: East Whitemud Park near Snow Valley Ski Hill  &#8211; first parking lot on left side of Rainbow Valley Rd </p>
+<p>ONON: The Bend 14743-40 Ave</p>
+<p>NOTES: Bring Lights, Snowshoes, Ice Cleats, Hiking Boots, Poles</p>
+<p>&nbsp;</p>
+<p>&nbsp;</p>`;
+
+/** eh3.org page 431 (BASH), 7 Dec 2026 (intro trimmed). */
+const BASH_PAGE_HTML = `<p><strong>Eagles</strong>: 1 1/2 to 2 hours of mountain bike riding. <br /><strong>Falcons</strong>.:1 1/2 to 2 hours of wide track.</p>
+<p>BASH#881- Millwoods Trails</p>
+<p>Tues, Oct 13 2026 6:30pm</p>
+<p>LOCATION: 35Ave &amp; 36 St</p>
+<p>ONON: O2’s 6550 &#8211; 28 Ave</p>
+<p>NOTES:  No Helmet, No Ride, BRING LIGHTS</p>
+<p><span style="font-size: 0.9rem;"> </span></p>
+<p>&nbsp;</p>`;
+
+/** eh3.org page 439 (RASH), 7 Dec 2026: the run is in nested <div>s (intro and contacts trimmed). */
+const RASH_PAGE_HTML = `<p>Welcome to the RASH. We ride on Sundays at 1 pm.</p>
+<div class="x11i5rnm">
+<div dir="auto">
+<div class="x11i5rnm">
+<div dir="auto"> </div>
+<div dir="auto">
+<div dir="auto">
+<div dir="auto"><span style="color: #ff0000;"><strong>RASH #89 – The Un-named Cyclist Ride</strong></span></div>
+<div dir="auto"><span style="color: #000000;"><strong>Sunday, May 4, 2025, 11 am</strong></span></div>
+<div dir="auto"><strong>Hare</strong>: “Just” Allan</div>
+<div dir="auto">
+<div dir="auto"><strong>Start</strong>: Strathcona Olympiette Center &#8211; 52029 Range Rd 224, Strathcona County<br /><strong>On-On</strong>: 70 Acre Brew Co, 310, 6000 Buckingham Dr. Sherwood Park<br /><strong>Notes</strong>: 1) Wear a helmet 2) and … have fun!</div>
+<div dir="auto"> </div>
+</div>
+</div>
+</div>
+</div>
+Please reach out if you’re interested in setting a ride.</div>
+</div>
+<p><strong>Inclement Weather Note</strong>: RASH will always meet at the time and location posted.<br />Waiver: By attending this fun ride, participants accept all risks.</p>`;
 
 vi.mock("../safe-fetch", () => ({
   safeFetch: vi.fn(),
@@ -199,6 +243,17 @@ describe("parseEh3EventBlock", () => {
       expect(result!.location).toBe("437 Butchart Drive");
       expect(result!.hares).toBe("Smurf and the Smurphettes");
     });
+
+    it("keeps the first Hares line over a later one absorbed from the text after the run", () => {
+      const lines = [
+        "OSH3 #1061 – Frenchie's Annual Cheap Champagne Birthday Run",
+        "Sunday, March 22, 2026, at 2 PM",
+        "Hares: Smurf and the Smurphettes",
+        "Hostess: Passion Pit",
+        "Hares: Volunteers for next month",
+      ];
+      expect(parseEh3EventBlock(lines, "osh3-ab", "14:00")?.hares).toBe("Smurf and the Smurphettes");
+    });
   });
 
   describe("EFMH3 (efmh3)", () => {
@@ -353,6 +408,65 @@ describe("parseEh3EventBlock", () => {
   });
 });
 
+describe("parseLineTime", () => {
+  it.each([
+    ["Tuesday, Dec 1, 2026  6:30pm", "18:30"],
+    ["Sunday, May 4, 2025, 11 am", "11:00"],
+    ["Sunday, March 22, 2026, at 2 PM", "14:00"],
+    ["Tues, Oct 13 2026", undefined],
+  ])("%s → %s", (line, expected) => {
+    expect(parseLineTime(line)).toBe(expected);
+  });
+});
+
+describe("pageBlocks + groupEventBlocks", () => {
+  it("joins a SNASH run whose fields sit in separate <p>s, skipping the intro", () => {
+    const groups = groupEventBlocks(pageBlocks(cheerio.load(SNASH_PAGE_HTML)), "snash-eh3");
+    expect(groups).toEqual([[
+      "Snash#292 – East Whitemud Park",
+      "Tuesday, Dec 1, 2026 6:30pm",
+      "Location: East Whitemud Park near Snow Valley Ski Hill – first parking lot on left side of Rainbow Valley Rd",
+      "ONON: The Bend 14743-40 Ave",
+      "NOTES: Bring Lights, Snowshoes, Ice Cleats, Hiking Boots, Poles",
+    ]]);
+  });
+
+  it("reads RASH's <div> blocks, not only <p>s", () => {
+    const groups = groupEventBlocks(pageBlocks(cheerio.load(RASH_PAGE_HTML)), "rash-eh3");
+    expect(groups).toHaveLength(1);
+    expect(groups[0].slice(0, 4)).toEqual([
+      "RASH #89 – The Un-named Cyclist Ride",
+      "Sunday, May 4, 2025, 11 am",
+      "Hare: “Just” Allan",
+      "Start: Strathcona Olympiette Center – 52029 Range Rd 224, Strathcona County",
+    ]);
+  });
+
+  it("does not take a date from prose far below a header that has none", () => {
+    const groups = groupEventBlocks(
+      [["Snash#293 – TBA"], ["Location: TBA"], ["ONON: TBA"], ["NOTES: Bring lights"], ["Updated Jan 5, 2027 by the GM"]],
+      "snash-eh3",
+    );
+    expect(parseEh3EventBlock(groups[0], "snash-eh3", "18:30")?.date).toBeUndefined();
+  });
+
+  it("keeps a run's own fields when a following paragraph repeats a label", () => {
+    const groups = groupEventBlocks(
+      [["BASH#881- Millwoods Trails"], ["Tues, Oct 13 2026 6:30pm"], ["LOCATION: 35Ave & 36 St"], ["Location: changes in winter, see Facebook"]],
+      "bash-eh3",
+    );
+    expect(parseEh3EventBlock(groups[0], "bash-eh3", "18:30")?.location).toBe("35Ave & 36 St");
+  });
+
+  it("starts a new event at each header and caps what one event absorbs", () => {
+    const blocks = [["SNASH #1 – A"], ["Tuesday, Dec 1, 2026"], ["SNASH #2 – B"], ...Array.from({ length: 20 }, (_, i) => [`line ${i}`])];
+    const groups = groupEventBlocks(blocks, "snash-eh3");
+    expect(groups.map((g) => g[0])).toEqual(["SNASH #1 – A", "SNASH #2 – B"]);
+    expect(groups[0]).toEqual(["SNASH #1 – A", "Tuesday, Dec 1, 2026"]);
+    expect(groups[1]).toHaveLength(12);
+  });
+});
+
 // ── Integration test for full adapter ──
 
 describe("Eh3EdmontonAdapter", () => {
@@ -406,5 +520,60 @@ describe("Eh3EdmontonAdapter", () => {
     const secondEvent = result.events.find((e) => e.runNumber === 1846);
     expect(secondEvent).toBeDefined();
     expect(secondEvent!.hares).toBe("More Dick Please");
+  });
+});
+
+describe("Eh3EdmontonAdapter: BASH, SNASH and RASH pages (#3242)", () => {
+  const PAGES: Record<number, string> = { 431: BASH_PAGE_HTML, 433: SNASH_PAGE_HTML, 439: RASH_PAGE_HTML };
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-08T03:00:00Z"));
+    const { safeFetch } = await import("../safe-fetch");
+    vi.mocked(safeFetch).mockImplementation((url: string) => {
+      const pageId = Number(/pages\/(\d+)/.exec(url)?.[1]);
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ content: { rendered: PAGES[pageId] ?? "<p>No events</p>" }, modified: "2026-12-01T00:00:00" }),
+      }) as never;
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("emits one event per sub-kennel page with its fields", async () => {
+    const { Eh3EdmontonAdapter } = await import("./eh3-edmonton");
+    const result = await new Eh3EdmontonAdapter().fetch({ id: "t", scrapeDays: 365 } as Source, { days: 800 });
+
+    expect(result.errors).toEqual([]);
+    const byTag = Object.fromEntries(result.events.map((e) => [e.kennelTags[0], e]));
+    expect(byTag["snash-eh3"]).toMatchObject({
+      date: "2026-12-01",
+      runNumber: 292,
+      title: "East Whitemud Park",
+      location: "East Whitemud Park near Snow Valley Ski Hill – first parking lot on left side of Rainbow Valley Rd",
+      startTime: "18:30",
+      description: "On On: The Bend 14743-40 Ave | Bring Lights, Snowshoes, Ice Cleats, Hiking Boots, Poles",
+    });
+    expect(byTag["bash-eh3"]).toMatchObject({
+      date: "2026-10-13",
+      runNumber: 881,
+      title: "Millwoods Trails",
+      location: "35Ave & 36 St",
+      description: "On On: O2’s 6550 – 28 Ave | No Helmet, No Ride, BRING LIGHTS",
+    });
+    expect(byTag["rash-eh3"]).toMatchObject({
+      date: "2025-05-04",
+      runNumber: 89,
+      hares: "“Just” Allan",
+      location: "Strathcona Olympiette Center – 52029 Range Rd 224, Strathcona County",
+      startTime: "11:00",
+    });
+    expect(byTag["rash-eh3"].description).toMatch(/^On On: 70 Acre Brew Co/);
+  });
+
+  it("drops runs outside the date window", async () => {
+    const { Eh3EdmontonAdapter } = await import("./eh3-edmonton");
+    const result = await new Eh3EdmontonAdapter().fetch({ id: "t", scrapeDays: 365 } as Source, { days: 365 });
+    expect(result.events.map((e) => e.kennelTags[0]).sort()).toEqual(["bash-eh3", "snash-eh3"]);
   });
 });

@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import * as chrono from "chrono-node";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
@@ -54,6 +55,9 @@ const HEADER_PATTERNS: Record<string, RegExp[]> = {
   ],
 };
 
+/** Lines below a header searched for the run's date when the header has none. */
+const DATE_SEARCH_LINES = 3;
+
 /**
  * Parse EH3 seasonal start time: Monday → 18:30 (summer), Saturday → 14:00 (winter).
  */
@@ -103,7 +107,8 @@ interface ParsedEh3Event {
 }
 
 /**
- * Parse a single event block (text lines from one `<p>` element).
+ * Parse one event: a header line plus the lines grouped after it
+ * (see `groupEventBlocks`).
  */
 export function parseEh3EventBlock(
   lines: string[],
@@ -208,6 +213,7 @@ export function parseEh3EventBlock(
 
   // Parse remaining lines for fields
   let hares: string | undefined;
+  let haresFromLabel = false;
   let location: string | undefined;
   let locationUrl: string | undefined;
   let startTime: string | undefined;
@@ -218,23 +224,35 @@ export function parseEh3EventBlock(
     const line = lines[i].trim();
     if (!line) continue;
 
-    // Try to parse date from body lines (for kennels with date on next line)
-    if (!headerDate) {
+    // Try to parse date from body lines (for kennels with date on next line).
+    // Only just below the header: later lines may be prose absorbed from the
+    // paragraphs that follow, and a date there is not this run's.
+    if (!headerDate && i <= DATE_SEARCH_LINES) {
       const d = parseDate(line);
       if (d) {
         headerDate = d;
         // Also try to extract time from the same line
-        const t = parse12HourTime(line);
+        const t = parseLineTime(line);
         if (t) startTime = t;
         continue;
       }
     }
 
-    // Field extraction. DivaH3 (#1178) labels the hare row "Hostess and hare:"
-    // rather than "Hare(s):" — accept hostess/host variants so the hare isn't
-    // dropped. Order: try the explicit hare labels first, then the hostess forms.
-    const h = extractField(line, "Hares?", "Hare", "Hostess(?: and hare)?", "Host");
-    if (h) { hares = h; continue; }
+    // Field extraction. The first "Hare(s):" line wins, so a later one absorbed
+    // from the text after the run can't replace it. DivaH3 (#1178) labels the
+    // hare row "Hostess and hare:", so the hostess/host forms fill in only while
+    // no "Hare(s):" line has been seen: OSH3 lists "Hostess:" before "Hares:".
+    const hareLine = extractField(line, "Hares?");
+    if (hareLine) {
+      if (!haresFromLabel) hares = hareLine;
+      haresFromLabel = true;
+      continue;
+    }
+    const hostLine = extractField(line, "Hostess(?: and hare)?", "Host");
+    if (hostLine) {
+      hares ??= hostLine; // a Hare(s) line, once seen, has already set hares
+      continue;
+    }
 
     // Scribe credit (#1046) — no typed column, so fold into the description.
     const scribe = extractField(line, "Scribe");
@@ -245,18 +263,22 @@ export function parseEh3EventBlock(
     // other six EH3 pages use "Location"/"Start", so this is purely additive.
     const loc = extractField(line, "Location", "Start", "Address");
     if (loc) {
-      locationUrl = extractMapUrl(line);
-      // Strip trailing "(<map url>)" or stray "(" left after the URL was extracted
-      // (e.g. "Gold Bar … NW (https://maps.app.goo.gl/…)" → "Gold Bar … NW")
-      location = loc
-        .replace(/\s*\(\s*https?:\/\/\S+\)?\s*$/i, "")
-        .replace(/\s*\(\s*$/, "")
-        .trim();
+      // First value wins: a later line may come from a following paragraph.
+      if (location === undefined) {
+        locationUrl = extractMapUrl(line);
+        // Strip trailing "(<map url>)" or stray "(" left after the URL was extracted
+        // (e.g. "Gold Bar … NW (https://maps.app.goo.gl/…)" → "Gold Bar … NW")
+        location = loc
+          .replace(/\s*\(\s*https?:\/\/\S+\)?\s*$/i, "")
+          .replace(/\s*\(\s*$/, "")
+          .trim();
+      }
       continue;
     }
 
-    const oo = extractField(line, "On on", "On On", "ON IN");
-    if (oo) { onOn = oo; continue; }
+    // "On on", "ONON" (BASH/SNASH), "On-On" (RASH), "ON IN".
+    const oo = extractField(line, String.raw`On[\s-]*On`, "ON IN");
+    if (oo) { onOn ??= oo; continue; }
 
     const hc = extractField(line, "Hash Cash");
     if (hc) { continue; } // noted but not stored in RawEventData
@@ -309,6 +331,65 @@ export function parseEh3EventBlock(
     description,
     onOn,
   };
+}
+
+/** Block elements whose text is read as one block of lines (BASH/SNASH use <p>, RASH <div>). */
+const BLOCK_SELECTOR = "p, div";
+
+/** A header plus its field lines; caps how much trailing page text one event can absorb. */
+const MAX_EVENT_LINES = 12;
+
+/**
+ * Text lines of each leaf block (a `<p>` or `<div>` with no `<p>`/`<div>`
+ * inside it), in page order. `<br>` becomes a line break. RASH's page is
+ * built from `<div>`s, the others from `<p>`s.
+ */
+export function pageBlocks($: CheerioAPI): string[][] {
+  const blocks: string[][] = [];
+  $(BLOCK_SELECTOR).each((_, el) => {
+    const $el = $(el);
+    if ($el.find(BLOCK_SELECTOR).length > 0) return;
+    const lines = decodeEntities(stripHtmlTags($el.html() || "", "\n"))
+      .split("\n")
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (lines.length > 0) blocks.push(lines);
+  });
+  return blocks;
+}
+
+/**
+ * Group page blocks into one line list per event. A block that starts with a
+ * run header opens an event; blocks after it (until the next header) are added
+ * to it, because BASH and SNASH put the date and each field in its own `<p>`
+ * and RASH in its own `<div>`. Blocks before the first header are intro text.
+ */
+export function groupEventBlocks(blocks: string[][], kennelTag: string): string[][] {
+  const groups: string[][] = [];
+  let current: string[] | undefined;
+  for (const lines of blocks) {
+    if (parseEh3EventBlock([lines[0]], kennelTag, "") !== null) {
+      current = [...lines];
+      groups.push(current);
+    } else if (current && current.length < MAX_EVENT_LINES) {
+      current.push(...lines.slice(0, MAX_EVENT_LINES - current.length));
+    }
+  }
+  return groups;
+}
+
+/**
+ * Start time on a date line: "6:30pm" via parse12HourTime, or a bare hour
+ * ("Sunday, May 4, 2025, 11 am") that chrono reads with a certain hour.
+ */
+export function parseLineTime(line: string): string | undefined {
+  const t = parse12HourTime(line);
+  if (t) return t;
+  const start = chrono.en.parse(line, { instant: new Date() })[0]?.start;
+  if (!start?.isCertain("hour")) return undefined;
+  const hour = start.get("hour") ?? 0;
+  const minute = start.get("minute") ?? 0;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 /**
@@ -385,29 +466,13 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
         const html = json.content.rendered;
         const $ = cheerio.load(html);
 
-        // Each event is in a <p> element. Convert <br> to newlines, then split.
-        const paragraphs = $("p").toArray();
+        const groups = groupEventBlocks(pageBlocks($), kennelTag);
         let pageEventCount = 0;
 
-        for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+        for (const [groupIdx, lines] of groups.entries()) {
           try {
-            const pEl = $(paragraphs[pIdx]);
-            // Convert <br> to newlines for field parsing
-            const rawHtml = pEl.html() || "";
-            const decoded = decodeEntities(
-              stripHtmlTags(rawHtml, "\n"),
-            )
-              .replace(/\s*\n\s*/g, "\n")
-              .trim();
-
-            if (!decoded) continue;
-
-            const lines = decoded.split("\n").map((l) => l.trim()).filter(Boolean);
-            if (lines.length === 0) continue;
-
-            // Check if this paragraph starts with a header pattern
             const parsed = parseEh3EventBlock(lines, kennelTag, defaultStartTime);
-            if (!parsed || !parsed.date) continue;
+            if (!parsed?.date) continue;
 
             // Date window filter
             const eventDate = new Date(parsed.date + "T12:00:00Z");
@@ -415,7 +480,8 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
 
             const event: RawEventData = {
               date: parsed.date,
-              kennelTags: [kennelTag],              runNumber: parsed.runNumber,
+              kennelTags: [kennelTag],
+              runNumber: parsed.runNumber,
               title: parsed.title,
               hares: parsed.hares,
               location: parsed.location,
@@ -429,9 +495,9 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
             pageEventCount++;
           } catch (pErr) {
             parseErrors.push({
-              row: pIdx,
+              row: groupIdx,
               field: "block",
-              error: `Parse error in paragraph ${pIdx} (${kennelTag}): ${pErr}`,
+              error: `Parse error in event block ${groupIdx} (${kennelTag}): ${pErr}`,
             });
           }
         }

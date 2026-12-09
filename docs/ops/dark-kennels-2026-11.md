@@ -59,8 +59,8 @@ what `stopKennelFor` does (`src/lib/kennel-confirmations.ts`).
 | `bkk-h3` Bangkok H3 | **live in prod 8 Dec**: post-deploy scrape (ScrapeLog `cmxe3yhzh000008jvogftdkny`) created 6 events; kennel page shows #2541 on 12 Dec | #3384 |
 | `bhhb` Bangkok Bike Hash | **live in prod 8 Dec**: post-deploy scrape (ScrapeLog `cmxe3yjjh000d08jvdnoamegn`) created 30 events; kennel page shows #724 on 13 Dec | #3384 |
 | `melbourne-full-moon` Melbourne Full Moon H3 | #315 on 20 Dec 2026 | #3247 |
-| `cvilleh3` cHARLOTtesville H3 | new website source; live run on 8 Dec returned the Dirty Santa practice (20 Dec) and the Boozy Lights Walk (22 Dec) | #3248 |
-| `snash-eh3` SNASH | weekly in winter (#292 on 1 Dec 2026) | #3242 |
+| `cvilleh3` cHARLOTtesville H3 | **live in prod 9 Dec**: post-deploy scrape (ScrapeLog `cmxgd34oc000008l6y089w8gy`) found 66 events, created 51 and updated 15; kennel page shows the Dirty Santa practice on 20 Dec, then the Boozy Lights Walk on 22 Dec | #3389 |
+| `snash-eh3` SNASH | eh3.org/snash/ posted #293 for 15 Dec 2026 on 8 Dec; the fixed adapter reads it (live run 9 Dec) | Edmonton PR (#3242) |
 | `bnh3` Brazil Nuts H3 | none: Harrier Central has no future run on 7 Dec; #274–#279 (to 26 Nov) are past | #3241 |
 
 Each one that moves gets a post-deploy scrape showing its events before it counts.
@@ -137,9 +137,9 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `bkk-h3` | BKK H3 | Bangkok | no source | never | Fix source | #3240 | Adapter rewritten (Wix home page + /future-events) and source enabled by migration; live run on 7 Dec returned #2541 on 12 Dec 2026. Live in prod 8 Dec (#3384): 6 events, next run 12 Dec. |
 | `yakh3` | YakH3 | Dallas-Fort Worth, TX | stale source | 2026-09-24 | Fix source | #3112 | Routing is correct: the Apr 2027 rows are DFW calendar placeholders (image-only cells, 'Nothing yet'). Seasonal Apr–Sep kayak hash; dark until the 2027 season is posted. |
 | `swot-h3` | SWOT | Dayton, OH | stale source | 2026-08-30 | Fix source | #3245 | No usable source on 7 Dec: the Google Calendar has not changed since 2020 and hashstats.org/calendar.ics?k=swot is empty. Last run 30 Aug 2026; Half-Mind: Alive and Verified. |
-| `bash-eh3` | BASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/bash/ shows BASH #881 on 13 Oct 2026 (seasonal); same adapter gap. |
-| `rash-eh3` | RASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/rash/ shows RASH #89 on 4 May 2025; same adapter gap. |
-| `snash-eh3` | SNASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/snash/ shows Snash #292 on 1 Dec 2026; the adapter reads only the area hareline. |
+| `bash-eh3` | BASH | Edmonton, AB | stale source | never | Fix source | #3242 | Adapter now joins fields spread over separate `<p>`s; live run on 9 Dec reads BASH #881 (13 Oct 2026). No later run posted; seasonal. |
+| `rash-eh3` | RASH | Edmonton, AB | stale source | never | Fix source | #3242 | Adapter now reads the page's `<div>` blocks; RASH #89 (4 May 2025) parses but is older than the 365-day window. No later run posted. |
+| `snash-eh3` | SNASH | Edmonton, AB | stale source | never | Fix source | #3242 | Adapter now joins fields spread over separate `<p>`s; live run on 9 Dec reads Snash #293 on 15 Dec 2026 (posted 8 Dec). |
 | `lh4-hk` | Hong Kong Ladies H4 | Hong Kong | no source | never | Fix source |  | Its source was created disabled on 11 Apr 2026 and the seed change that enabled it never reached prod. The adapter returns 18 upcoming runs from #2895; this PR's migration enables it. |
 | `massh3` | MASS H3 | Munich | stale source | 2026-07-25 | Fix source | #3243 | The Hareline tab has no MASS rows; the sheet's '2026' tab adds only #32 on 25 Oct 2026 (past, never ingested). No future run on 7 Dec. |
 | `hhhorrors` | Hash House Horrors | Singapore | stale source | 2026-08-09 | Fix source | #3244 | The site's last post is #1020 on 13 Sep 2026; runs appear to have moved to a Facebook group we cannot read. No usable source on 7 Dec. |
@@ -147,7 +147,7 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `wsh3` | Wandering Soul H3 | Birmingham, AL | stale source | 2026-06-12 | New source | #3249 | Only Hash Rego special events (last 12 Jun 2026); its regular runs have no source. |
 | `bh3-co` | BH3 | Boulder, CO | stale source | 2026-05-25 | New source | #3249 | Three sources return no runs; last run 25 May 2026; Half-Mind: Alive and Verified (9 Oct 2026). |
 | `hswtf-h3` | HSWTF | Bremerton, WA | stale source | 2019-02-10 | New source | #3249 | hswtfh3.com does not resolve; the WA calendar has carried no run since 10 Feb 2019; Half-Mind: Alive and Verified. |
-| `cvilleh3` | CvilleH3 | Charlottesville, VA | stale source | 2025-04-20 | New source | #3248 | New website source (trail posts via the WordPress.com API + upcoming hareline-widget rows with content) replaces the empty Meetup source. Live run on 8 Dec: 66 events from Apr 2024, next 20 and 22 Dec 2026. "Need Hare" rows skipped: 9 of 27 in 2026 had no trail. |
+| `cvilleh3` | CvilleH3 | Charlottesville, VA | stale source | 2025-04-20 | New source | #3248 | New website source (trail posts via the WordPress.com API + upcoming hareline-widget rows with content) replaces the empty Meetup source. Live run on 8 Dec: 66 events from Apr 2024, next 20 and 22 Dec 2026. Live in prod 9 Dec (#3389): 66 events, next run 20 Dec. "Need Hare" rows skipped: 9 of 27 in 2026 had no trail. |
 | `narwhal-h3` | Narwhal H3 | Connecticut | no source | 2025-12-07 | New source | #3246 | Meetup group deleted, Facebook Page hosts no events, cthashing.com is a placeholder; last run 7 Dec 2025. |
 | `sbh3-ct` | Skull & Boners | Connecticut | no source | 2026-05-22 | New source | #3246 | No source; one run on record (22 May 2026). |
 | `fch3-co` | Fort Collins H3 | Fort Collins, CO | stale source | 2026-05-30 | New source | #3249 | Google Calendar returns 0 and the site is stale; last run 30 May 2026; Half-Mind: Alive and Verified (9 Oct 2026). |
