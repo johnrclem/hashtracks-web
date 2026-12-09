@@ -32,9 +32,11 @@ import {
   type PullRequest as ApprovalPullRequest,
 } from "@/lib/backfill/approval-stamp";
 import {
+  approvalAfterOwnStamp,
   DEFAULT_AGENT_BOT_LOGIN,
   evaluateGate,
   GATE_CONTEXT,
+  isStampNotVisibleReason,
   parsePusher,
   PUSHER_CONTEXT,
   WRITE_CLASSES,
@@ -157,7 +159,7 @@ async function approvalFor(gh: GitHub, pr: PullRequest): Promise<ApprovalResult>
   } catch (err) {
     let reason = err instanceof Error ? err.message : String(err);
     // The label is on but its stamp never arrived: its gate run may have been dropped from the queue.
-    if (reason.startsWith("A3: no stamp yet") || reason.startsWith("A3: waiting")) reason += "; if it never comes, re-add owner-approved";
+    if (isStampNotVisibleReason(reason)) reason += "; if it never comes, re-add owner-approved";
     // Only a terminal verdict refuses; anything unexpected may pass on the next event.
     return err instanceof TerminalApprovalError ? { kind: "refused", reason } : { kind: "waiting", reason };
   }
@@ -166,22 +168,22 @@ async function approvalFor(gh: GitHub, pr: PullRequest): Promise<ApprovalResult>
 /**
  * The owner's `owner-approved` stamps the head GitHub reported with the label event; anyone else's
  * (or a re-run of the owner's event started by someone else) gets a comment saying it was ignored.
- * Returns a line for the summary.
+ * Returns a line for the summary, and whether this run wrote the stamp.
  */
-async function stampOrIgnore(gh: GitHub, writer: GateWriter, event: GateEvent, owner: string): Promise<string> {
+async function stampOrIgnore(gh: GitHub, writer: GateWriter, event: GateEvent, owner: string): Promise<{ note: string; stamped: boolean }> {
   const number = event.pull_request.number;
   const byOwner = event.sender.login === owner && event.sender.type === "User";
   const ownerRan = process.env.GITHUB_TRIGGERING_ACTOR === owner;
   if (byOwner && ownerRan) {
     await writer.setStatus(event.pull_request.head.sha, STAMP_CONTEXT, "success", stampDescription(number));
-    return `Stamped \`${STAMP_CONTEXT}\` on ${event.pull_request.head.sha.slice(0, 7)}.`;
+    return { note: `Stamped \`${STAMP_CONTEXT}\` on ${event.pull_request.head.sha.slice(0, 7)}.`, stamped: true };
   }
   const who = byOwner ? `a re-run started by \`${process.env.GITHUB_TRIGGERING_ACTOR ?? "unknown"}\`` : `\`${event.sender.login}\``;
   const text = `The write gate ignored \`${APPROVAL_LABEL}\` from ${who}: only the owner's own label approves a pull request. Remove the label; it doesn't count.`;
   // One comment per wording, however often the label is added or removed.
   const comments = await gh.list<{ body?: string | null }>(`/issues/${number}/comments`);
   if (!comments.some((c) => c.body === text)) await writer.comment(number, text);
-  return text;
+  return { note: text, stamped: false };
 }
 
 async function main(): Promise<void> {
@@ -209,14 +211,16 @@ async function main(): Promise<void> {
   if (head !== event.pull_request.head.sha) await writer.setStatus(head, GATE_CONTEXT, "pending", "Evaluating…");
 
   // 2. Stamp, or say why not.
-  const notes = event.action === "labeled" && event.label?.name === APPROVAL_LABEL ? [await stampOrIgnore(gh, writer, event, owner)] : [];
+  const stamp = event.action === "labeled" && event.label?.name === APPROVAL_LABEL ? await stampOrIgnore(gh, writer, event, owner) : null;
+  const notes = stamp ? [stamp.note] : [];
 
   // 3. Classify and evaluate the PR's head as it is now.
   const [files, headStatuses, approval] = await Promise.all([
     gh.list<ChangedFile>(`/pulls/${number}/files`),
     // Newest first; only statuses the workflow itself set count.
     gh.get<CommitStatus[]>(`/commits/${head}/statuses?per_page=100`),
-    approvalFor(gh, pr),
+    // A run that just stamped re-reads until GitHub shows its stamp (approvalAfterOwnStamp).
+    approvalAfterOwnStamp(() => approvalFor(gh, pr), stamp?.stamped ?? false),
   ]);
   const pusher = headStatuses.find((s) => s.context === PUSHER_CONTEXT && s.creator?.login === STAMP_CREATOR);
   const verdict = evaluateGate({
