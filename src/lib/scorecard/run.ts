@@ -164,7 +164,11 @@ async function runDatedChecks(
 ): Promise<DatedCheckResult[]> {
   if (!checkpoint) return [];
   let ledgerRead: Promise<string | null> | undefined;
-  const ctx: CheckContext = { values, ledger: () => (ledgerRead ??= ledgerNotScored(now)) };
+  const ledger = () => {
+    if (!ledgerRead) ledgerRead = ledgerNotScored(now);
+    return ledgerRead;
+  };
+  const ctx: CheckContext = { values, ledger };
   const at = CHECKPOINTS.findIndex((c) => c.id === checkpoint);
   const earlier = new Set<string>(CHECKPOINTS.slice(0, at).map((c) => c.id));
   const due = DATED_CHECKS.filter((c) => c.checkpoint === checkpoint || (earlier.has(c.checkpoint) && !("manual" in c)));
