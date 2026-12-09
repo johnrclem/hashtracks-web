@@ -63,9 +63,7 @@ const DEFAULT_HARE_PATTERNS = [
   /(?:^|\n)[^\nA-Za-z]{0,4}Perpetrators?(?:\(s\))?[ \t]*:[ \t]*(.*)/im,  // NOSONAR — "Perpetrator(s):" hash-slang synonym for hare
   /(?:^|\n)[^\nA-Za-z]{0,4}This\s+week['’]s\s+(?:perpetrator|hare)s?[ \t]*:[ \t]*(.*)/im,  // NOSONAR — "This week's perpetrator:" (straight + curly apostrophe)
 ];
-/* eslint-enable */
 
-/* eslint-disable -- security/detect-unsafe-regex (Codacy ESLint plugin not loaded locally); bounded patterns on trusted description fields */
 /** Hares named in a sentence rather than after a label. Exported for adapters
  *  whose own label parser misses them (Y2H3). */
 export const PROSE_HARE_PATTERNS: readonly RegExp[] = [

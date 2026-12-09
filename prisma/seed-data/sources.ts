@@ -6545,7 +6545,7 @@ export const SOURCES = [
         titleLocationPattern: String.raw`(?:^|\s)(\d+\s+.+?)\.?\s*$`,
         // A "CH3 - <hare>" or "Run #N <hare>" title is left as the bare code or
         // run number once the hare is taken; drop it so the default title shows.
-        titleStripPatterns: [String.raw`^CH3?$`, String.raw`^Run\s*#\s*\d+$`],
+        titleStripPatterns: ["^CH3?$", String.raw`^Run\s*#\s*\d+$`],
         // #1787: run number + theme live on an all-day "Run #2397 …"
         // descriptor; start time + hare live on a same-date timed event
         // ("3pm Scarlet"). Merge the pair into one event.

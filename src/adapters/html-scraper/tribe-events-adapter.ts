@@ -124,7 +124,7 @@ export function cleanTribeDescription(description: string | undefined, organizer
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
-const TITLE_SEGMENT_SEP_RE = /\s+[–—-]\s+/g;
+const TITLE_SEGMENT_SEP_RE = /\s[–—-]\s/g;
 
 /** #3036: drop a closing title segment that only repeats the hares ("MCH3 #1054 – Hashmas – Whore with no Name and Semen Commander"). */
 function stripTrailingHares(title: string | undefined, hares: string | null | undefined): string | undefined {
@@ -133,7 +133,7 @@ function stripTrailingHares(title: string | undefined, hares: string | null | un
   const last = separators.at(-1);
   if (last?.index === undefined) return title;
   const tail = title.slice(last.index + last[0].length);
-  return normalizeDescriptionKey(tail) === normalizeDescriptionKey(hares) ? title.slice(0, last.index) : title;
+  return normalizeDescriptionKey(tail) === normalizeDescriptionKey(hares) ? title.slice(0, last.index).trimEnd() : title;
 }
 
 /** Map one normalized Tribe event to RawEventData under the source's config. */

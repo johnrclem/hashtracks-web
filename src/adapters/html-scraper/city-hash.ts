@@ -15,7 +15,7 @@ import {
 } from "../utils";
 
 // "Hare - Bottle Job" or "Hare: Sort Yourself out" (#3332).
-const HARE_LINE_RE = /\bHares?\s*[-–—:]\s*(.+?)(?:\n|$)/i;
+const HARE_LINE_RE = /\bHares?\s*[-–—:]\s*(\S[^\n]*)?/i;
 
 /** Extract Makesweat event ID from element class attribute. */
 export function extractMakesweatId(
@@ -66,7 +66,7 @@ export function parseMakesweatEvent(
       // merge UPDATE path fires and sanitizeHares("") returns null, clearing
       // any stale value. Returning undefined would skip the haresText write
       // entirely and leave stale data forever. See #949.
-      hares = hareMatch[1].trim();
+      hares = (hareMatch[1] ?? "").trim();
     } else if (CTA_EMBEDDED_PATTERNS.some((re) => re.test(descText.split("\n")[0]))) {
       // #3332 "Hare needed contact the hareraiser": no hare yet, so clear one the
       // card listed before (it may have moved to another run).

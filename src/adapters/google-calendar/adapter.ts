@@ -2195,7 +2195,8 @@ export function buildRawEventFromGCalItem(
   const descriptorTheme = isRunDescriptor ? extractRunDescriptorTheme(summary) : undefined;
   const themeIsHare = haresFromTitle && !!descriptorTheme && !!hares
     && normalizeDescriptionKey(descriptorTheme) === normalizeDescriptionKey(hares);
-  const finalTitle = isRunDescriptor ? (themeIsHare ? undefined : descriptorTheme || undefined) : title;
+  let finalTitle: string | undefined = title;
+  if (isRunDescriptor) finalTitle = themeIsHare ? undefined : descriptorTheme || undefined;
 
   // #2231 Larryville — a venue is never a verbatim copy of the event title.
   // Some kennels paste the event name into the GCal LOCATION field instead of an
