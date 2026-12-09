@@ -2103,10 +2103,28 @@ export const SOURCES = [
       name: "cHARLOTtesville H3 Meetup",
       url: "https://www.meetup.com/meetup-group-xxcniptw/",
       type: "MEETUP" as const,
+      // Retired (#3248, migration 20261208150000): the group lists no events; replaced by
+      // "cHARLOTtesville H3 Website" (replacedById set in the migration).
+      enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 180,
       config: { groupUrlname: "meetup-group-xxcniptw", kennelTag: "cvilleh3", upcomingOnly: true },
+      kennelCodes: ["cvilleh3"],
+    },
+    // --- cHARLOTtesville (kennel website, #3248) ---
+    {
+      // cvillehash.com (WordPress.com): trail posts with labelled Date/Time/Hare/Where
+      // lines via the WordPress.com API (newest 100 reach back to Apr 2024), plus
+      // upcoming rows of the home page's "2026 Hareline" widget that have real content.
+      // "Need Hare" rows are skipped: a third of 2026's had no trail.
+      name: "cHARLOTtesville H3 Website",
+      url: "https://cvillehash.com/",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 1095,
+      config: { upcomingOnly: true },
       kennelCodes: ["cvilleh3"],
     },
     // --- Fredericksburg (Static Schedule — kennel already exists, adding source) ---

@@ -4,8 +4,10 @@ Plan v3.3, WS5 and objective O7. Every kennel that went dark gets a recorded dis
 as possible move back to live.
 
 The data behind this page is `src/lib/scorecard/dark-kennels-2026-11.ts`. The weekly scorecard
-counts from it (`o7_dark_dispositions`, `o7_dark_to_live`). The table at the bottom is generated
-from the same data, and a test checks that every kennel appears here.
+counts from it (`o7_dark_dispositions`, `o7_dark_to_live`). The table at the bottom was generated
+from the same data on 2 Dec, and a test checks that every kennel appears here with its disposition.
+Since then the Evidence column is kept here by hand as kennels are fixed; the data file's `note`
+still holds the 2 Dec finding.
 
 ## The cohort
 
@@ -54,10 +56,10 @@ what `stopKennelFor` does (`src/lib/kennel-confirmations.ts`).
 | Kennel | Evidence of a coming run | Where |
 |---|---|---|
 | `lh4-hk` Hong Kong Ladies H4 | adapter returns 18 upcoming runs from #2895 | WS5 PR (enables the source) |
-| `bkk-h3` Bangkok H3 | adapter rewritten; live run on 7 Dec returned #2541 on 12 Dec and #2542 on 19 Dec 2026 | #3240 |
-| `bhhb` Bangkok Bike Hash | adapter rewritten; live run on 7 Dec returned #724 on 13 Dec 2026 and six ride days to 28 Mar 2027 | #3240 |
+| `bkk-h3` Bangkok H3 | **live in prod 8 Dec**: post-deploy scrape (ScrapeLog `cmxe3yhzh000008jvogftdkny`) created 6 events; kennel page shows #2541 on 12 Dec | #3384 |
+| `bhhb` Bangkok Bike Hash | **live in prod 8 Dec**: post-deploy scrape (ScrapeLog `cmxe3yjjh000d08jvdnoamegn`) created 30 events; kennel page shows #724 on 13 Dec | #3384 |
 | `melbourne-full-moon` Melbourne Full Moon H3 | #315 on 20 Dec 2026 | #3247 |
-| `cvilleh3` cHARLOTtesville H3 | hareline lists 3, 17 and 20 Dec 2026 | #3248 |
+| `cvilleh3` cHARLOTtesville H3 | new website source; live run on 8 Dec returned the Dirty Santa practice (20 Dec) and the Boozy Lights Walk (22 Dec) | #3248 |
 | `snash-eh3` SNASH | weekly in winter (#292 on 1 Dec 2026) | #3242 |
 | `bnh3` Brazil Nuts H3 | none: Harrier Central has no future run on 7 Dec; #274–#279 (to 26 Nov) are past | #3241 |
 
@@ -131,8 +133,8 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `lh3-fl` | Lakeland H3 | Tampa Bay, FL | no source | never | Listing-only (batch 1) | #3196 | West Central Florida calendar discontinued 'until further notice' (#3196); Facebook group only; no run ever seen. |
 | `lush` | LUSH | Tampa Bay, FL | no source | never | Listing-only (batch 1) | #3196 | West Central Florida calendar discontinued 'until further notice' (#3196); Facebook group only; no run ever seen. |
 | `nsah3` | NSAH3 | Tampa Bay, FL | no source | never | Listing-only (batch 1) | #3196 | West Central Florida calendar discontinued 'until further notice' (#3196); Facebook group only; no run ever seen. |
-| `bhhb` | BHHB | Bangkok | no source | never | Fix source | #3240 | Adapter rewritten (upcoming + yearly archive cards, one event per ride day) and source enabled by migration; live run on 7 Dec returned #724 on 13 Dec 2026. |
-| `bkk-h3` | BKK H3 | Bangkok | no source | never | Fix source | #3240 | Adapter rewritten (Wix home page + /future-events) and source enabled by migration; live run on 7 Dec returned #2541 on 12 Dec 2026. |
+| `bhhb` | BHHB | Bangkok | no source | never | Fix source | #3240 | Adapter rewritten (upcoming + yearly archive cards, one event per ride day) and source enabled by migration; live run on 7 Dec returned #724 on 13 Dec 2026. Live in prod 8 Dec (#3384): 30 events, next run 13 Dec. |
+| `bkk-h3` | BKK H3 | Bangkok | no source | never | Fix source | #3240 | Adapter rewritten (Wix home page + /future-events) and source enabled by migration; live run on 7 Dec returned #2541 on 12 Dec 2026. Live in prod 8 Dec (#3384): 6 events, next run 12 Dec. |
 | `yakh3` | YakH3 | Dallas-Fort Worth, TX | stale source | 2026-09-24 | Fix source | #3112 | Routing is correct: the Apr 2027 rows are DFW calendar placeholders (image-only cells, 'Nothing yet'). Seasonal Apr–Sep kayak hash; dark until the 2027 season is posted. |
 | `swot-h3` | SWOT | Dayton, OH | stale source | 2026-08-30 | Fix source | #3245 | No usable source on 7 Dec: the Google Calendar has not changed since 2020 and hashstats.org/calendar.ics?k=swot is empty. Last run 30 Aug 2026; Half-Mind: Alive and Verified. |
 | `bash-eh3` | BASH | Edmonton, AB | stale source | never | Fix source | #3242 | eh3.org/bash/ shows BASH #881 on 13 Oct 2026 (seasonal); same adapter gap. |
@@ -145,7 +147,7 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `wsh3` | Wandering Soul H3 | Birmingham, AL | stale source | 2026-06-12 | New source | #3249 | Only Hash Rego special events (last 12 Jun 2026); its regular runs have no source. |
 | `bh3-co` | BH3 | Boulder, CO | stale source | 2026-05-25 | New source | #3249 | Three sources return no runs; last run 25 May 2026; Half-Mind: Alive and Verified (9 Oct 2026). |
 | `hswtf-h3` | HSWTF | Bremerton, WA | stale source | 2019-02-10 | New source | #3249 | hswtfh3.com does not resolve; the WA calendar has carried no run since 10 Feb 2019; Half-Mind: Alive and Verified. |
-| `cvilleh3` | CvilleH3 | Charlottesville, VA | stale source | 2025-04-20 | New source | #3248 | cvillehash.com's hareline lists 3, 17 and 20 Dec 2026; its Meetup source returns nothing. |
+| `cvilleh3` | CvilleH3 | Charlottesville, VA | stale source | 2025-04-20 | New source | #3248 | New website source (trail posts via the WordPress.com API + upcoming hareline-widget rows with content) replaces the empty Meetup source. Live run on 8 Dec: 66 events from Apr 2024, next 20 and 22 Dec 2026. "Need Hare" rows skipped: 9 of 27 in 2026 had no trail. |
 | `narwhal-h3` | Narwhal H3 | Connecticut | no source | 2025-12-07 | New source | #3246 | Meetup group deleted, Facebook Page hosts no events, cthashing.com is a placeholder; last run 7 Dec 2025. |
 | `sbh3-ct` | Skull & Boners | Connecticut | no source | 2026-05-22 | New source | #3246 | No source; one run on record (22 May 2026). |
 | `fch3-co` | Fort Collins H3 | Fort Collins, CO | stale source | 2026-05-30 | New source | #3249 | Google Calendar returns 0 and the site is stale; last run 30 May 2026; Half-Mind: Alive and Verified (9 Oct 2026). |
