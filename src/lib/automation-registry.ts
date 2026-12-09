@@ -126,7 +126,7 @@ function requireGithub(ctx: CheckContext): OpsGithub {
 }
 
 /** Newest successful run row (crons) or recorded call (agent calls) among `automations`. */
-async function lastRun(automations: string[]): Promise<Date | null> {
+export async function lastRun(automations: string[]): Promise<Date | null> {
   const row = await prisma.automationRun.findFirst({
     where: { automation: { in: automations }, status: "SUCCESS" },
     orderBy: { startedAt: "desc" },

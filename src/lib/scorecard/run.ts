@@ -8,6 +8,8 @@
  * email by a Resend idempotency key built from the same marker.
  */
 import { LANE_LABELS } from "@/lib/audit-labels";
+import { lastRun } from "@/lib/automation-registry";
+import { utcMidnightMs } from "@/lib/date";
 import { prisma } from "@/lib/db";
 import { getValidatedRepo, HASHTRACKS_REPO } from "@/lib/github-repo";
 import { gscFromEnv } from "@/lib/gsc/client";
@@ -116,41 +118,26 @@ const LEDGER_AUTOMATION = "cron:prediction-ledger";
  */
 async function ledgerNotScored(now: Date): Promise<string | null> {
   const daysSinceMonday = (now.getUTCDay() + 6) % 7;
-  const weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysSinceMonday));
-  const last = await prisma.automationRun.findFirst({
-    where: { automation: LEDGER_AUTOMATION, status: "SUCCESS" },
-    orderBy: { startedAt: "desc" },
-    select: { startedAt: true },
-  });
-  if (last && last.startedAt >= weekStart) return null;
-  const when = last ? last.startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC" : "never";
+  const weekStart = utcMidnightMs(now) - daysSinceMonday * 86_400_000;
+  const last = await lastRun([LEDGER_AUTOMATION]);
+  if (last && last.getTime() >= weekStart) return null;
+  const when = last ? last.toISOString().slice(0, 16).replace("T", " ") + " UTC" : "never";
   return `the prediction ledger hasn't scored this week's snapshots (last successful run: ${when})`;
 }
 
-interface CheckContext {
-  values: Promise<Values>;
-  /** {@link ledgerNotScored}, read once per run and only if a prediction check is due. */
-  ledger: () => Promise<string | null>;
-}
-
-/** A prediction check that reports "not available" until this week's ledger run has scored. */
-function afterLedgerScored(check: () => Promise<CheckOutcome>): (ctx: CheckContext) => Promise<CheckOutcome> {
-  return async ({ ledger }) => {
-    const missing = await ledger();
-    return missing ? { status: "not available", detail: missing } : check();
-  };
-}
+/** The dated checks that read the ledger's scoring; they wait for {@link ledgerNotScored}. */
+const LEDGER_CHECKS = new Set<string>(["cp2_horizon_180", "cp3_cohorts"]);
 
 /** The automated dated checks; a `DATED_CHECKS` id without an entry here fails to compile. */
-const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (ctx: CheckContext) => Promise<CheckOutcome>> = {
-  cp1_sitemap_read: async ({ values }) => {
+const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (values: Promise<Values>) => Promise<CheckOutcome>> = {
+  cp1_sitemap_read: async (values) => {
     const v = (await values).o1_sitemap_read;
     const detail = v?.display ?? v?.note ?? "not available";
     if (v?.value == null) return { status: "not available", detail };
     return { status: v.value === 1 ? "passed" : "failed", detail };
   },
-  cp2_horizon_180: afterLedgerScored(horizon180Check),
-  cp3_cohorts: afterLedgerScored(postGateCohortCheck),
+  cp2_horizon_180: horizon180Check,
+  cp3_cohorts: postGateCohortCheck,
 };
 
 /**
@@ -163,21 +150,20 @@ async function runDatedChecks(
   now: Date,
 ): Promise<DatedCheckResult[]> {
   if (!checkpoint) return [];
-  let ledgerRead: Promise<string | null> | undefined;
-  const ledger = () => {
-    if (!ledgerRead) ledgerRead = ledgerNotScored(now);
-    return ledgerRead;
-  };
-  const ctx: CheckContext = { values, ledger };
+
   const at = CHECKPOINTS.findIndex((c) => c.id === checkpoint);
   const earlier = new Set<string>(CHECKPOINTS.slice(0, at).map((c) => c.id));
   const due = DATED_CHECKS.filter((c) => c.checkpoint === checkpoint || (earlier.has(c.checkpoint) && !("manual" in c)));
+  // One read of the ledger's last run, and only when a check that needs it is due.
+  const ledger = due.some((c) => LEDGER_CHECKS.has(c.id)) ? ledgerNotScored(now) : null;
   return Promise.all(
     due.map(async (c): Promise<DatedCheckResult> => {
       const title = c.checkpoint === checkpoint ? c.title : `${c.title} — ${c.checkpoint} check, run again`;
       if ("manual" in c) return { id: c.id, title, status: "manual", detail: `Manual: ${c.manual}` };
       try {
-        return { id: c.id, title, ...(await DATED_CHECK_RUNNERS[c.id](ctx)) };
+        const notScored = LEDGER_CHECKS.has(c.id) ? await ledger : null;
+        if (notScored) return { id: c.id, title, status: "not available", detail: notScored };
+        return { id: c.id, title, ...(await DATED_CHECK_RUNNERS[c.id](values)) };
       } catch (err) {
         return { id: c.id, title, status: "not available", detail: `check failed: ${errText(err)}` };
       }

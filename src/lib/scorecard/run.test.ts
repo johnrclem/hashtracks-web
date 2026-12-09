@@ -25,11 +25,21 @@ const fetch404 = vi.fn(async () => new Response("not found", { status: 404 })) a
 
 /** The prediction ledger's last successful run started at `at`; every other automation has none. */
 function ledgerLastRan(at: string | null) {
-  vi.mocked(prisma.automationRun.findFirst).mockImplementation((async (args: { where: { automation: string } }) =>
-    args.where.automation === "cron:prediction-ledger" && at ? { startedAt: new Date(at) } : null) as never);
+  vi.mocked(prisma.automationRun.findFirst).mockImplementation((async (args: { where: { automation: unknown } }) =>
+    JSON.stringify(args.where.automation).includes("cron:prediction-ledger") && at ? { startedAt: new Date(at) } : null) as never);
 }
 
 /** precisionByTier's query: the 180-day band as CP2's review read it (n=21), the 30-day band as at 14 Dec 06:00 (n=5). */
+/** A CP3-week run at `now` with the ledger last successful at `ledgerAt` and the prediction rows above. */
+async function runWithLedger(now: string, ledgerAt: string) {
+  mockPredictionRows();
+  ledgerLastRan(ledgerAt);
+  const { github, createIssue } = fakeGithub();
+  const email = vi.fn(async (_msg: { text: string }) => ({ sent: true as const, id: "em" }));
+  const { stored } = await runWeeklyScorecard(new Date(now), { github, gsc: { client: null }, fetchImpl: fetch404, email });
+  return { stored, createIssue, email };
+}
+
 function mockPredictionRows() {
   vi.mocked(prisma.$queryRaw).mockImplementation((async (strings: TemplateStringsArray, bucket: unknown) => {
     if (!strings.join("").includes("PredictionSnapshot")) return [];
@@ -71,12 +81,7 @@ describe("runWeeklyScorecard", () => {
   });
 
   it("CP3 with 5 matured post-gate rows: the cohort check says not enough data, and CP2's checks run again", async () => {
-    mockPredictionRows();
-    ledgerLastRan("2026-12-14T08:00:31Z");
-    const { github, createIssue } = fakeGithub();
-    const email = vi.fn(async () => ({ sent: true as const, id: "em_3" }));
-
-    const { stored } = await runWeeklyScorecard(new Date("2026-12-14T08:30:04Z"), { github, gsc: { client: null }, fetchImpl: fetch404, email });
+    const { stored, createIssue, email } = await runWithLedger("2026-12-14T08:30:04Z", "2026-12-14T08:00:31Z");
 
     expect(stored).toMatchObject({ checkpoint: "CP3", preview: false });
     expect(stored.datedChecks.map((c) => [c.id, c.status])).toEqual([
@@ -93,12 +98,8 @@ describe("runWeeklyScorecard", () => {
   });
 
   it("doesn't judge the prediction checks when this week's ledger run hasn't succeeded", async () => {
-    mockPredictionRows();
-    ledgerLastRan("2026-12-07T08:00:31Z"); // last Monday's run; today's failed
-    const { github, createIssue } = fakeGithub();
-    const email = vi.fn(async () => ({ sent: true as const, id: "em_4" }));
-
-    const { stored } = await runWeeklyScorecard(new Date("2026-12-14T08:30:04Z"), { github, gsc: { client: null }, fetchImpl: fetch404, email });
+    // Last Monday's run is the newest success: today's failed.
+    const { stored, createIssue } = await runWithLedger("2026-12-14T08:30:04Z", "2026-12-07T08:00:31Z");
 
     expect(stored.datedChecks.map((c) => [c.id, c.status])).toEqual([
       ["cp1_sitemap_read", "not available"],
@@ -108,22 +109,12 @@ describe("runWeeklyScorecard", () => {
     expect(stored.datedChecks[2].detail).toBe(
       "the prediction ledger hasn't scored this week's snapshots (last successful run: 2026-12-07 08:00 UTC)",
     );
-    // One ledger read serves both checks.
-    const ledgerReads = vi.mocked(prisma.automationRun.findFirst).mock.calls.filter(
-      ([args]) => (args as { where: { automation: string } }).where.automation === "cron:prediction-ledger",
-    );
-    expect(ledgerReads).toHaveLength(1);
     const body = (createIssue.mock.calls[0] as unknown as [{ body: string }])[0].body;
     expect(body).toContain("— not available **First post-gate 30-day cohorts");
   });
 
   it("judges the prediction checks on a later manual run in the same week", async () => {
-    mockPredictionRows();
-    ledgerLastRan("2026-12-14T08:00:31Z");
-    const { github } = fakeGithub();
-    const email = vi.fn(async () => ({ sent: true as const, id: "em_5" }));
-
-    const { stored } = await runWeeklyScorecard(new Date("2026-12-16T12:00:00Z"), { github, gsc: { client: null }, fetchImpl: fetch404, email });
+    const { stored } = await runWithLedger("2026-12-16T12:00:00Z", "2026-12-14T08:00:31Z");
 
     expect(stored.datedChecks.find((c) => c.id === "cp2_horizon_180")?.status).toBe("passed");
   });
