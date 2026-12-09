@@ -249,7 +249,10 @@ export function parseEh3EventBlock(
       continue;
     }
     const hostLine = extractField(line, "Hostess(?: and hare)?", "Host");
-    if (hostLine) { if (!haresFromLabel) hares ??= hostLine; continue; }
+    if (hostLine) {
+      hares ??= hostLine; // a Hare(s) line, once seen, has already set hares
+      continue;
+    }
 
     // Scribe credit (#1046) — no typed column, so fold into the description.
     const scribe = extractField(line, "Scribe");
