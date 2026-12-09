@@ -316,7 +316,12 @@ export const SOURCES = [
       scrapeDays: 9999,
       config: {
         sheetId: "1wG-BNb5ekMHM5euiPJT1nxQXZ3UxNqFZMdQtCBbYaMk",
-        columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9 },
+        // onAfter (col 7) is the "On-After" / "On-On" venue; moonName (col 6, Notes)
+        // becomes the full-moon kennel's event title (#2334, #2336, #2711).
+        // Season tabs are not laid out alike (2009-10 has Photos at col 7), so
+        // columnHeaders drops each column from any tab whose header disagrees.
+        columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9, onAfter: 7, moonName: 6 },
+        columnHeaders: { onAfter: ["On-After", "On-On"], moonName: ["Notes"] },
         defaultTitle: "Summit",
         kennelTagRules: { default: "summit", specialRunMap: { "ASSSH3": "asssh3" }, numericSpecialTag: "sfm" },
         startTimeRules: { byDayOfWeek: { "Mon": "19:00", "Sat": "15:00", "Fri": "19:00" }, default: "15:00" },
@@ -7000,7 +7005,9 @@ export const SOURCES = [
       config: {
         sheetId: "11XWd6UBa0bX176z6AvvnCiduhnlkFmvgzgmn57qOB2Q",
         gid: 81026820,
-        columns: { runNumber: 2, date: 4, hares: 5, location: 6, description: 8 },
+        // onAfter (col 7) is the "Bash" venue: where the pack drinks after the run (#2446, #2711).
+        columns: { runNumber: 2, date: 4, hares: 5, location: 6, description: 8, onAfter: 7 },
+        columnHeaders: { onAfter: ["Bash"] },
         kennelTagRules: { default: "wanchai-h3" },
         startTimeRules: { default: "18:30" },
       },
@@ -10260,6 +10267,23 @@ export const SOURCES = [
         icsUrl: "https://www.hwh3.co.uk/hash-cal.ics", // run numbers from VEVENT UIDs (HASHID<run>), joined by date
       },
       kennelCodes: ["hwh3"],
+    },
+    {
+      name: "Worthy Winchester H3 Events Calendar",
+      url: "https://worthyh3.com",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 180,
+      config: {
+        tribeEvents: true,
+        kennelTag: "worthy-h3",
+        upcomingOnly: true, // REQUIRED — the Tribe feed is forward-only; the adapter refuses to run without it
+        haresFromOrganizers: true,
+        runNumberFromRunTitle: true, // titles read "Run 2159 – <venue>"
+        titleVenueSegment: true, // the title segment is a venue, not a title
+      },
+      kennelCodes: ["worthy-h3"],
     },
     {
       name: "Malvern H3 iCal Feed",

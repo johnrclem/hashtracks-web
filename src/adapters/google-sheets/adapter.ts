@@ -3,6 +3,7 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
 import { safeFetch } from "../safe-fetch";
+import { cleanOnAfterCell, extractMoonName, headerMatches } from "./row-fields";
 
 /**
  * Titles starting with these verbs are instructions/notes, not event names.
@@ -102,6 +103,36 @@ export interface GoogleSheetsConfig {
      * should be routed via its own source row.
      */
     group?: number;
+    /**
+     * Optional column index for the post-run on-after venue ("On-After" /
+     * "On-On" on Summit, "Bash" on Wanchai) → `RawEventData.onAfter` (#2711).
+     * Once configured the adapter OWNS the field: a blank or placeholder cell
+     * ("?", "tba") emits an explicit `null`, so a venue the hares later delete
+     * is cleared rather than inherited. Unconfigured → `undefined`.
+     */
+    onAfter?: number;
+    /**
+     * Optional column index for a free-text Notes cell whose moon name
+     * ("Wolf Moon") becomes the event title (#2336), in place of the default
+     * "Summit #316". Applies only to rows resolved to
+     * `kennelTagRules.numericSpecialTag` (the full-moon kennel): the same Notes
+     * column on the host kennel's rows holds directions and jokes. A row whose
+     * Notes names no moon keeps its default title.
+     */
+    moonName?: number;
+  };
+  /**
+   * Header labels that vouch for an optional column (case and punctuation are
+   * ignored: "On-After", "ON-on" and "on after" are one label). Season tabs of
+   * one sheet are not laid out alike: Summit's 2009-10 tab has "Photos" where
+   * 2012-26 have the on-on column, so a bare index would fill `onAfter` with
+   * photo links across years of history. A tab whose header row (the row above
+   * the data) does not carry an accepted label at the column's index loses that
+   * column for its rows (`undefined`: preserve whatever is stored).
+   */
+  columnHeaders?: {
+    onAfter?: string[];
+    moonName?: string[];
   };
   /**
    * Required group-cell value(s) for rows to be ingested when `columns.group`
@@ -729,6 +760,35 @@ function resolveDescription(row: string[], config: GoogleSheetsConfig): string |
   return writeUp.substring(0, 2000) || null;
 }
 
+/** On-after venue for a row; tri-state like `resolveDescription` (see `columns.onAfter`). */
+function resolveOnAfter(row: string[], config: GoogleSheetsConfig): string | null | undefined {
+  const idx = config.columns.onAfter;
+  if (idx == null) return undefined;
+  return cleanOnAfterCell(row[idx]) ?? null;
+}
+
+/** Moon name for a row of the full-moon kennel only (see `columns.moonName`). */
+function resolveMoonName(row: string[], config: GoogleSheetsConfig, kennelTag: string): string | undefined {
+  const idx = config.columns.moonName;
+  const moonKennel = config.kennelTagRules.numericSpecialTag;
+  if (idx == null || !moonKennel || kennelTag !== moonKennel) return undefined;
+  return extractMoonName(row[idx]) ?? undefined;
+}
+
+/** Drop the optional columns whose header, in this tab, isn't one the source
+ *  config vouches for (see `GoogleSheetsConfig.columnHeaders`). */
+function guardColumnsByHeader(config: GoogleSheetsConfig, header: string[]): GoogleSheetsConfig {
+  const guards = config.columnHeaders;
+  if (!guards) return config;
+  const columns = { ...config.columns };
+  for (const key of ["onAfter", "moonName"] as const) {
+    const idx = columns[key];
+    const accepted = guards[key];
+    if (idx != null && accepted?.length && !headerMatches(header[idx], accepted)) columns[key] = undefined;
+  }
+  return { ...config, columns };
+}
+
 /** Build a RawEventData from a sheet row. Returns null if the row should be skipped.
  *
  * `eventLabel` (#1624) is surfaced by `processRows` when the Group cell matched
@@ -770,6 +830,7 @@ export function buildEventFromSheetRow(
   }
 
   const description = resolveDescription(row, config);
+  const onAfter = resolveOnAfter(row, config);
   // #923: prefer an explicit startTime cell when configured, fall back to
   // day-of-week inference. Cell may be "HH:MM", "H:MM am/pm", or empty/TBD.
   const startTimeCell = config.columns.startTime == null ? undefined : row[config.columns.startTime];
@@ -782,6 +843,7 @@ export function buildEventFromSheetRow(
     title,
     description,
     eventLabel,
+    onAfter,
     hares,
     location,
     locationStreet,
@@ -789,6 +851,62 @@ export function buildEventFromSheetRow(
     startTime,
     sourceUrl,
   };
+}
+
+/**
+ * Find the rows where the sheet disagrees with itself, to leave them out of the
+ * on-after / moon-title rollout. A new `onAfter` value or moon title re-fingerprints
+ * a row and re-merges it, and rows the sheet numbers two ways (Summit's season tabs
+ * repeat each other's first runs, one number apart) shuffle dates and run numbers
+ * when that happens. A row is held back, and keeps its current fingerprint, when its
+ * (kennel, run number) sits on two different dates, or when two tabs both emit its
+ * (kennel, date). A double-header inside one tab is untouched.
+ *
+ * Temporary shield. The cause is in merge's same-sourceUrl date-correction probe,
+ * which moves a canonical event when it sees its run number on another date and
+ * never checks whether the same batch lists that run on both. Delete this (and
+ * `tabOf`) once that probe skips such runs, as `reconcile.findMovedRuns` already does.
+ */
+function findSeamRows(events: RawEventData[], tabOf: ReadonlyMap<RawEventData, string>): Set<RawEventData> {
+  const kennel = (ev: RawEventData) => ev.kennelTags[0] ?? "";
+  const seams = [
+    { groups: Map.groupBy(events, (ev) => `${kennel(ev)}|${ev.date}`), spread: (ev: RawEventData) => tabOf.get(ev) },
+    {
+      groups: Map.groupBy(events.filter((ev) => ev.runNumber != null), (ev) => `${kennel(ev)}|${ev.runNumber}`),
+      spread: (ev: RawEventData) => ev.date,
+    },
+  ];
+  const held = new Set<RawEventData>();
+  for (const { groups, spread } of seams) {
+    for (const group of groups.values()) {
+      if (new Set(group.map(spread)).size >= 2) group.forEach((ev) => held.add(ev));
+    }
+  }
+  return held;
+}
+
+/**
+ * Apply the on-after / moon-title rollout to one fetch's events, minus the rows it
+ * must leave on their current fingerprint: seam rows (see `findSeamRows`) and, when a
+ * tab failed to fetch, every row, since the missing tab hides its seams.
+ */
+function applyRollout(
+  config: GoogleSheetsConfig,
+  events: RawEventData[],
+  moons: ReadonlyMap<RawEventData, string>,
+  tabOf: ReadonlyMap<RawEventData, string>,
+  fetchIncomplete: boolean,
+): void {
+  if (config.columns.onAfter == null && config.columns.moonName == null) return;
+  const held = fetchIncomplete ? new Set(events) : findSeamRows(events, tabOf);
+  for (const ev of events) {
+    if (held.has(ev)) {
+      ev.onAfter = undefined;
+      continue;
+    }
+    const moon = moons.get(ev);
+    if (moon) ev.title = moon;
+  }
 }
 
 /** Per-fetch context for `processRows`. Bundled to keep the method arity
@@ -884,6 +1002,8 @@ export class GoogleSheetsAdapter implements SourceAdapter {
 
     // Step 2: Process each tab (newest first, stop when all events are too old)
     const seenKeys = new Set<string>();
+    const tabOf = new Map<RawEventData, string>();
+    const moons = new Map<RawEventData, string>();
     for (const tabName of tabNames) {
       let csvText: string;
       const csvUrl = config.gid != null
@@ -933,6 +1053,9 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         if (seenKeys.has(key)) continue;
         tabKeys.add(key);
         events.push(ev);
+        tabOf.set(ev, tabName);
+        const moon = processed.moons.get(ev);
+        if (moon) moons.set(ev, moon);
       }
       for (const key of tabKeys) seenKeys.add(key);
       errors.push(...processed.errors);
@@ -944,6 +1067,8 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         break;
       }
     }
+
+    applyRollout(config, events, moons, tabOf, Boolean(errorDetails.fetch?.length));
 
     const hasErrorDetails = hasAnyErrors(errorDetails);
 
@@ -968,11 +1093,21 @@ export class GoogleSheetsAdapter implements SourceAdapter {
    * the filter on every tab. (#1542) */
   private processRows(
     rows: string[][],
-    config: GoogleSheetsConfig,
+    sourceConfig: GoogleSheetsConfig,
     ctx: ProcessRowsCtx,
-  ): { events: RawEventData[]; errors: string[]; parseErrors: ParseError[]; hasEventsInWindow: boolean } {
+  ): {
+    events: RawEventData[];
+    /** Moon name of each full-moon row whose Notes names one (see `columns.moonName`). */
+    moons: Map<RawEventData, string>;
+    errors: string[];
+    parseErrors: ParseError[];
+    hasEventsInWindow: boolean;
+  } {
     const { sourceUrl, minISO, maxISO, today, groupFilterSet, section } = ctx;
+    // Row 0 is this tab's header: it decides which optional columns the tab has.
+    const config = guardColumnsByHeader(sourceConfig, rows[0]);
     const events: RawEventData[] = [];
+    const moons = new Map<RawEventData, string>();
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
     let hasEventsInWindow = false;
@@ -1013,7 +1148,11 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         }
 
         const event = buildEventFromSheetRow(row, config, sourceUrl, dateStr, eventLabel);
-        if (event) events.push(event);
+        if (event) {
+          events.push(event);
+          const moon = resolveMoonName(row, config, event.kennelTags[0]);
+          if (moon) moons.set(event, moon);
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const label = section ? `Row ${rowIdx} in tab "${section}"` : `Row ${rowIdx}`;
@@ -1027,7 +1166,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       }
     }
 
-    return { events, errors, parseErrors, hasEventsInWindow };
+    return { events, moons, errors, parseErrors, hasEventsInWindow };
   }
 
   /** Fetch from a direct CSV URL, bypassing tab discovery entirely. */
@@ -1071,6 +1210,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
 
     const processed = this.processRows(rows, config, { sourceUrl, minISO, maxISO, today, groupFilterSet });
     events.push(...processed.events);
+    applyRollout(config, events, processed.moons, new Map(), false);
     errors.push(...processed.errors);
     const errorDetails: ErrorDetails = {};
     if (processed.parseErrors.length > 0) {
