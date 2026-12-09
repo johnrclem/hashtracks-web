@@ -9,7 +9,7 @@ import {
   markSFH3SeriesMembership,
 } from "./sfh3";
 import { SFH3Adapter } from "./sfh3";
-import { splitSFH3AfterFields, applySFH3AfterFields } from "./sfh3-detail-enrichment";
+import { splitSFH3AfterFields } from "./sfh3-detail-enrichment";
 import type { RawEventData } from "../types";
 
 describe("parseSFH3Date", () => {
@@ -933,49 +933,6 @@ describe("splitSFH3AfterFields (#3159)", () => {
   it("reads CRLF line endings", () => {
     expect(splitSFH3AfterFields("Hare: A\r\n\r\nPrelube: Rosamunde\r\n\r\nOn On On: Rosamunde"))
       .toEqual({ description: "Hare: A", prelube: "Rosamunde", onAfter: "Rosamunde" });
-  });
-});
-
-describe("applySFH3AfterFields (#3159)", () => {
-  const trail = (overrides: Partial<RawEventData>): RawEventData => ({
-    date: "2026-11-18",
-    kennelTags: ["barh3"],
-    title: "BARH3 #466",
-    sourceUrl: "https://www.sfh3.com/runs/6696",
-    ...overrides,
-  });
-
-  it("moves the venues out of a run row's feed description", () => {
-    const events = [trail({ description: "Hare: Pick-Up Hash!\n\nPrelube: Triple Rock Brewing\n\nOn On On: Triple Rock Brewing" })];
-    applySFH3AfterFields(events);
-    expect(events[0]).toMatchObject({
-      description: "Hare: Pick-Up Hash!",
-      prelube: "Triple Rock Brewing",
-      onAfter: "Triple Rock Brewing",
-    });
-  });
-
-  it("says null for both on a run row whose feed has no venue, and keeps its absent description", () => {
-    const events = [trail({})];
-    applySFH3AfterFields(events);
-    expect(events[0].description).toBeUndefined();
-    expect(events[0].prelube).toBeNull();
-    expect(events[0].onAfter).toBeNull();
-  });
-
-  it("clears a description that held only the two venues", () => {
-    const events = [trail({ description: "Prelube: Crafty Fox" })];
-    applySFH3AfterFields(events);
-    expect(events[0].description).toBeNull();
-  });
-
-  it("leaves an /events/ umbrella alone", () => {
-    const description = "Weekend theme.\n\nPrelube: Friday at the lodge";
-    const events = [trail({ sourceUrl: "https://www.sfh3.com/events/312", description })];
-    applySFH3AfterFields(events);
-    expect(events[0].description).toBe(description);
-    expect(events[0].prelube).toBeUndefined();
-    expect(events[0].onAfter).toBeUndefined();
   });
 });
 

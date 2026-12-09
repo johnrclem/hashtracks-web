@@ -38,7 +38,7 @@ const RECENT_RUN_DAYS = 14;
 const BATCH_SIZE = 10;
 
 const SFH3_TRAIL_URL_RE = /sfh3\.com\/runs\/\d+/;
-const isSFH3RunUrl = (url: string | undefined): url is string => !!url && SFH3_TRAIL_URL_RE.test(url);
+export const isSFH3RunUrl = (url: string | undefined): url is string => !!url && SFH3_TRAIL_URL_RE.test(url);
 
 export interface SFH3Detail {
   /** "Kennel Run #N" (JSON-LD or `<title>`); a named run adds ": Name" in `<title>`. */
@@ -118,22 +118,6 @@ export function splitSFH3AfterFields(description: string | null | undefined): SF
     prelube: found.get("prelube") ?? null,
     onAfter: found.get("onAfter") ?? null,
   };
-}
-
-/**
- * Move the Prelube / On On On blocks of each run row's feed description into
- * `prelube` / `onAfter` (iCal rows; the run page overrides them in
- * {@link enrichSFH3Events}). Only `/runs/` rows: a `/events/` umbrella's
- * description is a campout write-up. A row with no description keeps none.
- */
-export function applySFH3AfterFields(events: RawEventData[]): void {
-  for (const event of events) {
-    if (!isSFH3RunUrl(event.sourceUrl)) continue;
-    const split = splitSFH3AfterFields(event.description);
-    if (event.description != null) event.description = split.description;
-    event.prelube = split.prelube;
-    event.onAfter = split.onAfter;
-  }
 }
 
 export interface SFH3EnrichFailure {

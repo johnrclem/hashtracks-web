@@ -50,7 +50,8 @@ function report(name: string, result: ScrapeResult): boolean {
   console.log(`  Prelube / On On On lines still in a description (placeholders stay): ${leftovers.length}`);
   for (const line of leftovers.slice(0, 8)) console.log(`    ${line}`);
   printBarh3(events);
-  return events.length === 0 || suspicious.length > 0;
+  // A failed run-page fetch comes back as an error beside the events; the values that remain can look fine.
+  return events.length === 0 || result.errors.length > 0 || suspicious.length > 0;
 }
 
 async function runSource({ name, adapter }: (typeof RUNS)[number]): Promise<boolean> {
