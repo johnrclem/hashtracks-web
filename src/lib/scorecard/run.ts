@@ -8,6 +8,8 @@
  * email by a Resend idempotency key built from the same marker.
  */
 import { LANE_LABELS } from "@/lib/audit-labels";
+import { lastRun } from "@/lib/automation-registry";
+import { utcMidnightMs } from "@/lib/date";
 import { prisma } from "@/lib/db";
 import { getValidatedRepo, HASHTRACKS_REPO } from "@/lib/github-repo";
 import { gscFromEnv } from "@/lib/gsc/client";
@@ -106,6 +108,26 @@ async function loadPrevious(now: Date): Promise<Values | null> {
   }
 }
 
+/** The cron that scores the prediction snapshots the prediction checks read (Mondays 08:00 UTC). */
+const LEDGER_AUTOMATION = "cron:prediction-ledger";
+
+/**
+ * Null once the prediction ledger has a successful run this week (since Monday 00:00 UTC of `now`);
+ * otherwise why the prediction checks can't be judged. Without it they would read last week's
+ * scoring and pass or fail it with confidence.
+ */
+async function ledgerNotScored(now: Date): Promise<string | null> {
+  const daysSinceMonday = (now.getUTCDay() + 6) % 7;
+  const weekStart = utcMidnightMs(now) - daysSinceMonday * 86_400_000;
+  const last = await lastRun([LEDGER_AUTOMATION]);
+  if (last && last.getTime() >= weekStart) return null;
+  const when = last ? last.toISOString().slice(0, 16).replace("T", " ") + " UTC" : "never";
+  return `the prediction ledger hasn't scored this week's snapshots (last successful run: ${when})`;
+}
+
+/** The dated checks that read the ledger's scoring; they wait for {@link ledgerNotScored}. */
+const LEDGER_CHECKS = new Set<string>(["cp2_horizon_180", "cp3_cohorts"]);
+
 /** The automated dated checks; a `DATED_CHECKS` id without an entry here fails to compile. */
 const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (values: Promise<Values>) => Promise<CheckOutcome>> = {
   cp1_sitemap_read: async (values) => {
@@ -122,16 +144,24 @@ const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (values: Promise<Values>) =>
  * This checkpoint's dated checks, plus every earlier checkpoint's automated ones run again: a check
  * that had too little data on its own day (or failed) shows where it stands now.
  */
-async function runDatedChecks(checkpoint: CheckpointId | null, values: Promise<Values>): Promise<DatedCheckResult[]> {
+async function runDatedChecks(
+  checkpoint: CheckpointId | null,
+  values: Promise<Values>,
+  now: Date,
+): Promise<DatedCheckResult[]> {
   if (!checkpoint) return [];
   const at = CHECKPOINTS.findIndex((c) => c.id === checkpoint);
   const earlier = new Set<string>(CHECKPOINTS.slice(0, at).map((c) => c.id));
   const due = DATED_CHECKS.filter((c) => c.checkpoint === checkpoint || (earlier.has(c.checkpoint) && !("manual" in c)));
+  // One read of the ledger's last run, and only when a check that needs it is due.
+  const ledger = due.some((c) => LEDGER_CHECKS.has(c.id)) ? ledgerNotScored(now) : null;
   return Promise.all(
     due.map(async (c): Promise<DatedCheckResult> => {
       const title = c.checkpoint === checkpoint ? c.title : `${c.title} — ${c.checkpoint} check, run again`;
       if ("manual" in c) return { id: c.id, title, status: "manual", detail: `Manual: ${c.manual}` };
       try {
+        const notScored = LEDGER_CHECKS.has(c.id) ? await ledger : null;
+        if (notScored) return { id: c.id, title, status: "not available", detail: notScored };
         return { id: c.id, title, ...(await DATED_CHECK_RUNNERS[c.id](values)) };
       } catch (err) {
         return { id: c.id, title, status: "not available", detail: `check failed: ${errText(err)}` };
@@ -158,7 +188,7 @@ export async function buildScorecard(
     sentryMeasures(deps.fetchImpl),
   ]).then((parts): Values => Object.assign({}, MANUAL_MEASURES, ...parts));
   // Last week's values and the SQL-only dated checks don't wait for the (slow) measures.
-  const [measured, previous, datedChecks] = await Promise.all([values, loadPrevious(now), runDatedChecks(cp, values)]);
+  const [measured, previous, datedChecks] = await Promise.all([values, loadPrevious(now), runDatedChecks(cp, values, now)]);
   return { generatedAt: now.toISOString(), checkpoint: cp, preview, rows: evaluate(measured, cp, previous), datedChecks };
 }
 
