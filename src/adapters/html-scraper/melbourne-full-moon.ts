@@ -33,23 +33,28 @@ const WRITE_UP_PATH = "/last-run";
 const RUN_FIELD_LINES = 4;
 /** Lines below a write-up header that may hold its date. */
 const RUN_DATE_LINES = 2;
+/** The most lines a next-run block can have, should the "About Us" heading change. */
+const NEXT_RUN_MAX_LINES = 25;
 
 const NEXT_RUN_RE = /^Next\s+Run\b[^#\d]*#?\s*(\d{1,4})?/i;
 const RUN_HEADER_RE = /^Run\s*(?:No\.?|#)\s*(\d{2,4})\b(.*)$/i;
 const END_OF_RUN_RE = /^About Us$/i;
 /** "20 December 2026", "27th September 2026", "16 th February 2025", "5 October, 2025". */
 const DATE_RE = /\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+([A-Za-z]{3,9}),?\s+(20\d\d)\b/;
-/** A day and month without a year: "Sunday 7 May at 3.00 pm". */
+/** A day and month without a year: "Sunday 7 May at 3.00 pm". Read only on a line naming a weekday. */
 const DAY_MONTH_RE = /\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\b/;
+const WEEKDAY_RE = /\b(?:Sun|Mon|Tues?|Wed|Thu|Thur|Thurs|Fri|Sat)(?:day|nesday|rsday|urday)?\b/i;
 /** First clock time with am/pm: "4.00 pm", "3:00pm", "4pm". "3:45 for a 4.00 pm start" gives the start. */
 const CLOCK_RE = /\b(\d{1,2})[:.]?(\d\d)?\s*([ap])\.?\s?m\b/i;
+/** "3.45pm for a 4pm start": the time after "for (a)" is the start. */
+const START_AFTER_RE = /\bfor\s+(?:a\s+)?(\d.*)$/i;
 const FIELD_LABEL_RE = /\b(Date|Time|Hares?|Venue|Location|Run Site|On[- ]After|RSVP)\s*:/gi;
 /** The 2019 write-ups' form, at the start of a line: "Hares – Joan and Alan", "Location – Koomba Park". */
 const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s+(.+)$/i;
 /** A "location" that is driving directions ("Take Wellington Rd … and turn right"). */
 const DIRECTIONS_RE = /^(?:take|turn|drive|head|follow|from)\b/i;
-/** An Australian phone number: kept out of descriptions. */
-const PHONE_RE = /\b0\d{3}\s?\d{3}\s?\d{3}\b|\+61/;
+/** Contact details kept out of descriptions: an Australian mobile or landline, or an email address. */
+const CONTACT_RE = /\b0\d{3}\s?\d{3}\s?\d{3}\b|\(0\d\)\s?\d{4}\s?\d{4}|\+61|[\w.+-]+@[\w-]+\.[\w.]+/;
 
 type FieldName = "date" | "time" | "hares" | "location" | "onAfter" | "rsvp";
 
@@ -81,7 +86,8 @@ export function parseRunDate(text: string): string | undefined {
 
 /** First am/pm clock time in `text` as "HH:MM". */
 export function parseClock(text: string): string | undefined {
-  const m = CLOCK_RE.exec(text);
+  const start = START_AFTER_RE.exec(text)?.[1];
+  const m = (start ? CLOCK_RE.exec(start) : null) ?? CLOCK_RE.exec(text);
   if (!m) return undefined;
   const hour = Number(m[1]);
   const minute = m[2] ? Number(m[2]) : 0;
@@ -156,13 +162,13 @@ export function parseNextRun(lines: string[], sourceUrl: string): NextRun {
   const number = NEXT_RUN_RE.exec(lines[start])?.[1];
   const runNumber = number ? Number(number) : undefined;
   const end = lines.findIndex((line, i) => i > start && END_OF_RUN_RE.test(line));
-  const block = lines.slice(start + 1, end < 0 ? undefined : end);
+  const block = lines.slice(start + 1, Math.min(end < 0 ? lines.length : end, start + 1 + NEXT_RUN_MAX_LINES));
 
   const fields = readFields(block);
   const date = parseRunDate(fields.date ?? "");
   if (!date) return { problem: `the next run${runNumber ? ` (#${runNumber})` : ""} has no readable date` };
 
-  const notes = block.filter((line) => !hasField(line) && !PHONE_RE.test(line));
+  const notes = block.filter((line) => !hasField(line) && !CONTACT_RE.test(line));
   const remark = dateRemark(fields.date ?? "");
   const description = [remark, ...notes].filter(Boolean).join("\n");
 
@@ -180,9 +186,9 @@ export function parseNextRun(lines: string[], sourceUrl: string): NextRun {
   };
 }
 
-/** "Sunday 7 May at 3.00 pm" → { day: 7, month: 5 }. */
+/** "Sunday 7 May at 3.00 pm" → { day: 7, month: 5 }; prose such as "2 may come" has no weekday. */
 function parseDayMonth(text: string): { day: number; month: number } | undefined {
-  const m = DAY_MONTH_RE.exec(text);
+  const m = WEEKDAY_RE.test(text) ? DAY_MONTH_RE.exec(text) : null;
   const month = m ? MONTHS[m[2].toLowerCase()] : undefined;
   return m && month ? { day: Number(m[1]), month } : undefined;
 }
@@ -231,7 +237,7 @@ export function parseWriteUps(lines: string[], sourceUrl: string): WriteUps {
     const below = lines.slice(i + 1, i + 1 + RUN_FIELD_LINES);
     const nextHeader = below.findIndex((l) => RUN_HEADER_RE.test(l));
     const window = [header[2], ...(nextHeader < 0 ? below : below.slice(0, nextHeader))];
-    const dateLine = window.slice(0, RUN_DATE_LINES + 1).find((l) => parseDayMonth(l));
+    const dateLine = window.slice(0, RUN_DATE_LINES + 1).find((l) => parseRunDate(l) || parseDayMonth(l));
     headers.push({ runNumber: Number(header[1]), window, dateLine, date: dateLine ? parseRunDate(dateLine) : undefined });
   });
   inferYears(headers);
@@ -286,8 +292,10 @@ export class MelbourneFullMoonAdapter implements SourceAdapter {
       kennelPagesStopReason: next.problem ?? null,
     };
 
-    // The home page is the fuller record of the next run.
-    const byDate = new Map(writeUps.events.map((event) => [event.date, event]));
+    // The home page is the fuller record of the next run, even when a write-up has it on another date.
+    const homeRun = next.event?.runNumber;
+    const pastRuns = writeUps.events.filter((event) => homeRun === undefined || event.runNumber !== homeRun);
+    const byDate = new Map(pastRuns.map((event) => [event.date, event]));
     if (next.event) byDate.set(next.event.date, next.event);
     const events = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 

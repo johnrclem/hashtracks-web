@@ -43,6 +43,7 @@ const HOME_RUN = [
   p("Run and Walk Starting time will be 4:00pm.  Please arrive by 3:45 to settle in."),
   p("RSVP:  Please let us know if you're coming!  Text E&amp;B on 0419 637 129."),
   p("Please call 0412 345 678 if you get lost."),
+  p("Questions? Email gierckie@tpg.com.au or call (03) 9876 5432."),
   p("This is the Christmas run; come in ", "Christmas outfit", "."),
 ].join("\n");
 
@@ -120,6 +121,8 @@ describe("parseClock", () => {
     ["Run starts at 6:23pm", "18:23"],
     ["4 p.m.", "16:00"],
     ["11am", "11:00"],
+    ["3.45pm for a 4.00pm start", "16:00"],
+    ["3:30 pm for 4 pm", "16:00"],
   ])("%s → %s", (text, time) => {
     expect(parseClock(text)).toBe(time);
   });
@@ -166,7 +169,7 @@ describe("parseNextRun", () => {
 
   it("keeps phone numbers and the RSVP line out of the description", () => {
     const description = parseNextRun(pageLines(homeHtml()), HOME_URL).event?.description ?? "";
-    expect(description).not.toMatch(/0419|0412|RSVP/);
+    expect(description).not.toMatch(/0419|0412|9876|@|RSVP/);
   });
 
   it("clears hares and venue left as placeholders, and leaves an absent on-after alone", () => {
@@ -177,6 +180,14 @@ describe("parseNextRun", () => {
     expect(event?.location).toBeNull();
     expect(event?.onAfter).toBeUndefined();
     expect(event?.startTime).toBeUndefined();
+  });
+
+  it("stops the block after a fixed number of lines when 'About Us' is missing", () => {
+    const filler = Array.from({ length: 40 }, (_, i) => p(`Footer line ${i}`)).join("");
+    const html = `<html><body>${HOME_RUN}${filler}${p("Location: Not The Venue")}</body></html>`;
+    const { event } = parseNextRun(pageLines(html), HOME_URL);
+    expect(event?.location).toBe("Long Forest Conservation Nature Reserve, Long Forest Road, Merrimu");
+    expect(event?.description).not.toContain("Footer line 30");
   });
 
   it("reports a missing heading", () => {
@@ -246,8 +257,8 @@ describe("parseWriteUps", () => {
     expect(byRun.get(238)).toMatchObject({ hares: "Bloodsukka, Bo Boo, Yogi Bear", location: null });
   });
 
-  it("reports a header with no date", () => {
-    const html = [p("Run No 400"), p("A great run was had by all."), p("Run No 399"), p("Sunday 4 April 2027")].join("");
+  it("reports a header with no date, and doesn't read prose like '2 may' as one", () => {
+    const html = [p("Run No 400"), p("Only 2 may have finished it."), p("Run No 399"), p("Sunday 4 April 2027")].join("");
     expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toMatchObject({
       events: [{ runNumber: 399, date: "2027-04-04" }],
       undated: [400],
@@ -295,6 +306,13 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
     const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
     expect(result.events).toHaveLength(1);
     expect(result.events[0].location).toBe("Long Forest Conservation Nature Reserve, Long Forest Road, Merrimu");
+  });
+
+  it("drops a write-up of the next run on its old date when the home page moves it", async () => {
+    const writeUp = [p("Run No. 315"), p("Sunday 13 December 2026"), p("Location: Old Venue")].join("");
+    serve(page(homeHtml()), page(writeUp));
+    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    expect(result.events.map((event) => event.date)).toEqual(["2026-12-20"]);
   });
 
   it("keeps the next run when the write-up page fails, and keeps reconcile off", async () => {
