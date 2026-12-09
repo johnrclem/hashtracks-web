@@ -64,6 +64,8 @@ describe("parseEssexHareline", () => {
     expect(events[0].locationUrl).toMatch(/^https:\/\/www\.google\.com\/maps\/place\/The\+Benfleet\+Tavern/);
     expect(events[0].title).toBeUndefined();
     expect(events[1].description).toBe("There;ll be no food afterwards");
+    // #2966: the hare line sits outside CALENDAR_DESC_TEXT, under the start time.
+    expect(events.map((e) => e.hares)).toEqual(["Zipper & Frogman", "Basil"]);
   });
 
   it("extracts a 'Hares - X & Y' line from the description", () => {

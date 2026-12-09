@@ -324,6 +324,12 @@ describe("parseSquarespaceEvent", () => {
     expect(ev?.description).toBe("The hare Shitmare says...");
   });
 
+  it("reads a hare named in the body (#3340 SacH3)", () => {
+    const named = { ...WEDNESDAY_EVENT, body: "<p>What to expect: <strong>Shitmare</strong> is your hare.</p>" };
+    expect(parseSquarespaceEvent(named, CONFIG, BASE, PT)?.hares).toBe("Shitmare");
+    expect(parseSquarespaceEvent(WEDNESDAY_EVENT, CONFIG, BASE, PT)?.hares).toBeUndefined();
+  });
+
   it("returns null when startDate is missing or zero", () => {
     expect(
       parseSquarespaceEvent({ title: "x" }, CONFIG, BASE, PT),

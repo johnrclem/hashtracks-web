@@ -1,8 +1,9 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { buildDateWindow, extractHashRunNumber } from "../utils";
+import { buildDateWindow, extractHashRunNumber, normalizeDescriptionKey } from "../utils";
 import { fetchTribeEvents, type TribeEvent } from "../tribe-events";
+import { extractHares } from "../hare-extraction";
 
 /**
  * Config-driven adapter for "The Events Calendar" (Tribe) REST sites.
@@ -123,10 +124,24 @@ export function cleanTribeDescription(description: string | undefined, organizer
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
+const TITLE_SEGMENT_SEP_RE = /\s[–—-]\s/g;
+
+/** #3036: drop a closing title segment that only repeats the hares ("MCH3 #1054 – Hashmas – Whore with no Name and Semen Commander"). */
+function stripTrailingHares(title: string | undefined, hares: string | null | undefined): string | undefined {
+  if (!title || !hares) return title;
+  const separators = [...title.matchAll(TITLE_SEGMENT_SEP_RE)];
+  const last = separators.at(-1);
+  if (last?.index === undefined) return title;
+  const tail = title.slice(last.index + last[0].length);
+  return normalizeDescriptionKey(tail) === normalizeDescriptionKey(hares) ? title.slice(0, last.index).trimEnd() : title;
+}
+
 /** Map one normalized Tribe event to RawEventData under the source's config. */
 function toRawEvent(e: TribeEvent, config: TribeEventsConfig, sourceUrl: string): RawEventData {
   const split = config.titleVenueSegment ? splitRunTitle(e) : { title: e.title, location: e.location || e.venue };
-  const hares = config.haresFromOrganizers && e.organizers.length > 0 ? e.organizers.join(", ") : undefined;
+  // #3036: otherwise the hares named in the description ("Your hares will be …").
+  const organizerHares = config.haresFromOrganizers ? e.organizers.join(", ") : undefined;
+  const hares = organizerHares || (e.description ? extractHares(e.description) : undefined);
   let runNumber: number | undefined;
   if (config.runNumberFromRunTitle) runNumber = extractRunTitleNumber(e.title);
   else if (config.runNumberFromTitle) runNumber = extractHashRunNumber(e.title);
@@ -139,7 +154,7 @@ function toRawEvent(e: TribeEvent, config: TribeEventsConfig, sourceUrl: string)
     // the configured fallback) so the card doesn't render "midnight".
     startTime: e.allDay ? config.defaultStartTime : (e.startTime ?? config.defaultStartTime),
     kennelTags: [config.kennelTag],
-    title: split.title,
+    title: stripTrailingHares(split.title, hares),
     description: config.titleVenueSegment ? cleanTribeDescription(e.description, e.organizers) : e.description,
     location: split.location,
     cost: e.cost,

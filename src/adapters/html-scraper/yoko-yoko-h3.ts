@@ -13,6 +13,7 @@
  */
 
 import * as cheerio from "cheerio";
+import { extractHares, PROSE_HARE_PATTERNS } from "../hare-extraction";
 
 /** Field boundary keywords — truncate hare/location text at these labels */
 const FIELD_BOUNDARIES = [
@@ -143,7 +144,9 @@ export function parseEventCell(
 
   // --- Extract semi-structured fields ---
   const runNumber = extractRunNumber(bodyText);
-  const hares = extractHare(bodyText);
+  // #3110: some posts name the hare only in prose ("join your hare, Tiny Two
+  // Stroke at Yokohama Station", "LIVE HARES, Gerbil Stuffer and Just Jo").
+  const hares = extractHare(bodyText) ?? extractHares(bodyText, PROSE_HARE_PATTERNS) ?? undefined;
   const location = extractLocation(bodyText);
   const locationUrl = extractMapsUrl(bodyHtml);
   const fee = extractFee(bodyText);

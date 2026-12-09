@@ -11,11 +11,12 @@ import {
   parse12HourTime,
   fetchBrowserRenderedPage,
   isPlaceholder,
+  CTA_EMBEDDED_PATTERNS,
 } from "../utils";
 
-/**
- * Parse a single Makesweat `.ms_event` element into RawEventData.
- */
+// "Hare - Bottle Job" or "Hare: Sort Yourself out" (#3332).
+const HARE_LINE_RE = /\bHares?\s*[-–—:]\s*(\S[^\n]*)?/i;
+
 /** Extract Makesweat event ID from element class attribute. */
 export function extractMakesweatId(
   $event: import("cheerio").Cheerio<import("domhandler").AnyNode>,
@@ -56,16 +57,20 @@ export function parseMakesweatEvent(
   // `undefined` here would leave the merge UPDATE branch as a no-op for the
   // hares field, so a value like "69 Virgins to Paradise" (#949) would persist
   // forever even after the source switched to a placeholder. See #963.
-  let hares: string | undefined;
+  let hares: string | null | undefined;
   const descText = $event.find(".ms_eventdescription").first().text().trim();
   if (descText) {
-    const hareMatch = descText.match(/Hares?\s*[-–—]\s*(.+?)(?:\n|$)/i);
+    const hareMatch = HARE_LINE_RE.exec(descText);
     if (hareMatch) {
       // Empty string (not undefined) signals "field present but empty" so the
       // merge UPDATE path fires and sanitizeHares("") returns null, clearing
       // any stale value. Returning undefined would skip the haresText write
       // entirely and leave stale data forever. See #949.
-      hares = hareMatch[1].trim();
+      hares = (hareMatch[1] ?? "").trim();
+    } else if (CTA_EMBEDDED_PATTERNS.some((re) => re.test(descText.split("\n")[0]))) {
+      // #3332 "Hare needed contact the hareraiser": no hare yet, so clear one the
+      // card listed before (it may have moved to another run).
+      hares = null;
     }
   }
 

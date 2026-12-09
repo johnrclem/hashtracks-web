@@ -71,6 +71,15 @@ describe("parseTvh3Post", () => {
     });
   });
 
+  it.each([
+    // #3083 run #2151: an epithet before the name.
+    ["Run #2151 Monday 19th October Circle up 7:15 pm from The Crown & Anchor, 2 Petitor Rd, St Marychurch, Torquay TQ1 4QA with the hero of the hour, Man-Pig, who, as his wont, has stepped once more unto the breach.", "Man-Pig"],
+    // Run #2157: no full stop after the name.
+    ["Run #2157 Monday 30th November Circle up 7:15 pm from Bishopsteignton, Teignmouth TQ14 9RF with Roger the Dodger Please try and park in the rear car park.", "Roger the Dodger"],
+  ])("reads the hare in %j", (text, hares) => {
+    expect(parseTvh3Post(text, "2026-10-18T10:00:00+01:00", "https://example.test/x")?.hares).toBe(hares);
+  });
+
   it("snaps a stale day number onto the stated weekday", () => {
     expect(parse(POSTS[3])).toMatchObject({ runNumber: 2100, date: "2025-10-27", hares: "Archangel" });
     expect(parse(POSTS[4])).toMatchObject({

@@ -83,6 +83,14 @@ export function parseEssexHareline(html: string, sourceUrl = DEFAULT_URL): RawEv
       if (h) hares = h[1];
       else notes.push(line);
     });
+    // #2966: the hare line is usually its own <p data-ux="Text"> under the start
+    // time, outside CALENDAR_DESC_TEXT.
+    $c.find("p")
+      .filter((_j, p) => $(p).closest('[data-aid="CALENDAR_DESC_TEXT"]').length === 0)
+      .each((_j, p) => {
+        const h = HARES_RE.exec(clean($(p).text()));
+        if (h && hares === undefined) hares = h[1];
+      });
 
     const location = clean($c.find('[data-aid="CALENDAR_EVENT_TITLE"]').first().text());
     const event: RawEventData = {

@@ -20,6 +20,7 @@ import {
   splitTimedSummaryHareLocation,
   stripGluedDescriptionEcho,
   looksLikeHareName,
+  compileSourceConfigPatterns,
 } from "./adapter";
 import { compilePatterns, isThemelessPlaceholderTitle } from "../utils";
 import { compileKennelPatterns } from "../kennel-patterns";
@@ -2463,6 +2464,106 @@ describe("splitTimedSummaryHareLocation (#1787)", () => {
     ["Hidden Flagon", { hare: "Hidden Flagon" }],
   ])("%j", (input, expected) => {
     expect(splitTimedSummaryHareLocation(input)).toEqual(expected);
+  });
+});
+
+// ── Copenhagen + Capital title hares via the seeded config (#3301, #3296, #3295) ──
+
+function seedGCal(name: string) {
+  const config = SOURCES.find((s) => s.name === name)?.config as Parameters<typeof buildRawEventFromGCalItem>[1] | undefined;
+  if (!config) throw new Error(`${name} seed config missing`);
+  return { config, compiled: compileSourceConfigPatterns(config) };
+}
+
+describe("Copenhagen H3 calendar: CH3 run number + hare from the title (#3301)", () => {
+  const { config, compiled } = seedGCal("Copenhagen H3 Google Calendar");
+  const build = (summary: string) =>
+    buildRawEventFromGCalItem({ summary, start: { dateTime: "2026-12-05T14:00:00+01:00" }, status: "confirmed" }, config, compiled);
+
+  it.each<[string, number | undefined, string | undefined]>([
+    ["CH3 2765 - Oh My Dog!", 2765, "Oh My Dog!"],
+    // The older "<venue> - Hare: <name>" shape keeps only the name.
+    ["CH3 2187 - Hareskov Station - Hare: Alligator Dundee", 2187, "Alligator Dundee"],
+    ["CH3 2760 - Party Penis and Just Andres", 2760, "Party Penis and Just Andres"],
+    ["CH3 2714 Biggles", 2714, "Biggles"],
+    ["CH3 2730 - Nørreport St - Mr Petit", 2730, "Mr Petit"],
+    ["CH3 2717 - Gispert Memorial Run", 2717, undefined],
+    ["CH3 2697 - Scottish Invasion!!!", 2697, undefined],
+    ["CH3 2772", 2772, undefined],
+    ["CH3 28xx - Codpiece & Calapso - Another palindrome(ish) hash - 27022027", undefined, undefined],
+  ])("%j → run %s, hares %j", (summary, run, hares) => {
+    const e = build(summary)!;
+    expect(e.kennelTags[0]).toBe("ch3-dk");
+    expect(e.runNumber).toBe(run);
+    expect(e.hares).toBe(hares);
+  });
+
+  it("leaves the CH4 and RDH3 titles to their own rules", () => {
+    expect(build("RDH3 134 Walkers. Hare: Lust Jucie")!.hares).toBe("Lust Jucie");
+    expect(build("CH4 376 - Full Moon")!.runNumber).toBeUndefined();
+  });
+});
+
+describe("Capital Hash calendar: hares in titles, themes kept out (#3296, #3295)", () => {
+  const { config, compiled } = seedGCal("Capital Hash Calendar");
+  const run = (items: { summary: string; start: { date: string } | { dateTime: string } }[]) => {
+    const opts = { ...compiled, allDayEventSet: new WeakSet<RawEventData>(), gcalIdMap: new WeakMap<RawEventData, string>(), summaryMap: new WeakMap<RawEventData, string>() };
+    const built = items.map((it, i) => buildRawEventFromGCalItem({ ...it, status: "confirmed", id: `x${i}` }, config, opts)!);
+    return dedupGCalEvents(built, opts.gcalIdMap, opts.allDayEventSet, true, opts.summaryMap).events;
+  };
+  const timed = (summary: string) => ({ summary, start: { dateTime: "2026-09-07T18:00:00+10:00" } });
+  const allDay = (summary: string) => ({ summary, start: { date: "2026-09-07" } });
+
+  it.each<[string, string | undefined]>([
+    ["CH - Dangles", "Dangles"],
+    ["CH - Poo Shooter- The RUC meet out back.", "Poo Shooter"],
+    ["CH3 - Gerbils. There will be a fire bucket", "Gerbils"],
+    ["Run #2424 Scarlet", "Scarlet"],
+    ["Kwine & Mitzi 68 Macleay Street Turner.", "Kwine & Mitzi"],
+    ["CH - Founders Run", undefined],
+    ["CH - AGPU", undefined],
+    ["Run #2434 Founders run", undefined],
+    ["Run #2416 Back to Monday nights", undefined],
+    ["Run 1993 - Hidden Flagon (Labour Day Public Holiday)", undefined],
+    ["Run 1944 Meat- Birthday Run (ish)", undefined],
+    // The archive's older "Run 1810 McTaff" shape: never "Run" as the hare.
+    ["Run 1810 McTaff", undefined],
+    ["Run No 2054 Pop Tart", undefined],
+  ])("timed %j → hares %j", (summary, hares) => {
+    expect(run([timed(summary)])[0].hares).toBe(hares);
+  });
+
+  it("never reads a run number as a street address (\"Run #2424 Scarlet\")", () => {
+    const [e] = run([timed("Run #2424 Scarlet")]);
+    expect(e.location).toBeUndefined();
+    expect(e.title).toBe("");
+  });
+
+  it("pairs \"CH3 - <hare>\" with its descriptor without turning the hare into a location", () => {
+    const [e] = run([allDay("Run #2411 "), timed("CH3 - Hidden Flagon")]);
+    expect(e).toMatchObject({ runNumber: 2411, hares: "Hidden Flagon" });
+    expect(e.location).toBeUndefined();
+  });
+
+  it("takes the hare from a \"Run #N <hare>\" descriptor and leaves no duplicate title", () => {
+    const [e] = run([allDay("Run #2419 Gerbils")]);
+    expect(e).toMatchObject({ runNumber: 2419, hares: "Gerbils" });
+    expect(e.title).toBeUndefined();
+  });
+
+  it.each([
+    ["Run#2414 - Spring Equinox run", "Joint run with Belconnen Hash."],
+    ["Run #2422  Pussy Run", "Pink Pussy run"],
+    ["Run #2425", "Christmas run"],
+    ["Run #2403", "CH3 - Father & son (or twins) Hidden Flagon & Poo Shooter (who has been volunteered by HF)"],
+  ])("descriptor %j + timed %j → no hares (#3295)", (descriptor, timedTitle) => {
+    const [e] = run([allDay(descriptor), timed(timedTitle)]);
+    expect(e.hares).toBeUndefined();
+  });
+
+  it("keeps the hare before a dash, not \"Blue Hawaii - No.\" (#3295)", () => {
+    const [e] = run([allDay("Run #2405 - Restaurant run"), timed("Blue Hawaii - No. 8 Thai on Griffith.")]);
+    expect(e).toMatchObject({ hares: "Blue Hawaii", title: "Restaurant run" });
   });
 });
 

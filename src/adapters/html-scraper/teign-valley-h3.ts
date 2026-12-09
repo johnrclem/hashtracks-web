@@ -115,10 +115,16 @@ function splitVenue(afterRunLine: string): { venue?: string; rest: string } {
   return { venue: venue || undefined, rest: after.slice(end) };
 }
 
-/** Cut a hare clause at the first prose connector (" who ", " for our "). */
+/** #3083 "with the hero of the hour, Man-Pig, who, …": a "the …," epithet, then the name. */
+const EPITHET_NAME_RE = /^the [a-z ]{1,30}, ([^,]+)/;
+
+/**
+ * Cut a hare clause at the first prose connector (" who ", " for our ", or #2157's
+ * "with Roger the Dodger Please try and park …", which has no full stop).
+ */
 function cutProse(names: string): string {
   let out = names;
-  for (const connector of [" who ", " for our "]) {
+  for (const connector of [" who ", " for our ", " please "]) {
     const i = out.toLowerCase().indexOf(connector);
     if (i !== -1) out = out.slice(0, i);
   }
@@ -147,6 +153,8 @@ function parseHares(rest: string): string | undefined {
   else if (head.startsWith("hare ")) names = names.slice(5);
   else if (head.startsWith("our ")) names = names.slice(4);
   names = names.trim();
+  const epithet = EPITHET_NAME_RE.exec(names);
+  if (epithet) names = epithet[1].trim();
   if (!names || names.startsWith("the ") || names.length > MAX_HARE_LENGTH) return undefined;
   if (names.split(" ").length > MAX_HARE_WORDS) return undefined;
   return names;
