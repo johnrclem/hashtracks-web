@@ -438,6 +438,13 @@ export function cleanAndFilterHares(raw: string): string | null | undefined {
   return hares;
 }
 
+/** The first line of a pattern's capture, or the lines after an empty label. */
+function captureText(match: RegExpExecArray, text: string): string {
+  // eslint-disable-next-line -- @typescript-eslint/no-unnecessary-condition: defensive — capture group can be undefined for some custom patterns
+  const raw = (match[1] ?? "").trim().split("\n")[0].trim();
+  return raw || collectContinuationLines(text, match);
+}
+
 /**
  * Extract hare names from the event description.
  * Accepts pre-compiled RegExp[] or raw string[] (compiled on the fly for one-off use).
@@ -458,15 +465,11 @@ export function extractHares(description: string, customPatterns?: readonly stri
   let sawRejection = false;
   for (const pattern of patterns) {
     const isLate = LATE_HARE_PATTERNS.includes(pattern);
-    const match = pattern.exec(isLate ? honorificsMasked : normalized);
+    const text = isLate ? honorificsMasked : normalized;
+    const match = pattern.exec(text);
     if (!match) continue;
 
-    // eslint-disable-next-line -- @typescript-eslint/no-unnecessary-condition: defensive — capture group can be undefined for some custom patterns
-    let raw = (match[1] ?? "").trim().split("\n")[0].trim();
-    if (!raw) raw = collectContinuationLines(normalized, match);
-    if (isLate) raw = raw.replaceAll(HONORIFIC_PERIOD_MASK, ".");
-
-    const cleaned = cleanAndFilterHares(raw);
+    const cleaned = cleanAndFilterHares(captureText(match, text).replaceAll(HONORIFIC_PERIOD_MASK, "."));
     if (typeof cleaned === "string" && !(isLate && isProseClause(cleaned))) {
       return mergeCoHareIfPresent(cleaned, normalized);
     }
