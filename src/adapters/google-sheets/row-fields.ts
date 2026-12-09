@@ -1,55 +1,9 @@
 /**
  * Pure cell helpers for the optional Google Sheets columns that feed
- * `RawEventData.onAfter` and the moon-name event title (#2711, #2334, #2336,
- * #2446). Kept apart from `adapter.ts` so the cell-cleaning rules are unit-tested
- * against the real cells that motivated them.
+ * `RawEventData.onAfter` (cleaned by `cleanOnAfterText`) and the moon-name event
+ * title (#2711, #2334, #2336, #2446). Kept apart from `adapter.ts` so the cell
+ * rules are unit-tested against the real cells that motivated them.
  */
-import { stripPlaceholder } from "../utils";
-
-/** Longest cell still read as a venue. Real cells run to ~110 chars ("Tiffs Grill & Ale
- *  House, 231 Speedwell Ave, Morris Plains, NJ 07950"); the one 200-character cell in
- *  Summit's history is a hash write-up pasted into the column, and cutting it mid-sentence
- *  would publish half a story as the venue. */
-const ON_AFTER_MAX_LENGTH = 160;
-
-/** A cell that is only a link (Summit 2026-07-03 holds a bare Facebook event URL). */
-const BARE_URL_RE = /^https?:\/\/\S+$/i;
-
-const ON_AFTER_LABEL_RE = /^on[- ]after:\s*/i;
-const ON_ON_LABEL_RE = /^on[- ]on:\s*/i;
-
-/**
- * Collapse a multi-line cell to one line: newlines (and NBSP, which `\s` covers)
- * become single separators, so "Tiffs Grill & Ale House\n231 Speedwell Ave,\nMorris Plains"
- * reads "Tiffs Grill & Ale House, 231 Speedwell Ave, Morris Plains". A part that
- * already ends in a comma loses it before the join, so no ", ," appears.
- */
-function collapseLines(cell: string): string {
-  return cell
-    .split(/\r?\n/)
-    .map((part) => part.replaceAll(/\s+/g, " ").trim().replace(/,$/, "").trim())
-    .filter(Boolean)
-    .join(", ");
-}
-
-/**
- * Clean an "On-After" / "On-On" / "Bash" cell into the venue text, or
- * `undefined` when the cell carries no venue (blank, or a placeholder such as
- * "?", "tba", "none"), a bare link, or prose too long to be a venue. Strips a
- * leading "On-after:" / "On-on:" label some hares type into the cell. Deliberately
- * does NOT second-guess free-form answers like "Home" or "Same as the start?":
- * it is the hare's own words.
- */
-export function cleanOnAfterCell(cell: string | undefined): string | undefined {
-  if (cell == null) return undefined;
-  const unlabelled = collapseLines(cell)
-    .replace(ON_AFTER_LABEL_RE, "")
-    .replace(ON_ON_LABEL_RE, "");
-  const text = stripPlaceholder(unlabelled);
-  if (!text || text.length > ON_AFTER_MAX_LENGTH || BARE_URL_RE.test(text)) return undefined;
-  return text;
-}
-
 /**
  * The traditional full-moon names, keyed by how a cell may spell them. Only
  * these become a badge: Summit's older Notes cells also hold jokes before the

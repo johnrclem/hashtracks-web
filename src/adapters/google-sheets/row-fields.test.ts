@@ -1,65 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { cleanOnAfterCell, extractMoonName, headerMatches } from "./row-fields";
+import { extractMoonName, headerMatches } from "./row-fields";
 
-// Cells copied from the live Summit sheet (2026-12-07), Wanchai's Bash column and
-// the Notes column of the full-moon rows.
-describe("cleanOnAfterCell (#2334, #2446)", () => {
-  it("keeps a venue as typed", () => {
-    expect(cleanOnAfterCell("Mr. Jackson's")).toBe("Mr. Jackson's");
-    expect(cleanOnAfterCell("River Grille")).toBe("River Grille");
-    expect(cleanOnAfterCell("Local Restaurants or back to Churchills")).toBe("Local Restaurants or back to Churchills");
-    expect(cleanOnAfterCell("BBQ onsite")).toBe("BBQ onsite");
-  });
-
-  it.each([undefined, "", "   ", "?", "tba", "TBD", "none"])("returns undefined for the blank or placeholder cell %j", (cell) => {
-    expect(cleanOnAfterCell(cell)).toBeUndefined();
-  });
-
-  it("does not second-guess free-form answers", () => {
-    expect(cleanOnAfterCell("Home")).toBe("Home");
-    expect(cleanOnAfterCell("Went Home")).toBe("Went Home");
-    expect(cleanOnAfterCell("Same as the start?")).toBe("Same as the start?");
-  });
-
-  it("joins a multi-line cell with commas, without doubling them", () => {
-    expect(cleanOnAfterCell("Tiffs Grill & Ale House\n231 Speedwell Ave, Morris Plains"))
-      .toBe("Tiffs Grill & Ale House, 231 Speedwell Ave, Morris Plains");
-    expect(cleanOnAfterCell("Dorians Red Hand Bar, \n561 Washington Blvd,\nJersey City"))
-      .toBe("Dorians Red Hand Bar, 561 Washington Blvd, Jersey City");
-    expect(cleanOnAfterCell("a\r\nb")).toBe("a, b");
-  });
-
-  it("collapses NBSP and runs of spaces", () => {
-    expect(cleanOnAfterCell("#1 Bar,  479 W Union Ave, Bound Brook, NJ 08805"))
-      .toBe("#1 Bar, 479 W Union Ave, Bound Brook, NJ 08805");
-  });
-
-  it("strips a leading on-after label the hare typed into the cell", () => {
-    expect(cleanOnAfterCell("On-after: Emerald Corner (12 Oak St Clifton NJ)")).toBe("Emerald Corner (12 Oak St Clifton NJ)");
-    expect(cleanOnAfterCell("On After: Bar Cilento")).toBe("Bar Cilento");
-    expect(cleanOnAfterCell("On-on: Bar Cilento")).toBe("Bar Cilento");
-    // a venue that merely starts with "On" is untouched
-    expect(cleanOnAfterCell("On the Rocks Pub")).toBe("On the Rocks Pub");
-    // a label with nothing after it is a placeholder
-    expect(cleanOnAfterCell("On-after: ?")).toBeUndefined();
-  });
-
-  it("rejects a cell that is only a link", () => {
-    expect(cleanOnAfterCell("https://fb.me/e/4SKNqolbK")).toBeUndefined();
-    // a venue that carries a link keeps it
-    expect(cleanOnAfterCell("Tiffs Grill & Ale House\n231 Speedwell Ave, Morris Plains, NJ 07950\n(http://www.tiffsmorrisplains.com/)"))
-      .toBe("Tiffs Grill & Ale House, 231 Speedwell Ave, Morris Plains, NJ 07950, (http://www.tiffsmorrisplains.com/)");
-  });
-
-  it("rejects prose too long to be a venue instead of cutting it mid-sentence", () => {
-    const writeUp = "Hare panicked with Blizzard and State of Emergency. He did claim to set trail, and a video does exist of this alleged and ficticous hash. Wet Spot and Milf & Cookies, showed up to an empty venue, etc.";
-    expect(writeUp.length).toBeGreaterThan(160);
-    expect(cleanOnAfterCell(writeUp)).toBeUndefined();
-    expect(cleanOnAfterCell("x".repeat(160))).toHaveLength(160);
-    expect(cleanOnAfterCell("x".repeat(161))).toBeUndefined();
-  });
-});
-
+// Notes column of the full-moon rows, copied from the live Summit sheet (2026-12-07).
 describe("extractMoonName (#2336)", () => {
   const cases: Array<[string, string | null]> = [
     ["Wolf Moon", "Wolf Moon"],

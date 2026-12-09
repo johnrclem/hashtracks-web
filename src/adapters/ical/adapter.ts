@@ -4,7 +4,7 @@ import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
-import { enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
+import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { sync as icalSync } from "node-ical";
 import type { VEvent, ParameterValue, DateWithTimeZone } from "node-ical";
@@ -21,7 +21,7 @@ export interface ICalSourceConfig {
   costPatterns?: string[];             // regex strings to extract cost from descriptions (e.g. wordpress-hash-event-api "Hash Cash: 5€")
   titleHarePattern?: string;           // regex to extract hare names from SUMMARY when description has none
   descriptionSuffix?: string;          // static text appended to every event description
-  enrichSFH3Details?: boolean;         // fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
+  enrichSFH3Details?: boolean;         // SFH3: move the feed's Prelube / On On On blocks into prelube / onAfter, and fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
   enrichBerlinH3Details?: boolean;     // fetch berlin-h3.eu event pages for Hares field from wp-event-manager
   allowEmptyBody?: boolean;            // treat an empty 200 body as an empty-success (0 events) instead of an error — The Events Calendar's ?ical=1 export returns 0 bytes when there are no upcoming events (ICH3 #1753)
   keepNonKennelTitlePrefix?: boolean;  // #1955: only strip a "Prefix:" from the SUMMARY title when the prefix identifies the kennel (run marker or matching tag); keep event-type prefixes like "Hash Lunch:". Off by default — most feeds (e.g. the Reading regional Localendar) use full kennel-name prefixes that SHOULD be stripped.
@@ -948,7 +948,18 @@ function buildRawEventFromVEvent(
     title = undefined;
   }
 
-  let outDescription: string | null | undefined = config?.summaryGridRefVenue ? gridPreamble : description?.substring(0, 2000);
+  // SFH3 (#3159): the Prelube and On On On blocks leave the description for their
+  // own columns, and a run page then overrides them for the runs it enriches. Split
+  // the full text here, before the 2000-character cap, so a venue past the cap is
+  // not lost and one over the venue limit is not read as its first fragment.
+  const sourceUrl = config?.sourceUrlOverride ?? (eventUrlIsMap ? undefined : eventUrl);
+  const sfh3After = config?.enrichSFH3Details && isSFH3RunUrl(sourceUrl) ? splitSFH3AfterFields(description) : undefined;
+  // `null` (everything moved) must reach merge as an explicit clear, as `stripDescriptionLines` does.
+  const descriptionText = sfh3After && description ? sfh3After.description : description;
+  let outDescription: string | null | undefined;
+  if (config?.summaryGridRefVenue) outDescription = gridPreamble;
+  else if (descriptionText === null) outDescription = null;
+  else outDescription = descriptionText?.substring(0, 2000);
   if (outDescription && compiledDescriptionStrip?.length) {
     outDescription = stripDescriptionLines(outDescription, compiledDescriptionStrip);
   }
@@ -970,8 +981,9 @@ function buildRawEventFromVEvent(
     difficulty: config?.shiggyFromDescription && description
       ? extractShiggyFromDescription(description)
       : undefined,
-    sourceUrl: config?.sourceUrlOverride ?? (eventUrlIsMap ? undefined : eventUrl),
+    sourceUrl,
     endDate,
+    ...(sfh3After ? { prelube: sfh3After.prelube, onAfter: sfh3After.onAfter } : {}),
   };
 }
 

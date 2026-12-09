@@ -1397,6 +1397,141 @@ END:VCALENDAR`;
     vi.useRealTimers();
   });
 
+  // #3159 — BARH3 (and every SFH3-family kennel) lists a "Prelube:" and an "On On On:" bar.
+  // The dates are months in the past, so run-page enrichment (upcoming runs only) stays
+  // out of it: this is the feed-description path.
+  it("reads Prelube and On On On from an SFH3 feed description into their own fields (#3159)", async () => {
+    // String.raw so the RFC 5545 escapes (\n) are single backslashes; node-ical unescapes them.
+    const BARH3_ICS = String.raw`BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:icalendar-ruby
+BEGIN:VEVENT
+UID:com.sfh3.calendar.run-6696
+DTSTART;TZID=America/Los_Angeles:20260506T183000
+DTEND;TZID=America/Los_Angeles:20260506T213000
+DESCRIPTION:Hare: Pick-Up Hash!\n\nDirections: Follow trail from BART to the start!\n\nPrelube: Triple Rock Brewing\n\nOn On On: Rosamunde
+SUMMARY:BARH3 #466
+URL;VALUE=URI:https://www.sfh3.com/runs/6696
+END:VEVENT
+BEGIN:VEVENT
+UID:com.sfh3.calendar.run-6697
+DTSTART;TZID=America/Los_Angeles:20260513T183000
+DTEND;TZID=America/Los_Angeles:20260513T213000
+DESCRIPTION:Hare: Pick-Up Hash!
+SUMMARY:BARH3 #467
+URL;VALUE=URI:https://www.sfh3.com/runs/6697
+END:VEVENT
+END:VCALENDAR`;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(BARH3_ICS, { status: 200 }));
+    const source = buildMockSource({
+      name: "SFH3 MultiHash iCal Feed",
+      url: "https://www.sfh3.com/calendar.ics?kennels=all",
+      config: {
+        kennelPatterns: [["^BARH3", "barh3"]],
+        defaultKennelTag: "sfh3",
+        enrichSFH3Details: true,
+      },
+    });
+    const result = await adapter.fetch(source, { days: 9999 });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1); // the .ics only: no run page
+    const withVenues = result.events.find((e) => e.runNumber === 466);
+    expect(withVenues).toMatchObject({
+      prelube: "Triple Rock Brewing",
+      onAfter: "Rosamunde",
+      hares: "Pick-Up Hash!", // still read from the full description
+      description: "Hare: Pick-Up Hash!\n\nDirections: Follow trail from BART to the start!",
+    });
+    // A run with neither line says null, so a venue the hares delete clears the stored one.
+    const without = result.events.find((e) => e.runNumber === 467);
+    expect(without?.prelube).toBeNull();
+    expect(without?.onAfter).toBeNull();
+    expect(without?.description).toBe("Hare: Pick-Up Hash!");
+  });
+
+  describe("SFH3 Prelube / On On On against the 2000-character description cap (#3159)", () => {
+    const sfh3Source = () => buildMockSource({
+      name: "SFH3 MultiHash iCal Feed",
+      url: "https://www.sfh3.com/calendar.ics?kennels=all",
+      config: { kennelPatterns: [["^BARH3", "barh3"]], defaultKennelTag: "sfh3", enrichSFH3Details: true },
+    });
+    const feed = (url: string, description: string | null) => String.raw`BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:icalendar-ruby
+BEGIN:VEVENT
+UID:com.sfh3.calendar.run-6696
+DTSTART;TZID=America/Los_Angeles:20260506T183000
+${description === null ? "" : `DESCRIPTION:${description}`}
+SUMMARY:BARH3 #466
+URL;VALUE=URI:${url}
+END:VEVENT
+END:VCALENDAR`;
+    const NL = String.raw`\n\n`;
+    const fetchOne = async (ics: string) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(ics, { status: 200 }));
+      return (await adapter.fetch(sfh3Source(), { days: 9999 })).events[0];
+    };
+
+    it("reads venues that sit past character 2000 of a long description", async () => {
+      const event = await fetchOne(feed("https://www.sfh3.com/runs/6696", `Hare: A${NL}Directions: ${"x".repeat(2100)}${NL}Prelube: Crafty Fox${NL}On On On: Rosamunde`));
+      expect(event).toMatchObject({ prelube: "Crafty Fox", onAfter: "Rosamunde" });
+      expect(event.description).not.toContain("Prelube");
+      expect(event.description?.length).toBeLessThanOrEqual(2000);
+    });
+
+    it("rejects a pasted paragraph that crosses the cap instead of reading its first fragment", async () => {
+      const paragraph = "y".repeat(161);
+      const event = await fetchOne(feed("https://www.sfh3.com/runs/6696", `Directions: ${"x".repeat(1938)}${NL}Prelube: ${paragraph}`));
+      expect(event.prelube).toBeNull();
+      expect(event.description).toContain("Prelube: y");
+    });
+
+    it("says null for both on a run row with no description, and leaves its description absent", async () => {
+      const event = await fetchOne(feed("https://www.sfh3.com/runs/6696", null));
+      expect(event.prelube).toBeNull();
+      expect(event.onAfter).toBeNull();
+      expect(event.description).toBeUndefined();
+    });
+
+    it("clears a description that held only the two venues", async () => {
+      const event = await fetchOne(feed("https://www.sfh3.com/runs/6696", `Prelube: Crafty Fox${NL}On On On: Crafty Fox`));
+      expect(event).toMatchObject({ prelube: "Crafty Fox", onAfter: "Crafty Fox", description: null });
+    });
+
+    it("leaves an /events/ umbrella alone", async () => {
+      const event = await fetchOne(feed("https://www.sfh3.com/events/312", `Weekend theme.${NL}Prelube: Friday at the lodge`));
+      expect(event.description).toContain("Prelube: Friday at the lodge");
+      expect(event.prelube).toBeUndefined();
+      expect(event.onAfter).toBeUndefined();
+    });
+  });
+
+  it("leaves Prelube and On On On in the description of a feed that is not SFH3's (#3159)", async () => {
+    const EBH3_ICS = String.raw`BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:icalendar-ruby
+BEGIN:VEVENT
+UID:com.sfh3.calendar.run-6493-2
+DTSTART;TZID=America/Los_Angeles:20260510T130000
+DESCRIPTION:Hares: A\n\nPrelube: Triple Rock Brewery
+SUMMARY:EBH3 #1164: Motherless Child Hash
+URL;VALUE=URI:https://www.ebh3.com/runs/6493
+END:VEVENT
+END:VCALENDAR`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(EBH3_ICS, { status: 200 }));
+    const source = buildMockSource({
+      name: "East Bay H3 iCal Feed",
+      url: "https://www.ebh3.com/calendar.ics",
+      config: { kennelPatterns: [["^EBH3", "ebh3"]], defaultKennelTag: "ebh3" },
+    });
+    const result = await adapter.fetch(source, { days: 9999 });
+
+    const ebh3 = result.events.find((e) => e.runNumber === 1164);
+    expect(ebh3?.description).toContain("Prelube: Triple Rock Brewery");
+    expect(ebh3?.prelube).toBeUndefined();
+    expect(ebh3?.onAfter).toBeUndefined();
+  });
+
   it("skips SFH3 enrichment when flag is off", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(SAMPLE_ICS, { status: 200 }),

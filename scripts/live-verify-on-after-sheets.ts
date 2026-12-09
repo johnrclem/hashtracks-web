@@ -12,40 +12,9 @@ import { GoogleSheetsAdapter } from "@/adapters/google-sheets/adapter";
 import type { RawEventData, ScrapeResult } from "@/adapters/types";
 import type { Source } from "@/generated/prisma/client";
 import { SOURCES } from "../prisma/seed-data/sources";
+import { compareText, groupByKennel, isSuspiciousVenue, MAX_VENUE_LENGTH, newestFirst, tally } from "./lib/live-verify-helpers";
 
 const NAMES = ["Summit H3 Spreadsheet", "Wanchai H3 Hareline Sheet"];
-/** Mirrors `cleanOnAfterCell` on purpose: the verifier re-checks the output independently. */
-const MAX_ON_AFTER_LENGTH = 160;
-const BARE_URL_RE = /^https?:\/\/\S+$/i;
-const compareText = (a: string, b: string) => a.localeCompare(b);
-const newestFirst = (a: RawEventData, b: RawEventData) => compareText(b.date, a.date);
-
-function tally(events: RawEventData[], pick: (e: RawEventData) => string | null | undefined) {
-  let value = 0, cleared = 0, absent = 0;
-  for (const e of events) {
-    const v = pick(e);
-    if (v === undefined) absent++;
-    else if (v === null) cleared++;
-    else value++;
-  }
-  return { value, cleared, absent };
-}
-
-function groupByKennel(events: RawEventData[]): Map<string, RawEventData[]> {
-  const byKennel = new Map<string, RawEventData[]>();
-  for (const e of events) {
-    const list = byKennel.get(e.kennelTags[0]);
-    if (list) list.push(e);
-    else byKennel.set(e.kennelTags[0], [e]);
-  }
-  return byKennel;
-}
-
-/** A bare link (a photo or event URL) or a paragraph is never a venue. */
-function isSuspiciousOnAfter(e: RawEventData): boolean {
-  return typeof e.onAfter === "string" && (BARE_URL_RE.test(e.onAfter) || e.onAfter.length > MAX_ON_AFTER_LENGTH);
-}
-
 function printSamples(events: RawEventData[]): void {
   const withValue = events.filter((e) => e.onAfter).sort(newestFirst);
   for (const e of withValue.slice(0, 6)) {
@@ -74,8 +43,8 @@ function report(name: string, result: ScrapeResult): boolean {
   for (const [k, list] of groupByKennel(events)) {
     console.log(`  ${k}: ${list.length} events | onAfter`, tally(list, (e) => e.onAfter), "| eventLabel", tally(list, (e) => e.eventLabel));
   }
-  const suspicious = events.filter(isSuspiciousOnAfter);
-  console.log(`  onAfter values that are a bare URL or over ${MAX_ON_AFTER_LENGTH} chars: ${suspicious.length}`);
+  const suspicious = events.filter((e) => isSuspiciousVenue(e.onAfter));
+  console.log(`  onAfter values that are a bare URL or over ${MAX_VENUE_LENGTH} chars: ${suspicious.length}`);
   const today = new Date().toISOString().slice(0, 10);
   const upcoming = events.filter((e) => e.date >= today);
   console.log(`  upcoming ${upcoming.length}; with onAfter ${upcoming.filter((e) => e.onAfter).length}`);
