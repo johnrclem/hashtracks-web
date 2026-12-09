@@ -150,7 +150,6 @@ async function runDatedChecks(
   now: Date,
 ): Promise<DatedCheckResult[]> {
   if (!checkpoint) return [];
-
   const at = CHECKPOINTS.findIndex((c) => c.id === checkpoint);
   const earlier = new Set<string>(CHECKPOINTS.slice(0, at).map((c) => c.id));
   const due = DATED_CHECKS.filter((c) => c.checkpoint === checkpoint || (earlier.has(c.checkpoint) && !("manual" in c)));

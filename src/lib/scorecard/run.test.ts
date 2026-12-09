@@ -29,9 +29,8 @@ function ledgerLastRan(at: string | null) {
     JSON.stringify(args.where.automation).includes("cron:prediction-ledger") && at ? { startedAt: new Date(at) } : null) as never);
 }
 
-/** precisionByTier's query: the 180-day band as CP2's review read it (n=21), the 30-day band as at 14 Dec 06:00 (n=5). */
-/** A CP3-week run at `now` with the ledger last successful at `ledgerAt` and the prediction rows above. */
-async function runWithLedger(now: string, ledgerAt: string) {
+/** A run at `now` with the ledger last successful at `ledgerAt` (null: never) and {@link mockPredictionRows}. */
+async function runWithLedger(now: string, ledgerAt: string | null) {
   mockPredictionRows();
   ledgerLastRan(ledgerAt);
   const { github, createIssue } = fakeGithub();
@@ -40,6 +39,7 @@ async function runWithLedger(now: string, ledgerAt: string) {
   return { stored, createIssue, email };
 }
 
+/** precisionByTier's query: the 180-day band as CP2's review read it (n=21), the 30-day band as at 14 Dec 06:00 (n=5). */
 function mockPredictionRows() {
   vi.mocked(prisma.$queryRaw).mockImplementation((async (strings: TemplateStringsArray, bucket: unknown) => {
     if (!strings.join("").includes("PredictionSnapshot")) return [];
@@ -111,6 +111,14 @@ describe("runWeeklyScorecard", () => {
     );
     const body = (createIssue.mock.calls[0] as unknown as [{ body: string }])[0].body;
     expect(body).toContain("— not available **First post-gate 30-day cohorts");
+  });
+
+  it("says the ledger never ran when it has no successful run at all", async () => {
+    const { stored } = await runWithLedger("2026-12-14T08:30:04Z", null);
+    expect(stored.datedChecks.find((c) => c.id === "cp3_cohorts")).toMatchObject({
+      status: "not available",
+      detail: "the prediction ledger hasn't scored this week's snapshots (last successful run: never)",
+    });
   });
 
   it("judges the prediction checks on a later manual run in the same week", async () => {
