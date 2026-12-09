@@ -111,15 +111,13 @@ export async function approvalAfterOwnStamp(
   read: () => Promise<ApprovalResult>,
   stamped: boolean,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  delays: readonly number[] = OWN_STAMP_REREAD_DELAYS_MS,
 ): Promise<ApprovalResult> {
-  let result = await read();
-  if (!stamped) return result;
-  for (const ms of OWN_STAMP_REREAD_DELAYS_MS) {
-    if (!stampNotVisibleYet(result)) break;
-    await wait(ms);
-    result = await read();
-  }
-  return result;
+  const result = await read();
+  const [next, ...rest] = delays;
+  if (!stamped || next === undefined || !stampNotVisibleYet(result)) return result;
+  await wait(next);
+  return approvalAfterOwnStamp(read, stamped, wait, rest);
 }
 
 export interface GateInput {
