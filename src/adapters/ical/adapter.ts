@@ -956,9 +956,10 @@ function buildRawEventFromVEvent(
   const sfh3After = config?.enrichSFH3Details && isSFH3RunUrl(sourceUrl) ? splitSFH3AfterFields(description) : undefined;
   // `null` (everything moved) must reach merge as an explicit clear, as `stripDescriptionLines` does.
   const descriptionText = sfh3After && description ? sfh3After.description : description;
-  let outDescription: string | null | undefined = config?.summaryGridRefVenue
-    ? gridPreamble
-    : descriptionText === null ? null : descriptionText?.substring(0, 2000);
+  let outDescription: string | null | undefined;
+  if (config?.summaryGridRefVenue) outDescription = gridPreamble;
+  else if (descriptionText === null) outDescription = null;
+  else outDescription = descriptionText?.substring(0, 2000);
   if (outDescription && compiledDescriptionStrip?.length) {
     outDescription = stripDescriptionLines(outDescription, compiledDescriptionStrip);
   }
