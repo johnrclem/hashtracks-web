@@ -9,6 +9,7 @@ import {
   DEFAULT_AGENT_BOT_LOGIN,
   evaluateGate,
   isOnboardingData,
+  isStampNotVisibleReason,
   OWN_STAMP_REREAD_DELAYS_MS,
   parsePusher,
   PUSHER_CONTEXT,
@@ -245,6 +246,13 @@ describe("kept in step with the rest of the repo", () => {
     expect(workflow).not.toMatch(/ref:\s*\$\{\{\s*github\.event\.pull_request|github\.event\.pull_request\.head\.ref|refs\/pull\//);
     expect(workflow.match(/uses: actions\/checkout/g)).toHaveLength(1);
     expect(workflow).not.toMatch(/contents:\s*write/);
+  });
+
+  it("the stamp-not-visible prefixes match the A3 errors approval-stamp.ts throws", () => {
+    const source = read("src/lib/backfill/approval-stamp.ts");
+    const a3 = [...source.matchAll(/ApprovalError\("(A3: [^"]+)"\)/g)].map((m) => m[1]);
+    expect(a3.filter(isStampNotVisibleReason).sort()).toEqual(["A3: no stamp yet", "A3: waiting for the stamp of the latest label"]);
+    expect(a3.filter((r) => !isStampNotVisibleReason(r))).toEqual(["A3: the newest stamp predates the owner's label"]);
   });
 
   it("the agent branch prefixes are system.md's", () => {

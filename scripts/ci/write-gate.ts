@@ -96,9 +96,18 @@ export type ApprovalResult =
 /** Waits before each re-read when a run can't yet see the stamp it just wrote. */
 export const OWN_STAMP_REREAD_DELAYS_MS: readonly number[] = [2_000, 4_000, 8_000];
 
-/** A3's two answers that only mean GitHub isn't showing the newest stamp yet. */
+/**
+ * A3's two answers (`findStamp` in `approval-stamp.ts`) that only mean GitHub isn't showing the
+ * newest stamp yet. write-gate.test.ts checks they still match that module's wording.
+ */
+export const STAMP_NOT_VISIBLE_PREFIXES = ["A3: no stamp yet", "A3: waiting"] as const;
+
+export function isStampNotVisibleReason(reason: string): boolean {
+  return STAMP_NOT_VISIBLE_PREFIXES.some((prefix) => reason.startsWith(prefix));
+}
+
 function stampNotVisibleYet(result: ApprovalResult): boolean {
-  return result.kind === "waiting" && (result.reason.startsWith("A3: no stamp yet") || result.reason.startsWith("A3: waiting"));
+  return result.kind === "waiting" && isStampNotVisibleReason(result.reason);
 }
 
 /**

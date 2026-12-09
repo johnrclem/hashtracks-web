@@ -36,6 +36,7 @@ import {
   DEFAULT_AGENT_BOT_LOGIN,
   evaluateGate,
   GATE_CONTEXT,
+  isStampNotVisibleReason,
   parsePusher,
   PUSHER_CONTEXT,
   WRITE_CLASSES,
@@ -158,7 +159,7 @@ async function approvalFor(gh: GitHub, pr: PullRequest): Promise<ApprovalResult>
   } catch (err) {
     let reason = err instanceof Error ? err.message : String(err);
     // The label is on but its stamp never arrived: its gate run may have been dropped from the queue.
-    if (reason.startsWith("A3: no stamp yet") || reason.startsWith("A3: waiting")) reason += "; if it never comes, re-add owner-approved";
+    if (isStampNotVisibleReason(reason)) reason += "; if it never comes, re-add owner-approved";
     // Only a terminal verdict refuses; anything unexpected may pass on the next event.
     return err instanceof TerminalApprovalError ? { kind: "refused", reason } : { kind: "waiting", reason };
   }
