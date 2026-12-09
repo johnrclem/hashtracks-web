@@ -6791,6 +6791,21 @@ export const SOURCES = [
         "melbourne-bike-hash",
       ],
     },
+    {
+      // Melbourne Full Moon H3's own Google Site (#3247); the Meetup above never
+      // carried its runs. The home page has the next run; "Write Up of Recent
+      // Runs" (/last-run) has every run back to Apr 2019, hence the wide window.
+      // upcomingOnly: the write-up page is edited by hand, so a run missing
+      // from it is no sign the run was cancelled.
+      name: "Melbourne Full Moon H3 Website",
+      url: "https://sites.google.com/view/melbournefullmoonhash",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 3650,
+      config: { upcomingOnly: true },
+      kennelCodes: ["melbourne-full-moon"],
+    },
 
     // ===== MALAYSIA Phase 2 — Historic Regional STATIC_SCHEDULE kennels =====
     // Six historically significant Malaysian kennels (1960s-1970s founding dates)

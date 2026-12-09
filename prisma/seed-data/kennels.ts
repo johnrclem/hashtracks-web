@@ -5260,9 +5260,11 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "melbourne-full-moon", shortName: "Melbourne Full Moon", fullName: "Melbourne Full Moon Hash House Harriers",
       region: "Melbourne, VIC", country: "Australia",
       website: "https://sites.google.com/view/melbournefullmoonhash",
-      scheduleFrequency: "Monthly",
-      scheduleNotes: "Posted via Melbourne New Moon Meetup aggregator — full cadence TBD (stub).",
-      description: "Melbourne Full Moon HHH — the New Moon HHH's country cousin (per the aggregator Meetup About). Events publish through the melbourne-new-moon-running-group Meetup. Profile is a stub pending full research.",
+      facebookUrl: "https://www.facebook.com/groups/201723250489804",
+      foundedYear: 2000, // Run #1 on 18 June 2000 (the site's run #300 write-up)
+      scheduleDayOfWeek: "Sunday", scheduleFrequency: "Full Moon",
+      scheduleNotes: "Sunday nearest the full moon: 3:00 PM in winter, 4:00 PM during daylight saving.",
+      description: "The Melbourne Howlers Full Moon Hash House Harriers run and walk bush trails within about an hour's drive of the Melbourne CBD. Families welcome; no fees.",
       latitude: -37.8136, longitude: 144.9631,
     },
     {

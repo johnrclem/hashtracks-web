@@ -140,6 +140,7 @@ import { BoomCalendarAdapter } from "./html-scraper/boom-calendar";
 import { PhnomPenhH3Adapter } from "./html-scraper/phnom-penh-h3";
 import { VindobonaH3Adapter } from "./html-scraper/vindobona-h3";
 import { LarnacaHashAdapter } from "./html-scraper/larnaca-hash";
+import { MelbourneFullMoonAdapter } from "./html-scraper/melbourne-full-moon";
 import { DhekeliaHashAdapter } from "./html-scraper/dhekelia-hash";
 import { NicosiaHashAdapter } from "./html-scraper/nicosia-hash";
 import { LVH3Adapter } from "./html-scraper/lvh3";
@@ -366,6 +367,7 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   { pattern: onHost("goldcoasthash.org"), name: "GoldCoastH3Adapter", factory: () => new GoldCoastH3Adapter() },
   { pattern: onHost("sydney.larrikins.org"), name: "LarrikinsAdapter", factory: () => new LarrikinsAdapter() },
   { pattern: onHost("sth3.org"), name: "SydneyThirstyH3Adapter", factory: () => new SydneyThirstyH3Adapter() },
+  { pattern: onHost("sites.google.com", { path: "/view/melbournefullmoonhash", subdomains: "none" }), name: "MelbourneFullMoonAdapter", factory: () => new MelbourneFullMoonAdapter() },
   // ── Hong Kong (Phase 1) ──
   { pattern: onHost(["n2th3.org", "n2th3.wordpress.com"]), name: "N2TH3Adapter", factory: () => new N2TH3Adapter() },
   { pattern: onHost("datadesignfactory.com", { path: "/lsw" }), name: "LswH3Adapter", factory: () => new LswH3Adapter() },

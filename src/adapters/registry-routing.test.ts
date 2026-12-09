@@ -176,6 +176,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   MaconHashAdapter: ["MGH4 & W3H3 Next Hash"],
   MadridHashAdapter: ["Madrid HHH WordPress Trail Directions"],
   ManilaH3Adapter: ["Manila H3 Website"],
+  MelbourneFullMoonAdapter: ["Melbourne Full Moon H3 Website"],
   MerseyThirstdaysAdapter: ["Mersey Thirstdays Website"],
   MhhhCaAdapter: ["MH3 Montreal Website Hareline"],
   MijasHashAdapter: ["Mijas H3 Hareline"],
