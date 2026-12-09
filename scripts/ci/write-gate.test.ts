@@ -4,10 +4,12 @@ import { fileURLToPath } from "node:url";
 import { ownerGithubLogin } from "@/lib/backfill/approval-stamp";
 import {
   AGENT_BRANCH_PREFIXES,
+  approvalAfterOwnStamp,
   classify,
   DEFAULT_AGENT_BOT_LOGIN,
   evaluateGate,
   isOnboardingData,
+  OWN_STAMP_REREAD_DELAYS_MS,
   parsePusher,
   PUSHER_CONTEXT,
   type ApprovalResult,
@@ -168,6 +170,54 @@ describe("evaluateGate", () => {
 
   it("keeps the description within GitHub's 140 characters", () => {
     expect(gate({ approval: { kind: "refused", reason: "x".repeat(300) }, author: BOT }).description.length).toBeLessThanOrEqual(140);
+  });
+});
+
+describe("approvalAfterOwnStamp", () => {
+  const NO_STAMP: ApprovalResult = { kind: "waiting", reason: "A3: no stamp yet; if it never comes, re-add owner-approved" };
+  const OLD_STAMP: ApprovalResult = { kind: "waiting", reason: "A3: waiting for the stamp of the latest label; if it never comes, re-add owner-approved" };
+  const REFUSED: ApprovalResult = { kind: "refused", reason: "A4: the head moved after the stamp" };
+
+  /** Reads the given results in order (the last repeats), recording each wait. */
+  function reads(...results: ApprovalResult[]) {
+    const waits: number[] = [];
+    let calls = 0;
+    const read = async () => results[Math.min(calls++, results.length - 1)];
+    const wait = async (ms: number) => void waits.push(ms);
+    return { read, wait, waits, calls: () => calls };
+  }
+
+  it("re-reads until the stamp this run wrote shows up (#3397)", async () => {
+    const r = reads(NO_STAMP, NO_STAMP, APPROVED);
+    expect(await approvalAfterOwnStamp(r.read, true, r.wait)).toEqual(APPROVED);
+    expect(r.waits).toEqual(OWN_STAMP_REREAD_DELAYS_MS.slice(0, 2));
+  });
+
+  it("re-reads when only an older stamp is visible", async () => {
+    const r = reads(OLD_STAMP, APPROVED);
+    expect(await approvalAfterOwnStamp(r.read, true, r.wait)).toEqual(APPROVED);
+    expect(r.calls()).toBe(2);
+  });
+
+  it("gives up after its re-reads and reports the last answer", async () => {
+    const r = reads(NO_STAMP);
+    expect(await approvalAfterOwnStamp(r.read, true, r.wait)).toEqual(NO_STAMP);
+    expect(r.waits).toEqual([...OWN_STAMP_REREAD_DELAYS_MS]);
+    expect(r.calls()).toBe(OWN_STAMP_REREAD_DELAYS_MS.length + 1);
+  });
+
+  it("reads once when this run wrote no stamp", async () => {
+    const r = reads(NO_STAMP, APPROVED);
+    expect(await approvalAfterOwnStamp(r.read, false, r.wait)).toEqual(NO_STAMP);
+    expect(r.calls()).toBe(1);
+  });
+
+  it("never re-reads an answer that isn't about a missing stamp", async () => {
+    for (const first of [APPROVED, REFUSED, WAITING]) {
+      const r = reads(first, APPROVED);
+      expect(await approvalAfterOwnStamp(r.read, true, r.wait)).toEqual(first);
+      expect(r.waits).toEqual([]);
+    }
   });
 });
 

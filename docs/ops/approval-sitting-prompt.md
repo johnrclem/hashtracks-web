@@ -97,7 +97,9 @@ Then check each one, now that it carries the label: the `backfill/approved` stam
 The stamp takes about **4 minutes**: the gate run queues behind the others. Ask the owner to re-add
 a label only when that PR's run (`gh run list --workflow write-gate.yml --limit 10`) has finished and
 its head still has no stamp; re-adding sooner starts a second run and counts as a re-label. Don't push
-to a labelled PR.
+to a labelled PR. If the head has the stamp but `write-gate` still says "A3: no stamp yet", the run
+read GitHub before its own stamp showed up (it re-reads for about 14 seconds first): re-run that run
+(`gh run rerun <id>`, started by the owner's account) instead of re-labelling.
 
 ## 5. Apply merged history backfills
 

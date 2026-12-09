@@ -93,6 +93,35 @@ export type ApprovalResult =
   /** The approval can't pass for this head (a non-owner label, a push after the stamp). */
   | { kind: "refused"; reason: string };
 
+/** Waits before each re-read when a run can't yet see the stamp it just wrote. */
+export const OWN_STAMP_REREAD_DELAYS_MS: readonly number[] = [2_000, 4_000, 8_000];
+
+/** A3's two answers that only mean GitHub isn't showing the newest stamp yet. */
+function stampNotVisibleYet(result: ApprovalResult): boolean {
+  return result.kind === "waiting" && (result.reason.startsWith("A3: no stamp yet") || result.reason.startsWith("A3: waiting"));
+}
+
+/**
+ * GitHub's status list can lag a status written a moment earlier, so the run that stamps can read
+ * "A3: no stamp yet" about its own stamp. No later event re-evaluates the PR, so it would stay
+ * pending until the owner re-added the label (#3397, 9 Dec 2026). A run that stamped therefore
+ * re-reads a few times before reporting. Each pass is a fresh A2–A4 read; the stamp is never assumed.
+ */
+export async function approvalAfterOwnStamp(
+  read: () => Promise<ApprovalResult>,
+  stamped: boolean,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<ApprovalResult> {
+  let result = await read();
+  if (!stamped) return result;
+  for (const ms of OWN_STAMP_REREAD_DELAYS_MS) {
+    if (!stampNotVisibleYet(result)) break;
+    await wait(ms);
+    result = await read();
+  }
+  return result;
+}
+
 export interface GateInput {
   author: { login: string; type: string };
   /** Who pushed the current head ({@link PUSHER_CONTEXT}), or null when it wasn't recorded. */
