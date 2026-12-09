@@ -3,7 +3,8 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
 import { safeFetch } from "../safe-fetch";
-import { cleanOnAfterCell, extractMoonName, headerMatches } from "./row-fields";
+import { cleanOnAfterText } from "../on-after-text";
+import { extractMoonName, headerMatches } from "./row-fields";
 
 /**
  * Titles starting with these verbs are instructions/notes, not event names.
@@ -764,7 +765,7 @@ function resolveDescription(row: string[], config: GoogleSheetsConfig): string |
 function resolveOnAfter(row: string[], config: GoogleSheetsConfig): string | null | undefined {
   const idx = config.columns.onAfter;
   if (idx == null) return undefined;
-  return cleanOnAfterCell(row[idx]) ?? null;
+  return cleanOnAfterText(row[idx]) ?? null;
 }
 
 /** Moon name for a row of the full-moon kennel only (see `columns.moonName`). */

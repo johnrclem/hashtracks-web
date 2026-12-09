@@ -4,7 +4,7 @@ import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
-import { enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
+import { applySFH3AfterFields, enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { sync as icalSync } from "node-ical";
 import type { VEvent, ParameterValue, DateWithTimeZone } from "node-ical";
@@ -21,7 +21,7 @@ export interface ICalSourceConfig {
   costPatterns?: string[];             // regex strings to extract cost from descriptions (e.g. wordpress-hash-event-api "Hash Cash: 5€")
   titleHarePattern?: string;           // regex to extract hare names from SUMMARY when description has none
   descriptionSuffix?: string;          // static text appended to every event description
-  enrichSFH3Details?: boolean;         // fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
+  enrichSFH3Details?: boolean;         // SFH3: move the feed's Prelube / On On On blocks into prelube / onAfter, and fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
   enrichBerlinH3Details?: boolean;     // fetch berlin-h3.eu event pages for Hares field from wp-event-manager
   allowEmptyBody?: boolean;            // treat an empty 200 body as an empty-success (0 events) instead of an error — The Events Calendar's ?ical=1 export returns 0 bytes when there are no upcoming events (ICH3 #1753)
   keepNonKennelTitlePrefix?: boolean;  // #1955: only strip a "Prefix:" from the SUMMARY title when the prefix identifies the kennel (run marker or matching tag); keep event-type prefixes like "Hash Lunch:". Off by default — most feeds (e.g. the Reading regional Localendar) use full kennel-name prefixes that SHOULD be stripped.
@@ -1214,6 +1214,9 @@ export class ICalAdapter implements SourceAdapter {
     let enrichmentEnriched: number | undefined;
     let enrichmentFailures: number | undefined;
     if (config?.enrichSFH3Details) {
+      // Prelube / On On On leave the feed description for their own columns first
+      // (#3159); a run page then overrides them for the runs it enriches.
+      applySFH3AfterFields(events);
       const enrichResult = await enrichSFH3Events(events, { now: new Date(fetchStart) });
       enrichmentEnriched = enrichResult.enriched;
       enrichmentFailures = enrichResult.failures.length;

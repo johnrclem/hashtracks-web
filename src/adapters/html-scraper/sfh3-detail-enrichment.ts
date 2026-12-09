@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import type { RawEventData } from "../types";
-import { decodeEntities, isKennelRunMarkerTitle, stripHtmlTags } from "../utils";
+import { decodeEntities, isKennelRunMarkerTitle, normalizeDescriptionKey, splitDescriptionBlocks, stripHtmlTags } from "../utils";
+import { cleanOnAfterText } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 
 /**
@@ -37,6 +38,7 @@ const RECENT_RUN_DAYS = 14;
 const BATCH_SIZE = 10;
 
 const SFH3_TRAIL_URL_RE = /sfh3\.com\/runs\/\d+/;
+const isSFH3RunUrl = (url: string | undefined): url is string => !!url && SFH3_TRAIL_URL_RE.test(url);
 
 export interface SFH3Detail {
   /** "Kennel Run #N" (JSON-LD or `<title>`); a named run adds ": Name" in `<title>`. */
@@ -52,11 +54,17 @@ export interface SFH3Detail {
    */
   isRunPage: boolean;
   /**
-   * Hare(s), Directions, Prelube, On On On and Comment, each as "Label: value"
-   * separated by a blank line: the layout of the iCal DESCRIPTION. `null` when
-   * the page has none of them, so a field the hares deleted is cleared too.
+   * Hare(s), Directions and Comment, each as "Label: value" separated by a
+   * blank line: the layout of the iCal DESCRIPTION. `null` when the page has
+   * none of them, so a field the hares deleted is cleared too. A Prelube or
+   * On On On line stays in here only when its value is no venue (see
+   * {@link splitSFH3AfterFields}).
    */
   description: string | null;
+  /** The Prelube venue; `null` when the page has none, so one the hares deleted is cleared. */
+  prelube: string | null;
+  /** The On On On venue; `null` when the page has none, so one the hares deleted is cleared. */
+  onAfter: string | null;
 }
 
 /** Labels whose values make up the description, in the iCal DESCRIPTION's order. */
@@ -64,6 +72,69 @@ const DESCRIPTION_LABELS = ["run_hare", "run_hares", "run_directions", "run_prel
 
 /** The value sfh3.com shows for a run nobody has signed up to hare. */
 const HARE_SIGNUP_RE = /^sign up!?$/i;
+
+/** The description labels that have their own columns, lower-cased, and the field each fills. */
+const AFTER_FIELD_BY_LABEL = new Map<string, "prelube" | "onAfter">([
+  ["prelube", "prelube"],
+  ["on on on", "onAfter"],
+]);
+
+export interface SFH3AfterFields {
+  /** The description without the blocks that moved into a column; `null` when nothing is left. */
+  description: string | null;
+  /** The Prelube venue, or `null` when the description has none that reads as a venue. */
+  prelube: string | null;
+  /** The On On On venue, or `null` when the description has none that reads as a venue. */
+  onAfter: string | null;
+}
+
+/**
+ * Split the "Prelube: X" and "On On On: Y" blocks of an SFH3 description (the
+ * iCal DESCRIPTION's layout, which {@link parseSFH3DetailPage} also builds) out
+ * into `prelube` and `onAfter`. Both feeds publish the same text for all 13 SFH3
+ * kennels, so one function serves the iCal rows and the run pages.
+ *
+ * A block moves only when its value is a venue (`cleanOnAfterText`: not "TBD",
+ * a bare link, or a pasted paragraph): one that is not stays in the description
+ * as typed, so no text is lost, and its column is `null`. The first block of
+ * each label wins. A column is `null`, never `undefined`, when the description
+ * has none: the page and the feed own these fields, so a venue the hares delete
+ * must clear the stored one (#3132), and an event always carries the same
+ * tri-state so its fingerprint does not flip between scrapes.
+ */
+export function splitSFH3AfterFields(description: string | null | undefined): SFH3AfterFields {
+  const found = new Map<"prelube" | "onAfter", string>();
+  const kept: string[] = [];
+  for (const block of splitDescriptionBlocks(description ?? "")) {
+    const colon = block.indexOf(":");
+    const label = colon < 0 ? "" : normalizeDescriptionKey(block.slice(0, colon));
+    const field = AFTER_FIELD_BY_LABEL.get(label);
+    const venue = field && !found.has(field) ? cleanOnAfterText(block.slice(colon + 1)) : undefined;
+    if (field && venue) found.set(field, venue);
+    else kept.push(block);
+  }
+  return {
+    description: kept.length > 0 ? kept.join("\n\n") : null,
+    prelube: found.get("prelube") ?? null,
+    onAfter: found.get("onAfter") ?? null,
+  };
+}
+
+/**
+ * Move the Prelube / On On On blocks of each run row's feed description into
+ * `prelube` / `onAfter` (iCal rows; the run page overrides them in
+ * {@link enrichSFH3Events}). Only `/runs/` rows: a `/events/` umbrella's
+ * description is a campout write-up. A row with no description keeps none.
+ */
+export function applySFH3AfterFields(events: RawEventData[]): void {
+  for (const event of events) {
+    if (!isSFH3RunUrl(event.sourceUrl)) continue;
+    const split = splitSFH3AfterFields(event.description);
+    if (event.description != null) event.description = split.description;
+    event.prelube = split.prelube;
+    event.onAfter = split.onAfter;
+  }
+}
 
 export interface SFH3EnrichFailure {
   url: string;
@@ -107,12 +178,15 @@ export function parseSFH3DetailPage(html: string): SFH3Detail {
     lines.push(`${field.label}: ${field.value}`);
   }
 
+  const { description, prelube, onAfter } = splitSFH3AfterFields(lines.join("\n\n"));
   return {
     isRunPage: $('label[for="run_day_date"]').length > 0 || $(".run_title").length > 0,
     title,
     name,
     cost: readField($, "run_cost")?.value,
-    description: lines.length > 0 ? lines.join("\n\n") : null,
+    description,
+    prelube,
+    onAfter,
   };
 }
 
@@ -184,9 +258,13 @@ function applyDetailToEvent(event: EnrichableEvent, detail: SFH3Detail): boolean
   // Comment and keeps text the hares have since deleted (#3132, #3133).
   // Compared without `??`: a row with no description must still get the
   // explicit null, or merge keeps the stale text.
-  if (detail.description !== event.description) {
-    event.description = detail.description;
-    touched = true;
+  // Prelube and On On On follow the same rule: a venue the hares deleted comes
+  // back as an explicit null that clears the stored one.
+  for (const key of ["description", "prelube", "onAfter"] as const) {
+    if (detail[key] !== event[key]) {
+      event[key] = detail[key];
+      touched = true;
+    }
   }
   if (detail.cost && detail.cost !== event.cost) {
     event.cost = detail.cost;
@@ -338,7 +416,7 @@ function tagSFH3TrailsToUmbrellas(
 ): Map<string, string> {
   const inferredEndDateBySeries = new Map<string, string>();
   for (const event of events) {
-    if (!event.sourceUrl || !SFH3_TRAIL_URL_RE.test(event.sourceUrl)) continue;
+    if (!isSFH3RunUrl(event.sourceUrl)) continue;
     const u = findUmbrellaForTrail(event, umbrellas);
     if (!u) continue;
     event.seriesId = u.seriesId;
@@ -372,7 +450,7 @@ export function markSFH3SeriesMembership(events: RawEventData[]): void {
 
 /**
  * Fetch the run detail page for upcoming runs, and for unnamed runs up to
- * {@link RECENT_RUN_DAYS} old, and update title, description and cost in place.
+ * {@link RECENT_RUN_DAYS} old, and update title, description, prelube, on-after and cost in place.
  * Best-effort, capped at MAX_ENRICH_PER_SCRAPE per scrape. Mirrors the
  * SDH3/Frankfurt detail-page enrichment pattern.
  *
@@ -395,7 +473,7 @@ export async function enrichSFH3Events(
   const upcomingIso = isoDaysAgo(1);
   const recentIso = isoDaysAgo(RECENT_RUN_DAYS);
   const toEnrich = events
-    .filter((e): e is EnrichableEvent => !!e.sourceUrl && SFH3_TRAIL_URL_RE.test(e.sourceUrl))
+    .filter((e): e is EnrichableEvent => isSFH3RunUrl(e.sourceUrl))
     .filter((e) =>
       e.date >= upcomingIso
       || (e.date >= recentIso && isGenericSFH3Title(e.title, e.kennelTags[0])))

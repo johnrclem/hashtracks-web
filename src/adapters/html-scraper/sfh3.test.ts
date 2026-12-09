@@ -9,6 +9,7 @@ import {
   markSFH3SeriesMembership,
 } from "./sfh3";
 import { SFH3Adapter } from "./sfh3";
+import { splitSFH3AfterFields, applySFH3AfterFields } from "./sfh3-detail-enrichment";
 import type { RawEventData } from "../types";
 
 describe("parseSFH3Date", () => {
@@ -708,17 +709,33 @@ describe("parseSFH3DetailPage — run fields (#3130–#3133)", () => {
       + bodyField("run_comment", "Comment", "<p>Field observations will include:</p><p>1 confirmed BC</p>"),
   });
 
-  it("reads the run name, cost and every description field in the iCal's order", () => {
+  it("reads the run name, cost and the description fields in the iCal's order", () => {
     const detail = parseSFH3DetailPage(full);
     expect(detail.name).toBe("🧪🌧️ HASH HYDROLOGY FIELD STUDY 🌧️🍺");
     expect(detail.cost).toBe("$6");
     expect(detail.description).toBe([
       "Hare: Today is Monday",
       "Directions: Sunnyvale Community Center, 3.69 miles.",
-      "Prelube: Duke of Edinburgh",
-      "On On On: BJs",
       "Comment: Field observations will include: 1 confirmed BC",
     ].join("\n\n"));
+  });
+
+  it("puts Prelube and On On On in their own fields, not the description (#3159)", () => {
+    const detail = parseSFH3DetailPage(full);
+    expect(detail.prelube).toBe("Duke of Edinburgh");
+    expect(detail.onAfter).toBe("BJs");
+    expect(detail.description).not.toContain("Prelube");
+    expect(detail.description).not.toContain("On On On");
+  });
+
+  it("keeps a Prelube that is no venue in the description and leaves its field null", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      header: headerRow("run_hare", "Hare", "Today is Monday")
+        + headerRow("run_prelube", "Prelube", "TBD") + headerRow("run_onafter", "On On On", "BJs"),
+    }));
+    expect(detail.prelube).toBeNull();
+    expect(detail.onAfter).toBe("BJs");
+    expect(detail.description).toBe("Hare: Today is Monday\n\nPrelube: TBD");
   });
 
   it("keeps the page's own label (Hares)", () => {
@@ -735,6 +752,9 @@ describe("parseSFH3DetailPage — run fields (#3130–#3133)", () => {
     }));
     expect(detail.name).toBeUndefined();
     expect(detail.description).toBeNull();
+    // sfh3.com drops an empty Prelube / On On On row altogether (run 6690), so no row is null.
+    expect(detail.prelube).toBeNull();
+    expect(detail.onAfter).toBeNull();
     expect(detail.title).toBe("Agnews Run #1529");
   });
 });
@@ -797,6 +817,165 @@ describe("enrichSFH3Events — run-page fields (#3130–#3133)", () => {
     await enrichSFH3Events(events, { now });
     expect(events.map((e) => e.description)).toEqual([null, null]);
     expect(events[0].title).toBe("Agnews Run #1529");
+  });
+
+  it("fills prelube and onAfter from the run page over the feed's (#3159)", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(runPage({
+      header: headerRow("run_hare", "Hare", "Today is Monday")
+        + headerRow("run_onafter", "On On On", "BJs") + headerRow("run_prelube", "Prelube", "Duke of Edinburgh"),
+    }), { status: 200 }));
+    const events = [run({ prelube: "Old Bar", onAfter: null, description: "Hare: Today is Monday" })];
+    await enrichSFH3Events(events, { now });
+    expect(events[0]).toMatchObject({ prelube: "Duke of Edinburgh", onAfter: "BJs", description: "Hare: Today is Monday" });
+  });
+
+  it("clears a prelube and on-after the hares deleted from the page (#3159)", async () => {
+    const noVenues = runPage({ header: headerRow("run_hare", "Hare", "Today is Monday") });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(noVenues, { status: 200 }));
+    // A hareline row carries neither field at all: it must still say null.
+    const events = [
+      run({ prelube: "Old Bar", onAfter: "Old Bar" }),
+      run({ sourceUrl: "https://www.sfh3.com/runs/6601" }),
+    ];
+    await enrichSFH3Events(events, { now });
+    expect(events.map((e) => [e.prelube, e.onAfter])).toEqual([[null, null], [null, null]]);
+  });
+
+  it("leaves prelube and onAfter alone when the page isn't a run page (#3159)", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("<html><body><h1>Sign in</h1></body></html>", { status: 200 }),
+    );
+    const events = [run({ date: "2026-12-03", prelube: "Kept Bar", onAfter: "Kept Bar" })];
+    await enrichSFH3Events(events, { now });
+    expect(events[0]).toMatchObject({ prelube: "Kept Bar", onAfter: "Kept Bar" });
+  });
+});
+
+// ── Prelube / On On On → Event.prelube / Event.onAfter (#3159, #2711) ──
+describe("splitSFH3AfterFields (#3159)", () => {
+  // BARH3 #466 as sfh3.com/calendar.ics serves it (2026-12-09).
+  const barh3 = [
+    "Hare: Pick-Up Hash!",
+    "Directions: Follow trail from BART to the start!",
+    "Prelube: Triple Rock Brewing",
+    "On On On: Triple Rock Brewing",
+  ].join("\n\n");
+
+  it("moves Prelube and On On On into their fields and keeps the other blocks", () => {
+    expect(splitSFH3AfterFields(barh3)).toEqual({
+      description: "Hare: Pick-Up Hash!\n\nDirections: Follow trail from BART to the start!",
+      prelube: "Triple Rock Brewing",
+      onAfter: "Triple Rock Brewing",
+    });
+  });
+
+  it("keeps the two venues apart when they differ", () => {
+    const result = splitSFH3AfterFields("Hare: A\n\nPrelube: Kirks Burger 🍔\n\nOn On On: G6 or The Hut 🛖");
+    expect(result).toMatchObject({ prelube: "Kirks Burger 🍔", onAfter: "G6 or The Hut 🛖" });
+  });
+
+  it("fills only the field the description has", () => {
+    expect(splitSFH3AfterFields("Hare: A\n\nOn On On: Fieldwork"))
+      .toEqual({ description: "Hare: A", prelube: null, onAfter: "Fieldwork" });
+  });
+
+  it.each([null, undefined, "", "   \n\n  "])("answers null for all three when the description is %j", (description) => {
+    expect(splitSFH3AfterFields(description)).toEqual({ description: null, prelube: null, onAfter: null });
+  });
+
+  it("clears the description when nothing is left once the venues move", () => {
+    expect(splitSFH3AfterFields("Prelube: Crafty Fox\n\nOn On On: Crafty Fox"))
+      .toEqual({ description: null, prelube: "Crafty Fox", onAfter: "Crafty Fox" });
+  });
+
+  it.each(["TBD", "https://fb.me/e/4SKNqolbK"])("keeps %s in the description and leaves the field null", (value) => {
+    expect(splitSFH3AfterFields(`Hare: A\n\nPrelube: ${value}\n\nOn On On: Rosamunde`)).toEqual({
+      description: `Hare: A\n\nPrelube: ${value}`,
+      prelube: null,
+      onAfter: "Rosamunde",
+    });
+  });
+
+  it("keeps a hare's own words, even a curt one", () => {
+    expect(splitSFH3AfterFields("Prelube: None, it will be too cold").prelube).toBe("None, it will be too cold");
+    expect(splitSFH3AfterFields("On On On: The whole day is an On After").onAfter).toBe("The whole day is an On After");
+  });
+
+  it("reads the first block of a label and leaves a repeat in the description", () => {
+    expect(splitSFH3AfterFields("Prelube: First Bar\n\nPrelube: Second Bar")).toEqual({
+      description: "Prelube: Second Bar",
+      prelube: "First Bar",
+      onAfter: null,
+    });
+  });
+
+  it("matches the label whatever its case or spacing", () => {
+    expect(splitSFH3AfterFields("PRELUBE : Raleigh's Pub\n\non  on   ON: Portal Oakland"))
+      .toMatchObject({ prelube: "Raleigh's Pub", onAfter: "Portal Oakland" });
+  });
+
+  it("ignores other labels that merely look alike", () => {
+    // "On On:" is a Reading H3 start-point, not an SFH3 after-run block.
+    const description = "Hares: A\n\nOn On: 6:15p Lower Access lot\n\nPre-lube: Somewhere";
+    expect(splitSFH3AfterFields(description))
+      .toEqual({ description, prelube: null, onAfter: null });
+  });
+
+  it("joins a multi-line venue and leaves a multi-line Directions block whole", () => {
+    const result = splitSFH3AfterFields("Directions: Park on the left.\nWalk 5 minutes.\n\nPrelube: Crafty Fox\n680 Fremont Avenue");
+    expect(result).toEqual({
+      description: "Directions: Park on the left.\nWalk 5 minutes.",
+      prelube: "Crafty Fox, 680 Fremont Avenue",
+      onAfter: null,
+    });
+  });
+
+  it("reads CRLF line endings", () => {
+    expect(splitSFH3AfterFields("Hare: A\r\n\r\nPrelube: Rosamunde\r\n\r\nOn On On: Rosamunde"))
+      .toEqual({ description: "Hare: A", prelube: "Rosamunde", onAfter: "Rosamunde" });
+  });
+});
+
+describe("applySFH3AfterFields (#3159)", () => {
+  const trail = (overrides: Partial<RawEventData>): RawEventData => ({
+    date: "2026-11-18",
+    kennelTags: ["barh3"],
+    title: "BARH3 #466",
+    sourceUrl: "https://www.sfh3.com/runs/6696",
+    ...overrides,
+  });
+
+  it("moves the venues out of a run row's feed description", () => {
+    const events = [trail({ description: "Hare: Pick-Up Hash!\n\nPrelube: Triple Rock Brewing\n\nOn On On: Triple Rock Brewing" })];
+    applySFH3AfterFields(events);
+    expect(events[0]).toMatchObject({
+      description: "Hare: Pick-Up Hash!",
+      prelube: "Triple Rock Brewing",
+      onAfter: "Triple Rock Brewing",
+    });
+  });
+
+  it("says null for both on a run row whose feed has no venue, and keeps its absent description", () => {
+    const events = [trail({})];
+    applySFH3AfterFields(events);
+    expect(events[0].description).toBeUndefined();
+    expect(events[0].prelube).toBeNull();
+    expect(events[0].onAfter).toBeNull();
+  });
+
+  it("clears a description that held only the two venues", () => {
+    const events = [trail({ description: "Prelube: Crafty Fox" })];
+    applySFH3AfterFields(events);
+    expect(events[0].description).toBeNull();
+  });
+
+  it("leaves an /events/ umbrella alone", () => {
+    const description = "Weekend theme.\n\nPrelube: Friday at the lodge";
+    const events = [trail({ sourceUrl: "https://www.sfh3.com/events/312", description })];
+    applySFH3AfterFields(events);
+    expect(events[0].description).toBe(description);
+    expect(events[0].prelube).toBeUndefined();
+    expect(events[0].onAfter).toBeUndefined();
   });
 });
 
