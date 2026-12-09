@@ -38,7 +38,7 @@ const SHORT_VALUE_MAX_LENGTH = 80;
 const ON_AFTER_MAX_FOLLOWING_LINES = 2;
 
 /** `Label: value` line. `:` followed by `//` is a link, not a label. */
-const LABEL_LINE_RE = /^([A-Za-z][A-Za-z' -]{0,23}):(?!\/\/)\s*(.*)$/;
+const LABEL_LINE_RE = /^([A-Za-z][A-Za-z' -]{0,23}):(?!\/\/)(.*)$/;
 
 type TemplateLabel = "type" | "length" | "friendliness" | "onAfter";
 
@@ -70,7 +70,7 @@ function readLabelledLines(description: string): Map<TemplateLabel, string[]> {
       const label = TEMPLATE_LABELS.get(labelKey(match[1]));
       open = undefined;
       if (label && !found.has(label)) {
-        open = [match[2]];
+        open = [match[2].trim()];
         found.set(label, open);
       }
     } else if (!text) {
@@ -94,7 +94,11 @@ function sameLineValue(raw: string): string | null {
 const TWO_TRAILS_RE = /\b(?:turkeys?|eagles?)\b/i;
 const MILES_WORD_RE = /\b(?:miles?|mi|km|kms|kilomet\w*)\b/i;
 const LENGTH_QUALIFIER_RE = /^(?:~|(?:about|approx\.?|approximately|around|roughly)\s)\s*/i;
-const LEADING_MILES_RE = /^(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?/;
+// A figure is "3" or "3.5". Written as an alternation, not `\d+(?:\.\d+)?`, and anchored: no
+// quantifier sits inside another, so none of these can backtrack into a slow match.
+const NUMBER_RE = /^(\d+\.\d+|\d+)/;
+const FULL_NUMBER_RE = /^(?:\d+\.\d+|\d+)$/;
+const RANGE_RE = /^\s*[-–]\s*(\d+\.\d+|\d+)/;
 /** A figure in km, metres or time ("2 hrs", "90 minutes") is not miles. */
 const NOT_MILES_UNIT_RE = /^\s*(?:km|kms|kilomet|k\b|m\b|meter|metre|h(?:ou)?rs?\b|mins?\b|minutes?\b)/i;
 
@@ -107,12 +111,14 @@ const NOT_MILES_UNIT_RE = /^\s*(?:km|kms|kilomet|k\b|m\b|meter|metre|h(?:ou)?rs?
  */
 export function leadingMiles(text: string): { min: number; max: number } | null {
   const body = text.trim().replace(LENGTH_QUALIFIER_RE, "");
-  const match = LEADING_MILES_RE.exec(body);
-  if (!match) return null;
-  const tail = body.slice(match[0].length);
+  const first = NUMBER_RE.exec(body);
+  if (!first) return null;
+  const afterFirst = body.slice(first[0].length);
+  const range = RANGE_RE.exec(afterFirst);
+  const tail = range ? afterFirst.slice(range[0].length) : afterFirst;
   if (/\d/.test(tail) || NOT_MILES_UNIT_RE.test(tail)) return null;
-  const min = Number.parseFloat(match[1]);
-  const max = match[2] === undefined ? min : Number.parseFloat(match[2]);
+  const min = Number.parseFloat(first[1]);
+  const max = range ? Number.parseFloat(range[1]) : min;
   return max >= min ? { min, max } : null;
 }
 
@@ -136,18 +142,49 @@ function lengthFields(raw: string): Pick<TemplateFields, "trailLengthText" | "tr
 
 // "shiggy 2.5/5", "shiggy ~ 4.69", "shiggy level: 3", or "1/5 shiggy rating". A bare number
 // in the line ("A-A, 3 miles", "4 leggers welcome", "42 miles") is never a shiggy level.
-const SHIGGY_BEFORE_RE = /shiggy\W{0,3}(?:(?:level|scale|rating)\W{0,3})?(\d+(?:\.\d+)?)/i;
-const SHIGGY_OUT_OF_FIVE_RE = /(\d+(?:\.\d+)?)\s*\/\s*5\b/;
+const SHIGGY_WORD_RE = /shiggy/gi;
+const SHIGGY_LABEL_RE = /^(?:level|scale|rating)/i;
+const LEADING_PUNCTUATION_RE = /^\W{0,3}/;
+const SLASH_FIVE_RE = /\/\s*5\b/g;
+
+/** "shiggy 2.5", "shiggy ~ 4.69", "shiggy level: 3": the figure that follows the word. */
+function figureAfterShiggy(text: string): string | undefined {
+  for (const word of text.matchAll(SHIGGY_WORD_RE)) {
+    const rest = text
+      .slice(word.index + word[0].length)
+      .replace(LEADING_PUNCTUATION_RE, "")
+      .replace(SHIGGY_LABEL_RE, "")
+      .replace(LEADING_PUNCTUATION_RE, "");
+    const figure = NUMBER_RE.exec(rest)?.[1];
+    if (figure) return figure;
+  }
+  return undefined;
+}
+
+/** "2.5/5 shiggy rating": the figure in front of a "/5". */
+function figureBeforeSlashFive(text: string): string | undefined {
+  for (const slash of text.matchAll(SLASH_FIVE_RE)) {
+    const before = text.slice(0, slash.index).trimEnd();
+    let start = before.length;
+    while (start > 0 && /[\d.]/.test(before[start - 1])) start--;
+    const figure = before.slice(start);
+    if (FULL_NUMBER_RE.test(figure)) return figure;
+  }
+  return undefined;
+}
 
 function shiggyLevel(friendliness: string): number | null {
   if (!/shiggy/i.test(friendliness)) return null;
-  const figure = SHIGGY_BEFORE_RE.exec(friendliness)?.[1] ?? SHIGGY_OUT_OF_FIVE_RE.exec(friendliness)?.[1];
+  const figure = figureAfterShiggy(friendliness) ?? figureBeforeSlashFive(friendliness);
   return figure === undefined ? null : parseShiggy(figure).difficulty;
 }
 
 const DOG_WORDS = new Set(["dog", "dogs", "pup", "pups", "puppy", "puppies", "doggo", "doggos", "doggie", "doggies", "doggy", "canine", "canines"]);
 const NEGATIONS = new Set(["not", "no", "nope", "never", "without", "banned", "prohibited"]);
-const WELCOMES = new Set(["friendly", "welcome", "welcomed", "ok", "okay", "yes", "yep", "encouraged", "allowed"]);
+const WELCOMES = new Set(["friendly", "welcome", "welcomed", "ok", "okay", "yes", "yep", "encouraged", "allowed", "permitted"]);
+/** Between a dog and the negation that takes its verdict: "dogs ARE not allowed". */
+const AUXILIARIES = new Set(["is", "are", "be", "will", "can", "could", "do", "does", "should", "would"]);
+const INTENSIFIERS = new Set(["very", "really", "so", "too", "at", "all", "particularly"]);
 /** "but" is not one: "No kids, but dogs are ok" still answers the dog question. */
 const HEDGES = new Set([
   "if", "unless", "may", "might", "maybe", "depends", "depending", "except", "however", "though", "although",
@@ -158,14 +195,45 @@ const NEGATION_REACH = 3;
 
 const wordsOf = (text: string): string[] => text.match(/[a-z']+/g) ?? [];
 const namesDog = (words: string[]): boolean => words.some((w) => DOG_WORDS.has(w));
+const wordAt = (words: string[], i: number): string => words.at(i) ?? "";
+const isNegation = (word: string): boolean => NEGATIONS.has(word) || word.endsWith("n't");
 
-/** A piece refuses dogs when a negation just before one ("no kids or dogs") or right after ("dogs: no") reaches it. */
+/**
+ * A negation that follows the dog and answers it: "dogs: no", "dogs not allowed", "dogs are
+ * not welcome", "dogs aren't very friendly". A "no" followed by something else ("dogs welcome
+ * - no shiggy", "dogs not a problem") answers nothing about the dog.
+ */
+function negatedAfter(words: string[], dogAt: number): boolean {
+  let i = dogAt + 1;
+  while (AUXILIARIES.has(wordAt(words, i))) i++;
+  if (!isNegation(wordAt(words, i))) return false;
+  i++;
+  if (i >= words.length) return true;
+  if (INTENSIFIERS.has(words[i])) i++;
+  return WELCOMES.has(wordAt(words, i));
+}
+
+/** A piece refuses dogs when a negation just before one ("no kids or dogs") or after one ("dogs are not allowed", "dogs: no") reaches it. */
 function refusesDogs(words: string[]): boolean {
   return words.some((word, i) => {
     if (!DOG_WORDS.has(word)) return false;
     const reachedBefore = words.slice(Math.max(0, i - NEGATION_REACH), i).some((w) => NEGATIONS.has(w));
-    return reachedBefore || NEGATIONS.has(words[i + 1]) || NEGATIONS.has(words.at(-1) ?? "");
+    return reachedBefore || negatedAfter(words, i) || NEGATIONS.has(wordAt(words, -1));
   });
+}
+
+type DogVerdict = "yes" | "no" | "unsure";
+
+function pieceVerdict(words: string[]): DogVerdict {
+  if (refusesDogs(words)) return "no";
+  return words.some((w) => WELCOMES.has(w)) ? "yes" : "unsure";
+}
+
+/** The verdicts of one sentence: none when it names no dog, "unsure" when it hedges, otherwise one per piece that names a dog. */
+function sentenceVerdicts(sentence: string): DogVerdict[] {
+  if (!namesDog(wordsOf(sentence))) return [];
+  if (wordsOf(sentence).some((w) => HEDGES.has(w))) return ["unsure"];
+  return sentence.split(/[,;()]+/).map(wordsOf).filter(namesDog).map(pieceVerdict);
 }
 
 /**
@@ -177,22 +245,7 @@ function refusesDogs(words: string[]): boolean {
  * on the card is worse than none.
  */
 export function dogFriendlyFrom(friendliness: string): boolean | null {
-  const verdicts = new Set<"yes" | "no" | "unsure">();
-  for (const sentence of friendliness.toLowerCase().split(/[.!?\n]+/)) {
-    const sentenceWords = wordsOf(sentence);
-    if (!namesDog(sentenceWords)) continue;
-    if (sentenceWords.some((w) => HEDGES.has(w))) {
-      verdicts.add("unsure");
-      continue;
-    }
-    for (const piece of sentence.split(/[,;()]+/)) {
-      const words = wordsOf(piece);
-      if (!namesDog(words)) continue;
-      if (refusesDogs(words)) verdicts.add("no");
-      else if (words.some((w) => WELCOMES.has(w))) verdicts.add("yes");
-      else verdicts.add("unsure");
-    }
-  }
+  const verdicts = new Set(friendliness.toLowerCase().split(/[.!?\n]+/).flatMap(sentenceVerdicts));
   return verdicts.size === 1 && !verdicts.has("unsure") ? verdicts.has("yes") : null;
 }
 

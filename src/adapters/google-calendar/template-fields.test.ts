@@ -212,6 +212,9 @@ describe("dogFriendlyFrom", () => {
     "Well mannered leashed dogs are welcome on trail and the O'Niell's patio.",
     "Doggos welcome on trail",
     "Kids-no, dogs-yes, urban shiggy",
+    "Dogs are allowed",
+    "Dogs welcome - no shiggy",
+    "Dogs are welcome, not kids",
   ])("%j → yes", (friendliness) => {
     expect(dogFriendlyFrom(friendliness)).toBe(true);
   });
@@ -227,6 +230,13 @@ describe("dogFriendlyFrom", () => {
     "Friendly only to cacti. No dogs, kids, or gringos.",
     "Light shiggy, minimal elevation change, Will be Dark!, No kids or dogs please",
     "Dog friendly: no",
+    // the negation comes after the dog, past an auxiliary
+    "Dogs are not allowed",
+    "Dogs are not welcome",
+    "Dogs are not friendly",
+    "Dogs aren't allowed",
+    "Dogs are not very friendly",
+    "Dogs not permitted",
   ])("%j → no", (friendliness) => {
     expect(dogFriendlyFrom(friendliness)).toBe(false);
   });
@@ -245,6 +255,8 @@ describe("dogFriendlyFrom", () => {
     "Dog - on leash / walkable - not very steep",
     // pieces that disagree: the trail and the on-after
     "This hash is Kid-friendly! Trail is dog friendly, but on-after will be indoors (not dog friendly).",
+    // a "not" that answers nothing about the dog
+    "Dogs not a problem",
     // a negation too far from the dog to refuse it
     "Not recommended for kids or dogs as it will be hot.",
     // no dog in it at all
