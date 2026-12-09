@@ -267,7 +267,7 @@ export function parseEh3EventBlock(
     }
 
     // "On on", "ONON" (BASH/SNASH), "On-On" (RASH), "ON IN".
-    const oo = extractField(line, "On[\\s-]*On", "ON IN");
+    const oo = extractField(line, String.raw`On[\s-]*On`, "ON IN");
     if (oo) { onOn ??= oo; continue; }
 
     const hc = extractField(line, "Hash Cash");
