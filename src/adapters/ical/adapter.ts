@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
+import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { enrichSFH3Events, markSFH3SeriesMembership } from "../html-scraper/sfh3-detail-enrichment";
@@ -462,24 +462,6 @@ export function extractHaresFromDescription(description: string, customPatterns?
 }
 
 /**
- * Extract run number from an iCal DESCRIPTION field using custom patterns.
- * Each pattern must have a capture group matching digits.
- */
-export function extractRunNumberFromDescription(
-  description: string,
-  compiledPatterns: RegExp[],
-): number | undefined {
-  for (const pattern of compiledPatterns) {
-    const match = pattern.exec(description);
-    if (match?.[1]) {
-      const num = Number.parseInt(match[1], 10);
-      if (!Number.isNaN(num) && num > 0) return num;
-    }
-  }
-  return undefined;
-}
-
-/**
  * Extract a location name from an iCal DESCRIPTION field.
  * Accepts pre-compiled RegExp[] for custom patterns; falls back to default LOCATION_PATTERNS.
  * Used as a fallback when the LOCATION field is empty.
@@ -907,8 +889,8 @@ function buildRawEventFromVEvent(
     // #2003 Perth publishes "Run NNNN" (no `#`) in the SUMMARY, so scan the
     // summary with the custom patterns before the description.
     runNumber =
-      extractRunNumberFromDescription(summary, compiledRunNumberPatterns) ??
-      (description ? extractRunNumberFromDescription(description, compiledRunNumberPatterns) : undefined);
+      extractNumberFromPatterns(summary, compiledRunNumberPatterns) ??
+      (description ? extractNumberFromPatterns(description, compiledRunNumberPatterns) : undefined);
   }
 
   const cost = description ? extractCostFromDescription(description, compiledCostPatterns) : undefined;

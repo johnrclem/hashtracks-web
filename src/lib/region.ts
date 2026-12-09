@@ -1794,6 +1794,17 @@ export const REGION_SEED_DATA: RegionSeedRecord[] = [
     aliases: ["High Wycombe, England"],
   },
   {
+    name: "Winchester",
+    country: "UK",
+    timezone: "Europe/London",
+    abbrev: "WNC", // "WIN" is Winterthur
+    colorClasses: "bg-violet-100 text-violet-700",
+    pinColor: "#8b5cf6",
+    centroidLat: 51.0632, // Winchester city centre; approximate, not from the kennel
+    centroidLng: -1.308,
+    aliases: ["Winchester, England", "Winchester, Hampshire"],
+  },
+  {
     name: "Cambridge",
     country: "UK",
     timezone: "Europe/London",
@@ -5038,6 +5049,7 @@ const STATE_GROUP_MAP: Record<string, string> = {
   "Cambridge": "United Kingdom",
   "Milton Keynes": "United Kingdom",
   "High Wycombe": "United Kingdom",
+  "Winchester": "United Kingdom",
   "Oxford": "United Kingdom",
   "Aldershot": "United Kingdom",
   "Warwick": "United Kingdom",

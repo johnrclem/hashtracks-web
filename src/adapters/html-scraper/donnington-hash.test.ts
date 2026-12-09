@@ -5,6 +5,7 @@ import {
   DonningtonHashAdapter,
   headerKey,
   parseDonningtonDate,
+  parseDonningtonRow,
   parseDonningtonTable,
   parseDonningtonTime,
 } from "./donnington-hash";
@@ -88,6 +89,25 @@ describe("parseDonningtonTable", () => {
       locationStreet: "Lilleshall",
       hares: "Dell Hoy, Robbie Panter",
     });
+  });
+});
+
+describe("parseDonningtonRow street line", () => {
+  const base = { run: "2653", date: "01/11/2026", venue: "The All Nations Inn" };
+
+  it("does not repeat the postcode when the Area cell already ends with it (#2963)", () => {
+    const e = parseDonningtonRow({ ...base, area: "20 Coalport Rd, Telford TF7 5DP", postcode: "TF7 5DP" });
+    expect(e?.locationStreet).toBe("20 Coalport Rd, Telford TF7 5DP");
+  });
+
+  it("matches the postcode case- and whitespace-insensitively", () => {
+    const e = parseDonningtonRow({ ...base, area: "20 Coalport Rd, Telford tf75dp", postcode: "TF7 5DP" });
+    expect(e?.locationStreet).toBe("20 Coalport Rd, Telford tf75dp");
+  });
+
+  it("still appends a postcode the Area cell lacks", () => {
+    const e = parseDonningtonRow({ ...base, area: "Sandy Ln, Cannock", postcode: "WS11 1RF" });
+    expect(e?.locationStreet).toBe("Sandy Ln, Cannock, WS11 1RF");
   });
 });
 

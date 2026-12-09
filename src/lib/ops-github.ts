@@ -431,6 +431,8 @@ export function isWaitingOnOwner(pr: GhPull): boolean {
 
 /** A PR whose history backfill the owner applies by hand after it merges (docs/ops/system.md). */
 export const BACKFILL_PENDING_LABEL = "backfill-pending";
+/** What the approval sitting swaps {@link BACKFILL_PENDING_LABEL} for once the backfill is applied in prod. */
+export const BACKFILL_APPLIED_LABEL = "backfill-applied";
 /** A merged {@link BACKFILL_PENDING_LABEL} PR still unapplied this long after its merge is late. */
 export const BACKFILL_APPLY_MAX_HOURS = 7 * 24;
 

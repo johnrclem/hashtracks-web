@@ -316,7 +316,12 @@ export const SOURCES = [
       scrapeDays: 9999,
       config: {
         sheetId: "1wG-BNb5ekMHM5euiPJT1nxQXZ3UxNqFZMdQtCBbYaMk",
-        columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9 },
+        // onAfter (col 7) is the "On-After" / "On-On" venue; moonName (col 6, Notes)
+        // becomes the full-moon kennel's event title (#2334, #2336, #2711).
+        // Season tabs are not laid out alike (2009-10 has Photos at col 7), so
+        // columnHeaders drops each column from any tab whose header disagrees.
+        columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9, onAfter: 7, moonName: 6 },
+        columnHeaders: { onAfter: ["On-After", "On-On"], moonName: ["Notes"] },
         defaultTitle: "Summit",
         kennelTagRules: { default: "summit", specialRunMap: { "ASSSH3": "asssh3" }, numericSpecialTag: "sfm" },
         startTimeRules: { byDayOfWeek: { "Mon": "19:00", "Sat": "15:00", "Fri": "19:00" }, default: "15:00" },
@@ -570,15 +575,15 @@ export const SOURCES = [
         // The C2B3H4 leak (#938) is fixed by the explicit kennelPattern above,
         // not by strict routing.
         defaultKennelTag: "ch3",
-        // Per-kennel `What: <kennel> No. N` run-number patterns. Each entry is
-        // narrow enough that sibling Chicagoland kennels can't accidentally match.
-        // - 4X2H4: "What: 4x2 H4 No. 124"
-        // - BDH3 (#861): "What: Big Dogs HHH No. 258" (HHH suffix optional)
+        // Every kennel on this calendar writes its run number on the "What:"
+        // line, as "No. N" or "#N": "What: 4x2 H4 No. 124", "What: Big Dogs HHH
+        // No. 258" (#861), "<b>What:</b> Bushman HHH No. 251" (#1009, a newline
+        // after the label once tags are stripped), "What: Chicago HHH No. 2623"
+        // (#3307), "What: Chicago Full Moon Hash #454", "What: WWH3 No. 142".
+        // One pattern for all of them, instead of one per kennel; checked against
+        // the calendar's full archive (no number changed or lost).
         runNumberPatterns: [
-          String.raw`What:\s*4x2\s*H4\s*No\.?\s*(\d+)`,
-          String.raw`What:\s*Big\s+Dogs(?:\s+HHH)?\s*No\.?\s*(\d+)`,
-          // #1009 Bushman H3: "<b>What:</b> Bushman HHH No. 251<br>"
-          String.raw`What:\s*Bushman(?:\s+HHH)?\s*No\.?\s*(\d+)`,
+          String.raw`What:\s*[^\n]{0,60}?(?:\bNo\b\.?|#)\s*(\d+)`,
         ],
         // Only the soonest-upcoming 4X2H4 event has a populated description; it
         // carries an inline hareline block listing future dates → hares.
@@ -2029,6 +2034,15 @@ export const SOURCES = [
         // the stat. TMFMH3's "Trail 299" form (no `#`) stays null either way.
         extractRunNumber: true,
         anchorTrailRunNumber: true,
+        // #3284: Chain Gang's own titles name the kennel in full, which the
+        // trail anchor rejects: "Chain Gang Hash House Harriers #2 - …",
+        // "… Ride #6!", "Chain Gang H3 #21" and "…: Our 8th Ride!". Anchored to
+        // the title start, so "Inter-Kennel Drinking Practice #5 hosted by
+        // Chain Gang" stays unnumbered.
+        titleRunNumberPatterns: [
+          String.raw`^Chain Gang (?:Hash House Harriers|H3)\b[^#]{0,8}#\s*(\d{1,4})\b`,
+          String.raw`^Chain Gang Hash House Harriers: Our (\d{1,3})(?:st|nd|rd|th) Ride\b`,
+        ],
         // Word-boundary patterns (not anchored) so prefixed Meetup titles like
         // "ANNUAL GENERAL MEEING: Chain Gang ... Trail #40" route correctly.
         // Closes #992. Alt names (Belle Isle, Titanic) included since the same
@@ -2064,7 +2078,11 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 90,
-      config: { groupUrlname: "FEH3-Hash", kennelTag: "feh3", upcomingOnly: true },
+      config: {
+        groupUrlname: "FEH3-Hash", kennelTag: "feh3", upcomingOnly: true,
+        // Titles carry the run: "Trail #2591 - …", "FEH3 Trail # 2587".
+        extractRunNumber: true,
+      },
       kennelCodes: ["feh3"],
     },
     // --- BDSM H3 (Meetup) ---
@@ -2085,10 +2103,28 @@ export const SOURCES = [
       name: "cHARLOTtesville H3 Meetup",
       url: "https://www.meetup.com/meetup-group-xxcniptw/",
       type: "MEETUP" as const,
+      // Retired (#3248, migration 20261208150000): the group lists no events; replaced by
+      // "cHARLOTtesville H3 Website" (replacedById set in the migration).
+      enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 180,
       config: { groupUrlname: "meetup-group-xxcniptw", kennelTag: "cvilleh3", upcomingOnly: true },
+      kennelCodes: ["cvilleh3"],
+    },
+    // --- cHARLOTtesville (kennel website, #3248) ---
+    {
+      // cvillehash.com (WordPress.com): trail posts with labelled Date/Time/Hare/Where
+      // lines via the WordPress.com API (newest 100 reach back to Apr 2024), plus
+      // upcoming rows of the home page's "2026 Hareline" widget that have real content.
+      // "Need Hare" rows are skipped: a third of 2026's had no trail.
+      name: "cHARLOTtesville H3 Website",
+      url: "https://cvillehash.com/",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 1095,
+      config: { upcomingOnly: true },
       kennelCodes: ["cvilleh3"],
     },
     // --- Fredericksburg (Static Schedule — kennel already exists, adding source) ---
@@ -2239,7 +2275,13 @@ export const SOURCES = [
       scrapeDays: 90,
       config: {
         // Fetch drops past runs; reconcile must not cancel them (Nov 2026 sweep).
-        upcomingOnly: true, groupUrlname: "charlotte-hash-house-harriers", kennelTag: "ch3-nc" },
+        upcomingOnly: true, groupUrlname: "charlotte-hash-house-harriers", kennelTag: "ch3-nc",
+        // #3273: trails are titled "Charlotte H3 Trail #1246", "Trail# 1215" or
+        // "Trail 1192"; the socials ("Thirsty Thursday", "Drinking Practice")
+        // carry no number. Anchored to the trail context, as Richmond is.
+        extractRunNumber: true,
+        anchorTrailRunNumber: true,
+      },
       kennelCodes: ["ch3-nc"],
     },
     // --- Asheville (Meetup) ---
@@ -2250,7 +2292,12 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 90,
-      config: { groupUrlname: "AVLH3-On-On", kennelTag: "avlh3", upcomingOnly: true },
+      config: {
+        groupUrlname: "AVLH3-On-On", kennelTag: "avlh3", upcomingOnly: true,
+        // Titles carry the run: "AVLH3 #873 - …", "#874 …", "AH3 Trail #875 - …".
+        // Placeholders ("#86?", "#8??", "#???") stay unnumbered.
+        extractRunNumber: true,
+      },
       kennelCodes: ["avlh3"],
     },
     // --- Wilmington / Cape Fear (WordPress.com blog API) ---
@@ -4110,7 +4157,12 @@ export const SOURCES = [
       // all-day events, which the adapter drops by default. Surf City publishes
       // regular weekly trails with explicit times, so these all-day rows are
       // genuine special events to admit, not noise.
-      config: { defaultKennelTag: "sch3-ca", includeAllDayEvents: true },
+      config: {
+        defaultKennelTag: "sch3-ca",
+        includeAllDayEvents: true,
+        // #3282: "Surf City Hash 1445 - Krampuslauf" carries the run number without a "#".
+        summaryRunNumberPatterns: [String.raw`^Surf City Hash\s+(\d{3,5})\b`],
+      },
       kennelCodes: ["sch3-ca"],
     },
     // --- Sacramento (HTML_SCRAPER, Squarespace events ?format=json) ---
@@ -6687,6 +6739,9 @@ export const SOURCES = [
         upcomingOnly: true,
         groupUrlname: "melbourne-new-moon-running-group",
         kennelTag: "mel-new-moon",
+        // Each kennel numbers its own titles: "Melbourne New Moon #182- …",
+        // "City Hash Beer Run #151 …", "Bike hash ride #137 …".
+        extractRunNumber: true,
         kennelPatterns: [
           // Mel-NM's own runs — anchor "Melbourne New Moon" so a bare
           // "New Moon" prefix elsewhere doesn't shadow it.
@@ -6945,7 +7000,9 @@ export const SOURCES = [
       config: {
         sheetId: "11XWd6UBa0bX176z6AvvnCiduhnlkFmvgzgmn57qOB2Q",
         gid: 81026820,
-        columns: { runNumber: 2, date: 4, hares: 5, location: 6, description: 8 },
+        // onAfter (col 7) is the "Bash" venue: where the pack drinks after the run (#2446, #2711).
+        columns: { runNumber: 2, date: 4, hares: 5, location: 6, description: 8, onAfter: 7 },
+        columnHeaders: { onAfter: ["Bash"] },
         kennelTagRules: { default: "wanchai-h3" },
         startTimeRules: { default: "18:30" },
       },
@@ -7109,6 +7166,9 @@ export const SOURCES = [
         kennelTag: "bssh3",
         // Forward-only fetch (HC getEvents / logged-out Meetup's ~10 past) — keep reconcile off past runs.
         upcomingOnly: true,
+        // #3266: "The 28th Bangkok Weekend Trail Walk & Run (BSSH3)" — an ordinal, no "#".
+        // "The 22th & 23rd" (one event, two runs) takes the first.
+        titleRunNumberPatterns: [String.raw`^The\s+(\d{1,3})(?:st|nd|rd|th)\b`],
       },
       kennelCodes: ["bssh3"],
     },
@@ -7317,31 +7377,33 @@ export const SOURCES = [
       config: { upcomingOnly: true },
       kennelCodes: ["pattaya-h3"],
     },
-    // --- Bangkok H3 (Wix — disabled, needs browser render) ---
+    // --- Bangkok H3 (Wix home page + /future-events, #3240) ---
+    // Wix server-renders the run text, so a plain fetch reads it (browser
+    // render is the adapter's fallback). The home page shows only the next
+    // one or two runs, so reconcile must leave aged-off runs alone.
     {
       name: "Bangkok H3 Website",
       url: "https://www.bangkokhhh.org",
       type: "HTML_SCRAPER" as const,
       trustLevel: 5,
       scrapeFreq: "daily",
-      scrapeDays: 90,
-      enabled: false,
-      config: {},
+      scrapeDays: 365,
+      config: { upcomingOnly: true },
       kennelCodes: ["bkk-h3"],
     },
-    // --- Bangkok Bikers ---
-    // DISABLED: adapter fetches /hash_weekends/upcoming but selectors
-    // (#next-hash, .hash-weekend, .ride-card) are unverified guesses.
-    // Needs live Chrome verification before enabling.
+    // --- Bangkok Bikers (Rails: upcoming + yearly archive cards, #3240) ---
+    // Each weekend's ride days come from its detail page; the archive goes
+    // back to 1992, read only as far as the window reaches. A past weekend
+    // whose detail page fails to parse is only a parse error, so reconcile
+    // must not cancel it.
     {
       name: "Bangkok Bikers Website",
       url: "https://www.bangkokbikehash.org",
       type: "HTML_SCRAPER" as const,
-      enabled: false,
       trustLevel: 5,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      config: {},
+      config: { upcomingOnly: true },
       kennelCodes: ["bhhb"],
     },
 
@@ -10200,6 +10262,23 @@ export const SOURCES = [
         icsUrl: "https://www.hwh3.co.uk/hash-cal.ics", // run numbers from VEVENT UIDs (HASHID<run>), joined by date
       },
       kennelCodes: ["hwh3"],
+    },
+    {
+      name: "Worthy Winchester H3 Events Calendar",
+      url: "https://worthyh3.com",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 180,
+      config: {
+        tribeEvents: true,
+        kennelTag: "worthy-h3",
+        upcomingOnly: true, // REQUIRED — the Tribe feed is forward-only; the adapter refuses to run without it
+        haresFromOrganizers: true,
+        runNumberFromRunTitle: true, // titles read "Run 2159 – <venue>"
+        titleVenueSegment: true, // the title segment is a venue, not a title
+      },
+      kennelCodes: ["worthy-h3"],
     },
     {
       name: "Malvern H3 iCal Feed",

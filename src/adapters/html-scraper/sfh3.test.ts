@@ -305,22 +305,41 @@ describe("SFH3Adapter.fetch", () => {
     ["^FHAC-U", "fhac-u"],
     ["^Marin H3", "marinh3"],
   ];
+  // Cleanup runs even when an assertion fails, so no spy or fake clock leaks into the next test.
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const HARELINE_URL = "https://www.sfh3.com/runs?kennels=all";
+  // A run page with no fields: enrichment accepts it and changes nothing.
+  const EMPTY_RUN_PAGE = '<html><body><label for="run_day_date">When</label></body></html>';
+
+  /**
+   * Serve `harelineHtml` for the hareline and EMPTY_RUN_PAGE for every
+   * `/runs/N` page. Enrichment fetches the run page of any upcoming or recent
+   * row, so which rows it fetches depends on today's date; this keeps the test
+   * off the network whatever the date. Any other URL throws, which the adapter
+   * counts as an enrichment failure.
+   */
+  function mockSFH3Fetch(harelineHtml: string) {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === HARELINE_URL) return new Response(harelineHtml, { status: 200 });
+      if (/^https:\/\/www\.sfh3\.com\/runs\/\d+$/.test(url)) {
+        return new Response(EMPTY_RUN_PAGE, { status: 200 });
+      }
+      throw new Error(`unmocked fetch in test: ${url}`);
+    });
+  }
 
   it("parses sample HTML and returns events", async () => {
-    // Mock the hareline fetch + the detail-page enrichment fetches (a run page
-    // with no fields, so event titles aren't overridden).
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input.toString();
-      if (url.includes("/runs/")) {
-        return new Response('<html><body><label for="run_day_date">When</label></body></html>', { status: 200 });
-      }
-      return new Response(SAMPLE_HTML, { status: 200 });
-    });
+    mockSFH3Fetch(SAMPLE_HTML);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: { kennelPatterns: KENNEL_PATTERNS, defaultKennelTag: "sfh3" },
     } as never);
 
@@ -352,8 +371,6 @@ describe("SFH3Adapter.fetch", () => {
     const marinEvent = result.events[4];
     expect(marinEvent.kennelTags[0]).toBe("marinh3");
     expect(marinEvent.runNumber).toBe(292);
-
-    vi.restoreAllMocks();
   });
 
   it("skips rows matching skipPatterns", async () => {
@@ -389,14 +406,12 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: {
         kennelPatterns: KENNEL_PATTERNS,
         defaultKennelTag: "sfh3",
@@ -411,9 +426,8 @@ describe("SFH3Adapter.fetch", () => {
       rowsFound: 4,
       eventsParsed: 2,
       skippedPattern: 2,
+      enrichmentFailures: 0,
     });
-
-    vi.restoreAllMocks();
   });
 
   it("applies skipPatterns to class-based rows with empty title cells", async () => {
@@ -442,14 +456,13 @@ describe("SFH3Adapter.fetch", () => {
         </tbody></table>
       </td></tr></tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    // "Sat, Mar 3" has no year, so whether enrichment fetches /runs/1 depends on today's date.
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: {
         kennelPatterns: KENNEL_PATTERNS,
         defaultKennelTag: "sfh3",
@@ -463,9 +476,8 @@ describe("SFH3Adapter.fetch", () => {
       rowsFound: 2,
       eventsParsed: 1,
       skippedPattern: 1,
+      enrichmentFailures: 0,
     });
-
-    vi.restoreAllMocks();
   });
 
   it("emits all rows when no skipPatterns configured", async () => {
@@ -480,14 +492,12 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: { defaultKennelTag: "sfh3" },
     } as never);
 
@@ -495,8 +505,6 @@ describe("SFH3Adapter.fetch", () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0].kennelTags[0]).toBe("sfh3");
     expect(result.diagnosticContext).toMatchObject({ skippedPattern: 0 });
-
-    vi.restoreAllMocks();
   });
 
   it("uses default kennel tag for unrecognized titles", async () => {
@@ -511,21 +519,17 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: { kennelPatterns: KENNEL_PATTERNS, defaultKennelTag: "sfh3" },
     } as never);
 
     expect(result.events).toHaveLength(1);
     expect(result.events[0].kennelTags[0]).toBe("sfh3");
-
-    vi.restoreAllMocks();
   });
 
   it("records parse error for unparseable dates", async () => {
@@ -540,22 +544,18 @@ describe("SFH3Adapter.fetch", () => {
         </tr>
       </tbody></table>
     `;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(html, { status: 200 }),
-    );
+    mockSFH3Fetch(html);
 
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: { defaultKennelTag: "sfh3" },
     } as never);
 
     expect(result.events).toHaveLength(0);
     expect(result.errorDetails?.parse).toHaveLength(1);
     expect(result.errorDetails!.parse![0].field).toBe("date");
-
-    vi.restoreAllMocks();
   });
 
   it("returns fetch error on network failure", async () => {
@@ -566,14 +566,12 @@ describe("SFH3Adapter.fetch", () => {
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
     } as never);
 
     expect(result.events).toHaveLength(0);
     expect(result.errors).toHaveLength(1);
     expect(result.errorDetails?.fetch).toHaveLength(1);
-
-    vi.restoreAllMocks();
   });
 
   it("returns fetch error on HTTP error", async () => {
@@ -584,13 +582,11 @@ describe("SFH3Adapter.fetch", () => {
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
     } as never);
 
     expect(result.events).toHaveLength(0);
     expect(result.errorDetails?.fetch?.[0].status).toBe(404);
-
-    vi.restoreAllMocks();
   });
 
   it("propagates detail-page enrichment failures into errors + errorDetails (#502 codex review)", async () => {
@@ -613,7 +609,7 @@ describe("SFH3Adapter.fetch", () => {
     const adapter = new SFH3Adapter();
     const result = await adapter.fetch({
       id: "test",
-      url: "https://www.sfh3.com/runs?kennels=all",
+      url: HARELINE_URL,
       config: { kennelPatterns: KENNEL_PATTERNS, defaultKennelTag: "sfh3" },
     } as never);
 
@@ -628,9 +624,6 @@ describe("SFH3Adapter.fetch", () => {
     expect(fetchEntry?.message).toContain("HTTP 500");
     // Diagnostic counters are populated
     expect(result.diagnosticContext?.enrichmentFailures).toBeGreaterThan(0);
-
-    vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 });
 

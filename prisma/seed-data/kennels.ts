@@ -2810,7 +2810,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
       foundedYear: 2008,
       founder: "Soraja \"MoneyShot\" Davis", // #3258: Half-Mind #413 only (unverified)
-      description: "Alternate Saturday runs in the Beaufort area. Spawned from Savannah H3.",
+      // #3258: lineage per Half-Mind #413
+      description: "Alternate Saturday runs in Beaufort and the surrounding area. Parented by Iwakuni White Snake H3; no longer part of Savannah H3.",
     },
     // --- Columbia ---
     {
@@ -7799,6 +7800,30 @@ export const KENNELS: KennelSeed[] = [
         "Weekly Tuesday-evening hash through the Chilterns countryside, starting from a pub within about 10 miles of High Wycombe. Long (~5 mi) and short (~3.4 mi) trails; dogs and walkers welcome. Running since 1991.",
       // hashCash: unpublished. lat/lng: omitted — the kennel roams between pubs.
       founder: "Mike Gilby & Gill Gilby (co-founder Robin Higgons)",
+    },
+    {
+      kennelCode: "worthy-h3",
+      shortName: "Worthy Winchester H3",
+      fullName: "Worthy Winchester Hash House Harriers",
+      region: "Winchester",
+      country: "UK",
+      website: "https://worthyh3.com/",
+      // kennelCode `wwh3` is Whiskey Wednesday (Chicago); bare "WWH3" is deliberately not an alias.
+      logoUrl: "/kennel-logos/worthy-h3.webp", // self-hosted from worthyh3.com/wp-content/uploads/2023/03/Hash-Sym-1.webp (RIFF/WEBP magic bytes)
+      foundedYear: 1984, // /about: "founded at Worthy Down, Hampshire on 18th January 1984" (Half-Mind #1221 says 17 Jan)
+      dogFriendly: true, // /about: "Dogs are welcome too!"
+      walkersWelcome: true, // /about: walkers' route 2-2.5 mi
+      scheduleFrequency: "Weekly",
+      scheduleDayOfWeek: "Monday",
+      scheduleTime: "6:45 PM", // 12-hour Kennel.scheduleTime; scheduleRules.startTime stays 24-hour
+      scheduleNotes:
+        "Every Monday evening (not over Christmas): meet 6:30 PM, off at 6:45 PM. Winter 'Wibbly Wobbly' live-hare hash on alternate Wednesdays, 7:00 PM.",
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=MO", startTime: "18:45", label: "Weekly Monday" },
+      ],
+      description:
+        "Founded at Worthy Down, Hampshire, in January 1984, this friendly Winchester hash meets at a pub every Monday evening for a runners' trail of 4\u20135 miles and a walkers' trail of 2\u20132.5 miles, ending back at the pub for down-downs. Runners, walkers, families and dogs are welcome.",
+      // hashCash: unpublished ("pay-as-you-go run fee", no amount). The Wibbly Wobbly series (own numbering) is not in the Tribe feed.
     },
     {
       kennelCode: "newch3",

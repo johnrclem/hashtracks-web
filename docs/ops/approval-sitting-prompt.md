@@ -38,6 +38,17 @@ with write class and gate status. Also list:
   label). The gate fails it until the owner re-adds the label.
 - **Owner-branch PRs** that pass the gate without a label and only wait for the owner's merge.
 
+**Skip any PR whose `write-gate` already passes without the label** (the agent data-only and
+owner-authored paths in [`system.md#write-gate`](system.md#write-gate)). One call reads the gate
+for every open PR:
+
+```bash
+gh pr list --state open --limit 100 --json number,labels,statusCheckRollup --jq '.[] | select(any(.labels[]; .name == "owner-approved") | not) | {n: .number, gate: ([.statusCheckRollup[]? | select(.context == "write-gate") | .state] | first)}'
+```
+
+`SUCCESS` means no label is needed: leave the PR out of the packet and the label pass. An
+owner-authored one is listed only as waiting for the owner's merge.
+
 Order: agent PRs first, oldest first; then workstream PRs that need the label; then the rest.
 
 ## 2. Make each one ready, before showing it
@@ -83,8 +94,10 @@ gh pr edit <n> --add-label owner-approved
 Then check each one, now that it carries the label: the `backfill/approved` stamp on the head and a
 `write-gate` success
 (`gh api repos/johnrclem/hashtracks-web/commits/<head>/status --jq '.statuses[] | "\(.context) \(.state)"'`).
-If a label's gate run was dropped from the queue (no stamp), ask the owner to re-add that label.
-Don't push to a labelled PR.
+The stamp takes about **4 minutes**: the gate run queues behind the others. Ask the owner to re-add
+a label only when that PR's run (`gh run list --workflow write-gate.yml --limit 10`) has finished and
+its head still has no stamp; re-adding sooner starts a second run and counts as a re-label. Don't push
+to a labelled PR.
 
 ## 5. Apply merged history backfills
 

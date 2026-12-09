@@ -1,8 +1,9 @@
 # Checkpoint review — prompt for an interactive session
 
-Every Monday at 06:00 UTC the `weekly-scorecard` cron computes the round's scorecard, stores it in
-its `AutomationRun` row, files a `lane:decision` issue titled **"Checkpoint CPn — <date>"** and
-emails the owner the same summary. The checkpoints of the November–December 2026 round are CP1
+Every Monday at 08:30 UTC, after the 08:00 prediction ledger has scored the week's snapshots, the
+`weekly-scorecard` cron computes the round's scorecard, stores it in its `AutomationRun` row,
+files a `lane:decision` issue titled **"Checkpoint CPn — <date>"** and emails the owner the same
+summary. The checkpoints of the November–December 2026 round are CP1
 30 Nov, CP2 7 Dec, CP3 14 Dec and CP4 21 Dec; between rounds the issue is titled "Weekly scorecard".
 
 The owner opens a fresh session in `~/Developer/hashtracks-web` and pastes:
@@ -19,14 +20,19 @@ review page, the issue comment and closing the issue, which the owner approves i
    ```bash
    gh issue list --state open --label lane:decision --search 'in:title Checkpoint' --json number,title,createdAt,body
    ```
-   If there is none, the cron didn't deliver: check the ops digest's `scorecard` block (below) and
+   If there is none, the cron didn't deliver: check the scorecard's `AutomationRun` row (below) and
    the watchdog's `cron:weekly-scorecard` state, and compute the scorecard by hand from the targets
    in [`src/lib/scorecard/config.ts`](../../src/lib/scorecard/config.ts).
-2. **The stored scorecard:** the ops digest API returns the latest run as `scorecard`:
+2. **The stored scorecard:** the checkpoint issue's body is the full table. For the raw values, read
+   the latest run row with a read-only query:
    ```bash
-   TOKEN=$(grep -m1 '^AUDIT_AGENT_TOKEN=' .env | cut -d= -f2- | tr -d '"'); curl -s -H "Authorization: Bearer $TOKEN" https://www.hashtracks.xyz/api/audit/agent/ops-digest | jq '.data.scorecard'
+   PGOPTIONS='-c default_transaction_read_only=on' psql "$(grep -m1 '^DATABASE_URL=' .env | cut -d= -f2- | tr -d '"')" -At -c \
+     "SELECT \"startedAt\", status, jsonb_pretty(metrics->'values'), jsonb_pretty(metrics->'datedChecks') FROM \"AutomationRun\" WHERE automation = 'cron:weekly-scorecard' ORDER BY \"startedAt\" DESC LIMIT 1"
    ```
-   `scorecard.values` holds each measure's value, what the table showed, its target and status.
+   `values` holds each measure's value, what the table showed, its target and status;
+   `datedChecks` the dated checks. **Don't call the ops-digest API for this:** an agent API call is
+   a liveness signal (see "Watchdog" in [`system.md#automations`](system.md#automations)), so the
+   watchdog reads it as the digest having run (on 8 Dec this wrongly closed alarm #3375).
    Last week's issue (closed) gives the previous values.
 3. **The plan:** `~/.claude/plans/hashtracks-next-round-2026-11/next-round-plan.md`, sections 2
    (objectives and targets), 6 (workstreams and their levers) and 9 (checkpoints).
@@ -49,6 +55,11 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
   for the same kennel.
 - **O1 (GSC) and O10 (Sentry):** only until the owner adds `GSC_SERVICE_ACCOUNT_JSON` (A7) and
   `SENTRY_READ_TOKEN` (A8); read them in Search Console and Sentry meanwhile.
+- **O10 scrape-route DB queries per trace** (target ≤30): always by hand, even with A8. In Sentry,
+  take the last 7 days of `/api/cron/scrape/[sourceId]` transactions, count the `span.op:db` spans
+  in each and report the median (with mean and p90). Traces are sampled whole at 10%, so the
+  per-trace numbers stand as read; only totals scale ×10. The Sentry N+1 event count beside it is
+  tracked only: the detector still fires on about 17% of scrape traces after the fix.
 - **O11 rows the server can't see** (their note starts "filled in by the digest or checkpoint
   review"). Write each as a number with how you got it, never an estimate passed off as a count:
   - **Productive scheduled-task runs:** the last seven digests' "Productive runs, 7 days" line

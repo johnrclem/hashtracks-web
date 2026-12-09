@@ -1,7 +1,8 @@
 /**
- * The weekly scorecard run (`/api/cron/weekly-scorecard`, Mondays 06:00 UTC): compute every
- * measure, judge it against the round's targets, file one `lane:decision` checkpoint issue and
- * email the owner the same summary.
+ * The weekly scorecard run (`/api/cron/weekly-scorecard`, Mondays 08:30 UTC, after the 08:00
+ * prediction ledger scores the snapshots the dated checks read): compute every measure, judge it
+ * against the round's targets, file one `lane:decision` checkpoint issue and email the owner the
+ * same summary.
  *
  * Retry-safe: the issue is deduped by a body marker for the run's checkpoint and UTC date, and the
  * email by a Resend idempotency key built from the same marker.
@@ -13,10 +14,11 @@ import { gscFromEnv } from "@/lib/gsc/client";
 import { emailOwner, type NotifyResult } from "@/lib/notify";
 import { opsGithubFromEnv, type OpsGithub } from "@/lib/ops-github";
 
-import { DATED_CHECKS, type AutomatedCheckId, type Values } from "./config";
-import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, type DatedCheckResult, type Scorecard } from "./evaluate";
+import { CHECKPOINTS, DATED_CHECKS, type AutomatedCheckId, type CheckpointId, type Values } from "./config";
+import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, type CheckOutcome, type DatedCheckResult, type Scorecard } from "./evaluate";
 import {
   autonomyMeasures,
+  coverageMeasures,
   darkKennelMeasures,
   errText,
   githubMeasures,
@@ -105,23 +107,34 @@ async function loadPrevious(now: Date): Promise<Values | null> {
 }
 
 /** The automated dated checks; a `DATED_CHECKS` id without an entry here fails to compile. */
-const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (values: Values) => Promise<{ ok: boolean | null; detail: string }>> = {
+const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (values: Promise<Values>) => Promise<CheckOutcome>> = {
   cp1_sitemap_read: async (values) => {
-    const v = values.o1_sitemap_read;
-    return { ok: v?.value == null ? null : v.value === 1, detail: v?.display ?? v?.note ?? "not available" };
+    const v = (await values).o1_sitemap_read;
+    const detail = v?.display ?? v?.note ?? "not available";
+    if (v?.value == null) return { status: "not available", detail };
+    return { status: v.value === 1 ? "passed" : "failed", detail };
   },
   cp2_horizon_180: horizon180Check,
   cp3_cohorts: postGateCohortCheck,
 };
 
-async function runDatedChecks(checkpoint: string | null, values: Promise<Values>): Promise<DatedCheckResult[]> {
+/**
+ * This checkpoint's dated checks, plus every earlier checkpoint's automated ones run again: a check
+ * that had too little data on its own day (or failed) shows where it stands now.
+ */
+async function runDatedChecks(checkpoint: CheckpointId | null, values: Promise<Values>): Promise<DatedCheckResult[]> {
+  if (!checkpoint) return [];
+  const at = CHECKPOINTS.findIndex((c) => c.id === checkpoint);
+  const earlier = new Set<string>(CHECKPOINTS.slice(0, at).map((c) => c.id));
+  const due = DATED_CHECKS.filter((c) => c.checkpoint === checkpoint || (earlier.has(c.checkpoint) && !("manual" in c)));
   return Promise.all(
-    DATED_CHECKS.filter((c) => c.checkpoint === checkpoint).map(async (c): Promise<DatedCheckResult> => {
-      if ("manual" in c) return { id: c.id, title: c.title, ok: null, detail: `Manual: ${c.manual}` };
+    due.map(async (c): Promise<DatedCheckResult> => {
+      const title = c.checkpoint === checkpoint ? c.title : `${c.title} — ${c.checkpoint} check, run again`;
+      if ("manual" in c) return { id: c.id, title, status: "manual", detail: `Manual: ${c.manual}` };
       try {
-        return { id: c.id, title: c.title, ...(await DATED_CHECK_RUNNERS[c.id](await values)) };
+        return { id: c.id, title, ...(await DATED_CHECK_RUNNERS[c.id](values)) };
       } catch (err) {
-        return { id: c.id, title: c.title, ok: null, detail: `check failed: ${errText(err)}` };
+        return { id: c.id, title, status: "not available", detail: `check failed: ${errText(err)}` };
       }
     }),
   );
@@ -133,11 +146,13 @@ export async function buildScorecard(
 ): Promise<Scorecard> {
   const { checkpoint, preview } = checkpointFor(now);
   const cp = checkpoint?.id ?? null;
+  const github = deps.github && sharePullReads(deps.github);
   const values = Promise.all([
     sqlMeasures(process.env.OWNER_EMAIL),
     darkKennelMeasures(),
-    githubMeasures(deps.github, now),
-    autonomyMeasures(deps.github, now),
+    githubMeasures(github, now),
+    autonomyMeasures(github, now),
+    coverageMeasures(github, now),
     soft404Measure(deps.fetchImpl),
     gscMeasures(deps.gsc, now, deps.fetchImpl),
     sentryMeasures(deps.fetchImpl),
@@ -145,6 +160,22 @@ export async function buildScorecard(
   // Last week's values and the SQL-only dated checks don't wait for the (slow) measures.
   const [measured, previous, datedChecks] = await Promise.all([values, loadPrevious(now), runDatedChecks(cp, values)]);
   return { generatedAt: now.toISOString(), checkpoint: cp, preview, rows: evaluate(measured, cp, previous), datedChecks };
+}
+
+/** The client with `pullsUpdatedSince` read once per window: O9 and O11 read the same 7 days. */
+function sharePullReads(github: OpsGithub): OpsGithub {
+  const reads = new Map<number, ReturnType<OpsGithub["pullsUpdatedSince"]>>();
+  return {
+    ...github,
+    pullsUpdatedSince: (since) => {
+      let read = reads.get(since.getTime());
+      if (!read) {
+        read = github.pullsUpdatedSince(since);
+        reads.set(since.getTime(), read);
+      }
+      return read;
+    },
+  };
 }
 
 /**

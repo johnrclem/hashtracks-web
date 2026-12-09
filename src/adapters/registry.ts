@@ -81,6 +81,7 @@ import { FrankfurtHashAdapter } from "./html-scraper/frankfurt-hash";
 import { BerlinH3ApiAdapter } from "./html-scraper/berlin-h3-api";
 import { VoodooH3Adapter } from "./html-scraper/voodoo-h3";
 import { CapeFearH3Adapter } from "./html-scraper/cape-fear-h3";
+import { CvilleH3Adapter } from "./html-scraper/cville-h3";
 import { KCH3Adapter } from "./html-scraper/kch3";
 import { BigHumpAdapter } from "./html-scraper/big-hump";
 import { StlH3Adapter } from "./html-scraper/stlh3";
@@ -313,6 +314,7 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   { pattern: onHost("berlin-h3.eu", { path: "/api/v1/runs" }), name: "BerlinH3ApiAdapter", factory: () => new BerlinH3ApiAdapter() },
   { pattern: onHost("voodoohash.com"), name: "VoodooH3Adapter", factory: () => new VoodooH3Adapter() },
   { pattern: onHost("capefearh3.com"), name: "CapeFearH3Adapter", factory: () => new CapeFearH3Adapter() },
+  { pattern: onHost("cvillehash.com"), name: "CvilleH3Adapter", factory: () => new CvilleH3Adapter() },
   { pattern: onHost("bruh3.eu"), name: "BruH3Adapter", factory: () => new BruH3Adapter() },
   { pattern: onHost("ah3.nl"), name: "AH3Adapter", factory: () => new AH3Adapter() },
   { pattern: onHost("haguehash.nl"), name: "HagueH3Adapter", factory: () => new HagueH3Adapter() },

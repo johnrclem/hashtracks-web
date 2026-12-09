@@ -7,7 +7,8 @@ import { runWeeklyScorecard } from "@/lib/scorecard/run";
 export const maxDuration = 300;
 
 /**
- * Weekly scorecard, Mondays 06:00 UTC (Vercel Cron; QStash or a manual Bearer CRON_SECRET POST also work).
+ * Weekly scorecard, Mondays 08:30 UTC (Vercel Cron; QStash or a manual Bearer CRON_SECRET POST also work),
+ * after the 08:00 prediction ledger has scored the snapshots its dated checks read.
  *
  * Computes every measure of the round's scorecard (`src/lib/scorecard/config.ts`) that has a
  * server source, stores the table in this run's `AutomationRun.metrics`, files one `lane:decision`

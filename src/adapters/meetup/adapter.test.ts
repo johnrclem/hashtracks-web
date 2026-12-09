@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents } from "./adapter";
-import { normalizeDescriptionKey } from "../utils";
+import { compilePatterns, normalizeDescriptionKey } from "../utils";
 import { SOURCES } from "../../../prisma/seed-data/sources";
 import type { Source } from "@/generated/prisma/client";
 
@@ -2080,6 +2080,27 @@ describe("buildRawEventFromApollo — runNumber (#1562 Miami H3)", () => {
 
 // ── buildRawEventFromApollo — runNumber (Richmond H3 + sisters) ──
 
+/**
+ * Build one event from a seeded Meetup source's config, with its run-number
+ * options wired the way `apolloEventsToRawEvents` wires them.
+ */
+function buildFromSeed(sourceName: string, title: string, kennelTag = "stub") {
+  const cfg = (SOURCES.find((s) => s.name === sourceName)?.config ?? {}) as {
+    extractRunNumber?: boolean;
+    anchorTrailRunNumber?: boolean;
+    runNumberPrefix?: string;
+    titleRunNumberPatterns?: string[];
+  };
+  return buildRawEventFromApollo(
+    { __typename: "Event", id: title, title, dateTime: "2026-11-21T14:00:00-05:00" },
+    {}, kennelTag, undefined, cfg.extractRunNumber === true, cfg.runNumberPrefix,
+    {
+      anchorTrail: cfg.anchorTrailRunNumber === true,
+      titleRunNumberPatterns: compilePatterns(cfg.titleRunNumberPatterns ?? [], "i"),
+    },
+  );
+}
+
 describe("buildRawEventFromApollo — runNumber (Richmond H3 rvah3, anchored)", () => {
   const emptyState = {} as Record<string, Record<string, unknown>>;
   const OPT_IN = true;
@@ -2153,6 +2174,100 @@ describe("buildRawEventFromApollo — runNumber (Richmond H3 rvah3, anchored)", 
   it("the Richmond H3 Meetup seed source opts in with the trail anchor", () => {
     expect(richmondCfg.extractRunNumber).toBe(true);
     expect(richmondCfg.anchorTrailRunNumber).toBe(true);
+  });
+
+  // #3284: Chain Gang's own full-name titles, which the trail anchor rejects,
+  // are read by Richmond's seeded titleRunNumberPatterns.
+  const buildChainGang = (title: string) => buildFromSeed("Richmond H3 Meetup", title, "chain-gang-hhh");
+
+  it.each([
+    ["Chain Gang Hash House Harriers #2 - Bananta leads!", 2],
+    ["Chain Gang Hash House Harriers #7: Beginner Friendly Bash!", 7],
+    ["Chain Gang Hash House Harriers Ride #6!", 6],
+    ["Chain Gang H3 #21 - 17 - Anytime Beer Company", 21],
+    ["Chain Gang Hash House Harriers: Our 8th Ride!", 8],
+    ["Chain Gang Hash House Harriers Trail #39", 39],
+    // The anchored "Trail #" form still wins over the patterns.
+    ["Chain Gang Trail #42", 42],
+  ])("reads Chain Gang's run number from %j", (title, expected) => {
+    expect(buildChainGang(title).runNumber).toBe(expected);
+  });
+
+  it.each([
+    "Inter-Kennel Drinking Practice #5 hosted by Chain Gang",
+    "Chain Gang Hash: Bike Dressage!",
+    "CHAIN GANG ONE YEAR ANNIVERSARY!!!! ALL THE ORGANIZERS ARE HARING!!!",
+  ])("leaves %j unnumbered", (title) => {
+    expect(buildChainGang(title).runNumber).toBeUndefined();
+  });
+});
+
+describe("buildRawEventFromApollo — titleRunNumberPatterns (#3266 BSSH3 ordinals)", () => {
+  // BSSH3 doesn't opt into `extractRunNumber`; its patterns work without it.
+  const build = (title: string) => buildFromSeed("BSSH3 Meetup", title, "bssh3");
+
+  it.each([
+    ["The 28th Bangkok Weekend Trail Walk & Run (BSSH3)", 28],
+    ["The 21st Bangkok Weekend Trail Walk & Run (BSSH3)", 21],
+    ["The 13th Bangkok Weekend Trail Walk & Run (BSSH3) - 1 Year Anniversary", 13],
+    // One event covering two runs takes the first.
+    ["The 22th & 23rd Bangkok Weekend Trail Walk & Run (BSSH3)", 22],
+  ])("reads the ordinal run number from %j", (title, expected) => {
+    expect(build(title).runNumber).toBe(expected);
+  });
+
+  it.each([
+    "The Inaugural Bangkok Weekend Trail Walk & Run (BSSH3)",
+    "Bangkok Weekend Trail Walk & Run - 4th of July special",
+  ])("leaves %j unnumbered", (title) => {
+    expect(build(title).runNumber).toBeUndefined();
+  });
+});
+
+describe("Charlotte H3 Meetup run numbers (#3273)", () => {
+  const build = (title: string) => buildFromSeed("Charlotte H3 Meetup", title, "ch3-nc");
+
+  it.each([
+    ["Charlotte H3 Trail #1246 - The Goose Returns!", 1246],
+    ["Charlotte House Harriers - Trail# 1215", 1215],
+    ["Charlotte H3 Trail # 1224 - Street hits the Charlotte Streets!", 1224],
+    ["Trail 1192 Running of the Bulls Hash", 1192],
+  ])("reads the trail number from %j", (title, expected) => {
+    expect(build(title).runNumber).toBe(expected);
+  });
+
+  it.each([
+    "Charlotte H3 Thirsty Thursday @ McHale's Pub",
+    "December Mismanagement Meeting & Drinking Practice",
+    "Charlotte H3 - Yellow Dress Invasion!",
+  ])("leaves the social %j unnumbered", (title) => {
+    expect(build(title).runNumber).toBeUndefined();
+  });
+});
+
+describe("seeded title run numbers: Asheville, Fort Eustis, Melbourne New Moon", () => {
+  const build = (sourceName: string, title: string) => buildFromSeed(sourceName, title);
+
+  it.each([
+    ["Asheville H3 Meetup", "AVLH3 #873 - Day of the Dead Dash and Cecile's Naming", 873],
+    ["Asheville H3 Meetup", "#874 HASH APPRECIATION - FREE BEER", 874],
+    ["Asheville H3 Meetup", "AVL H3 Ugly Sweater Run #876 - Trail by Sicilian and Kotex", 876],
+    ["Fort Eustis H3 Meetup", "Trail #2591 - BBQ SPAM trail", 2591],
+    ["Fort Eustis H3 Meetup", "FEH3 Trail # 2587", 2587],
+    ["Melbourne New Moon Meetup", "Melbourne New Moon #182- Skinny Tool", 182],
+    ["Melbourne New Moon Meetup", "City Hash Beer Run#150 from Flemington", 150],
+    ["Melbourne New Moon Meetup", "Bike hash ride #137 Broady and beyond", 137],
+  ])("%s reads %j as run %d", (source, title, expected) => {
+    expect(build(source, title).runNumber).toBe(expected);
+  });
+
+  it.each([
+    ["Asheville H3 Meetup", "AVLH3 #86? - Another Sh!tty Nat'l Porn Trail"],
+    ["Asheville H3 Meetup", "AVLH3 #8??- Onsie Hash"],
+    ["Asheville H3 Meetup", "AVL H3 Run #??? - Trail by Sicilian and Kotex"],
+    ["Melbourne New Moon Meetup", "12 Pubs of Chrismas"],
+  ])("%s leaves the placeholder %j unnumbered", (source, title) => {
+    expect(build(source, title).runNumber).toBeUndefined();
   });
 });
 

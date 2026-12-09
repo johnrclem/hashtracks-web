@@ -21,12 +21,20 @@ export interface ScoreRow {
   note?: string;
 }
 
-export interface DatedCheckResult {
+/**
+ * A dated check's outcome. "not enough data" is not a fail: too few rows have matured to judge yet
+ * (the check runs again at later checkpoints). "manual" is one the review session does.
+ */
+export type CheckStatus = "passed" | "failed" | "not enough data" | "not available" | "manual";
+
+export interface CheckOutcome {
+  status: CheckStatus;
+  detail: string;
+}
+
+export interface DatedCheckResult extends CheckOutcome {
   id: string;
   title: string;
-  /** null for a manual check the review session does. */
-  ok: boolean | null;
-  detail: string;
 }
 
 export interface Scorecard {
@@ -142,10 +150,16 @@ const STATUS_MARK: Record<RowStatus, string> = {
 
 const cell = (s: string) => s.replaceAll("|", String.raw`\|`).replaceAll("\n", " ");
 
-function checkMark(ok: boolean | null, marks: [string, string, string]): string {
-  if (ok === null) return marks[0];
-  return ok ? marks[1] : marks[2];
-}
+const CHECK_MARK: Record<CheckStatus, string> = {
+  passed: "✅",
+  failed: "❌",
+  "not enough data": "⏳ not enough data",
+  "not available": "— not available",
+  manual: "📝 manual",
+};
+
+/** The plain-text tag of a check; the statuses not listed here stand as they are. */
+const CHECK_TAG: Partial<Record<CheckStatus, string>> = { passed: "ok", failed: "FAIL" };
 
 function tableRow(r: ScoreRow): string {
   const guard = r.guardrail ? " *(guardrail)*" : "";
@@ -171,7 +185,7 @@ export function renderMarkdown(card: Scorecard): string {
   const missed = misses(card);
   const unavailable = card.rows.filter((r) => r.status === "n/a");
   const checks = card.datedChecks.map(
-    (c) => `- ${checkMark(c.ok, ["📝 manual", "✅", "❌"])} **${c.title}**: ${c.detail}`,
+    (c) => `- ${CHECK_MARK[c.status]} **${c.title}**: ${c.detail}`,
   );
   return [
     `Computed by \`/api/cron/weekly-scorecard\` at ${card.generatedAt}. Targets: \`src/lib/scorecard/config.ts\`.`,
@@ -206,7 +220,7 @@ export function renderText(card: Scorecard, issueUrl: string | null): string {
     "",
     ...lines,
     "",
-    ...card.datedChecks.map((c) => `[${checkMark(c.ok, ["manual", "ok", "FAIL"])}] ${c.title}: ${c.detail}`),
+    ...card.datedChecks.map((c) => `[${CHECK_TAG[c.status] ?? c.status}] ${c.title}: ${c.detail}`),
     "",
     issueUrl ? `Checkpoint issue: ${issueUrl}` : "The checkpoint issue could not be filed; see the run's summary.",
     "Review: open a session with docs/ops/checkpoint-review-prompt.md.",

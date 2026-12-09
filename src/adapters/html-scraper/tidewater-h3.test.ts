@@ -9,12 +9,11 @@ import {
   parseTidewaterCalendar,
   parseSpecialEvents,
   parseRunNumber,
-  parseTrailLength,
-  parseShiggy,
   parseDetailGrid,
   resolveKennel,
   dropSupersededReposts,
 } from "./tidewater-h3";
+import { parseShiggy, parseTrailLength } from "../trail-metrics";
 
 vi.mock("@/adapters/safe-fetch", () => ({ safeFetch: vi.fn() }));
 vi.mock("@/pipeline/structure-hash", () => ({

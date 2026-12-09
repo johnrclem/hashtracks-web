@@ -1851,3 +1851,17 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Source: `https://www.berlin-h3.eu/api/v1/runs/all` (curl 200, 343 rows, 61 Full Moon). Existing source "Berlin H3 Run API"; script-only, frozen JSON + loader, no adapter change.
 - Events verified: **48 loadable rows**, #94 → #143, 2021-11-19 → 2025-11-05; all with hares, venue and coords, 23 with end times. #96 deleted in source; #97, #144, #149 absent.
 - Follow-ups: prod overlap not checked (dry run must); `berlinh3` likely has a similar history gap; queue has 0 `queued` rows, refill still owed.
+
+## 2026-12-08 — JHOT (jhot-phx) 35-run history backfill (Phoenix, AZ 🇺🇸) — ✅ handed off
+- Scheduled desktop run (second run of the day, after the manual Berlin Full Moon run). Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 7 (< 10), no no-op streak. Target: oldest untriaged `onboarding-candidate` with no handoff, deferral or skip, **#3178** (issues #2970, #3019, #3034 were skipped by earlier runs).
+- Source: Events Manager event pages on `phoenixhhh.org`, enumerated from the site search (`/?s=JHOT&paged=1..5`, `paged=6` is 404). The iCal feed is future-only (8 events). Script-only: frozen JSON + loader bound to the existing "Phoenix H3 Big Ass Calendar" source, no adapter change.
+- Events verified: **35 loadable rows**, 2023-02-14 → 2025-03-11, all Tuesdays, all with hares, 34 with a venue, 21 with an end time. Prod has 9 past rows (2025-03-25 →), none overlapping. 1 more excluded (2023-06-13 "drinking practice", no trail). The issue's "~30, back to Nov 2023" was from search snippets; verified depth is 2023-02.
+- Key findings: every title carries the gag number `#666.69`, so there are no real run numbers; prod shows `# 666` on the upcoming JHOT, a live-parser bug to fix separately. 2024-04-23 is a joint "JHOT / Full Moon Hash" row, so the dry run must check for a `fmh3-phx` twin.
+- Follow-ups: refill still owed (`queued` is 0); prod overlap with other kennels not checked.
+
+## 2026-12-09 — BurlyH3 (burlyh3) 24-event 2025-season history backfill (Burlington, VT 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 7 (< 10), no no-op streak. Target: #3229, the oldest `onboarding-candidate` with a single-kennel fix. #3196 (West Central Florida, 11 kennels, owner clock 2026-12-14) is a multi-kennel research tracker, not a one-kennel handoff; left for a dedicated run.
+- Source: the existing public "Burlington H3 Google Calendar" (ICS curl 200, 79 VEVENTs; Calendar API 24 events for 2025). Prod misses them only because recurring `scrapeDays: 365` stops at 2025-12-09. Plan: add the source to `scripts/backfill-gcal-history.ts` `TARGETS`, no new loader or JSON.
+- Events verified: **24** (20 numbered #827 → #846 incl. `#420x2` = run 840, plus Invihash 2025, Red Dress Rehearsal, Red Dress Run 6.9, Bonus Pizza Trail), 2025-06-25 → 2025-11-29.
+- Key findings: `strictKennelRouting` would drop 5 of the 24 (`BTV #846`, Invihash, Red Dress ×2, Bonus Pizza), so the handoff widens `kennelPatterns`; `#420x2` likely parses as run 420.
+- Follow-ups: prod overlap not checked (dry run must); refill still owed (`queued` is 0); #3196 needs its own run before 2026-12-14.

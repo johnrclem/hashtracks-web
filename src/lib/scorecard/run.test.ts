@@ -50,8 +50,35 @@ describe("runWeeklyScorecard", () => {
     expect(stored.values.o1_sitemap_read).toMatchObject({ v: null, status: "n/a" });
     expect(stored.values.o10_ruleset_on).toMatchObject({ v: 0, shown: "off" });
     expect(stored.datedChecks).toEqual([
-      { id: "cp1_sitemap_read", title: "Google reads the sitemap (GSC sitemap status)", ok: null, detail: "no GSC_SERVICE_ACCOUNT_JSON (owner action A7)" },
+      { id: "cp1_sitemap_read", title: "Google reads the sitemap (GSC sitemap status)", status: "not available", detail: "no GSC_SERVICE_ACCOUNT_JSON (owner action A7)" },
     ]);
+  });
+
+  it("CP3 with 5 matured post-gate rows: the cohort check says not enough data, and CP2's checks run again", async () => {
+    // precisionByTier's query: 180-day band as CP2's review read it (n=21), 30-day band as at 14 Dec 06:00 (n=5).
+    vi.mocked(prisma.$queryRaw).mockImplementation((async (strings: TemplateStringsArray, bucket: unknown) => {
+      if (!strings.join("").includes("PredictionSnapshot")) return [];
+      return bucket === 180
+        ? [{ confidence: "HIGH", hit: BigInt(7), miss: BigInt(1) }, { confidence: "MEDIUM", hit: BigInt(10), miss: BigInt(3) }]
+        : [{ confidence: "HIGH", hit: BigInt(1), miss: BigInt(1) }, { confidence: "MEDIUM", hit: BigInt(2), miss: BigInt(1) }];
+    }) as never);
+    const { github, createIssue } = fakeGithub();
+    const email = vi.fn(async () => ({ sent: true as const, id: "em_3" }));
+
+    const { stored } = await runWeeklyScorecard(new Date("2026-12-14T08:30:04Z"), { github, gsc: { client: null }, fetchImpl: fetch404, email });
+
+    expect(stored).toMatchObject({ checkpoint: "CP3", preview: false });
+    expect(stored.datedChecks.map((c) => [c.id, c.status])).toEqual([
+      ["cp1_sitemap_read", "not available"],
+      ["cp2_horizon_180", "passed"],
+      ["cp3_cohorts", "not enough data"],
+    ]);
+    expect(stored.datedChecks[1].title).toBe("180-day prediction horizon: first matured 180-day snapshots — CP2 check, run again");
+    const body = (createIssue.mock.calls[0] as unknown as [{ body: string }])[0].body;
+    expect(body).toContain("⏳ not enough data **First post-gate 30-day cohorts");
+    expect(body).not.toMatch(/^- ❌ /m); // no dated check reads as failed
+    const text = (email.mock.calls[0] as unknown as [{ text: string }])[0].text;
+    expect(text).toContain("[not enough data] First post-gate 30-day cohorts");
   });
 
   it("never files twice: a retry finds its marker and reuses the issue", async () => {

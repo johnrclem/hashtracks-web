@@ -151,8 +151,10 @@ For each PR:
 
 ### Pick
 
-Take the **newest** handoff first (its source verification is freshest), then older ones. Skip, and
-note why:
+Build **full-onboard handoffs first** (their `- Type:` line is **full onboard**), then the rest
+(source-adds, history backfills and `-history` filenames, post-merge recoveries); oldest first within
+each group, the order `--paths` lists them in. Newest-first left Worthy Winchester (#2868) and Lagos
+(#2900) waiting about four weeks. Skip, and note why:
 - handoffs whose adapter notes or directive call for a **new adapter / new scraper file**, unless the
   Adapter tier below is ON and the handoff qualifies;
 - handoffs with an open `onboard/<code>-*` PR or branch (the helper already excludes branches).
