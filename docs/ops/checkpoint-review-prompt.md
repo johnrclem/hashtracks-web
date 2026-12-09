@@ -81,6 +81,11 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
     and resolves, backfill runs, admin-UI writes), from the week's session notes and digests.
 - **Dated checks marked "manual":** CP2's Vercel and Railway usage (`vercel` CLI usage, Railway
   MCP `get-service-metrics`), CP4's round close.
+- **Prediction checks "not available" because the ledger hasn't scored this week:** the 08:00
+  `cron:prediction-ledger` run failed or hasn't run. Read its latest `AutomationRun` row (read-only
+  SQL, as in 1.2) and the watchdog's state for it. Once it has a successful run, judge the checks by
+  hand: `precisionByTier` in `src/lib/scorecard/measures.ts` holds the query, and a band needs 20
+  matured HIT + MISS rows (`MIN_MATURED_PER_BAND`).
 
 Never write to prod for any of this: reads only, with
 `PGOPTIONS='-c default_transaction_read_only=on'` for SQL.
