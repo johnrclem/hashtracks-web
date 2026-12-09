@@ -89,3 +89,25 @@ describe("SPECIAL RUNS block (#2813)", () => {
     expect(parseUpcomingRuns(empty, NOW).events[0].title).toBeUndefined();
   });
 });
+
+describe("run-type locations (#2983)", () => {
+  // Live shape: the Location cell holds the run type ("Away"/"Local"), not a venue.
+  const run = (n: number, heading: string, location: string) =>
+    `<h3>${heading}</h3><div class='runList'><p><strong>Run ${n}</strong><br><strong>Departure: <span>3:00 pm</span></strong><br>` +
+    `<strong>Hare(s): </strong>Free Sex<br><strong>Location: </strong>${location}<br><strong>Comments: </strong> <br><strong>Fees: </strong> regular fee</p></div>`;
+  const page = `<div id='runListAccordion'>${run(1906, "Saturday November 14th", "Away")}${run(1907, "Saturday November 21st", "Local")}${run(1908, "Saturday November 28th", "Away to home")}</div>`;
+
+  it("does not store Away/Local as the venue and keeps the run type as a note", () => {
+    const { events } = parseUpcomingRuns(page, NOW);
+    expect(events[0]).toMatchObject({ runNumber: 1906, location: null, description: "Run type: Away" });
+    expect(events[1]).toMatchObject({ runNumber: 1907, location: null, description: "Run type: Local" });
+  });
+  it("leaves a descriptive location like 'Away to home' alone", () => {
+    expect(parseUpcomingRuns(page, NOW).events[2]).toMatchObject({ location: "Away to home" });
+  });
+  it("applies the same rule to archive rows", () => {
+    const ev = runListRowToEvent({ Run: "<a href='x'>1906</a>", Date: "2026-11-14", Location: "Away" });
+    expect(ev?.location).toBeUndefined();
+    expect(ev?.description).toBe("Run type: Away");
+  });
+});
