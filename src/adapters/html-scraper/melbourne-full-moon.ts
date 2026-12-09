@@ -1,6 +1,8 @@
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, PaginationOutcome, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { hasAnyErrors } from "../types";
+import { containsHarePii } from "../hare-pii";
+import { cleanOnAfterText } from "../on-after-text";
 import {
   applyDateWindow,
   fetchHTMLPage,
@@ -53,8 +55,8 @@ const FIELD_LABEL_RE = /\b(Date|Time|Hares?|Venue|Location|Run Site|On[- ]After|
 const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s+(.+)$/i;
 /** A "location" that is driving directions ("Take Wellington Rd … and turn right"). */
 const DIRECTIONS_RE = /^(?:take|turn|drive|head|follow|from)\b/i;
-/** Contact details kept out of descriptions: an Australian mobile or landline, or an email address. */
-const CONTACT_RE = /\b0\d{3}\s?\d{3}\s?\d{3}\b|\(0\d\)\s?\d{4}\s?\d{4}|\+61|[\w.+-]+@[\w-]+\.[\w.]+/;
+/** Australian mobile and landline shapes ("0419 637 129", "(03) 9876 5432"), which containsHarePii doesn't cover. */
+const AU_PHONE_RE = /\b0\d{3}\s?\d{3}\s?\d{3}\b|\(0\d\)\s?\d{4}\s?\d{4}/;
 
 type FieldName = "date" | "time" | "hares" | "location" | "onAfter" | "rsvp";
 
@@ -137,10 +139,6 @@ function runPeople(fields: Partial<Record<FieldName, string>>): Pick<RawEventDat
   };
 }
 
-function hasField(line: string): boolean {
-  return line.search(FIELD_LABEL_RE) >= 0;
-}
-
 /** Text after the date on the "Date :" line: "- Last of the year …" → "Last of the year …". */
 function dateRemark(dateValue: string): string | undefined {
   const m = DATE_RE.exec(dateValue);
@@ -149,7 +147,7 @@ function dateRemark(dateValue: string): string | undefined {
   return rest || undefined;
 }
 
-export interface NextRun {
+interface NextRun {
   event?: RawEventData;
   /** Why the home page gave no run; reconcile is skipped when set. */
   problem?: string;
@@ -165,11 +163,15 @@ export function parseNextRun(lines: string[], sourceUrl: string): NextRun {
   const block = lines.slice(start + 1, Math.min(end < 0 ? lines.length : end, start + 1 + NEXT_RUN_MAX_LINES));
 
   const fields = readFields(block);
-  const date = parseRunDate(fields.date ?? "");
+  const dateText = fields.date ?? "";
+  const date = parseRunDate(dateText);
   if (!date) return { problem: `the next run${runNumber ? ` (#${runNumber})` : ""} has no readable date` };
 
-  const notes = block.filter((line) => !hasField(line) && !CONTACT_RE.test(line));
-  const remark = dateRemark(fields.date ?? "");
+  // .search, not .test: FIELD_LABEL_RE is global, and .test would carry lastIndex between lines.
+  const notes = block.filter(
+    (line) => line.search(FIELD_LABEL_RE) < 0 && !containsHarePii(line) && !AU_PHONE_RE.test(line),
+  );
+  const remark = dateRemark(dateText);
   const description = [remark, ...notes].filter(Boolean).join("\n");
 
   return {
@@ -179,7 +181,7 @@ export function parseNextRun(lines: string[], sourceUrl: string): NextRun {
       runNumber,
       startTime: parseClock(fields.time ?? ""),
       ...runPeople(fields),
-      onAfter: fieldValue(fields.onAfter),
+      onAfter: fields.onAfter === undefined ? undefined : (cleanOnAfterText(fields.onAfter) ?? null),
       description: description || undefined,
       sourceUrl,
     },
@@ -222,7 +224,7 @@ function inferYears(headers: WriteUpHeader[]): void {
   }
 }
 
-export interface WriteUps {
+interface WriteUps {
   events: RawEventData[];
   /** Run numbers whose header had no readable date. */
   undated: number[];
@@ -270,7 +272,7 @@ export class MelbourneFullMoonAdapter implements SourceAdapter {
 
   async fetch(source: Source, options?: { days?: number }): Promise<ScrapeResult> {
     const url = source.url || DEFAULT_BASE_URL;
-    const baseUrl = url.endsWith("/") ? url.slice(0, -1) : url;
+    const baseUrl = url.replace(/\/$/, "");
     const writeUpUrl = `${baseUrl}${WRITE_UP_PATH}`;
     const days = options?.days ?? source.scrapeDays ?? 365;
 

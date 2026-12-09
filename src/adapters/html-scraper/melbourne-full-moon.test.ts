@@ -269,6 +269,7 @@ describe("parseWriteUps", () => {
 describe("MelbourneFullMoonAdapter.fetch", () => {
   const source = { url: HOME_URL, scrapeDays: 3650, config: { upcomingOnly: true } } as unknown as Source;
 
+  const run = (days = 3650) => new MelbourneFullMoonAdapter().fetch(source, { days });
   function page(html: string) {
     return { ok: true as const, html, structureHash: "hash", fetchDurationMs: 5 };
   }
@@ -292,7 +293,7 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
 
   it("returns the next run and the write-ups, oldest first", async () => {
     serve(page(homeHtml()), page(WRITE_UPS_HTML));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    const result = await run();
     expect(vi.mocked(fetchHTMLPage).mock.calls.map(([url]) => url).sort()).toEqual([HOME_URL, WRITE_UP_URL]);
     expect(result.errors).toEqual([]);
     expect(result.events.map((event) => event.runNumber)).toEqual([237, 238, 271, 272, 273, 284, 302, 309, 314, 315]);
@@ -303,7 +304,7 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
   it("prefers the home page's record when a write-up shares its date", async () => {
     const writeUp = [p("Run No. 315"), p("Sunday 20 December 2026"), p("Location: Somewhere Else")].join("");
     serve(page(homeHtml()), page(writeUp));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    const result = await run();
     expect(result.events).toHaveLength(1);
     expect(result.events[0].location).toBe("Long Forest Conservation Nature Reserve, Long Forest Road, Merrimu");
   });
@@ -311,13 +312,13 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
   it("drops a write-up of the next run on its old date when the home page moves it", async () => {
     const writeUp = [p("Run No. 315"), p("Sunday 13 December 2026"), p("Location: Old Venue")].join("");
     serve(page(homeHtml()), page(writeUp));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    const result = await run();
     expect(result.events.map((event) => event.date)).toEqual(["2026-12-20"]);
   });
 
   it("keeps the next run when the write-up page fails, and keeps reconcile off", async () => {
     serve(page(homeHtml()), failed("HTTP 500: Internal Server Error"));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    const result = await run();
     expect(result.errors).toEqual([]);
     expect(result.events.map((event) => event.runNumber)).toEqual([315]);
     expect(result.pagination?.kennelPageFetchErrors).toBe(1);
@@ -326,14 +327,14 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
 
   it("fails the scrape when the home page fails, keeping the write-ups", async () => {
     serve(failed("HTTP 403: Forbidden"), page(WRITE_UPS_HTML));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    const result = await run();
     expect(result.errors).toEqual(["HTTP 403: Forbidden"]);
     expect(result.events).toHaveLength(9);
   });
 
   it("reports a home page without a next run as a parse problem that stops reconcile", async () => {
     serve(page(homeHtml(p("Our next run will be announced soon."))), page(WRITE_UPS_HTML));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 3650 });
+    const result = await run();
     expect(result.errors).toEqual([]);
     expect(result.errorDetails?.parse).toEqual([{ row: 0, error: "the home page has no 'Next Run' heading" }]);
     expect(result.pagination?.kennelPagesStopReason).toBe("the home page has no 'Next Run' heading");
@@ -341,7 +342,7 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
 
   it("honours the date window", async () => {
     serve(page(homeHtml()), page(WRITE_UPS_HTML));
-    const result = await new MelbourneFullMoonAdapter().fetch(source, { days: 400 });
+    const result = await run(400);
     expect(result.events.map((event) => event.runNumber)).toEqual([302, 309, 314, 315]);
   });
 });
