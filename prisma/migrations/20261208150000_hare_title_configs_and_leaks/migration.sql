@@ -30,7 +30,8 @@ WHERE name = 'Capital Hash Calendar' AND type = 'GOOGLE_CALENDAR'::"SourceType"
 
 -- #3295: text stored as hares that is a theme, a venue note or a bracketed aside (19 Capital runs,
 -- 2015-2026), and Copenhagen's "30Kr" (hash cash). Re-read with the new code, none of these titles
--- names a hare, and a scrape never clears a stored hare.
+-- names a hare, and a scrape never clears a stored hare. Event ids come from the prod dry run; each row
+-- is also matched on its exact stored haresText, so on any other database these statements change nothing.
 UPDATE "Event" e
 SET "haresText" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES

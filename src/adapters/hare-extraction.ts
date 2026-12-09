@@ -109,6 +109,9 @@ const LATE_HARE_PATTERNS = [
 ];
 /* eslint-enable */
 const DEFAULT_AND_LATE_HARE_PATTERNS = [...DEFAULT_HARE_PATTERNS, ...LATE_HARE_PATTERNS];
+// "Dr. Strange", "Mr. Happy": the period of an honorific before a capitalised name.
+const HONORIFIC_PERIOD_RE = /\b(Dr|Mrs?|Ms|St)\.(?=[ \t]+[A-Z])/g;
+const HONORIFIC_PERIOD_MASK = "\u2024"; // ONE DOT LEADER: not "." to the patterns
 
 const MAX_CONTINUATION_LINES = 6;
 const MAX_LINE_LEN = 80;
@@ -444,6 +447,10 @@ export function cleanAndFilterHares(raw: string): string | null | undefined {
  */
 export function extractHares(description: string, customPatterns?: readonly string[] | readonly RegExp[]): string | null | undefined {
   const normalized = description.replaceAll(LABEL_COLON_REJOIN_RE, "$1:");
+  // The late patterns end a name at a period, so an honorific's period is masked
+  // for them ("Your hare is Dr. Strange." would give "Dr"). Same length, so match
+  // indices still line up with `normalized`.
+  const honorificsMasked = normalized.replaceAll(HONORIFIC_PERIOD_RE, `$1${HONORIFIC_PERIOD_MASK}`);
   const patterns = selectPatterns(customPatterns);
 
   // Tri-state: a real hare string wins immediately. A recognized non-hare
@@ -452,15 +459,17 @@ export function extractHares(description: string, customPatterns?: readonly stri
   // `undefined` (no signal — merge preserves existing). See RawEventData.hares.
   let sawRejection = false;
   for (const pattern of patterns) {
-    const match = pattern.exec(normalized);
+    const isLate = LATE_HARE_PATTERNS.includes(pattern);
+    const match = pattern.exec(isLate ? honorificsMasked : normalized);
     if (!match) continue;
 
     // eslint-disable-next-line -- @typescript-eslint/no-unnecessary-condition: defensive — capture group can be undefined for some custom patterns
     let raw = (match[1] ?? "").trim().split("\n")[0].trim();
     if (!raw) raw = collectContinuationLines(normalized, match);
+    if (isLate) raw = raw.replaceAll(HONORIFIC_PERIOD_MASK, ".");
 
     const cleaned = cleanAndFilterHares(raw);
-    if (typeof cleaned === "string" && !(LATE_HARE_PATTERNS.includes(pattern) && isProseClause(cleaned))) {
+    if (typeof cleaned === "string" && !(isLate && isProseClause(cleaned))) {
       return mergeCoHareIfPresent(cleaned, normalized);
     }
     if (cleaned === null) sawRejection = true;

@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE } from "../utils";
+import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
@@ -2193,9 +2193,9 @@ export function buildRawEventFromGCalItem(
   // #3296: a "Run #2419 Gerbils" descriptor whose theme was taken as the hare
   // has no theme left.
   const descriptorTheme = isRunDescriptor ? extractRunDescriptorTheme(summary) : undefined;
-  const finalTitle = isRunDescriptor
-    ? (haresFromTitle && descriptorTheme === hares ? undefined : descriptorTheme || undefined)
-    : title;
+  const themeIsHare = haresFromTitle && !!descriptorTheme && !!hares
+    && normalizeDescriptionKey(descriptorTheme) === normalizeDescriptionKey(hares);
+  const finalTitle = isRunDescriptor ? (themeIsHare ? undefined : descriptorTheme || undefined) : title;
 
   // #2231 Larryville — a venue is never a verbatim copy of the event title.
   // Some kennels paste the event name into the GCal LOCATION field instead of an

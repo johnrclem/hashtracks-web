@@ -630,6 +630,11 @@ describe("extractHares — hares named in prose (#3340, #3110, #3036)", () => {
     ["Your hares are Top Shelf and Ffigawi to celebrate Ffigawi's relocation to Houston!", "Top Shelf and Ffigawi"],
     ["Your hares are Smegma Balls and Squeef for this wonderful, but short, trail.", "Smegma Balls and Squeef"],
     ["BEER!! Join your hares (Fee Fi Fo Fuck, Diddy Kong M.D. & Just Jeff) for a romp.", "Fee Fi Fo Fuck, Diddy Kong M.D. & Just Jeff"],
+    // An honorific's period doesn't end the name.
+    ["Your hare is Dr. Strange.", "Dr. Strange"],
+    ["Your hares are Mr. Happy and Big Fun Bob. Bring a torch.", "Mr. Happy and Big Fun Bob"],
+    ["Start at 6. Mrs. Doubtfire is your hare.", "Mrs. Doubtfire"],
+    ["Come join your hare, St. Pauli Girl at the station.", "St. Pauli Girl"],
   ])("reads %j", (description, expected) => {
     expect(extractHares(description)).toBe(expected);
   });
