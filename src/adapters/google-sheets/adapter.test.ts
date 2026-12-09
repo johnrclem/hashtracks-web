@@ -844,10 +844,18 @@ const sheetConfig = {
 // D-Mon-YY (e.g. "10-May-26") for `now + offsetDays`, matching the live hareline
 // sheets. Relative so fixtures stay inside the adapter's date window over time.
 const TEST_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function dMonYY(offsetDays: number): string {
+function offsetDate(offsetDays: number): Date {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d;
+}
+function dMonYY(offsetDays: number): string {
+  const d = offsetDate(offsetDays);
   return `${d.getUTCDate()}-${TEST_MONTHS[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
+}
+/** The tab-discovery response of a sheet with these tab titles, newest first. */
+function tabsResponse(...titles: string[]) {
+  return mockFetchResponse(JSON.stringify({ sheets: titles.map((title) => ({ properties: { title } })) }));
 }
 
 describe("GoogleSheetsAdapter.fetch — overlapping season tabs (#2332)", () => {
@@ -1807,5 +1815,243 @@ describe("GoogleSheetsAdapter.fetch — ampersand themes are not dropped (#1844)
     expect(result.events[0].hares).toBe("Loose Nutz & Motörmouth");
     expect(result.events[0].description).toBe("Beer & Pretzels trail");
     expect(result.events[0].kennelTags[0]).toBe("mh3-de");
+  });
+});
+
+// ── onAfter column + moon-name label (#2334, #2336, #2446, #2711) ──
+
+describe("buildEventFromSheetRow — onAfter and moon name", () => {
+  // Summit's layout: 0 run#, 1 SFM#/special, 2 date, 3 hares, 4 location, 6 notes, 7 on-after.
+  const summitConfig: GoogleSheetsConfig = {
+    sheetId: "summit",
+    columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, onAfter: 7, moonName: 6 },
+    defaultTitle: "Summit",
+    kennelTagRules: { default: "summit", specialRunMap: { ASSSH3: "asssh3" }, numericSpecialTag: "sfm" },
+  };
+  const build = (row: string[], cfg = summitConfig, date = "2026-06-15", groupLabel?: string) =>
+    buildEventFromSheetRow(row, cfg, "https://example.com", date, groupLabel)!;
+  const summitRow = (run: string, special: string, notes: string, onAfter: string) =>
+    [run, special, "Mon 26-06-08", "Big Surprise", "Park", "16", notes, onAfter, "photos", "write-up"];
+
+  it("maps the On-After cell to onAfter", () => {
+    const event = build(summitRow("2425", "", "Sandwiches anyone?", "Mr. Jackson's"));
+    expect(event.onAfter).toBe("Mr. Jackson's");
+    expect(event.kennelTags).toEqual(["summit"]);
+  });
+
+  it("emits an explicit null for a blank or placeholder cell, never undefined", () => {
+    for (const cell of ["", "?", "  "]) {
+      const event = build(summitRow("2425", "", "", cell));
+      expect(event.onAfter).toBeNull();
+    }
+  });
+
+  it("leaves onAfter undefined when the column isn't configured", () => {
+    const event = build(summitRow("2425", "", "", "Mr. Jackson's"), { ...summitConfig, columns: { ...summitConfig.columns, onAfter: undefined } });
+    expect(event.onAfter).toBeUndefined();
+  });
+});
+
+describe("GoogleSheetsAdapter.fetch — moon name becomes the title (#2336)", () => {
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    mockedSafeFetch.mockReset();
+  });
+
+  // Summit's layout: 0 run#, 1 SFM#/special, 2 date, 3 hares, 4 location, 6 notes, 7 on-after.
+  const config: GoogleSheetsConfig = {
+    sheetId: "summit",
+    columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, moonName: 6 },
+    defaultTitle: "Summit",
+    kennelTagRules: { default: "summit", numericSpecialTag: "sfm" },
+  };
+  const header = "SH3 #,SFM #,Date,Hares,Location,Pack,Notes,On-After";
+
+  async function fetchEvents(rows: string[], c: GoogleSheetsConfig = config) {
+    mockedSafeFetch
+      .mockResolvedValueOnce(tabsResponse("2026-2027"))
+      .mockResolvedValueOnce(mockFetchResponse([header, ...rows].join("\n")));
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: c as unknown as null, scrapeDays: 365 }));
+    return result.events;
+  }
+  async function run(rows: string[], c: GoogleSheetsConfig = config) {
+    return new Map((await fetchEvents(rows, c)).map((e) => [`${e.kennelTags[0]}#${e.runNumber}`, e]));
+  }
+
+  it("titles a full-moon row with the moon its Notes name, and leaves the label alone", async () => {
+    const byKey = await run([`2425,322,${dMonYY(3)},Hare,Park,16,Full Strawberry Moon (Micro Moon),?`]);
+    const sfm = byKey.get("sfm#322");
+    expect(sfm?.title).toBe("Strawberry Moon");
+    expect(sfm?.eventLabel).toBeUndefined();
+  });
+
+  it("keeps the default title when the Notes name no moon, and on the host kennel's rows", async () => {
+    const byKey = await run([
+      `2425,,${dMonYY(3)},Hare,Park,16,Strawberry Moon,River Grille`,
+      `2426,323,${dMonYY(10)},Hare,Park,16,Park in Middle Brook Park,#1 Bar`,
+    ]);
+    expect(byKey.get("summit#2425")?.title).toBe("Summit #2425");
+    expect(byKey.get("sfm#323")?.title).toBe("Summit #323");
+  });
+
+  it("changes no title when moonName isn't configured", async () => {
+    const byKey = await run(
+      [`2425,322,${dMonYY(3)},Hare,Park,16,Wolf Moon,?`],
+      { ...config, columns: { ...config.columns, moonName: undefined } },
+    );
+    expect(byKey.get("sfm#322")?.title).toBe("Summit #322");
+  });
+
+  it("keeps the default title on rows the sheet numbers two ways", async () => {
+    // Run 322 sits on two dates in one tab: both rows are held back from the rollout.
+    const events = await fetchEvents([
+      `2425,322,${dMonYY(3)},Hare,Park,16,Wolf Moon,?`,
+      `2426,322,${dMonYY(10)},Hare,Park,16,Wolf Moon,?`,
+      `2427,323,${dMonYY(17)},Hare,Park,16,Snow Moon,?`,
+    ]);
+    expect(events.map((e) => e.title)).toEqual(["Summit #322", "Summit #322", "Snow Moon"]);
+  });
+});
+
+describe("GoogleSheetsAdapter.fetch — columnHeaders guard (#2334)", () => {
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    mockedSafeFetch.mockReset();
+  });
+
+  // Two season tabs laid out differently: the newer tab's col 6 is "On-After", the
+  // older tab (like Summit's 2009-10) has "Notes" at 5, "On-ON" at 6 and "Photos" at 7.
+  const config: GoogleSheetsConfig = {
+    sheetId: "summit",
+    columns: { runNumber: 0, date: 1, hares: 2, location: 3, onAfter: 6 },
+    columnHeaders: { onAfter: ["On-After", "On-On"] },
+    kennelTagRules: { default: "summit" },
+  };
+
+  async function run(c: GoogleSheetsConfig) {
+    const newer = [
+      "Run#,Date,Hares,Location,Pack,Notes,On-After",
+      `100,${dMonYY(1)},Fresh Hare,New Spot,16,n,River Grille`,
+      `101,${dMonYY(8)},Next Hare,Next Spot,12,n,`,
+    ].join("\n");
+    const older = [
+      "Run#,Date,Hares,Location,Notes,On-ON,Photos",
+      `90,${dMonYY(-30)},Old Hare,Old Spot,n,Bar Cilento,Summit H3 album (Old Hare)`,
+    ].join("\n");
+    mockedSafeFetch
+      .mockResolvedValueOnce(tabsResponse("2026-2027", "2009-10"))
+      .mockResolvedValueOnce(mockFetchResponse(newer))
+      .mockResolvedValueOnce(mockFetchResponse(older));
+    return new GoogleSheetsAdapter().fetch(makeSource({ config: c as unknown as null, scrapeDays: 365 }));
+  }
+
+  it("reads the column in tabs whose header vouches for it, and skips it in tabs that don't", async () => {
+    const result = await run(config);
+    const byRun = new Map(result.events.map((e) => [e.runNumber, e]));
+    expect(byRun.get(100)?.onAfter).toBe("River Grille");
+    expect(byRun.get(101)?.onAfter).toBeNull();
+    // Old tab: col 6 is "Photos" → never a venue; undefined preserves what's stored.
+    expect(byRun.get(90)).toBeDefined();
+    expect(byRun.get(90)?.onAfter).toBeUndefined();
+  });
+
+  it("trusts the bare index when no header guard is configured", async () => {
+    const result = await run({ ...config, columnHeaders: undefined });
+    expect(new Map(result.events.map((e) => [e.runNumber, e])).get(90)?.onAfter).toBe("Summit H3 album (Old Hare)");
+  });
+});
+
+describe("GoogleSheetsAdapter.fetch — season-tab seams keep their fingerprint (#2334)", () => {
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    mockedSafeFetch.mockReset();
+  });
+
+  const config: GoogleSheetsConfig = {
+    sheetId: "summit",
+    columns: { runNumber: 0, date: 1, hares: 2, location: 3, onAfter: 5 },
+    kennelTagRules: { default: "summit" },
+  };
+  const header = "Run#,Date,Hares,Location,Pack,On-After";
+
+  async function runWith(c: GoogleSheetsConfig, newer: string[], older: string[]) {
+    mockedSafeFetch
+      .mockResolvedValueOnce(tabsResponse("2026-2027", "2025-2026"))
+      .mockResolvedValueOnce(mockFetchResponse([header, ...newer].join("\n")))
+      .mockResolvedValueOnce(mockFetchResponse([header, ...older].join("\n")));
+    return new GoogleSheetsAdapter().fetch(makeSource({ config: c as unknown as null, scrapeDays: 365 }));
+  }
+  async function run(newer: string[], older: string[]) {
+    const result = await runWith(config, newer, older);
+    return new Map(result.events.map((e) => [`${e.runNumber ?? "-"}@${e.date}`, e]));
+  }
+
+  const d = (n: number) => offsetDate(n).toISOString().slice(0, 10);
+
+  it("emits neither field for rows that two tabs number differently, and for both copies", async () => {
+    // The older tab repeats the newer tab's first runs, one number off.
+    const byKey = await run(
+      [`100,${dMonYY(1)},Fresh,Spot,16,River Grille`, `101,${dMonYY(8)},Next,Spot,12,Pub A`],
+      [`99,${dMonYY(-6)},Old,Spot,9,Old Pub`, `100,${dMonYY(8)},Next,Spot,12,Stale Pub`],
+    );
+    // 100@+1 and 101@+8 (newer) and 100@+8 (older) conflict on date or run number.
+    for (const key of [`100@${d(1)}`, `101@${d(8)}`, `100@${d(8)}`]) {
+      expect(byKey.get(key), key).toBeDefined();
+      expect(byKey.get(key)?.onAfter, key).toBeUndefined();
+    }
+    // A row only one tab has keeps its venue.
+    expect(byKey.get(`99@${d(-6)}`)?.onAfter).toBe("Old Pub");
+  });
+
+  it("leaves a double-header inside one tab alone", async () => {
+    const byKey = await run(
+      [`100,${dMonYY(1)},A,Spot,16,Pub A`, `101,${dMonYY(1)},B,Spot,12,Pub B`],
+      [`99,${dMonYY(-6)},Old,Spot,9,Old Pub`],
+    );
+    expect(byKey.get(`100@${d(1)}`)?.onAfter).toBe("Pub A");
+    expect(byKey.get(`101@${d(1)}`)?.onAfter).toBe("Pub B");
+  });
+
+  it("holds back a run number that one tab puts on two dates (two blocks numbered one apart)", async () => {
+    // Summit's 2024-25 tab: a top block numbers 6/24 as #2291, a bottom block as #2292,
+    // and the same #2292 is 7/1 in the top block. All in one tab.
+    const byKey = await run(
+      [
+        `100,${dMonYY(1)},A,Spot,16,Pub A`,
+        `101,${dMonYY(8)},B,Spot,12,Pub B`,
+        `100,${dMonYY(8)},B,Spot,12,Stale Pub`,
+        `105,${dMonYY(15)},C,Spot,12,Pub C`,
+      ],
+      [`99,${dMonYY(-6)},Old,Spot,9,Old Pub`],
+    );
+    for (const key of [`100@${d(1)}`, `100@${d(8)}`]) {
+      expect(byKey.get(key)?.onAfter, key).toBeUndefined();
+    }
+    // 101@+8 shares a date with a held-back row in the same tab: a double-header, left alone.
+    expect(byKey.get(`101@${d(8)}`)?.onAfter).toBe("Pub B");
+    expect(byKey.get(`105@${d(15)}`)?.onAfter).toBe("Pub C");
+    expect(byKey.get(`99@${d(-6)}`)?.onAfter).toBe("Old Pub");
+  });
+
+  it("withholds the on-after from every row when a tab fails to fetch, so seam rows can't slip through", async () => {
+    // The older tab (which would reveal the seam) 500s; the newer tab's rows alone look conflict-free.
+    mockedSafeFetch
+      .mockResolvedValueOnce(tabsResponse("2026-2027", "2025-2026"))
+      .mockResolvedValueOnce(mockFetchResponse([header, `100,${dMonYY(8)},Next,Spot,12,Pub A`].join("\n")))
+      .mockResolvedValueOnce(mockFetchResponse("boom", false, 500));
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: config as unknown as null, scrapeDays: 365 }));
+    expect(result.errors.some((e) => e.includes("2025-2026"))).toBe(true);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0].onAfter).toBeUndefined();
+  });
+
+  it("changes nothing for a sheet that maps neither column", async () => {
+    const result = await runWith(
+      { ...config, columns: { ...config.columns, onAfter: undefined } },
+      [`101,${dMonYY(8)},Next,Spot,12,Pub A`],
+      [`100,${dMonYY(8)},Next,Spot,12,Stale Pub`],
+    );
+    expect(result.events).toHaveLength(2);
+    expect(result.events.every((e) => e.onAfter === undefined)).toBe(true);
   });
 });
