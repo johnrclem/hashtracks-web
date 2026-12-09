@@ -10239,6 +10239,23 @@ export const SOURCES = [
       kennelCodes: ["hwh3"],
     },
     {
+      name: "Worthy Winchester H3 Events Calendar",
+      url: "https://worthyh3.com",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 180,
+      config: {
+        tribeEvents: true,
+        kennelTag: "worthy-h3",
+        upcomingOnly: true, // REQUIRED — the Tribe feed is forward-only; the adapter refuses to run without it
+        haresFromOrganizers: true,
+        runNumberFromRunTitle: true, // titles read "Run 2159 – <venue>"
+        titleVenueSegment: true, // the title segment is a venue, not a title
+      },
+      kennelCodes: ["worthy-h3"],
+    },
+    {
       name: "Malvern H3 iCal Feed",
       url: "https://www.malvernhash.co.uk/hash-cal.ics",
       type: "ICAL_FEED" as const,

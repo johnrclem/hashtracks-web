@@ -249,3 +249,106 @@ describe("TribeEventsAdapter.fetch", () => {
     expect(res.errorDetails?.fetch?.[0].status).toBe(500);
   });
 });
+
+describe("Worthy Winchester H3 flags (runNumberFromRunTitle + titleVenueSegment)", () => {
+  const worthyConfig = {
+    tribeEvents: true, kennelTag: "worthy-h3", upcomingOnly: true, haresFromOrganizers: true,
+    runNumberFromRunTitle: true, titleVenueSegment: true,
+  };
+
+  /** Titles copied from the live worthyh3.com feed (entities as the API sends them). */
+  async function run(
+    title: string,
+    extra: Record<string, unknown> = {},
+    config: Record<string, unknown> = worthyConfig,
+  ) {
+    mockedSafeFetch.mockResolvedValue(jsonResponse({
+      events: [{ id: 1, title, start_date: `${isoDate(5)} 18:30:00`, ...extra }],
+      total: 1, total_pages: 1,
+    }));
+    const res = await new TribeEventsAdapter().fetch(mkSource(config), { days: 60 });
+    return res.events[0];
+  }
+
+  it("postcode segment, no venue: location = segment, no title, run number parsed", async () => {
+    const ev = await run("Run 2159 &#8211; The Golden Lion, Alresford Road, Winchester SO23 0JZ");
+    expect(ev.runNumber).toBe(2159);
+    expect(ev.title).toBeUndefined();
+    expect(ev.location).toBe("The Golden Lion, Alresford Road, Winchester SO23 0JZ");
+  });
+
+  it("bare postcode segment (car park)", async () => {
+    const ev = await run("Run 2160 &#8211; Worthy Lane Car Park, SO23 7AB");
+    expect(ev.title).toBeUndefined();
+    expect(ev.location).toBe("Worthy Lane Car Park, SO23 7AB");
+  });
+
+  it("postcode segment with a Tribe venue still uses the segment as the location", async () => {
+    const ev = await run("Run 2161 &#8211; The Hunter&#8217;s Inn, Romsey SO51 7NW", {
+      venue: { venue: "Hunter&#8217;s Inn" },
+    });
+    expect(ev.runNumber).toBe(2161);
+    expect(ev.title).toBeUndefined();
+    expect(ev.location).toBe("The Hunter’s Inn, Romsey SO51 7NW");
+  });
+
+  it("no venue and no postcode: segment becomes the location", async () => {
+    const ev = await run("Run 2163 &#8211; The Brigadier Gerard, Horton Heath");
+    expect(ev.title).toBeUndefined();
+    expect(ev.location).toBe("The Brigadier Gerard, Horton Heath");
+  });
+
+  it("TBC segment: no title and no location", async () => {
+    const ev = await run("Run 2167 – TBC");
+    expect(ev.runNumber).toBe(2167);
+    expect(ev.title).toBeUndefined();
+    expect(ev.location).toBeUndefined();
+  });
+
+  it("venue present, no postcode: keeps the segment as a theme title", async () => {
+    const ev = await run("Run 2166 &#8211; New Year&#8217;s Day, Red Dress run", {
+      venue: { venue: "King Alfred Statue", city: "Winchester", address: "The Broadway" },
+    });
+    expect(ev.runNumber).toBe(2166);
+    expect(ev.title).toBe("New Year’s Day, Red Dress run");
+    expect(ev.location).toBe("The Broadway, Winchester");
+  });
+
+  it("hyphen and em dash separators parse the same", async () => {
+    expect((await run("Run 2170 - Some Pub, Alton GU34 1AA")).runNumber).toBe(2170);
+    expect((await run("Run 2171 — Some Pub, Alton GU34 1AA")).location).toBe("Some Pub, Alton GU34 1AA");
+  });
+
+  it("a title that is not 'Run N – …' passes through untouched", async () => {
+    const ev = await run("Christmas Party");
+    expect(ev.title).toBe("Christmas Party");
+    expect(ev.runNumber).toBeUndefined();
+  });
+
+  it("cleans the schedule-block noise out of the description", async () => {
+    const ev = await run("Run 2165 – Winchester Tennis Club, Bereweeke Road, Winchester SO22 6AN", {
+      description:
+        "<p>@</p>\n\n<p>On On is at 6:45pm &#8211; ish</p>\n\n<p>The MOGs</p>\n\n<p>Add to calendar</p>\n<p>Google Calendar</p>\n<p>iCalendar</p>",
+      organizer: [{ organizer: "The MOGs" }],
+    });
+    expect(ev.description).toBe("On On is at 6:45pm \u2013 ish");
+    expect(ev.hares).toBe("The MOGs");
+  });
+
+  it("leaves the description undefined when only noise and the organizer echo remain", async () => {
+    const ev = await run("Run 2164 – The Steam Town Brewery, Eastleigh", {
+      description: "<p>@</p>\n<p>Piggy Front</p>\n<p>Add to calendar</p>\n<p>Outlook Live</p>",
+      organizer: [{ organizer: "Piggy Front" }],
+    });
+    expect(ev.description).toBeUndefined();
+  });
+
+  it("is inert without the flags: existing sources keep title, location and #NNN run numbers", async () => {
+    const plain = { tribeEvents: true, kennelTag: "dh3", upcomingOnly: true, runNumberFromTitle: true };
+    const ev = await run("Run 2159 &#8211; The Golden Lion SO23 0JZ", { venue: { venue: "The Golden Lion" } }, plain);
+    expect(ev.title).toBe("Run 2159 – The Golden Lion SO23 0JZ");
+    expect(ev.location).toBe("The Golden Lion");
+    expect(ev.runNumber).toBeUndefined();
+    expect((await run("Dayton H3 #1670/ SCH4 #1456", {}, plain)).runNumber).toBe(1670);
+  });
+});
