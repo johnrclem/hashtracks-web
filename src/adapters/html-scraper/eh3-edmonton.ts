@@ -213,6 +213,7 @@ export function parseEh3EventBlock(
 
   // Parse remaining lines for fields
   let hares: string | undefined;
+  let haresFromLabel = false;
   let location: string | undefined;
   let locationUrl: string | undefined;
   let startTime: string | undefined;
@@ -237,12 +238,18 @@ export function parseEh3EventBlock(
       }
     }
 
-    // Field extraction. DivaH3 (#1178) labels the hare row "Hostess and hare:"
-    // rather than "Hare(s):" — accept hostess/host variants so the hare isn't
-    // dropped. Order: try the explicit hare labels first, then the hostess forms.
-    const h = extractField(line, "Hares?", "Hare", "Hostess(?: and hare)?", "Host");
-    // Last value wins here: OSH3 lists "Hostess:" before "Hares:", and the hare is wanted.
-    if (h) { hares = h; continue; }
+    // Field extraction. The first "Hare(s):" line wins, so a later one absorbed
+    // from the text after the run can't replace it. DivaH3 (#1178) labels the
+    // hare row "Hostess and hare:", so the hostess/host forms fill in only while
+    // no "Hare(s):" line has been seen: OSH3 lists "Hostess:" before "Hares:".
+    const hareLine = extractField(line, "Hares?");
+    if (hareLine) {
+      if (!haresFromLabel) hares = hareLine;
+      haresFromLabel = true;
+      continue;
+    }
+    const hostLine = extractField(line, "Hostess(?: and hare)?", "Host");
+    if (hostLine) { if (!haresFromLabel) hares ??= hostLine; continue; }
 
     // Scribe credit (#1046) — no typed column, so fold into the description.
     const scribe = extractField(line, "Scribe");

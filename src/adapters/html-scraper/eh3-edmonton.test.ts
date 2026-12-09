@@ -243,6 +243,17 @@ describe("parseEh3EventBlock", () => {
       expect(result!.location).toBe("437 Butchart Drive");
       expect(result!.hares).toBe("Smurf and the Smurphettes");
     });
+
+    it("keeps the first Hares line over a later one absorbed from the text after the run", () => {
+      const lines = [
+        "OSH3 #1061 – Frenchie's Annual Cheap Champagne Birthday Run",
+        "Sunday, March 22, 2026, at 2 PM",
+        "Hares: Smurf and the Smurphettes",
+        "Hostess: Passion Pit",
+        "Hares: Volunteers for next month",
+      ];
+      expect(parseEh3EventBlock(lines, "osh3-ab", "14:00")?.hares).toBe("Smurf and the Smurphettes");
+    });
   });
 
   describe("EFMH3 (efmh3)", () => {
