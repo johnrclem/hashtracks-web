@@ -6364,6 +6364,10 @@ export const SOURCES = [
         // (#1739). Anchored exact-title match so it can never shadow a real
         // trail; broaden only if other OOO variants appear in prod.
         silentlySkipPatterns: [{ pattern: String.raw`^LYNNE\s+OFF$`, field: "title" }],
+        // #3126 — the Saturday descriptions are a Hares / What / Type / Length / Beer Stops /
+        // Friendliness / What to Bring / On After template; read Type, Length, Friendliness
+        // and On After into the event columns (the description stays whole).
+        readTemplateFields: true,
       },
       kennelCodes: ["abqh3"],
     },

@@ -7,6 +7,7 @@ import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
 import { localDateTimeInZone } from "@/lib/timezone";
 import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares, stripLeadingHareLabel } from "../hare-extraction";
+import { extractTemplateFields } from "./template-fields";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
 
 /**
@@ -1143,6 +1144,12 @@ interface CalendarSourceConfig {
    *  the venue from the title, and keep a LOCATION that equals the title. */
   titleLocationFillOnly?: boolean;
   /**
+   * ABQ H3 (#3126): read the description's `Type / Length / Friendliness / On After` template
+   * lines into trailType, trail length, difficulty, dogFriendly and onAfter. Opt-in, so no
+   * other calendar's fingerprints move. Rules in `./template-fields.ts`.
+   */
+  readTemplateFields?: boolean;
+  /**
    * When true, the `titleHarePattern` span is stripped from the title even when
    * the canonical hare came from the description (#1884 MH3-Mpls: title
    * "MH3 #1984 - B Knuckles" + description "Hare : Butt Knuckles" — keep the
@@ -2097,6 +2104,9 @@ export function buildRawEventFromGCalItem(
   // not stored as display location. resolveCoords handles URL → address resolution.
   const locationIsUrl = location && URL_PREFIX_RE.test(location);
   const cost = rawDescription ? extractCostFromDescription(rawDescription) : undefined;
+  const templateFields = sourceConfig?.readTemplateFields === true && rawDescription
+    ? extractTemplateFields(rawDescription)
+    : undefined;
   // #1761 — a run number promoted from a placeholder summary's description
   // header overrides the cleared placeholder (extractRunNumber returns null
   // for "#?"). Otherwise fall back to the normal summary/description scan.
@@ -2243,6 +2253,9 @@ export function buildRawEventFromGCalItem(
     // stable (fingerprint.ts only tokenizes endDate when present).
     ...(endDate ? { endDate } : {}),
     cost,
+    // Gated on the source opting in, and per label inside: a calendar that does not
+    // read the template (or an event without these lines) keeps its fingerprint.
+    ...templateFields,
     sourceUrl: item.htmlLink,
     // Gated so one-off events never carry the key (stable fingerprint + rawData).
     ...(item.recurringEventId ? { recurringSeriesId: item.recurringEventId } : {}),
