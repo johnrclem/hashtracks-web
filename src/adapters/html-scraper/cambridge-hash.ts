@@ -181,6 +181,23 @@ function renderPage(url: string, waitFor: string): Promise<string> {
   return browserRender({ url, waitFor, timezoneId: "Europe/London", timeout: 30000 });
 }
 
+/**
+ * Render /calendar. Waiting on the table means a populated page is never read
+ * half-loaded. With nothing to list the table may be absent, so on failure a
+ * page that shows its "Future events." heading and no table counts as empty.
+ */
+async function renderCalendar(url: string): Promise<string> {
+  try {
+    return await renderPage(url, "main table.cse-table");
+  } catch (tableError) {
+    const html = await renderPage(url, "main h3").catch(() => "");
+    const $ = cheerio.load(html);
+    const loaded = $("main table.cse-table").length > 0 || clean($("main h3").text()).includes("Future events");
+    if (!loaded) throw tableError;
+    return html;
+  }
+}
+
 export class CambridgeHashAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -214,7 +231,7 @@ export class CambridgeHashAdapter implements SourceAdapter {
     const errors: string[] = [];
     let errorDetails: ScrapeResult["errorDetails"];
     try {
-      const page = parseCambridgeCalendar(await renderPage(calendarUrl, "main table.cse-table"), calendarUrl);
+      const page = parseCambridgeCalendar(await renderCalendar(calendarUrl), calendarUrl);
       calendar = page.events;
       if (page.unreadableRows > 0) {
         errors.push(`Cambridge H3: ${page.unreadableRows} unreadable calendar row(s) at ${calendarUrl}`);

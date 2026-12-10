@@ -219,4 +219,28 @@ describe("CambridgeHashAdapter.fetch", () => {
     expect(result.errors).toEqual([]);
     expect(result.events.flatMap((e) => e.title ?? [])).toEqual(["Quiz Night"]);
   });
+
+  /** The table wait times out; the heading wait returns `page`. */
+  function mockCalendarWithoutTable(page: string): void {
+    mockedRender.mockImplementation(async ({ url, waitFor }) => {
+      if (url !== CALENDAR_URL) return RENDERED_HTML;
+      if (waitFor === "main table.cse-table") throw new Error("selector timeout");
+      return page;
+    });
+  }
+
+  it("treats a loaded calendar page with no table as no events, not a failure", async () => {
+    mockCalendarWithoutTable("<main><h1>Calendar</h1><h3>Future events.</h3></main>");
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(3);
+    expect(mockedRender).toHaveBeenLastCalledWith(expect.objectContaining({ url: CALENDAR_URL, waitFor: "main h3" }));
+  });
+
+  it("fails when the calendar page has neither the table nor its heading", async () => {
+    mockCalendarWithoutTable("<main><h3>Something went wrong</h3></main>");
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(result.events).toHaveLength(3);
+    expect(result.errors).toEqual([expect.stringMatching(/Calendar render failed.*selector timeout/)]);
+  });
 });
