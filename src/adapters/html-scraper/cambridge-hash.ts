@@ -13,12 +13,17 @@
  * The year comes from the preceding month header. Undecided venues render as
  * "TBD , Anywhere, CB1 2JW" (a generic Cambridge postcode) and are dropped.
  * Venue phone numbers are never emitted.
+ *
+ * Kennel socials (e.g. a dinner dance) are listed only on /calendar, a
+ * Date | Venue | Event table of future events. The "Venue" cell is the event's
+ * name. The "Event" cell can repeat a trail's run number ("Run 2500"), so it
+ * is ignored, and a row on a trail's date is dropped in favour of the trail.
  */
 
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { buildDateWindow, MONTHS } from "../utils";
+import { buildDateWindow, chronoParseDate, MONTHS } from "../utils";
 import { browserRender } from "@/lib/browser-render";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 
@@ -129,6 +134,27 @@ export function parseCambridgeRunList(html: string, sourceUrl = DEFAULT_URL): Ra
   return events;
 }
 
+/** Parse the rendered /calendar table into untimed, unnumbered events. */
+export function parseCambridgeCalendar(html: string, sourceUrl: string): RawEventData[] {
+  const $ = cheerio.load(html);
+  const events: RawEventData[] = [];
+  $("main table.cse-table tbody tr").each((_i, row) => {
+    const [dateText, title] = $(row)
+      .children("td")
+      .map((_j, cell) => clean($(cell).text()))
+      .get();
+    if (!dateText || !title) return;
+    const date = chronoParseDate(dateText, "en-GB", undefined, { requireCertainDate: true });
+    if (!date) return;
+    events.push({ date, kennelTags: [KENNEL_TAG], title, sourceUrl });
+  });
+  return events;
+}
+
+function renderPage(url: string, waitFor: string): Promise<string> {
+  return browserRender({ url, waitFor, timezoneId: "Europe/London", timeout: 30000 });
+}
+
 export class CambridgeHashAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -137,7 +163,7 @@ export class CambridgeHashAdapter implements SourceAdapter {
     const fetchStart = Date.now();
     let html: string;
     try {
-      html = await browserRender({ url, waitFor: ".RunList", timezoneId: "Europe/London", timeout: 30000 });
+      html = await renderPage(url, ".RunList");
     } catch (err) {
       const message = `Browser render failed: ${err}`;
       return { events: [], errors: [message], errorDetails: { fetch: [{ url, message }] } };
@@ -155,17 +181,39 @@ export class CambridgeHashAdapter implements SourceAdapter {
       };
     }
 
+    // A calendar failure keeps the trails; the error also stops reconcile from
+    // cancelling socials that this scrape couldn't see.
+    const calendarUrl = new URL("/calendar", url).href;
+    let calendar: RawEventData[] = [];
+    const errors: string[] = [];
+    let errorDetails: ScrapeResult["errorDetails"];
+    try {
+      calendar = parseCambridgeCalendar(await renderPage(calendarUrl, "main table.cse-table"), calendarUrl);
+    } catch (err) {
+      const message = `Calendar render failed: ${err}`;
+      errors.push(message);
+      errorDetails = { fetch: [{ url: calendarUrl, message }] };
+    }
+    const runDates = new Set(parsed.map((e) => e.date));
+    const socials = calendar.filter((e) => !runDates.has(e.date));
+
     const { minDate, maxDate } = buildDateWindow(options?.days ?? 90);
-    const events = parsed.filter((e) => {
+    const events = [...parsed, ...socials].filter((e) => {
       const d = new Date(`${e.date}T12:00:00Z`);
       return d >= minDate && d <= maxDate;
     });
 
     return {
       events,
-      errors: [],
+      errors,
+      errorDetails,
       structureHash,
-      diagnosticContext: { runsParsed: parsed.length, eventsInWindow: events.length, fetchDurationMs },
+      diagnosticContext: {
+        runsParsed: parsed.length,
+        calendarRowsParsed: calendar.length,
+        eventsInWindow: events.length,
+        fetchDurationMs,
+      },
     };
   }
 }

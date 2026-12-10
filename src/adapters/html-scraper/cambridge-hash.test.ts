@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Source } from "@/generated/prisma/client";
-import { CambridgeHashAdapter, coordsFromDestination, parseCambridgeRunList, splitVenue } from "./cambridge-hash";
+import {
+  CambridgeHashAdapter,
+  coordsFromDestination,
+  parseCambridgeCalendar,
+  parseCambridgeRunList,
+  splitVenue,
+} from "./cambridge-hash";
 
 vi.mock("@/lib/browser-render", () => ({ browserRender: vi.fn() }));
 vi.mock("@/pipeline/structure-hash", () => ({ generateStructureHash: vi.fn(() => "mock-hash-cambridge") }));
@@ -16,6 +22,27 @@ const RENDERED_HTML = readFileSync(
   path.join(__dirname, "fixtures/cambridge-runlist-rendered-2026-11-05.html.fixture"),
   "utf8",
 );
+
+// Real browser-rendered <main> of https://www.ch3.co.uk/calendar, 2026-12-10
+// (event-edit modal removed).
+const CALENDAR_HTML = readFileSync(
+  path.join(__dirname, "fixtures/cambridge-calendar-rendered-2026-12-10.html.fixture"),
+  "utf8",
+);
+const CALENDAR_URL = "https://www.ch3.co.uk/calendar";
+
+function calendarWithRows(rows: string): string {
+  return `<main><table class="cse-table"><tbody>${rows}</tbody></table></main>`;
+}
+
+/** Serve the homepage and /calendar renders by URL. */
+function mockPages(calendar: string | Error, home = RENDERED_HTML): void {
+  mockedRender.mockImplementation(async ({ url }) => {
+    if (url !== CALENDAR_URL) return home;
+    if (calendar instanceof Error) throw calendar;
+    return calendar;
+  });
+}
 
 function makeSource(): Source {
   return {
@@ -77,6 +104,26 @@ describe("parseCambridgeRunList", () => {
   });
 });
 
+describe("parseCambridgeCalendar", () => {
+  it("reads a social from the real calendar table, without run number or start time", () => {
+    expect(parseCambridgeCalendar(CALENDAR_HTML, CALENDAR_URL)).toEqual([
+      {
+        date: "2026-12-11",
+        kennelTags: ["cambridge-h3"],
+        title: "Girton College - Dinner Dance",
+        sourceUrl: CALENDAR_URL,
+      },
+    ]);
+  });
+
+  it("skips rows with no parseable date or no event name", () => {
+    const html = calendarWithRows(
+      "<tr><td>TBC</td><td>Summer BBQ</td><td></td></tr><tr><td>Fri, 11 Dec 2026</td><td> </td><td></td></tr>",
+    );
+    expect(parseCambridgeCalendar(html, CALENDAR_URL)).toEqual([]);
+  });
+});
+
 describe("CambridgeHashAdapter.fetch", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -86,7 +133,7 @@ describe("CambridgeHashAdapter.fetch", () => {
   afterEach(() => vi.useRealTimers());
 
   it("renders with the Blazor wait selector and London timezone", async () => {
-    mockedRender.mockResolvedValue(RENDERED_HTML);
+    mockPages(calendarWithRows(""));
     const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
     expect(mockedRender).toHaveBeenCalledWith(
       expect.objectContaining({ url: "https://www.ch3.co.uk/", waitFor: ".RunList", timezoneId: "Europe/London" }),
@@ -106,5 +153,33 @@ describe("CambridgeHashAdapter.fetch", () => {
     mockedRender.mockRejectedValue(new Error("timeout"));
     const result = await new CambridgeHashAdapter().fetch(makeSource());
     expect(result.errors[0]).toMatch(/Browser render failed/);
+  });
+
+  it("appends calendar events to the homepage runs", async () => {
+    mockPages(CALENDAR_HTML);
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(mockedRender).toHaveBeenCalledWith(
+      expect.objectContaining({ url: CALENDAR_URL, waitFor: "main table.cse-table" }),
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(4);
+    expect(result.events.at(-1)).toMatchObject({ date: "2026-12-11", title: "Girton College - Dinner Dance" });
+  });
+
+  it("prefers the homepage run when a calendar row shares its date", async () => {
+    mockPages(calendarWithRows("<tr><td>Sun, 22 Nov 2026</td><td>Hoops</td><td>Run 2500</td></tr>"));
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(result.events).toHaveLength(3);
+    expect(result.events.filter((e) => e.date === "2026-11-22")).toEqual([
+      expect.objectContaining({ runNumber: 2500 }),
+    ]);
+  });
+
+  it("keeps the homepage runs and reports an error when the calendar render fails", async () => {
+    mockPages(new Error("timeout"));
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(result.events).toHaveLength(3);
+    expect(result.errors).toEqual([expect.stringMatching(/Calendar render failed/)]);
+    expect(result.errorDetails?.fetch?.[0].url).toBe(CALENDAR_URL);
   });
 });
