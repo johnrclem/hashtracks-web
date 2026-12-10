@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents } from "./adapter";
+import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents, stripSentencePeriod, extractMeetupDescriptionLocation } from "./adapter";
 import { compilePatterns, normalizeDescriptionKey } from "../utils";
 import { SOURCES } from "../../../prisma/seed-data/sources";
 import type { Source } from "@/generated/prisma/client";
@@ -2532,3 +2532,199 @@ describe("apolloEventsToRawEvents — skipTitlePatterns + routing (#2413 Richmon
     expect(out.events).toHaveLength(1);
   });
 });
+
+describe("hare labels with no hare named (#3271)", () => {
+  it("an empty description label still yields to a title hare", () => {
+    const ev = {
+      __typename: "Event",
+      id: "t",
+      title: "Trail 2578, hare: Salty",
+      dateTime: "2026-10-31T14:00:00-04:00",
+      description: "Hare:\nTime: 2 pm",
+    };
+    expect(buildRawEventFromApollo(ev, {}, "feh3").hares).toBe("Salty");
+  });
+
+  it("a sign-up link under an empty label is not a field label", () => {
+    expect(extractHaresFromMeetupDescription("Hare:\nhttps://signup.example/hare")).toBeUndefined();
+  });
+
+  it("returns null for an empty 'Hare:' label followed by the next field", () => {
+    expect(extractHaresFromMeetupDescription("Trail # 1255\n\nHare:\n\nTime: 2 pm show, 2:30 Hare Away\n\nLocation: TBD"))
+      .toBeNull();
+  });
+
+  it("finds the empty label after a long group blurb (Charlotte H3)", () => {
+    const blurb = Array.from({ length: 8 }, (_, i) => `Blurb paragraph ${i} about trails and Hares on the run.`).join("\n\n");
+    expect(extractHaresFromMeetupDescription(`${blurb}\n\nHare:\n\nTime: 2 pm show, 2:30 Hare Away`)).toBeNull();
+  });
+
+  it("reads emoji-prefixed labels (Paris H3)", () => {
+    expect(extractHaresFromMeetupDescription("Description to come!\n\n🐰 Hares :\n👣 Trail: A-to-B trail, no bag drop"))
+      .toBeNull();
+    expect(extractHaresFromMeetupDescription("🐰 Hare(s) :\n👣 Trail: A-to-B trail")).toBeNull();
+    expect(extractHaresFromMeetupDescription("Description to come!\n\n🐰 Hares : Gasbag\n👣 Trail: A-to-B trail"))
+      .toBe("Gasbag");
+  });
+
+  it("never reads the next line as the hare", () => {
+    expect(extractHaresFromMeetupDescription("Instructions from the hare:\nIt’s on SATURDAY (not Sunday) 19th September"))
+      .toBeUndefined();
+  });
+
+  it("leaves an empty label followed by plain text undecided", () => {
+    expect(extractHaresFromMeetupDescription("Hare:\nAlice and Bob")).toBeUndefined();
+  });
+
+  it("clears the event's hares through buildRawEventFromApollo", () => {
+    const ev = {
+      __typename: "Event",
+      id: "1255",
+      title: "Charlotte H3 Trail #1255 - Elections!!",
+      dateTime: "2027-01-09T14:00:00-05:00",
+      description: "**Trail # 1255**\n\n**Hare:**\n\n**Time: 2 pm show, 2:30 Hare Away**",
+    };
+    expect(buildRawEventFromApollo(ev, {}, "ch3-nc").hares).toBeNull();
+  });
+});
+
+describe("stripSentencePeriod (#3236)", () => {
+  it("drops a sentence-ending period", () => {
+    expect(stripSentencePeriod("Loskar.")).toBe("Loskar");
+    expect(stripSentencePeriod("A-to-A run.")).toBe("A-to-A run");
+  });
+
+  it("keeps a period that belongs to the last word", () => {
+    expect(stripSentencePeriod("Mike B.")).toBe("Mike B.");
+    expect(stripSentencePeriod("Choosy Mom and Jr.")).toBe("Choosy Mom and Jr.");
+    expect(stripSentencePeriod("Hwy U.S.")).toBe("Hwy U.S.");
+    expect(stripSentencePeriod("More to come...")).toBe("More to come...");
+    expect(stripSentencePeriod("Loskar")).toBe("Loskar");
+  });
+
+  it("applies to the hares and trail type of a Basel announcement", () => {
+    const ev = {
+      __typename: "Event",
+      id: "397",
+      title: "Basel Boxing Day Hash",
+      dateTime: "2026-12-26T14:00:00+01:00",
+      description: "* **Trail:** A-to-A run.\n* **Hare:** Loskar.",
+    };
+    const out = buildRawEventFromApollo(ev, {}, "bsh3-ch");
+    expect(out.hares).toBe("Loskar");
+    expect(out.trailType).toBe("A-to-A run");
+  });
+});
+
+describe("extractMeetupTrailType placeholders (#3278)", () => {
+  it("trail type 'A to B.' loses its period", () => {
+    expect(extractMeetupTrailType("Trail: A to B.")).toBe("A to B");
+  });
+
+  it("returns null for a TBD trail type", () => {
+    expect(extractMeetupTrailType("**Trail Type: TBD**")).toBeNull();
+    expect(extractMeetupTrailType("Trail type: TBA")).toBeNull();
+  });
+
+  it("still returns undefined with no label", () => {
+    expect(extractMeetupTrailType("Hare: Alice")).toBeUndefined();
+  });
+});
+
+describe("resolveVenue — street spelled two ways (#3345)", () => {
+  it("drops a venue name that repeats the address's street line", () => {
+    const venue = { name: "1481 U.S. 17", address: "1481 US-17, Mt Pleasant, SC 29464, USA", city: "Mount Pleasant", state: "SC" };
+    expect(resolveVenue({}, venue).location).toBe("1481 US-17, Mt Pleasant, SC 29464, USA");
+  });
+
+  it("matches abbreviated street words", () => {
+    const venue = { name: "206 South Church Street", address: "206 S Church St, Charlotte, NC 28202, USA", city: "Charlotte", state: "NC" };
+    expect(resolveVenue({}, venue).location).toBe("206 S Church St, Charlotte, NC 28202, USA");
+  });
+
+  it("does not repeat a city the address already names in short form", () => {
+    const venue = { name: "Fort Palmetto Park", address: "2213 N Palmetto Fort Dr, Mt Pleasant, SC 29466, USA", city: "Mount Pleasant", state: "SC" };
+    expect(resolveVenue({}, venue).location).toBe("Fort Palmetto Park, 2213 N Palmetto Fort Dr, Mt Pleasant, SC 29466, USA");
+  });
+
+  it("keeps a venue name that differs from the street line", () => {
+    const venue = { name: "Shem Creek Bar", address: "Shem Creek Boardwalk, Mt Pleasant, SC 29464, USA", city: "Mount Pleasant", state: "SC" };
+    expect(resolveVenue({}, venue).location).toBe("Shem Creek Bar, Shem Creek Boardwalk, Mt Pleasant, SC 29464, USA");
+  });
+});
+
+describe("location from the description when Meetup has no venue (#3272)", () => {
+  it("online meeting text is not a location", () => {
+    expect(extractMeetupDescriptionLocation("Location: Zoom (link below)")).toBeUndefined();
+  });
+
+  const hallowzombween =
+    "Trail # 1252\nTheme: Zombie AlpacaLips\nHare: LeoharDead\nLocation: Reedy Creek Nature Center\n\nParking Lot area #6\n2986 ROCKY RIVER RD, Charlotte, NC 28215\nHash Cash: $10";
+
+  it("reads the Location line and the street line under it", () => {
+    expect(extractMeetupDescriptionLocation(hallowzombween))
+      .toBe("Reedy Creek Nature Center, 2986 ROCKY RIVER RD, Charlotte, NC 28215");
+  });
+
+  it("stops looking for a street line at the next label", () => {
+    expect(extractMeetupDescriptionLocation("**Location: Ignite Brewing**\nHash Cash: $5\n600 W Tuscarawas Ave"))
+      .toBe("Ignite Brewing");
+  });
+
+  it("gives nothing for a placeholder or a missing label", () => {
+    expect(extractMeetupDescriptionLocation("**Location: TBD**\n**Shiggy: TBD**")).toBeUndefined();
+    expect(extractMeetupDescriptionLocation("Hare: Alice")).toBeUndefined();
+    expect(extractMeetupDescriptionLocation(undefined)).toBeUndefined();
+  });
+
+  it("replaces the 'Online event' venue but never a real one", () => {
+    const state = {
+      "Venue:1": { __typename: "Venue", name: "Online event", address: "", city: "", state: "" },
+      "Venue:2": { __typename: "Venue", name: "Surf Inn", address: "3549 N Sharon Amity Rd", city: "Charlotte", state: "NC" },
+    };
+    const base = { __typename: "Event", title: "Trail #1252", dateTime: "2026-10-31T14:00:00-04:00", description: hallowzombween };
+    expect(buildRawEventFromApollo({ ...base, id: "a", venue: { __ref: "Venue:1" } }, state, "ch3-nc").location)
+      .toBe("Reedy Creek Nature Center, 2986 ROCKY RIVER RD, Charlotte, NC 28215");
+    expect(buildRawEventFromApollo({ ...base, id: "b", venue: { __ref: "Venue:2" } }, state, "ch3-nc").location)
+      .toBe("Surf Inn, 3549 N Sharon Amity Rd, Charlotte, NC");
+    expect(buildRawEventFromApollo({ ...base, id: "c", description: "Hare: Alice" }, state, "ch3-nc").location)
+      .toBeUndefined();
+  });
+});
+
+describe("apolloEventsToRawEvents — farewell words in a trail theme (#3343)", () => {
+  const ev = (id: string, title: string, description?: string) => ({
+    __typename: "Event",
+    id,
+    title,
+    description,
+    dateTime: "2026-08-08T16:00:00-04:00",
+    status: "PUBLISHED",
+  });
+  const config = { groupUrlname: "charlestonheretics", kennelTag: "chh3" };
+
+  it("keeps a trail whose theme is a farewell word when it names hares", () => {
+    const out = apolloEventsToRawEvents(
+      [ev("1", "Heretics Trail - Irish Goodbye", "Hare - C My A\nTheme: Irish Goodbye\n4pm show, 4:30pm go")],
+      {},
+      config,
+    );
+    expect(out.adminNoticeSkipped).toBe(0);
+    expect(out.events).toHaveLength(1);
+    expect(out.events[0].hares).toBe("C My A");
+  });
+
+  it("still drops a farewell post with no hash signal", () => {
+    const out = apolloEventsToRawEvents([ev("2", "Goodbye from the organisers", "Thanks for all the fun.")], {}, config);
+    expect(out.adminNoticeSkipped).toBe(1);
+    expect(out.adminNoticeTitles).toEqual(["Goodbye from the organisers"]);
+    expect(out.events).toHaveLength(0);
+  });
+
+  it("still drops a platform-departure post even with a hare line", () => {
+    const out = apolloEventsToRawEvents([ev("3", "We are leaving Meetup - farewell", "Hare: Alice")], {}, config);
+    expect(out.adminNoticeSkipped).toBe(1);
+    expect(out.events).toHaveLength(0);
+  });
+});
+

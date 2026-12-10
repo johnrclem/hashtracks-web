@@ -83,7 +83,8 @@ function extractDateParts(dateLine) {
 
 function normalizeLocation(rawLocation) {
   const collapsed = rawLocation.replace(/\s+/g, " ").trim();
-  if (!collapsed || collapsed === "·") return null;
+  // #3277: Meetup's card text for an event with no venue is not a place.
+  if (!collapsed || collapsed === "·" || /^location not specified yet$/i.test(collapsed)) return null;
 
   const withoutMapsUrl = collapsed.replace(
     /^https?:\/\/(?:(?:goo\.gl\/maps|maps\.app\.goo\.gl|maps\.google\.com|www\.google\.com\/maps)[^\s,]*)\s*,?\s*/i,
