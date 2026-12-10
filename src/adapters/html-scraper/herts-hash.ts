@@ -28,8 +28,15 @@ import { hasAnyErrors } from "../types";
 import { fetchHTMLPage, buildDateWindow } from "../utils";
 import { parseHrsTime, isPlaceholderCell } from "./legacy-frontpage-utils";
 
-const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})/i;
+// "2250-52" and "2288/89" are weekends of several runs; the first number is the run.
+const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})(?:\s*[-/]\s*\d{1,2}\b)?/i;
 const DATE_RE = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** "8th", "19th December", "Friday 10th": the first day-of-month in a text date. */
+const TEXT_DAY_RE = /\b(\d{1,2})(?:st|nd|rd|th)\b/i;
+const MONTH_NAME_RE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
+/** Run-cell notes that are booking status, not a run name. */
+const STATUS_NOTE_RE = /^(?:fully booked|sold out|cancelled)!*$/i;
 const UK_POSTCODE_RE = /[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}/i;
 const CELL_LINE_BREAK = "\uE000"; // Private-use marker, survives whitespace collapsing.
 
@@ -68,21 +75,80 @@ function cellLines(cell: string | undefined): string[] {
     .filter((line) => line && !isPlaceholderCell(line) && !isNoiseLine(line));
 }
 
-/** Parse a single hareline `<tr>`'s cell texts into a RawEventData, or null to skip the row. */
-export function parseHertsRow(cells: string[], hrefs: (string | undefined)[]): RawEventData | null {
+/** The run before this row on the page, used to read text dates and typo'd run numbers. */
+export interface HertsPrevRow {
+  date: string;
+  runNumber: number;
+}
+
+/**
+ * A year-less text date ("Sat 6th February", "Friday 8th -Sunday 10th
+ * January", "Friday 10th Sunday 12th"): its first day, in the named month or,
+ * with no month, the previous row's month (the next one if the day is
+ * earlier), in the first year on or after the previous row's date (#2987).
+ */
+function textDate(cell: string, prev: HertsPrevRow | undefined): string | null {
+  const day = TEXT_DAY_RE.exec(cell);
+  if (!day || !prev) return null;
+  const prevYear = Number(prev.date.slice(0, 4));
+  const prevMonth = Number(prev.date.slice(5, 7));
+  const prevDay = Number(prev.date.slice(8, 10));
+  const named = MONTH_NAME_RE.exec(cell);
+  const dayNum = Number(day[1]);
+  let month = named ? MONTHS.indexOf(named[1].toLowerCase()) + 1 : prevMonth;
+  if (!named && dayNum < prevDay) month++;
+  // Earlier in the year than the row before means the next year.
+  const year = month > 12 || month * 100 + dayNum < prevMonth * 100 + prevDay ? prevYear + 1 : prevYear;
+  return toUtcNoon(dayNum, month > 12 ? 1 : month, year);
+}
+
+/**
+ * A run number with a stray digit ("22567" between 2256 and 2258) is the
+ * previous run + 1 when dropping one digit gives exactly that (#2987).
+ */
+function fixRunTypo(runNumber: number, prev: HertsPrevRow | undefined): number {
+  if (!prev || runNumber < prev.runNumber * 5) return runNumber;
+  const digits = String(runNumber);
+  for (let i = 0; i < digits.length; i++) {
+    const candidate = Number(digits.slice(0, i) + digits.slice(i + 1));
+    if (candidate === prev.runNumber + 1) return candidate;
+  }
+  return runNumber;
+}
+
+/** The run name after "Herts H 3 <run>" in the run cell ("LASCAUX CAVEMAN TRAIL!"), if any (#2988). */
+function runCellTitle(cell: string, runMatch: RegExpExecArray): string | undefined {
+  const rest = cell.slice(runMatch.index + runMatch[0].length)
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line && !STATUS_NOTE_RE.test(line))
+    .join(" ");
+  return rest || undefined;
+}
+
+/**
+ * Parse a single hareline `<tr>`'s cell texts into a RawEventData, or null to
+ * skip the row. `prev` is the Herts run on the row before, for text dates.
+ */
+export function parseHertsRow(
+  cells: string[],
+  hrefs: (string | undefined)[],
+  prev?: HertsPrevRow,
+): RawEventData | null {
   if (cells.length < 7) return null;
 
   const runMatch = RUN_RE.exec(cells[0] ?? "");
   if (!runMatch) return null; // F.U.K Full Moon H3 / one-off social rows — not ours
-  const runNumber = Number.parseInt(runMatch[1], 10);
+  const runNumber = fixRunTypo(Number.parseInt(runMatch[1], 10), prev);
 
   const dateMatch = DATE_RE.exec(cells[1] ?? "");
-  if (!dateMatch) return null;
-  const date = toUtcNoon(
-    Number.parseInt(dateMatch[1], 10),
-    Number.parseInt(dateMatch[2], 10),
-    Number.parseInt(dateMatch[3], 10),
-  );
+  const date = dateMatch
+    ? toUtcNoon(
+      Number.parseInt(dateMatch[1], 10),
+      Number.parseInt(dateMatch[2], 10),
+      Number.parseInt(dateMatch[3], 10),
+    )
+    : textDate(cells[1] ?? "", prev);
   if (!date) return null;
 
   const startTime = parseHrsTime(cells[2]);
@@ -104,10 +170,12 @@ export function parseHertsRow(cells: string[], hrefs: (string | undefined)[]): R
     date,
     kennelTags: ["herts-h3"],
     runNumber,
+    title: runCellTitle(cells[0] ?? "", runMatch),
     startTime,
     hares,
-    location,
-    locationStreet,
+    // null (not undefined) so a venue or street now "TBC" clears an old value (#2986).
+    location: location ?? null,
+    locationStreet: locationStreet ?? null,
     // null (not undefined) so a note removed from the page clears on the event.
     description: notes.length > 0 ? notes.join(" ") : null,
     // what3words is not a Maps URL — never set locationUrl from it.
@@ -133,6 +201,7 @@ export class HertsHashAdapter implements SourceAdapter {
 
     const rows = $("table tr");
     let herts = 0;
+    let prev: HertsPrevRow | undefined;
 
     rows.each((i, el) => {
       const $row = $(el);
@@ -151,9 +220,10 @@ export class HertsHashAdapter implements SourceAdapter {
       if (cells.length === 0) return;
 
       try {
-        const event = parseHertsRow(cells, hrefs);
+        const event = parseHertsRow(cells, hrefs, prev);
         if (!event) return;
         herts++;
+        prev = { date: event.date, runNumber: event.runNumber ?? prev?.runNumber ?? 0 };
         const eventDate = new Date(event.date + "T12:00:00Z");
         if (eventDate < minDate || eventDate > maxDate) return;
         events.push(event);
