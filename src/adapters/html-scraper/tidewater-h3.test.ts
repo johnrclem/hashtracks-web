@@ -474,6 +474,20 @@ describe("TidewaterH3Adapter.fetch", () => {
     expect(campout.description).not.toMatch(/Shiggy:/);
   });
 
+  // The June card ends ShiggyFest on Sunday, August 16 at 11:00 AM.
+  it.each([
+    ["a later day with no time", "Monday, August 17, 2026", "2026-08-17", null],
+    ["the day it starts", "Friday, August 14, 2026 9:00 PM", "", "21:00"],
+    ["nothing readable", "Late", "2026-08-16", "11:00"],
+  ])("replaces both halves of the card's end when the page's End gives %s", async (_label, end, endDate, endTime) => {
+    mockByUrl({ campoutHtml: field("End", end) + field("Length", "All weekend") });
+    const { campout } = await fetchShiggyfest();
+
+    expect([campout.endDate, campout.endTime]).toEqual([endDate, endTime]);
+    // Only the same-day End makes this an ordinary event that has a length.
+    expect(campout.trailLengthText).toBe(endDate === "" ? "All weekend" : undefined);
+  });
+
   it("still reads the length of a trail whose calendar block crosses midnight", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);

@@ -7,7 +7,8 @@
  *
  * Runs the real adapter against tidewaterh3.org with the seeded config, passing
  * `days: source.scrapeDays` explicitly. Read-only: no database access. Exits non-zero on an
- * adapter error, no events, or a value that breaks the rules the fields promise.
+ * adapter error, a page that could not be read, no events, or a value that breaks the rules
+ * the fields promise.
  */
 import "dotenv/config";
 import { TidewaterH3Adapter } from "@/adapters/html-scraper/tidewater-h3";
@@ -49,6 +50,9 @@ async function main() {
 
   console.log(`=== ${SOURCE_NAME}: ${events.length} events, ${result.errors.length} errors`);
   for (const err of result.errors.slice(0, 5)) console.log(`  error: ${err}`);
+  // The adapter keeps going when a page fails, and lists it here instead of in `errors`.
+  const failedPages = result.errorDetails?.fetch ?? [];
+  for (const failure of failedPages.slice(0, 5)) console.log(`  failed page: ${failure.message}`);
   console.log("  diagnostics", JSON.stringify(result.diagnosticContext));
   const dates = events.map((e) => e.date).sort(compareText);
   console.log(`  dates ${dates[0]} .. ${dates.at(-1)}`);
@@ -66,7 +70,8 @@ async function main() {
   console.log(`  events with detail-page fields: ${enriched.length}`);
   for (const e of enriched) console.log(describeEvent(e));
 
-  process.exitCode = events.length === 0 || result.errors.length > 0 || broken.length > 0 ? 1 : 0;
+  const failed = result.errors.length + failedPages.length + broken.length > 0;
+  process.exitCode = events.length === 0 || failed ? 1 : 0;
 }
 
 main().catch((err) => {

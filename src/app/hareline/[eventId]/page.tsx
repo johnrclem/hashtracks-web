@@ -597,6 +597,7 @@ export default async function EventDetailPage({
                         startTime={event.startTime}
                         endTime={event.endTime}
                         date={event.date.toISOString()}
+                        endDate={event.endDate?.toISOString()}
                         timezone={event.timezone}
                       />
                     </dd>

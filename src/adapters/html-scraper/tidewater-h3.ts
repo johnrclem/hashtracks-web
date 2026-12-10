@@ -576,15 +576,18 @@ export function parseSpecialEvents(
 
 /**
  * "Sunday, August 16, 2026 11:00 AM" → the day an event ends (only when later than
- * it starts) and the time. Only the labeled "End" counts: the calendar feed's `end`
- * is a block length FullCalendar needs, not a published time.
+ * it starts) and the time; undefined when there is no readable End. Only the labeled
+ * "End" counts: the calendar feed's `end` is a block length FullCalendar needs, not a
+ * published time.
  */
-function parseEnd(raw: string | undefined, startDate: string): { endDate?: string; endTime?: string } {
-  if (!raw) return {};
+function parseEnd(
+  raw: string | undefined,
+  startDate: string,
+): { endDate: string | undefined; endTime: string | undefined } | undefined {
+  if (!raw) return undefined;
   const day = chronoParseDate(raw);
-  if (!day || day < startDate) return {};
-  const endTime = parse12HourTime(raw);
-  return { ...(day > startDate ? { endDate: day } : {}), ...(endTime ? { endTime } : {}) };
+  if (!day || day < startDate) return undefined;
+  return { endDate: day > startDate ? day : undefined, endTime: parse12HourTime(raw) };
 }
 
 // ---- Detail-page enrichment ----
@@ -634,14 +637,14 @@ export function parseDetailGrid(html: string): {
 /**
  * Put a detail page's fields on its event. A campout (ends on a later day) gets no
  * length or Shiggy: "Length: All weekend" is no distance. The page leaves an empty
- * row out, so a missing label clears the stored value; the end is the exception,
- * where the one the listing came with stands.
+ * row out, so a missing label clears the stored value; the end is the exception:
+ * without a readable End row, the one the listing came with stands.
  */
 function applyDetail(event: RawEventData, url: string, grid: ReturnType<typeof parseDetailGrid>): void {
   const end = parseEnd(grid.endText, event.date);
-  // The page's End row decides. Without one, believe the end date of an `/event/`
+  // The page's End decides. Without one, believe the end date of an `/event/`
   // listing; a trail's calendar end is only a block that can cross midnight.
-  const isCampout = grid.endText
+  const isCampout = end
     ? Boolean(end.endDate)
     : Boolean(event.endDate && detailPath(url)?.startsWith("/event/"));
   if (!isCampout) {
@@ -656,7 +659,12 @@ function applyDetail(event: RawEventData, url: string, grid: ReturnType<typeof p
   event.trailType = grid.trailType;
   event.dogFriendly = grid.dogFriendly;
   event.onAfter = grid.onAfter;
-  Object.assign(event, end);
+  if (end) {
+    // Both halves together, so neither keeps part of the listing's older end.
+    // "" and null are how merge is told to clear a stored value.
+    event.endDate = end.endDate ?? "";
+    event.endTime = end.endTime ?? null;
+  }
 }
 
 export class TidewaterH3Adapter implements SourceAdapter {

@@ -205,7 +205,7 @@ export function computeChipDate(event: { date: string }): string {
  * renders.
  */
 export function computeDisplayTime(
-  event: { date: string; startTime: string | null; endTime?: string | null; timezone: string | null; dateUtc: Date | null },
+  event: { date: string; endDate?: string | null; startTime: string | null; endTime?: string | null; timezone: string | null; dateUtc: Date | null },
   displayTz: string,
 ): { displayTimeStr: string | null; endTimeStr: string | null; tzAbbrev: string } {
   const composedAnchor =
@@ -222,7 +222,8 @@ export function computeDisplayTime(
   // #2135 — only render an end time alongside a shown start time.
   const endTimeStr =
     displayTimeStr && event.endTime
-      ? formatLocalTimeForDisplay(event.date, event.endTime, event.timezone, displayTz)
+      ? // A multi-day event ends on its last day, whose UTC offset can differ (#2438).
+        formatLocalTimeForDisplay(event.endDate ?? event.date, event.endTime, event.timezone, displayTz)
       : null;
   const tzAbbrev = timeAnchor ? getTimezoneAbbreviation(timeAnchor, displayTz) : "";
   return { displayTimeStr, endTimeStr, tzAbbrev };

@@ -173,6 +173,20 @@ describe("EventCard endTime range derivation (#2135)", () => {
     expect(endTimeStr).toBeNull();
   });
 
+  it("converts a multi-day event's end time on its last day (#2438)", () => {
+    // US clocks go back on Nov 7 2027, between this campout's start and end.
+    const campout = {
+      date: "2027-11-05T12:00:00.000Z",
+      endDate: "2027-11-07T12:00:00.000Z",
+      startTime: "14:00",
+      endTime: "11:00",
+      timezone: EDT,
+      dateUtc: null,
+    };
+    expect(computeDisplayTime(campout, "UTC").endTimeStr).toBe("4:00 PM");
+    expect(computeDisplayTime(campout, EDT).endTimeStr).toBe("11:00 AM");
+  });
+
   it("formats endTime via plain HH:MM fallback when timezone is missing", () => {
     const noTz = { ...QCH4_220, timezone: null, dateUtc: null };
     const { displayTimeStr, endTimeStr } = computeDisplayTime(noTz, EDT);
