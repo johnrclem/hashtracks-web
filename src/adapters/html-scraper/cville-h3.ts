@@ -49,7 +49,9 @@ export function htmlLines(html: string): string[] {
 /** Text after the first "Label:" whose label is one of `labels` (lower-case); "" for an empty label, undefined for none. */
 function labelRaw(lines: string[], labels: string[]): string | undefined {
   const at = labelLineIndex(lines, labels);
-  return at < 0 ? undefined : lines[at].slice(lines[at].indexOf(":") + 1).trim();
+  // .at(), not [at]: -1 is handled first, and the result type admits undefined.
+  const line = at < 0 ? undefined : lines.at(at);
+  return line?.slice(line.indexOf(":") + 1).trim();
 }
 
 /** The lower-case label before a line's first colon, if any. */
@@ -86,7 +88,7 @@ function labelValueOrNextLine(lines: string[], labels: string[]): string | undef
   if (at < 0) return undefined;
   const own = stripPlaceholder(labelRaw(lines, labels));
   if (own) return own;
-  const next = lines[at + 1];
+  const next = lines.at(at + 1);
   const nextLabel = next === undefined ? undefined : lineLabel(next);
   return nextLabel && KNOWN_LABELS.has(nextLabel) ? undefined : stripPlaceholder(next);
 }
