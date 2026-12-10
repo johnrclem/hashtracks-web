@@ -516,7 +516,8 @@ export function parseSpecialEvents(
       const label = $(fe).find(".event-label").first().text().trim().toLowerCase();
       if (!label) return;
       const value = $(fe).find(".event-value").first().text().replace(/\s+/g, " ").trim();
-      (fields[label] ??= []).push(value);
+      fields[label] ??= [];
+      fields[label].push(value);
     });
 
     const startRaw = fields["start"]?.[0];
