@@ -25,7 +25,12 @@ import {
  *   newest first, back to 2021. Each opens with "Run # 314" / "Run No. 311"
  *   (sometimes with the date and fields on the same line), then the date and
  *   "Location:" / "Hares:" lines. Later "Hare:" lines in a write-up are circle
- *   charges, so fields are read only just below the header.
+ *   charges, so fields are read only just below the header. Older write-ups
+ *   head with a bare number ("Run 293", "RUN 283 – 26th May, 2024"), give the
+ *   venue on an unlabelled line after the date and the hares as a sentence
+ *   ("Hares are John (Kokup) & Judy (Punch) Leckie.") (#3446, #3448).
+ * - **Home page "FUTURE FULL MOON RUNS" table**: one row per planned run, cells
+ *   separated by tabs: "17 Jan 2027", venue ("TBA"), hares (#3447).
  */
 
 const KENNEL_TAG = "melbourne-full-moon";
@@ -39,10 +44,14 @@ const RUN_DATE_LINES = 2;
 const NEXT_RUN_MAX_LINES = 25;
 
 const NEXT_RUN_RE = /^Next\s+Run\b[^#\d]*#?\s*(\d{1,4})?/i;
-const RUN_HEADER_RE = /^Run\s*(?:No\.?|#)\s*(\d{2,4})\b(.*)$/i;
+/** "Run # 314", "Run No. 311", "Run 293", "RUN 283 – 26th May", "Full Moon Hash Run no 240" (#3446). */
+const RUN_HEADER_RE = /^(?:Full Moon Hash\s+)?Run\s*(?:No\.?|#)?\s*(\d{2,4})\b(.*)$/i;
 const END_OF_RUN_RE = /^About Us$/i;
 /** "20 December 2026", "27th September 2026", "16 th February 2025", "5 October, 2025". */
 const DATE_RE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:(?:st|nd|rd|th)\s+)?([A-Za-z]{3,9}),?\s+(20\d\d)\b/;
+/** Two older write-up forms: "July 21 2024" (#285) and "3-Sep-23" (#276). */
+const MONTH_FIRST_DATE_RE = /\b([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d\d)\b/;
+const DASHED_DATE_RE = /\b(\d{1,2})-([A-Za-z]{3})-(\d\d)\b/;
 /** A day and month without a year: "Sunday 7 May at 3.00 pm". Read only on a line naming a weekday. */
 const DAY_MONTH_RE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:(?:st|nd|rd|th)\s+)?([A-Za-z]{3,9})\b/;
 const WEEKDAY_RE = /\b(?:Sun|Mon|Tues?|Wed|Thu|Thur|Thurs|Fri|Sat)(?:day|nesday|rsday|urday)?\b/i;
@@ -52,7 +61,24 @@ const CLOCK_RE = /\b(\d{1,2})[:.]?(\d\d)?\s*([ap])\.?\s?m\b/i;
 const START_AFTER_RE = /\bfor\s+(?:a\s+)?(\d.*)$/i;
 const FIELD_LABEL_RE = /\b(Date|Time|Hares?|Venue|Location|Run Site|On[- ]After|RSVP)\s*:/gi;
 /** The 2019 write-ups' form, at the start of a line: "Hares – Joan and Alan", "Location – Koomba Park". */
-const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s+(\S.*)$/i;
+const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s*(\S.*)$/i;
+/** Hares named without a colon: "Hares John …", "Hares are …", "The hares for this run are …" (#3448). */
+const HARES_SENTENCE_RE = /^(?:[Tt]he\s+)?[Hh]ares?(?:\s+for\s+this\s+run)?(?:\s+(?:are|is))?\s+([A-Z"“‘(].*?)(?:\.\s|\.?$)/;
+/** A line about the hares ("Hares will supply bread"), never a venue. */
+const HARES_WORD_RE = /^(?:the\s+)?hares?\b/i;
+/** A subheading inside a write-up ("The Run"), never a venue. */
+const SUBHEADING_RE = /^(?:the\s+)?(?:run|walk|circle|trail|on[- ]?after|run report|walk report)\.?$/i;
+/** A venue named without a colon: "Location Private Property at 140 Monument Road" (#3448). */
+const LOCATION_WORD_RE = /^(?:Location|Venue)\s+([A-Z].*)$/;
+/** A street-directory reference after the venue: ", Melway 122 B9 .", " – Melway 103 C10.". */
+const MELWAY_RE = /[\s,.–—-]*\bMelways?\b.*$/i;
+/** The longest unlabelled line taken as a venue; longer lines are prose. */
+const VENUE_MAX_LENGTH = 100;
+const FUTURE_RUNS_RE = /^FUTURE FULL MOON RUNS$/i;
+/** A future-runs row's date cell: "17 Jan 2027", "21 Feb 27". */
+const TABLE_DATE_RE = /^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{2}|\d{4})$/;
+/** Stands in for a tab, which separates the cells of the future-runs table. */
+const CELL = "\u001F";
 /** A "location" that is driving directions ("Take Wellington Rd … and turn right"). */
 const DIRECTIONS_RE = /^(?:take|turn|drive|head|follow|from)\b/i;
 /** Australian mobile and landline shapes ("0419 637 129", "(03) 9876 5432"), which containsHarePii doesn't cover. */
@@ -78,12 +104,21 @@ export function pageLines(html: string): string[] {
   return stripHtmlTags(html, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
+/** A date from its parts, when the month name is one; a two-digit year is 20xx. */
+function toDate(year: string, monthName: string, day: string): string | undefined {
+  const month = MONTHS[monthName.toLowerCase()];
+  const fullYear = year.length === 2 ? 2000 + Number(year) : Number(year);
+  return month ? (isoDate(fullYear, month, Number(day)) ?? undefined) : undefined;
+}
+
 /** "Sunday 20 December 2026 - Last of the year" → "2026-12-20"; undefined without a full date. */
 export function parseRunDate(text: string): string | undefined {
   const m = DATE_RE.exec(text);
-  const month = m ? MONTHS[m[2].toLowerCase()] : undefined;
-  if (!m || !month) return undefined;
-  return isoDate(Number(m[3]), month, Number(m[1])) ?? undefined;
+  if (m) return toDate(m[3], m[2], m[1]);
+  const monthFirst = MONTH_FIRST_DATE_RE.exec(text);
+  if (monthFirst) return toDate(monthFirst[3], monthFirst[1], monthFirst[2]);
+  const dashed = DASHED_DATE_RE.exec(text);
+  return dashed ? toDate(dashed[3], dashed[2], dashed[1]) : undefined;
 }
 
 /** First am/pm clock time in `text` as "HH:MM". */
@@ -129,14 +164,37 @@ function fieldValue(value: string | undefined): string | null | undefined {
   return (kept?.endsWith(".") ? kept.slice(0, -1).trim() : kept) || null;
 }
 
-/** Hares and venue of a run, from its labelled fields. */
+/** Hares and venue of a run, from its fields. A street-directory reference leaves the venue. */
 function runPeople(fields: Partial<Record<FieldName, string>>): Pick<RawEventData, "hares" | "location"> {
   const hares = fieldValue(fields.hares);
-  const location = fieldValue(fields.location);
+  const location = fieldValue(fields.location?.replace(MELWAY_RE, ""));
   return {
     hares: hares ? (normalizeHaresField(hares) ?? null) : hares,
     location: location && DIRECTIONS_RE.test(location) ? null : location,
   };
+}
+
+/**
+ * A write-up's fields: its labels, then hares written as a sentence and a
+ * venue named without a label (#3448). The unlabelled venue is the first line
+ * after the date that carries no label and isn't directions or a subheading;
+ * a line longer than a venue means the prose has started.
+ */
+function readWriteUpFields(window: string[], dateLine: string | undefined): Partial<Record<FieldName, string>> {
+  const fields = readFields(window);
+  const afterDate = window.slice(dateLine ? window.indexOf(dateLine) + 1 : 1);
+  for (const line of afterDate) {
+    const hares = HARES_SENTENCE_RE.exec(line)?.[1];
+    if (hares) {
+      fields.hares ??= hares;
+      continue;
+    }
+    if (fields.location || line.search(FIELD_LABEL_RE) >= 0 || DASH_LABEL_RE.test(line) || HARES_WORD_RE.test(line)) continue;
+    const venue = (LOCATION_WORD_RE.exec(line)?.[1] ?? line).replace(MELWAY_RE, "").trim();
+    if (venue.length > VENUE_MAX_LENGTH) break;
+    if (venue && !DIRECTIONS_RE.test(venue) && !SUBHEADING_RE.test(venue)) fields.location = venue;
+  }
+  return fields;
 }
 
 /** Text after the date on the "Date :" line: "- Last of the year …" → "Last of the year …". */
@@ -250,14 +308,18 @@ export function parseWriteUps(lines: string[], sourceUrl: string): WriteUps {
   const events: RawEventData[] = [];
   const undated: number[] = [];
   const seen = new Set<string>();
+  // A run's own write-up comes first; a later header with its number ("Run 290 Report – 15 Dec 2024") is its report.
+  const seenRuns = new Set<number>();
   for (const { runNumber, window, dateLine, date } of headers) {
+    if (seenRuns.has(runNumber)) continue;
+    seenRuns.add(runNumber);
     if (!date) {
       undated.push(runNumber);
       continue;
     }
     if (seen.has(date)) continue;
     seen.add(date);
-    const fields = readFields(window);
+    const fields = readWriteUpFields(window, dateLine);
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
@@ -268,6 +330,33 @@ export function parseWriteUps(lines: string[], sourceUrl: string): WriteUps {
     });
   }
   return { events, undated };
+}
+
+/**
+ * Runs from the home page's "FUTURE FULL MOON RUNS" table (#3447). The table is
+ * tab-separated text, so tabs are kept as cell breaks. Rows run until the
+ * first line that doesn't open with a date. A venue left "TBA" clears the
+ * stored one; a row without a hares cell leaves hares alone.
+ */
+export function parseFutureRuns(html: string, sourceUrl: string): RawEventData[] {
+  const lines = stripHtmlTags(html.replaceAll("\t", CELL), "\n").split("\n");
+  const start = lines.findIndex((line) => FUTURE_RUNS_RE.test(line.replaceAll(CELL, "").trim()));
+  if (start < 0) return [];
+  const events: RawEventData[] = [];
+  for (const line of lines.slice(start + 1)) {
+    const cells = line.split(CELL).map((cell) => cell.trim()).filter(Boolean);
+    if (cells.length === 0) continue;
+    const m = TABLE_DATE_RE.exec(cells[0]);
+    const date = m ? toDate(m[3], m[2], m[1]) : undefined;
+    if (!date) break;
+    events.push({
+      date,
+      kennelTags: [KENNEL_TAG],
+      ...runPeople({ location: cells[1], hares: cells[2] }),
+      sourceUrl,
+    });
+  }
+  return events;
 }
 
 export class MelbourneFullMoonAdapter implements SourceAdapter {
@@ -298,9 +387,11 @@ export class MelbourneFullMoonAdapter implements SourceAdapter {
     };
 
     // The home page is the fuller record of the next run, even when a write-up has it on another date.
+    // A write-up, with its run number, wins over the future-runs table on the same date.
     const homeRun = next.event?.runNumber;
     const pastRuns = writeUps.events.filter((event) => homeRun === undefined || event.runNumber !== homeRun);
-    const byDate = new Map(pastRuns.map((event) => [event.date, event]));
+    const futureRuns = home.ok ? parseFutureRuns(home.html, baseUrl) : [];
+    const byDate = new Map([...futureRuns, ...pastRuns].map((event) => [event.date, event]));
     if (next.event) byDate.set(next.event.date, next.event);
     const events = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
@@ -315,6 +406,7 @@ export class MelbourneFullMoonAdapter implements SourceAdapter {
           fetchMethod: "html",
           nextRunFound: Boolean(next.event),
           writeUpRuns: writeUps.events.length,
+          futureTableRuns: futureRuns.length,
           writeUpRunsUndated: writeUps.undated,
           writeUpFetch: writeUpPage.ok ? "ok" : writeUpPage.result.errors.join("; "),
           ...pagination,
