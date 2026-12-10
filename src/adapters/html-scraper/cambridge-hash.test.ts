@@ -106,21 +106,38 @@ describe("parseCambridgeRunList", () => {
 
 describe("parseCambridgeCalendar", () => {
   it("reads a social from the real calendar table, without run number or start time", () => {
-    expect(parseCambridgeCalendar(CALENDAR_HTML, CALENDAR_URL)).toEqual([
-      {
-        date: "2026-12-11",
-        kennelTags: ["cambridge-h3"],
-        title: "Girton College - Dinner Dance",
-        sourceUrl: CALENDAR_URL,
-      },
-    ]);
+    expect(parseCambridgeCalendar(CALENDAR_HTML, CALENDAR_URL)).toEqual({
+      events: [
+        {
+          date: "2026-12-11",
+          kennelTags: ["cambridge-h3"],
+          title: "Girton College - Dinner Dance",
+          sourceUrl: CALENDAR_URL,
+        },
+      ],
+      unreadableRows: 0,
+    });
   });
 
-  it("skips rows with no parseable date or no event name", () => {
+  it("counts rows with no readable date or no event name", () => {
     const html = calendarWithRows(
       "<tr><td>TBC</td><td>Summer BBQ</td><td></td></tr><tr><td>Fri, 11 Dec 2026</td><td> </td><td></td></tr>",
     );
-    expect(parseCambridgeCalendar(html, CALENDAR_URL)).toEqual([]);
+    expect(parseCambridgeCalendar(html, CALENDAR_URL)).toEqual({ events: [], unreadableRows: 2 });
+  });
+
+  // chrono reads "11-13 Jun 2027" as 13 June, so only single dates are accepted.
+  it.each(["11-13 Jun 2027", "11th - 13th June 2027", "Fri, 11 Jun 2027 - Sun, 13 Jun 2027"])(
+    "does not guess a day from the date range %s",
+    (range) => {
+      const html = calendarWithRows(`<tr><td>${range}</td><td>Weekend Away</td><td></td></tr>`);
+      expect(parseCambridgeCalendar(html, CALENDAR_URL)).toEqual({ events: [], unreadableRows: 1 });
+    },
+  );
+
+  it("ignores a single-cell placeholder row", () => {
+    const html = calendarWithRows('<tr><td colspan="3">No events</td></tr>');
+    expect(parseCambridgeCalendar(html, CALENDAR_URL)).toEqual({ events: [], unreadableRows: 0 });
   });
 });
 
@@ -181,5 +198,25 @@ describe("CambridgeHashAdapter.fetch", () => {
     expect(result.events).toHaveLength(3);
     expect(result.errors).toEqual([expect.stringMatching(/Calendar render failed/)]);
     expect(result.errorDetails?.fetch?.[0].url).toBe(CALENDAR_URL);
+  });
+
+  it("reports unreadable calendar rows as an error, so reconcile does not run", async () => {
+    mockPages(calendarWithRows("<tr><td>11-13 Jun 2027</td><td>Weekend Away</td><td></td></tr>"));
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(result.events).toHaveLength(3);
+    expect(result.errors).toEqual([expect.stringMatching(/1 unreadable calendar row/)]);
+  });
+
+  // The homepage lists only ~7 runs. A Sunday social past the last one could
+  // share a date with a trail not listed yet, and merge would fold them together.
+  it("holds back a Sunday social beyond the last listed trail, but not other days", async () => {
+    mockPages(
+      calendarWithRows(
+        "<tr><td>Sun, 10 Jan 2027</td><td>Summer BBQ</td><td></td></tr><tr><td>Fri, 8 Jan 2027</td><td>Quiz Night</td><td></td></tr>",
+      ),
+    );
+    const result = await new CambridgeHashAdapter().fetch(makeSource(), { days: 90 });
+    expect(result.errors).toEqual([]);
+    expect(result.events.flatMap((e) => e.title ?? [])).toEqual(["Quiz Night"]);
   });
 });

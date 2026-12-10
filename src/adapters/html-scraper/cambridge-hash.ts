@@ -18,6 +18,8 @@
  * Date | Venue | Event table of future events. The "Venue" cell is the event's
  * name. The "Event" cell can repeat a trail's run number ("Run 2500"), so it
  * is ignored, and a row on a trail's date is dropped in favour of the trail.
+ * A Sunday row past the last listed trail is held until the run list reaches
+ * it: that trail may not be listed yet, and merge would fold it into the social.
  */
 
 import * as cheerio from "cheerio";
@@ -35,6 +37,8 @@ const PLACEHOLDER_POSTCODE = "CB1 2JW";
 
 const RUN_HEAD_RE = /Run\s+(\d{3,5})\s+([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?/;
 const MONTH_HEADER_RE = /^([A-Za-z]{3,9})\s+(\d{4})$/;
+/** "Fri, 11 Dec 2026". Ranges are rejected: chrono reads "11-13 Jun" as the 13th. */
+const CALENDAR_DATE_RE = /^(?:[A-Za-z]{3,9},? )?\d{1,2} [A-Za-z]{3,9} \d{4}$/;
 
 function clean(text: string): string {
   return text.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
@@ -134,21 +138,42 @@ export function parseCambridgeRunList(html: string, sourceUrl = DEFAULT_URL): Ra
   return events;
 }
 
-/** Parse the rendered /calendar table into untimed, unnumbered events. */
-export function parseCambridgeCalendar(html: string, sourceUrl: string): RawEventData[] {
+/**
+ * Parse the rendered /calendar table into untimed, unnumbered events.
+ * `unreadableRows` counts three-cell rows that yielded no event.
+ */
+export function parseCambridgeCalendar(
+  html: string,
+  sourceUrl: string,
+): { events: RawEventData[]; unreadableRows: number } {
   const $ = cheerio.load(html);
   const events: RawEventData[] = [];
+  let unreadableRows = 0;
   $("main table.cse-table tbody tr").each((_i, row) => {
-    const [dateText, title] = $(row)
+    const cells = $(row)
       .children("td")
       .map((_j, cell) => clean($(cell).text()))
       .get();
-    if (!dateText || !title) return;
-    const date = chronoParseDate(dateText, "en-GB", undefined, { requireCertainDate: true });
-    if (!date) return;
+    if (cells.length < 3) return;
+    const [dateText, title] = cells;
+    const date = CALENDAR_DATE_RE.test(dateText) ? chronoParseDate(dateText, "en-GB") : null;
+    if (!date || !title) {
+      unreadableRows++;
+      return;
+    }
     events.push({ date, kennelTags: [KENNEL_TAG], title, sourceUrl });
   });
-  return events;
+  return { events, unreadableRows };
+}
+
+/** Calendar events that can't be, or later collide with, a trail. */
+function socialsOnly(calendar: RawEventData[], trails: RawEventData[]): RawEventData[] {
+  const trailDates = new Set(trails.map((e) => e.date));
+  const lastTrailDate = [...trailDates].sort((a, b) => a.localeCompare(b)).at(-1) ?? "";
+  return calendar.filter((e) => {
+    const isSunday = new Date(`${e.date}T12:00:00Z`).getUTCDay() === 0;
+    return !trailDates.has(e.date) && !(isSunday && e.date > lastTrailDate);
+  });
 }
 
 function renderPage(url: string, waitFor: string): Promise<string> {
@@ -181,24 +206,26 @@ export class CambridgeHashAdapter implements SourceAdapter {
       };
     }
 
-    // A calendar failure keeps the trails; the error also stops reconcile from
-    // cancelling socials that this scrape couldn't see.
+    // A calendar failure keeps the trails; any error also stops reconcile from
+    // cancelling socials that this scrape couldn't read.
     const calendarUrl = new URL("/calendar", url).href;
     let calendar: RawEventData[] = [];
     const errors: string[] = [];
     let errorDetails: ScrapeResult["errorDetails"];
     try {
-      calendar = parseCambridgeCalendar(await renderPage(calendarUrl, "main table.cse-table"), calendarUrl);
+      const page = parseCambridgeCalendar(await renderPage(calendarUrl, "main table.cse-table"), calendarUrl);
+      calendar = page.events;
+      if (page.unreadableRows > 0) {
+        errors.push(`Cambridge H3: ${page.unreadableRows} unreadable calendar row(s) at ${calendarUrl}`);
+      }
     } catch (err) {
       const message = `Calendar render failed: ${err}`;
       errors.push(message);
       errorDetails = { fetch: [{ url: calendarUrl, message }] };
     }
-    const runDates = new Set(parsed.map((e) => e.date));
-    const socials = calendar.filter((e) => !runDates.has(e.date));
 
     const { minDate, maxDate } = buildDateWindow(options?.days ?? 90);
-    const events = [...parsed, ...socials].filter((e) => {
+    const events = [...parsed, ...socialsOnly(calendar, parsed)].filter((e) => {
       const d = new Date(`${e.date}T12:00:00Z`);
       return d >= minDate && d <= maxDate;
     });
