@@ -7153,3 +7153,77 @@ describe("seed title and run-number patterns: HCH3 (#2993) and B3H4 (#3155)", ()
     expect(stripped).toBe(title);
   });
 });
+
+// ── ABQ H3 Google Calendar — Type / Length / Friendliness / On After template (#3126) ──
+
+describe("ABQ H3 Google Calendar — template fields (#3126)", () => {
+  const abqSource = SOURCES.find((s) => s.name === "ABQ H3 Google Calendar");
+  if (!abqSource?.config) throw new Error("ABQ H3 Google Calendar seed config missing");
+  const config = abqSource.config as Parameters<typeof buildRawEventFromGCalItem>[1];
+
+  const SATURDAY_BODY =
+    "<strong>Hares:</strong> MotherTrucker & Just Shawn \n<strong>What:</strong> Bring your doggies!\n<strong>Type:</strong> A-A\n<strong>Length:</strong> About 4 miles\n<strong>Beer Stops:</strong>\n<strong>Friendliness:</strong> Largely shiggy-free, dog friendly; coitus trophies at your own risk.\n<strong>What to Bring:</strong> whistles, $5 hash cash, virgins, vessels, etc.\n<strong>On After:</strong> Canteen\n2381 Aztec Rd NE\nAlbuquerque, NM 87107";
+  const saturday = {
+    summary: "Doggy Style Trail!",
+    description: SATURDAY_BODY,
+    start: { dateTime: "2026-11-21T13:00:00-07:00" },
+    end: { dateTime: "2026-11-21T16:00:00-07:00" },
+    status: "confirmed",
+  };
+
+  it("opts ABQ in through the seed config", () => {
+    expect((config as { readTemplateFields?: boolean }).readTemplateFields).toBe(true);
+  });
+
+  it("maps the template lines onto the event and leaves the description whole", () => {
+    const event = buildRawEventFromGCalItem(saturday, config);
+    expect(event).toMatchObject({
+      kennelTags: ["abqh3"],
+      startTime: "13:00",
+      cost: "$5",
+      trailType: "A-A",
+      trailLengthText: "About 4 miles",
+      trailLengthMinMiles: 4,
+      trailLengthMaxMiles: 4,
+      difficulty: null,
+      dogFriendly: true,
+      onAfter: "Canteen, 2381 Aztec Rd NE, Albuquerque, NM 87107",
+    });
+    expect(event?.description).toContain("Beer Stops:");
+    expect(event?.description).toContain("What to Bring:");
+    expect(event?.description).toContain("On After: Canteen\n2381 Aztec Rd NE");
+  });
+
+  it("emits none of the template keys without the opt-in, so other calendars keep their fingerprints", () => {
+    const event = buildRawEventFromGCalItem(saturday, { ...config, readTemplateFields: undefined } as typeof config);
+    for (const key of ["trailType", "trailLengthText", "trailLengthMinMiles", "trailLengthMaxMiles", "difficulty", "dogFriendly", "onAfter"]) {
+      expect(event).not.toHaveProperty(key);
+    }
+  });
+
+  it("emits none of them for a Tuesday social whose description has no template", () => {
+    const event = buildRawEventFromGCalItem(
+      {
+        summary: "Celebrate Loudly It's Tuesday!",
+        description: "Hares: TBD\nMeet at the usual spot",
+        start: { date: "2026-12-08" },
+        end: { date: "2026-12-09" },
+        status: "confirmed",
+      },
+      config,
+    );
+    expect(event).toBeTruthy();
+    for (const key of ["trailType", "trailLengthText", "trailLengthMinMiles", "trailLengthMaxMiles", "difficulty", "dogFriendly", "onAfter"]) {
+      expect(event).not.toHaveProperty(key);
+    }
+  });
+
+  it("clears a value the hares blanked, instead of keeping the old one", () => {
+    const event = buildRawEventFromGCalItem(
+      { ...saturday, description: `${SATURDAY_BODY.split("<strong>On After:</strong>")[0]}<strong>On After:</strong> TBD` },
+      config,
+    );
+    expect(event?.onAfter).toBeNull();
+    expect(event?.trailType).toBe("A-A");
+  });
+});
