@@ -216,21 +216,97 @@ describe("parseHarelineTable", () => {
 
   it("parses only the first table (upcoming events)", () => {
     const $ = cheerio.load(HARELINE_HTML);
-    const events = parseHarelineTable($, 2026, SOURCE_URL);
+    const events = parseHarelineTable($, 2026, SOURCE_URL, new Date("2026-03-01T12:00:00Z"));
     expect(events).toHaveLength(3);
     expect(events.map(e => e.runNumber)).toEqual([514, 515, 516]);
   });
 
   it("does not include receding hareline events", () => {
     const $ = cheerio.load(HARELINE_HTML);
-    const events = parseHarelineTable($, 2026, SOURCE_URL);
+    const events = parseHarelineTable($, 2026, SOURCE_URL, new Date("2026-03-01T12:00:00Z"));
     expect(events.every(e => (e.runNumber ?? 0) >= 514)).toBe(true);
   });
 
   it("extracts title from date description", () => {
     const $ = cheerio.load(HARELINE_HTML);
-    const events = parseHarelineTable($, 2026, SOURCE_URL);
+    const events = parseHarelineTable($, 2026, SOURCE_URL, new Date("2026-03-01T12:00:00Z"));
     expect(events[1].title).toBe("Mis-Management trail");
     expect(events[2].title).toBe("EASTER WKND");
+  });
+});
+
+// Real post content: "Ho vs Wild", published 2026-11-18 (#3252).
+const POST_HTML_HO_VS_WILD = `
+<p class="wp-block-paragraph"><strong>When</strong>:</p>
+<p class="wp-block-paragraph">Saturday, November 21st at 2:00 p.m.</p>
+<p class="wp-block-paragraph"><strong>Where</strong>:</p>
+<p class="wp-block-paragraph">Hugh MacRae Park</p>
+`;
+
+describe("parseCfh3Post — year from the publish date (#3252)", () => {
+  it("dates a November post in its own year, not the year before", () => {
+    const result = parseCfh3Post(cheerio.load(POST_HTML_HO_VS_WILD), "2026-11-18T10:00:00-05:00");
+    expect(result?.date).toBe("2026-11-21");
+    expect(result?.startTime).toBe("14:00");
+  });
+
+  it("dates a New Year's Eve post for January 3rd in the next year", () => {
+    const html = POST_HTML_HO_VS_WILD.replace("November 21st", "January 03rd");
+    expect(parseCfh3Post(cheerio.load(html), "2025-12-31T09:00:00-05:00")?.date).toBe("2026-01-03");
+  });
+
+  it("allows a post published a few days after its trail", () => {
+    const html = POST_HTML_HO_VS_WILD.replace("November 21st", "November 14th");
+    expect(parseCfh3Post(cheerio.load(html), "2026-11-18T10:00:00-05:00")?.date).toBe("2026-11-14");
+  });
+
+  it("corrects a written year that contradicts the weekday", () => {
+    const html = POST_HTML_HO_VS_WILD.replace("November 21st", "January 11, 2024");
+    expect(parseCfh3Post(cheerio.load(html), "2025-01-14T09:00:00-05:00")?.date).toBe("2025-01-11");
+  });
+});
+
+describe("parseHarelineTable — year walk (#3253, #3254)", () => {
+  const html = `<table>
+    <tr><th>Trail Number</th><th>Date</th><th>Hares</th></tr>
+    <tr><td>536</td><td>12-12</td><td>Hare-olina Guest Hare</td></tr>
+    <tr><td>537</td><td>12-19: 12 Down-Downs</td><td>Bear &amp; Bye &amp; Pepe</td></tr>
+    <tr><td>538</td><td>1-2-2027</td><td>TBD</td></tr>
+    <tr><td>539</td><td>1-16</td><td>TBD</td></tr>
+    <tr><td>540</td><td>1-30: Social</td><td>TBD</td></tr>
+    <tr><td>543</td><td></td><td></td></tr>
+  </table>`;
+
+  it("reads a written year and carries it to the rows after", () => {
+    const events = parseHarelineTable(cheerio.load(html), 2026, SOURCE_URL, new Date("2026-12-10T12:00:00Z"));
+    expect(events.map((e) => [e.runNumber, e.date, e.title])).toEqual([
+      [536, "2026-12-12", undefined],
+      [537, "2026-12-19", "12 Down-Downs"],
+      [538, "2027-01-02", undefined],
+      [539, "2027-01-16", undefined],
+      [540, "2027-01-30", "Social"],
+    ]);
+  });
+
+  it("rolls into next year at a month that goes backwards, without a written year", () => {
+    const events = parseHarelineTable(cheerio.load(html.replace("1-2-2027", "1-2")), 2026, SOURCE_URL, new Date("2026-10-01T12:00:00Z"));
+    expect(events.map((e) => e.date)).toEqual(["2026-12-12", "2026-12-19", "2027-01-02", "2027-01-16", "2027-01-30"]);
+  });
+
+  it("puts a first row long past into next year", () => {
+    const events = parseHarelineTable(cheerio.load(html.replace(/12-12/, "1-9").replace("12-19: 12 Down-Downs", "1-23")), 2026, SOURCE_URL, new Date("2026-12-10T12:00:00Z"));
+    expect(events[0].date).toBe("2027-01-09");
+  });
+
+  it("strips the dash before a name", () => {
+    expect(parseHarelineRow(["523", "7-4 – BASH", "TBD"], 2026, SOURCE_URL)?.title).toBe("BASH");
+  });
+});
+
+describe("parseHarelineTable — early January", () => {
+  it("keeps last December's row in last year", () => {
+    const html = `<table><tr><td>537</td><td>12-19</td><td>X</td></tr><tr><td>538</td><td>1-2</td><td>Y</td></tr></table>`;
+    const events = parseHarelineTable(cheerio.load(html), 2027, SOURCE_URL, new Date("2027-01-05T12:00:00Z"));
+    expect(events.map((e) => e.date)).toEqual(["2026-12-19", "2027-01-02"]);
   });
 });
