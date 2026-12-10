@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cleanOnAfterText } from "./on-after-text";
+import { cleanOnAfterText, namedOnAfterVenue } from "./on-after-text";
 
 // Cells copied from the live Summit sheet (2026-12-07) and Wanchai's Bash column.
 describe("cleanOnAfterText (#2334, #2446)", () => {
@@ -56,5 +56,22 @@ describe("cleanOnAfterText (#2334, #2446)", () => {
     expect(cleanOnAfterText(writeUp)).toBeUndefined();
     expect(cleanOnAfterText("x".repeat(160))).toHaveLength(160);
     expect(cleanOnAfterText("x".repeat(161))).toBeUndefined();
+  });
+});
+
+describe("namedOnAfterVenue (#2438, #3126)", () => {
+  it.each(["TBD", "TBA", "TBD - maybe Las Palmas", "Not sure yet", "No formal on after planned"])(
+    "reads %j as no venue",
+    (text) => {
+      expect(namedOnAfterVenue(text)).toBeNull();
+    },
+  );
+
+  it("keeps a named venue, cleaned", () => {
+    expect(namedOnAfterVenue("On-after: The Pub, 8pm")).toBe("The Pub, 8pm");
+  });
+
+  it("returns null for no text", () => {
+    expect(namedOnAfterVenue(undefined)).toBeNull();
   });
 });

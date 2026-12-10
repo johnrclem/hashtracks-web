@@ -1652,12 +1652,17 @@ function timeDiffMinutes(a: string, b: string): number {
  * tri-state both write endTime independently of startTime), so the pair must be
  * validated where it's joined. A genuine overnight trail (22:00 → 01:00) is
  * preserved; only an inverted span longer than 12h is rejected as bogus.
+ *
+ * #2438 — pass the row that carries the `endTime`: when that row itself ends on a
+ * later day (a campout, Friday 14:00 → Sunday 11:00), the clock order says nothing.
  */
 export function isImplausibleEndTime(
   startTime: string | null | undefined,
   endTime: string | null | undefined,
+  row?: Pick<RawEventData, "date" | "endDate">,
 ): boolean {
   if (!startTime || !endTime) return false;
+  if (row?.endDate && row.endDate > row.date) return false;
   const s = timeToMinutes(startTime);
   const e = timeToMinutes(endTime);
   if (s == null || e == null) return false;
@@ -1835,7 +1840,7 @@ function eventScalarFields(event: RawEventData, kennelId: string, eventDate: Dat
     startTime: event.startTime,
     // #2395 — defensive on create too: a single source emitting an inverted
     // 1:30 PM → 9:00 AM span is bogus; store the start, drop the bad end.
-    endTime: isImplausibleEndTime(event.startTime, event.endTime) ? null : event.endTime,
+    endTime: isImplausibleEndTime(event.startTime, event.endTime, event) ? null : event.endTime,
     cost: event.cost,
     trailLengthText: event.trailLengthText,
     trailLengthMinMiles: event.trailLengthMinMiles,
@@ -2291,7 +2296,7 @@ async function upsertCanonicalEvent(
       // value NOR clears an existing valid endTime. A genuine clear (incoming
       // `null`, which is not "implausible") still flows through.
       const effectiveStartTime = event.startTime !== undefined ? event.startTime : existingEvent.startTime;
-      const skipInvertedEndTime = isImplausibleEndTime(effectiveStartTime, event.endTime);
+      const skipInvertedEndTime = isImplausibleEndTime(effectiveStartTime, event.endTime, event);
       // dateUtc must follow the start time this update leaves on the event.
       // A raw with no startTime keeps the existing one (below), so composing
       // from the raw alone reset dateUtc to UTC noon while startTime kept its
@@ -2592,7 +2597,7 @@ async function upsertCanonicalEvent(
       // alone misses an inverted pair when THIS pass also backfills startTime
       // (e.g. a lower-trust source filling both 13:30 + 09:00).
       const enrichEffectiveStart = (enrichData.startTime as string | undefined) ?? existingEvent.startTime;
-      if (!existingEvent.endTime && event.endTime && !isImplausibleEndTime(enrichEffectiveStart, event.endTime)) {
+      if (!existingEvent.endTime && event.endTime && !isImplausibleEndTime(enrichEffectiveStart, event.endTime, event)) {
         enrichData.endTime = event.endTime;
       }
       if (!existingEvent.cost && event.cost) {

@@ -16,6 +16,8 @@ interface EventTimeDisplayProps {
   endTime?: string | null;
   /** ISO string of the event date (UTC noon, e.g. event.date.toISOString()) */
   date: string;
+  /** ISO string of a multi-day event's last day, the day `endTime` falls on. */
+  endDate?: string | null;
   timezone: string | null;
 }
 
@@ -24,7 +26,7 @@ interface EventTimeDisplayProps {
  * Respects the user's time preference (event local vs. browser local).
  * Falls back to plain HH:MM AM/PM formatting if timezone data is unavailable.
  */
-export function EventTimeDisplay({ startTime, endTime, date, timezone }: Readonly<EventTimeDisplayProps>) {
+export function EventTimeDisplay({ startTime, endTime, date, endDate, timezone }: Readonly<EventTimeDisplayProps>) {
   const { preference } = useTimePreference();
   const isUserLocal = preference === "USER_LOCAL";
   const displayTz = isUserLocal ? getBrowserTimezone() : (timezone ?? null);
@@ -35,7 +37,7 @@ export function EventTimeDisplay({ startTime, endTime, date, timezone }: Readonl
     dateUtc && displayTz ? formatTimeInZone(dateUtc, displayTz) : formatTime(startTime);
 
   const endTimeStr = endTime
-    ? formatLocalTimeForDisplay(date, endTime, timezone, displayTz)
+    ? formatLocalTimeForDisplay(endDate ?? date, endTime, timezone, displayTz)
     : null;
 
   const tzAbbrev =

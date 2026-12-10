@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
+import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import {
   TidewaterH3Adapter,
@@ -38,6 +39,14 @@ const EVENTS_HTML = readFileSync(
   path.join(__dirname, "fixtures/tidewater-h3-upcoming-events-2026-06-26.html.fixture"),
   "utf-8",
 );
+/** The event block of the page #2438 reported, captured live on 2026-12-10. */
+const SHIGGYFEST_HTML = readFileSync(
+  path.join(__dirname, "fixtures/tidewater-h3-event-shiggyfest-2026-12-10.html.fixture"),
+  "utf-8",
+);
+
+const field = (label: string, value: string) =>
+  `<div class="event-field"><div class="event-label">${label}</div><div class="event-value">${value}</div></div>`;
 
 function makeSource(overrides: Partial<Source> = {}): Source {
   return {
@@ -285,6 +294,28 @@ describe("parseSpecialEvents", () => {
     expect(shiggyfest.kennelTags).toEqual(["mosh3"]);
   });
 
+  it("reads the end time with the end date (#2438)", () => {
+    const { events } = parseSpecialEvents(EVENTS_HTML, { now: NOW, sourceUrl: SOURCE_URL });
+    expect(events.map((e) => [e.kennelTags[0], e.startTime, e.endDate, e.endTime])).toEqual([
+      ["mosh3", "14:00", "2026-08-16", "11:00"],
+      ["tkdh3", "12:00", "2026-08-23", "00:01"],
+      ["twh3", "16:00", "2026-11-15", "11:00"],
+    ]);
+  });
+
+  it.each([
+    ["ends the same day", "Friday, August 14, 2026 9:00 PM", undefined, "21:00"],
+    ["gives a day but no time", "Sunday, August 16, 2026", "2026-08-16", undefined],
+    ["ends before it starts", "Thursday, August 13, 2026 11:00 AM", undefined, undefined],
+    ["gives no date", "Late", undefined, undefined],
+  ])("handles an End that %s", (_label, end, endDate, endTime) => {
+    const card = `<article class="special-event-card"><h2 class="special-event-title">Campout</h2>
+      <div class="special-event-kennel">Hosted by Men of Shenanigans H3</div>
+      ${field("Start", "Friday, August 14, 2026 2:00 PM")}${field("End", end)}</article>`;
+    const [event] = parseSpecialEvents(card, { now: NOW, sourceUrl: SOURCE_URL }).events;
+    expect([event.endDate, event.endTime]).toEqual([endDate, endTime]);
+  });
+
   it("returns [] when there are no special-event cards", () => {
     expect(
       parseSpecialEvents("<html><body>nothing</body></html>", { now: NOW, sourceUrl: SOURCE_URL }).events,
@@ -293,25 +324,75 @@ describe("parseSpecialEvents", () => {
 });
 
 describe("parseDetailGrid", () => {
+  const readPage = (page: string) => parseDetailGrid(cheerio.load(page));
+
   it("extracts length + shiggy + trail type from a detail page", () => {
-    const grid = parseDetailGrid(DETAIL_HTML);
+    const grid = readPage(DETAIL_HTML);
     expect(grid.trailLengthText).toBe("2-4 Miles");
     expect(grid.trailLengthMinMiles).toBe(2);
     expect(grid.trailLengthMaxMiles).toBe(4);
     expect(grid.difficulty).toBe(4); // 3.69 rounded
     expect(grid.shiggyText).toBe("3.69");
     expect(grid.trailType).toBe("A to A");
+    expect(grid.dogFriendly).toBe(true);
+    expect(grid.onAfter).toBe("Buckeheads");
+    expect(grid.endText).toBeUndefined();
+  });
+
+  it("reads a campout page's fields, and no difficulty from its Shiggy 0.69 (#2438)", () => {
+    const grid = readPage(SHIGGYFEST_HTML);
+    expect(grid.trailType).toBe("Hash Campout");
+    expect(grid.dogFriendly).toBe(false);
+    expect(grid.onAfter).toBe("At Camp");
+    expect(grid.endText).toBe("Sunday, August 16, 2026 11:00 AM");
+    expect(grid.difficulty).toBeNull();
+  });
+
+  it.each([
+    ["Yes", true],
+    ["No", false],
+    ["yes", true],
+    ["Maybe", null],
+    ["Dogs yes, strollers no", null],
+  ])("reads Dog/Stroller Friendly %j as %j", (value, expected) => {
+    expect(readPage(field("Dog/Stroller Friendly", value)).dogFriendly).toBe(expected);
+  });
+
+  it.each([
+    ["Good Mugs Bar &amp; Grill", "Good Mugs Bar & Grill"],
+    ["Sanctuary 109 Addison St, Norfolk, VA 23510", "Sanctuary 109 Addison St, Norfolk, VA 23510"],
+    ["Same as Start", "Same as Start"],
+    ["TBD", null],
+    ["TBA", null],
+    ["TBD but Sanctuary most likely", null],
+    ["TBD - maybe Las Palmas", null],
+  ])("reads On-Afters %j as %j", (value, expected) => {
+    expect(readPage(field("On-Afters", value)).onAfter).toBe(expected);
+  });
+
+  it("clears the fields a page leaves out", () => {
+    const grid = readPage(field("Cost", "$5"));
+    expect([grid.trailType, grid.dogFriendly, grid.onAfter]).toEqual([null, null, null]);
   });
 });
 
 describe("TidewaterH3Adapter.fetch", () => {
-  function mockByUrl() {
+  /** The June pages by URL, with ShiggyFest's own page answering for its URL. */
+  function mockByUrl({
+    calendarHtml = CALENDAR_HTML,
+    eventsHtml = EVENTS_HTML,
+    eventsStatus = 200,
+    campoutHtml = SHIGGYFEST_HTML,
+    campoutStatus = 200,
+  } = {}) {
     mockedSafeFetch.mockImplementation(async (url: string | URL) => {
       const u = String(url);
-      let body = CALENDAR_HTML;
-      if (u.includes("/upcoming-events")) body = EVENTS_HTML;
+      let body = calendarHtml;
+      let status = 200;
+      if (u.includes("/upcoming-events")) [body, status] = [eventsHtml, eventsStatus];
+      else if (u.includes("/event/mosh3-lingerie")) [body, status] = [campoutHtml, campoutStatus];
       else if (u.includes("/trail/") || u.includes("/event/")) body = DETAIL_HTML;
-      return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
+      return new Response(body, { status, headers: { "content-type": "text/html" } });
     });
   }
 
@@ -332,7 +413,11 @@ describe("TidewaterH3Adapter.fetch", () => {
     expect(th3.trailLengthText).toBe("2-4 Miles");
     expect(th3.difficulty).toBe(4);
     expect(th3.trailType).toBe("A to A");
+    expect(th3.dogFriendly).toBe(true);
+    expect(th3.onAfter).toBe("Buckeheads");
     expect(th3.description).toMatch(/Shiggy: 3\.69/);
+    // The feed's `end` is FullCalendar's block length, not a published end time.
+    expect(th3.endTime).toBeUndefined();
 
     // The Dining-In special appears exactly once — the rich multi-day card from
     // /upcoming-events, not a duplicate of the calendar's bare type:event entry.
@@ -344,6 +429,91 @@ describe("TidewaterH3Adapter.fetch", () => {
     // All six kennels are represented across calendar + special events.
     const kennels = new Set(result.events.flatMap((e) => e.kennelTags));
     expect(kennels).toEqual(new Set(["twh3", "t3h3-va", "hoboh3", "vbfmh3", "mosh3", "tkdh3"]));
+  });
+
+  async function fetchShiggyfest() {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const result = await new TidewaterH3Adapter().fetch(makeSource(), { days: 120 });
+    const matches = result.events.filter((e) => e.title?.includes("ShiggyFest"));
+    expect(matches).toHaveLength(1);
+    return { result, campout: matches[0] };
+  }
+
+  it.each([
+    ["its card links to it", {}],
+    ["only the calendar links to it", { eventsHtml: EVENTS_HTML.replaceAll('href="/event/', 'href="/elsewhere/') }],
+    ["the events page is down", { eventsStatus: 500 }],
+  ])("adds a campout's own page fields when %s (#2438)", async (_label, pages) => {
+    mockByUrl(pages);
+    const { campout } = await fetchShiggyfest();
+
+    expect(campout).toMatchObject({
+      date: "2026-08-14",
+      startTime: "14:00",
+      endDate: "2026-08-16",
+      endTime: "11:00",
+      trailType: "Hash Campout",
+      dogFriendly: false,
+      onAfter: "At Camp",
+    });
+    // "Length: All weekend" and "Shiggy: 0.69" stay off a campout.
+    expect(campout.trailLengthText).toBeUndefined();
+    expect(campout.difficulty).toBeUndefined();
+    expect(campout.description).not.toMatch(/Shiggy:/);
+  });
+
+  it.each([
+    ["the card gives the end", {}],
+    ["only the calendar gives the end", { eventsStatus: 500 }],
+  ])("keeps length and Shiggy off a campout whose page has no End row, when %s", async (_label, pages) => {
+    const campoutHtml = field("Length", "All weekend") + field("Shiggy", "2.69") + field("Trail Type", "Hash Campout");
+    mockByUrl({ ...pages, campoutHtml });
+    const { campout } = await fetchShiggyfest();
+
+    expect(campout).toMatchObject({ endDate: "2026-08-16", trailType: "Hash Campout" });
+    expect(campout.trailLengthText).toBeUndefined();
+    expect(campout.difficulty).toBeUndefined();
+    expect(campout.description).not.toMatch(/Shiggy:/);
+  });
+
+  // The June card ends ShiggyFest on Sunday, August 16 at 11:00 AM.
+  it.each([
+    ["a later day with no time", "Monday, August 17, 2026", "2026-08-17", null],
+    ["the day it starts", "Friday, August 14, 2026 9:00 PM", "", "21:00"],
+    ["nothing readable", "Late", "2026-08-16", "11:00"],
+  ])("replaces both halves of the card's end when the page's End gives %s", async (_label, end, endDate, endTime) => {
+    mockByUrl({ campoutHtml: field("End", end) + field("Length", "All weekend") });
+    const { campout } = await fetchShiggyfest();
+
+    expect([campout.endDate, campout.endTime]).toEqual([endDate, endTime]);
+    // Only the same-day End makes this an ordinary event that has a length.
+    expect(campout.trailLengthText).toBe(endDate === "" ? "All weekend" : undefined);
+  });
+
+  it("still reads the length of a trail whose calendar block crosses midnight", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    mockByUrl({ calendarHtml: CALENDAR_HTML.replaceAll('"end":"2026-06-28T17:00:00"', '"end":"2026-06-29T00:00:00"') });
+
+    const result = await new TidewaterH3Adapter().fetch(makeSource(), { days: 120 });
+
+    const th3 = result.events.find((e) => e.runNumber === 1852)!;
+    expect(th3.endDate).toBe("2026-06-29");
+    expect(th3.trailLengthText).toBe("2-4 Miles");
+    expect(th3.difficulty).toBe(4);
+  });
+
+  it.each([
+    ["can't be fetched", { campoutStatus: 500 }],
+    ["has no event fields", { campoutHtml: "<html><body>maintenance</body></html>" }],
+  ])("leaves a campout's stored fields alone when its page %s", async (_label, pages) => {
+    mockByUrl(pages);
+    const { result, campout } = await fetchShiggyfest();
+
+    expect(result.errors).toEqual([]);
+    expect(campout.endTime).toBe("11:00");
+    expect([campout.trailType, campout.dogFriendly, campout.onAfter]).toEqual([undefined, undefined, undefined]);
   });
 
   it("fails loud (no empty-success) when the feed island is missing", async () => {
@@ -365,14 +535,7 @@ describe("TidewaterH3Adapter.fetch", () => {
   it("falls back to calendar specials (with endDate) when /upcoming-events fails", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
-    mockedSafeFetch.mockImplementation(async (url: string | URL) => {
-      const u = String(url);
-      if (u.includes("/upcoming-events")) {
-        return new Response("err", { status: 500, headers: { "content-type": "text/html" } });
-      }
-      const body = u.includes("/trail/") || u.includes("/event/") ? DETAIL_HTML : CALENDAR_HTML;
-      return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
-    });
+    mockByUrl({ eventsStatus: 500 });
 
     const result = await new TidewaterH3Adapter().fetch(makeSource(), { days: 120 });
 
