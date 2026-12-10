@@ -2,6 +2,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
+import { stripTrailingCtas } from "../title-cta";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields } from "../html-scraper/sfh3-detail-enrichment";
@@ -481,9 +482,10 @@ const ON_ON_LABEL_RE = /On[-\s]?On\s*:\s*/i;
 const ON_ON_TERMINATOR_RE = /\s*Hares?:|\s*Hash\s*Cash:|\n/i;
 // Guards against "On On On: Cozy Car" (after-run shorthand) false-positive.
 const PRECEDING_ON_RE = /\bOn[-\s]$/i;
-// Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times.
-const LEADING_TIME_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2})\s+/i;
-const TIME_ONLY_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2})$/i;
+// Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times,
+// and a comma after the time (#3437 Reading: "On-on: 2pm, Tobias Frogg").
+const LEADING_TIME_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2}),?\s+/i;
+const TIME_ONLY_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2}),?$/i;
 
 /**
  * Fallback for iCal DESCRIPTION bodies that embed the venue inline via
@@ -771,6 +773,9 @@ function buildRawEventFromVEvent(
   let endTime: string | null | undefined =
     endDt && formatDate(endDt, feedTz) === dateStr ? formatTime(endDt, feedTz) : undefined;
   if (config?.ignoreEndTime) endTime = null;
+  // #3325 Charm City: a DTEND equal to DTSTART says nothing about a finish
+  // time ("7:00 PM – 7:00 PM"). An explicit null clears one stored earlier.
+  if (endTime && endTime === startTime) endTime = null;
   // endDate (#1560) — populated only for multi-day ALL-DAY VEVENTs (DTSTART
   // and DTEND both VALUE=DATE, spanning >1 day). RFC 5545 makes all-day DTEND
   // exclusive (an event May 14–17 has DTEND=May 18), so the inclusive last day
@@ -934,6 +939,9 @@ function buildRawEventFromVEvent(
     title = dashed.title;
     hares ??= dashed.hares;
   }
+  // #3181: drop a trailing CTA ("LBH #773 - Hares needed!"); a CTA-only title
+  // becomes undefined.
+  if (title) title = stripTrailingCtas(title) || undefined;
   // #2160 hard rule — the title must NEVER be the hare name. When the hare was
   // pulled from the SUMMARY (titleHarePattern) and the stripped title is just
   // that hare (ICH3 "ICH3# 60 Plea Barkin" → title "Plea Barkin" == hare), drop

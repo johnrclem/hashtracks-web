@@ -1112,6 +1112,12 @@ describe("PhoenixHHHAdapter.fetch — previews and untitled events (#3103)", () 
     expect(result.events.map((e) => [e.kennelTags[0], e.title])).toEqual([["Phoenix H3", "Full Bieber Moon Hash"]]);
   });
 
+  it("drops a trailing hares-needed CTA after routing by the full title (#3180)", async () => {
+    const html = fullEntry("full-sturgeon-moon-hash-need-hares", "Full Sturgeon Moon Hash – NEED HARES", "11/21/2026");
+    const result = await run(html);
+    expect(result.events.map((e) => e.title)).toEqual(["Full Sturgeon Moon Hash"]);
+  });
+
   it("reports an event it can't title, so reconcile skips the scrape", async () => {
     const untitled = `<div class="em-item"><div class="em-item-meta-line em-event-date">Monday - 11/23/2026</div></div>`;
     const result = await run(untitled);

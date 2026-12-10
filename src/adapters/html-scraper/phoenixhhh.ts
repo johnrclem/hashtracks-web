@@ -17,6 +17,7 @@ import { safeFetch } from "../safe-fetch";
 import { parse12HourTime, validateSourceConfig, buildDateWindow, stripHtmlTags, decodeEntities, extractHashRunNumber, chronoParseDate } from "../utils";
 import { extractHares } from "../hare-extraction";
 import { compileKennelPatterns, matchCompiledKennelPatterns, type CompiledKennelPattern } from "../kennel-patterns";
+import { stripTrailingCtas } from "../title-cta";
 
 // ── Config shape ──
 
@@ -653,8 +654,13 @@ export class PhoenixHHHAdapter implements SourceAdapter {
     // #3103: an event with no title can't be routed; on the default kennel it would
     // be an untitled phantom. It is reported as an error so reconcile skips this
     // scrape instead of cancelling a real run it couldn't see.
+    // #3180: drop a trailing CTA ("… – NEED HARES") after routing, which read
+    // the full title; a CTA-only title stays for merge.
     const events = allEvents.filter((e) => {
-      if (e.title) return true;
+      if (e.title) {
+        e.title = stripTrailingCtas(e.title) || e.title;
+        return true;
+      }
       allErrors.push(`${e.date}: event has no title, so its kennel is unknown (${e.sourceUrl ?? "no link"})`);
       return false;
     });
