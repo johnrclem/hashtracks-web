@@ -510,13 +510,13 @@ export function parseSpecialEvents(
       .trim();
 
     // Field label → values (labels like "Details" repeat: prose + link text).
-    const fields: Record<string, string[]> = {};
+    // Partial: a card has only the labels its event filled in.
+    const fields: Partial<Record<string, string[]>> = {};
     $card.find(".event-field").each((_j, fe) => {
       const label = $(fe).find(".event-label").first().text().trim().toLowerCase();
       if (!label) return;
       const value = $(fe).find(".event-value").first().text().replace(/\s+/g, " ").trim();
-      fields[label] ??= [];
-      fields[label].push(value);
+      (fields[label] ??= []).push(value);
     });
 
     const startRaw = fields["start"]?.[0];
@@ -598,7 +598,7 @@ function isDetailPageUrl(url: string | undefined): url is string {
 }
 
 /** Read a detail page's labeled fields. */
-export function parseDetailGrid(html: string): {
+export function parseDetailGrid($: cheerio.CheerioAPI): {
   trailLengthText: string | null;
   trailLengthMinMiles: number | null;
   trailLengthMaxMiles: number | null;
@@ -609,7 +609,6 @@ export function parseDetailGrid(html: string): {
   onAfter: string | null;
   endText: string | undefined;
 } {
-  const $ = cheerio.load(html);
   const fields: Record<string, string> = {};
   $(".event-field").each((_i, el) => {
     const label = $(el).find(".event-label").first().text().trim().toLowerCase();
@@ -765,7 +764,7 @@ export class TidewaterH3Adapter implements SourceAdapter {
           errorDetails.fetch.push({ url, message: `No event fields from detail page ${url}` });
           return;
         }
-        applyDetail(event, url, parseDetailGrid(detail.html));
+        applyDetail(event, url, parseDetailGrid(detail.$));
       }),
     );
 

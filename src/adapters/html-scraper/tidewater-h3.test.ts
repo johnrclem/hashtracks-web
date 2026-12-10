@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
+import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import {
   TidewaterH3Adapter,
@@ -323,8 +324,10 @@ describe("parseSpecialEvents", () => {
 });
 
 describe("parseDetailGrid", () => {
+  const readPage = (page: string) => parseDetailGrid(cheerio.load(page));
+
   it("extracts length + shiggy + trail type from a detail page", () => {
-    const grid = parseDetailGrid(DETAIL_HTML);
+    const grid = readPage(DETAIL_HTML);
     expect(grid.trailLengthText).toBe("2-4 Miles");
     expect(grid.trailLengthMinMiles).toBe(2);
     expect(grid.trailLengthMaxMiles).toBe(4);
@@ -337,7 +340,7 @@ describe("parseDetailGrid", () => {
   });
 
   it("reads a campout page's fields, and no difficulty from its Shiggy 0.69 (#2438)", () => {
-    const grid = parseDetailGrid(SHIGGYFEST_HTML);
+    const grid = readPage(SHIGGYFEST_HTML);
     expect(grid.trailType).toBe("Hash Campout");
     expect(grid.dogFriendly).toBe(false);
     expect(grid.onAfter).toBe("At Camp");
@@ -352,7 +355,7 @@ describe("parseDetailGrid", () => {
     ["Maybe", null],
     ["Dogs yes, strollers no", null],
   ])("reads Dog/Stroller Friendly %j as %j", (value, expected) => {
-    expect(parseDetailGrid(field("Dog/Stroller Friendly", value)).dogFriendly).toBe(expected);
+    expect(readPage(field("Dog/Stroller Friendly", value)).dogFriendly).toBe(expected);
   });
 
   it.each([
@@ -364,11 +367,11 @@ describe("parseDetailGrid", () => {
     ["TBD but Sanctuary most likely", null],
     ["TBD - maybe Las Palmas", null],
   ])("reads On-Afters %j as %j", (value, expected) => {
-    expect(parseDetailGrid(field("On-Afters", value)).onAfter).toBe(expected);
+    expect(readPage(field("On-Afters", value)).onAfter).toBe(expected);
   });
 
   it("clears the fields a page leaves out", () => {
-    const grid = parseDetailGrid(field("Cost", "$5"));
+    const grid = readPage(field("Cost", "$5"));
     expect([grid.trailType, grid.dogFriendly, grid.onAfter]).toEqual([null, null, null]);
   });
 });
