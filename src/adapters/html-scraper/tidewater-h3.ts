@@ -74,6 +74,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 const PILL_TO_KENNEL: Record<string, string> = {
   TH3: "twh3",
+  TWH3: "twh3", // the tag on the kennel's trash pickups
   T3H3: "t3h3-va",
   HOBOH3: "hoboh3",
   VBFMH3: "vbfmh3",
@@ -86,6 +87,8 @@ const KENNEL_NAME_TO_KENNEL: Record<string, string> = {
   // variants (mirrors aliases.ts) so a relabel doesn't fall through to unmapped.
   "tidewater hash house harriers": "twh3",
   "tidewater h3": "twh3",
+  // Not a typo: the site's own pun for the kennel's trash pickups.
+  "tidywater hash house harriers": "twh3",
   "tuesday tuesday tuesday hash house harriers": "t3h3-va",
   "tuesday tuesday tuesday h3": "t3h3-va",
   "hobo hash house harriers": "hoboh3",
@@ -385,10 +388,10 @@ export function parseTidewaterCalendar(
     }
     if (!isWithinWindow(event.date, isPlaceholder, opts.now, opts.days)) continue;
 
-    // Fail closed: an unrecognized kennel (a visiting kennel, a one-off like
-    // TWH3's "Trash Pickup") is dropped, never filed under the host kennel. It
-    // is reported in diagnosticContext.unknownKennels rather than emitted as an
-    // unmapped-* tag, which raised an UNMATCHED_TAGS alert on every scrape.
+    // Fail closed: an unrecognized kennel (a visiting kennel, say) is dropped,
+    // never filed under the host kennel. It is reported in
+    // diagnosticContext.unknownKennels rather than emitted as an unmapped-* tag,
+    // which raised an UNMATCHED_TAGS alert on every scrape.
     if (!resolveKennel(entry).known) {
       unknownKennels.add(`${entry.title ?? "?"} / ${entry.extendedProps?.kennel ?? "?"}`);
       continue;
@@ -506,8 +509,8 @@ export function parseSpecialEvents(
       .first()
       .text()
       .replace(/\s+/g, " ")
-      .replace(/^hosted by\s*/i, "")
-      .trim();
+      .trim()
+      .replace(/^hosted by\s*/i, "");
 
     // Field label → values (labels like "Details" repeat: prose + link text).
     // Partial: a card has only the labels its event filled in.

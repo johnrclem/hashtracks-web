@@ -90,6 +90,7 @@ describe("extractCalendarArray", () => {
 describe("resolveKennel", () => {
   it("routes each pill code to its kennel", () => {
     expect(resolveKennel({ title: "TH3" }).code).toBe("twh3");
+    expect(resolveKennel({ title: "TWH3" }).code).toBe("twh3");
     expect(resolveKennel({ title: "T3H3" }).code).toBe("t3h3-va");
     expect(resolveKennel({ title: "HOBOH3" }).code).toBe("hoboh3");
     expect(resolveKennel({ title: "VBFMH3" }).code).toBe("vbfmh3");
@@ -253,6 +254,34 @@ describe("parseTidewaterCalendar (windowing)", () => {
     // Not emitted, so no unmapped-* RawEvent and no UNMATCHED_TAGS alert.
     expect(events).toEqual([]);
     expect(unknownKennels).toContain("FOOH3 / Foo Hash");
+  });
+});
+
+describe("Tidewater's trash pickups, listed as Tidywater", () => {
+  /** The events-page card as served on 2026-12-10. */
+  const PICKUP_CARD = readFileSync(
+    path.join(__dirname, "fixtures/tidewater-h3-event-card-trash-pickup-2026-12-10.html.fixture"),
+    "utf-8",
+  );
+
+  it("files the events-page card under twh3 by its Hosted by line", () => {
+    const { events, unknownKennels } = parseSpecialEvents(PICKUP_CARD, {
+      now: new Date("2026-12-10T12:00:00Z"),
+      sourceUrl: SOURCE_URL,
+    });
+
+    expect(unknownKennels).toEqual([]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      date: "2026-12-12",
+      kennelTags: ["twh3"],
+      title: "Tideywater Trash Pickup",
+      startTime: "10:30",
+      endTime: "13:30",
+      location: "CHKD Thrift Store 4717 Shore Dr., VA Beach, VA",
+      hares: "Chauf4 Daddy",
+    });
+    expect(events[0].endDate).toBeUndefined();
   });
 });
 
