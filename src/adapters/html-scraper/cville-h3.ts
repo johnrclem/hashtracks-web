@@ -48,13 +48,19 @@ export function htmlLines(html: string): string[] {
 
 /** Text after the first "Label:" whose label is one of `labels` (lower-case); "" for an empty label, undefined for none. */
 function labelRaw(lines: string[], labels: string[]): string | undefined {
-  for (const line of lines) {
-    const colon = line.indexOf(":");
-    if (colon > 0 && labels.includes(line.slice(0, colon).trim().toLowerCase())) {
-      return line.slice(colon + 1).trim();
-    }
-  }
-  return undefined;
+  const at = labelLineIndex(lines, labels);
+  return at < 0 ? undefined : lines[at].slice(lines[at].indexOf(":") + 1).trim();
+}
+
+/** The lower-case label before a line's first colon, if any. */
+function lineLabel(line: string): string | undefined {
+  const colon = line.indexOf(":");
+  return colon > 0 ? line.slice(0, colon).trim().toLowerCase() : undefined;
+}
+
+/** Index of the first line labelled with one of `labels`; -1 for none. */
+function labelLineIndex(lines: string[], labels: string[]): number {
+  return lines.findIndex((line) => labels.includes(lineLabel(line) ?? ""));
 }
 
 /** Value of the first matching "Label: value" line, without placeholders ("TBD"). */
@@ -76,16 +82,13 @@ const KNOWN_LABELS = new Set([
  * line ("Location:" / "507 Shamrock Rd, …") takes that line.
  */
 function labelValueOrNextLine(lines: string[], labels: string[]): string | undefined {
-  const at = lines.findIndex((line) => {
-    const colon = line.indexOf(":");
-    return colon > 0 && labels.includes(line.slice(0, colon).trim().toLowerCase());
-  });
+  const at = labelLineIndex(lines, labels);
   if (at < 0) return undefined;
-  const own = stripPlaceholder(lines[at].slice(lines[at].indexOf(":") + 1).trim());
+  const own = stripPlaceholder(labelRaw(lines, labels));
   if (own) return own;
   const next = lines[at + 1];
-  const nextLabel = next?.includes(":") ? next.slice(0, next.indexOf(":")).trim().toLowerCase() : undefined;
-  return next && !(nextLabel && KNOWN_LABELS.has(nextLabel)) ? stripPlaceholder(next) : undefined;
+  const nextLabel = next === undefined ? undefined : lineLabel(next);
+  return nextLabel && KNOWN_LABELS.has(nextLabel) ? undefined : stripPlaceholder(next);
 }
 
 /** First clock time with am/pm in `text`: "Show 6pm", "12:45pm", "615pm" → "HH:MM". */
@@ -215,7 +218,8 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
     : titleDate(title, post.date) ?? (numberedTrail ? relativeBodyDate(lines, post.date) : undefined);
   if (dateText && !date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
   if (!date) return numberedTrail ? { kind: "error", error: "trail post has no date" } : { kind: "skip" };
-  if (/\bcancell?ed\b/i.test(post.title)) return { kind: "cancelled", date };
+  // "CANCELLED!! CHHH Trail #686": the marker opens the title, so "… not cancelled" isn't one.
+  if (/^\W*cancell?ed\b/i.test(post.title)) return { kind: "cancelled", date };
 
   const where = parseWhere(labelValueOrNextLine(lines, WHERE_LABELS) ?? "");
   const length = parseTrailLength(labelValue(lines, ["distance"]));
@@ -315,7 +319,8 @@ export function relativeBodyDate(lines: string[], publishedIso: string): string 
   const published = publishedIso.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(published)) return undefined;
   for (const line of lines) {
-    const match = /\bthis (sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.exec(line);
+    // Only a line about the trail itself: "rest up for this Sunday" is not the run.
+    const match = /\btrail\b.*\bthis (sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.exec(line);
     if (!match) continue;
     const publishedWeekday = new Date(`${published}T12:00:00Z`).getUTCDay();
     return addDays(published, (WEEKDAYS.indexOf(match[1].toLowerCase()) - publishedWeekday + 7) % 7);

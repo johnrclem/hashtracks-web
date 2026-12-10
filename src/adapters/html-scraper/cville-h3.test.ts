@@ -378,6 +378,7 @@ describe("parseTrailPost", () => {
     expect(
       parseTrailPost(post({ title: "CANCELLED!! CHHH Trail #690 Thursday 16 October", date: "2025-10-15T14:30:47-05:00", content: "<p>Date: 16 October 2025</p>" })),
     ).toEqual({ kind: "cancelled", date: "2025-10-16" });
+    expect(parseTrailPost(post({ title: "CHHH Trail #721 not cancelled after all", content: "<p>Date: 3 Dec 2026</p>" })).kind).toBe("event");
   });
 
   it("moves a written year one too many back to the publish year (#3421)", () => {
@@ -420,7 +421,8 @@ describe("relativeBodyDate", () => {
   it.each([
     ["We will absolutely have trail this Thursday.", "2026-03-31T07:45:27-05:00", "2026-04-02"],
     ["Trail is on this Tuesday", "2026-03-31T07:45:27-05:00", "2026-03-31"],
-    ["See you this sunday!", "2026-03-31T07:45:27-05:00", "2026-04-05"],
+    ["Trail this sunday!", "2026-03-31T07:45:27-05:00", "2026-04-05"],
+    ["Rest up for this Sunday!", "2026-03-31T07:45:27-05:00", undefined],
     ["No weekday here", "2026-03-31T07:45:27-05:00", undefined],
   ])("%s posted %s → %s", (line, published, expected) => {
     expect(relativeBodyDate([line], published)).toBe(expected);
