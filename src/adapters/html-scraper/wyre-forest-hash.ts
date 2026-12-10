@@ -6,6 +6,25 @@ import { applyDateWindow, fetchHTMLPage, MONTHS } from "../utils";
 const KENNEL_TAG = "wfh3";
 const DEFAULT_URL = "https://www.wyreforesthhh.org.uk/index.php";
 const THURSDAY_START = "19:00";
+/** A note that moves the run out of Thursday evening ("Daytime hash and a pint"). */
+const DAYTIME_NOTE_RE = /\b(?:day\s?time|morning|lunch\s?time|afternoon)\b/i;
+/** A clock time written in a note: "11am", "12:30pm". */
+const NOTE_TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b/i;
+
+/**
+ * Start time for a row. The page says every run is Thursday 7pm "unless
+ * otherwise stated"; a daytime note is such a statement, so it gives the time
+ * it writes or none at all (null clears the old 19:00, #3106).
+ */
+function rowStartTime(date: string, notes: string): string | null | undefined {
+  if (DAYTIME_NOTE_RE.test(notes)) {
+    const m = NOTE_TIME_RE.exec(notes);
+    if (!m) return null;
+    const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
+    return `${String(hour).padStart(2, "0")}:${m[2] ?? "00"}`;
+  }
+  return new Date(`${date}T12:00:00Z`).getUTCDay() === 4 ? THURSDAY_START : undefined;
+}
 
 /** Visible date `12th Nov 2026` (ordinal + abbreviated month + year). */
 const DATE_RE = /^(\d{1,2})(?:st|nd|rd|th)? ([A-Za-z]{3,9}) (\d{4})$/;
@@ -63,7 +82,7 @@ export function parseWfRows($: CheerioAPI, sourceUrl: string): RawEventData[] {
       date,
       kennelTags: [KENNEL_TAG],
       runNumber: Number.parseInt(runText, 10),
-      startTime: new Date(`${date}T12:00:00Z`).getUTCDay() === 4 ? THURSDAY_START : undefined,
+      startTime: rowStartTime(date, notes),
       location: location || undefined,
       locationStreet: postcodeCell && !isGridRef ? formatPostcode(postcodeCell) : undefined,
       locationUrl: mapHref && /google\.com\/maps/.test(mapHref) ? mapHref : undefined,

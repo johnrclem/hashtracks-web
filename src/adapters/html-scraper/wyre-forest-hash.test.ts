@@ -83,3 +83,22 @@ describe("WyreForestHashAdapter.fetch", () => {
     expect(result.errors[0]).toContain("0 runs parsed");
   });
 });
+
+describe("parseWfRows — daytime runs (#3106, #3108)", () => {
+  // Live index.php, 2026-12-10: #936 on Thu 24 Dec carries "Daytime hash and a pint…".
+  const INDEX_DEC = fixture("wfh3-index-2026-12-10.html.fixture");
+
+  it("clears the Thursday 19:00 default for a daytime note", () => {
+    const rows = parseWfRows(cheerio.load(INDEX_DEC), "u");
+    const run936 = rows.find((r) => r.runNumber === 936);
+    expect(run936?.date).toBe("2026-12-24");
+    expect(run936?.startTime).toBeNull();
+    expect(run936?.description).toBe("Daytime hash and a pint and a cob if you want one");
+    expect(rows.find((r) => r.runNumber === 935)?.startTime).toBe("19:00");
+  });
+
+  it("uses a time the daytime note writes", () => {
+    const html = INDEX_DEC.replace("Daytime hash and a pint", "Daytime hash, 11am start, and a pint");
+    expect(parseWfRows(cheerio.load(html), "u").find((r) => r.runNumber === 936)?.startTime).toBe("11:00");
+  });
+});
