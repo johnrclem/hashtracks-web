@@ -375,13 +375,13 @@ describe("parseDetailGrid", () => {
 
 describe("TidewaterH3Adapter.fetch", () => {
   /** The June pages by URL, with ShiggyFest's own page answering for its URL. */
-  function mockByUrl({ eventsHtml = EVENTS_HTML, eventsStatus = 200, campoutStatus = 200 } = {}) {
+  function mockByUrl({ eventsHtml = EVENTS_HTML, eventsStatus = 200, campoutStatus = 200, campoutHtml = SHIGGYFEST_HTML } = {}) {
     mockedSafeFetch.mockImplementation(async (url: string | URL) => {
       const u = String(url);
       let body = CALENDAR_HTML;
       let status = 200;
       if (u.includes("/upcoming-events")) [body, status] = [eventsHtml, eventsStatus];
-      else if (u.includes("/event/mosh3-lingerie")) [body, status] = [SHIGGYFEST_HTML, campoutStatus];
+      else if (u.includes("/event/mosh3-lingerie")) [body, status] = [campoutHtml, campoutStatus];
       else if (u.includes("/trail/") || u.includes("/event/")) body = DETAIL_HTML;
       return new Response(body, { status, headers: { "content-type": "text/html" } });
     });
@@ -454,8 +454,11 @@ describe("TidewaterH3Adapter.fetch", () => {
     expect(campout.description).not.toMatch(/Shiggy:/);
   });
 
-  it("leaves a campout's stored fields alone when its page can't be fetched", async () => {
-    mockByUrl({ campoutStatus: 500 });
+  it.each([
+    ["can't be fetched", { campoutStatus: 500 }],
+    ["has no event fields", { campoutHtml: "<html><body>maintenance</body></html>" }],
+  ])("leaves a campout's stored fields alone when its page %s", async (_label, pages) => {
+    mockByUrl(pages);
     const { result, campout } = await fetchShiggyfest();
 
     expect(result.errors).toEqual([]);

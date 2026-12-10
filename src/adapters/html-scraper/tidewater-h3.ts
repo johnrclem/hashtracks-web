@@ -742,10 +742,12 @@ export class TidewaterH3Adapter implements SourceAdapter {
     await Promise.all(
       enrichable.map(async ({ event, url }) => {
         const detail = await fetchHTMLPage(url);
-        if (!detail.ok) {
+        // A 200 with no labeled fields is an error page, not a page whose rows were
+        // all deleted: reading it would clear every stored value.
+        if (!detail.ok || detail.$(".event-field").length === 0) {
           detailFailures.push(url);
           errorDetails.fetch ??= [];
-          errorDetails.fetch.push({ url, message: `HTTP error fetching detail page ${url}` });
+          errorDetails.fetch.push({ url, message: `No event fields from detail page ${url}` });
           return;
         }
         applyDetail(event, parseDetailGrid(detail.html));
