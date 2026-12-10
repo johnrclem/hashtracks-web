@@ -3314,3 +3314,10 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - With `scrapeDays: 365` the recurring scrape only reaches back one year, so a season that ended more than 12 months ago never lands. Add the source name to `TARGETS` in `scripts/backfill-gcal-history.ts` instead of raising `scrapeDays`.
 - `kennelPatterns` match the **summary** only. With `strictKennelRouting: true`, events whose summary lacks the kennel token (annual campout, "Red Dress Run", a co-hosted `BTV #846`) are silently dropped. When checking a gcal history gap, run each missing event's summary against the pattern before promising a count.
 - Some entries are stored as UTC (`...Z`) and some with `TZID`; the API normalises to local time, so compare dates from the API, not by reading raw ICS `DTSTART`.
+
+## Area hash sites: decode embedded calendar ids; check Hash Rego's directory; the sitemap is now an index (2026-12-10, circus-h3 — verified with curl)
+- A `calendar.google.com/calendar/embed?...&src=<value>` iframe may carry the calendar id base64-encoded (`Y2lyY3VzaGFzaEBnbWFpbC5jb20` → `circushash@gmail.com`). Decode every `src=`; one embed can hold several calendars.
+- A sister kennel's website can hold the only link to a feed: check the whole cluster's sites, not just the target's.
+- Open-ended recurring entries with no location or description are a schedule, not a run feed. Expand with `singleEvents=true` and look at the fill before calling a calendar live.
+- `https://hashrego.com/api/kennels/` returns the full account directory (1,076 rows); `/api/kennels/<slug>/events/` lists a kennel's events (UNVERIFIED whether past events are included; an empty list may only mean nothing upcoming). The profile URL needs the trailing slash (or `curl -L`).
+- `https://www.hashtracks.xyz/sitemap.xml` is now a **sitemap index**; read kennel slugs from `/sitemap-kennels.xml` (532 on 2026-12-10). The one-line grep in the daily prompt's Step 2 returns 0 slugs against the index.

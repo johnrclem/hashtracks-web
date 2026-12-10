@@ -1865,3 +1865,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Events verified: **24** (20 numbered #827 → #846 incl. `#420x2` = run 840, plus Invihash 2025, Red Dress Rehearsal, Red Dress Run 6.9, Bonus Pizza Trail), 2025-06-25 → 2025-11-29.
 - Key findings: `strictKennelRouting` would drop 5 of the 24 (`BTV #846`, Invihash, Red Dress ×2, Bonus Pizza), so the handoff widens `kennelPatterns`; `#420x2` likely parses as run 420.
 - Follow-ups: prod overlap not checked (dry run must); refill still owed (`queued` is 0); #3196 needs its own run before 2026-12-14.
+
+## 2026-12-10 — Circus H3 (circus-h3) source-add (Tampa Bay, FL 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 7 (< 10), no no-op streak. Target: **#3196** (West Central Florida, 11 kennels, owner clock 2026-12-14), the oldest `onboarding-candidate` without a handoff, deferral or skip.
+- Source: the kennel's own public Google Calendar (`circushash@gmail.com`, embedded on circushash.com). Config-only GOOGLE_CALENDAR.
+- Events verified (real adapter run): **11**, 2025-12-28 → 2026-11-22; 0 upcoming, onboarded on recent cadence. Backfill: **46** runs, 2022-01-30 → 2025-11-30 (79 earlier placeholder rows excluded).
+- Other kennels in #3196: Jolly Roger restarting (one trail 2026-12-16; queued `verify-live-first`); Tampa Bay H3 keeps its Hash Rego feed; the rest have no confirmed-run feed (per-kennel evidence in a comment on the issue).
+- Follow-ups: cancel the duplicate prod row 2026-04-20; Mutiny H3 (Half-Mind #882, not on HashTracks) is a lead with no confirmed-run feed; refill still owed (`queued` is 0).
