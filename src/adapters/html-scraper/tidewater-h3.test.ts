@@ -375,10 +375,16 @@ describe("parseDetailGrid", () => {
 
 describe("TidewaterH3Adapter.fetch", () => {
   /** The June pages by URL, with ShiggyFest's own page answering for its URL. */
-  function mockByUrl({ eventsHtml = EVENTS_HTML, eventsStatus = 200, campoutStatus = 200, campoutHtml = SHIGGYFEST_HTML } = {}) {
+  function mockByUrl({
+    calendarHtml = CALENDAR_HTML,
+    eventsHtml = EVENTS_HTML,
+    eventsStatus = 200,
+    campoutHtml = SHIGGYFEST_HTML,
+    campoutStatus = 200,
+  } = {}) {
     mockedSafeFetch.mockImplementation(async (url: string | URL) => {
       const u = String(url);
-      let body = CALENDAR_HTML;
+      let body = calendarHtml;
       let status = 200;
       if (u.includes("/upcoming-events")) [body, status] = [eventsHtml, eventsStatus];
       else if (u.includes("/event/mosh3-lingerie")) [body, status] = [campoutHtml, campoutStatus];
@@ -452,6 +458,33 @@ describe("TidewaterH3Adapter.fetch", () => {
     expect(campout.trailLengthText).toBeUndefined();
     expect(campout.difficulty).toBeUndefined();
     expect(campout.description).not.toMatch(/Shiggy:/);
+  });
+
+  it.each([
+    ["the card gives the end", {}],
+    ["only the calendar gives the end", { eventsStatus: 500 }],
+  ])("keeps length and Shiggy off a campout whose page has no End row, when %s", async (_label, pages) => {
+    const campoutHtml = field("Length", "All weekend") + field("Shiggy", "2.69") + field("Trail Type", "Hash Campout");
+    mockByUrl({ ...pages, campoutHtml });
+    const { campout } = await fetchShiggyfest();
+
+    expect(campout).toMatchObject({ endDate: "2026-08-16", trailType: "Hash Campout" });
+    expect(campout.trailLengthText).toBeUndefined();
+    expect(campout.difficulty).toBeUndefined();
+    expect(campout.description).not.toMatch(/Shiggy:/);
+  });
+
+  it("still reads the length of a trail whose calendar block crosses midnight", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    mockByUrl({ calendarHtml: CALENDAR_HTML.replaceAll('"end":"2026-06-28T17:00:00"', '"end":"2026-06-29T00:00:00"') });
+
+    const result = await new TidewaterH3Adapter().fetch(makeSource(), { days: 120 });
+
+    const th3 = result.events.find((e) => e.runNumber === 1852)!;
+    expect(th3.endDate).toBe("2026-06-29");
+    expect(th3.trailLengthText).toBe("2-4 Miles");
+    expect(th3.difficulty).toBe(4);
   });
 
   it.each([

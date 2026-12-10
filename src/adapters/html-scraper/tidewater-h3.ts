@@ -632,13 +632,19 @@ export function parseDetailGrid(html: string): {
 }
 
 /**
- * Put a detail page's fields on its event. A campout (its labeled End is on a later
- * day) gets no length or Shiggy: "Length: All weekend" is no distance. The page leaves
- * an empty row out, so a missing label clears the stored value.
+ * Put a detail page's fields on its event. A campout (ends on a later day) gets no
+ * length or Shiggy: "Length: All weekend" is no distance. The page leaves an empty
+ * row out, so a missing label clears the stored value; the end is the exception,
+ * where the one the listing came with stands.
  */
-function applyDetail(event: RawEventData, grid: ReturnType<typeof parseDetailGrid>): void {
+function applyDetail(event: RawEventData, url: string, grid: ReturnType<typeof parseDetailGrid>): void {
   const end = parseEnd(grid.endText, event.date);
-  if (!end.endDate) {
+  // The page's End row decides. Without one, believe the end date of an `/event/`
+  // listing; a trail's calendar end is only a block that can cross midnight.
+  const isCampout = grid.endText
+    ? Boolean(end.endDate)
+    : Boolean(event.endDate && detailPath(url)?.startsWith("/event/"));
+  if (!isCampout) {
     event.trailLengthText = grid.trailLengthText;
     event.trailLengthMinMiles = grid.trailLengthMinMiles;
     event.trailLengthMaxMiles = grid.trailLengthMaxMiles;
@@ -737,6 +743,7 @@ export class TidewaterH3Adapter implements SourceAdapter {
     const trails = calendarEvents.flatMap((event) =>
       isDetailPageUrl(event.sourceUrl) ? [{ event, url: event.sourceUrl }] : [],
     );
+    // The cap is for trails; there are only ever a few campouts.
     const enrichable = [...campouts, ...trails.slice(0, MAX_DETAIL_ENRICHMENTS)];
     // Fetch detail pages concurrently; each mutates its own event in place.
     await Promise.all(
@@ -750,7 +757,7 @@ export class TidewaterH3Adapter implements SourceAdapter {
           errorDetails.fetch.push({ url, message: `No event fields from detail page ${url}` });
           return;
         }
-        applyDetail(event, parseDetailGrid(detail.html));
+        applyDetail(event, url, parseDetailGrid(detail.html));
       }),
     );
 
