@@ -36,9 +36,9 @@ function calendarWithRows(rows: string): string {
 }
 
 /** Serve the homepage and /calendar renders by URL. */
-function mockPages(calendar: string | Error, home = RENDERED_HTML): void {
+function mockPages(calendar: string | Error): void {
   mockedRender.mockImplementation(async ({ url }) => {
-    if (url !== CALENDAR_URL) return home;
+    if (url !== CALENDAR_URL) return RENDERED_HTML;
     if (calendar instanceof Error) throw calendar;
     return calendar;
   });

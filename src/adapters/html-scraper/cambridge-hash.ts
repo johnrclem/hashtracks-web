@@ -25,7 +25,8 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { buildDateWindow, chronoParseDate, MONTHS } from "../utils";
+import { chronoParseDate, filterEventsByWindow, MONTHS } from "../utils";
+import { parseUtcNoonDate } from "@/lib/date";
 import { browserRender } from "@/lib/browser-render";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 
@@ -169,9 +170,9 @@ export function parseCambridgeCalendar(
 /** Calendar events that can't be, or later collide with, a trail. */
 function socialsOnly(calendar: RawEventData[], trails: RawEventData[]): RawEventData[] {
   const trailDates = new Set(trails.map((e) => e.date));
-  const lastTrailDate = [...trailDates].sort((a, b) => a.localeCompare(b)).at(-1) ?? "";
+  const lastTrailDate = trails.reduce((max, e) => (e.date > max ? e.date : max), "");
   return calendar.filter((e) => {
-    const isSunday = new Date(`${e.date}T12:00:00Z`).getUTCDay() === 0;
+    const isSunday = parseUtcNoonDate(e.date).getUTCDay() === 0;
     return !trailDates.has(e.date) && !(isSunday && e.date > lastTrailDate);
   });
 }
@@ -224,11 +225,7 @@ export class CambridgeHashAdapter implements SourceAdapter {
       errorDetails = { fetch: [{ url: calendarUrl, message }] };
     }
 
-    const { minDate, maxDate } = buildDateWindow(options?.days ?? 90);
-    const events = [...parsed, ...socialsOnly(calendar, parsed)].filter((e) => {
-      const d = new Date(`${e.date}T12:00:00Z`);
-      return d >= minDate && d <= maxDate;
-    });
+    const events = filterEventsByWindow([...parsed, ...socialsOnly(calendar, parsed)], options?.days ?? 90);
 
     return {
       events,
