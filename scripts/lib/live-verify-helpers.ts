@@ -8,7 +8,7 @@ export const compareText = (a: string, b: string) => a.localeCompare(b);
 export const newestFirst = (a: RawEventData, b: RawEventData) => compareText(b.date, a.date);
 
 /** How many events carry a value, an explicit null (clear), or no field at all (preserve). */
-export function tally(events: RawEventData[], pick: (e: RawEventData) => string | null | undefined) {
+export function tally(events: RawEventData[], pick: (e: RawEventData) => unknown) {
   let value = 0, cleared = 0, absent = 0;
   for (const e of events) {
     const v = pick(e);

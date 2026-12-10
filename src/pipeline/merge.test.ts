@@ -751,6 +751,28 @@ describe("processRawEvents", () => {
     expect(data).not.toHaveProperty("endTime");
   });
 
+  it("enriches the endTime of a row that ends on a later day (#2438)", async () => {
+    mockSourceFind.mockResolvedValueOnce(sourceRow({
+      trustLevel: 5,
+      type: "HTML_SCRAPER",
+      kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
+    }));
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_camp", trustLevel: 8, startTime: "14:00", endTime: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_camp"));
+
+    await processRawEvents("src_low", [
+      buildRawEvent({ date: "2026-08-14", endDate: "2026-08-16", startTime: "14:00", endTime: "11:00" }),
+    ]);
+
+    const update = mockEventUpdate.mock.calls.find(
+      (c: unknown[]) => (c[0] as { where: { id: string } }).where.id === "evt_camp",
+    );
+    expect((update![0] as { data: Record<string, unknown> }).data).toHaveProperty("endTime", "11:00");
+  });
+
   it("lower-trust enrichment does NOT clobber an earlier same-batch fill (#1950 shared-cache patch)", async () => {
     // Two lower-trust raws in ONE batch both match the same canonical (shared
     // runNumber + startTime → the matcher re-matches the second onto the first).
@@ -2911,6 +2933,34 @@ describe("time/cost field clearing on update (#530)", () => {
     expect(updateCall.data).not.toHaveProperty("endTime");
   });
 
+  it("writes the earlier-on-the-clock endTime of a row that ends on a later day (#2438)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, startTime: "14:00", endTime: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-08-14", endDate: "2026-08-16", startTime: "14:00", endTime: "11:00" }),
+    ]);
+
+    const updateCall = mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(updateCall.data.endTime).toBe("11:00");
+  });
+
+  it("creates an event with the endTime of a row that ends on a later day (#2438)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    mockEventCreate.mockResolvedValueOnce({ id: "evt_camp", kennelId: "kennel_1" } as never);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-08-14", endDate: "2026-08-16", startTime: "14:00", endTime: "11:00" }),
+    ]);
+
+    const createCall = mockEventCreate.mock.calls[0][0] as { data: Record<string, unknown> };
+    expect(createCall.data.endTime).toBe("11:00");
+  });
+
   // cost
   it("preserves existing cost when new source has undefined cost", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);
@@ -3563,6 +3613,15 @@ describe("isImplausibleEndTime", () => {
   it("preserves a genuine short cross-midnight overnight trail", () => {
     expect(isImplausibleEndTime("22:00", "01:00")).toBe(false);
     expect(isImplausibleEndTime("23:30", "00:30")).toBe(false);
+  });
+
+  it("lets a row that ends on a later day end earlier on the clock (#2438)", () => {
+    expect(isImplausibleEndTime("14:00", "11:00", { date: "2026-08-14", endDate: "2026-08-16" })).toBe(false);
+  });
+
+  it("still rejects the inverted range when the row ends the day it starts", () => {
+    expect(isImplausibleEndTime("13:30", "09:00", { date: "2026-08-14", endDate: "2026-08-14" })).toBe(true);
+    expect(isImplausibleEndTime("13:30", "09:00", { date: "2026-08-14" })).toBe(true);
   });
 
   it("returns false when either time is missing or unparseable", () => {

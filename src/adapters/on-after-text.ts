@@ -50,3 +50,16 @@ export function cleanOnAfterText(text: string | undefined): string | undefined {
   if (!venue || venue.length > ON_AFTER_MAX_LENGTH || BARE_URL_RE.test(venue)) return undefined;
   return venue;
 }
+
+/** "TBD", "TBD at trail", "Not sure yet", "No formal on after planned": nobody has named a venue. */
+const UNSETTLED_RE = /\b(?:tbd|tba|tbc|undecided)\b|\bto be determined\b|\bnot sure\b|\bno (?:venue|formal)\b|\bdeciding at\b/i;
+
+/**
+ * `cleanOnAfterText`, and `null` when the text says the venue is still open ("TBD - maybe
+ * Las Palmas"). Separate on purpose: the Sheets and SFH3 rows keep the hare's words, and
+ * changing that would re-fingerprint them.
+ */
+export function namedOnAfterVenue(text: string | undefined): string | null {
+  const venue = cleanOnAfterText(text);
+  return venue && !UNSETTLED_RE.test(venue) ? venue : null;
+}

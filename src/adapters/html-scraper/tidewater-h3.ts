@@ -25,15 +25,15 @@
  * `title` (TH3 / T3H3 / HOBOH3 / VBFMH3 / MoSH3 / TKDH3) and `extendedProps.kennel`
  * route it to its own kennel.
  *
- * Trail length + Shiggy/difficulty are not in the calendar JSON — they live on
- * the per-event detail pages (`/trail/<slug>`, `/event/<slug>`), which carry an
- * `.event-grid` of labeled fields. We enrich the (few) real in-window trails
- * from their detail pages, best-effort.
+ * Trail length, Shiggy/difficulty, Trail Type, On-Afters and Dog/Stroller
+ * Friendly are not in the calendar JSON — they live as labeled fields on the
+ * per-event detail pages (`/trail/<slug>`, `/event/<slug>`). We enrich the (few)
+ * real in-window trails and campouts from their detail pages, best-effort.
  *
  * We also fetch `/upcoming-events` (like BFM's `/bfm-special-events/`), a
  * dedicated page of `article.special-event-card` blocks for multi-day campouts
- * / anniversaries / Dining-Ins. Those carry Start+End datetimes (→ `endDate`),
- * cost, organizer, and a HashRego registration link (→ `externalLinks`), so we
+ * / anniversaries / Dining-Ins. Those carry Start+End datetimes (→ `endDate` +
+ * `endTime`), cost, organizer, and a HashRego registration link (→ `externalLinks`), so we
  * emit them as rich multi-day events and suppress the calendar's bare
  * single-date `type:"event"` copies for the same kennel+date.
  */
@@ -55,6 +55,7 @@ import {
   stripHtmlTags,
   stripPlaceholder,
 } from "../utils";
+import { namedOnAfterVenue } from "../on-after-text";
 import { parseShiggy, parseTrailLength } from "../trail-metrics";
 
 const DEFAULT_URL = "https://tidewaterh3.org/calendar";
@@ -117,6 +118,12 @@ const TRAIL_NUMBER_RE = /\bTrail\s+#?(\d{1,5})\b/i;
 /** Link-button texts that share the special-event "Details" label with the
  * prose blurb — excluded when picking the description. */
 const DETAIL_LINK_LABELS = new Set(["view event details", "view details", "view on hashrego"]);
+
+/** Path prefix of a page that describes one event (not the calendar or the events list). */
+const DETAIL_PATH_RE = /^\/(?:trail|event)\//;
+
+/** "Dog/Stroller Friendly" as the site prints it; any other value is no answer. */
+const YES_NO = new Map([["yes", true], ["no", false]]);
 
 /** Shape of one entry in the inline `trailCalendarEvents` array (partial). */
 interface CalendarEntry {
@@ -349,14 +356,16 @@ export function parseCalendarEntry(
  *
  * `rawCount` is the size of the parsed island (before windowing) so the caller
  * can distinguish "page had no feed" (fail loud) from "feed had only
- * out-of-window entries".
+ * out-of-window entries". `suppressedUrls` holds the detail page of each special
+ * event left to the events page, whose cards don't always link to it.
  */
 export function parseTidewaterCalendar(
   html: string,
   opts: { now: Date; days?: number; sourceUrl: string; suppressEventKeys?: Set<string> },
-): { events: RawEventData[]; rawCount: number; unknownKennels: string[] } {
+): { events: RawEventData[]; rawCount: number; unknownKennels: string[]; suppressedUrls: Map<string, string> } {
+  const suppressedUrls = new Map<string, string>();
   const arr = extractCalendarArray(html);
-  if (!arr) return { events: [], rawCount: 0, unknownKennels: [] };
+  if (!arr) return { events: [], rawCount: 0, unknownKennels: [], suppressedUrls };
   const suppress = opts.suppressEventKeys ?? new Set<string>();
 
   const events: RawEventData[] = [];
@@ -370,7 +379,10 @@ export function parseTidewaterCalendar(
     // Special events are owned by the richer /upcoming-events page (multi-day
     // endDate + HashRego links). Drop the calendar's bare single-date copy when
     // the events page already supplied this kennel+date.
-    if (isSpecialEvent && suppress.has(`${event.kennelTags[0]}|${event.date}`)) continue;
+    if (isSpecialEvent && suppress.has(eventKey(event))) {
+      if (event.sourceUrl) suppressedUrls.set(eventKey(event), event.sourceUrl);
+      continue;
+    }
     if (!isWithinWindow(event.date, isPlaceholder, opts.now, opts.days)) continue;
 
     // Fail closed: an unrecognized kennel (a visiting kennel, a one-off like
@@ -384,7 +396,12 @@ export function parseTidewaterCalendar(
     events.push(event);
   }
 
-  return { events: dropSupersededReposts(events), rawCount: arr.length, unknownKennels: [...unknownKennels] };
+  return { events: dropSupersededReposts(events), rawCount: arr.length, unknownKennels: [...unknownKennels], suppressedUrls };
+}
+
+/** Kennel + date, the identity the calendar and the events page share. */
+function eventKey(event: RawEventData): string {
+  return `${event.kennelTags[0]}|${event.date}`;
 }
 
 /**
@@ -433,7 +450,7 @@ function detailPath(sourceUrl: string | undefined): string | undefined {
 export function dropSupersededReposts(events: RawEventData[]): RawEventData[] {
   const groups = new Map<string, RawEventData[]>();
   for (const e of events) {
-    const key = `${e.kennelTags[0]}|${e.date}|${e.title ?? ""}`;
+    const key = `${eventKey(e)}|${e.title ?? ""}`;
     const g = groups.get(key);
     if (g) g.push(e);
     else groups.set(key, [e]);
@@ -517,10 +534,6 @@ export function parseSpecialEvents(
       return;
     }
 
-    const endRaw = fields["end"]?.[0];
-    const endDateParsed = endRaw ? chronoParseDate(endRaw) : null;
-    const endDate = endDateParsed && endDateParsed !== date ? endDateParsed : undefined;
-
     const { location, locationStreet, latitude, longitude } = parseLocation(
       undefined,
       stripPlaceholder(fields["address"]?.[0] ?? fields["location"]?.[0]),
@@ -541,7 +554,7 @@ export function parseSpecialEvents(
 
     events.push({
       date,
-      endDate,
+      ...parseEnd(fields["end"]?.[0], date),
       kennelTags: [code],
       title: title || undefined,
       startTime: startRaw ? parse12HourTime(startRaw) : undefined,
@@ -561,9 +574,27 @@ export function parseSpecialEvents(
   return { events, unknownKennels: [...unknownKennels] };
 }
 
-// ---- Detail-page enrichment (trail length + Shiggy/difficulty) ----
+/**
+ * "Sunday, August 16, 2026 11:00 AM" → the day an event ends (only when later than
+ * it starts) and the time. Only the labeled "End" counts: the calendar feed's `end`
+ * is a block length FullCalendar needs, not a published time.
+ */
+function parseEnd(raw: string | undefined, startDate: string): { endDate?: string; endTime?: string } {
+  if (!raw) return {};
+  const day = chronoParseDate(raw);
+  if (!day || day < startDate) return {};
+  const endTime = parse12HourTime(raw);
+  return { ...(day > startDate ? { endDate: day } : {}), ...(endTime ? { endTime } : {}) };
+}
 
-/** Read a detail page's `.event-grid` label→value map. *//** Read a detail page's `.event-grid` label→value map. */
+// ---- Detail-page enrichment ----
+
+/** Whether a URL is one event's own page. */
+function isDetailPageUrl(url: string | undefined): url is string {
+  return DETAIL_PATH_RE.test(detailPath(url) ?? "");
+}
+
+/** Read a detail page's labeled fields. */
 export function parseDetailGrid(html: string): {
   trailLengthText: string | null;
   trailLengthMinMiles: number | null;
@@ -571,6 +602,9 @@ export function parseDetailGrid(html: string): {
   difficulty: number | null;
   shiggyText: string | null;
   trailType: string | null;
+  dogFriendly: boolean | null;
+  onAfter: string | null;
+  endText: string | undefined;
 } {
   const $ = cheerio.load(html);
   const fields: Record<string, string> = {};
@@ -591,7 +625,32 @@ export function parseDetailGrid(html: string): {
     difficulty: shiggy.difficulty,
     shiggyText: shiggy.text,
     trailType: stripPlaceholder(fields["trail type"]) ?? null,
+    dogFriendly: YES_NO.get(fields["dog/stroller friendly"]?.toLowerCase() ?? "") ?? null,
+    onAfter: namedOnAfterVenue(fields["on-afters"]),
+    endText: fields["end"],
   };
+}
+
+/**
+ * Put a detail page's fields on its event. A campout (its labeled End is on a later
+ * day) gets no length or Shiggy: "Length: All weekend" is no distance. The page leaves
+ * an empty row out, so a missing label clears the stored value.
+ */
+function applyDetail(event: RawEventData, grid: ReturnType<typeof parseDetailGrid>): void {
+  const end = parseEnd(grid.endText, event.date);
+  if (!end.endDate) {
+    event.trailLengthText = grid.trailLengthText;
+    event.trailLengthMinMiles = grid.trailLengthMinMiles;
+    event.trailLengthMaxMiles = grid.trailLengthMaxMiles;
+    event.difficulty = grid.difficulty;
+    if (grid.shiggyText) {
+      event.description = [event.description, `Shiggy: ${grid.shiggyText}.`].filter(Boolean).join(" ");
+    }
+  }
+  event.trailType = grid.trailType;
+  event.dogFriendly = grid.dogFriendly;
+  event.onAfter = grid.onAfter;
+  Object.assign(event, end);
 }
 
 export class TidewaterH3Adapter implements SourceAdapter {
@@ -637,9 +696,9 @@ export class TidewaterH3Adapter implements SourceAdapter {
       errorDetails.fetch.push({ url: eventsUrl, message: specialFetchError });
     }
     // Suppress the calendar's single-date copies of events the events page owns.
-    const suppressEventKeys = new Set(special.map((e) => `${e.kennelTags[0]}|${e.date}`));
+    const suppressEventKeys = new Set(special.map(eventKey));
 
-    const { events: calendarEvents, rawCount, unknownKennels } = parseTidewaterCalendar(html, {
+    const { events: calendarEvents, rawCount, unknownKennels, suppressedUrls } = parseTidewaterCalendar(html, {
       now,
       days,
       sourceUrl,
@@ -667,17 +726,21 @@ export class TidewaterH3Adapter implements SourceAdapter {
       );
     }
 
-    // Best-effort detail-page enrichment for the calendar's real trails (those
-    // with a detail URL) — recovers trail length + Shiggy/difficulty not in the
-    // feed. Special events (campouts) are already complete from the cards.
+    // Best-effort detail-page enrichment: the campouts from the events page (their
+    // own link, else the one the calendar entry carried) and the calendar's real
+    // trails. Neither the feed nor the cards have these fields.
     const detailFailures: string[] = [];
-    const enrichable = calendarEvents
-      .filter((e) => e.sourceUrl && e.sourceUrl !== sourceUrl)
-      .slice(0, MAX_DETAIL_ENRICHMENTS);
+    const campouts = special.flatMap((event) => {
+      const url = [event.sourceUrl, suppressedUrls.get(eventKey(event))].find(isDetailPageUrl);
+      return url ? [{ event, url }] : [];
+    });
+    const trails = calendarEvents.flatMap((event) =>
+      isDetailPageUrl(event.sourceUrl) ? [{ event, url: event.sourceUrl }] : [],
+    );
+    const enrichable = [...campouts, ...trails.slice(0, MAX_DETAIL_ENRICHMENTS)];
     // Fetch detail pages concurrently; each mutates its own event in place.
     await Promise.all(
-      enrichable.map(async (event) => {
-        const url = event.sourceUrl as string;
+      enrichable.map(async ({ event, url }) => {
         const detail = await fetchHTMLPage(url);
         if (!detail.ok) {
           detailFailures.push(url);
@@ -685,17 +748,7 @@ export class TidewaterH3Adapter implements SourceAdapter {
           errorDetails.fetch.push({ url, message: `HTTP error fetching detail page ${url}` });
           return;
         }
-        const grid = parseDetailGrid(detail.html);
-        event.trailLengthText = grid.trailLengthText;
-        event.trailLengthMinMiles = grid.trailLengthMinMiles;
-        event.trailLengthMaxMiles = grid.trailLengthMaxMiles;
-        event.difficulty = grid.difficulty;
-        event.trailType = grid.trailType;
-        if (grid.shiggyText) {
-          event.description = [event.description, `Shiggy: ${grid.shiggyText}.`]
-            .filter(Boolean)
-            .join(" ");
-        }
+        applyDetail(event, parseDetailGrid(detail.html));
       }),
     );
 

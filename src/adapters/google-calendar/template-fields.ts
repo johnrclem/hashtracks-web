@@ -17,7 +17,7 @@
  * edited, so a Friendliness paragraph or an On After too long for a venue still
  * shows there in full.
  */
-import { cleanOnAfterText } from "../on-after-text";
+import { namedOnAfterVenue } from "../on-after-text";
 import { parseShiggy } from "../trail-metrics";
 import { normalizeDescriptionKey, stripPlaceholder } from "../utils";
 
@@ -253,17 +253,13 @@ export function dogFriendlyFrom(friendliness: string): boolean | null {
 
 /** Case-insensitive: phone autocorrect capitalises a link that starts a line ("Https://maps.app.goo.gl/…"). */
 const LINK_RE = /https?:\/\/\S+/gi;
-/** "TBD", "TBD at trail", "Not sure yet", "No formal on after planned": the hares have not named a venue. */
-const UNSETTLED_RE = /\b(?:tbd|tba|tbc|undecided)\b|\bto be determined\b|\bnot sure\b|\bno (?:venue|formal)\b|\bdeciding at\b/i;
-
 /**
  * The venue of an On After line, or null when the hares have not named one. A map link
  * pasted after the venue ("The Hopper https://maps.app.goo.gl/…") is dropped from the
  * column; the description still has it.
  */
 function onAfterVenue(lines: string[]): string | null {
-  const venue = cleanOnAfterText(lines.join("\n").replaceAll(LINK_RE, " "));
-  return venue && !UNSETTLED_RE.test(venue) ? venue : null;
+  return namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
 }
 
 // ---- Entry point ------------------------------------------------------------
