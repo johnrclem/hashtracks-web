@@ -528,6 +528,8 @@ interface EventBatchState {
    *  after the per-event loop (Sentry JAVASCRIPT-NEXTJS-3 — EventLink
    *  write-side N+1 follow-up to #1287). */
   pendingEventLinks: Map<string, { eventId: string; url: string; label: string; sourceId: string }>;
+  /** How many of the batch's rows carry each `sourceUrl` (`detectSourceUrlMove`). */
+  sourceUrlCounts: Map<string, number>;
 }
 
 /** `select` for the dedup prefetch — kept as a hoisted const so the value type
@@ -2154,6 +2156,77 @@ async function findCanonicalMatch(
 }
 
 /**
+ * What a matched row's new `sourceUrl` replaces (#2909). `primary`: this
+ * source's own `Event.sourceUrl`. `link`: the EventLink this source wrote for
+ * `fromUrl`. `null`: neither, so the URL is queued as an EventLink.
+ */
+type SourceUrlMove = { kind: "primary" } | { kind: "link"; fromUrl: string } | null;
+
+/**
+ * Detect a source republishing its post for this event at a new URL (OFH3
+ * #404: the post moved, the old URL 404'd, and the dead link stayed the
+ * event's main link). All of these must hold, so a URL never flips back and
+ * forth between scrapes:
+ * - the new URL is on exactly one row of this batch, so it is the run's own
+ *   page, not a fixed base URL or a hareline/list page shared by several rows;
+ * - this source never emitted the new URL for this event before, so it is not
+ *   a second post or an adapter alternating upcoming/past/detail URLs;
+ * - this source emitted the old URL for this event before, no other source
+ *   did, and no row of this batch carries it any more.
+ * Rows from the same batch aren't linked to their event until the post-loop
+ * flush, so the lookup only sees earlier scrapes.
+ */
+async function detectSourceUrlMove(
+  existingEvent: EventRow,
+  event: RawEventData,
+  ctx: MergeContext,
+): Promise<SourceUrlMove> {
+  const incoming = event.sourceUrl;
+  const stored = existingEvent.sourceUrl;
+  if (!incoming || !stored || incoming === stored) return null;
+  const batchCounts = ctx.eventBatch.sourceUrlCounts;
+  if (batchCounts.get(incoming) !== 1) return null;
+
+  const rows = await prisma.$queryRaw<Array<{ sourceId: string; url: string | null }>>`
+    SELECT DISTINCT "sourceId", "rawData"->>'sourceUrl' AS url
+    FROM "RawEvent"
+    WHERE "eventId" = ${existingEvent.id}`;
+  const ownUrls = new Set<string>();
+  const otherUrls = new Set<string>();
+  for (const row of rows) {
+    if (row.url) (row.sourceId === ctx.sourceId ? ownUrls : otherUrls).add(row.url);
+  }
+  if (ownUrls.has(incoming)) return null;
+
+  const retired = (url: string) => ownUrls.has(url) && !otherUrls.has(url) && !batchCounts.has(url);
+  if (retired(stored)) return { kind: "primary" };
+
+  const retiredLinkUrls = [...ownUrls].filter(retired);
+  if (retiredLinkUrls.length === 0) return null;
+  const link = await prisma.eventLink.findFirst({
+    where: { eventId: existingEvent.id, sourceId: ctx.sourceId, url: { in: retiredLinkUrls } },
+    orderBy: { createdAt: "asc" },
+    select: { url: true },
+  });
+  return link ? { kind: "link", fromUrl: link.url } : null;
+}
+
+/**
+ * Point this source's EventLink at the post's new URL. If a link for the new
+ * URL already exists (another source's, or an external link), the old one is
+ * removed instead, since the event can hold only one link per URL.
+ */
+async function repointSourceLink(eventId: string, fromUrl: string, toUrl: string, ctx: MergeContext): Promise<void> {
+  const where = { eventId, sourceId: ctx.sourceId, url: fromUrl };
+  try {
+    await prisma.eventLink.updateMany({ where, data: { url: toUrl, label: getLabelForUrl(toUrl) } });
+  } catch (err) {
+    if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== "P2002") throw err;
+    await prisma.eventLink.deleteMany({ where });
+  }
+}
+
+/**
  * Create or update the canonical Event record and link the RawEvent to it.
  * Returns the canonical event ID.
  */
@@ -2180,6 +2253,11 @@ async function upsertCanonicalEvent(
 
   if (existingEvent) {
     targetEventId = existingEvent.id;
+
+    // Decided before the trust branch: the post's own URL replaces its dead
+    // one whichever branch runs, so a lower-trust blog moving its post still
+    // fixes the event's link (#2909).
+    const urlMove = await detectSourceUrlMove(existingEvent, event, ctx);
 
     // Auto-restore: if any source actively returns this event, it's not stale.
     // Admin-locked events are exempt — an admin explicitly cancelled the event
@@ -2396,8 +2474,9 @@ async function upsertCanonicalEvent(
           ...(crossWindowMatch ? { date: eventDate } : {}),
           dateUtc: updateDateUtc,
           timezone,
-          // Preserve first source's URL; subsequent sources get EventLinks
-          sourceUrl: existingEvent.sourceUrl ?? event.sourceUrl,
+          // Preserve first source's URL; subsequent sources get EventLinks.
+          // A moved post replaces its own dead URL (#2909).
+          sourceUrl: urlMove?.kind === "primary" ? event.sourceUrl : (existingEvent.sourceUrl ?? event.sourceUrl),
           trustLevel: ctx.trustLevel,
           // Write coords if resolved; clear them if the stored pin is stale (see stalePin).
           ...(coords.latitude != null && coords.longitude != null
@@ -2644,6 +2723,9 @@ async function upsertCanonicalEvent(
       if (canonicalFallbackEndDate) {
         enrichData.endDate = parseUtcNoonDate(canonicalFallbackEndDate);
       }
+      if (urlMove?.kind === "primary") {
+        enrichData.sourceUrl = event.sourceUrl;
+      }
       if (Object.keys(enrichData).length > 0) {
         const enriched = await prisma.event.update({
           where: { id: existingEvent.id },
@@ -2663,7 +2745,15 @@ async function upsertCanonicalEvent(
 
     // If this source provides a different sourceUrl, queue an EventLink for it.
     // Flushed with the rest of the batch via `eventLink.createMany` after the loop.
-    if (event.sourceUrl && existingEvent.sourceUrl && event.sourceUrl !== existingEvent.sourceUrl) {
+    // A moved post instead replaces the URL it moved from (#2909).
+    if (urlMove) {
+      const fromUrl = urlMove.kind === "primary" ? existingEvent.sourceUrl : urlMove.fromUrl;
+      console.info(
+        `[merge.source-url-move] eventId=${existingEvent.id} sourceId=${ctx.sourceId} ` +
+          `kind=${urlMove.kind} from=${fromUrl} to=${event.sourceUrl}`,
+      );
+      if (urlMove.kind === "link") await repointSourceLink(existingEvent.id, urlMove.fromUrl, event.sourceUrl!, ctx);
+    } else if (event.sourceUrl && existingEvent.sourceUrl && event.sourceUrl !== existingEvent.sourceUrl) {
       queueEventLinks(
         existingEvent.id,
         [{ url: event.sourceUrl, label: getLabelForUrl(event.sourceUrl) }],
@@ -3850,6 +3940,7 @@ async function processBackfillBatch(
     linkedKennelIds,
     prefetched,
     batchDates,
+    events,
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
@@ -3920,6 +4011,15 @@ function collectBatchDates(events: RawEventData[]): Date[] {
   return batchDates;
 }
 
+/** How many rows of the batch carry each `sourceUrl`. */
+function countSourceUrls(events: RawEventData[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const e of events) {
+    if (e.sourceUrl) counts.set(e.sourceUrl, (counts.get(e.sourceUrl) ?? 0) + 1);
+  }
+  return counts;
+}
+
 function createMergeContext(args: {
   sourceId: string;
   trustLevel: number;
@@ -3927,6 +4027,8 @@ function createMergeContext(args: {
   linkedKennelIds: Set<string>;
   prefetched: ExistingRawEventEntry[];
   batchDates: Date[];
+  /** The whole batch, for the per-URL row counts. */
+  events: RawEventData[];
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
@@ -3951,6 +4053,7 @@ function createMergeContext(args: {
       kennelMaxDates: new Map(),
       processedRawEvents: new Map(),
       pendingEventLinks: new Map(),
+      sourceUrlCounts: countSourceUrls(args.events),
     },
     archive: args.archive,
     createOnly: args.createOnly,
@@ -4053,6 +4156,7 @@ export async function processRawEvents(
     linkedKennelIds,
     prefetched: prefetchedRawEvents,
     batchDates,
+    events,
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,

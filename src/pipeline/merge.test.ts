@@ -9,7 +9,7 @@ vi.mock("@/lib/db", () => ({
     rawEvent: { findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     event: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     eventKennel: { create: vi.fn(), upsert: vi.fn() },
-    eventLink: { upsert: vi.fn(), createMany: vi.fn() },
+    eventLink: { upsert: vi.fn(), createMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     kennel: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn() },
     $executeRaw: vi.fn().mockResolvedValue(0),
     $queryRaw: vi.fn().mockResolvedValue([]),
@@ -53,6 +53,7 @@ import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag } from "./kennel-resolver";
+import type { RawEventData } from "@/adapters/types";
 import { processRawEvents, simulateBackfillMerge, prepareRowForMerge, CreateOnlyViolation, BackfillRowRejected, type MatchPath, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, resolveUpdatedTitle, isReplaceableDefaultTitle, isRunMarkerOnlyTitle, isDayNumberFallbackTitle, normalizeThemeTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds, isAdminLocked, isImplausibleEndTime, hasConflictingRunNumber, venueTextChanged } from "./merge";
 
 const mockSourceFind = vi.mocked(prisma.source.findUnique);
@@ -158,8 +159,27 @@ function rawEventCreated(id: string): RawEventCreateReturn {
   return { id } as unknown as RawEventCreateReturn;
 }
 
+/** The `$queryRaw` call that looks up which sources' RawEvents carried which URL (#2909). */
+const isSourceUrlLookup = (strings: TemplateStringsArray) => strings.join("?").includes(`"rawData"->>'sourceUrl'`);
+
+/** Answer the #2909 URL-ownership lookup with these (sourceId, url) rows; every other `$queryRaw` gets []. */
+function mockRawEventSourceUrls(rows: { sourceId: string; url: string }[]): void {
+  vi.mocked(prisma.$queryRaw).mockImplementation(((strings: TemplateStringsArray) =>
+    Promise.resolve(isSourceUrlLookup(strings) ? rows : [])) as never);
+}
+
+/** The bound values of each URL-ownership lookup made so far. */
+function sourceUrlLookups(): unknown[][] {
+  return vi.mocked(prisma.$queryRaw).mock.calls
+    .filter(([strings]) => isSourceUrlLookup(strings as TemplateStringsArray))
+    .map(([, ...values]) => values);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Drop leftover `$queryRaw` Once values and per-test implementations.
+  vi.mocked(prisma.$queryRaw).mockReset();
+  vi.mocked(prisma.$queryRaw).mockResolvedValue([] as never);
   // `vi.clearAllMocks()` clears call history but does NOT drain `mockResolvedValueOnce`
   // queues. Drain `prisma.rawEvent.findMany` explicitly because the dedup-prefetch
   // path (Sentry JAVASCRIPT-NEXTJS-3 fix) added a new findMany call inside
@@ -1568,6 +1588,8 @@ describe("double-header support", () => {
       { id: "evt_1", trustLevel: 5, sourceUrl: "https://source-a.com/event", startTime: "10:00", title: "Trail" },
     ] as never);
     mockEventUpdate.mockResolvedValueOnce({} as never);
+    // The stored URL came from another source (src_a); src_1 never fed this event.
+    mockRawEventSourceUrls([{ sourceId: "src_a", url: "https://source-a.com/event" }]);
 
     const result = await processRawEvents("src_1", [
       buildRawEvent({ date: "2026-03-08", sourceUrl: "https://source-b.com/event", startTime: "10:00", title: "Trail" }),
@@ -1576,6 +1598,10 @@ describe("double-header support", () => {
     // Cross-source: first time seeing this kennel+date in batch → match existing + create EventLink
     expect(result.updated).toBe(1);
     expect(result.created).toBe(0);
+    // The first source's URL stays the event's main link.
+    expect(mockEventUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sourceUrl: "https://source-a.com/event" }),
+    }));
     // Batched via end-of-loop createMany (Sentry JAVASCRIPT-NEXTJS-3 follow-up):
     // exactly one flush call carrying the alternate-source EventLink.
     expect(vi.mocked(prisma.eventLink.upsert)).not.toHaveBeenCalled();
@@ -1588,6 +1614,132 @@ describe("double-header support", () => {
         ]),
       }),
     );
+  });
+
+  describe("a post republished at a new URL (#2909)", () => {
+    const OLD = "https://ofh3.example/2026/03/run-404.html";
+    const NEW = "https://ofh3.example/2026/03/run-404-moved.html";
+
+    /** evt_1 on 2026-03-08 with `existing` fields, and the RawEvent URLs the ownership lookup returns. */
+    function seed(existing: Record<string, unknown>, priorRaws: { sourceId: string; url: string }[]): void {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce([
+        { id: "evt_1", trustLevel: 5, sourceUrl: OLD, startTime: "10:00", title: "Trail", ...existing },
+      ] as never);
+      mockEventUpdate.mockResolvedValueOnce({} as never);
+      mockRawEventSourceUrls(priorRaws);
+    }
+
+    const post = (overrides: Partial<RawEventData> = {}) =>
+      buildRawEvent({ date: "2026-03-08", startTime: "10:00", title: "Trail", sourceUrl: NEW, ...overrides });
+
+    /** A row for a kennel this source isn't linked to: counted in the batch, merged nowhere. */
+    function otherKennelRow(sourceUrl: string): RawEventData {
+      mockResolve.mockImplementation(async (tag: string) =>
+        tag === "OTHER" ? { kennelId: null, matched: false } : { kennelId: "kennel_1", matched: true });
+      mockFingerprint.mockReset();
+      mockFingerprint.mockImplementation((e) => `fp_${e.kennelTags[0]}`);
+      return buildRawEvent({ date: "2026-03-15", kennelTags: ["OTHER"], sourceUrl });
+    }
+
+    const storedUrl = () => (mockEventUpdate.mock.calls[0][0].data as { sourceUrl?: string }).sourceUrl;
+    const queuedLinkUrls = () =>
+      vi.mocked(prisma.eventLink.createMany).mock.calls.flatMap(([arg]) => (arg?.data as { url: string }[]).map((l) => l.url));
+
+    it("replaces this source's dead sourceUrl and creates no EventLink", async () => {
+      seed({}, [{ sourceId: "src_1", url: OLD }]);
+
+      const result = await processRawEvents("src_1", [post()]);
+
+      expect(result.updated).toBe(1);
+      expect(storedUrl()).toBe(NEW);
+      expect(prisma.eventLink.createMany).not.toHaveBeenCalled();
+      // The lookup is scoped to the matched event.
+      expect(sourceUrlLookups()).toEqual([["evt_1"]]);
+    });
+
+    it("replaces it from the enrich branch when the source is out-trusted", async () => {
+      seed({ trustLevel: 8 }, [{ sourceId: "src_1", url: OLD }]);
+
+      await processRawEvents("src_1", [post()]);
+
+      expect(mockEventUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "evt_1" },
+        data: expect.objectContaining({ sourceUrl: NEW }),
+      }));
+      expect(prisma.eventLink.createMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { label: "this source never fed the event", priorRaws: [] },
+      { label: "this source already emitted the new URL", priorRaws: [{ sourceId: "src_1", url: OLD }, { sourceId: "src_1", url: NEW }] },
+      { label: "another source also carries the old URL", priorRaws: [{ sourceId: "src_1", url: OLD }, { sourceId: "src_b", url: OLD }] },
+    ])("keeps the stored URL and links the new one when $label", async ({ priorRaws }) => {
+      seed({}, priorRaws);
+
+      await processRawEvents("src_1", [post()]);
+
+      expect(storedUrl()).toBe(OLD);
+      expect(queuedLinkUrls()).toEqual([NEW]);
+      expect(prisma.eventLink.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("keeps the stored URL while another row of the batch still carries it", async () => {
+      seed({}, [{ sourceId: "src_1", url: OLD }]);
+
+      await processRawEvents("src_1", [post(), otherKennelRow(OLD)]);
+
+      expect(storedUrl()).toBe(OLD);
+      expect(queuedLinkUrls()).toEqual([NEW]);
+    });
+
+    it("never moves to a URL several rows share (a fixed base or list URL)", async () => {
+      seed({}, [{ sourceId: "src_1", url: OLD }]);
+
+      await processRawEvents("src_1", [post(), otherKennelRow(NEW)]);
+
+      expect(storedUrl()).toBe(OLD);
+      expect(queuedLinkUrls()).toEqual([NEW]);
+      expect(sourceUrlLookups()).toEqual([]);
+    });
+
+    describe("when another source owns the main link", () => {
+      const CAL = "https://calendar.example/event/42";
+
+      beforeEach(() => {
+        seed({ sourceUrl: CAL }, [{ sourceId: "src_cal", url: CAL }, { sourceId: "src_1", url: OLD }]);
+        vi.mocked(prisma.eventLink.findFirst).mockResolvedValueOnce({ url: OLD } as never);
+      });
+
+      const linkWhere = { eventId: "evt_1", sourceId: "src_1", url: OLD };
+
+      it("repoints this source's EventLink instead of adding a second one", async () => {
+        vi.mocked(prisma.eventLink.updateMany).mockResolvedValueOnce({ count: 1 });
+
+        await processRawEvents("src_1", [post()]);
+
+        expect(storedUrl()).toBe(CAL);
+        expect(prisma.eventLink.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+          where: { eventId: "evt_1", sourceId: "src_1", url: { in: [OLD] } },
+        }));
+        expect(prisma.eventLink.updateMany).toHaveBeenCalledWith({
+          where: linkWhere,
+          data: expect.objectContaining({ url: NEW }),
+        });
+        expect(prisma.eventLink.createMany).not.toHaveBeenCalled();
+      });
+
+      it("drops the old link when the event already links the new URL", async () => {
+        vi.mocked(prisma.eventLink.updateMany).mockRejectedValueOnce(buildPrismaUniqueViolation(["eventId", "url"]));
+        vi.mocked(prisma.eventLink.deleteMany).mockResolvedValueOnce({ count: 1 });
+
+        const result = await processRawEvents("src_1", [post()]);
+
+        expect(result.eventErrors).toBe(0);
+        expect(prisma.eventLink.deleteMany).toHaveBeenCalledWith({ where: linkWhere });
+        expect(prisma.eventLink.createMany).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it("batches EventLink inserts across the batch into a single createMany call (Sentry JAVASCRIPT-NEXTJS-3)", async () => {
