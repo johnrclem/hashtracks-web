@@ -29,8 +29,18 @@ import { fetchHTMLPage, buildDateWindow } from "../utils";
 import { parseHrsTime, isPlaceholderCell } from "./legacy-frontpage-utils";
 
 const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})/i;
-/** "2250-52" and "2288/89" are weekends of several runs; the first number is the run. */
-const RUN_RANGE_RE = /^(?:-|\/)\d{1,2}\b/;
+/**
+ * Length of a weekend's run-range suffix right after the run number: "-52" in
+ * "2250-52", "/89" in "2288/89". The first number is the run. String checks,
+ * not a regex: Codacy flagged every regex form of this.
+ */
+function runRangeLength(text: string): number {
+  if (!text.startsWith("-") && !text.startsWith("/")) return 0;
+  let end = 1;
+  while (end < 3 && end < text.length && text[end] >= "0" && text[end] <= "9") end++;
+  const nextIsDigit = end < text.length && text[end] >= "0" && text[end] <= "9";
+  return end > 1 && !nextIsDigit ? end : 0;
+}
 const DATE_RE = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 /** "8th", "19th December", "Friday 10th": the first day-of-month in a text date. */
@@ -120,7 +130,7 @@ function fixRunTypo(runNumber: number, prev: HertsPrevRow | undefined): number {
 /** The run name after "Herts H 3 <run>" in the run cell ("LASCAUX CAVEMAN TRAIL!"), if any (#2988). */
 function runCellTitle(cell: string, runMatch: RegExpExecArray): string | undefined {
   const afterRun = cell.slice(runMatch.index + runMatch[0].length);
-  const rest = afterRun.slice(RUN_RANGE_RE.exec(afterRun)?.[0].length ?? 0)
+  const rest = afterRun.slice(runRangeLength(afterRun))
     .split("\n")
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter((line) => line && !STATUS_NOTE_RE.test(line))
