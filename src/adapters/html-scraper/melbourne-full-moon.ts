@@ -12,6 +12,7 @@ import {
   normalizeHaresField,
   stripHtmlTags,
   stripPlaceholder,
+  trimEdgeChars,
 } from "../utils";
 
 /**
@@ -44,8 +45,15 @@ const RUN_DATE_LINES = 2;
 const NEXT_RUN_MAX_LINES = 25;
 
 const NEXT_RUN_RE = /^Next\s+Run\b[^#\d]*#?\s*(\d{1,4})?/i;
-/** "Run # 314", "Run No. 311", "Run 293", "RUN 283 – 26th May", "Full Moon Hash Run no 240" (#3446). */
-const RUN_HEADER_RE = /^(?:Full Moon Hash\s+)?Run\s*(?:(?:No\.?|#)\s*)?(\d{2,4})\b(.*)$/i;
+/** "Run # 314", "Run No. 311", "Full Moon Hash Run no 240". */
+const MARKED_HEADER_RE = /^(?:Full Moon Hash\s+)?Run\s*(?:No\.?|#)\s*(\d{2,4})\b(.*)$/i;
+/** "Run 293", "RUN 283 – 26th May", "Run 290 Report – 15 Dec 2024" (#3446). */
+const BARE_HEADER_RE = /^Run\s+(\d{2,4})\b(.*)$/i;
+/**
+ * What may follow a bare run number: nothing, a dash, "Report" or a full date
+ * ("Run 277 8 October, 2023"). Prose ("Run 10 km of hills") isn't a header.
+ */
+const BARE_TAIL_RE = /^(?:$|\s*[–—-]|\s+Report\b)/i;
 const END_OF_RUN_RE = /^About Us$/i;
 /** "20 December 2026", "27th September 2026", "16 th February 2025", "5 October, 2025". */
 const DATE_RE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:(?:st|nd|rd|th)\s+)?([A-Za-z]{3,9}),?\s+(20\d\d)\b/;
@@ -105,9 +113,19 @@ const FIELD_BY_LABEL: Record<string, FieldName> = {
   rsvp: "rsvp",
 };
 
+/** Text lines of a page with each tab kept as CELL: paragraph and block ends become line breaks. */
+export function cellLines(html: string): string[] {
+  return stripHtmlTags(html.replaceAll("\t", CELL), "\n").split("\n");
+}
+
+/** `cellLines` as plain text: a cell break reads as a space, and blank lines go. */
+function plainLines(lines: string[]): string[] {
+  return lines.map((line) => line.replaceAll(CELL, " ").replaceAll(/\s+/g, " ").trim()).filter(Boolean);
+}
+
 /** Text lines of a page: paragraph and block ends become line breaks. */
 export function pageLines(html: string): string[] {
-  return stripHtmlTags(html, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
+  return plainLines(cellLines(html));
 }
 
 /** A date from its parts, when the month name is one; a two-digit year is 20xx. */
@@ -170,12 +188,13 @@ function fieldValue(value: string | undefined): string | null | undefined {
   return (kept?.endsWith(".") ? kept.slice(0, -1).trim() : kept) || null;
 }
 
-/** The venue without a Melway reference and the separators before it. */
+/**
+ * The venue without a Melway reference and what follows it, which on this site
+ * is the grid square, then directions or notes ("Shelter, Toilets, BBQs").
+ */
 function stripMelway(venue: string): string {
-  let end = venue.search(MELWAY_RE);
-  if (end < 0) return venue;
-  while (end > 0 && VENUE_SEPARATORS.includes(venue[end - 1])) end--;
-  return venue.slice(0, end);
+  const at = venue.search(MELWAY_RE);
+  return at < 0 ? venue : trimEdgeChars(venue.slice(0, at), VENUE_SEPARATORS);
 }
 
 /** "The hares for this run are Nick & Lai Fun. Bring a plate." → "Nick & Lai Fun"; undefined for other lines. */
@@ -192,7 +211,7 @@ function haresSentence(line: string): string | undefined {
 /** Hares and venue of a run, from its fields. A street-directory reference leaves the venue. */
 function runPeople(fields: Partial<Record<FieldName, string>>): Pick<RawEventData, "hares" | "location"> {
   const hares = fieldValue(fields.hares);
-  const location = fieldValue(fields.location === undefined ? undefined : stripMelway(fields.location));
+  const location = fieldValue(fields.location && stripMelway(fields.location));
   return {
     hares: hares ? (normalizeHaresField(hares) ?? null) : hares,
     location: location && DIRECTIONS_RE.test(location) ? null : location,
@@ -201,23 +220,21 @@ function runPeople(fields: Partial<Record<FieldName, string>>): Pick<RawEventDat
 
 /**
  * A write-up's fields: its labels, then hares written as a sentence and a
- * venue named without a label (#3448). The unlabelled venue is the first line
- * after the date that carries no label and isn't directions or a subheading;
- * a line longer than a venue means the prose has started.
+ * venue named without a label (#3448). The unlabelled venue can only be the
+ * first line after the date that has no label and isn't about the hares; when
+ * that line is directions, a subheading ("The Run") or prose, there is none.
  */
-function readWriteUpFields(window: string[], dateLine: string | undefined): Partial<Record<FieldName, string>> {
+function readWriteUpFields(window: string[], dateIndex: number): Partial<Record<FieldName, string>> {
   const fields = readFields(window);
-  const afterDate = window.slice(dateLine ? window.indexOf(dateLine) + 1 : 1);
-  for (const line of afterDate) {
-    const hares = haresSentence(line);
-    if (hares) {
-      fields.hares ??= hares;
-      continue;
-    }
-    if (fields.location || line.search(FIELD_LABEL_RE) >= 0 || DASH_LABEL_RE.test(line) || HARES_WORD_RE.test(line)) continue;
-    const venue = stripMelway(LOCATION_WORD_RE.exec(line)?.[1] ?? line).trim();
-    if (venue.length > VENUE_MAX_LENGTH) break;
-    if (venue && !DIRECTIONS_RE.test(venue) && !SUBHEADING_RE.test(venue)) fields.location = venue;
+  const afterDate = window.slice(dateIndex + 1);
+  for (const line of afterDate) if (HARES_WORD_RE.test(line)) fields.hares ??= haresSentence(line);
+  if (fields.location) return fields;
+  const candidate = afterDate.find(
+    (line) => !HARES_WORD_RE.test(line) && line.search(FIELD_LABEL_RE) < 0 && !DASH_LABEL_RE.test(line),
+  );
+  const venue = candidate && stripMelway(LOCATION_WORD_RE.exec(candidate)?.[1] ?? candidate);
+  if (venue && venue.length <= VENUE_MAX_LENGTH && !DIRECTIONS_RE.test(venue) && !SUBHEADING_RE.test(venue)) {
+    fields.location = venue;
   }
   return fields;
 }
@@ -287,7 +304,17 @@ interface WriteUpHeader {
   window: string[];
   /** The line holding the run's date, with or without a year. */
   dateLine?: string;
+  /** Where `dateLine` sits in `window`. */
+  dateIndex: number;
   date?: string;
+}
+
+/** A write-up header's run number and the text after it. */
+function runHeader(line: string): { runNumber: number; rest: string } | undefined {
+  const marked = MARKED_HEADER_RE.exec(line);
+  const m = marked ?? BARE_HEADER_RE.exec(line);
+  if (!m || (!marked && !BARE_TAIL_RE.test(m[2]) && !parseRunDate(m[2]))) return undefined;
+  return { runNumber: Number(m[1]), rest: m[2] };
 }
 
 /**
@@ -320,36 +347,40 @@ interface WriteUps {
 export function parseWriteUps(lines: string[], sourceUrl: string): WriteUps {
   const headers: WriteUpHeader[] = [];
   lines.forEach((line, i) => {
-    const header = RUN_HEADER_RE.exec(line);
+    const header = runHeader(line);
     if (!header) return;
     const below = lines.slice(i + 1, i + 1 + RUN_FIELD_LINES);
-    const nextHeader = below.findIndex((l) => RUN_HEADER_RE.test(l));
-    const window = [header[2], ...(nextHeader < 0 ? below : below.slice(0, nextHeader))];
-    const dateLine = window.slice(0, RUN_DATE_LINES + 1).find((l) => parseRunDate(l) || parseDayMonth(l));
-    headers.push({ runNumber: Number(header[1]), window, dateLine, date: dateLine ? parseRunDate(dateLine) : undefined });
+    const nextHeader = below.findIndex((l) => runHeader(l));
+    const window = [header.rest, ...(nextHeader < 0 ? below : below.slice(0, nextHeader))];
+    const dateIndex = window.slice(0, RUN_DATE_LINES + 1).findIndex((l) => parseRunDate(l) || parseDayMonth(l));
+    const dateLine = dateIndex < 0 ? undefined : window[dateIndex];
+    headers.push({ runNumber: header.runNumber, window, dateLine, dateIndex, date: dateLine && parseRunDate(dateLine) });
   });
   inferYears(headers);
+
+  // One header per run: the first, unless only a later one ("Run 290 Report – 15 Dec 2024") has a date.
+  const byRun = new Map<number, WriteUpHeader>();
+  for (const header of headers) {
+    const kept = byRun.get(header.runNumber);
+    if (!kept || (!kept.date && header.date)) byRun.set(header.runNumber, header);
+  }
 
   const events: RawEventData[] = [];
   const undated: number[] = [];
   const seen = new Set<string>();
-  // A run's own write-up comes first; a later header with its number ("Run 290 Report – 15 Dec 2024") is its report.
-  const seenRuns = new Set<number>();
-  for (const { runNumber, window, dateLine, date } of headers) {
-    if (seenRuns.has(runNumber)) continue;
-    seenRuns.add(runNumber);
-    if (!date) {
+  for (const { runNumber, window, dateLine, dateIndex, date } of byRun.values()) {
+    if (!date || !dateLine) {
       undated.push(runNumber);
       continue;
     }
     if (seen.has(date)) continue;
     seen.add(date);
-    const fields = readWriteUpFields(window, dateLine);
+    const fields = readWriteUpFields(window, dateIndex);
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
       runNumber,
-      startTime: parseClock(dateLine ?? ""),
+      startTime: parseClock(dateLine),
       ...runPeople(fields),
       sourceUrl,
     });
@@ -358,13 +389,12 @@ export function parseWriteUps(lines: string[], sourceUrl: string): WriteUps {
 }
 
 /**
- * Runs from the home page's "FUTURE FULL MOON RUNS" table (#3447). The table is
- * tab-separated text, so tabs are kept as cell breaks. Rows run until the
- * first line that doesn't open with a date. A venue left "TBA" clears the
- * stored one; a row without a hares cell leaves hares alone.
+ * Runs from the home page's "FUTURE FULL MOON RUNS" table (#3447), read from
+ * `cellLines`: the table is tab-separated text. Rows run until the first line
+ * that doesn't open with a date. A venue left "TBA" clears the stored one; a
+ * row without a hares cell leaves hares alone.
  */
-export function parseFutureRuns(html: string, sourceUrl: string): RawEventData[] {
-  const lines = stripHtmlTags(html.replaceAll("\t", CELL), "\n").split("\n");
+export function parseFutureRuns(lines: string[], sourceUrl: string): RawEventData[] {
   const start = lines.findIndex((line) => FUTURE_RUNS_RE.test(line.replaceAll(CELL, "").trim()));
   if (start < 0) return [];
   const events: RawEventData[] = [];
@@ -397,7 +427,8 @@ export class MelbourneFullMoonAdapter implements SourceAdapter {
 
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-    const next: NextRun = home.ok ? parseNextRun(pageLines(home.html), baseUrl) : {};
+    const homeLines = home.ok ? cellLines(home.html) : [];
+    const next: NextRun = home.ok ? parseNextRun(plainLines(homeLines), baseUrl) : {};
     if (!home.ok) {
       errors.push(...home.result.errors);
       errorDetails.fetch = home.result.errorDetails?.fetch;
@@ -415,7 +446,7 @@ export class MelbourneFullMoonAdapter implements SourceAdapter {
     // A write-up, with its run number, wins over the future-runs table on the same date.
     const homeRun = next.event?.runNumber;
     const pastRuns = writeUps.events.filter((event) => homeRun === undefined || event.runNumber !== homeRun);
-    const futureRuns = home.ok ? parseFutureRuns(home.html, baseUrl) : [];
+    const futureRuns = parseFutureRuns(homeLines, baseUrl);
     const byDate = new Map([...futureRuns, ...pastRuns].map((event) => [event.date, event]));
     if (next.event) byDate.set(next.event.date, next.event);
     const events = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));

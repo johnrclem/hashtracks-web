@@ -8,6 +8,7 @@ vi.mock("../utils", async (importOriginal) => ({
 import { fetchHTMLPage } from "../utils";
 import {
   MelbourneFullMoonAdapter,
+  cellLines,
   pageLines,
   parseClock,
   parseFutureRuns,
@@ -106,19 +107,14 @@ describe("parseRunDate", () => {
     ["Sunday 16 th February 2025 at 4.00 pm", "2025-02-16"],
     ["Sunday 5 October, 2025 at 4.00 pm", "2025-10-05"],
     ["Run No. 254 – 21 November 2021", "2021-11-21"],
+    ["July 21 2024", "2024-07-21"],
+    ["3-Sep-23 at 3.00 pm", "2023-09-03"],
   ])("%s → %s", (text, date) => {
     expect(parseRunDate(text)).toBe(date);
   });
 
   it.each(["Sunday 7 May at 3.00 pm", "Next run: TBA", "31 February 2026"])("%s → undefined", (text) => {
     expect(parseRunDate(text)).toBeUndefined();
-  });
-});
-
-describe("parseRunDate — older write-up forms (#3446)", () => {
-  it("reads 'July 21 2024' and '3-Sep-23'", () => {
-    expect(parseRunDate("July 21 2024")).toBe("2024-07-21");
-    expect(parseRunDate("3-Sep-23 at 3.00 pm")).toBe("2023-09-03");
   });
 });
 
@@ -312,6 +308,33 @@ describe("parseWriteUps", () => {
     expect(byNumber.get(251)?.hares).toBeUndefined();
   });
 
+  it("takes a venue only from the first unlabelled line after the date", () => {
+    const html = [p("Run 251"), p("Sunday 2 May 2021"), p("The Run"), p("Hares will supply bread."), p("Lots of mud.")].join("");
+    expect(parseWriteUps(pageLines(html), WRITE_UP_URL).events[0].location).toBeUndefined();
+  });
+
+  it("takes a bare run number as a header only before a dash, 'Report' or a date", () => {
+    const html = [
+      p("Run 260"), p("Sunday 5 September 2021"), p("Run 10 km of hills, then beer."),
+      p("Run 277 8 October, 2023 at 4.00 pm"),
+    ].join("");
+    expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toEqual({
+      events: [
+        expect.objectContaining({ runNumber: 260, date: "2021-09-05" }),
+        expect.objectContaining({ runNumber: 277, date: "2023-10-08", startTime: "16:00" }),
+      ],
+      undated: [],
+    });
+  });
+
+  it("takes a later report's date when the run's own header has none", () => {
+    const html = [p("Run No 290"), p("A fine day out."), p("Run 290 Report – 15 Dec 2024")].join("");
+    expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toMatchObject({
+      events: [{ runNumber: 290, date: "2024-12-15" }],
+      undated: [],
+    });
+  });
+
   it("reports a header with no date, and doesn't read prose like '2 may' as one", () => {
     const html = [p("Run No 400"), p("Only 2 may have finished it."), p("Run No 399"), p("Sunday 4 April 2027")].join("");
     expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toMatchObject({
@@ -334,7 +357,7 @@ const FUTURE_RUNS = [
 
 describe("parseFutureRuns (#3447)", () => {
   it("reads each row's date, venue and hares, with two-digit years and TBA venues", () => {
-    expect(parseFutureRuns(`<div>${FUTURE_RUNS}</div>`, HOME_URL)).toEqual([
+    expect(parseFutureRuns(cellLines(`<div>${FUTURE_RUNS}</div>`), HOME_URL)).toEqual([
       { date: "2026-10-25", kennelTags: ["melbourne-full-moon"], location: "Lower Stony Creek Reservoir, near Anakie", hares: "John & Judy (Kokup & Punch)", sourceUrl: HOME_URL },
       { date: "2026-12-20", kennelTags: ["melbourne-full-moon"], location: "Long Forest Nature Reserve, Merrimu", hares: "John (Klingon) Perkins", sourceUrl: HOME_URL },
       { date: "2027-01-17", kennelTags: ["melbourne-full-moon"], location: null, hares: "John & Beh (Maggot & Dripping Wet)", sourceUrl: HOME_URL },
@@ -343,7 +366,7 @@ describe("parseFutureRuns (#3447)", () => {
   });
 
   it("gives nothing without the heading", () => {
-    expect(parseFutureRuns(p("25 Oct 2026", TAB, "Somewhere"), HOME_URL)).toEqual([]);
+    expect(parseFutureRuns(cellLines(p("25 Oct 2026", TAB, "Somewhere")), HOME_URL)).toEqual([]);
   });
 });
 
