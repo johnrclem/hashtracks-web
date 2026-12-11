@@ -29,7 +29,7 @@ import { fetchHTMLPage, buildDateWindow } from "../utils";
 import { parseHrsTime, isPlaceholderCell } from "./legacy-frontpage-utils";
 
 // "2250-52" and "2288/89" are weekends of several runs; the first number is the run.
-const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})(?:\s*[-/]\s*\d{1,2}\b)?/i;
+const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})(?:[-/]\d{1,2}\b)?/i;
 const DATE_RE = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 /** "8th", "19th December", "Friday 10th": the first day-of-month in a text date. */
@@ -154,7 +154,10 @@ export function parseHertsRow(
   const startTime = parseHrsTime(cells[2]);
   const hares = isPlaceholderCell(cells[3]) ? undefined : cells[3]?.replace(/\s+/g, " ").trim();
   const venueLink = hrefs[4];
-  const [location, ...venueNotes] = cellLines(cells[4]);
+  const venueLines = cellLines(cells[4]);
+  // .at(0) so the type admits an empty TBC cell.
+  const location = venueLines.at(0);
+  const venueNotes = venueLines.slice(1);
   const addressLines = cellLines(cells[5]);
   const streetAt = streetIndex(addressLines, location !== undefined);
   // An address can break across two <p> lines: "47 Heath Road, Little Heath," / "Potter's Bar".
