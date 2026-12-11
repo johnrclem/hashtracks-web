@@ -234,6 +234,9 @@ export const SOURCES = [
         kennelPatterns: [
           ["^Knickerbocker\\b|^Knick\\b", "knick"],
           ["^Queens Black Knights\\b|^QBK\\b", "qbk"],
+          // #3237: the feed now titles NAWW's runs "New Amsterdamn #NNN";
+          // "New Amsterdam\b" below can't match the trailing "n".
+          [String.raw`^New Amsterdamn\b`, "nawwh3"],
           ["^NAWW(?:H3)?\\b", "nawwh3"],
           ["^New Amsterdam\\b|^NAH3\\b|^NASS\\b", "nah3"],
           ["^Long Island(?:\\s+Lunatics)?\\b|^LIL\\b", "lil"],
@@ -247,6 +250,13 @@ export const SOURCES = [
           ["^NYC(?:H3)?\\b", "nych3"],
         ],
         defaultKennelTag: "nych3",
+        // #3184: special events carry "Fees: members $5 / non-members $5
+        // (special event)" instead of a "Hash Cash:" line. costPatterns replaces
+        // the adapter's default, so the Hash Cash pattern comes first.
+        costPatterns: [
+          String.raw`(?:^|\n)\s*Hash\s*Cash:\s*([^\n]+)`,
+          String.raw`Fees:\s*(members \$[\d.]+\s*/\s*non-members \$[\d.]+)`,
+        ],
       },
       // All 13 kennels the patterns route to stay linked even when a series is
       // dormant in the current feed window (knick / si / columbia / harriettes /
@@ -1214,7 +1224,13 @@ export const SOURCES = [
         // a "Location\n<value>" heading (the #340 form). #2941: newer posts put an
         // emoji before the label ("🐇 HARES:", "📍 WHERE:"), so allow a short
         // non-word prefix.
-        harePatterns: [String.raw`(?:^|\n)[^\n\w]{0,8}Hares?\s*[:~]\s*([^\n]+)`],
+        // #3324: "Hares – Dickoupage, 80 Lays, and Gerbil." uses a dash, and
+        // #349's lost line breaks run the label into its neighbours:
+        // "…200 on outHares: haystack, snatch, muffin manTheme: pod people".
+        harePatterns: [
+          String.raw`(?:^|\n)[^\n\w]{0,8}Hares?\s*[:~–—]\s*([^\n]+)`,
+          String.raw`\bout\s*Hares?\s*:\s*([^\n]+?)(?=\s*Theme:|$)`,
+        ],
         locationPatterns: [
           String.raw`(?:^|\n)[^\n\w]{0,8}Where:\s*([^\n]+)`,
           String.raw`(?:^|\n)[^\n\w]{0,8}Start:\s*([^\n]+)`,
@@ -2050,6 +2066,9 @@ export const SOURCES = [
         // #2413: the full gql2 archive also titles the sisters "TMFM #124", "TFMH3 #142"
         // and "BIB # 48", which fell through to rvah3 — route those short forms too.
         kennelPatterns: [
+          // #3213: a leading TMFMH3 prefix wins over a sister's name later in the
+          // title ("TMFMH3 Trail 303: The Haunting of Belle Isle").
+          [String.raw`^(?:TMFMH3|TMFM|TFMH3?)\b`, "tmfmh3"],
           [String.raw`\b(?:BIBH3|BIB|Belle Isle)\b`, "bibh3"],
           [String.raw`\b(?:TMFMH3|TMFM|TFMH3?|Titanic)\b`, "tmfmh3"],
           [String.raw`\bChain Gang\b`, "chain-gang-hhh"],
@@ -5592,6 +5611,8 @@ export const SOURCES = [
         // Drinking Practice" socials (4th Tuesday, 18:00). They aren't trails;
         // the Music City backfill dropped them too.
         silentlySkipPatterns: [{ pattern: String.raw`\bdrinking practice\b`, field: "title" }],
+        // #3346: the feed sets LOCATION:TN until the real venue is published.
+        locationOmitIfMatches: ["^TN$"],
       },
       kennelCodes: ["choochooh3"],
     },
