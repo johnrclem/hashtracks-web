@@ -21,6 +21,7 @@ import type {
   RawEventData,
   ScrapeResult,
   ErrorDetails,
+  PaginationOutcome,
 } from "../types";
 import { hasAnyErrors } from "../types";
 import { safeFetch } from "../safe-fetch";
@@ -67,14 +68,20 @@ interface DFWEventWithDetail {
  * The DFW calendar nests a <table class="inner"> inside each <td class="day">:
  *   - Normal days: <td class="dom">N</td>
  *   - Holiday days: <td class="holiday"><span class="tag">Label</span>N</td>
+ *   - Event weeks:  <td class="blue_bar"><span class="tag">EOP #6</span>N</td>
  *
  * Falls back to scanning for the first standalone number in cell text.
  */
 function extractDayNumber($cell: Cheerio<AnyNode>, _$: CheerioAPI): number | undefined {
-  const domCell = $cell.find("td.dom, td.holiday");
+  // The day number sits in the inner table's first cell, after an optional
+  // label tag. Its class varies (dom, holiday, blue_bar for event weeks like
+  // "EOP #6"), so read that cell without the tag rather than by class: the
+  // number fallback below read "EOP #6 26" as the 6th (#3440).
+  const domCell = $cell.find("table.inner tr").first().children("td").first().clone();
+  domCell.find("span.tag").remove();
   if (domCell.length > 0) {
     const domText = domCell.text().trim();
-    const domMatch = domText.match(/(\d{1,2})/);
+    const domMatch = /^(\d{1,2})$/.exec(domText);
     if (domMatch) {
       const day = parseInt(domMatch[1], 10);
       if (day >= 1 && day <= 31) return day;
@@ -105,8 +112,9 @@ export function extractDFWEvents(
   year: number,
   month: number,
   sourceUrl: string,
-): { events: DFWEventWithDetail[]; errors: string[]; errorDetails: ErrorDetails } {
+): { events: DFWEventWithDetail[]; multiDays: DFWMultiDay[]; errors: string[]; errorDetails: ErrorDetails } {
   const events: DFWEventWithDetail[] = [];
+  const multiDays: DFWMultiDay[] = [];
   const errors: string[] = [];
   const errorDetails: ErrorDetails = {};
 
@@ -114,7 +122,7 @@ export function extractDFWEvents(
   const tables = $("table");
   if (tables.length === 0) {
     errors.push("No table found on page");
-    return { events, errors, errorDetails };
+    return { events, multiDays, errors, errorDetails };
   }
 
   let calendarTable: Cheerio<AnyNode> | null = null;
@@ -132,7 +140,7 @@ export function extractDFWEvents(
 
   if (!calendarTable) {
     errors.push("No calendar table found (missing day-of-week headers)");
-    return { events, errors, errorDetails };
+    return { events, multiDays, errors, errorDetails };
   }
 
   // Process each day cell (skip header row, skip inner nested tables)
@@ -169,6 +177,10 @@ export function extractDFWEvents(
 
       const multiLink = $content.find('a[href*="multi.php"]').first();
       const isMultiEvent = multiLink.length > 0;
+      if (isMultiEvent) {
+        const href = multiLink.attr("href") ?? "";
+        multiDays.push({ date: dateStr, url: href.startsWith("http") ? href : `${DFW_BASE_URL}/${year}/${href}` });
+      }
 
       imgs.each((_k, img) => {
         const src = $(img).attr("src") || "";
@@ -234,7 +246,77 @@ export function extractDFWEvents(
     }
   });
 
-  return { events, errors, errorDetails };
+  return { events, multiDays, errors, errorDetails };
+}
+
+/** A calendar cell that only says "N Events Today": its runs are on multi.php (#3440). */
+export interface DFWMultiDay {
+  date: string;
+  url: string;
+}
+
+/**
+ * The runs on a multi.php day page. Each `div.event` holds one event: a link
+ * to its event.php page around a kennel icon, the event name after it and the
+ * hares in `<em>`. Events whose icon is no DFW kennel (happy hours, other
+ * cities' hashes) are skipped, as on the month grid.
+ */
+export function extractDFWMultiEvents(
+  $: CheerioAPI,
+  day: DFWMultiDay,
+  year: number,
+  sourceUrl: string,
+): DFWEventWithDetail[] {
+  const events: DFWEventWithDetail[] = [];
+  $("div.event").each((_i, div) => {
+    const $div = $(div);
+    const $link = $div.find('a[href*="event.php"]').first();
+    const src = $link.find("img").attr("src") ?? "";
+    const kennelTag = Object.entries(ICON_TO_KENNEL).find(([icon]) => src.endsWith(icon))?.[1];
+    if (!kennelTag) return;
+    const href = $link.attr("href") ?? "";
+    const hares = $div.find("em").map((_k, em) => $(em).text().trim()).get().filter(Boolean).join(", ");
+    // "1:00 PM to 5:00 PM" → "13:00". The event page's time overrides it at
+    // enrichment; this one stands when that page fails.
+    const startTime = parse12HourTime($div.find(".time").text());
+    const $name = $div.clone();
+    $name.find(".time, a, em").remove();
+    const title = $name.text().replace(/\s+/g, " ").trim();
+    events.push({
+      event: {
+        date: day.date,
+        kennelTags: [kennelTag],
+        sourceUrl,
+        ...(title && { title }),
+        ...(hares && { hares }),
+        ...(startTime && { startTime }),
+      },
+      detailUrl: href.startsWith("http") ? href : `${DFW_BASE_URL}/${year}/${href}`,
+    });
+  });
+  return events;
+}
+
+/** Separators the cost text puts around "Pay Online:" ("$10.00 - Pay Online:"). */
+const COST_SEPARATOR_RE = /[\s,–—-]/;
+const PAY_ONLINE_RE = /Pay\s+Online\b/i;
+/** " -  - " left where a link sat between two separators. */
+const DOUBLED_SEPARATOR_RE = / [-–—] +([-–—]) /;
+
+/** The cost before "Pay Online" and its leading separators, or the text unchanged. */
+function cutAtPayOnline(text: string): string {
+  const at = text.search(PAY_ONLINE_RE);
+  if (at < 0) return text;
+  let end = at;
+  while (end > 0 && COST_SEPARATOR_RE.test(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/** "cash -  - Zelle" → "cash - Zelle", one pair at a time (no backtracking scan). */
+function collapseDoubledSeparators(text: string): string {
+  let out = text;
+  while (DOUBLED_SEPARATOR_RE.test(out)) out = out.replace(DOUBLED_SEPARATOR_RE, " $1 ");
+  return out;
 }
 
 /**
@@ -517,7 +599,14 @@ export function parseDFWDetailPage($: CheerioAPI): {
       // Verbatim — issue authors explicitly call this out (#1151). Use
       // rawValue (no run-collapsing) so payment instructions and embedded
       // separators are preserved as the source published them.
-      result.cost = rawValue.replace(/^[\s:,]+/, "").trim();
+      // "Pay Online:" leads into payment buttons ("Paypal $10", "QR Code"),
+      // linked or plain text; the buttons and the lead-in go (#3442). Other
+      // links lose their label only.
+      const $cost = $h5Clone.clone();
+      $cost.find("a").remove();
+      result.cost = collapseDoubledSeparators(
+        cutAtPayOnline(stripHtmlTags($cost.html() ?? "", ", ").replace(/^[\s:,]+/, "")),
+      ).trim();
     } else if (label.startsWith("description:")) {
       // Prose, not an address: join source line breaks with spaces, not ", "
       // (#1769). The shared ", " separator injected "line1., , line2." comma
@@ -574,6 +663,8 @@ export function parseDFWDetailPage($: CheerioAPI): {
 
 /** Concurrency limit for detail page fetches. */
 const DETAIL_CONCURRENCY = 3;
+/** Month pages fetched at once. */
+const MONTH_CONCURRENCY = 4;
 /** Delay between batches of detail page fetches (ms). */
 const DETAIL_BATCH_DELAY = 300;
 
@@ -651,18 +742,24 @@ export class DFWHashAdapter implements SourceAdapter {
 
     const fetchStart = Date.now();
 
-    // Fetch all months in the forward window concurrently
-    const results = await Promise.allSettled(
-      months.map(async ({ year, month }) => {
+    // Fetch the forward window's months a few at a time: all 13 at once made
+    // the slow DFW server time out (#3441).
+    const results: PromiseSettledResult<{ response: Response; html: string; url: string; year: number; month: number }>[] = [];
+    for (let i = 0; i < months.length; i += MONTH_CONCURRENCY) {
+      results.push(...await Promise.allSettled(months.slice(i, i + MONTH_CONCURRENCY).map(async ({ year, month }) => {
         const url = buildDFWMonthUrl(year, month);
         const response = await safeFetch(url, {
           headers: { "User-Agent": USER_AGENT },
         });
-        return { response, url, year, month };
-      }),
-    );
+        // Read the body here: the fetch timeout also covers it, and a slow body
+        // read outside allSettled threw out of the adapter (#3441).
+        const html = response.ok ? await response.text() : "";
+        return { response, html, url, year, month };
+      })));
+    }
 
     const allEventsWithDetail: DFWEventWithDetail[] = [];
+    const allMultiDays: { day: DFWMultiDay; year: number; url: string }[] = [];
     const allErrors: string[] = [];
     const allErrorDetails: ErrorDetails = {};
     let structureHash: string | undefined;
@@ -675,7 +772,7 @@ export class DFWHashAdapter implements SourceAdapter {
         continue;
       }
 
-      const { response, url, year, month } = result.value;
+      const { response, html, url, year, month } = result.value;
 
       if (!response.ok) {
         const message = `HTTP ${response.status} for ${url}`;
@@ -684,19 +781,39 @@ export class DFWHashAdapter implements SourceAdapter {
         continue;
       }
 
-      const html = await response.text();
       const $ = cheerio.load(html);
 
       if (!structureHash) {
         structureHash = generateStructureHash(html);
       }
 
-      const { events, errors, errorDetails } = extractDFWEvents($, year, month, url);
+      const { events, multiDays, errors, errorDetails } = extractDFWEvents($, year, month, url);
       allEventsWithDetail.push(...events);
+      for (const day of multiDays) allMultiDays.push({ day, year, url });
       allErrors.push(...errors);
 
       if (errorDetails.parse?.length) {
         allErrorDetails.parse = [...(allErrorDetails.parse ?? []), ...errorDetails.parse];
+      }
+    }
+
+    // Multi-event days: the grid cell carries only a "2 Events Today" link (#3440).
+    let multiFailed = 0;
+    for (const [i, { day, year, url }] of allMultiDays.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, DETAIL_BATCH_DELAY));
+      try {
+        const resp = await safeFetch(day.url, { headers: { "User-Agent": USER_AGENT } });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const known = new Set(allEventsWithDetail.map((e) => e.detailUrl));
+        const dayEvents = extractDFWMultiEvents(cheerio.load(await resp.text()), day, year, url);
+        allEventsWithDetail.push(...dayEvents.filter((e) => !known.has(e.detailUrl)));
+      } catch (err) {
+        // A Dallas run missing from one scrape would be cancelled by reconcile,
+        // so a failed day page fails the scrape (errors[] skips reconcile).
+        multiFailed++;
+        const message = `Multi-event page failed: ${day.url}: ${err}`;
+        allErrors.push(message);
+        allErrorDetails.fetch = [...(allErrorDetails.fetch ?? []), { url: day.url, message }];
       }
     }
 
@@ -757,14 +874,24 @@ export class DFWHashAdapter implements SourceAdapter {
     }
 
     const allEvents = allEventsWithDetail.map((e) => e.event);
+    // Month and day pages are the walk; a failed one means runs this scrape
+    // never saw, so reconcile must stay off (errors[] already does the same).
+    const pagination: PaginationOutcome = {
+      kennelPageFetchErrors: allErrorDetails.fetch?.length ?? 0,
+      kennelPagesStopReason: null,
+    };
 
     return {
       events: allEvents,
       errors: allErrors,
       structureHash,
       errorDetails: hasAnyErrors(allErrorDetails) ? allErrorDetails : undefined,
+      pagination,
       diagnosticContext: {
+        ...pagination,
         monthsFetched: months.length,
+        multiDayPages: allMultiDays.length,
+        multiDayPagesFailed: multiFailed,
         eventsParsed: allEvents.length,
         detailPagesFetched: detailFetched,
         detailPagesFailed: detailFailed,

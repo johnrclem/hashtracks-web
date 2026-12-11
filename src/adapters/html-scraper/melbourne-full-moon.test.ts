@@ -8,8 +8,10 @@ vi.mock("../utils", async (importOriginal) => ({
 import { fetchHTMLPage } from "../utils";
 import {
   MelbourneFullMoonAdapter,
+  cellLines,
   pageLines,
   parseClock,
+  parseFutureRuns,
   parseNextRun,
   parseRunDate,
   parseWriteUps,
@@ -105,6 +107,8 @@ describe("parseRunDate", () => {
     ["Sunday 16 th February 2025 at 4.00 pm", "2025-02-16"],
     ["Sunday 5 October, 2025 at 4.00 pm", "2025-10-05"],
     ["Run No. 254 – 21 November 2021", "2021-11-21"],
+    ["July 21 2024", "2024-07-21"],
+    ["3-Sep-23 at 3.00 pm", "2023-09-03"],
   ])("%s → %s", (text, date) => {
     expect(parseRunDate(text)).toBe(date);
   });
@@ -237,17 +241,21 @@ describe("parseWriteUps", () => {
     });
   });
 
-  it("reads the start time from the date line", () => {
-    expect(byRun.get(284)).toMatchObject({ date: "2024-06-23", startTime: "15:00" });
-    expect(byRun.get(284)?.hares).toBeUndefined();
-    expect(byRun.get(284)?.location).toBeUndefined();
+  it("reads the start time from the date line, an unlabelled venue and hares written as a sentence (#3448)", () => {
+    expect(byRun.get(284)).toMatchObject({
+      date: "2024-06-23",
+      startTime: "15:00",
+      location: "Bullengarook Recreation Reserve, 683 Bacchus Marsh Road, Bullengarook",
+      hares: "John (Kokup) & Judy (Punch) Leckie",
+    });
+    expect(byRun.get(271)?.location).toBe("O’Briens Crossing in the Lerderderg Gorge State Park");
   });
 
   it("gives a year-less date the year that fits between its neighbouring runs", () => {
     expect(byRun.get(272)).toMatchObject({
       date: "2023-05-07",
       startTime: "15:00",
-      location: "Currawong Bush Park, Doncaster East. Melways 34 H6",
+      location: "Currawong Bush Park, Doncaster East",
       hares: "Brian ‘Dr Dementia’ and Robyn ‘Red Breast’ Walsh",
     });
   });
@@ -257,12 +265,108 @@ describe("parseWriteUps", () => {
     expect(byRun.get(238)).toMatchObject({ hares: "Bloodsukka, Bo Boo, Yogi Bear", location: null });
   });
 
+  it("reads headers without 'No' or '#', and skips a later report header for the same run (#3446)", () => {
+    const html = [
+      p("Run 293"), p("16 March 2025 at 4.00 pm"), p("Hares - Kevin ‘Deeper’ Seerup"),
+      p("RUN 283 – 26th May, 2024"), p("Run Site: Greenvale Reserve"),
+      p("Run 290 Report – 15 Dec 2024"),
+      p("Full Moon Hash Run no 240"), p("Sunday 10 November 2019 at 4.00 pm"),
+    ].join("");
+    const { events } = parseWriteUps(pageLines(html), WRITE_UP_URL);
+    expect(events.map((event) => [event.runNumber, event.date])).toEqual([
+      [293, "2025-03-16"],
+      [283, "2024-05-26"],
+      [290, "2024-12-15"],
+      [240, "2019-11-10"],
+    ]);
+  });
+
+  it("reads the other unlabelled forms, and no venue from a subheading or prose (#3448)", () => {
+    const html = [
+      p("Run No 300"), p("Sunday 5 October, 2025 at 4.00 pm"),
+      p("Woolrich Lookout Picnic Area, Chalet Road, Olinda, Melway 122 B9 ."),
+      p("The hares for this run are Nick (NickelB) &amp; Lai Fun (Lotsafun) Leicester. Bring a plate."),
+      p("Run No 291"), p("Sunday 12 January 2025 at 4.00 pm"),
+      p("Location Private Property at 140 Monument Road, Kilmore."),
+      p("Hares John “Maggot” Stanlake and Wa Beh “Dripping Wet” Hsia."),
+      p("Run 252 - Sunday 27 June 2021 at 3.00 pm"),
+      p("The happy throng gathered in lockdown free Melbourne, while our Sydney cousins were just getting started."),
+      p("The Run"),
+      p("Run 251"), p("Sunday 2 May 2021"), p("The Run"), p("Hares will supply bread."),
+    ].join("");
+    const byNumber = new Map(parseWriteUps(pageLines(html), WRITE_UP_URL).events.map((event) => [event.runNumber, event]));
+    expect(byNumber.get(300)).toMatchObject({
+      location: "Woolrich Lookout Picnic Area, Chalet Road, Olinda",
+      hares: "Nick (NickelB) & Lai Fun (Lotsafun) Leicester",
+    });
+    expect(byNumber.get(291)).toMatchObject({
+      location: "Private Property at 140 Monument Road, Kilmore",
+      hares: "John “Maggot” Stanlake and Wa Beh “Dripping Wet” Hsia",
+    });
+    expect(byNumber.get(252)?.location).toBeUndefined();
+    expect(byNumber.get(251)?.location).toBeUndefined();
+    expect(byNumber.get(251)?.hares).toBeUndefined();
+  });
+
+  it("takes a venue only from the first unlabelled line after the date", () => {
+    const html = [p("Run 251"), p("Sunday 2 May 2021"), p("The Run"), p("Hares will supply bread."), p("Lots of mud.")].join("");
+    expect(parseWriteUps(pageLines(html), WRITE_UP_URL).events[0].location).toBeUndefined();
+  });
+
+  it("takes a bare run number as a header only before a dash, 'Report' or a date", () => {
+    const html = [
+      p("Run 260"), p("Sunday 5 September 2021"), p("Run 10 km of hills, then beer."),
+      p("Run 277 8 October, 2023 at 4.00 pm"),
+    ].join("");
+    expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toEqual({
+      events: [
+        expect.objectContaining({ runNumber: 260, date: "2021-09-05" }),
+        expect.objectContaining({ runNumber: 277, date: "2023-10-08", startTime: "16:00" }),
+      ],
+      undated: [],
+    });
+  });
+
+  it("takes a later report's date when the run's own header has none", () => {
+    const html = [p("Run No 290"), p("A fine day out."), p("Run 290 Report – 15 Dec 2024")].join("");
+    expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toMatchObject({
+      events: [{ runNumber: 290, date: "2024-12-15" }],
+      undated: [],
+    });
+  });
+
   it("reports a header with no date, and doesn't read prose like '2 may' as one", () => {
     const html = [p("Run No 400"), p("Only 2 may have finished it."), p("Run No 399"), p("Sunday 4 April 2027")].join("");
     expect(parseWriteUps(pageLines(html), WRITE_UP_URL)).toMatchObject({
       events: [{ runNumber: 399, date: "2027-04-04" }],
       undated: [400],
     });
+  });
+});
+
+/** The live "FUTURE FULL MOON RUNS" rows (10 Dec 2026): cells are separated by tab spans. */
+const TAB = "<span>\t</span>";
+const FUTURE_RUNS = [
+  p("FUTURE FULL MOON RUNS", TAB, TAB),
+  p("25 Oct 2026", TAB, TAB, "Lower Stony Creek Reservoir,  near Anakie", TAB, "John &amp; Judy (Kokup &amp; Punch)", TAB),
+  p("20 Dec 2026", TAB, "Long Forest Nature Reserve, Merrimu", TAB, "John (Klingon) Perkins"),
+  p("17 Jan 2027", TAB, "TBA", TAB, "John &amp; Beh (Maggot &amp; Dripping Wet)"),
+  p("23 May 27", TAB, "TBA"),
+  p("Contact us"),
+].join("\n");
+
+describe("parseFutureRuns (#3447)", () => {
+  it("reads each row's date, venue and hares, with two-digit years and TBA venues", () => {
+    expect(parseFutureRuns(cellLines(`<div>${FUTURE_RUNS}</div>`), HOME_URL)).toEqual([
+      { date: "2026-10-25", kennelTags: ["melbourne-full-moon"], location: "Lower Stony Creek Reservoir, near Anakie", hares: "John & Judy (Kokup & Punch)", sourceUrl: HOME_URL },
+      { date: "2026-12-20", kennelTags: ["melbourne-full-moon"], location: "Long Forest Nature Reserve, Merrimu", hares: "John (Klingon) Perkins", sourceUrl: HOME_URL },
+      { date: "2027-01-17", kennelTags: ["melbourne-full-moon"], location: null, hares: "John & Beh (Maggot & Dripping Wet)", sourceUrl: HOME_URL },
+      { date: "2027-05-23", kennelTags: ["melbourne-full-moon"], location: null, hares: undefined, sourceUrl: HOME_URL },
+    ]);
+  });
+
+  it("gives nothing without the heading", () => {
+    expect(parseFutureRuns(cellLines(p("25 Oct 2026", TAB, "Somewhere")), HOME_URL)).toEqual([]);
   });
 });
 
@@ -299,6 +403,17 @@ describe("MelbourneFullMoonAdapter.fetch", () => {
     expect(result.events.map((event) => event.runNumber)).toEqual([237, 238, 271, 272, 273, 284, 302, 309, 314, 315]);
     expect(result.events.at(-1)).toMatchObject({ date: "2026-12-20", sourceUrl: HOME_URL });
     expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
+  });
+
+  it("adds the future-runs table, behind the next run and the write-ups on a shared date (#3447)", async () => {
+    serve(page(homeHtml() + FUTURE_RUNS), page(WRITE_UPS_HTML));
+    const result = await run();
+    const byDate = new Map(result.events.map((event) => [event.date, event]));
+    expect(byDate.get("2026-12-20")).toMatchObject({ runNumber: 315, location: "Long Forest Conservation Nature Reserve, Long Forest Road, Merrimu" });
+    expect(byDate.get("2026-10-25")).toMatchObject({ location: "Lower Stony Creek Reservoir, near Anakie" });
+    expect(byDate.get("2026-10-25")?.runNumber).toBeUndefined();
+    expect(byDate.get("2027-01-17")).toMatchObject({ location: null, hares: "John & Beh (Maggot & Dripping Wet)" });
+    expect(result.diagnosticContext).toMatchObject({ futureTableRuns: 4 });
   });
 
   it("prefers the home page's record when a write-up shares its date", async () => {

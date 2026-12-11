@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import * as cheerio from "cheerio";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
   buildDFWMonthUrl,
   ICON_TO_KENNEL,
   extractDFWEvents,
+  extractDFWMultiEvents,
   extractDetailPageDate,
   parseDFWDetailPage,
   computeForwardMonths,
@@ -1031,5 +1034,104 @@ describe("DFWHashAdapter.fetch", () => {
     // All events should lack startTime since detail fetches failed
     expect(result.events.every((e) => !e.startTime)).toBe(true);
     expect(result.diagnosticContext?.detailPagesFailed).toBeGreaterThan(0);
+  });
+});
+
+describe("multi-event days (#3440)", () => {
+  // Live multi.php for Sat 31 Oct 2026: a Dallas run behind a special-event
+  // icon, then a Dallas party (captured 2026-12-10).
+  const MULTI = readFileSync(path.join(__dirname, "fixtures", "dfw-multi-2026-10-31.html.fixture"), "utf8");
+  const GRID_CELL = `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>
+    <td class="day"><table class="inner"><tr><td class="holiday"><span class="tag">Halloween</span>31</td></tr>
+    <tr><td class="event"><a href="multi.php?month=10&day=31&year=2026" ><img src="double.png" /></a><br />2 Events Today</td></tr></table></td>
+  </tr></table>`;
+
+  it("lists a multi-event cell's day page instead of emitting nothing", () => {
+    const { events, multiDays } = extractDFWEvents(cheerio.load(GRID_CELL), 2026, 9, "grid");
+    expect(events).toEqual([]);
+    expect(multiDays).toEqual([
+      { date: "2026-10-31", url: "http://www.dfwhhh.org/calendar/2026/multi.php?month=10&day=31&year=2026" },
+    ]);
+  });
+
+  it("emits one event per DFW-kennel icon on the day page", () => {
+    const events = extractDFWMultiEvents(cheerio.load(MULTI), { date: "2026-10-31", url: "m" }, 2026, "grid");
+    expect(events).toEqual([
+      {
+        event: { date: "2026-10-31", kennelTags: ["dh3-tx"], sourceUrl: "grid", title: "Thooper Theecret Anal Halloween Party", hares: "Fruity Pebbles", startTime: "17:00" },
+        detailUrl: "http://www.dfwhhh.org/calendar/2026/event.php?month=10&day=31&year=2026&no=2",
+      },
+    ]);
+  });
+
+  it("fetches the day page and fails the scrape when it can't", async () => {
+    const mockModule = await import("../safe-fetch");
+    const spy = vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (/\$\d{2}-\d{4}\.php$/.test(url)) return new Response(GRID_CELL) as never;
+      if (url.includes("multi.php")) return new Response(MULTI) as never;
+      return new Response("<h5><em>Time:</em> 5:00 PM</h5>") as never;
+    });
+    const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+    expect(result.errors).toEqual([]);
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
+    expect(result.events.some((e) => e.title === "Thooper Theecret Anal Halloween Party" && e.startTime === "17:00")).toBe(true);
+
+    spy.mockImplementation(async (url: string) =>
+      (/\$\d{2}-\d{4}\.php$/.test(url) ? new Response(GRID_CELL) : new Response("down", { status: 503 })) as never);
+    const failed = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+    expect(failed.errors.some((e) => e.includes("Multi-event page failed"))).toBe(true);
+    // One failed day page per month grid the mock serves.
+    const failedPages = failed.errors.length;
+    expect(failedPages).toBeGreaterThan(0);
+    expect(failed.pagination).toEqual({ kennelPageFetchErrors: failedPages, kennelPagesStopReason: null });
+    expect(failed.diagnosticContext).toMatchObject({ kennelPageFetchErrors: failedPages, kennelPagesStopReason: null });
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the day page's start time when the event page fails", async () => {
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (/\$\d{2}-\d{4}\.php$/.test(url)) return new Response(GRID_CELL) as never;
+      if (url.includes("multi.php")) return new Response(MULTI) as never;
+      return new Response("down", { status: 503 }) as never;
+    });
+    const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+    expect(result.events.find((e) => e.title === "Thooper Theecret Anal Halloween Party")?.startTime).toBe("17:00");
+    vi.restoreAllMocks();
+  });
+});
+
+describe("hash cash payment links (#3442)", () => {
+  it("drops the payment buttons and the 'Pay Online:' lead-in", () => {
+    const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: <A HREF="https://paypal.me/DallasH3DFW/10">Paypal $10</A> <a href="pay_ben.png">QR Code</a></h5>`;
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$10.00");
+  });
+
+  it("drops plain-text payment buttons after 'Pay Online:'", () => {
+    const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: Paypal $10</h5>`;
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$10.00");
+  });
+
+  it("leaves a cost without 'Pay Online' alone, and stays fast on long separator runs", () => {
+    const html = `<h5><em>Hash cash:</em> $5 - ${"-".repeat(20000)} x</h5>`;
+    const started = Date.now();
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toMatch(/^\$5 - -+ x$/);
+    expect(Date.now() - started).toBeLessThan(200);
+  });
+
+  it("keeps the text around a link in the middle", () => {
+    const html = `<h5><em>Hash cash:</em> $7.00 cash - <a href="https://paypal.me/x">Paypal $7</a> - Zelle 555-0100</h5>`;
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$7.00 cash - Zelle 555-0100");
+  });
+});
+
+describe("event-week day cells (#3440)", () => {
+  it("reads the day from a blue_bar cell, not the number in its tag", () => {
+    const html = `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>
+      <td class="day"><table class="inner" id="j526"><tr><td class="blue_bar"><span class="tag">EOP #6</span>26</td></tr>
+      <tr><td class="event"><a href="event.php?month=6&day=26&year=2027&no=1"><img src="dallas.png" width="130px" /></a></td></tr></table></td>
+    </tr></table>`;
+    const { events } = extractDFWEvents(cheerio.load(html), 2027, 5, "grid");
+    expect(events.map((e) => e.event.date)).toEqual(["2027-06-26"]);
   });
 });

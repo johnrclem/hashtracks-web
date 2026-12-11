@@ -48,18 +48,49 @@ export function htmlLines(html: string): string[] {
 
 /** Text after the first "Label:" whose label is one of `labels` (lower-case); "" for an empty label, undefined for none. */
 function labelRaw(lines: string[], labels: string[]): string | undefined {
-  for (const line of lines) {
-    const colon = line.indexOf(":");
-    if (colon > 0 && labels.includes(line.slice(0, colon).trim().toLowerCase())) {
-      return line.slice(colon + 1).trim();
-    }
-  }
-  return undefined;
+  const at = labelLineIndex(lines, labels);
+  // .at(), not [at]: -1 is handled first, and the result type admits undefined.
+  const line = at < 0 ? undefined : lines.at(at);
+  return line?.slice(line.indexOf(":") + 1).trim();
+}
+
+/** The lower-case label before a line's first colon, if any. */
+function lineLabel(line: string): string | undefined {
+  const colon = line.indexOf(":");
+  return colon > 0 ? line.slice(0, colon).trim().toLowerCase() : undefined;
+}
+
+/** Index of the first line labelled with one of `labels`; -1 for none. */
+function labelLineIndex(lines: string[], labels: string[]): number {
+  return lines.findIndex((line) => labels.includes(lineLabel(line) ?? ""));
 }
 
 /** Value of the first matching "Label: value" line, without placeholders ("TBD"). */
 function labelValue(lines: string[], labels: string[]): string | undefined {
   return stripPlaceholder(labelRaw(lines, labels));
+}
+
+const DATE_LABELS = ["date", "when", "date/time"];
+const TIME_LABELS = ["time", "start time", "meet-up", "meet up"];
+const WHERE_LABELS = ["where", "location", "start"];
+/** Every label a trail post is read for: a line starting with one of these is never another label's value. */
+const KNOWN_LABELS = new Set([
+  ...DATE_LABELS, ...TIME_LABELS, ...WHERE_LABELS,
+  "hare", "hares", "hares away", "distance", "shiggy", "hash cash", "cost", "what to expect", "what to bring", "bring",
+]);
+
+/**
+ * Like {@link labelValue}, but an empty "Location:" whose venue sits on the next
+ * line ("Location:" / "507 Shamrock Rd, …") takes that line.
+ */
+function labelValueOrNextLine(lines: string[], labels: string[]): string | undefined {
+  const at = labelLineIndex(lines, labels);
+  if (at < 0) return undefined;
+  const own = stripPlaceholder(labelRaw(lines, labels));
+  if (own) return own;
+  const next = lines.at(at + 1);
+  const nextLabel = next === undefined ? undefined : lineLabel(next);
+  return nextLabel && KNOWN_LABELS.has(nextLabel) ? undefined : stripPlaceholder(next);
 }
 
 /** First clock time with am/pm in `text`: "Show 6pm", "12:45pm", "615pm" → "HH:MM". */
@@ -70,6 +101,18 @@ export function parseMeridiemClock(text: string): string | undefined {
   const minute = m[2] ? Number.parseInt(m[2], 10) : 0;
   if (hour < 1 || hour > 12 || minute > 59) return undefined;
   return formatAmPmTime(hour, minute, `${m[3]}m`);
+}
+
+/**
+ * A "Time:" line's start: an am/pm time, else the first four-digit 24-hour time
+ * ("Show 1745, Pack away 1800pm" → "17:45"). Only for time labels: on a date
+ * line the year "2026" would read as 20:26.
+ */
+export function parseTimeLabel(text: string): string | undefined {
+  const meridiem = parseMeridiemClock(text);
+  if (meridiem) return meridiem;
+  const m = /\b([01]\d|2[0-3]):?([0-5]\d)\b/.exec(text);
+  return m ? `${m[1]}:${m[2]}` : undefined;
 }
 
 interface Where {
@@ -116,7 +159,8 @@ export function parsePostTitle(title: string): PostTitle {
   }
   const date = numericTitleDate(words);
   const rest = words.slice(at + 1).filter((word) => !NUMERIC_DATE_RE.test(word));
-  const name = stripPlaceholder(trimEdgeChars(rest.join(" "), " :;,.–—-"));
+  // "Pink Moon Trail updated!" → "Pink Moon Trail": the note isn't part of the name.
+  const name = stripPlaceholder(trimEdgeChars(rest.join(" ").replace(/\s+updated!*$/i, ""), " :;,.–—-"));
   if (!name || name.toLowerCase().startsWith("updated")) return { runNumber, date };
   const hasDate = chronoParseDate(name, "en-US", undefined, { requireCertainDate: true }) !== null;
   return hasDate ? { runNumber, date, dateText: name } : { runNumber, name, date };
@@ -131,11 +175,11 @@ function numericTitleDate(words: string[]): string | undefined {
   return isoDate(fullYear, Number.parseInt(match[1], 10), Number.parseInt(match[2], 10)) ?? undefined;
 }
 
-/** "#719", "#713:", or "699" right after "Trail" → the run number. */
+/** "#719", "#713:", or "699" right after "Trail" or a lone "#" ("Trail # 680") → the run number. */
 function runNumberWord(word: string, previous: string | undefined): number | undefined {
   const fromHash = extractHashRunNumber(word);
   if (fromHash !== undefined) return fromHash;
-  if (previous?.toLowerCase() !== "trail") return undefined;
+  if (previous?.toLowerCase() !== "trail" && previous !== "#") return undefined;
   const digits = /^(\d{3,4})\b/.exec(word);
   return digits ? Number.parseInt(digits[1], 10) : undefined;
 }
@@ -153,34 +197,40 @@ function readHares(lines: string[]): string | null | undefined {
 
 export type PostParse =
   | { kind: "event"; event: RawEventData }
+  /** A trail the post's title calls off ("CANCELLED!! CHHH Trail #686"): no event, and no widget row for its date. */
+  | { kind: "cancelled"; date: string }
   | { kind: "skip" }
   | { kind: "error"; error: string };
 
 /**
- * One trail post → one event. The date comes from a "Date:" or "When:" line, or
- * else a numeric date in the title ("CHHH Trail #701 4-16-2026 …"). Posts with
- * neither are skipped when they aren't numbered trails (no-trail notices, the
- * call for hares) or only promise details; a numbered trail with no date is an error.
+ * One trail post → one event. The date comes from a "Date:", "When:" or
+ * "Date/Time:" line, else a numeric date in the title ("CHHH Trail #701 4-16-2026
+ * …"), else a numbered trail's "trail this Thursday" in the body. Posts with
+ * none are skipped when they aren't numbered trails (no-trail notices, the call
+ * for hares) or only promise details; a numbered trail with no date is an error.
  */
 export function parseTrailPost(post: WordPressComPage): PostParse {
   const lines = htmlLines(post.content);
   const title = parsePostTitle(post.title);
   const { runNumber, name } = title;
-  const dateText = labelValue(lines, ["date", "when"]);
-  const date = dateText ? parsePostDate(dateText, post.date) : titleDate(title, post.date);
+  const numberedTrail = runNumber !== undefined && !/\bsoon\b/i.test(post.title);
+  const dateText = labelValue(lines, DATE_LABELS);
+  const date = dateText
+    ? parsePostDate(dateText, post.date)
+    : titleDate(title, post.date) ?? (numberedTrail ? relativeBodyDate(lines, post.date) : undefined);
   if (dateText && !date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
-  if (!date) {
-    const numberedTrail = runNumber !== undefined && !/\bsoon\b/i.test(post.title);
-    return numberedTrail ? { kind: "error", error: "trail post has no date" } : { kind: "skip" };
-  }
+  if (!date) return numberedTrail ? { kind: "error", error: "trail post has no date" } : { kind: "skip" };
+  // "CANCELLED!! CHHH Trail #686": the marker opens the title, so "… not cancelled" isn't one.
+  if (/^\W*cancell?ed\b/i.test(post.title)) return { kind: "cancelled", date };
 
-  const where = parseWhere(labelValue(lines, ["where", "location", "start"]) ?? "");
+  const where = parseWhere(labelValueOrNextLine(lines, WHERE_LABELS) ?? "");
   const length = parseTrailLength(labelValue(lines, ["distance"]));
   const shiggy = parseShiggy(labelValue(lines, ["shiggy"]));
   const notes = [labelValue(lines, ["what to expect"]), labelValue(lines, ["what to bring", "bring"])];
   const description = notes.filter(Boolean).join("\n") || undefined;
+  const timeText = labelValue(lines, TIME_LABELS);
   // "When: Sunday July 19th, 2026 1pm" carries the time too.
-  const timeText = labelValue(lines, ["time", "start time", "meet-up", "meet up"]) ?? dateText;
+  const startTime = timeText ? parseTimeLabel(timeText) : dateText && parseMeridiemClock(dateText);
 
   return {
     kind: "event",
@@ -190,7 +240,7 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
       runNumber,
       title: name,
       hares: readHares(lines),
-      startTime: timeText ? parseMeridiemClock(timeText) : undefined,
+      startTime: startTime || undefined,
       location: where.location,
       locationUrl: where.locationUrl,
       latitude: where.latitude,
@@ -230,9 +280,54 @@ function parsePostDate(dateText: string, publishedIso: string): string | null {
   // one that survives moving the reference two years on.
   const later = new Date(published);
   later.setUTCFullYear(published.getUTCFullYear() + 2);
-  if (readDate(dateText, later) === parsed) return parsed;
+  if (readDate(dateText, later) === parsed) return correctYearTypo(parsed, publishedIso);
   const [, month, day] = parsed.split("-").map(Number);
   return inferYearClosestToPublish(day, month, publishedIso) ?? parsed;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** "YYYY-MM-DD" plus `days`. */
+function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T12:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * A written year one too many: a post published 2024-07-23 for "25 July 2025".
+ * When the same day in the publish year falls from 3 days before to 60 days
+ * after publishing, the post is for that run, not one 13 months out. A post on
+ * 28 Dec for "3 Jan 2027" keeps its year: 3 Jan of the publish year is long past.
+ */
+export function correctYearTypo(date: string, publishedIso: string): string {
+  const publishedDay = publishedIso.slice(0, 10);
+  const publishYear = Number.parseInt(publishedDay.slice(0, 4), 10);
+  const [year, month, day] = date.split("-").map(Number);
+  if (year !== publishYear + 1) return date;
+  const sameDayThatYear = isoDate(publishYear, month, day);
+  if (!sameDayThatYear) return date;
+  const lead = (Date.parse(`${sameDayThatYear}T12:00:00Z`) - Date.parse(`${publishedDay}T12:00:00Z`)) / DAY_MS;
+  return lead >= -3 && lead <= 60 ? sameDayThatYear : date;
+}
+
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/**
+ * The day a numbered trail post with no date points at: "We will absolutely have
+ * trail this Thursday." posted Tuesday 31 March → Thursday 2 April. The publish
+ * date's first ten characters are the site's local date (WordPress.com writes
+ * the site's offset).
+ */
+export function relativeBodyDate(lines: string[], publishedIso: string): string | undefined {
+  const published = publishedIso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(published)) return undefined;
+  for (const line of lines) {
+    // Only a line about the trail itself: "rest up for this Sunday" is not the run.
+    const match = /\btrail\b.*\bthis (sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.exec(line);
+    if (!match) continue;
+    const publishedWeekday = new Date(`${published}T12:00:00Z`).getUTCDay();
+    return addDays(published, (WEEKDAYS.indexOf(match[1].toLowerCase()) - publishedWeekday + 7) % 7);
+  }
+  return undefined;
 }
 
 function readDate(text: string, reference: Date | undefined): string | null {
@@ -297,11 +392,19 @@ export function parseHarelineWidget($: CheerioAPI, today: string, sourceUrl: str
   return { events };
 }
 
-/** "Boozy Lights Walk, Hare: Hotel California." → title and hares; text without a Hare label is description only. */
+/** Words that make a row's free text an event name ("… Drinking Practice"), not a hare's name ("Hotel California"). */
+const EVENT_NAME_RE = /\b(?:trail|practice|walk|run|party|crawl|social|hash|moon)\b/i;
+
+/**
+ * "Boozy Lights Walk, Hare: Hotel California." → title and hares. Text without
+ * a Hare label is the title when it names an event ("Annual Dirty Santa Holiday
+ * Drinking Practice"); anything else ("5 March – Hotel California" is a hare)
+ * stays description only.
+ */
 function widgetFields(text: string): Pick<RawEventData, "title" | "hares" | "description"> {
   const clean = trimEdgeChars(text, " .");
   const label = /\bhares?:/i.exec(clean);
-  if (!label) return { description: clean };
+  if (!label) return EVENT_NAME_RE.test(clean) ? { title: clean } : { description: clean };
   return {
     title: stripPlaceholder(trimEdgeChars(clean.slice(0, label.index), " ,;–-")),
     hares: normalizeHaresField(trimEdgeChars(clean.slice(label.index + label[0].length), " .")),
@@ -310,21 +413,30 @@ function widgetFields(text: string): Pick<RawEventData, "title" | "hares" | "des
 
 type ParseError = NonNullable<ErrorDetails["parse"]>[number];
 
+interface CollectedPosts {
+  byDate: Map<string, RawEventData>;
+  /** Dates a post calls off: their widget rows are dropped too. */
+  cancelledDates: Set<string>;
+  parseErrors: ParseError[];
+}
+
 /** Trail posts by run date. Posts come newest first, so a later post for the same date wins. */
-function collectPosts(posts: WordPressComPage[]): { byDate: Map<string, RawEventData>; parseErrors: ParseError[] } {
+function collectPosts(posts: WordPressComPage[]): CollectedPosts {
   const byDate = new Map<string, RawEventData>();
+  const cancelledDates = new Set<string>();
   const parseErrors: ParseError[] = [];
   for (const post of posts) {
     const parsed = parseTrailPost(post);
     if (parsed.kind === "error") parseErrors.push({ row: post.ID, error: parsed.error, rawText: post.title.slice(0, 200) });
+    if (parsed.kind === "cancelled") cancelledDates.add(parsed.date);
     if (parsed.kind !== "event") continue;
-    if (byDate.has(parsed.event.date)) {
-      console.warn(`CvilleH3: two posts for ${parsed.event.date}; keeping the newer one, dropping "${post.title}"`);
+    if (byDate.has(parsed.event.date) || cancelledDates.has(parsed.event.date)) {
+      console.warn(`CvilleH3: a newer post covers ${parsed.event.date}; dropping "${post.title}"`);
     } else {
       byDate.set(parsed.event.date, parsed.event);
     }
   }
-  return { byDate, parseErrors };
+  return { byDate, cancelledDates, parseErrors };
 }
 
 export class CvilleH3Adapter implements SourceAdapter {
@@ -349,7 +461,7 @@ export class CvilleH3Adapter implements SourceAdapter {
         { url: `wordpress.com posts for ${SITE_DOMAIN}`, message: postsResult.error.message, status: postsResult.error.status },
       ];
     }
-    const { byDate, parseErrors } = collectPosts(postsResult.posts);
+    const { byDate, cancelledDates, parseErrors } = collectPosts(postsResult.posts);
 
     const widget: WidgetRows = home.ok ? parseHarelineWidget(home.$, today, baseUrl) : { events: [] };
     if (!home.ok) errors.push(...home.result.errors);
@@ -362,8 +474,9 @@ export class CvilleH3Adapter implements SourceAdapter {
     };
 
     if (parseErrors.length) errorDetails.parse = parseErrors;
-    // A trail post is the fuller record of the same run, so it beats the widget row.
-    const widgetOnly = widget.events.filter((row) => !byDate.has(row.date));
+    // A trail post is the fuller record of the same run, so it beats the widget
+    // row; a cancelled trail's row goes too.
+    const widgetOnly = widget.events.filter((row) => !byDate.has(row.date) && !cancelledDates.has(row.date));
     const events = [...byDate.values(), ...widgetOnly].sort((a, b) => a.date.localeCompare(b.date));
     return applyDateWindow(
       {
