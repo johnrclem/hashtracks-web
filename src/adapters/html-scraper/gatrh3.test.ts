@@ -85,6 +85,8 @@ describe("parseGatrTitle", () => {
   it("still reads the number from a drifted GATR tag", () => {
     expect(parseGatrTitle("Gainesville Hash Trail (GATR H3 #353 AD) Lights").runNumber).toBe(353);
     expect(parseGatrTitle("Gainesville Hash Trail GATRH3 #354").runNumber).toBe(354);
+    expect(parseGatrTitle("Gainesville Hash Trail (GATR #356 AD) Lights").runNumber).toBe(356);
+    expect(parseGatrTitle("Gainesville Hash Trail (GATR-H3 #357) Lights").runNumber).toBe(357);
     expect(
       parseGatrTitle("Joint Trail (BOPH3 #750) + (GATR H3 #355 AD) Lights"),
     ).toEqual({ runNumber: 355, theme: "Lights" });

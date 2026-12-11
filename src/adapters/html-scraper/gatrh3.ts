@@ -51,7 +51,7 @@ interface WPComPost {
 /** Prefix through GATR's own tag, "(GATRH3 #343 AD)" or drifted "(GATR H3 …)". */
 const GATR_TAG_RE = /^.*?(\(\s*GATR\s*H3\b[^)]*\))\s*/i;
 /** A parenthetical run tag of another kennel, e.g. "(BOPH3 #749)". */
-const OTHER_KENNEL_TAG_RE = /\(\s*(?!GATR\s*H3\b)[^()#]*#\s*\d+/i;
+const OTHER_KENNEL_TAG_RE = /\(\s*(?!GATR)[^()#]*#\s*\d+/i;
 
 /**
  * Strip the "Gainesville Hash Trail (GATRH3 #NNN AD)" prefix off a post title,
