@@ -284,8 +284,10 @@ async function fetchAllEvents(): Promise<RawEventData[]> {
   const probeEnabled = process.env.BACKFILL_PROBE !== "0";
 
   const refs = monthsBackFromToday(months);
+  const first = refs[0];
+  const last = refs[refs.length - 1];
   console.log(
-    `Phase 1: walking ${refs.length} months from ${refs[0].year}-${String(refs[0].month + 1).padStart(2, "0")} → ${refs.at(-1)!.year}-${String(refs.at(-1)!.month + 1).padStart(2, "0")}`,
+    `Phase 1: walking ${refs.length} months from ${first.year}-${String(first.month + 1).padStart(2, "0")} → ${last.year}-${String(last.month + 1).padStart(2, "0")}`,
   );
 
   const phase1: FetchedEvent[] = [];
