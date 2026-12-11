@@ -4,7 +4,7 @@ vi.mock("@/adapters/ssrf-dns", () => ({
   validateSourceUrlWithDns: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { safeFetch } from "@/adapters/safe-fetch";
+import { describeFetchError, safeFetch } from "@/adapters/safe-fetch";
 
 describe("safeFetch direct-fetch timeout", () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
@@ -252,5 +252,15 @@ describe("safeFetch transient network retry", () => {
     spy.mockRejectedValueOnce(new DOMException("aborted", "TimeoutError"));
     await expect(safeFetch("https://example.com/")).rejects.toThrow("aborted");
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("describeFetchError", () => {
+  it("adds the cause's undici code when there is one", () => {
+    const err = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+    expect(describeFetchError(err)).toBe("TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)");
+    expect(describeFetchError(new DOMException("The operation was aborted due to timeout", "TimeoutError")))
+      .toBe("TimeoutError: The operation was aborted due to timeout");
+    expect(describeFetchError("boom")).toBe("boom");
   });
 });

@@ -1135,3 +1135,136 @@ describe("event-week day cells (#3440)", () => {
     expect(events.map((e) => e.event.date)).toEqual(["2027-06-26"]);
   });
 });
+
+describe("slow-server fetching (Dec 2026 outage)", () => {
+  const isMonthUrl = (url: string) => /\$\d{2}-\d{4}\.php$/.test(url);
+  const DETAIL = "<h3>Hash Run No 1239</h3><h5><em>Time:</em> 12:00 PM</h5>";
+  const connectTimeout = () =>
+    new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("sends one request at a time on the scrape's own connection, without safeFetch's retry", async () => {
+    const mockModule = await import("../safe-fetch");
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const spy = vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+      return new Response(isMonthUrl(url) ? SAMPLE_CALENDAR_HTML : DETAIL) as never;
+    });
+
+    const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(result.errors).toEqual([]);
+    expect(maxInFlight).toBe(1);
+    const dispatchers = new Set(spy.mock.calls.map(([, init]) => init?.dispatcher));
+    expect(dispatchers.size).toBe(1);
+    expect([...dispatchers][0]).toBeDefined();
+    for (const [, init] of spy.mock.calls) {
+      expect(init).toMatchObject({ retryTransient: false });
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("tries a page again after a connect timeout", async () => {
+    const mockModule = await import("../safe-fetch");
+    let failedOnce = false;
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url) && !failedOnce) {
+        failedOnce = true;
+        throw connectTimeout();
+      }
+      return new Response(isMonthUrl(url) ? SAMPLE_CALENDAR_HTML : DETAIL) as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(result.errors).toEqual([]);
+    expect(result.diagnosticContext).toMatchObject({ fetchRetries: 1, kennelPagesStopReason: null });
+    expect(result.events.every((e) => e.startTime === "12:00")).toBe(true);
+  });
+
+  it("names the page and the network error when a month page keeps failing", async () => {
+    const mockModule = await import("../safe-fetch");
+    const spy = vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url)) throw connectTimeout();
+      return new Response(DETAIL) as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    const months = computeForwardMonths(new Date(), 1);
+    expect(spy).toHaveBeenCalledTimes(months.length * 3);
+    const firstUrl = buildDFWMonthUrl(months[0].year, months[0].month);
+    expect(result.errors[0]).toBe(`Fetch failed: ${firstUrl}: TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)`);
+    expect(result.errorDetails?.fetch?.[0]?.url).toBe(firstUrl);
+    expect(result.pagination?.kennelPageFetchErrors).toBe(months.length);
+  });
+
+  it("doesn't retry an HTTP error status", async () => {
+    const mockModule = await import("../safe-fetch");
+    const spy = vi.spyOn(mockModule, "safeFetch").mockResolvedValue(new Response("busy", { status: 503 }) as never);
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(spy).toHaveBeenCalledTimes(computeForwardMonths(new Date(), 1).length);
+    expect(result.errors[0]).toMatch(/^HTTP 503 for /);
+  });
+
+  it("leaves out the runs whose event page the time budget didn't reach, and keeps reconcile off", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const mockModule = await import("../safe-fetch");
+    let detailCalls = 0;
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url)) return new Response(SAMPLE_CALENDAR_HTML) as never;
+      detailCalls++;
+      // The first event page takes the rest of the budget.
+      vi.setSystemTime(Date.now() + 1_000_000);
+      return new Response(DETAIL) as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(detailCalls).toBe(1);
+    // Only the run whose page was read; the grid-only rest is left out.
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({ runNumber: 1239, startTime: "12:00" });
+    const skipped = result.diagnosticContext?.detailPagesSkipped as number;
+    expect(skipped).toBeGreaterThan(0);
+    expect(result.pagination?.kennelPagesStopReason).toBe(`time budget reached: ${skipped} event pages not read`);
+    expect(result.errors).toContain(
+      `Time budget reached: ${skipped} event pages not read; their ${skipped} runs were left out`,
+    );
+  });
+
+  it("reads an event page once when several kennel icons in a cell share it", async () => {
+    // A joint trail: two kennel icons, one event page (the same on every month fetched).
+    const joint = `<table class="main"><tr><th>Sun</th><th>Mon</th><th>Tue</th></tr><tr><td class="day"><table class="inner">
+      <tr><td class="dom">12</td></tr><tr><td class="event">
+        <a href="http://www.dfwhhh.org/calendar/2026/event.php?month=12&day=12&year=2026&no=1"><img src="/icons/dallas.png" /></a>
+        <img src="/icons/DUH.png" /><br />Joint Trail
+      </td></tr></table></td></tr></table>`;
+    const mockModule = await import("../safe-fetch");
+    const detailUrls: string[] = [];
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url)) return new Response(joint) as never;
+      detailUrls.push(url);
+      return new Response(DETAIL) as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(detailUrls).toHaveLength(1);
+    expect(result.diagnosticContext?.detailPagesFetched).toBe(1);
+    const joints = result.events.filter((e) => e.title === "Joint Trail");
+    expect(new Set(joints.map((e) => e.kennelTags[0]))).toEqual(new Set(["dh3-tx", "duhhh"]));
+    for (const e of joints) expect(e).toMatchObject({ runNumber: 1239, startTime: "12:00" });
+  });
+});
+
