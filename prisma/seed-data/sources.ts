@@ -10092,6 +10092,33 @@ export const SOURCES = [
       kennelCodes: ["coeh3"],
     },
     {
+      name: "City of Exeter H3 Hash Diary Calendar",
+      // Public calendar id (base64 `src=` of the iframe on /p/hash-diary.html), same convention as Isca H3.
+      url: "cityofexeterh3@gmail.com",
+      type: "GOOGLE_CALENDAR" as const,
+      // 7: above the recap blog (6) so the advance schedule wins on upcoming rows, below GCal-primary kennels (8).
+      trustLevel: 7,
+      scrapeFreq: "daily",
+      scrapeDays: 365, // recurring window; deep history comes from the one-shot backfill script
+      config: {
+        defaultKennelTag: "coeh3",
+        timezone: "Europe/London", // feed is UTC (Z); summer runs are 10:00Z = 11:00 BST
+        defaultTitle: "City of Exeter H3 Trail",
+        // Shape A only: "City of Exeter H3 - <venue> - <hares>". Other shapes are not parsed for hares.
+        titleHarePattern: [String.raw`^City of Exeter H3\s-\s[^-]+?\s-\s(\S[^-]*)$`],
+        // Venue fill for shapes A and C when LOCATION is empty or a bare maps link.
+        titleLocationPattern: [
+          String.raw`^City of Exeter H3\s-\s([^-]+?)(?:\s-\s|$)`,
+          String.raw`^City of Exeter Hash,\s([^,]+?)(?:,|$)`,
+        ],
+        titleLocationFillOnly: true,
+        // Remove the repeated kennel prefix ("City of Exeter H3 - ", "City Of Exeter Hash, ", "City of Exeter Hash ").
+        titleStripPatterns: [String.raw`^City of Exeter(?:\s+H3|\s+Hash)?\s*[-,]?\s*`],
+        skipPatterns: [String.raw`^No City of Exeter`], // 2022-10-09 non-run
+      },
+      kennelCodes: ["coeh3"],
+    },
+    {
       name: "Mickleover H3 Run Log Sheet",
       url: "https://docs.google.com/spreadsheets/d/1oZFMbkKFQp2rBM3x4LUt9vGOImCbsFOnyriQdO6xSCg/export?format=csv&gid=0",
       type: "GOOGLE_SHEETS" as const,
