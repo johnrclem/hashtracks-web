@@ -8,8 +8,21 @@ const DEFAULT_URL = "https://www.wyreforesthhh.org.uk/index.php";
 const THURSDAY_START = "19:00";
 /** A note that moves the run out of Thursday evening ("Daytime hash and a pint"). */
 const DAYTIME_NOTE_RE = /\b(?:day\s?time|morning|lunch\s?time|afternoon)\b/i;
-/** A clock time written in a note: "11am", "12:30pm". */
-const NOTE_TIME_RE = /\b(\d{1,2}):?(\d\d)?\s*([ap])\.?m\b/i;
+/** A clock time written in a note: "12:30pm" first, then "11am". */
+const NOTE_CLOCK_RE = /\b(\d{1,2}):(\d\d) ?([ap])\.?m\b/i;
+const NOTE_HOUR_RE = /\b(\d{1,2}) ?([ap])\.?m\b/i;
+
+/** "HH:MM" for the first clock time a note writes, or undefined. */
+function noteTime(notes: string): string | undefined {
+  const clock = NOTE_CLOCK_RE.exec(notes);
+  const hourOnly = clock ? null : NOTE_HOUR_RE.exec(notes);
+  const [hour, minutes, half] = clock
+    ? [clock[1], clock[2], clock[3]]
+    : hourOnly ? [hourOnly[1], "00", hourOnly[2]] : [];
+  if (!hour || !half) return undefined;
+  const h = (Number(hour) % 12) + (half.toLowerCase() === "p" ? 12 : 0);
+  return `${String(h).padStart(2, "0")}:${minutes}`;
+}
 
 /**
  * Start time for a row. The page says every run is Thursday 7pm "unless
@@ -18,11 +31,7 @@ const NOTE_TIME_RE = /\b(\d{1,2}):?(\d\d)?\s*([ap])\.?m\b/i;
  */
 function rowStartTime(date: string, notes: string): string | null | undefined {
   if (DAYTIME_NOTE_RE.test(notes)) {
-    const m = NOTE_TIME_RE.exec(notes);
-    if (!m) return null;
-    const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
-    // .at(): the minutes group is optional, and the type should say so.
-    return `${String(hour).padStart(2, "0")}:${m.at(2) ?? "00"}`;
+    return noteTime(notes) ?? null;
   }
   return new Date(`${date}T12:00:00Z`).getUTCDay() === 4 ? THURSDAY_START : undefined;
 }
