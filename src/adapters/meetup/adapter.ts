@@ -2,10 +2,10 @@ import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, extractNumberFromPatterns, HARE_BOILERPLATE_RE, splitDescriptionBlocks, normalizeDescriptionKey } from "../utils";
+import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, extractNumberFromPatterns, HARE_BOILERPLATE_RE, splitDescriptionBlocks, normalizeDescriptionKey, isPlaceholder, cleanLocationName } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
-import { isPlatformDepartureTitle } from "../skip-rules";
+import { isDeparturePhraseTitle, isFarewellNotice } from "../skip-rules";
 import { stripTrailingCtas } from "../title-cta";
 
 /** US state abbreviation → full name mapping (50 states + DC). */
@@ -220,6 +220,30 @@ export function extractApolloEvents(html: string): { events: ApolloEvent[]; stat
   }
 }
 
+// #3345: spellings of the same street words. addressKey() maps both sides of a
+// comparison onto these, so "1481 U.S. 17" / "1481 US-17" and "206 South Church
+// Street" / "206 S Church St" compare equal, as do "Mount Pleasant" / "Mt Pleasant".
+const ADDRESS_WORD_ABBREV: Readonly<Record<string, string>> = {
+  north: "n", south: "s", east: "e", west: "w",
+  street: "st", avenue: "ave", road: "rd", drive: "dr", boulevard: "blvd",
+  highway: "hwy", lane: "ln", court: "ct", place: "pl", parkway: "pkwy",
+  mount: "mt", saint: "st", fort: "ft",
+};
+
+/**
+ * Lower-cased words of an address with dots dropped and common words abbreviated.
+ * A comparison key only: "saint" and "street" both become "st", so never show it.
+ */
+function addressKey(s: string): string {
+  return s
+    .toLowerCase()
+    .replaceAll(".", "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((w) => ADDRESS_WORD_ABBREV[w] ?? w)
+    .join(" ");
+}
+
 /**
  * Resolve a venue from Apollo state — handles both inline objects and __ref lookups.
  * Deduplicates venue parts to avoid garbled output from corrupt Meetup data
@@ -279,6 +303,13 @@ export function resolveVenue(
       // Only deduplicate words when state-stripping detected corruption (state was embedded in address)
       addr = stripped !== addr ? deduplicateWords(stripped) : stripped;
     }
+    // #3345: a name that only respells the address's street line ("1481 U.S. 17"
+    // + "1481 US-17, Mt Pleasant") gives way; a name equal to the whole address
+    // is left to the name-wins check below.
+    const nameKey = parts.length === 1 ? addressKey(parts[0]) : "";
+    if (nameKey && nameKey === addressKey(addr.split(",")[0]) && nameKey !== addressKey(addr)) {
+      parts.pop();
+    }
     const nameMatch = parts[0] && addr.toLowerCase() === parts[0].toLowerCase();
     // Skip address if the venue name already contains it (e.g., "410 E 35th Street Parking Lot" contains "410 E 35th Street")
     const nameContainsAddr = !nameMatch && parts[0] && addr &&
@@ -301,7 +332,9 @@ export function resolveVenue(
 
     if (!cityIsCurrentState) {
       const priorText = joined().toLowerCase();
-      if (!priorText.includes(resolved.city.toLowerCase())) {
+      // #3345: "Mount Pleasant" after "…, Mt Pleasant, SC" is already there.
+      const cityInKey = () => ` ${addressKey(priorText)} `.includes(` ${addressKey(resolved.city!)} `);
+      if (!priorText.includes(resolved.city.toLowerCase()) && !cityInKey()) {
         parts.push(resolved.city);
       }
     }
@@ -514,6 +547,19 @@ const TITLE_TRAIL_RUN_ANCHOR_RE = /(?:^\s*[A-Za-z0-9]{2,8}\s*#|\btrail\b\s*#)/i;
  * punctuation). Module-level literal, ReDoS-safe: single capture, bounded {1,6}. */
 const TITLE_TRAIL_RUN_NOHASH_RE = /\btrail\s+(\d{1,6})\b/i; // NOSONAR S5852 — literal, single bounded quantifier, no alternation
 
+// A hare label line: "Hare - Alice", "Hares: Alice", "Hare(s) :" (empty).
+// Separator: ASCII hyphen, en-dash, em-dash, or colon (kennels mix forms).
+// Lines are trimmed before matching; callers trim the captured value.
+const HARE_LABEL_LINE_RE = /^Hare(?:\(s\)|s)?\s*[:\-–—](.*)$/i;
+// A "Label: value" line: a short run of words, then a colon (not a URL's "://").
+// Bounded and anchored, no nested quantifier.
+const FIELD_LABEL_LINE_RE = /^[A-Za-z][\w ()'&/-]{0,30}:(?!\/\/)/;
+
+/** Strip markdown bold and leading emoji/bullets so a field label anchors at `^`. */
+function labelLine(line: string): string {
+  return line.replaceAll("**", "").replace(/^[^A-Za-z]+/, "").trim();
+}
+
 /**
  * Meetup-style hare-line fallback: scan the first few description lines for
  * `Hare(s)` followed by a colon or dash separator.
@@ -529,21 +575,27 @@ const TITLE_TRAIL_RUN_NOHASH_RE = /\btrail\s+(\d{1,6})\b/i; // NOSONAR S5852 —
  *
  * Truncates the captured names at the first boilerplate field label
  * (`HARE_BOILERPLATE_RE`) so trailing description text like "Show/Go: 2:00"
- * doesn't leak into the hares field.
+ * doesn't leak into the hares field. Returns `null` for an empty "Hare:" label
+ * followed by another field label (no hare named yet).
  */
 export function extractHaresFromMeetupDescription(
   description: string | undefined,
-): string | undefined {
+): string | null | undefined {
   if (!description) return undefined;
 
   // Pass 1: line-anchored — handles `Hares - Alice` / `Hares: Alice` on its own
   // line. Capped at the first 5 lines so a kennel boilerplate footer that
   // happens to mention "hare" can't override the real label.
-  const lines = description.split("\n").map((l) => l.trim()).filter(Boolean);
-  for (const line of lines.slice(0, 5)) {
-    // Separator: ASCII hyphen, en-dash, em-dash, or colon (kennels mix forms).
-    // `Hare(s)` literal form (parenthetical) accepted alongside `Hare` / `Hares`.
-    const m = /^Hare(?:\(s\)|s)?\s*[:\-–—]\s*(.+?)\s*$/i.exec(line);
+  // Leading emoji / bullets are dropped so "🐰 Hares : Gasbag" anchors too.
+  const lines = description.split("\n").map(labelLine).filter(Boolean);
+  // #3271: an empty "Hare:" label followed by the next field's label ("Hare:"
+  // then "Time: 2 pm show") means no hare is named yet.
+  const emptyLabelAt = lines.findIndex(
+    (l, i) => HARE_LABEL_LINE_RE.exec(l)?.[1].trim() === "" && FIELD_LABEL_LINE_RE.test(lines[i + 1] ?? ""),
+  );
+  for (const [i, line] of lines.slice(0, 5).entries()) {
+    if (i === emptyLabelAt) return null;
+    const m = HARE_LABEL_LINE_RE.exec(line);
     if (!m) continue;
     const names = m[1].replace(HARE_BOILERPLATE_RE, "").trim();
     if (names) return names;
@@ -553,13 +605,18 @@ export function extractHaresFromMeetupDescription(
   // event in one run-on paragraph: "… CH4 is not dead! Hares: Birthday Gurrrl
   // and Tub Puppet. Location: Winking …". Match `Hare(s):` anywhere and stop
   // at the next sentence boundary (`. ` or `.\n` or end-of-text). Word boundary
-  // `\b` keeps us from matching inside other words.
-  const sentenceMatch = /\bHare(?:\(s\)|s)?\s*[:\-–—]\s*([^.\n]{1,200}?)(?:\.\s|\.$|\n|$)/i.exec(description);
+  // `\b` keeps us from matching inside other words. The gaps around the
+  // separator are spaces/tabs only: a newline there would read the next line
+  // as the hare (#3271: "Hare:\n\nTime: 2 pm show").
+  const sentenceMatch = /\bHare(?:\(s\)|s)?[ \t]*[:\-–—][ \t]*([^.\n]{1,200}?)(?:\.\s|\.$|\n|$)/i.exec(description);
   if (sentenceMatch) {
     const names = sentenceMatch[1].replace(HARE_BOILERPLATE_RE, "").trim();
     if (names) return names;
   }
-  return undefined;
+  // Pass 3: an empty hare label anywhere (Charlotte H3 puts the event's fields
+  // after the group blurb, past pass 1's window). Return an explicit null so
+  // merge clears a stale hare instead of keeping it.
+  return emptyLabelAt >= 0 ? null : undefined;
 }
 
 // #1618 — Meetup occasionally promotes the group-level recurrence blurb
@@ -608,6 +665,24 @@ function extractTitleHares(title: string | undefined): { hares?: string; title?:
   return { hares, title: m ? title.slice(0, m.index) : title };
 }
 
+// Words whose own period a trailing "." may be (initials are caught separately).
+// Wider than hare-extraction.ts's private HONORIFICS (dr/mr/ms/mrs/st).
+const ABBREVIATION_RE = /^(?:jr|sr|dr|mr|mrs|ms|st|mt|etc|inc|co|no)$/i;
+
+/**
+ * #3236: a value lifted from free text keeps its sentence punctuation ("Hare:
+ * Loskar." -> "Loskar.", "Trail: A-to-A run." -> "A-to-A run."). Drop one
+ * trailing period, but keep it when it belongs to the last word: an initial
+ * ("Mike B."), a dotted abbreviation ("U.S.") or a listed one ("Jr.").
+ */
+export function stripSentencePeriod(value: string): string {
+  if (!value.endsWith(".")) return value;
+  const body = value.slice(0, -1).trimEnd();
+  const lastWord = body.slice(body.lastIndexOf(" ") + 1).replace(/^\W+/, "");
+  if (lastWord.length <= 1 || lastWord.includes(".") || ABBREVIATION_RE.test(lastWord)) return value;
+  return body;
+}
+
 /**
  * Resolve hares + the display title from a Meetup event's description and title.
  *
@@ -635,18 +710,21 @@ function resolveMeetupHares(
   const sharedDescHares = descForHares ? extractHaresFromDescription(descForHares) : undefined;
   if (sharedDescHares !== undefined) {
     // Authoritative verdict — real hare (string) or explicit clear (null).
-    return { hares: sharedDescHares, titleForDisplay: title };
+    // #3236: drop a sentence-ending period ("Hare: Loskar.").
+    const hares = typeof sharedDescHares === "string" ? stripSentencePeriod(sharedDescHares) : null;
+    return { hares, titleForDisplay: title };
   }
 
   const localHares = extractHaresFromMeetupDescription(descForHares);
-  if (localHares !== undefined) {
-    return { hares: localHares, titleForDisplay: title };
+  if (typeof localHares === "string") {
+    return { hares: stripSentencePeriod(localHares), titleForDisplay: title };
   }
 
   // Final fallback: the hare line lives in the title; strip its span so names
   // don't render twice.
+  // An empty description label (#3271 null) still yields to a title hare.
   const fromTitle = extractTitleHares(title);
-  return { hares: fromTitle.hares, titleForDisplay: fromTitle.title ?? title };
+  return { hares: fromTitle.hares ?? localHares, titleForDisplay: fromTitle.title ?? title };
 }
 
 /**
@@ -766,10 +844,9 @@ function firstLabeledValue(
 ): string | undefined {
   if (!desc) return undefined;
   for (const rawLine of desc.split("\n")) {
-    // Strip markdown bold FIRST so a "**Label**:" form (bold on the label word,
-    // colon outside the bold) still anchors, then drop the leading emoji/space.
-    const line = rawLine.replace(/\*\*/g, "").replace(/^[^A-Za-z]+/, "");
-    const m = labelRe.exec(line);
+    // labelLine strips markdown bold FIRST so a "**Label**:" form (bold on the
+    // label word, colon outside the bold) still anchors.
+    const m = labelRe.exec(labelLine(rawLine));
     if (m) {
       const v = m[1].trim();
       if (v) return v;
@@ -814,16 +891,63 @@ export function extractMeetupCost(desc: string | undefined): string | undefined 
  *  A trail TYPE is a short layout descriptor ("A to B", "Live Hare", "Pavement").
  *  Reject (a) monetary amounts some kennels mis-file under a "Trail:" label
  *  ("Trail: $6.69") and (b) prose paragraphs (> 50 chars) — both stay captured in
- *  the description, we just don't promote them to the typed field. */
-export function extractMeetupTrailType(desc: string | undefined): string | undefined {
+ *  the description, we just don't promote them to the typed field. A placeholder
+ *  ("TBD") gives `null`. */
+export function extractMeetupTrailType(desc: string | undefined): string | null | undefined {
   const raw = firstLabeledValue(desc, MEETUP_TRAIL_TYPE_LABEL_RE);
   if (!raw) return undefined;
+  // #3278: "Trail Type: TBD" names no trail type yet. An explicit null clears
+  // a value the event carried before.
+  if (isPlaceholder(raw)) return null;
   if (raw.length > 50) return undefined;
   // Reject monetary amounts mis-filed under a "Trail:" label, including
   // non-Latin currency symbols (this adapter is global): $ € £ ¥ ₩ ₹ ₽ ₪ ₫ ฿ ₱.
   if (/[$€£¥₩₹₽₪₫฿₱]/.test(raw)) return undefined;
   if (looksBledTogether(raw)) return undefined;
-  return raw;
+  // #3236: "Trail: A-to-A run." / "A to B." end a sentence, not a word.
+  // Not stripSentencePeriod: it would read the "B" of "A to B." as an initial.
+  return raw.endsWith(".") && !raw.endsWith("..") ? raw.slice(0, -1).trimEnd() : raw;
+}
+
+// #3272: Meetup's venue for an event posted without a real place.
+const ONLINE_VENUE_RE = /^online event$/i;
+const LOCATION_LABEL_RE = /^(?:location|where)\s*:(.*)$/i;
+const STREET_LINE_RE = /^\d+\s+[A-Za-z]/;
+// A meeting link or "Online" alone, but not a venue named "Online Brewing Co".
+const ONLINE_MEETING_RE = /\b(?:zoom|google meet|microsoft teams|online (?:event|meeting|only)|virtual (?:event|meeting|run|hash))\b|^(?:online|virtual)$/i;
+
+/**
+ * #3272: the "Location:" (or "Where:") line of a Meetup description, for events
+ * whose Meetup venue is missing or only "Online event". A street-address line
+ * within the next three lines is appended ("Location: Reedy Creek Nature
+ * Center" / "Parking Lot area #6" / "2986 ROCKY RIVER RD, Charlotte, NC 28215").
+ * The search for it stops at the next field label. A placeholder ("TBD"), a
+ * prose paragraph or a bled-together markdown value gives undefined.
+ */
+export function extractMeetupDescriptionLocation(desc: string | undefined): string | undefined {
+  if (!desc) return undefined;
+  // Street lines keep their leading digits, so only bold is stripped here.
+  const lines = desc.split("\n").map((l) => l.replaceAll("**", "").trim()).filter(Boolean);
+  let at = -1;
+  let label: RegExpExecArray | null = null;
+  while (!label && ++at < lines.length) label = LOCATION_LABEL_RE.exec(labelLine(lines[at]));
+  if (!label) return undefined;
+  // cleanLocationName rejects placeholders ("TBD", "T.B.A.") and strips URLs.
+  const name = cleanLocationName(label[1].trim());
+  if (!name || name.length > 100 || looksBledTogether(name) || ONLINE_MEETING_RE.test(name)) return undefined;
+  for (const line of lines.slice(at + 1, at + 4)) {
+    if (FIELD_LABEL_LINE_RE.test(labelLine(line))) break;
+    if (STREET_LINE_RE.test(line) && line.length <= 100) {
+      return name.toLowerCase().includes(line.toLowerCase()) ? name : `${name}, ${line}`;
+    }
+  }
+  return name;
+}
+
+/** #3272: the Meetup venue, or with no real venue ("Online event") the description's "Location:" line. */
+function eventLocation(venueLocation: string | undefined, desc: string | undefined): string | undefined {
+  if (venueLocation && !ONLINE_VENUE_RE.test(venueLocation)) return venueLocation;
+  return extractMeetupDescriptionLocation(desc) ?? venueLocation;
 }
 
 /** Build a RawEventData from an Apollo event entry. */
@@ -895,6 +1019,9 @@ export function buildRawEventFromApollo(
   // (duplicate is fine). undefined when no label is present → merge preserves.
   const cost = extractMeetupCost(cleanedDesc);
   const trailType = extractMeetupTrailType(cleanedDesc);
+  // Read from finalDesc, after the group template is stripped, so a standing
+  // blurb's generic "Where:" line can't stand in for this event's place.
+  const location = eventLocation(venueInfo.location, finalDesc ?? undefined);
 
   return {
     date,
@@ -916,7 +1043,7 @@ export function buildRawEventFromApollo(
     hares,
     cost,
     trailType,
-    location: venueInfo.location,
+    location,
     latitude: venueInfo.latitude,
     longitude: venueInfo.longitude,
     startTime,
@@ -1053,8 +1180,9 @@ export function apolloEventsToRawEvents(
       // LEAVING MEETUP" (#1728). Routed through the shared skip-rules matcher
       // (#1739): the specific departure phrases drop unconditionally, while
       // the broad farewell words ("farewell"/"goodbye") are now signal-gated
-      // so a real "Farewell Run Trail #42" still ingests.
-      if (ev.title && isPlatformDepartureTitle(ev.title)) {
+      // so a real "Farewell Run Trail #42" still ingests. The farewell check
+      // runs after the build, below, so the description's hares count too.
+      if (ev.title && isDeparturePhraseTitle(ev.title)) {
         adminNoticeSkipped++;
         adminNoticeTitles.push(ev.title);
         continue;
@@ -1071,6 +1199,13 @@ export function apolloEventsToRawEvents(
       // doesn't re-run the heavy cleanMeetupDescription/cheerio parse.
       const cleanedBefore = cleanedDescriptions[i];
       const rawEvent = buildRawEventFromApollo(ev, mergedState, config.kennelTag, compiledPatterns, shouldExtractRunNumber, config.runNumberPrefix, { blocks: boilerplateBlocks, preCleaned: { value: cleanedBefore }, anchorTrail: anchorTrailRunNumber, titleRunNumberPatterns });
+      // #3343: a farewell word ("Heretics Trail - Irish Goodbye") drops the
+      // event only when no run number or hare says it is a trail.
+      if (ev.title && isFarewellNotice({ title: ev.title, runNumber: rawEvent.runNumber, hares: rawEvent.hares })) {
+        adminNoticeSkipped++;
+        adminNoticeTitles.push(ev.title!);
+        continue;
+      }
       // Count events whose description had boilerplate removed (fully nulled
       // or partially stripped) vs. its pre-strip cleaned value.
       if (cleanedBefore !== undefined && rawEvent.description !== cleanedBefore) {

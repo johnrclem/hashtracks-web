@@ -56,6 +56,15 @@ function extractRunNumber(title: string): number | undefined {
 /** Skip titles that are clearly not real completed events. */
 const SKIP_TITLE_RE = /\bPOSTPONED\b|\bCANCEL(?:L?ED)\b|\bNEEDS?\s+(?:A\s+)?HARE\b/i;
 
+/** Meetup's past-event card text for an event posted without a venue (#3277).
+ *  Saved batch files carry it, so it is dropped here as well as in the scraper. */
+const NO_VENUE_TEXT_RE = /^location not specified yet$/i;
+
+function historyLocation(location: string | null | undefined): string | undefined {
+  const trimmed = location?.trim();
+  return trimmed && !NO_VENUE_TEXT_RE.test(trimmed) ? trimmed : undefined;
+}
+
 function isPlaceholderEvent(title: string): boolean {
   return SKIP_TITLE_RE.test(title);
 }
@@ -249,7 +258,7 @@ async function main() {
       title: row.title,
       runNumber: extractRunNumber(row.title),
       startTime: row.startTime || undefined,
-      location: row.location || undefined,
+      location: historyLocation(row.location),
       sourceUrl: row.url || undefined,
     });
   }
