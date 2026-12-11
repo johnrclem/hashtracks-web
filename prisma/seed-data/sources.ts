@@ -9594,7 +9594,7 @@ export const SOURCES = [
         defaultTitle: "Manchester H3",
         staleTitleAliases: ["Placeholder event for Manchester H3"],
         suppressRunNumber: true,
-        // upcomingOnly OMITTED — LIVE-ONLY HC source (no backfill); Lisbon/Taiwan/Steel City contract.
+        // upcomingOnly: true is set above (Nov 2026 sweep); it also shields the mh3-gb history backfill.
       },
       kennelCodes: ["mh3-gb"],
     },

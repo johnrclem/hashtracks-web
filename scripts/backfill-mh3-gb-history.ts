@@ -4,7 +4,8 @@
  * The kennel joined Harrier Central around July 2026, and HC's feed is
  * future-only, so prod starts at 2026-07-16. The kennel's own "Past R*ns" page
  * (https://www.manchesterh3.co.uk/past-rns.html) lists 6 earlier runs,
- * 2026-05-23 → 2026-07-05, copied here verbatim (handoff 2026-12-06, #3013).
+ * 2026-05-23 → 2026-07-05 (handoff 2026-12-06, #3013). Titles are verbatim;
+ * multi-hare lines ("A and B", "A & B") are joined with ", " as prod rows are.
  *
  *   - Titles keep the page's `R*n NNN - ` prefix, as HC rows do.
  *   - runNumber only where the page prints an integer (286, 287). "286.5" stays
