@@ -545,7 +545,8 @@ const TITLE_TRAIL_RUN_NOHASH_RE = /\btrail\s+(\d{1,6})\b/i; // NOSONAR S5852 —
 
 // A hare label line: "Hare - Alice", "Hares: Alice", "Hare(s) :" (empty).
 // Separator: ASCII hyphen, en-dash, em-dash, or colon (kennels mix forms).
-const HARE_LABEL_LINE_RE = /^Hare(?:\(s\)|s)?\s*[:\-–—]\s*(.*?)\s*$/i;
+// Lines are trimmed before matching; callers trim the captured value.
+const HARE_LABEL_LINE_RE = /^Hare(?:\(s\)|s)?\s*[:\-–—](.*)$/i;
 // A "Label: value" line: a short run of words, then a colon (not a URL's "://").
 // Bounded and anchored, no nested quantifier.
 const FIELD_LABEL_LINE_RE = /^[A-Za-z][\w ()'&/-]{0,30}:(?!\/\/)/;
@@ -586,7 +587,7 @@ export function extractHaresFromMeetupDescription(
   // #3271: an empty "Hare:" label followed by the next field's label ("Hare:"
   // then "Time: 2 pm show") means no hare is named yet.
   const emptyLabelAt = lines.findIndex(
-    (l, i) => HARE_LABEL_LINE_RE.exec(l)?.[1] === "" && FIELD_LABEL_LINE_RE.test(lines[i + 1] ?? ""),
+    (l, i) => HARE_LABEL_LINE_RE.exec(l)?.[1].trim() === "" && FIELD_LABEL_LINE_RE.test(lines[i + 1] ?? ""),
   );
   for (const [i, line] of lines.slice(0, 5).entries()) {
     if (i === emptyLabelAt) return null;
@@ -940,7 +941,7 @@ export function extractMeetupTrailType(desc: string | undefined): string | null 
 
 // #3272: Meetup's venue for an event posted without a real place.
 const ONLINE_VENUE_RE = /^online event$/i;
-const LOCATION_LABEL_RE = /^(?:location|where)\s*:\s*(.*)$/i;
+const LOCATION_LABEL_RE = /^(?:location|where)\s*:(.*)$/i;
 const STREET_LINE_RE = /^\d+\s+[A-Za-z]/;
 const ONLINE_MEETING_RE = /\b(?:zoom|online|virtual|teams|google meet)\b/i;
 
@@ -961,7 +962,7 @@ export function extractMeetupDescriptionLocation(desc: string | undefined): stri
   while (!label && ++at < lines.length) label = LOCATION_LABEL_RE.exec(labelLine(lines[at]));
   if (!label) return undefined;
   // cleanLocationName rejects placeholders ("TBD", "T.B.A.") and strips URLs.
-  const name = cleanLocationName(label[1]);
+  const name = cleanLocationName(label[1].trim());
   if (!name || name.length > 100 || looksBledTogether(name) || ONLINE_MEETING_RE.test(name)) return undefined;
   for (const line of lines.slice(at + 1, at + 4)) {
     if (FIELD_LABEL_LINE_RE.test(labelLine(line))) break;
@@ -970,6 +971,12 @@ export function extractMeetupDescriptionLocation(desc: string | undefined): stri
     }
   }
   return name;
+}
+
+/** #3272: the Meetup venue, or with no real venue ("Online event") the description's "Location:" line. */
+function eventLocation(venueLocation: string | undefined, desc: string | undefined): string | undefined {
+  if (venueLocation && !ONLINE_VENUE_RE.test(venueLocation)) return venueLocation;
+  return extractMeetupDescriptionLocation(desc) ?? venueLocation;
 }
 
 /** Build a RawEventData from an Apollo event entry. */
@@ -1041,13 +1048,9 @@ export function buildRawEventFromApollo(
   // (duplicate is fine). undefined when no label is present → merge preserves.
   const cost = extractMeetupCost(cleanedDesc);
   const trailType = extractMeetupTrailType(cleanedDesc);
-  // #3272: with no real Meetup venue, take the description's "Location:" line.
   // Read from finalDesc, after the group template is stripped, so a standing
   // blurb's generic "Where:" line can't stand in for this event's place.
-  const location =
-    venueInfo.location && !ONLINE_VENUE_RE.test(venueInfo.location)
-      ? venueInfo.location
-      : (extractMeetupDescriptionLocation(finalDesc ?? undefined) ?? venueInfo.location);
+  const location = eventLocation(venueInfo.location, finalDesc ?? undefined);
 
   return {
     date,
