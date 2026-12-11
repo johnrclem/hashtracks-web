@@ -36,7 +36,9 @@ BEGIN
   SELECT id INTO v_keep
   FROM "Event"
   WHERE "kennelId" = v_nawwh3 AND date = TIMESTAMP '2026-11-14 12:00:00' AND "runNumber" = 395
-    AND status = 'CONFIRMED' AND NOT "isManualEntry";
+    AND status = 'CONFIRMED' AND NOT "isManualEntry"
+  ORDER BY id
+  LIMIT 1;
 
   SELECT e.id INTO v_dup
   FROM "Event" e
@@ -77,8 +79,9 @@ END $$;
 
 -- Recompute the cached lastEventDate of both kennels. Mirrors backfillLastEventDates() in
 -- src/pipeline/backfill-last-event.ts (primary and co-host attachments, the three display filters),
--- so the daily audit agrees. A 2026-11-14 run is older than both kennels' latest, so this is
--- expected to change nothing; it keeps the invariant if that ever stops being true.
+-- so the daily audit agrees. It runs whether or not the fold above went ahead, and is idempotent:
+-- it writes only a value that differs from the recomputed one. A 2026-11-14 run is older than both
+-- kennels' latest, so it is expected to change nothing.
 UPDATE "Kennel" k
 SET "lastEventDate" = sub."maxDate",
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
