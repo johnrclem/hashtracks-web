@@ -1,6 +1,6 @@
 -- WS1 Google Calendar batch (2026-12-10): seven GCal config rows, two kennel profiles, and the
--- event rows the fixed adapters can't reach. Refs #3191 #3290 #3292 #3294 #3297 #3306 #3308
--- #3309 #3353 #3388 #3396 #3400 #3407 #3409 #3433.
+-- event rows the fixed adapters can't reach. Refs #3191 #3290 #3292 #3294 #3297 #3298 #3306
+-- #3308 #3309 #3353 #3388 #3396 #3400 #3407 #3409 #3433.
 --
 -- 1. Merge each source's new key into its config (other keys untouched). Mirrors
 --    prisma/seed-data/sources.ts. None of these keys exists in prod yet.
@@ -19,6 +19,11 @@
 --      (src/adapters/labelled-title.ts) from each stored description. Newer runs get it on scrape.
 --    * #3297: eight Capital H3 "vacant" titles get merge's default title ("Capital H3 Trail #N",
 --      the same string merge builds for this kennel).
+--    * #3298: thirteen 2025 Capital H3 runs a scrape cancelled while they were inside its window
+--      are confirmed again. They are on the calendar, no admin cancelled them, no confirmed event
+--      shares their date, and they are now past the 365-day window, so no scrape can cancel them
+--      again. Hares come from the deployed adapter's output for each run (a 600-day fetch), with
+--      the title reset the #3397 way when the title held the hare.
 --    * #3294: four Capital H3 runs whose location is "<run number> <hare>".
 --    * #3292: Cherry City's 2026-09-19 run keeps a 17:00 end from an earlier timed version.
 --    * #3290: the 2018-04-14 "Cherry City Dreamin'" run belongs to SalemH3, not Cherry City H3.
@@ -192,6 +197,35 @@ WHERE id IN ('cmqqcyu4s003604jynskdl115', 'cmqqcyu5n003804jy3oyk3kci', 'cmuqofk3
              'cmuqofk4e002b04jvjz3fkkdw', 'cmuqofk5f002d04jvkj1q0tia', 'cmuqofk6e002f04jvv1ra2kom',
              'cmuqofk7i002h04jvmyws84tw', 'cmuqofk8l002j04jvh9za59g4')
   AND title = 'vacant' AND "runNumber" IS NOT NULL;
+
+-- #3298: restore the 2025 runs (id, stored title, hares from the adapter's output).
+UPDATE "Event" e
+SET status = 'CONFIRMED'::"EventStatus",
+    "haresText" = COALESCE(e."haresText", v.hares),
+    title = CASE WHEN v.hares IS NULL THEN e.title ELSE 'Capital H3 Trail' END,
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM (VALUES
+  ('cmnrlss68000804l88oqq9inx', 'Capital Hash - Rambo', NULL),
+  ('cmnrlssup000c04l8ssyr0asl', 'CH -Esra', 'Esra'),
+  ('cmnrlstge000g04l8arb88c10', 'CH -SuEllen', 'SuEllen'),
+  ('cmnrlstrg000i04l8l97g9ixq', 'CH - Scarlet', 'Scarlet'),
+  ('cmnrlsu4f000k04l82iyqy4nt', 'CH - Feels Longer', 'Feels Longer'),
+  ('cmnrlsunu000o04l8psgz7nne', 'CH - Box', 'Box'),
+  ('cmnrlsuxx000q04l8drwbh9pk', 'CH - Poo Shooter', 'Poo Shooter'),
+  ('cmnrlsvh2000u04l8mtbhr8um', 'CH - Sunbeam', 'Sunbeam'),
+  ('cmnrlsvmz000y04l8v21uoxgd', 'CH - Kwine', 'Kwine'),
+  ('cmnrlsvuy001204l8hntlbm3e', 'CH - Poo Shooter', 'Poo Shooter'),
+  ('cmnrlswdn001604l8viibcpgn', 'CH - Messerschmitt', 'Messerschmitt'),
+  ('cmnrlswlt001804l8ad8tq7p3', 'CH - Hello Kitty', 'Hello Kitty'),
+  ('cmnrlsxal001g04l8f0rcob2z', 'CH - Dunny Gone', 'Dunny Gone')
+) AS v(id, old_title, hares)
+WHERE e.id = v.id AND e.title = v.old_title
+  AND e.status = 'CANCELLED'::"EventStatus" AND e."adminCancelledAt" IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM "Event" o
+    WHERE o."kennelId" = e."kennelId" AND o."date" = e."date" AND o.id <> e.id
+      AND o.status = 'CONFIRMED'::"EventStatus"
+  );
 
 -- #3294: "2423 Poo Shooter" is the run number and hare, not a place.
 UPDATE "Event" e
