@@ -332,6 +332,13 @@ describe("parseHertsRow — stacked venue and address lines (#2812)", () => {
     expect(event?.description).toBeNull();
   });
 
+  it("falls back to the street when only the venue is TBC, so the run still geocodes", () => {
+    const cells = [...base, "TBC", "47 Heath Road, Little Heath,\nPotter's Bar", "EN6 1LR"];
+    const event = parseHertsRow(cells, []);
+    expect(event?.location).toBe("47 Heath Road, Little Heath, Potter's Bar, EN6 1LR");
+    expect(event?.locationStreet).toBe("47 Heath Road, Little Heath, Potter's Bar, EN6 1LR");
+  });
+
   it("treats a comma note under an unknown venue as a note, not an address", () => {
     const cells = [...base, "TBC", "CAVEMAN TRAIL, DRESS AS A CAVEMAN\nTBC", ""];
     const event = parseHertsRow(cells, []);

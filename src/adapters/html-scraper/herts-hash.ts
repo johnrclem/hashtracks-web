@@ -190,7 +190,9 @@ export function parseHertsRow(
     startTime,
     hares,
     // null (not undefined) so a venue or street now "TBC" clears an old value (#2986).
-    location: location ?? null,
+    // A TBC venue with a known street falls back to the street: merge geocodes
+    // only a non-null location, so null there would drop the run's map pin.
+    location: location ?? locationStreet ?? null,
     locationStreet: locationStreet ?? null,
     // null (not undefined) so a note removed from the page clears on the event.
     description: notes.length > 0 ? notes.join(" ") : null,
