@@ -28,7 +28,8 @@ import { hasAnyErrors } from "../types";
 import { fetchHTMLPage, buildDateWindow } from "../utils";
 import { parseHrsTime, isPlaceholderCell } from "./legacy-frontpage-utils";
 
-const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})/i;
+// Bounded gaps: the run cell breaks "Herts H 3 2250" over lines, never by more than a few characters.
+const RUN_RE = /Herts\s{0,8}H\s{0,8}3\s{0,8}(\d{3,5})/i;
 /**
  * Length of a weekend's run-range suffix right after the run number: "-52" in
  * "2250-52", "/89" in "2288/89". The first number is the run. String checks,
