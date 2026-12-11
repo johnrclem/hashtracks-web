@@ -65,14 +65,29 @@ describe("parseGatrTitle", () => {
     ).toEqual({ runNumber: 343, theme: "Friday the 13th (on Saturday)" });
   });
 
-  it("returns a null run number when the GATRH3 tag is absent", () => {
-    expect(parseGatrTitle("UPCOMING Gainesville Hash Trails").runNumber).toBeNull();
+  it("returns no run number when the title has no run tag at all", () => {
+    expect(parseGatrTitle("UPCOMING Gainesville Hash Trails").runNumber).toBeUndefined();
   });
 
-  it("ignores another kennel's run number in a guest-trail title (#3149)", () => {
+  it("clears another kennel's run number in a guest-trail title (#3149)", () => {
     expect(
       parseGatrTitle("Guest BASH Trail (BOPH3 #749) – Bicycle Trail").runNumber,
     ).toBeNull();
+    expect(parseGatrTitle("Guest Trail (BOP H3 #749)").runNumber).toBeNull();
+  });
+
+  it("takes the GATRH3 number even when another kennel's tag comes first", () => {
+    expect(
+      parseGatrTitle("Joint Trail (BOPH3 #750) + (GATRH3 #353 AD) Pub Crawl"),
+    ).toEqual({ runNumber: 353, theme: "Pub Crawl" });
+  });
+
+  it("still reads the number from a drifted GATR tag", () => {
+    expect(parseGatrTitle("Gainesville Hash Trail (GATR H3 #353 AD) Lights").runNumber).toBe(353);
+    expect(parseGatrTitle("Gainesville Hash Trail GATRH3 #354").runNumber).toBe(354);
+    expect(
+      parseGatrTitle("Joint Trail (BOPH3 #750) + (GATR H3 #355 AD) Lights"),
+    ).toEqual({ runNumber: 355, theme: "Lights" });
   });
 });
 
