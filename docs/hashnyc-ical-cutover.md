@@ -71,6 +71,15 @@ August label is the correct one and the July snapshot would have split the serie
 across two kennels. Ordering rule: **`^NAWW…` must precede `^New Amsterdam|^NAH3|^NASS`**,
 and `^Queens Black Knights|^QBK` must precede the generic `^Queens`.
 
+**December 2026: "New Amsterdamn #NNN" (#3237).** The feed later relabelled NAWW's runs
+"New Amsterdamn #NNN". Neither `^NAWW…` nor `^New Amsterdam\b` matches that (`\b` fails before
+the trailing "n"), so from 11 Oct 2026 they fell through to the default kennel, nych3. A
+`^New Amsterdamn\b` → `nawwh3` pattern now precedes the nah3 one, and migration
+`20261210200000_ws2_feed_config_and_repairs` re-homed the misfiled rows. It picks them by run
+number (390-499 since October; NYCH3's own runs are 2,000+) because the feed moved several dates
+after they were filed. The 2026-11-14 Friendsgiving stays on nych3: Hash Rego lists it under NYCH3
+too.
+
 The two New Amsterdam series are genuinely separate and both live:
 `nawwh3` = "NAWW #NNN" (monthly, #387-393), `nah3` = "NASS #NNN" (seasonal, #298-304).
 

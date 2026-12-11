@@ -5261,7 +5261,11 @@ export const KENNELS: KennelSeed[] = [
       region: "Melbourne, VIC", country: "Australia",
       website: "https://sites.google.com/view/melbournefullmoonhash",
       facebookUrl: "https://www.facebook.com/groups/201723250489804",
-      foundedYear: 2000, // Run #1 on 18 June 2000 (the site's run #300 write-up)
+      // Run #1: 25 June 2000 per the site's origin page (18 June in the run #300 write-up). #3449.
+      foundedYear: 2000,
+      founder: "Mike 'Father' Lyons",
+      parentKennelCode: "klfmh3", // Kuala Lumpur Full Moon H3 (Half-Mind #1584)
+      hashCash: "Free",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Full Moon",
       scheduleNotes: "Sunday nearest the full moon: 3:00 PM in winter, 4:00 PM during daylight saving.",
       description: "The Melbourne Howlers Full Moon Hash House Harriers run and walk bush trails within about an hour's drive of the Melbourne CBD. Families welcome; no fees.",
