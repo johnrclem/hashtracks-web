@@ -77,8 +77,12 @@ the trailing "n"), so from 11 Oct 2026 they fell through to the default kennel, 
 `^New Amsterdamn\b` → `nawwh3` pattern now precedes the nah3 one, and migration
 `20261210200000_ws2_feed_config_and_repairs` re-homed the misfiled rows. It picks them by run
 number (390-499 since October; NYCH3's own runs are 2,000+) because the feed moved several dates
-after they were filed. The 2026-11-14 Friendsgiving stays on nych3: Hash Rego lists it under NYCH3
-too.
+after they were filed. The 2026-11-14 Friendsgiving ("New Amsterdamn #395: Friendsgiving 2026!")
+was left on nych3 because Hash Rego lists it under NYCH3, but the new pattern sent the feed's copy to
+nawwh3 and re-confirmed NAWW's cancelled row, so the run showed on both kennel pages.
+`20261211170000_naww_friendsgiving_duplicate` folds NYCH3's copy into NAWW's and lists NYCH3 as
+co-host, so it is one run on both pages. Watch for this when a routing preview reads stored titles:
+the adapter strips a "Kennel #N:" prefix, so a named run's stored title hides the label it routes on.
 
 The two New Amsterdam series are genuinely separate and both live:
 `nawwh3` = "NAWW #NNN" (monthly, #387-393), `nah3` = "NASS #NNN" (seasonal, #298-304).
