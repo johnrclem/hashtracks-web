@@ -197,6 +197,7 @@ UPDATE "Event" e
 SET cost = fee.cost, "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM fee
 WHERE e.id = fee."eventId" AND fee.cost IS NOT NULL AND e.cost IS DISTINCT FROM fee.cost
+  AND e."adminAuditLog" IS NULL  -- never overwrite an admin's edit
   -- Only HashNYC feeds the row: the feed, or the retired HTML scraper of the same name that set "$3".
   AND NOT EXISTS (SELECT 1 FROM "RawEvent" r JOIN "Source" s ON s.id = r."sourceId"  -- NOSONAR plsql:S1138
                   WHERE r."eventId" = e.id AND s.name <> 'HashNYC Website');

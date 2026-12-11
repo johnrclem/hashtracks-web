@@ -236,7 +236,7 @@ export const SOURCES = [
           ["^Queens Black Knights\\b|^QBK\\b", "qbk"],
           // #3237: the feed now titles NAWW's runs "New Amsterdamn #NNN";
           // "New Amsterdam\b" below can't match the trailing "n".
-          ["^New Amsterdamn\\b", "nawwh3"],
+          [String.raw`^New Amsterdamn\b`, "nawwh3"],
           ["^NAWW(?:H3)?\\b", "nawwh3"],
           ["^New Amsterdam\\b|^NAH3\\b|^NASS\\b", "nah3"],
           ["^Long Island(?:\\s+Lunatics)?\\b|^LIL\\b", "lil"],

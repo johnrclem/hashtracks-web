@@ -2990,6 +2990,23 @@ describe("seed hare patterns: Charm City emoji labels (#2941) and Perth title th
   });
 
   it.each([
+    // #347: the label takes a dash.
+    ["Be prepared to blend in.\nHares – Dickoupage, 80 Lays, and Gerbil.\nTime 7pm.", "Dickoupage, 80 Lays, and Gerbil."],
+    // #349: lost line breaks run the label into its neighbours; the names stop at "Theme:".
+    ["Time: 130 start, 200 on outHares: haystack, snatch, ms nuttersworth, muffin manTheme: pod people\nPrelube: guilford",
+      "haystack, snatch, ms nuttersworth, muffin man"],
+    // Without a following "Theme:", the names run to the end of the line.
+    ["Time: 2pm on outHares: haystack, snatch\nStart: Penn Station", "haystack, snatch"],
+  ])("reads Charm City's hares from %j (#3324)", (description, hares) => {
+    expect(extractHaresFromDescription(description, seedConfig("Charm City H3 iCal Feed").harePatterns)).toBe(hares);
+  });
+
+  it("doesn't read a hares mention inside prose as Charm City's hares", () => {
+    const description = "Be prepared to blend in, or you may be punished by the hares.\nBring ID and $10.";
+    expect(extractHaresFromDescription(description, seedConfig("Charm City H3 iCal Feed").harePatterns)).toBeUndefined();
+  });
+
+  it.each([
     ["Run 2950 - Horse and Pitt : 4 seasons summer run with WCH3", "Horse and Pitt"],
     ["Run 2950 – Horse and Pitt : 4 seasons summer run with WCH3", "Horse and Pitt"],
     ["Run 2954 - Ringburner", "Ringburner"],
