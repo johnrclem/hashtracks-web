@@ -285,7 +285,7 @@ async function fetchAllEvents(): Promise<RawEventData[]> {
 
   const refs = monthsBackFromToday(months);
   const first = refs[0];
-  const last = refs[refs.length - 1];
+  const last = refs.at(-1) ?? first;
   console.log(
     `Phase 1: walking ${refs.length} months from ${first.year}-${String(first.month + 1).padStart(2, "0")} → ${last.year}-${String(last.month + 1).padStart(2, "0")}`,
   );
