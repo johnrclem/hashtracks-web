@@ -1,5 +1,5 @@
 -- WS1 Google Calendar batch (2026-12-10): seven GCal config rows, two kennel profiles, and the
--- event rows the fixed adapters can't reach. Refs #3191 #3290 #3292 #3294 #3297 #3298 #3306
+-- event rows the fixed adapters can't reach. Refs #3191 #3287 #3289 #3290 #3292 #3294 #3297 #3298 #3306
 -- #3308 #3309 #3353 #3388 #3396 #3400 #3407 #3409 #3433.
 --
 -- 1. Merge each source's new key into its config (other keys untouched). Mirrors
@@ -31,6 +31,8 @@
 --      and "CH3 - <hare>", not "Capital Hash - <hare>".
 --    * #3294: four Capital H3 runs whose location is "<run number> <hare>".
 --    * #3292: Cherry City's 2026-09-19 run keeps a 17:00 end from an earlier timed version.
+--    * #3287 / #3289: two Cherry City runs older than the 365-day window get the start time and
+--      hash cash the deployed adapter now reads from their descriptions (#3460).
 --    * #3290: the 2018-04-14 "Cherry City Dreamin'" run belongs to SalemH3, not Cherry City H3.
 --      It is years outside the Oregon calendar's scrape window; a backfill of that range would
 --      route it to Cherry City again, so route its title first if one is ever run.
@@ -250,6 +252,19 @@ WHERE e.id = v.id AND e."locationName" = v.old_location
 UPDATE "Event"
 SET "endTime" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmszg4637001304i9kcz7qp3l' AND "endTime" = '17:00' AND "startTime" IN ('16:00', '12:00');
+
+-- #3287 / #3289: Cherry City runs past both calendars' 365-day scrape window, so no scrape
+-- revisits them. The values are the deployed adapter's output for each (a 600-day fetch of the
+-- Cherry City and Oregon calendars); dateUtc is composeUtcStart(2025-08-03, 12:30,
+-- America/Los_Angeles). Each row changes only while the fields are still empty.
+UPDATE "Event"
+SET "startTime" = '12:30', "dateUtc" = '2025-08-03 19:30:00', cost = '$5',
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmn0gfkrw000204jxwgs5eycx' AND "startTime" IS NULL AND cost IS NULL
+  AND "dateUtc" = '2025-08-03 12:00:00' AND timezone = 'America/Los_Angeles';
+UPDATE "Event"
+SET cost = '$5', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmofwy3qh000163hne3vm49p1' AND cost IS NULL;
 
 -- #3290: re-attribute to SalemH3 (its description says "Who: SalemH3"; CCH3's first run was 2025).
 -- Both rows move together; each is guarded on still pointing at Cherry City H3.
