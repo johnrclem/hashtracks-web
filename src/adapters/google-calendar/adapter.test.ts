@@ -7452,6 +7452,29 @@ describe("buildRawEventFromGCalItem — run-number parenthetical (#3353)", () =>
     expect(event?.runNumber).toBe(130);
     expect(event?.hares).toBeUndefined();
   });
+
+  it.each([
+    ["SeaMon H3 #377 (Brewery Tour - District #1)", "seamon-h3"],
+    ["PSH3 #1166 (AGPU #43)", "psh3"],
+    ["PSH3 #1241 (Small Town USA - Issaquah #1)", "psh3"],
+    ["#172 Halloween Birthday Run for Chemical Smile (Joint Run with KFMH3 #505)", "kyoto-h3"],
+  ])("keeps a theme that carries a number in the title, never as hares: %s", (summary, kennelTag) => {
+    const event = buildRawEventFromGCalItem(
+      { summary, start: { dateTime: "2026-06-04T18:30:00-07:00" }, end: { dateTime: "2026-06-04T21:00:00-07:00" }, status: "confirmed" },
+      { defaultKennelTag: kennelTag },
+    );
+    expect(event?.title).toBe(summary);
+    expect(event?.hares).toBeUndefined();
+  });
+
+  it.each(["#130", "Run #5", "Trail #130-131", "Trails #12, 13"])("strips a run-numbers-only parenthetical: (%s)", (inner) => {
+    const event = buildRawEventFromGCalItem(
+      { summary: `COH3 Campout! (${inner})`, start: { date: "2026-09-11" }, end: { date: "2026-09-14" }, status: "confirmed" },
+      { defaultKennelTag: "coh3", includeAllDayEvents: true },
+    );
+    expect(event?.title).toBe("COH3 Campout!");
+    expect(event?.hares).toBeUndefined();
+  });
 });
 
 // ── Seeded GCal config rows (WS1 config batch) ──
