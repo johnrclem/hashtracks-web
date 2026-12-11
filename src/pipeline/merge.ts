@@ -5,7 +5,7 @@ import type { RawEventData, MergeResult } from "@/adapters/types";
 import { parseUtcNoonDate } from "@/lib/date";
 import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from "@/lib/format";
 import { composeUtcStart } from "@/lib/timezone";
-import { isRecordNotFound } from "@/lib/prisma-errors";
+import { isRecordNotFound, isUniqueConstraintViolation } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
@@ -2156,17 +2156,12 @@ async function findCanonicalMatch(
 }
 
 /**
- * What a matched row's new `sourceUrl` replaces (#2909). `primary`: this
- * source's own `Event.sourceUrl`. `link`: the EventLink this source wrote for
- * `fromUrl`. `null`: neither, so the URL is queued as an EventLink.
- */
-type SourceUrlMove = { kind: "primary" } | { kind: "link"; fromUrl: string } | null;
-
-/**
  * Detect a source republishing its post for this event at a new URL (OFH3
  * #404: the post moved, the old URL 404'd, and the dead link stayed the
- * event's main link). All of these must hold, so a URL never flips back and
- * forth between scrapes:
+ * event's main link). Returns the URL the post moved from: the event's
+ * `sourceUrl`, or an EventLink this source wrote. `null` means no move, so the
+ * new URL is queued as an EventLink. All of these must hold, so a URL never
+ * flips back and forth between scrapes:
  * - the new URL is on exactly one row of this batch, so it is the run's own
  *   page, not a fixed base URL or a hareline/list page shared by several rows;
  * - this source never emitted the new URL for this event before, so it is not
@@ -2180,7 +2175,7 @@ async function detectSourceUrlMove(
   existingEvent: EventRow,
   event: RawEventData,
   ctx: MergeContext,
-): Promise<SourceUrlMove> {
+): Promise<string | null> {
   const incoming = event.sourceUrl;
   const stored = existingEvent.sourceUrl;
   if (!incoming || !stored || incoming === stored) return null;
@@ -2199,7 +2194,7 @@ async function detectSourceUrlMove(
   if (ownUrls.has(incoming)) return null;
 
   const retired = (url: string) => ownUrls.has(url) && !otherUrls.has(url) && !batchCounts.has(url);
-  if (retired(stored)) return { kind: "primary" };
+  if (retired(stored)) return stored;
 
   const retiredLinkUrls = [...ownUrls].filter(retired);
   if (retiredLinkUrls.length === 0) return null;
@@ -2208,7 +2203,7 @@ async function detectSourceUrlMove(
     orderBy: { createdAt: "asc" },
     select: { url: true },
   });
-  return link ? { kind: "link", fromUrl: link.url } : null;
+  return link?.url ?? null;
 }
 
 /**
@@ -2216,12 +2211,12 @@ async function detectSourceUrlMove(
  * URL already exists (another source's, or an external link), the old one is
  * removed instead, since the event can hold only one link per URL.
  */
-async function repointSourceLink(eventId: string, fromUrl: string, toUrl: string, ctx: MergeContext): Promise<void> {
-  const where = { eventId, sourceId: ctx.sourceId, url: fromUrl };
+async function repointSourceLink(eventId: string, sourceId: string, fromUrl: string, toUrl: string): Promise<void> {
+  const where = { eventId, sourceId, url: fromUrl };
   try {
     await prisma.eventLink.updateMany({ where, data: { url: toUrl, label: getLabelForUrl(toUrl) } });
   } catch (err) {
-    if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== "P2002") throw err;
+    if (!isUniqueConstraintViolation(err, ["eventId", "url"])) throw err;
     await prisma.eventLink.deleteMany({ where });
   }
 }
@@ -2257,7 +2252,8 @@ async function upsertCanonicalEvent(
     // Decided before the trust branch: the post's own URL replaces its dead
     // one whichever branch runs, so a lower-trust blog moving its post still
     // fixes the event's link (#2909).
-    const urlMove = await detectSourceUrlMove(existingEvent, event, ctx);
+    const movedFrom = await detectSourceUrlMove(existingEvent, event, ctx);
+    const replacesSourceUrl = movedFrom != null && movedFrom === existingEvent.sourceUrl;
 
     // Auto-restore: if any source actively returns this event, it's not stale.
     // Admin-locked events are exempt — an admin explicitly cancelled the event
@@ -2476,7 +2472,7 @@ async function upsertCanonicalEvent(
           timezone,
           // Preserve first source's URL; subsequent sources get EventLinks.
           // A moved post replaces its own dead URL (#2909).
-          sourceUrl: urlMove?.kind === "primary" ? event.sourceUrl : (existingEvent.sourceUrl ?? event.sourceUrl),
+          sourceUrl: replacesSourceUrl ? event.sourceUrl : (existingEvent.sourceUrl ?? event.sourceUrl),
           trustLevel: ctx.trustLevel,
           // Write coords if resolved; clear them if the stored pin is stale (see stalePin).
           ...(coords.latitude != null && coords.longitude != null
@@ -2723,7 +2719,7 @@ async function upsertCanonicalEvent(
       if (canonicalFallbackEndDate) {
         enrichData.endDate = parseUtcNoonDate(canonicalFallbackEndDate);
       }
-      if (urlMove?.kind === "primary") {
+      if (replacesSourceUrl) {
         enrichData.sourceUrl = event.sourceUrl;
       }
       if (Object.keys(enrichData).length > 0) {
@@ -2746,13 +2742,12 @@ async function upsertCanonicalEvent(
     // If this source provides a different sourceUrl, queue an EventLink for it.
     // Flushed with the rest of the batch via `eventLink.createMany` after the loop.
     // A moved post instead replaces the URL it moved from (#2909).
-    if (urlMove) {
-      const fromUrl = urlMove.kind === "primary" ? existingEvent.sourceUrl : urlMove.fromUrl;
+    if (movedFrom) {
       console.info(
         `[merge.source-url-move] eventId=${existingEvent.id} sourceId=${ctx.sourceId} ` +
-          `kind=${urlMove.kind} from=${fromUrl} to=${event.sourceUrl}`,
+          `${replacesSourceUrl ? "sourceUrl" : "link"} from=${movedFrom} to=${event.sourceUrl}`,
       );
-      if (urlMove.kind === "link") await repointSourceLink(existingEvent.id, urlMove.fromUrl, event.sourceUrl!, ctx);
+      if (!replacesSourceUrl) await repointSourceLink(existingEvent.id, ctx.sourceId, movedFrom, event.sourceUrl!);
     } else if (event.sourceUrl && existingEvent.sourceUrl && event.sourceUrl !== existingEvent.sourceUrl) {
       queueEventLinks(
         existingEvent.id,
@@ -3940,7 +3935,8 @@ async function processBackfillBatch(
     linkedKennelIds,
     prefetched,
     batchDates,
-    events,
+    // Backfill mode never updates a matched event, so it never reads these.
+    sourceUrlCounts: new Map(),
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
@@ -4027,8 +4023,7 @@ function createMergeContext(args: {
   linkedKennelIds: Set<string>;
   prefetched: ExistingRawEventEntry[];
   batchDates: Date[];
-  /** The whole batch, for the per-URL row counts. */
-  events: RawEventData[];
+  sourceUrlCounts: Map<string, number>;
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
@@ -4053,7 +4048,7 @@ function createMergeContext(args: {
       kennelMaxDates: new Map(),
       processedRawEvents: new Map(),
       pendingEventLinks: new Map(),
-      sourceUrlCounts: countSourceUrls(args.events),
+      sourceUrlCounts: args.sourceUrlCounts,
     },
     archive: args.archive,
     createOnly: args.createOnly,
@@ -4156,7 +4151,7 @@ export async function processRawEvents(
     linkedKennelIds,
     prefetched: prefetchedRawEvents,
     batchDates,
-    events,
+    sourceUrlCounts: countSourceUrls(events),
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,

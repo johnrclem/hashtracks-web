@@ -1633,11 +1633,13 @@ describe("double-header support", () => {
     const post = (overrides: Partial<RawEventData> = {}) =>
       buildRawEvent({ date: "2026-03-08", startTime: "10:00", title: "Trail", sourceUrl: NEW, ...overrides });
 
-    /** A row for a kennel this source isn't linked to: counted in the batch, merged nowhere. */
-    function otherKennelRow(sourceUrl: string): RawEventData {
+    /**
+     * Make the "OTHER" tag unresolvable and fingerprints per tag, then return an
+     * "OTHER" row: counted in the batch's URLs, merged nowhere.
+     */
+    function mockUnmatchedRow(sourceUrl: string): RawEventData {
       mockResolve.mockImplementation(async (tag: string) =>
         tag === "OTHER" ? { kennelId: null, matched: false } : { kennelId: "kennel_1", matched: true });
-      mockFingerprint.mockReset();
       mockFingerprint.mockImplementation((e) => `fp_${e.kennelTags[0]}`);
       return buildRawEvent({ date: "2026-03-15", kennelTags: ["OTHER"], sourceUrl });
     }
@@ -1687,7 +1689,7 @@ describe("double-header support", () => {
     it("keeps the stored URL while another row of the batch still carries it", async () => {
       seed({}, [{ sourceId: "src_1", url: OLD }]);
 
-      await processRawEvents("src_1", [post(), otherKennelRow(OLD)]);
+      await processRawEvents("src_1", [post(), mockUnmatchedRow(OLD)]);
 
       expect(storedUrl()).toBe(OLD);
       expect(queuedLinkUrls()).toEqual([NEW]);
@@ -1696,7 +1698,7 @@ describe("double-header support", () => {
     it("never moves to a URL several rows share (a fixed base or list URL)", async () => {
       seed({}, [{ sourceId: "src_1", url: OLD }]);
 
-      await processRawEvents("src_1", [post(), otherKennelRow(NEW)]);
+      await processRawEvents("src_1", [post(), mockUnmatchedRow(NEW)]);
 
       expect(storedUrl()).toBe(OLD);
       expect(queuedLinkUrls()).toEqual([NEW]);
