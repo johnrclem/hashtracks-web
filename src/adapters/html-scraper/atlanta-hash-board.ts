@@ -96,13 +96,23 @@ export function parseAtomFeed(xml: string): AtomEntry[] {
  * Priority:
  * 1. Explicit date in body (e.g., "When: 3/8/26", "Date: March 8, 2026")
  * 2. Date hint in title (e.g., "Saturday March 8th", "#1638 March 2nd")
- * 3. Infer from post date + kennel's regular hash day
+ * 3. A Thanksgiving run ("Thanksgiving Morning!") → that year's Thanksgiving
+ * 4. Infer from post date + kennel's regular hash day
  */
 export function extractEventDate(
   title: string,
   body: string,
   postDate: string,
   hashDay: string,
+): string | null {
+  return extractExplicitEventDate(title, body, postDate) ?? inferDateFromHashDay(new Date(postDate), hashDay);
+}
+
+/** A date the post states (body, title or holiday); null when only the hash day could place it. */
+export function extractExplicitEventDate(
+  title: string,
+  body: string,
+  postDate: string,
 ): string | null {
   const refDate = new Date(postDate);
   if (Number.isNaN(refDate.getTime())) return null;
@@ -115,7 +125,7 @@ export function extractEventDate(
   for (const pattern of dateLinePatterns) {
     const match = pattern.exec(body);
     if (match) {
-      const parsed = chronoParseDate(match[1], "en-US", refDate, { forwardDate: true });
+      const parsed = parseNearPost(match[1], refDate);
       if (parsed) return parsed;
     }
   }
@@ -124,17 +134,80 @@ export function extractEventDate(
   // Strip kennel prefix like "Atlanta Hash (Saturdays) • " or "Moonlite #1638 "
   const normalized = title.replace(/·/g, "•");
   let titleClean = normalized.includes("•") ? normalized.split("•").pop()!.trim() : title;
-  // Strip run numbers (e.g., "#1638") that confuse chrono-node
-  titleClean = titleClean.replace(/#\d+/g, "").trim();
-  const titleParsed = chronoParseDate(titleClean, "en-US", refDate, { forwardDate: true });
+  // Strip run numbers (e.g., "#1638") and the "½" of an anniversary
+  // ("XXVII 1/2 Bandit", #3148: read as Jan 2) that confuse chrono-node.
+  titleClean = titleClean.replace(/#\d+/g, "").replace(/\b([IVXLC]+|\d+) 1\/2\b/gi, "$1").trim();
+  // A Thanksgiving run with no written date (#3148). Checked before chrono,
+  // which reads "Thanksgiving Morning!" as tomorrow morning. "Saturday after
+  // Thanksgiving" or "Black Friday" is that day of Thanksgiving week; "Pre-",
+  // "Post-" and "Thanksgiving Eve" are other days, left to chrono.
+  if (/\bThanksgiving\b/i.test(titleClean) && !/\d/.test(titleClean) && !NOT_THANKSGIVING_DAY_RE.test(titleClean)) {
+    const weekday = WEEK_AFTER_DAY_RE.exec(titleClean)?.[1].toLowerCase();
+    return thanksgivingAfter(refDate, weekday ? (WEEKDAY_STEMS.indexOf(weekday) + 3) % 7 : 0);
+  }
+  const titleParsed = parseNearPost(titleClean, refDate);
   if (titleParsed) return titleParsed;
 
-  // 3. Infer: find the next occurrence of hashDay after the post date
-  return inferDateFromHashDay(refDate, hashDay);
+  // 3. "Thanksgiving morning/day" in the body of an otherwise dateless post
+  if (/\bThanksgiving\s+(?:morning|day)\b/i.test(body)) return thanksgivingAfter(refDate);
+  return null;
+}
+
+/** Days past the post date beyond which a year-less date means last year's, not next year's. */
+const MAX_FORWARD_DAYS = 183;
+/** Days after Thanksgiving before a post's "Thanksgiving" means next year's. */
+const THANKSGIVING_RECAP_DAYS = 30;
+const NOT_THANKSGIVING_DAY_RE = /\b(?:before|pre|post)[\s-]*Thanksgiving\b|\bThanksgiving\s+Eve\b/i;
+/** Weekday stems from Sunday; Thursday is left out, being Thanksgiving itself. */
+const WEEKDAY_STEMS = ["sun", "mon", "tues", "wednes", "thurs", "fri", "satur"];
+const WEEK_AFTER_DAY_RE = /\b(sun|mon|tues|wednes|fri|satur)day\b/i;
+
+/**
+ * chrono with forwardDate, except a year-less date more than ~6 months past
+ * the post is the same day in the post's year: a March post still in the feed
+ * in May made "Sat. Mar. 28" 2027 (#3147).
+ */
+function parseNearPost(text: string, refDate: Date): string | null {
+  const parsed = chronoParseDate(text, "en-US", refDate, { forwardDate: true });
+  if (!parsed || hasWrittenYear(text, refDate, parsed)) return parsed;
+  const days = (Date.parse(`${parsed}T12:00:00Z`) - refDate.getTime()) / 86_400_000;
+  if (days <= MAX_FORWARD_DAYS) return parsed;
+  const earlier = `${Number(parsed.slice(0, 4)) - 1}${parsed.slice(4)}`;
+  // Feb 29 has no earlier-year twin; keep chrono's date.
+  return new Date(`${earlier}T12:00:00Z`).toISOString().startsWith(earlier) ? earlier : parsed;
+}
+
+/**
+ * True when the text states its year in any form chrono reads ("9/18/27",
+ * "18 Sep 27", "March 8, 2026"): read from a year earlier, it gives the same
+ * date. A year-less date moves with the reference year.
+ */
+function hasWrittenYear(text: string, refDate: Date, parsed: string): boolean {
+  const yearEarlier = new Date(refDate);
+  yearEarlier.setUTCFullYear(refDate.getUTCFullYear() - 1);
+  return chronoParseDate(text, "en-US", yearEarlier, { forwardDate: true }) === parsed;
+}
+
+/**
+ * The fourth Thursday of November in the post's year, plus `daysAfter` for a
+ * day of that week. A recap posted after it is still that Thanksgiving; only
+ * once it is a month past does a post mean next year's.
+ */
+function thanksgivingAfter(refDate: Date, daysAfter = 0): string {
+  const thanksgiving = (y: number) => {
+    const first = new Date(Date.UTC(y, 10, 1)).getUTCDay();
+    return Date.UTC(y, 10, 1 + ((4 - first + 7) % 7) + 21, 12);
+  };
+  const year = refDate.getUTCFullYear();
+  const past = (refDate.getTime() - thanksgiving(year)) / 86_400_000 > THANKSGIVING_RECAP_DAYS;
+  const day = thanksgiving(past ? year + 1 : year) + daysAfter * 86_400_000;
+  return new Date(day).toISOString().slice(0, 10);
 }
 
 /** Find the next occurrence of a named day of week on or after the reference date. */
 function inferDateFromHashDay(refDate: Date, hashDay: string): string | null {
+  // An unparseable post date gives no week to place the run in.
+  if (Number.isNaN(refDate.getTime())) return null;
   const dayMap: Record<string, number> = {
     sunday: 0, monday: 1, tuesday: 2, wednesday: 3,
     thursday: 4, friday: 5, saturday: 6,
@@ -294,6 +367,20 @@ function stripOutSuffix(value: string): string {
 }
 
 /**
+ * "Time: Gather at 1:30" with no AM/PM (#3436). Only the first clock on a
+ * Time/Gather/Meet line, and only hours 1–6, which no hash means as night
+ * (a dawn "6:30" would read 18:30; this board's runs are afternoons);
+ * "7:00" or "12:30" stays blank rather than guess (blank beats wrong).
+ */
+function afternoonClock(text: string): string | undefined {
+  const m = /\b(?:Time|Meet|Gather)\b[^\n\d]{0,30}(\d{1,2}):(\d{2})(?!\s*[ap]\.?m)/i.exec(text);
+  if (!m) return undefined;
+  const hour = Number(m[1]);
+  if (hour >= 1 && hour <= 6) return `${String(hour + 12)}:${m[2]}`;
+  return undefined;
+}
+
+/**
  * Decide whether a labeled value is really a time/"out" instruction rather than
  * a venue (e.g. `Start: Meet at 7pm, out`, `Meet: 12:30 out`, `Start: 1:30 PM`).
  * Such values must NOT become `location` (#2518 soco-h3 stored `7pm, out`;
@@ -437,6 +524,8 @@ export function extractEventFields(
   if (timeMatch) {
     const parsed = parse12HourTime(timeMatch[1]);
     if (parsed) fields.startTime = parsed;
+  } else if (!fields.startTime) {
+    fields.startTime = afternoonClock(text);
   }
 
   // Run number from body — require explicit "Run #NNN" prose marker. The
@@ -492,6 +581,9 @@ export function extractTitleName(title: string): string | undefined {
   // "Date - Venue" topic when an upstream step dropped the date half).
   const cleaned = afterBullet
     .replace(/^Re:\s*/i, "")
+    // A leading numeric date ("12/12/2026 - Venue", "10/17 Venue") is the
+    // event date, already read; keep only the name after it (#3435).
+    .replace(/^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/, "")
     .replace(/^[\s:.\-–—/]+/, "")
     .trim();
   return cleaned || undefined;
@@ -503,6 +595,21 @@ interface ProcessedEntries {
   events: RawEventData[];
   parseErrors: ParseError[];
   skippedReplies: number;
+  skippedNonTrail: number;
+}
+
+/**
+ * Whether a dateless topic reads like a trail: a trail field (hares, start,
+ * time, run number), "trail"/"hare" in the title, or "hounds out" in the body.
+ */
+function looksLikeTrailPost(
+  fields: Partial<RawEventData>,
+  titleRunNumber: number | undefined,
+  title: string,
+  body: string,
+): boolean {
+  if (fields.hares || fields.location || fields.startTime || fields.runNumber || titleRunNumber) return true;
+  return /\b(?:trail|hares?)\b/i.test(title) || /\bhounds?\s+out\b/i.test(body);
 }
 
 function processForumEntries(
@@ -515,6 +622,7 @@ function processForumEntries(
   const events: RawEventData[] = [];
   const parseErrors: ParseError[] = [];
   let skippedReplies = 0;
+  let skippedNonTrail = 0;
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -528,9 +636,16 @@ function processForumEntries(
       const textContent = stripHtmlTags(entry.content, "\n");
       const $content = cheerio.load(entry.content);
 
-      const date = extractEventDate(
-        entry.title, textContent, entry.published, forumConfig.hashDay,
-      );
+      const explicitDate = extractExplicitEventDate(entry.title, textContent, entry.published);
+      const fields = extractEventFields(entry.content, textContent, $content);
+      const titleRunNumber = extractRunNumberFromTitle(entry.title);
+      // A topic with no date and no trail details (a charity appeal, #3279) is
+      // not a run: only a post that reads like a trail may take the hash day.
+      if (!explicitDate && !looksLikeTrailPost(fields, titleRunNumber, entry.title, textContent)) {
+        skippedNonTrail++;
+        continue;
+      }
+      const date = explicitDate ?? inferDateFromHashDay(new Date(entry.published), forumConfig.hashDay);
 
       if (!date) {
         parseErrors.push({
@@ -544,8 +659,6 @@ function processForumEntries(
       const eventDate = new Date(date + "T12:00:00Z");
       if (eventDate < minDate || eventDate > maxDate) continue;
 
-      const fields = extractEventFields(entry.content, textContent, $content);
-      const titleRunNumber = extractRunNumberFromTitle(entry.title);
       const titleName = extractTitleName(entry.title);
 
       events.push({
@@ -572,7 +685,7 @@ function processForumEntries(
     }
   }
 
-  return { events, parseErrors, skippedReplies };
+  return { events, parseErrors, skippedReplies, skippedNonTrail };
 }
 
 // ── Adapter class ──
@@ -628,6 +741,7 @@ export class AtlantaHashBoardAdapter implements SourceAdapter {
     const allParseErrors: ParseError[] = [];
     let totalEntries = 0;
     let skippedReplies = 0;
+    let skippedNonTrail = 0;
 
     // Fetch all forum feeds concurrently
     const forumEntries = Object.entries(config.forums);
@@ -691,6 +805,7 @@ export class AtlantaHashBoardAdapter implements SourceAdapter {
       allEvents.push(...processed.events);
       allParseErrors.push(...processed.parseErrors);
       skippedReplies += processed.skippedReplies;
+      skippedNonTrail += processed.skippedNonTrail;
     }
 
     if (allParseErrors.length > 0) {
@@ -705,6 +820,7 @@ export class AtlantaHashBoardAdapter implements SourceAdapter {
         forumsScraped: Object.keys(config.forums).length,
         totalEntries,
         skippedReplies,
+        skippedNonTrail,
         eventsParsed: allEvents.length,
         parseErrors: allParseErrors.length,
         egressUsed,

@@ -189,14 +189,28 @@ const FAREWELL_RES: readonly RegExp[] = [
   /\bdeprecated\b/i,
 ];
 
+/** True when a title carries a specific platform-departure phrase ("leaving
+ *  Meetup", "new website"). These drop unconditionally. */
+export function isDeparturePhraseTitle(title: string): boolean {
+  return PLATFORM_DEPARTURE_RES.some((re) => re.test(title));
+}
+
+/**
+ * True when an event's title has a farewell word and nothing else marks it as
+ * a run: no run number, no hares, no "hash"/"#N" in the title. An adapter that
+ * reads hares from a description calls this after building the event, so a
+ * trail themed "Irish Goodbye" with a named hare is kept (#3343).
+ */
+export function isFarewellNotice(ev: Pick<RawEventData, "title" | "runNumber" | "hares">): boolean {
+  return !!ev.title && FAREWELL_RES.some((re) => re.test(ev.title!)) && !hasHashSignal(ev);
+}
+
 /**
  * True when a Meetup/FB-style title is a platform-departure post, or an
- * un-signalled farewell post. The single entry point adapters call to drop
- * admin-notice events. Replaces the old unconditional `isAdminNoticeTitle`
- * path for Meetup (FB keeps its own copy in `facebook-hosted-events`).
+ * un-signalled farewell post, judged from the title alone. Replaces the old
+ * unconditional `isAdminNoticeTitle` path (FB keeps its own copy in
+ * `facebook-hosted-events`).
  */
 export function isPlatformDepartureTitle(title: string): boolean {
-  if (PLATFORM_DEPARTURE_RES.some((re) => re.test(title))) return true;
-  if (FAREWELL_RES.some((re) => re.test(title)) && !titleHasHashSignal(title)) return true;
-  return false;
+  return isDeparturePhraseTitle(title) || isFarewellNotice({ title });
 }

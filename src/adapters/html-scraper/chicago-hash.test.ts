@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import * as cheerio from "cheerio";
 import {
   parseRunNumber,
-  parseDateFromDatetime,
   parseDateFromText,
   parseBodyFields,
   parseTimeString,
@@ -29,24 +28,6 @@ describe("parseRunNumber", () => {
 
   it("returns null for empty string", () => {
     expect(parseRunNumber("")).toBeNull();
-  });
-});
-
-describe("parseDateFromDatetime", () => {
-  it("parses ISO datetime with timezone", () => {
-    expect(parseDateFromDatetime("2026-02-15T14:00:00-06:00")).toBe("2026-02-15");
-  });
-
-  it("parses date-only format", () => {
-    expect(parseDateFromDatetime("2026-02-15")).toBe("2026-02-15");
-  });
-
-  it("returns null for invalid format", () => {
-    expect(parseDateFromDatetime("Feb 15, 2026")).toBeNull();
-  });
-
-  it("returns null for empty string", () => {
-    expect(parseDateFromDatetime("")).toBeNull();
   });
 });
 
@@ -210,43 +191,49 @@ describe("parseBodyFields", () => {
   });
 });
 
+// Live layout (Dec 2026): the post dates are set by hand to order the front
+// page, and each run carries its real date in a body line (#3306).
+const runArticle = (id: number, slug: string, heading: string, postDate: string, body: string) => `
+  <article class="post-${id}">
+    <header class="entry-header">
+      <h2 class="entry-title"><a href="https://chicagohash.org/${slug}/" rel="bookmark">${heading}</a></h2>
+    </header>
+    <div class="entry-content">${body}</div>
+    <footer class="entry-footer"><span class="posted-on"><time class="entry-date published" datetime="${postDate}">x</time></span></footer>
+  </article>`;
+
 const SAMPLE_HTML = `
 <html>
 <body>
 <main>
-  <article class="post-1234">
-    <header>
-      <h2 class="entry-title">
-        <a href="https://chicagohash.org/ch3-2580/">CH3 #2580</a>
-      </h2>
-      <time class="entry-date" datetime="2026-02-15T14:00:00-06:00">February 15, 2026</time>
-    </header>
-    <div class="entry-content">
-      <p>Venue: Joe's Bar, 123 Main St, Chicago  Hare: Speedy McFast  Event: Groundhog Day Hash  Hash Cash: $8</p>
-    </div>
-  </article>
-  <article class="post-1235">
-    <header>
-      <h2 class="entry-title">
-        <a href="https://chicagohash.org/ch3-2579/">CH3 #2579 – Super Bowl Hash</a>
-      </h2>
-      <time class="entry-date" datetime="2026-02-08T14:00:00-06:00">February 8, 2026</time>
-    </header>
-    <div class="entry-content">
-      <p>Venue: Stadium Bar, 456 Elm Ave  Hares: Alpha and Bravo  Hash Cash: $10  Transit: Blue Line to Jackson</p>
-    </div>
-  </article>
-  <article class="post-1236">
-    <header>
-      <h2 class="entry-title">
-        <a href="https://chicagohash.org/special-event/">Annual Pub Crawl</a>
-      </h2>
-      <time class="entry-date" datetime="2026-01-31T19:00:00-06:00">January 31, 2026</time>
-    </header>
-    <div class="entry-content">
-      <p>A special event with no labeled fields.</p>
-    </div>
-  </article>
+${runArticle(1, "2025/03/01/welcome", "Welcome!", "2025-03-01T07:04:24-06:00",
+  "<p><strong>Chicago Hash House Harriers</strong></p><p>Welcome to chicagohash.org, home of the Chicago Hash House Harriers.</p>")}
+${runArticle(2, "2019/01/28/ch3-2622", "CH3 #2622", "2019-01-28T08:53:13-06:00", `
+  <p><strong>Chicago Hash House Harriers Run #2622</strong></p>
+  <p>Sunday, November 29, 2026 2:00 PM</p>
+  <p><strong>Venue:&nbsp;</strong>Otto’s – 820 N. Damen Ave.<br>
+  <strong>Hare:&nbsp;</strong>Oh Die Mark!<br>
+  <strong>Event:&nbsp;</strong>Post-Thanksgiving<br>
+  <strong>From the hare: </strong><br>
+  <strong>Transit:&nbsp;</strong>Damen bus (Rt. 50) and Chicago bus (Rt. 66) are close<br>
+  <strong>Hash Cash:</strong> $10<br>
+  <strong>Shag Wagon:&nbsp;</strong>TBD</p>`)}
+${runArticle(3, "2024/10/31/ch3-2627", "CH3 #2627", "2024-10-31T14:04:45-05:00", `
+  <p><strong>Chicago Hash House Harriers Run #2627</strong></p>
+  <p>Sunday, December 20, 2026 2:00 PM</p>
+  <p><strong>Venue:&nbsp;</strong><br>
+  <strong>Hare:&nbsp;</strong>Hare needed – Please consider volunteering!<br>
+  <strong>Event:&nbsp;</strong><br>
+  <strong>From the hare: </strong><br>
+  <strong>Hash Cash:</strong> $10</p>`)}
+${runArticle(4, "2019/01/20/chicago-marathon-ch3-beer-stop", "Chicago Marathon CH3 Beer Stop", "2019-01-20T10:00:00-06:00", `
+  <p><strong>Chicago Hash House Harriers – Our beer stop for the marathon racists</strong></p>
+  <p>Sunday, October 11, 2025, 9:30 AM</p>
+  <p><strong>Venue:</strong> At the corner, or slightly north of 35th St. &amp; Indiana Ave.</p>`)}
+${runArticle(5, "2019/01/18/ch3-2613", "CH3 #2613", "2019-01-18T10:00:00-06:00", `
+  <p>Chicago Hash House Harriers Run #2613</p>
+  <p>Sunday, September 27, 2026 1:00 PM &lt;&lt; EARLY START!</p>
+  <p>Venue: Cove Lounge – 1750 E. 55th St. Hares: Bert & Meat Event: Chicago Half Marathon Hash Cash: $10</p>`)}
 </main>
 </body>
 </html>
@@ -256,17 +243,9 @@ const SAMPLE_HTML_PAGE2 = `
 <html>
 <body>
 <main>
-  <article class="post-1237">
-    <header>
-      <h2 class="entry-title">
-        <a href="https://chicagohash.org/ch3-2578/">CH3 #2578</a>
-      </h2>
-      <time class="entry-date" datetime="2026-01-25T14:00:00-06:00">January 25, 2026</time>
-    </header>
-    <div class="entry-content">
-      <p>Venue: North Side Pub  Hare: Charlie  Hash Cash: $7</p>
-    </div>
-  </article>
+${runArticle(6, "2019/01/01/ch3-2578", "CH3 #2578", "2019-01-01T10:00:00-06:00", `
+  <p>Sunday, January 25, 2026 2:00 PM</p>
+  <p><strong>Venue:</strong> North Side Pub<br><strong>Hare:</strong> Charlie<br><strong>Hash Cash:</strong> $7</p>`)}
 </main>
 </body>
 </html>
@@ -276,35 +255,84 @@ describe("parseArticle", () => {
   const $ = cheerio.load(SAMPLE_HTML);
   const articles = $("article");
 
-  it("parses article with all fields", () => {
-    const event = parseArticle($, articles.eq(0), "https://chicagohash.org/");
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-02-15");
-    expect(event!.kennelTags[0]).toBe("ch3");
-    expect(event!.runNumber).toBe(2580);
-    expect(event!.title).toBe("CH3 #2580");
-    expect(event!.hares).toBe("Speedy McFast");
-    expect(event!.location).toBe("Joe's Bar, 123 Main St, Chicago");
-    expect(event!.sourceUrl).toBe("https://chicagohash.org/ch3-2580/");
-    expect(event!.description).toContain("Groundhog Day Hash");
-    expect(event!.description).toContain("Hash Cash: $8");
-  });
-
-  it("parses article with multiple hares and event name in title", () => {
+  it("dates a run from its body line, not the post date (#3306)", () => {
     const event = parseArticle($, articles.eq(1), "https://chicagohash.org/");
-    expect(event).not.toBeNull();
-    expect(event!.runNumber).toBe(2579);
-    expect(event!.hares).toBe("Alpha and Bravo");
-    expect(event!.title).toBe("CH3 #2579 – Super Bowl Hash");
+    expect(event).toEqual({
+      date: "2026-11-29",
+      kennelTags: ["ch3"],
+      runNumber: 2622,
+      title: "Post-Thanksgiving",
+      hares: "Oh Die Mark!",
+      location: "Otto’s – 820 N. Damen Ave.",
+      locationUrl: expect.stringContaining("google.com/maps"),
+      startTime: "14:00",
+      sourceUrl: "https://chicagohash.org/2019/01/28/ch3-2622/",
+      description: "Post-Thanksgiving. Hash Cash: $10",
+    });
   });
 
-  it("parses special event without run number", () => {
+  it("leaves empty labels empty and drops an open hare slot", () => {
     const event = parseArticle($, articles.eq(2), "https://chicagohash.org/");
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-01-31");
-    expect(event!.runNumber).toBeUndefined();
-    expect(event!.title).toBe("Annual Pub Crawl");
-    expect(event!.hares).toBeUndefined();
+    expect(event?.date).toBe("2026-12-20");
+    expect(event?.runNumber).toBe(2627);
+    expect(event?.title).toBeUndefined();
+    expect(event?.hares).toBeUndefined();
+    expect(event?.location).toBeUndefined();
+    expect(event?.description).toBe("Hash Cash: $10");
+  });
+
+  it("splits labels that run together on one line", () => {
+    const event = parseArticle($, articles.eq(4), "https://chicagohash.org/");
+    expect(event?.date).toBe("2026-09-27");
+    expect(event?.startTime).toBe("13:00");
+    expect(event?.location).toBe("Cove Lounge – 1750 E. 55th St.");
+    expect(event?.hares).toBe("Bert & Meat");
+    expect(event?.title).toBe("Chicago Half Marathon");
+  });
+
+  it("returns null for a post that is not a run", () => {
+    expect(parseArticle($, articles.eq(0), "https://chicagohash.org/")).toBeNull();
+  });
+
+  it("returns null for a post without a run number", () => {
+    // Its date line also names the wrong weekday: Oct 11, 2025 was a Saturday.
+    expect(parseArticle($, articles.eq(3), "https://chicagohash.org/")).toBeNull();
+  });
+
+  it("reads a date line from a block other than <p>", () => {
+    const html = runArticle(10, "x/ch3-2630", "CH3 #2630", "2019-01-01T10:00:00-06:00",
+      "<h4>Sunday, January 3, 2027 2:00 PM</h4><div><strong>Venue:</strong> Otto’s</div>");
+    const $one = cheerio.load(html);
+    const event = parseArticle($one, $one("article").first(), "https://chicagohash.org/");
+    expect(event?.date).toBe("2027-01-03");
+    expect(event?.location).toBe("Otto’s");
+  });
+
+  const parseOne = (heading: string, body: string) => {
+    const $one = cheerio.load(runArticle(12, "x/post", heading, "2019-01-01T10:00:00-06:00", body));
+    return parseArticle($one, $one("article").first(), "https://chicagohash.org/");
+  };
+
+  it("keeps a dated run whose heading lost its '#'", () => {
+    const event = parseOne("CH3 2630", "<p>Sunday, January 3, 2027 2:00 PM</p><p><strong>Hare:</strong> Charlie</p>");
+    expect(event?.date).toBe("2027-01-03");
+    expect(event?.runNumber).toBeUndefined();
+    expect(event?.hares).toBe("Charlie");
+  });
+
+  it("reads a run number with a space after the '#'", () => {
+    const event = parseOne("CH3 # 2630", "<p>Sunday, January 3, 2027 2:00 PM</p><p><strong>Venue:</strong> Otto’s</p>");
+    expect(event?.runNumber).toBe(2630);
+  });
+
+  it("returns null for a dated post with no run number, hare or venue", () => {
+    expect(parseOne("Holiday Party", "<p>Sunday, January 3, 2027 2:00 PM</p><p>Come party with us</p>")).toBeNull();
+  });
+
+  it("returns null when the weekday contradicts the date", () => {
+    const html = runArticle(9, "x/ch3-2599", "CH3 #2599", "2019-01-01T10:00:00-06:00", "<p>Saturday, June 21, 2026 2:00 PM</p>");
+    const $one = cheerio.load(html);
+    expect(parseArticle($one, $one("article").first(), "https://chicagohash.org/")).toBeNull();
   });
 });
 
@@ -322,11 +350,30 @@ describe("ChicagoHashAdapter.fetch", () => {
 
     expect(result.events).toHaveLength(3);
     expect(result.errors).toHaveLength(0);
+    expect(result.errorDetails).toBeUndefined();
     expect(result.structureHash).toBeDefined();
     expect(result.diagnosticContext).toMatchObject({
       pagesFetched: 1,
       eventsParsed: 3,
+      skippedPosts: ["Welcome!", "Chicago Marathon CH3 Beer Stop"],
     });
+
+    vi.restoreAllMocks();
+  });
+
+  it("reports a numbered post it cannot date as a parse error", async () => {
+    const broken = runArticle(11, "x/ch3-2631", "CH3 #2631", "2019-01-01T10:00:00-06:00",
+      "<p>Saturday, January 10, 2027 2:00 PM</p>");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(SAMPLE_HTML.replace("</main>", `${broken}</main>`), { status: 200 }),
+    );
+
+    const result = await new ChicagoHashAdapter().fetch({ id: "test", url: "https://chicagohash.org/" } as never);
+
+    expect(result.events).toHaveLength(3);
+    expect(result.errorDetails?.parse).toHaveLength(1);
+    expect(result.errorDetails!.parse![0].error).toContain("CH3 #2631");
+    expect(result.diagnosticContext).toMatchObject({ skippedPosts: ["Welcome!", "Chicago Marathon CH3 Beer Stop"] });
 
     vi.restoreAllMocks();
   });

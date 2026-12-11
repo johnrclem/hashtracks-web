@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
 import {
+  enrichFrankfurtDetails,
+  extractFrankfurtDescription,
   extractHaresFromText,
   parseJEMEvent,
   parseJEMEventList,
@@ -608,5 +610,69 @@ describe("FrankfurtHashAdapter", () => {
     const source = makeSource({ config: { defaultKennelTag: "FH3", archiveUrl: "https://example.com" } });
 
     await expect(adapter.fetch(source)).rejects.toThrow("kennelPatterns");
+  });
+});
+
+// ── Detail-page description + hash cash (#3314) ──
+
+// Live #2153 detail page (2026-12-10), Description block only.
+const DETAIL_2153 = `<html><body><main>
+<h2 class="description">Description</h2>
+<div class="description event_desc" itemprop="description">
+<h3>The reviving hangover trail.</h3>
+<p>Bridges might be involved, maybe even crossed.🌉</p>
+<h4>12:00 noon</h4>
+<p>Location: <a href="https://maps.app.goo.gl/DtaChoLebBjLrbZc8">https://maps.app.goo.gl/DtaChoLebBjLrbZc8</a></p>
+<p>Main Plaza Suite Tower, Walther-von-Cronberg Platz, 60594 Frankfurt am Main (S-Bahn Lokalbahnhof)</p>
+<p>Hashcash: €5,- 💰</p>
+<p>Hare: Hanseatic Sl#t&nbsp;</p>
+<p>Hash Cash: pays for beer / drinks &amp; snacks.</p>
+<div></div>
+</div>
+<h2 class="jem-location">Venue - Walther-von-Cronberg-Platz</h2>
+</main></body></html>`;
+
+describe("extractFrankfurtDescription (#3314)", () => {
+  it("reads the Description block and the hash cash", () => {
+    const { description, cost } = extractFrankfurtDescription(DETAIL_2153);
+    expect(description?.split("\n")).toEqual([
+      "The reviving hangover trail.",
+      "Bridges might be involved, maybe even crossed.🌉",
+      "12:00 noon",
+      "Location: https://maps.app.goo.gl/DtaChoLebBjLrbZc8",
+      "Main Plaza Suite Tower, Walther-von-Cronberg Platz, 60594 Frankfurt am Main (S-Bahn Lokalbahnhof)",
+      "Hashcash: €5,- 💰",
+      "Hare: Hanseatic Sl#t",
+    ]);
+    expect(cost).toBe("€5,-");
+  });
+
+  it("reads 'Hash Cash: €5,-' with a space", () => {
+    const html = DETAIL_2153.replace("Hashcash: €5,-", "Hash Cash: € 5,-");
+    expect(extractFrankfurtDescription(html).cost).toBe("€5,-");
+  });
+
+  it("leaves both undefined without a Description block", () => {
+    expect(extractFrankfurtDescription("<main><h3>Hares: DOMs</h3></main>")).toEqual({});
+  });
+});
+
+describe("enrichFrankfurtDetails (#3314)", () => {
+  beforeEach(() => mockedSafeFetch.mockReset());
+
+  it("adds description and hash cash even when the list already had hares", async () => {
+    mockedSafeFetch.mockResolvedValue({ ok: true, status: 200, text: () => Promise.resolve(DETAIL_2153) } as Response);
+    const event = { date: "2026-12-06", kennelTags: ["fh3"], hares: "Made 2 Cum", sourceUrl: "https://frankfurt-hash.de/x" };
+    const result = await enrichFrankfurtDetails([event]);
+    expect(result).toEqual({ enriched: 1, errors: [] });
+    expect(event).toMatchObject({ hares: "Made 2 Cum", cost: "€5,-" });
+    expect((event as { description?: string }).description).toMatch(/^The reviving hangover trail\./);
+  });
+});
+
+describe("extractFrankfurtDescription — template lines", () => {
+  it("drops 'Hares: tba' and the hash-cash footer, leaving nothing", () => {
+    const html = `<div itemprop="description"><p>Hares: tba</p><p>Hash Cash: pays for beer / drinks &amp; snacks.</p></div>`;
+    expect(extractFrankfurtDescription(html)).toEqual({ description: undefined, cost: undefined });
   });
 });

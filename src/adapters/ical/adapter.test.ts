@@ -3069,3 +3069,62 @@ describe("ICalAdapter — shiggyFromDescription (Dayton H3, #2949)", () => {
     expect([...byRun.values()].every((v) => v === undefined)).toBe(true);
   });
 });
+
+// Phoenix H3 (#3181), Charm City H3 (#3325) and Reading H3 (#3437) shapes from
+// the live feeds (10 Dec 2026).
+const FEED_DEFECTS_ICS = [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "PRODID:-//test//EN",
+  "BEGIN:VEVENT",
+  "UID:lbh-773",
+  "DTSTART:20261207T183000Z",
+  "DTEND:20261207T213000Z",
+  "SUMMARY:LBH #773 - Hares needed!",
+  "END:VEVENT",
+  "BEGIN:VEVENT",
+  "UID:cch3-350",
+  "DTSTART:20261113T190000Z",
+  "DTEND:20261113T190000Z",
+  "SUMMARY:CCH3 # 350~ Friday the 13th",
+  "END:VEVENT",
+  "BEGIN:VEVENT",
+  "UID:rh3-1219",
+  "DTSTART:20261212T140000Z",
+  "DTEND:20261212T170000Z",
+  "SUMMARY:RH3: #1219: Santa F*cks the Hash",
+  String.raw`DESCRIPTION:On-on: 2pm\, Tobias Frogg\, aka Frog Barn\, lower lot\nHares: Santa`,
+  "END:VEVENT",
+  "END:VCALENDAR",
+].join("\r\n");
+
+describe("ICalAdapter — trailing CTA titles, zero-length DTEND, time before an On-On venue", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  const fetchAll = async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(FEED_DEFECTS_ICS, { status: 200 }));
+    const result = await new ICalAdapter().fetch(buildMockSource({ config: { defaultKennelTag: "x" } }), { days: 9999 });
+    return new Map(result.events.map((e) => [e.date, e]));
+  };
+
+  it("keeps a title without its trailing CTA (#3181)", async () => {
+    expect((await fetchAll()).get("2026-12-07")?.title).toBe("LBH #773");
+  });
+
+  it("clears an end time equal to the start time, keeps a real one (#3325)", async () => {
+    const byDate = await fetchAll();
+    expect(byDate.get("2026-11-13")).toMatchObject({ startTime: "19:00", endTime: null });
+    expect(byDate.get("2026-12-12")?.endTime).toBe("17:00");
+  });
+
+  it("drops a leading time and comma from an On-On venue (#3437)", async () => {
+    expect((await fetchAll()).get("2026-12-12")?.location).toBe("Tobias Frogg, aka Frog Barn, lower lot");
+  });
+});
+
+describe("extractOnOnVenueFromDescription — comma after the time (#3437)", () => {
+  it("drops '2pm,' but keeps a comma that follows a venue word", () => {
+    expect(extractOnOnVenueFromDescription("On-on: 2pm, Tobias Frogg, lower lot")).toBe("Tobias Frogg, lower lot");
+    expect(extractOnOnVenueFromDescription("On-on: Frog Barn, lower lot")).toBe("Frog Barn, lower lot");
+  });
+});
