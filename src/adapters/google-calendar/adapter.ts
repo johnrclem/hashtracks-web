@@ -8,6 +8,7 @@ import { parseDMSFromLocation } from "@/lib/geo";
 import { localDateTimeInZone } from "@/lib/timezone";
 import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares, stripLeadingHareLabel } from "../hare-extraction";
 import { extractTemplateFields } from "./template-fields";
+import { labelledTitleFromDescription } from "../labelled-title";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
 
 /**
@@ -141,6 +142,31 @@ const DARK_NOTICE_RE = /\bis\s+dark\b|\bno\s+hash\b|\bcancell?ed\b/i;
  */
 const BARE_DARK_RE = /^\S+\s+DARK[\s!.]*$/;
 
+// #3280 / #3291 — a cancellation marker, not prose that mentions one. The word
+// must open or close the summary, or sit next to a delimiter:
+// "Canceled - SCH4 Hash", "SCH4 Hash Canceled", "RCH3 (CANCELED)",
+// "*CANCELLED* BAH3 #2012", "CANCLED: Third Saturday Hash". A cancel word inside
+// a sentence ("Daily Wire Is Canceled because…", "the cancelled one") is kept.
+// `cance?l+e?d` also covers the "CANCLED" typo.
+const CANCEL_WORD = String.raw`cance?l+e?d`;
+const CANCEL_DELIM = String.raw`[-–—:|()[\]*!#/,]`;
+const CANCEL_MARKER_RE = new RegExp(
+  String.raw`(?:^|${CANCEL_DELIM})\s*${CANCEL_WORD}\b|\b${CANCEL_WORD}\s*(?:$|${CANCEL_DELIM})`,
+  "i",
+);
+/** A description that says nothing but "Cancelled" (#3291 Cherry City). */
+const CANCEL_ONLY_DESCRIPTION_RE = new RegExp(String.raw`^[\W_]*${CANCEL_WORD}[\W_]*$`, "i");
+
+// "never cancelled!", "not canceled", "no longer cancelled": the run is on.
+const NEGATED_CANCEL_RE = new RegExp(String.raw`\b(?:not|never|no\s+longer|isn'?t|wasn'?t)\s+${CANCEL_WORD}\b`, "i");
+
+/** True when the calendar entry is a notice that the run is cancelled. */
+export function isCancellationNotice(summary: string, rawDescription?: string): boolean {
+  if (NEGATED_CANCEL_RE.test(summary)) return false;
+  if (CANCEL_MARKER_RE.test(summary)) return true;
+  return !!rawDescription && CANCEL_ONLY_DESCRIPTION_RE.test(rawDescription.trim());
+}
+
 function resolveRunNumberPatterns(customPatterns?: string[] | RegExp[]): RegExp[] {
   if (!customPatterns || customPatterns.length === 0) return DEFAULT_RUN_NUMBER_PATTERNS;
   if (typeof customPatterns[0] === "string") return compilePatterns(customPatterns as string[]);
@@ -172,8 +198,9 @@ const DESCRIPTOR_TRAILING_DELIMS_RE = /[\s\-–—:.]+$/;
 export function extractRunDescriptorTheme(summary: string): string {
   let theme = summary.replace(RUN_DESCRIPTOR_PREFIX_RE, "");
   theme = theme.replace(PUBLIC_HOLIDAY_BOILERPLATE_RE, "");
-  theme = theme.replace(DESCRIPTOR_LEADING_DELIMS_RE, "").replace(DESCRIPTOR_TRAILING_DELIMS_RE, "");
-  return theme.trim();
+  theme = theme.replace(DESCRIPTOR_LEADING_DELIMS_RE, "").replace(DESCRIPTOR_TRAILING_DELIMS_RE, "").trim();
+  // #3297: "Run #2426 vacant" names an open slot, not a theme.
+  return VACANCY_TOKEN_RE.test(theme) ? "" : theme;
 }
 
 /** #1787 — split a Capital H3 timed-event summary into hare (+ optional
@@ -500,6 +527,37 @@ const LOCATION_LABEL_RE = new RegExp(
 // (not `\s*`, deliberately), so backtracking can't span across newlines.
 // The trailing `:?` is the one-character #1328 extension; pattern stays linear.
 const LOCATION_BARE_LABEL_RE = /(?:^|\n)[ \t]*(?:WHERE|LOCATION)[ \t]*:?[ \t]*\n(?:[ \t]*https?:\/\/\S+[ \t]*\n)?[ \t]*(\S.*)/im; // NOSONAR
+// #3234 BMH3: the venue can sit several blank lines below a bare label
+// ("Where:\n\n\n\n\nStart is Rothwood Park…"). Read only when LOCATION holds
+// bare coordinates: with no LOCATION at all, the first line after the gap is
+// too often directions prose ("If you are coming to the run:"). Each
+// `(?:[ \t]*\n)` repetition must consume a `\n`, so the pattern stays linear.
+const LOCATION_BLOCK_RE = /(?:^|\n)[ \t]*(?:WHERE|LOCATION)[ \t]*:?[ \t]*\n(?:[ \t]*\n)*[ \t]*(\S.*)/im; // NOSONAR
+// The label typed twice ("Where:\n\nWhere: Burger King").
+const REPEATED_LOCATION_LABEL_RE = /^(?:where|location)\s*:\s*/i;
+// #3401 "Starting at Denny park, 100 Dexter Ave N and making our way through a
+// carefully curated route…": after a "Start(ing) at" lead-in the venue ends where
+// an "and <verb>ing" clause begins. Lowercase only, so a venue named "… and
+// Brewing Co" keeps its name; never applied to a plain labelled venue.
+const PROSE_TAIL_RE = /\s+and\s+[a-z]+ing\b.*$/;
+// "Start is Rothwood Park" / "Starting at Denny park, 100 Dexter Ave N" (#3234,
+// #3401): the venue follows the lead-in.
+const START_LEAD_IN_RE = /^start(?:ing)?\s+(?:is\s+(?:at\s+)?|at\s+)/i;
+// A street line: house number, then text, then a comma ("23110 Fox Hunt Dr, Spring, TX").
+// Coordinates ("30.10, -95.48") fail it: the digits run into a "." not a space.
+const STREET_LINE_RE = /^\d+\s+[^,\n]+,/;
+const LOCATION_LINE_LABEL_RE = /^(?:where|location)\b/i;
+
+/** The street line directly under `venue` (read below a Where/Location label), if it looks like one. */
+function streetLineAfter(description: string, venue: string): string | undefined {
+  const lines = description.split("\n").map((l) => l.trim());
+  const labelAt = Math.max(0, lines.findIndex((l) => LOCATION_LINE_LABEL_RE.test(l)));
+  const at = lines.findIndex((l, i) => i >= labelAt && l.includes(venue));
+  if (at < 0) return undefined;
+  const next = lines.slice(at + 1).find(Boolean);
+  if (!next || next.length > LOCATION_MAX_LENGTH || !STREET_LINE_RE.test(next)) return undefined;
+  return next;
+}
 // Secondary fallback: "Start:" as location label (lower priority — often contains time, not location)
 const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(.+)/im;
 // Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
@@ -590,6 +648,8 @@ const DATE_RANGE_PAREN_RE = /\b\d{1,2}\s*\/\s*\d{1,2}\b/;
 // to hares. Joins the same global reject family as NON_NAME / ACRONYM / etc.
 // #2849 NOH3: "(parking lot)" is the same kind of venue note.
 const LOCATION_QUALIFIER_PAREN_RE = /\b(?:location|parking)\b/i;
+// #3353 COH3: "Campout! (Trail #130-131 )" numbers the runs; it names no hare.
+const RUN_NUMBER_PAREN_RE = /#\s*\d/;
 const MAX_HARE_PAREN_LENGTH = 40;
 
 /**
@@ -726,6 +786,8 @@ function titleMatchesKennelTag(title: string, kennelTag: string): boolean {
   return normalizeForCompare(title) === normalizeForCompare(kennelTag);
 }
 
+// #3309: a summary that is only a kennel's name: "Chicago H3", "Big Dogs H3", "4X2 H4".
+const KENNEL_NAME_ONLY_SUMMARY_RE = /^(?:[\w'’]+\s+){1,3}H[3-5]$/i;
 /**
  * Try description-based title sources in priority order: a labeled `What:`
  * value first (canonical for some calendars), then the generic
@@ -809,7 +871,10 @@ export function extractTitleFromDescription(description: string): string | undef
  * Looks for common label patterns (WHERE:, Location:, Address:, Meet at:, etc.)
  * and returns the first match, truncated at the next label or URL.
  */
-export function extractLocationFromDescription(description: string): string | undefined {
+export function extractLocationFromDescription(
+  description: string,
+  { venueBelowBlankLines = false }: { venueBelowBlankLines?: boolean } = {},
+): string | undefined {
   let match = LOCATION_LABEL_RE.exec(description);
   // Discard whitespace-only `Where:` captures so multi-line venues
   // (`WHERE:\n<addr>`) reach BARE_LABEL_RE. Sibling-label leaks on the
@@ -817,6 +882,7 @@ export function extractLocationFromDescription(description: string): string | un
   // isNonAddressText below.
   if (match && !match[1]?.trim()) match = null;
   if (!match?.[1]) match = LOCATION_BARE_LABEL_RE.exec(description);
+  if (!match?.[1] && venueBelowBlankLines) match = LOCATION_BLOCK_RE.exec(description);
   if (!match?.[1]) match = LOCATION_START_RE.exec(description);
   if (!match?.[1]) return undefined;
 
@@ -833,9 +899,12 @@ export function extractLocationFromDescription(description: string): string | un
   // #3157 BAH3 wraps the venue in directions: "Get thee to <venue>, park and hash",
   // or ": Get thee to Hawkins Rd in Crownsville MD, specifically" (doubled colon,
   // sentence carried on the next line).
+  location = location.replace(LEADING_COLON_RE, "").replace(REPEATED_LOCATION_LABEL_RE, "");
+  const leadIn = START_LEAD_IN_RE.test(location);
+  location = location.replace(START_LEAD_IN_RE, "");
+  if (leadIn) location = location.replace(PROSE_TAIL_RE, "");
   location = stripTimeClause(
     location
-      .replace(LEADING_COLON_RE, "")
       .replace(GET_THEE_TO_RE, "")
       .replace(PARK_AND_HASH_RE, "")
       .replace(TRAILING_ADVERB_RE, ""),
@@ -938,6 +1007,66 @@ export function extractTimeFromDescription(
 }
 
 /**
+ * Last resort for an all-day entry's start, after a source's defaultStartTime:
+ * the shapes TIME_LABEL_RE misses (below). A labelled line with no time
+ * ("Start: Sprague High School") is skipped; the first line that has one
+ * decides, even when it is unreadable.
+ */
+export function extractLooseTimeFromDescription(description: string): string | undefined {
+  for (const loose of description.matchAll(LOOSE_TIME_LABEL_RE)) {
+    const token = LOOSE_TIME_TOKEN_RE.exec(loose[1]);
+    if (token) return readUnambiguousTime(loose[1], token);
+  }
+  return AT_NOON_RE.test(description) ? "12:00" : undefined;
+}
+
+// #3287 / #3401 — all-day entries whose start sits in the body in shapes
+// TIME_LABEL_RE misses: a "Meet" / "Gather" label, an emoji in front of the
+// label ("⏰ Meet: 12:30 PM"), a bare hour ("Meet up at 2pm"), or a time with
+// no am/pm. The label must open its line; the time is read from the rest of it.
+const LOOSE_TIME_LABEL_RE = /^[^\p{L}\p{N}\n]*(?:Pack\s*Meets?|Circle|Time|Start|When|Chalk\s*Talk|Meet(?:\s+up)?|Gather(?:ing)?)\b([^\n]*)/gimu;
+// First time-shaped token on the line: "2pm" / "9:45am", a bare "HH:MM", or "noon".
+const LOOSE_TIME_TOKEN_RE = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d{2})|\bnoon\b/i;
+// A time range sharing one am/pm: "6-9pm", "6 to 10 PM".
+const LOOSE_TIME_RANGE_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(?:-|–|—|to)\s*(\d{1,2})(?::\d{2})?\s*([ap])\.?m\b/i;
+// #3292 "Trail Saturday at Noon."
+const AT_NOON_RE = /\bat\s+noon\b/i;
+
+/**
+ * Read the first time on a labelled line, only when it can be read one way:
+ * an am/pm time, "noon", 12:xx (always midday on a hash calendar) or a 24-hour
+ * 13:00–23:59. A bare 1:00–11:59 ("When: Aug 21st 6:30 meet up") could be
+ * either half of the day, so it returns undefined rather than guess.
+ */
+function readUnambiguousTime(text: string, m: RegExpExecArray): string | undefined {
+  // "6-9pm" / "6 to 10 PM": the am/pm belongs to the range, and the start is
+  // the first number. A start above the end ("11-1pm") is in the other half.
+  const range = LOOSE_TIME_RANGE_RE.exec(text);
+  if (range && range.index <= m.index) {
+    const start = Number.parseInt(range[1], 10);
+    const end = Number.parseInt(range[3], 10);
+    const startMin = range[2] ? Number.parseInt(range[2], 10) : 0;
+    if (start < 1 || start > 12 || end < 1 || end > 12 || startMin > 59) return undefined;
+    const endHalf = range[4].toLowerCase();
+    const otherHalf = endHalf === "p" ? "am" : "pm";
+    // 12 is the first hour of its half: "10-12pm" runs from 10am to noon.
+    const sameHalf = start === 12 || (start <= end && end !== 12);
+    return formatAmPmTime(start, startMin, sameHalf ? `${endHalf}m` : otherHalf);
+  }
+  if (m[3]) {
+    const hour = Number.parseInt(m[1], 10);
+    const min = m[2] ? Number.parseInt(m[2], 10) : 0;
+    if (hour < 1 || hour > 12 || min > 59) return undefined;
+    return formatAmPmTime(hour, min, `${m[3]}m`);
+  }
+  if (m[4] === undefined) return "12:00"; // "noon"
+  const hour = Number.parseInt(m[4], 10);
+  const min = Number.parseInt(m[5], 10);
+  if (min > 59 || hour > 23 || (hour !== 12 && hour < 13)) return undefined;
+  return `${String(hour).padStart(2, "0")}:${m[5]}`;
+}
+
+/**
  * Parse a start time stated as "… at 6pm" / "… at 6:30 PM" in free text,
  * including the bare-hour form `parse12HourTime` rejects. Requires the "at "
  * lead-in so an unrelated time in the body (a kennel blurb "bar open til 11pm",
@@ -998,18 +1127,31 @@ export function extractCostFromDescription(description: string): string | undefi
     const trimmed = line.trim();
     const colonIdx = trimmed.indexOf(":");
     if (colonIdx <= 0) continue;
-    const label = trimmed.slice(0, colonIdx).toLowerCase().replace(/\s+/g, " ").trim();
+    // #3289: an emoji or bullet in front of the label ("💰 HASH CASH: $5").
+    const label = trimmed.slice(0, colonIdx).toLowerCase().replace(/\s+/g, " ").replace(LEADING_NON_LETTERS_RE, "").trim();
     if (!COST_LABELS.has(label)) continue;
-    let value = trimmed.slice(colonIdx + 1).trim();
-    value = value.replace(EVENT_FIELD_LABEL_RE, "").replace(EVENT_FIELD_LABEL_UPPERCASE_RE, "").trim();
+    let value = trimmed.slice(colonIdx + 1).replace(COST_LEADING_MARKUP_RE, "");
+    value = value
+      .replace(EVENT_FIELD_LABEL_RE, "")
+      .replace(EVENT_FIELD_LABEL_UPPERCASE_RE, "")
+      .replace(COST_PAYMENT_TAIL_RE, "")
+      .trim();
     if (!value || isPlaceholder(value)) return undefined;
     if (/^\d+(?:\.\d{1,2})?$/.test(value)) return `$${value}`;
     return normalizeCostSigil(value);
   }
-  // #2849 NOH3 writes the cost as prose: "$8 hash cash."
-  return HASH_CASH_PROSE_RE.exec(description)?.[1];
+  // #2849 NOH3 writes the cost as prose: "$8 hash cash." #3289 Cherry City
+  // drops the colon: "Hash Cash $7 (because soup)".
+  return (HASH_CASH_PROSE_RE.exec(description) ?? HASH_CASH_NO_COLON_RE.exec(description))?.[1];
 }
 const HASH_CASH_PROSE_RE = /(\$\d{1,3}(?:\.\d{2})?) hash cash\b/i;
+const HASH_CASH_NO_COLON_RE = /^[^\p{L}\n]*hash cash[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?![\d.])/imu;
+const LEADING_NON_LETTERS_RE = /^[^\p{L}]+/u;
+// "$40 — Venmo @handle (Full Name)": a payment line set off by a dash can name
+// the person collecting. Cut only after a dash so "$5 cash or Venmo" stays whole.
+const COST_PAYMENT_TAIL_RE = /\s+[-–—]\s+(?:venmo|pay\s*pal|cash\s*app|zelle)\b.*$/i;
+// The close of a bold label ("**Hash Cash:** $5") left on the value.
+const COST_LEADING_MARKUP_RE = /^[\s*_]+/;
 
 /**
  * True when the title's location text and the GCal LOCATION field share a
@@ -1281,6 +1423,13 @@ interface CalendarSourceConfig {
    * name there (4X2 H4 / Chicagoland).
    */
   summaryIsCanonicalTitle?: boolean;
+  /**
+   * #3309 Chicagoland: a description label whose value names the trail
+   * ("Event: Snow Hash 18") while the SUMMARY is only the kennel's name
+   * ("Chicago H3"). The value becomes the title when the summary is a bare
+   * kennel name ending in H3–H5 and the value is short and not a sentence.
+   */
+  descriptionTitleLabel?: string;
 }
 
 /**
@@ -1572,6 +1721,10 @@ export function buildRawEventFromGCalItem(
     return null;
   }
   const { rawDescription, description } = normalizeGCalDescription(item.description);
+  // A run the kennel called off but left on the calendar ("SCH4 Hash - Cancelled",
+  // #3280; a description that is only "Cancelled", #3291) is not a run. Dropping
+  // it lets reconcile cancel the canonical event.
+  if (isCancellationNotice(summary, rawDescription)) return null;
   let hares = rawDescription ? extractHares(rawDescription, compiledHarePatterns) : undefined;
   // #2122 — fall back to a mid-line "Hare: Name" label that the line-anchored
   // extractHares patterns miss (PPH4 "…with your Hare: NIPS"). Prefer this real
@@ -1689,7 +1842,7 @@ export function buildRawEventFromGCalItem(
   // Read the description's venue once, and only when LOCATION is empty or just a
   // link (the #3157 block below reuses it).
   const descriptionLocation = rawDescription && (!location || URL_PREFIX_RE.test(location))
-    ? extractLocationFromDescription(rawDescription)
+    ? extractLocationFromDescription(rawDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
     : undefined;
   location ||= descriptionLocation;
   let locationUrlFromField: string | undefined;
@@ -1713,6 +1866,11 @@ export function buildRawEventFromGCalItem(
   // better address. The source explicitly chose "no street name" so we'd
   // rather show the coords than the kennel-default fallback (#1195 GAL).
   if (!location && coordOnlyDisplay) location = coordOnlyDisplay;
+  // #3234 BMH3: with only coordinates in LOCATION, the description is the one
+  // place that gives the street, on the line under the venue.
+  const locationStreet = coordOnlyDisplay && location && location === descriptionLocation && rawDescription
+    ? streetLineAfter(rawDescription, location)
+    : undefined;
 
   // Determine title: if title matches kennel tag, try description fallback.
   // CTA-bearing summaries pass through verbatim so merge.ts's `isAdminTitle`
@@ -1768,7 +1926,12 @@ export function buildRawEventFromGCalItem(
   const skipDescriptionFallback =
     sourceConfig?.preferDefaultTitleOverDescription === true
     && (sourceConfig.defaultTitles?.[kennelTag] != null || sourceConfig.defaultTitle != null);
-  if (!trustSummaryTitle && !skipDescriptionFallback && rawDescription) {
+  const labelledTitle = sourceConfig?.descriptionTitleLabel && rawDescription && KENNEL_NAME_ONLY_SUMMARY_RE.test(summary)
+    ? labelledTitleFromDescription(rawDescription, sourceConfig.descriptionTitleLabel)
+    : undefined;
+  if (labelledTitle) {
+    title = labelledTitle;
+  } else if (!trustSummaryTitle && !skipDescriptionFallback && rawDescription) {
     if (titleMatchesKennelTag(title, kennelTag)) title = titleFromDescription(rawDescription) ?? title;
     // If title looks like a bare kennel code (2-10 alphanumeric chars, no spaces),
     // try extracting a better title from the description
@@ -1939,6 +2102,7 @@ export function buildRawEventFromGCalItem(
       INSTRUCTIONAL_PAREN_RE.test(inner) ||
       DATE_RANGE_PAREN_RE.test(inner) ||
       LOCATION_QUALIFIER_PAREN_RE.test(inner) ||
+      RUN_NUMBER_PAREN_RE.test(inner) ||
       isEventTypeOrThemeParen(inner);
     // #1444 — three independent reject checks. NON_NAME catches descriptive
     // and status words; ACRONYM catches CTAs/units; isInitialsWordplay
@@ -2099,6 +2263,9 @@ export function buildRawEventFromGCalItem(
   if (!resolvedStartTime && sourceConfig?.defaultStartTime && VALID_HHMM_RE.test(sourceConfig.defaultStartTime)) {
     resolvedStartTime = sourceConfig.defaultStartTime;
   }
+  if (!resolvedStartTime && rawDescription) {
+    resolvedStartTime = extractLooseTimeFromDescription(rawDescription);
+  }
 
   // Any URL as location (Maps or otherwise) gets routed to locationUrl for geocoding,
   // not stored as display location. resolveCoords handles URL → address resolution.
@@ -2243,6 +2410,8 @@ export function buildRawEventFromGCalItem(
     description: appendDescriptionSuffix(description, sourceConfig?.descriptionSuffix),
     hares,
     location: locationIsUrl ? undefined : location,
+    // Gated so events without a street keep their fingerprint.
+    ...(locationStreet ? { locationStreet } : {}),
     locationUrl: locationUrlFromField ?? (location ? (locationIsUrl ? location : mapsUrl(location)) : undefined),
     latitude,
     longitude,

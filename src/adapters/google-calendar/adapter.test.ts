@@ -9,6 +9,7 @@ import {
   applyInlineHarelineBackfill,
   extractLocationFromDescription,
   extractTimeFromDescription,
+  extractLooseTimeFromDescription,
   extractTimeFromTitle,
   extractCostFromDescription,
   buildRawEventFromGCalItem,
@@ -21,6 +22,7 @@ import {
   stripGluedDescriptionEcho,
   looksLikeHareName,
   compileSourceConfigPatterns,
+  isCancellationNotice,
 } from "./adapter";
 import { compilePatterns, isThemelessPlaceholderTitle } from "../utils";
 import { compileKennelPatterns } from "../kennel-patterns";
@@ -80,7 +82,7 @@ describe("Corpus Christi area calendar multi-kennel routing", () => {
     ["Bay Area Larrikin", "balh3", "Bay Area Larrikins full name"],
     ["CBH3-4th Anal Bikini R*n", "cbh3-cc", "Coastal Bend (collision-safe code)"],
     ["CBH3", "cbh3-cc", "bare CBH3"],
-    ["CBH3 - Cancelled", "cbh3-cc", "CBH3 with suffix"],
+    ["CBH3 - Beach Trail", "cbh3-cc", "CBH3 with suffix"],
     ["C2H3 Trail #485", "c2h3", "Corpus Christi prefixed"],
     ["C2H3-#503", "c2h3", "C2H3 dash-number"],
     ["Corpus Christi Hash house Harriers presents", "c2h3", "Corpus Christi full name"],
@@ -4006,8 +4008,6 @@ describe("buildRawEventFromGCalItem — parenthetical hare extraction", () => {
     ["PM time marker", "Beach Trail (PM)"],
     ["BYOB acronym", "Hash Run (BYOB)"],
     ["TBD placeholder", "Mystery Trail (TBD)"],
-    ["cancellation status", "Spring Trail (canceled)"],
-    ["UK cancellation status", "Spring Trail (cancelled)"],
     ["postponed status", "Spring Trail (postponed)"],
   ])("(#1444) preserves %s in title", (_, summary) => {
     const event = buildRawEventFromGCalItem(
@@ -4017,6 +4017,16 @@ describe("buildRawEventFromGCalItem — parenthetical hare extraction", () => {
     expect(event).not.toBeNull();
     expect(event!.title).toBe(summary);
     expect(event!.hares).toBeUndefined();
+  });
+
+  // #3280 / #3291: a cancelled run is dropped like a GCal status "cancelled", so
+  // reconcile cancels its event; the status word never reaches the hares.
+  it.each(["Spring Trail (canceled)", "Spring Trail (cancelled)"])("(#1444) drops %j", (summary) => {
+    const event = buildRawEventFromGCalItem(
+      { summary, start: { dateTime: "2026-04-01T18:30:00-04:00" }, status: "confirmed" },
+      { defaultKennelTag: "TEST" },
+    );
+    expect(event).toBeNull();
   });
 
   // Legit hash-name parentheticals — Title Case, lowercase, mixed-case
@@ -7225,5 +7235,200 @@ describe("ABQ H3 Google Calendar — template fields (#3126)", () => {
     );
     expect(event?.onAfter).toBeNull();
     expect(event?.trailType).toBe("A-A");
+  });
+});
+
+
+// ── December 2026 GCal defect batch ──
+
+describe("isCancellationNotice (#3280, #3291)", () => {
+  it.each([
+    "CANCLED: Third Saturday Hash (go to Festivus!)",
+    "CANCELED - SCH4 Trail",
+    "RCH3 (CANCELED)",
+    "Taint H3 # cancelled",
+    "SH3 #CANCELLED",
+    "Cancelled",
+  ])("reads %j as a cancellation", (summary) => {
+    expect(isCancellationNotice(summary)).toBe(true);
+  });
+
+  it.each([
+    "Cancellation Hash",
+    "Uncancelled Trail #12",
+    "C2H3 Cherry City",
+    "Polar Bear Hash - rain or shine, never cancelled!",
+    "Trail #40 (not cancelled)",
+  ])("leaves %j alone", (summary) => {
+    expect(isCancellationNotice(summary)).toBe(false);
+  });
+
+  it("reads a description that says only CANCELLED", () => {
+    expect(isCancellationNotice("C2H3 Cherry City", "*** CANCELLED ***")).toBe(true);
+    expect(isCancellationNotice("C2H3 Cherry City", "Not cancelled: see you at noon")).toBe(false);
+  });
+
+  it("drops the event at build time", () => {
+    const event = buildRawEventFromGCalItem(
+      { summary: "C2H3 Cherry City", description: "CANCELLED", start: { date: "2026-08-15" }, status: "confirmed" },
+      { defaultKennelTag: "cch3-or", includeAllDayEvents: true },
+    );
+    expect(event).toBeNull();
+  });
+});
+
+describe("extractRunDescriptorTheme — vacant slot (#3297)", () => {
+  it.each(["Run #2426 vacant", "Run #2427 - Vacant", "Run #2428 TBD"])("%j has no theme", (summary) => {
+    expect(extractRunDescriptorTheme(summary)).toBe("");
+  });
+});
+
+describe("extractLooseTimeFromDescription (#3287, #3292, #3401)", () => {
+  it.each<[string, string | undefined]>([
+    ["When: 18:30, 07 August 2025", "18:30"],
+    ["Time: 12:30, Hares off at 1", "12:30"],
+    ["🕒 Time: Meet @ 12:30", "12:30"],
+    ["Meet up at 2pm in Beaverton. Hares away 30 minutes later.", "14:00"],
+    ["When: Gather 6pm, hares away 6:45", "18:00"],
+    ["Time: 1300 (1PM for non military)", "13:00"],
+    ["Trail Saturday at Noon. ~3.69 shitty miles", "12:00"],
+    ["When: Sunday June 15th, High Noon", "12:00"],
+    // A range shares its am/pm: the start is the first number.
+    ["When: 6-9pm November 21, 2024", "18:00"],
+    ["Time: 6 to 10 PM", "18:00"],
+    ["When: 11-1pm brunch", "11:00"],
+    // 12 opens its half: "10-12pm" starts at 10am, "11-12am" at 11pm.
+    ["Time: 10-12pm", "10:00"],
+    ["Time: 11-12am", "23:00"],
+    ["Time: 12-2pm", "12:00"],
+    // A labelled line with no time is passed over.
+    ["Start: Sprague High School\nMeet: 9:45am", "09:45"],
+    // Unreadable: no am/pm, and an hour under 12.
+    ["When: Aug 21st 6:30 meet up 7ish hares away", undefined],
+    // No label at all.
+    ["~6:30pm hare away", undefined],
+  ])("%j → %j", (description, expected) => {
+    expect(extractTimeFromDescription(description) ?? extractLooseTimeFromDescription(description)).toBe(expected);
+  });
+
+  it("comes after a source's defaultStartTime", () => {
+    const event = buildRawEventFromGCalItem(
+      { summary: "EWH3 #1500", description: "BBQ at noon after the trail", start: { date: "2026-06-06" }, end: { date: "2026-06-07" }, status: "confirmed" },
+      { defaultKennelTag: "ewh3", includeAllDayEvents: true, defaultStartTime: "18:45" },
+    );
+    expect(event?.startTime).toBe("18:45");
+  });
+
+  it("fills an all-day entry with no defaultStartTime", () => {
+    const event = buildRawEventFromGCalItem(
+      { summary: "C2H3 + NSDH3", description: "Trail Saturday at Noon.", start: { date: "2026-09-19" }, end: { date: "2026-09-20" }, status: "confirmed" },
+      { defaultKennelTag: "cch3-or", includeAllDayEvents: true },
+    );
+    expect(event?.startTime).toBe("12:00");
+  });
+});
+
+describe("extractCostFromDescription — label and payment variants (#3289)", () => {
+  it.each<[string, string | undefined]>([
+    ["💰 HASH CASH: $5", "$5"],
+    ["Hash Cash $7 (because soup)", "$7"],
+    ["Hash Cash: $40 — Venmo @somehandle (Some Person)", "$40"],
+    ["**Hash Cash:** $5 cash or via PayPal", "$5 cash or via PayPal"],
+    ["Hash Cash: $5 cash or Venmo", "$5 cash or Venmo"],
+  ])("%j → %j", (description, expected) => {
+    expect(extractCostFromDescription(description)).toBe(expected);
+  });
+});
+
+describe("extractLocationFromDescription — venue lines (#3234, #3401)", () => {
+  it("reads a venue several blank lines below the label when asked", () => {
+    const description = "Where:\n\n\n\nStart is Rothwood Park/Greenway Trailhead\n23110 Fox Hunt Dr, Spring, TX 77389";
+    expect(extractLocationFromDescription(description, { venueBelowBlankLines: true })).toBe("Rothwood Park/Greenway Trailhead");
+  });
+
+  it("does not look past blank lines by default", () => {
+    const description = "Where:\n\n\nIf you are coming to the run:";
+    expect(extractLocationFromDescription(description)).toBeUndefined();
+  });
+
+  it("drops a label typed twice", () => {
+    expect(extractLocationFromDescription("Where:\n\nWhere: Burger King", { venueBelowBlankLines: true })).toBe("Burger King");
+  });
+
+  it("drops a lead-in and a trailing prose clause", () => {
+    const description = "Where: Starting at Denny park, 100 Dexter Ave N and making our way through a carefully curated route that Cunty definitely scouted";
+    expect(extractLocationFromDescription(description)).toBe("Denny park, 100 Dexter Ave N");
+  });
+
+  it("keeps a capitalised 'and …ing' that is part of the name", () => {
+    expect(extractLocationFromDescription("Where: Fremont Bar and Brewing Co")).toBe("Fremont Bar and Brewing Co");
+  });
+});
+
+describe("buildRawEventFromGCalItem — venue under coordinate-only LOCATION (#3234)", () => {
+  it("takes the description venue and the street line under it", () => {
+    const event = buildRawEventFromGCalItem(
+      {
+        summary: "Brass Monkey H3#439 Save a Horse",
+        location: "30.101324811537269, -95.4894281666410269",
+        description: "Where:\n\n\n\nStart is Rothwood Park/Greenway Trailhead\n23110 Fox Hunt Dr, Spring, TX 77389\n\nHares: Somebody",
+        start: { dateTime: "2026-11-21T14:00:00-06:00" },
+        status: "confirmed",
+      },
+      { defaultKennelTag: "bmh3-tx" },
+    );
+    expect(event?.location).toBe("Rothwood Park/Greenway Trailhead");
+    expect(event?.locationStreet).toBe("23110 Fox Hunt Dr, Spring, TX 77389");
+  });
+
+  it("adds no street when LOCATION is a real address", () => {
+    const event = buildRawEventFromGCalItem(
+      {
+        summary: "Brass Monkey H3#438",
+        location: "3419 Royal Oaks Dr, Spring, TX 77380",
+        description: "Where: Royal Oaks\n3419 Royal Oaks Dr, Spring, TX 77380",
+        start: { dateTime: "2026-11-07T14:00:00-06:00" },
+        status: "confirmed",
+      },
+      { defaultKennelTag: "bmh3-tx" },
+    );
+    expect(event?.locationStreet).toBeUndefined();
+  });
+});
+
+describe("buildRawEventFromGCalItem — descriptionTitleLabel (#3309)", () => {
+  const config = { defaultKennelTag: "ch3", descriptionTitleLabel: "Event" };
+  const build = (summary: string, description: string) => buildRawEventFromGCalItem(
+    { summary, description, start: { dateTime: "2026-02-01T14:00:00-06:00" }, status: "confirmed" },
+    config,
+  );
+
+  it("titles a summary that is only the kennel's name from the labelled line", () => {
+    expect(build("Chicago H3", "What: Chicago HHH No. 2571\nEvent: Snow Hash 18")?.title).toBe("Snow Hash 18");
+    expect(build("Full Moon H3", "Event: Horn-E turns 86! Again!")?.title).toBe("Horn-E turns 86! Again!");
+  });
+
+  it("leaves a summary that names the trail", () => {
+    expect(build("Chicago H3: Another Year Wrangled", "Event: Bottom Wrangler's birthday")?.title).toBe("Chicago H3: Another Year Wrangled");
+  });
+
+  it("never reads the label without the option", () => {
+    const event = buildRawEventFromGCalItem(
+      { summary: "Chicago H3", description: "Event: Snow Hash 18", start: { dateTime: "2026-02-01T14:00:00-06:00" }, status: "confirmed" },
+      { defaultKennelTag: "ch3" },
+    );
+    expect(event?.title).not.toBe("Snow Hash 18");
+  });
+});
+
+describe("buildRawEventFromGCalItem — run-number parenthetical (#3353)", () => {
+  it("strips '(Trail #130-131 )' from the title without taking it as hares", () => {
+    const event = buildRawEventFromGCalItem(
+      { summary: "COH3 Campout! (Trail #130-131 )", start: { date: "2026-09-11" }, end: { date: "2026-09-14" }, status: "confirmed" },
+      { defaultKennelTag: "coh3", includeAllDayEvents: true },
+    );
+    expect(event?.title).toBe("COH3 Campout!");
+    expect(event?.runNumber).toBe(130);
+    expect(event?.hares).toBeUndefined();
   });
 });
