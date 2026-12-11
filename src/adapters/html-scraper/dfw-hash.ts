@@ -892,11 +892,12 @@ class DFWWalk {
     for (const { day, year, url } of this.multiDays) {
       try {
         const html = await this.fetchPage(day.url);
-        for (const e of extractDFWMultiEvents(cheerio.load(html), day, year, url)) {
-          if (known.has(e.detailUrl)) continue;
-          known.add(e.detailUrl);
-          this.events.push(e);
-        }
+        // Filter the day as a batch, then record it: events within one day
+        // page are all kept, as before.
+        const fresh = extractDFWMultiEvents(cheerio.load(html), day, year, url)
+          .filter((e) => !known.has(e.detailUrl));
+        for (const e of fresh) known.add(e.detailUrl);
+        this.events.push(...fresh);
       } catch (err) {
         // A Dallas run missing from one scrape would be cancelled by reconcile,
         // so a failed day page fails the scrape (errors[] skips reconcile).
