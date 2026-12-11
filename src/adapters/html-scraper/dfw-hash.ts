@@ -67,14 +67,20 @@ interface DFWEventWithDetail {
  * The DFW calendar nests a <table class="inner"> inside each <td class="day">:
  *   - Normal days: <td class="dom">N</td>
  *   - Holiday days: <td class="holiday"><span class="tag">Label</span>N</td>
+ *   - Event weeks:  <td class="blue_bar"><span class="tag">EOP #6</span>N</td>
  *
  * Falls back to scanning for the first standalone number in cell text.
  */
 function extractDayNumber($cell: Cheerio<AnyNode>, _$: CheerioAPI): number | undefined {
-  const domCell = $cell.find("td.dom, td.holiday");
+  // The day number sits in the inner table's first cell, after an optional
+  // label tag. Its class varies (dom, holiday, blue_bar for event weeks like
+  // "EOP #6"), so read that cell without the tag rather than by class: the
+  // number fallback below read "EOP #6 26" as the 6th (#3440).
+  const domCell = $cell.find("table.inner tr").first().children("td").first().clone();
+  domCell.find("span.tag").remove();
   if (domCell.length > 0) {
     const domText = domCell.text().trim();
-    const domMatch = domText.match(/(\d{1,2})/);
+    const domMatch = /^(\d{1,2})$/.exec(domText);
     if (domMatch) {
       const day = parseInt(domMatch[1], 10);
       if (day >= 1 && day <= 31) return day;

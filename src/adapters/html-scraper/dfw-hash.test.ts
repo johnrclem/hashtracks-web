@@ -1099,3 +1099,14 @@ describe("hash cash payment links (#3442)", () => {
     expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$7.00 cash - Zelle 555-0100");
   });
 });
+
+describe("event-week day cells (#3440)", () => {
+  it("reads the day from a blue_bar cell, not the number in its tag", () => {
+    const html = `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>
+      <td class="day"><table class="inner" id="j526"><tr><td class="blue_bar"><span class="tag">EOP #6</span>26</td></tr>
+      <tr><td class="event"><a href="event.php?month=6&day=26&year=2027&no=1"><img src="dallas.png" width="130px" /></a></td></tr></table></td>
+    </tr></table>`;
+    const { events } = extractDFWEvents(cheerio.load(html), 2027, 5, "grid");
+    expect(events.map((e) => e.event.date)).toEqual(["2027-06-26"]);
+  });
+});
