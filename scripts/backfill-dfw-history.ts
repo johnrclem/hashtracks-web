@@ -28,6 +28,11 @@
  *   BACKFILL_MONTHS=24 (default)  Months back from today to walk
  *   BACKFILL_PROBE_DAYS=730 (default)  Days back to probe via direct event.php URLs
  *   BACKFILL_PROBE=0  Disable phase 2 (calendar grid only)
+ *
+ * Targeted mode (#3440): BACKFILL_DATES=2026-05-30,2026-06-13 BACKFILL_KENNEL=dh3-tx
+ *   reads event.php no=1..4 for each listed date instead of walking the grid,
+ *   and keeps only that kennel's numbered runs. Use it to fill known gaps
+ *   (multi-event days, event-week cells) without re-feeding every past row.
  */
 
 import "dotenv/config";
@@ -197,8 +202,43 @@ function probeDates(daysBack: number): { year: number; month: number; day: numbe
   return targets;
 }
 
-function probeUrl(year: number, month1: number, day: number): string {
-  return `http://www.dfwhhh.org/calendar/${year}/event.php?month=${month1}&day=${day}&year=${year}&no=1`;
+function probeUrl(year: number, month1: number, day: number, no = 1): string {
+  return `http://www.dfwhhh.org/calendar/${year}/event.php?month=${month1}&day=${day}&year=${year}&no=${no}`;
+}
+
+/** Targeted mode: one kennel's numbered runs on the listed dates (event.php no=1..4). */
+async function fetchTargeted(dates: string[], kennel: string): Promise<RawEventData[]> {
+  const out: RawEventData[] = [];
+  for (const date of dates) {
+    const [year, month, day] = date.split("-").map(Number);
+    for (let no = 1; no <= 4; no++) {
+      const url = probeUrl(year, month, day, no);
+      const html = await fetchHtml(url);
+      if (!html) {
+        console.warn(`  ${date} no=${no}: fetch failed`);
+        continue;
+      }
+      const $ = cheerio.load(html);
+      const detail = parseDFWDetailPage($);
+      if (detectKennelFromHeadings($) !== kennel || detail.date !== date || detail.runNumber === undefined) continue;
+      console.log(`  ${date} no=${no}: #${detail.runNumber} ${detail.startTime ?? "—"} ${detail.location ?? "—"}`);
+      out.push({
+        date,
+        kennelTags: [kennel],
+        sourceUrl: url,
+        runNumber: detail.runNumber,
+        // No title: the page heading is the kennel name ("Dallas Hash"), and
+        // it would replace a run's real name ("Pink Dress Run") on restore.
+        ...(detail.startTime && { startTime: detail.startTime }),
+        ...(detail.location && { location: detail.location }),
+        ...(detail.hares && { hares: detail.hares }),
+        ...(detail.description && { description: detail.description }),
+        ...(detail.cost && { cost: detail.cost }),
+      });
+      break;
+    }
+  }
+  return out;
 }
 
 async function probeDate(
@@ -232,6 +272,13 @@ async function probeDate(
 }
 
 async function fetchAllEvents(): Promise<RawEventData[]> {
+  const targetDates = process.env.BACKFILL_DATES?.split(",").map((d) => d.trim()).filter(Boolean);
+  if (targetDates?.length) {
+    const kennel = process.env.BACKFILL_KENNEL;
+    if (!kennel) throw new Error("BACKFILL_DATES needs BACKFILL_KENNEL");
+    console.log(`Targeted: ${kennel} on ${targetDates.length} dates`);
+    return fetchTargeted(targetDates, kennel);
+  }
   const months = parseInt(process.env.BACKFILL_MONTHS ?? "24", 10);
   const probeDays = parseInt(process.env.BACKFILL_PROBE_DAYS ?? "730", 10);
   const probeEnabled = process.env.BACKFILL_PROBE !== "0";
