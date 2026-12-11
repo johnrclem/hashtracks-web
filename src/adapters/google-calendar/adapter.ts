@@ -552,6 +552,12 @@ const START_LEAD_IN_RE = /^start(?:ing)?\s+(?:is\s+(?:at\s+)?|at\s+)/i;
 const STREET_LINE_RE = /^\d+\s+[^,\n]+,/;
 const LOCATION_LINE_LABEL_RE = /^(?:where|location)\b/i;
 
+/** "Starting at <venue> and making our way…" → "<venue>". A venue with no lead-in is left whole. */
+function stripStartLeadIn(location: string): string {
+  if (!START_LEAD_IN_RE.test(location)) return location;
+  return location.replace(START_LEAD_IN_RE, "").replace(PROSE_TAIL_RE, "");
+}
+
 /** The street line directly under `venue` (read below a Where/Location label), if it looks like one. */
 function streetLineAfter(description: string, venue: string): string | undefined {
   const lines = description.split("\n").map((l) => l.trim());
@@ -904,10 +910,7 @@ export function extractLocationFromDescription(
   // #3157 BAH3 wraps the venue in directions: "Get thee to <venue>, park and hash",
   // or ": Get thee to Hawkins Rd in Crownsville MD, specifically" (doubled colon,
   // sentence carried on the next line).
-  location = location.replace(LEADING_COLON_RE, "").replace(REPEATED_LOCATION_LABEL_RE, "");
-  const leadIn = START_LEAD_IN_RE.test(location);
-  location = location.replace(START_LEAD_IN_RE, "");
-  if (leadIn) location = location.replace(PROSE_TAIL_RE, "");
+  location = stripStartLeadIn(location.replace(LEADING_COLON_RE, "").replace(REPEATED_LOCATION_LABEL_RE, ""));
   location = stripTimeClause(
     location
       .replace(GET_THEE_TO_RE, "")
@@ -1018,21 +1021,35 @@ export function extractTimeFromDescription(
  * decides, even when it is unreadable.
  */
 export function extractLooseTimeFromDescription(description: string): string | undefined {
-  for (const loose of description.matchAll(LOOSE_TIME_LABEL_RE)) {
-    const token = LOOSE_TIME_TOKEN_RE.exec(loose[1]);
-    if (token) return readUnambiguousTime(loose[1], token);
+  for (const line of description.split("\n")) {
+    const text = line.replace(LEADING_SYMBOLS_RE, "");
+    const label = LOOSE_TIME_LABEL_RE.exec(text);
+    if (!label) continue;
+    const rest = text.slice(label[0].length);
+    const token = firstTimeToken(rest);
+    if (token) return readUnambiguousTime(rest, token);
   }
   return AT_NOON_RE.test(description) ? "12:00" : undefined;
+}
+
+/** The first time token in `text` that does not continue a longer number ("Room 112am" has none). */
+function firstTimeToken(text: string): RegExpExecArray | undefined {
+  for (const token of text.matchAll(LOOSE_TIME_TOKEN_RE)) {
+    if (!DIGIT_RE.test(text.charAt(token.index - 1))) return token;
+  }
+  return undefined;
 }
 
 // #3287 / #3401 — all-day entries whose start sits in the body in shapes
 // TIME_LABEL_RE misses: a "Meet" / "Gather" label, an emoji in front of the
 // label ("⏰ Meet: 12:30 PM"), a bare hour ("Meet up at 2pm"), or a time with
-// no am/pm. The label must open its line; the time is read from the rest of it.
-const LOOSE_TIME_LABEL_RE = /^[^\p{L}\p{N}\n]*(?:Pack\s*Meets?|Circle|Time|Start|When|Chalk\s*Talk|Meet(?:\s+up)?|Gather(?:ing)?)\b([^\n]*)/gimu;
-// First time-shaped token on the line: "2pm" / "9:45am", a bare "HH:MM", or "noon".
-// The digits must not continue a longer number ("Room 112am" is not 00:00).
-const LOOSE_TIME_TOKEN_RE = /(?<!\d)(?:(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d{2}))|\bnoon\b/i;
+// no am/pm. The label must open its line (after any emoji or bullet); the time
+// is read from the rest of it.
+const LEADING_SYMBOLS_RE = /^[^\p{L}\p{N}]+/u;
+const LOOSE_TIME_LABEL_RE = /^(?:Pack\s*Meets?|Circle|Time|Start|When|Chalk\s*Talk|Meet(?:\s+up)?|Gather(?:ing)?)\b/i;
+// Time-shaped tokens on the line: "2pm" / "9:45am", a bare "HH:MM", or "noon".
+const LOOSE_TIME_TOKEN_RE = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d{2})|\bnoon\b/gi;
+const DIGIT_RE = /\d/;
 // A time range sharing one am/pm: "6-9pm", "6 to 10 PM".
 const LOOSE_TIME_RANGE_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(?:-|–|—|to)\s*(\d{1,2})(?::\d{2})?\s*([ap])\.?m\b/i;
 // #3292 "Trail Saturday at Noon."
