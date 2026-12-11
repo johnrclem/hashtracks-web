@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { parseCfh3Post, parseHarelineRow, parseHarelineTable } from "./cape-fear-h3";
+import { describe, it, expect, vi } from "vitest";
+import { CapeFearH3Adapter, parseCfh3Post, parseHarelineRow, parseHarelineTable } from "./cape-fear-h3";
 import * as cheerio from "cheerio";
 
 // Real post content from WordPress.com API (March 21 trail)
@@ -308,5 +308,38 @@ describe("parseHarelineTable — early January", () => {
     const html = `<table><tr><td>537</td><td>12-19</td><td>X</td></tr><tr><td>538</td><td>1-2</td><td>Y</td></tr></table>`;
     const events = parseHarelineTable(cheerio.load(html), 2027, SOURCE_URL, new Date("2027-01-05T12:00:00Z"));
     expect(events.map((e) => e.date)).toEqual(["2026-12-19", "2027-01-02"]);
+  });
+});
+
+describe("CapeFearH3Adapter.fetch — post paging", () => {
+  const post = (id: number) => ({ ID: id, date: "2026-11-01T12:00:00+00:00", title: "News", URL: `https://capefearh3.com/${id}`, content: "<p>No trail here</p>" });
+
+  async function run(postsPerPage: (page: number) => number) {
+    const mockModule = await import("../safe-fetch");
+    const urls: string[] = [];
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      urls.push(url);
+      if (!url.includes("public-api.wordpress.com")) return new Response("<table></table>") as never;
+      const page = Number(/[?&]page=(\d+)/.exec(url)?.[1]);
+      const n = postsPerPage(page);
+      return new Response(JSON.stringify({ posts: Array.from({ length: n }, (_, i) => post(page * 1000 + i)) })) as never;
+    });
+    const result = await new CapeFearH3Adapter().fetch({ id: "t" } as never, { days: 180 });
+    vi.restoreAllMocks();
+    return { result, urls };
+  }
+
+  it("asks for newest first and ends cleanly on a short page", async () => {
+    const { result, urls } = await run((page) => (page === 1 ? 100 : 3));
+    const listUrls = urls.filter((u) => u.includes("&page="));
+    expect(listUrls).toHaveLength(2);
+    expect(listUrls.every((u) => u.includes("order_by=date&order=DESC"))).toBe(true);
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
+  });
+
+  it("reports a stop reason when the page cap cuts the walk short", async () => {
+    const { result } = await run(() => 100);
+    expect(result.pagination?.kennelPagesStopReason).toMatch(/post cap reached/);
+    expect(result.diagnosticContext).toMatchObject({ kennelPagesStopReason: expect.stringMatching(/post cap/) });
   });
 });

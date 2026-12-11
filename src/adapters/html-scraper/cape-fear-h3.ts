@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, PaginationOutcome } from "../types";
 import { hasAnyErrors } from "../types";
 import { safeFetch } from "../safe-fetch";
 import { chronoParseDate, parse12HourTime, decodeEntities, isPlaceholder, buildDateWindow } from "../utils";
@@ -57,6 +57,8 @@ function extractFieldAfterLabel(
 
 /** How far before its publish date a post's event may fall (a late post or recap). */
 const POST_LOOKBACK_DAYS = 7;
+/** A weekday-corrected year must land within this many days of the post. */
+const WEEKDAY_FIX_MAX_DAYS = 120;
 
 /**
  * Parse a single Cape Fear H3 blog post body into partial RawEventData.
@@ -143,7 +145,7 @@ function fixYearByWeekday(date: string, text: string, published: Date): string {
     .map((y) => `${y}${date.slice(4)}`)
     .find((iso) => {
       const t = Date.parse(`${iso}T12:00:00Z`);
-      return !Number.isNaN(t) && weekday(iso) === want && Math.abs(t - published.getTime()) < 120 * 86_400_000;
+      return !Number.isNaN(t) && weekday(iso) === want && Math.abs(t - published.getTime()) < WEEKDAY_FIX_MAX_DAYS * 86_400_000;
     });
   return near ?? date;
 }
@@ -303,10 +305,15 @@ export class CapeFearH3Adapter implements SourceAdapter {
     const after = new Date(minDate.getTime() - POST_LOOKBACK_DAYS * 86_400_000).toISOString();
     const fetchStart = Date.now();
     const posts: WpComPost[] = [];
+    // Set when the page cap stops the walk with posts left: reconcile must not
+    // cancel runs from the older posts it never read.
+    let stopReason: string | null = null;
     for (let page = 1; page <= MAX_POST_PAGES; page++) {
+      // Newest first, asked for explicitly: the same-date dedup below keeps the latest post.
       const apiUrl =
         "https://public-api.wordpress.com/rest/v1.1/sites/capefearh3.com/posts/" +
-        `?number=${POSTS_PER_PAGE}&page=${page}&after=${encodeURIComponent(after)}&fields=ID,date,title,URL,content`;
+        `?number=${POSTS_PER_PAGE}&page=${page}&order_by=date&order=DESC` +
+        `&after=${encodeURIComponent(after)}&fields=ID,date,title,URL,content`;
       try {
         const response = await safeFetch(apiUrl, {
           headers: { Accept: "application/json" },
@@ -320,6 +327,7 @@ export class CapeFearH3Adapter implements SourceAdapter {
         const batch = data.posts ?? [];
         posts.push(...batch);
         if (batch.length < POSTS_PER_PAGE) break;
+        if (page === MAX_POST_PAGES) stopReason = `post cap reached (${MAX_POST_PAGES * POSTS_PER_PAGE} posts)`;
       } catch (err) {
         const message = `WordPress.com API fetch failed: ${err}`;
         errorDetails.fetch = [{ url: apiUrl, message }];
@@ -348,15 +356,16 @@ export class CapeFearH3Adapter implements SourceAdapter {
     }
 
     const harelineCount = await this.fetchHarelineUpcoming(events, errors);
-
-
     const fetchDurationMs = Date.now() - fetchStart;
+    const pagination: PaginationOutcome = { kennelPageFetchErrors: 0, kennelPagesStopReason: stopReason };
 
     return {
       events,
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
+      pagination,
       diagnosticContext: {
+        ...pagination,
         fetchMethod: "wordpress-com-api",
         postsFound: posts.length,
         blogEventsParsed: events.length - harelineCount,
