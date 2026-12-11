@@ -30,7 +30,7 @@ import { parseHrsTime, isPlaceholderCell } from "./legacy-frontpage-utils";
 
 const RUN_RE = /Herts\s*H\s*3\s*(\d{3,5})/i;
 /** "2250-52" and "2288/89" are weekends of several runs; the first number is the run. */
-const RUN_RANGE_RE = /^[-/]\d{1,2}\b/;
+const RUN_RANGE_RE = /^(?:-|\/)\d{1,2}\b/;
 const DATE_RE = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 /** "8th", "19th December", "Friday 10th": the first day-of-month in a text date. */
