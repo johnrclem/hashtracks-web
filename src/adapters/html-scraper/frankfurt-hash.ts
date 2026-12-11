@@ -198,6 +198,9 @@ export function extractHaresFromText(text: string): string | undefined {
   return value;
 }
 
+/** Past runs this recent also get their detail page read. */
+const RECENT_ENRICH_DAYS = 14;
+
 /** Cap the number of detail-page fetches per scrape so a long upcoming list can't fan out. */
 const MAX_ENRICH_PER_SCRAPE = 30;
 
@@ -215,17 +218,48 @@ function scopeToContent(html: string): string {
 }
 
 /**
- * Fetch the event detail page for events missing hares and enrich them in place.
- * JEM detail pages render hares in an h1/h2/h3 like "Hares: DOMs".
- * Only call this for upcoming events to keep the request count bounded.
+ * Template lines every FH3 detail page carries; a description of nothing else
+ * says nothing ("Hares: tba", "Hash Cash: pays for beer / drinks & snacks.").
  */
-export async function enrichFrankfurtHares(
+const BOILERPLATE_LINE_RE = /^(?:hares?\s*:\s*(?:tba|tbd|\?+)|hash\s?cash\s*:\s*pays for\b.*)$/i;
+
+/** Longest description kept from a detail page. */
+const MAX_DESCRIPTION_CHARS = 2000;
+
+/**
+ * The Description block of a JEM detail page (`itemprop="description"`), one
+ * line per paragraph, and the first "Hash Cash: €5,-" amount in it (#3314).
+ * Both undefined when the page has no Description block.
+ */
+export function extractFrankfurtDescription(html: string): { description?: string; cost?: string } {
+  const $ = cheerio.load(html);
+  const block = $('[itemprop="description"]').first();
+  if (!block.length) return {};
+  const text = stripHtmlTags(block.html() ?? "", "\n")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line && !BOILERPLATE_LINE_RE.test(line))
+    .join("\n");
+  const cost = /\bHash\s?cash\s*:\s*(€\s?\d+(?:[.,]\d{2}|,-)?)/i.exec(text)?.[1].replace(/\s+/g, "");
+  return {
+    description: text ? text.slice(0, MAX_DESCRIPTION_CHARS) : undefined,
+    cost,
+  };
+}
+
+/**
+ * Fetch the detail page of each upcoming event and enrich it in place: hares
+ * when the list had none ("Hares: DOMs" in an h1/h2/h3), plus the description
+ * and hash cash. Only call this for upcoming events to keep the request count
+ * bounded.
+ */
+export async function enrichFrankfurtDetails(
   events: RawEventData[],
 ): Promise<{ enriched: number; errors: string[] }> {
   const errors: string[] = [];
   let enriched = 0;
 
-  const toEnrich = events.filter((e) => e.sourceUrl && !e.hares).slice(0, MAX_ENRICH_PER_SCRAPE);
+  const toEnrich = events.filter((e) => e.sourceUrl).slice(0, MAX_ENRICH_PER_SCRAPE);
   if (toEnrich.length === 0) return { enriched: 0, errors: [] };
 
   const BATCH_SIZE = 5;
@@ -254,11 +288,12 @@ export async function enrichFrankfurtHares(
       // "Home" into the Hares regex's capture group) never reach
       // extractHaresFromText. Falls back to the full page when the JEM
       // template doesn't expose a recognized content wrapper. (#1228)
-      const hares = extractHaresFromText(scopeToContent(html));
-      if (hares) {
-        event.hares = hares;
-        enriched++;
-      }
+      const hares = event.hares ? undefined : extractHaresFromText(scopeToContent(html));
+      const { description, cost } = extractFrankfurtDescription(html);
+      if (hares) event.hares = hares;
+      if (description) event.description = description;
+      if (cost) event.cost = cost;
+      if (hares || description || cost) enriched++;
     }
   }
 
@@ -384,14 +419,19 @@ export class FrankfurtHashAdapter implements SourceAdapter {
     // Filter by date window
     const filteredEvents = allEvents.filter(isInWindow);
 
-    // Enrich upcoming events with hares from their detail pages. Best-effort — failures
+    // Enrich upcoming events from their detail pages (hares, description, hash cash). Best-effort — failures
     // are logged but never block the scrape, and the call is capped at MAX_ENRICH_PER_SCRAPE.
+    // Runs of the last two weeks too: the archive lists a run as soon as it
+    // has happened, before anyone looks it up (#3314: #2151, #2153).
     const upcomingUrls = new Set(
       upcoming.events.map((e) => e.sourceUrl).filter((u): u is string => !!u),
     );
-    const upcomingInWindow = filteredEvents.filter((e) => e.sourceUrl && upcomingUrls.has(e.sourceUrl));
+    const recentCutoff = new Date(Date.now() - RECENT_ENRICH_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const upcomingInWindow = filteredEvents.filter(
+      (e) => e.sourceUrl && (upcomingUrls.has(e.sourceUrl) || e.date >= recentCutoff),
+    );
     if (upcomingInWindow.length > 0) {
-      const enrichResult = await enrichFrankfurtHares(upcomingInWindow);
+      const enrichResult = await enrichFrankfurtDetails(upcomingInWindow);
       if (enrichResult.errors.length > 0) {
         console.warn("[frankfurt-hash] enrichment errors:", enrichResult.errors.slice(0, 3));
       }
