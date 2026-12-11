@@ -21,6 +21,7 @@ import type {
   RawEventData,
   ScrapeResult,
   ErrorDetails,
+  PaginationOutcome,
 } from "../types";
 import { hasAnyErrors } from "../types";
 import { safeFetch } from "../safe-fetch";
@@ -275,6 +276,9 @@ export function extractDFWMultiEvents(
     if (!kennelTag) return;
     const href = $link.attr("href") ?? "";
     const hares = $div.find("em").map((_k, em) => $(em).text().trim()).get().filter(Boolean).join(", ");
+    // "1:00 PM to 5:00 PM" → "13:00". The event page's time overrides it at
+    // enrichment; this one stands when that page fails.
+    const startTime = parse12HourTime($div.find(".time").text());
     const $name = $div.clone();
     $name.find(".time, a, em").remove();
     const title = $name.text().replace(/\s+/g, " ").trim();
@@ -285,11 +289,34 @@ export function extractDFWMultiEvents(
         sourceUrl,
         ...(title && { title }),
         ...(hares && { hares }),
+        ...(startTime && { startTime }),
       },
       detailUrl: href.startsWith("http") ? href : `${DFW_BASE_URL}/${year}/${href}`,
     });
   });
   return events;
+}
+
+/** Separators the cost text puts around "Pay Online:" ("$10.00 - Pay Online:"). */
+const COST_SEPARATOR_RE = /[\s,–—-]/;
+const PAY_ONLINE_RE = /Pay\s+Online\b/i;
+/** " -  - " left where a link sat between two separators. */
+const DOUBLED_SEPARATOR_RE = / [-–—] +([-–—]) /;
+
+/** The cost before "Pay Online" and its leading separators, or the text unchanged. */
+function cutAtPayOnline(text: string): string {
+  const at = text.search(PAY_ONLINE_RE);
+  if (at < 0) return text;
+  let end = at;
+  while (end > 0 && COST_SEPARATOR_RE.test(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/** "cash -  - Zelle" → "cash - Zelle", one pair at a time (no backtracking scan). */
+function collapseDoubledSeparators(text: string): string {
+  let out = text;
+  while (DOUBLED_SEPARATOR_RE.test(out)) out = out.replace(DOUBLED_SEPARATOR_RE, " $1 ");
+  return out;
 }
 
 /**
@@ -577,12 +604,9 @@ export function parseDFWDetailPage($: CheerioAPI): {
       // links lose their label only.
       const $cost = $h5Clone.clone();
       $cost.find("a").remove();
-      result.cost = stripHtmlTags($cost.html() ?? "", ", ")
-        .replace(/^[\s:,]+/, "")
-        .replace(/[\s,–—-]*Pay\s+Online\b[\s\S]*$/i, "")
-        // A link removed between two separators leaves "cash -  - Zelle".
-        .replace(/ [-–—](?: +[-–—])+ /g, " - ")
-        .trim();
+      result.cost = collapseDoubledSeparators(
+        cutAtPayOnline(stripHtmlTags($cost.html() ?? "", ", ").replace(/^[\s:,]+/, "")),
+      ).trim();
     } else if (label.startsWith("description:")) {
       // Prose, not an address: join source line breaks with spaces, not ", "
       // (#1769). The shared ", " separator injected "line1., , line2." comma
@@ -775,7 +799,8 @@ export class DFWHashAdapter implements SourceAdapter {
 
     // Multi-event days: the grid cell carries only a "2 Events Today" link (#3440).
     let multiFailed = 0;
-    for (const { day, year, url } of allMultiDays) {
+    for (const [i, { day, year, url }] of allMultiDays.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, DETAIL_BATCH_DELAY));
       try {
         const resp = await safeFetch(day.url, { headers: { "User-Agent": USER_AGENT } });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -849,13 +874,21 @@ export class DFWHashAdapter implements SourceAdapter {
     }
 
     const allEvents = allEventsWithDetail.map((e) => e.event);
+    // Month and day pages are the walk; a failed one means runs this scrape
+    // never saw, so reconcile must stay off (errors[] already does the same).
+    const pagination: PaginationOutcome = {
+      kennelPageFetchErrors: allErrorDetails.fetch?.length ?? 0,
+      kennelPagesStopReason: null,
+    };
 
     return {
       events: allEvents,
       errors: allErrors,
       structureHash,
       errorDetails: hasAnyErrors(allErrorDetails) ? allErrorDetails : undefined,
+      pagination,
       diagnosticContext: {
+        ...pagination,
         monthsFetched: months.length,
         multiDayPages: allMultiDays.length,
         multiDayPagesFailed: multiFailed,

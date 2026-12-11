@@ -1058,7 +1058,7 @@ describe("multi-event days (#3440)", () => {
     const events = extractDFWMultiEvents(cheerio.load(MULTI), { date: "2026-10-31", url: "m" }, 2026, "grid");
     expect(events).toEqual([
       {
-        event: { date: "2026-10-31", kennelTags: ["dh3-tx"], sourceUrl: "grid", title: "Thooper Theecret Anal Halloween Party", hares: "Fruity Pebbles" },
+        event: { date: "2026-10-31", kennelTags: ["dh3-tx"], sourceUrl: "grid", title: "Thooper Theecret Anal Halloween Party", hares: "Fruity Pebbles", startTime: "17:00" },
         detailUrl: "http://www.dfwhhh.org/calendar/2026/event.php?month=10&day=31&year=2026&no=2",
       },
     ]);
@@ -1073,12 +1073,30 @@ describe("multi-event days (#3440)", () => {
     });
     const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
     expect(result.errors).toEqual([]);
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
     expect(result.events.some((e) => e.title === "Thooper Theecret Anal Halloween Party" && e.startTime === "17:00")).toBe(true);
 
     spy.mockImplementation(async (url: string) =>
       (/\$\d{2}-\d{4}\.php$/.test(url) ? new Response(GRID_CELL) : new Response("down", { status: 503 })) as never);
     const failed = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
     expect(failed.errors.some((e) => e.includes("Multi-event page failed"))).toBe(true);
+    // One failed day page per month grid the mock serves.
+    const failedPages = failed.errors.length;
+    expect(failedPages).toBeGreaterThan(0);
+    expect(failed.pagination).toEqual({ kennelPageFetchErrors: failedPages, kennelPagesStopReason: null });
+    expect(failed.diagnosticContext).toMatchObject({ kennelPageFetchErrors: failedPages, kennelPagesStopReason: null });
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the day page's start time when the event page fails", async () => {
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (/\$\d{2}-\d{4}\.php$/.test(url)) return new Response(GRID_CELL) as never;
+      if (url.includes("multi.php")) return new Response(MULTI) as never;
+      return new Response("down", { status: 503 }) as never;
+    });
+    const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+    expect(result.events.find((e) => e.title === "Thooper Theecret Anal Halloween Party")?.startTime).toBe("17:00");
     vi.restoreAllMocks();
   });
 });
@@ -1092,6 +1110,13 @@ describe("hash cash payment links (#3442)", () => {
   it("drops plain-text payment buttons after 'Pay Online:'", () => {
     const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: Paypal $10</h5>`;
     expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$10.00");
+  });
+
+  it("leaves a cost without 'Pay Online' alone, and stays fast on long separator runs", () => {
+    const html = `<h5><em>Hash cash:</em> $5 - ${"-".repeat(20000)} x</h5>`;
+    const started = Date.now();
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toMatch(/^\$5 - -+ x$/);
+    expect(Date.now() - started).toBeLessThan(200);
   });
 
   it("keeps the text around a link in the middle", () => {
