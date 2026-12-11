@@ -2617,6 +2617,11 @@ describe("stripSentencePeriod (#3236)", () => {
 });
 
 describe("extractMeetupTrailType placeholders (#3278)", () => {
+  it("an emoji-only separator line doesn't push the hare label out of the first five lines", () => {
+    const desc = "Run #12\n🍺🍺🍺\nTheme: Ugly sweaters\n✨\nTime: 2 pm\nHares: Alice and Bob\nCost: $5";
+    expect(extractHaresFromMeetupDescription(desc)).toBe("Alice and Bob");
+  });
+
   it("trail type 'A to B.' loses its period", () => {
     expect(extractMeetupTrailType("Trail: A to B.")).toBe("A to B");
   });
@@ -2654,8 +2659,13 @@ describe("resolveVenue — street spelled two ways (#3345)", () => {
 });
 
 describe("location from the description when Meetup has no venue (#3272)", () => {
-  it("online meeting text is not a location", () => {
-    expect(extractMeetupDescriptionLocation("Location: Zoom (link below)")).toBeUndefined();
+  it.each(["Location: Zoom (link below)", "Location: Online", "Where: Virtual run, Google Meet link to follow"])(
+    "%j is not a location",
+    (desc) => expect(extractMeetupDescriptionLocation(desc)).toBeUndefined(),
+  );
+
+  it("keeps a venue whose name starts with Online", () => {
+    expect(extractMeetupDescriptionLocation("Location: Online Brewing Co")).toBe("Online Brewing Co");
   });
 
   const hallowzombween =

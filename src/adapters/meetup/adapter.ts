@@ -229,7 +229,10 @@ const ADDRESS_WORD_ABBREV: Readonly<Record<string, string>> = {
   mount: "mt", saint: "st", fort: "ft",
 };
 
-/** Lower-cased words of an address with dots dropped and common words abbreviated. */
+/**
+ * Lower-cased words of an address with dots dropped and common words abbreviated.
+ * A comparison key only: "saint" and "street" both become "st", so never show it.
+ */
 function addressKey(s: string): string {
   return s
     .toLowerCase()
@@ -936,6 +939,7 @@ export function extractMeetupTrailType(desc: string | undefined): string | null 
   if (/[$€£¥₩₹₽₪₫฿₱]/.test(raw)) return undefined;
   if (looksBledTogether(raw)) return undefined;
   // #3236: "Trail: A-to-A run." / "A to B." end a sentence, not a word.
+  // Not stripSentencePeriod: it would read the "B" of "A to B." as an initial.
   return raw.endsWith(".") && !raw.endsWith("..") ? raw.slice(0, -1).trimEnd() : raw;
 }
 
@@ -943,7 +947,8 @@ export function extractMeetupTrailType(desc: string | undefined): string | null 
 const ONLINE_VENUE_RE = /^online event$/i;
 const LOCATION_LABEL_RE = /^(?:location|where)\s*:(.*)$/i;
 const STREET_LINE_RE = /^\d+\s+[A-Za-z]/;
-const ONLINE_MEETING_RE = /\b(?:zoom|online|virtual|teams|google meet)\b/i;
+// A meeting link or "Online" alone, but not a venue named "Online Brewing Co".
+const ONLINE_MEETING_RE = /\b(?:zoom|google meet|microsoft teams|online (?:event|meeting|only)|virtual (?:event|meeting|run|hash))\b|^(?:online|virtual)$/i;
 
 /**
  * #3272: the "Location:" (or "Where:") line of a Meetup description, for events
