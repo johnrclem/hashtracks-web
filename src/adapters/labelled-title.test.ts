@@ -13,6 +13,8 @@ describe("labelledTitleFromDescription (#3306, #3309)", () => {
     ["Event: First available Sunday afternoon since finishing the 50 states and more", undefined],
     ["Special Event: Not this one", undefined],
     ["Events: not a label match", undefined],
+    ["Event: trail 3 of 4 in 7 days Hash Cash: $10", undefined],
+    ["Event: Whiskey Wednesday Hash #86", "Whiskey Wednesday Hash #86"],
   ])("%j → %j", (description, expected) => {
     expect(labelledTitleFromDescription(description, "Event")).toBe(expected);
   });
