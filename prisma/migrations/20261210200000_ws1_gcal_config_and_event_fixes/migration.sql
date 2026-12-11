@@ -13,6 +13,9 @@
 --      (prod: 112, 2018-12-03..2025-03-01). The real runs are on the Chicagoland calendar.
 --    * #3191: seven Mutha Rucker H3 quarterly management meetings.
 --    * #3308: one Chicagoland calendar entry that was not a run and has since been removed.
+--    Their RawEvents are deleted with them. That is a deliberate exception to the rule that a
+--    RawEvent is never changed, not a precedent: each one belongs to a deleted event and records a
+--    post or entry that was misdated or never a run.
 -- 4. Field fixes the scrape window or merge can't make:
 --    * #3309: 83 Chicagoland runs from before the 365-day scrape window whose title is only the
 --      kennel's name get the name on their "Event:" line, computed with the adapter's own rule
@@ -23,7 +26,9 @@
 --      are confirmed again. They are on the calendar, no admin cancelled them, no confirmed event
 --      shares their date, and they are now past the 365-day window, so no scrape can cancel them
 --      again. Hares come from the deployed adapter's output for each run (a 600-day fetch), with
---      the title reset the #3397 way when the title held the hare.
+--      the title reset the #3397 way when the title held the hare. "Capital Hash - Rambo" keeps
+--      its title and gets no hare, as the adapter does: its title-hare patterns read "CH - <hare>"
+--      and "CH3 - <hare>", not "Capital Hash - <hare>".
 --    * #3294: four Capital H3 runs whose location is "<run number> <hare>".
 --    * #3292: Cherry City's 2026-09-19 run keeps a 17:00 end from an earlier timed version.
 --    * #3290: the 2018-04-14 "Cherry City Dreamin'" run belongs to SalemH3, not Cherry City H3.
@@ -202,7 +207,8 @@ WHERE id IN ('cmqqcyu4s003604jynskdl115', 'cmqqcyu5n003804jy3oyk3kci', 'cmuqofk3
 UPDATE "Event" e
 SET status = 'CONFIRMED'::"EventStatus",
     "haresText" = COALESCE(e."haresText", v.hares),
-    title = CASE WHEN v.hares IS NULL THEN e.title ELSE 'Capital H3 Trail' END,
+    title = CASE WHEN v.hares IS NULL THEN e.title
+                 ELSE 'Capital H3 Trail' || COALESCE(' #' || e."runNumber", '') END,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
   ('cmnrlss68000804l88oqq9inx', 'Capital Hash - Rambo', NULL),

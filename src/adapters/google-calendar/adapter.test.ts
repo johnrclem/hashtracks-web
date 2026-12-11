@@ -7570,4 +7570,22 @@ describe("WA Hash — CUNTh run number on the description's first line (#3400)",
   it("reads the all-day run's time from the description (#3401)", () => {
     expect(build("CUNTh #86: Kenmore\n\nWhen: 18:30, 07 August 2025")?.startTime).toBe("18:30");
   });
+
+  // The custom runNumberPatterns replace the defaults for all thirteen kennels on this
+  // calendar; the other kennels' numbers come from the title, which these titles pin.
+  it.each([
+    ["PSH3 #1128 (Vashon-on III)", "psh3", 1128],
+    ["Tacoma H3 #792 Thankscumming", "th3-wa", 792],
+    ["SSH3 #196 Hashmas", "ssh3-wa", 196],
+  ])("still reads %j's run number from its title", (summary, kennelTag, runNumber) => {
+    const event = buildWithSeedConfig("WA Hash Google Calendar", {
+      summary,
+      description: "A men-only kennel that allows visiting women to attend.",
+      start: { dateTime: "2022-11-19T12:00:00-08:00" },
+      end: { dateTime: "2022-11-19T15:00:00-08:00" },
+      status: "confirmed",
+    });
+    expect(event?.kennelTags).toEqual([kennelTag]);
+    expect(event?.runNumber).toBe(runNumber);
+  });
 });
