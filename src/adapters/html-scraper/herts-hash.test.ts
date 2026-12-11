@@ -259,12 +259,12 @@ describe("parseHertsRow", () => {
     expect(event!.startTime).toBe("11:00");
   });
 
-  it("leaves TBC venue/address/postcode fields undefined (#2233)", () => {
+  it("clears TBC venue/address/postcode fields with null (#2233, #2986)", () => {
     const row = rows.find((r) => r.cells[0]?.includes("2233"))!;
     const event = parseHertsRow(row.cells, row.hrefs);
     expect(event).not.toBeNull();
-    expect(event!.location).toBeUndefined();
-    expect(event!.locationStreet).toBeUndefined();
+    expect(event!.location).toBeNull();
+    expect(event!.locationStreet).toBeNull();
   });
 
   it("skips the promo banner row and the <th> header row", () => {
@@ -332,10 +332,17 @@ describe("parseHertsRow — stacked venue and address lines (#2812)", () => {
     expect(event?.description).toBeNull();
   });
 
+  it("falls back to the street when only the venue is TBC, so the run still geocodes", () => {
+    const cells = [...base, "TBC", "47 Heath Road, Little Heath,\nPotter's Bar", "EN6 1LR"];
+    const event = parseHertsRow(cells, []);
+    expect(event?.location).toBe("47 Heath Road, Little Heath, Potter's Bar, EN6 1LR");
+    expect(event?.locationStreet).toBe("47 Heath Road, Little Heath, Potter's Bar, EN6 1LR");
+  });
+
   it("treats a comma note under an unknown venue as a note, not an address", () => {
     const cells = [...base, "TBC", "CAVEMAN TRAIL, DRESS AS A CAVEMAN\nTBC", ""];
     const event = parseHertsRow(cells, []);
-    expect(event?.locationStreet).toBeUndefined();
+    expect(event?.locationStreet).toBeNull();
     expect(event?.description).toBe("CAVEMAN TRAIL, DRESS AS A CAVEMAN");
   });
 
@@ -345,5 +352,51 @@ describe("parseHertsRow — stacked venue and address lines (#2812)", () => {
     expect(event?.location).toBe("The Queens Head");
     expect(event?.locationStreet).toBe("29b High Street/Basils Road, Stevenage, SG1 3AU");
     expect(event?.description).toBeNull();
+  });
+});
+
+describe("parseHertsRow — text dates, weekends, run typos, titles (#2987, #2988)", () => {
+  const rest = ["11:00Hrs", "TBC", "TBC", "TBC", ""];
+  const prev = { date: "2027-01-03", runNumber: 2249 };
+
+  it("reads a weekend with a text date as its first day and first run", () => {
+    const event = parseHertsRow(
+      ["Herts H 3 2250-52\nFULLY BOOKED!", "Friday 8th -Sunday 10th January", "19:00Hrs\n11:00Hrs", "TBC", "The Riverside House Hotel", "17 Mill Street, Mildenhall", "IP28 7DP"],
+      [],
+      prev,
+    );
+    expect(event).toMatchObject({ date: "2027-01-08", runNumber: 2250, startTime: "19:00", location: "The Riverside House Hotel" });
+    expect(event?.title).toBeUndefined(); // "FULLY BOOKED!" is a status, not a name
+  });
+
+  it("reads 'Sat 6th February' in the year after the previous row", () => {
+    const event = parseHertsRow(["Herts H 3 2256\nGispert Memorial Trail", "Sat 6th February", "Noon", ...rest.slice(1)], [], { date: "2027-01-31", runNumber: 2255 });
+    expect(event).toMatchObject({ date: "2027-02-06", runNumber: 2256, title: "Gispert Memorial Trail", startTime: "12:00" });
+  });
+
+  it("takes the previous row's month for a date with no month", () => {
+    const event = parseHertsRow(["Herts H 3 2288/89", "Friday 10th\nSunday 12th", ...rest], [], { date: "2027-09-06", runNumber: 2287 });
+    expect(event).toMatchObject({ date: "2027-09-10", runNumber: 2288 });
+  });
+
+  it("rolls a December text date's neighbour into January", () => {
+    const event = parseHertsRow(["Herts H 3 2250", "Friday 8th", ...rest], [], { date: "2026-12-28", runNumber: 2249 });
+    expect(event?.date).toBe("2027-01-08");
+  });
+
+  it("skips a text date with no row before it", () => {
+    expect(parseHertsRow(["Herts H 3 2250", "Friday 8th January", ...rest], [])).toBeNull();
+  });
+
+  it("reads '22567' after 2256 as 2257", () => {
+    const event = parseHertsRow(["Herts H 3 22567", "Sunday 07/02/27", ...rest], [], { date: "2027-02-06", runNumber: 2256 });
+    expect(event?.runNumber).toBe(2257);
+  });
+
+  it("uses the run name after the run number as the title", () => {
+    const event = parseHertsRow(["F.U.K Full Moon H 3 499 Herts H 3 2247 JOINT PUB CRAWL TRAIL", "Saturday\n19th December", "Noon", ...rest.slice(1)], [], { date: "2026-12-13", runNumber: 2246 });
+    expect(event).toMatchObject({ date: "2026-12-19", runNumber: 2247, title: "JOINT PUB CRAWL TRAIL" });
+    expect(parseHertsRow(["Herts H 3 2290\nLASCAUX\nCAVEMAN TRAIL!", "Sunday 12/09/27", ...rest], [])?.title).toBe("LASCAUX CAVEMAN TRAIL!");
+    expect(parseHertsRow(["Herts H 3 2254", "Sunday 24/01/27", ...rest], [])?.title).toBeUndefined();
   });
 });
