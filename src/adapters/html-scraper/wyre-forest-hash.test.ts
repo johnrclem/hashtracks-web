@@ -100,5 +100,7 @@ describe("parseWfRows — daytime runs (#3106, #3108)", () => {
   it("uses a time the daytime note writes", () => {
     const html = INDEX_DEC.replace("Daytime hash and a pint", "Daytime hash, 11am start, and a pint");
     expect(parseWfRows(cheerio.load(html), "u").find((r) => r.runNumber === 936)?.startTime).toBe("11:00");
+    const half = INDEX_DEC.replace("Daytime hash and a pint", "Daytime hash, 12:30pm, and a pint");
+    expect(parseWfRows(cheerio.load(half), "u").find((r) => r.runNumber === 936)?.startTime).toBe("12:30");
   });
 });

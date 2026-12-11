@@ -9,7 +9,7 @@ const THURSDAY_START = "19:00";
 /** A note that moves the run out of Thursday evening ("Daytime hash and a pint"). */
 const DAYTIME_NOTE_RE = /\b(?:day\s?time|morning|lunch\s?time|afternoon)\b/i;
 /** A clock time written in a note: "11am", "12:30pm". */
-const NOTE_TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b/i;
+const NOTE_TIME_RE = /\b(\d{1,2}):?(\d\d)?\s*([ap])\.?m\b/i;
 
 /**
  * Start time for a row. The page says every run is Thursday 7pm "unless
@@ -21,7 +21,8 @@ function rowStartTime(date: string, notes: string): string | null | undefined {
     const m = NOTE_TIME_RE.exec(notes);
     if (!m) return null;
     const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
-    return `${String(hour).padStart(2, "0")}:${m[2] ?? "00"}`;
+    // .at(): the minutes group is optional, and the type should say so.
+    return `${String(hour).padStart(2, "0")}:${m.at(2) ?? "00"}`;
   }
   return new Date(`${date}T12:00:00Z`).getUTCDay() === 4 ? THURSDAY_START : undefined;
 }
