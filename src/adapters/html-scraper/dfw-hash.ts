@@ -566,13 +566,16 @@ export function parseDFWDetailPage($: CheerioAPI): {
       // Verbatim — issue authors explicitly call this out (#1151). Use
       // rawValue (no run-collapsing) so payment instructions and embedded
       // separators are preserved as the source published them.
-      // Payment links ("Paypal $10", "QR Code") are buttons on the source, so
-      // their labels and the "Pay Online:" lead-in go (#3442).
+      // "Pay Online:" leads into payment buttons ("Paypal $10", "QR Code"),
+      // linked or plain text; the buttons and the lead-in go (#3442). Other
+      // links lose their label only.
       const $cost = $h5Clone.clone();
       $cost.find("a").remove();
       result.cost = stripHtmlTags($cost.html() ?? "", ", ")
         .replace(/^[\s:,]+/, "")
-        .replace(/[\s,–—-]*Pay\s+Online\s*:?[\s,]*$/i, "")
+        .replace(/[\s,–—-]*Pay\s+Online\b[\s\S]*$/i, "")
+        // A link removed between two separators leaves "cash -  - Zelle".
+        .replace(/ [-–—](?: +[-–—])+ /g, " - ")
         .trim();
     } else if (label.startsWith("description:")) {
       // Prose, not an address: join source line breaks with spaces, not ", "
@@ -630,6 +633,8 @@ export function parseDFWDetailPage($: CheerioAPI): {
 
 /** Concurrency limit for detail page fetches. */
 const DETAIL_CONCURRENCY = 3;
+/** Month pages fetched at once. */
+const MONTH_CONCURRENCY = 4;
 /** Delay between batches of detail page fetches (ms). */
 const DETAIL_BATCH_DELAY = 300;
 
@@ -707,9 +712,11 @@ export class DFWHashAdapter implements SourceAdapter {
 
     const fetchStart = Date.now();
 
-    // Fetch all months in the forward window concurrently
-    const results = await Promise.allSettled(
-      months.map(async ({ year, month }) => {
+    // Fetch the forward window's months a few at a time: all 13 at once made
+    // the slow DFW server time out (#3441).
+    const results: PromiseSettledResult<{ response: Response; html: string; url: string; year: number; month: number }>[] = [];
+    for (let i = 0; i < months.length; i += MONTH_CONCURRENCY) {
+      results.push(...await Promise.allSettled(months.slice(i, i + MONTH_CONCURRENCY).map(async ({ year, month }) => {
         const url = buildDFWMonthUrl(year, month);
         const response = await safeFetch(url, {
           headers: { "User-Agent": USER_AGENT },
@@ -718,8 +725,8 @@ export class DFWHashAdapter implements SourceAdapter {
         // read outside allSettled threw out of the adapter (#3441).
         const html = response.ok ? await response.text() : "";
         return { response, html, url, year, month };
-      }),
-    );
+      })));
+    }
 
     const allEventsWithDetail: DFWEventWithDetail[] = [];
     const allMultiDays: { day: DFWMultiDay; year: number; url: string }[] = [];

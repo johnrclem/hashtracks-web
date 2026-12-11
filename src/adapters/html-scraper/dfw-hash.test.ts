@@ -1088,4 +1088,14 @@ describe("hash cash payment links (#3442)", () => {
     const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: <A HREF="https://paypal.me/DallasH3DFW/10">Paypal $10</A> <a href="pay_ben.png">QR Code</a></h5>`;
     expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$10.00");
   });
+
+  it("drops plain-text payment buttons after 'Pay Online:'", () => {
+    const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: Paypal $10</h5>`;
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$10.00");
+  });
+
+  it("keeps the text around a link in the middle", () => {
+    const html = `<h5><em>Hash cash:</em> $7.00 cash - <a href="https://paypal.me/x">Paypal $7</a> - Zelle 555-0100</h5>`;
+    expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$7.00 cash - Zelle 555-0100");
+  });
 });
