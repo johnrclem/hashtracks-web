@@ -658,7 +658,10 @@ const DATE_RANGE_PAREN_RE = /\b\d{1,2}\s*\/\s*\d{1,2}\b/;
 // to hares. Joins the same global reject family as NON_NAME / ACRONYM / etc.
 // #2849 NOH3: "(parking lot)" is the same kind of venue note.
 const LOCATION_QUALIFIER_PAREN_RE = /\b(?:location|parking)\b/i;
-// #3353 COH3: "Campout! (Trail #130-131 )" numbers the runs; it names no hare.
+// #3353 COH3: "Campout! (Trail #130-131 )" only numbers the runs, so it leaves the title.
+const RUN_NUMBERS_ONLY_PAREN_RE = /^(?:(?:trail|run|hash)s?\s+)?#\s*\d+(?:\s*[-–&,]\s*\d+)*$/i;
+// A "#N" never names a hare. A theme that carries one, "(Brewery Tour - District #1)" or
+// "(Joint Run with KFMH3 #505)", stays in the title.
 const RUN_NUMBER_PAREN_RE = /#\s*\d/;
 const MAX_HARE_PAREN_LENGTH = 40;
 
@@ -2129,7 +2132,7 @@ export function buildRawEventFromGCalItem(
       INSTRUCTIONAL_PAREN_RE.test(inner) ||
       DATE_RANGE_PAREN_RE.test(inner) ||
       LOCATION_QUALIFIER_PAREN_RE.test(inner) ||
-      RUN_NUMBER_PAREN_RE.test(inner) ||
+      RUN_NUMBERS_ONLY_PAREN_RE.test(inner) ||
       isEventTypeOrThemeParen(inner);
     // #1444 — three independent reject checks. NON_NAME catches descriptive
     // and status words; ACRONYM catches CTAs/units; isInitialsWordplay
@@ -2138,6 +2141,7 @@ export function buildRawEventFromGCalItem(
     // mixed-case — still pass through.
     const isNameLike =
       looksLikeHareName(inner) &&
+      !RUN_NUMBER_PAREN_RE.test(inner) &&
       !NON_NAME_PAREN_RE.test(inner) &&
       !RELATIVE_CLAUSE_PAREN_RE.test(inner) &&
       !ACRONYM_PAREN_RE.test(inner) &&
