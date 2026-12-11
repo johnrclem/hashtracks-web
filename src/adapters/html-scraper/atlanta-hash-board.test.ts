@@ -851,6 +851,24 @@ describe("extractEventFields — clock with no AM/PM (#3436)", () => {
 describe("AtlantaHashBoardAdapter — dateless non-trail topics (#3279)", () => {
   beforeEach(() => mockSafeFetch.mockReset());
 
+  it("reports a trail post whose post date can't be read, instead of dating it NaN", async () => {
+    const feed = `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry>
+    <title type="html"><![CDATA[Atlanta Hash (Saturdays) • Dawgy Style at Mason Mill Park]]></title>
+    <published>not a date</published>
+    <author><name><![CDATA[Headnurse]]></name></author>
+    <link href="https://board.atlantahash.com/viewtopic.php?p=1"/>
+    <category term="Atlanta Hash (Saturdays)" label="Atlanta Hash (Saturdays)"/>
+    <content type="html"><![CDATA[Start: Mason Mill Park<br>Time: Gather at 1:30 Hare out at 2:00 ish]]></content>
+  </entry></feed>`;
+    mockSafeFetch.mockResolvedValue(mockResponse({ ok: true, text: () => Promise.resolve(feed) }));
+    const source = { id: "s", url: "https://board.atlantahash.com", config: { forums: { "2": { kennelTag: "ah4", hashDay: "Saturday" } } } } as never;
+
+    const result = await new AtlantaHashBoardAdapter().fetch(source, { days: 90 });
+
+    expect(result.events).toEqual([]);
+    expect(result.errorDetails?.parse?.length).toBe(1);
+  });
+
   it("skips a charity appeal but keeps a dateless trail post", async () => {
     const entry = (title: string, body: string) => `<entry>
     <title type="html"><![CDATA[Atlanta Hash (Saturdays) • ${title}]]></title>
@@ -878,6 +896,28 @@ describe("AtlantaHashBoardAdapter — dateless non-trail topics (#3279)", () => 
 describe("extractEventDate — review follow-ups", () => {
   it("a Thanksgiving recap posted the day after stays on that Thanksgiving", () => {
     expect(extractEventDate("Atlanta Hash (Saturdays) • Half Bandit Thanksgiving pics", "", "2026-11-27T15:00:00Z", "Saturday")).toBe("2026-11-26");
+  });
+
+  it("keeps a written two-digit year in day-month-year form", () => {
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Campout", "When: 18 Sep 27", "2026-12-01T10:00:00Z", "Saturday")).toBe("2027-09-18");
+  });
+
+  it("does not take a four-digit clock time for a written year", () => {
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Trail", "When: Sat. Mar. 28, gather 1930", "2026-05-22T10:00:00Z", "Saturday")).toBe("2026-03-28");
+  });
+
+  it("puts a weekday of Thanksgiving week on that day, not the Thursday", () => {
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Saturday after Thanksgiving Trail", "", "2026-11-20T10:00:00Z", "Saturday")).toBe("2026-11-28");
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Black Friday Thanksgiving Hash", "", "2026-11-20T10:00:00Z", "Saturday")).toBe("2026-11-27");
+  });
+
+  it("leaves a pre-Thanksgiving run to the hash day", () => {
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Pre-Thanksgiving Hash", "", "2026-11-18T10:00:00Z", "Saturday")).toBe("2026-11-21");
+  });
+
+  it("an early-December recap stays on that Thanksgiving; a late-December post means next year's", () => {
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Half Bandit Thanksgiving pics", "", "2026-12-03T15:00:00Z", "Saturday")).toBe("2026-11-26");
+    expect(extractEventDate("Atlanta Hash (Saturdays) • Half Bandit Thanksgiving", "", "2026-12-31T15:00:00Z", "Saturday")).toBe("2027-11-25");
   });
 
   it("never rolls Feb 29 back into a year without one", () => {

@@ -105,11 +105,7 @@ export function extractEventDate(
   postDate: string,
   hashDay: string,
 ): string | null {
-  const explicit = extractExplicitEventDate(title, body, postDate);
-  if (explicit) return explicit;
-  const refDate = new Date(postDate);
-  if (Number.isNaN(refDate.getTime())) return null;
-  return inferDateFromHashDay(refDate, hashDay);
+  return extractExplicitEventDate(title, body, postDate) ?? inferDateFromHashDay(new Date(postDate), hashDay);
 }
 
 /** A date the post states (body, title or holiday); null when only the hash day could place it. */
@@ -142,9 +138,13 @@ export function extractExplicitEventDate(
   // ("XXVII 1/2 Bandit", #3148: read as Jan 2) that confuse chrono-node.
   titleClean = titleClean.replace(/#\d+/g, "").replace(/\b([IVXLC]+|\d+) 1\/2\b/gi, "$1").trim();
   // A Thanksgiving run with no written date (#3148). Checked before chrono,
-  // which reads "Thanksgiving Morning!" as tomorrow morning.
-  const thanksgiving = /\bThanksgiving\b/i.test(titleClean) && !/\d/.test(titleClean);
-  if (thanksgiving) return thanksgivingAfter(refDate);
+  // which reads "Thanksgiving Morning!" as tomorrow morning. "Saturday after
+  // Thanksgiving" or "Black Friday" is that day of Thanksgiving week; "Pre-",
+  // "Post-" and "Thanksgiving Eve" are other days, left to chrono.
+  if (/\bThanksgiving\b/i.test(titleClean) && !/\d/.test(titleClean) && !NOT_THANKSGIVING_DAY_RE.test(titleClean)) {
+    const weekday = WEEK_AFTER_DAY_RE.exec(titleClean)?.[1].toLowerCase();
+    return thanksgivingAfter(refDate, weekday ? (WEEKDAY_STEMS.indexOf(weekday) + 3) % 7 : 0);
+  }
   const titleParsed = parseNearPost(titleClean, refDate);
   if (titleParsed) return titleParsed;
 
@@ -155,6 +155,12 @@ export function extractExplicitEventDate(
 
 /** Days past the post date beyond which a year-less date means last year's, not next year's. */
 const MAX_FORWARD_DAYS = 183;
+/** Days after Thanksgiving before a post's "Thanksgiving" means next year's. */
+const THANKSGIVING_RECAP_DAYS = 30;
+const NOT_THANKSGIVING_DAY_RE = /\b(?:before|pre|post)[\s-]*Thanksgiving\b|\bThanksgiving\s+Eve\b/i;
+/** Weekday stems from Sunday; Thursday is left out, being Thanksgiving itself. */
+const WEEKDAY_STEMS = ["sun", "mon", "tues", "wednes", "thurs", "fri", "satur"];
+const WEEK_AFTER_DAY_RE = /\b(sun|mon|tues|wednes|fri|satur)day\b/i;
 
 /**
  * chrono with forwardDate, except a year-less date more than ~6 months past
@@ -163,7 +169,7 @@ const MAX_FORWARD_DAYS = 183;
  */
 function parseNearPost(text: string, refDate: Date): string | null {
   const parsed = chronoParseDate(text, "en-US", refDate, { forwardDate: true });
-  if (!parsed || /\b\d{4}\b|\d{1,2}\/\d{1,2}\/\d{2}\b/.test(text)) return parsed;
+  if (!parsed || hasWrittenYear(text, refDate, parsed)) return parsed;
   const days = (Date.parse(`${parsed}T12:00:00Z`) - refDate.getTime()) / 86_400_000;
   if (days <= MAX_FORWARD_DAYS) return parsed;
   const earlier = `${Number(parsed.slice(0, 4)) - 1}${parsed.slice(4)}`;
@@ -172,21 +178,36 @@ function parseNearPost(text: string, refDate: Date): string | null {
 }
 
 /**
- * The fourth Thursday of November in the post's year: a recap posted the day
- * after is still that Thanksgiving. Only a post from December on means next year.
+ * True when the text states its year in any form chrono reads ("9/18/27",
+ * "18 Sep 27", "March 8, 2026"): read from a year earlier, it gives the same
+ * date. A year-less date moves with the reference year.
  */
-function thanksgivingAfter(refDate: Date): string {
-  let year = refDate.getUTCFullYear();
-  const dayOf = (y: number) => {
+function hasWrittenYear(text: string, refDate: Date, parsed: string): boolean {
+  const yearEarlier = new Date(refDate);
+  yearEarlier.setUTCFullYear(refDate.getUTCFullYear() - 1);
+  return chronoParseDate(text, "en-US", yearEarlier, { forwardDate: true }) === parsed;
+}
+
+/**
+ * The fourth Thursday of November in the post's year, plus `daysAfter` for a
+ * day of that week. A recap posted after it is still that Thanksgiving; only
+ * once it is a month past does a post mean next year's.
+ */
+function thanksgivingAfter(refDate: Date, daysAfter = 0): string {
+  const thanksgiving = (y: number) => {
     const first = new Date(Date.UTC(y, 10, 1)).getUTCDay();
-    return 1 + ((4 - first + 7) % 7) + 21;
+    return Date.UTC(y, 10, 1 + ((4 - first + 7) % 7) + 21, 12);
   };
-  if (refDate.getUTCMonth() === 11) year++;
-  return `${year}-11-${String(dayOf(year)).padStart(2, "0")}`;
+  const year = refDate.getUTCFullYear();
+  const past = (refDate.getTime() - thanksgiving(year)) / 86_400_000 > THANKSGIVING_RECAP_DAYS;
+  const day = thanksgiving(past ? year + 1 : year) + daysAfter * 86_400_000;
+  return new Date(day).toISOString().slice(0, 10);
 }
 
 /** Find the next occurrence of a named day of week on or after the reference date. */
 function inferDateFromHashDay(refDate: Date, hashDay: string): string | null {
+  // An unparseable post date gives no week to place the run in.
+  if (Number.isNaN(refDate.getTime())) return null;
   const dayMap: Record<string, number> = {
     sunday: 0, monday: 1, tuesday: 2, wednesday: 3,
     thursday: 4, friday: 5, saturday: 6,
@@ -347,7 +368,8 @@ function stripOutSuffix(value: string): string {
 
 /**
  * "Time: Gather at 1:30" with no AM/PM (#3436). Only the first clock on a
- * Time/Gather/Meet line, and only hours 1–6, which no hash means as night;
+ * Time/Gather/Meet line, and only hours 1–6, which no hash means as night
+ * (a dawn "6:30" would read 18:30; this board's runs are afternoons);
  * "7:00" or "12:30" stays blank rather than guess (blank beats wrong).
  */
 function afternoonClock(text: string): string | undefined {
