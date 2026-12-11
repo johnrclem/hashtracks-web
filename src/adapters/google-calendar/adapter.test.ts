@@ -7432,3 +7432,142 @@ describe("buildRawEventFromGCalItem — run-number parenthetical (#3353)", () =>
     expect(event?.hares).toBeUndefined();
   });
 });
+
+// ── Seeded GCal config rows (WS1 config batch) ──
+
+/** Build one event with a seeded source's config, patterns compiled as the scrape does. */
+function buildWithSeedConfig(sourceName: string, item: Parameters<typeof buildRawEventFromGCalItem>[0]) {
+  const { config, compiled } = seedGCal(sourceName);
+  return buildRawEventFromGCalItem(item, config, compiled);
+}
+
+describe("Chicagoland Hash Calendar — Event: line as title (#3309)", () => {
+  const item = (summary: string, description: string) => ({
+    summary,
+    description,
+    start: { dateTime: "2026-02-01T14:00:00-06:00" },
+    status: "confirmed",
+  });
+
+  it("titles a bare 'Chicago H3' run from its Event: line", () => {
+    const event = buildWithSeedConfig("Chicagoland Hash Calendar", item("Chicago H3", "What: Chicago HHH No. 2571\nEvent: Snow Hash 18\nHare: Somebody"));
+    expect(event?.title).toBe("Snow Hash 18");
+    expect(event?.runNumber).toBe(2571);
+    expect(event?.kennelTags).toEqual(["ch3"]);
+  });
+
+  it.each([
+    ["an empty Event: line", "What: Chicago HHH No. 2572\nEvent:\nFrom the hare:"],
+    ["a sentence", "Event: Trial is 3-4 miles with a walkers' trail. A to wherever."],
+    ["'Nope'", "Event: Nope"],
+  ])("keeps the summary title for %s", (_label, description) => {
+    expect(buildWithSeedConfig("Chicagoland Hash Calendar", item("Chicago H3", description))?.title).not.toMatch(/Trial|Nope|From the/);
+  });
+
+  it("leaves a summary that already names the trail", () => {
+    const event = buildWithSeedConfig("Chicagoland Hash Calendar", item("Chicago H3: Another Year Wrangled", "Event: Bottom Wrangler's birthday"));
+    expect(event?.title).toBe("Chicago H3: Another Year Wrangled");
+  });
+});
+
+describe("Mutha Rucker H3 — management meetings skipped (#3191)", () => {
+  it.each(["MRH3 Quarterly MisMan Meeting", "Quarterly MisManagement Meeting", "MM Quarterly meeting", "MRH3 MM Meeting"])("skips %j", (summary) => {
+    expect(buildWithSeedConfig("Mutha Rucker H3 Google Calendar", { summary, start: { dateTime: "2026-11-30T18:00:00-06:00" }, status: "confirmed" })).toBeNull();
+  });
+
+  it("keeps a run", () => {
+    expect(buildWithSeedConfig("Mutha Rucker H3 Google Calendar", { summary: "Hash 412 - Full Worm Moon", start: { dateTime: "2026-03-03T18:00:00-06:00" }, status: "confirmed" })).not.toBeNull();
+  });
+});
+
+describe("Denver H3 — run number without '#' (#3396)", () => {
+  it("reads 'DH3 1134: Hash of Lights 2026!'", () => {
+    const event = buildWithSeedConfig("Denver H3 Google Calendar", { summary: "DH3 1134: Hash of Lights 2026!", start: { dateTime: "2026-12-06T13:00:00-07:00" }, status: "confirmed" });
+    expect(event?.runNumber).toBe(1134);
+    expect(event?.kennelTags).toEqual(["dh3-co"]);
+  });
+
+  it("never reads a year after 'DH3' as a run number", () => {
+    const event = buildWithSeedConfig("Denver H3 Google Calendar", { summary: "DH3 2027 Kickoff", start: { dateTime: "2027-01-03T13:00:00-07:00" }, status: "confirmed" });
+    expect(event?.runNumber).not.toBe(2027);
+  });
+});
+
+describe("BMPH3 — 'Hare <name> is here to…' (#3433)", () => {
+  const build = (description: string) => buildWithSeedConfig("BMPH3 Google Calendar", {
+    summary: "BMPH3: Trail #2075 – Janneke Piss Trail!",
+    description,
+    start: { dateTime: "2026-12-12T15:00:00+01:00" },
+    status: "confirmed",
+  });
+
+  it.each([
+    ["Hare Rack of Lamb is here to help you chase off your hangover... and prepare for the next.", "Rack of Lamb"],
+    ["Hare Chorizo Lover reminds you that Christmas ain't over yet!", "Chorizo Lover"],
+    ["Hares:\nKilty as Charged & Trouble Brewing", "Kilty as Charged & Trouble Brewing"],
+    // An unknown verb leaves no end for the name within 40 characters: no hares, not a sentence.
+    ["Hare Rack of Lamb promises a lovely trail through the forest and beyond.", undefined],
+  ])("%j → %j", (description, hares) => {
+    expect(build(description)?.hares).toBe(hares);
+  });
+});
+
+describe("Central Oregon H3 — all-day campout (#3353)", () => {
+  it("admits the campout without taking its run numbers as hares", () => {
+    const event = buildWithSeedConfig("Central Oregon H3 Calendar", {
+      summary: "COH3 Campout! (Trail #130-131 )",
+      location: "Crescent Lake, Oregon 97733, USA",
+      start: { date: "2026-09-11" },
+      end: { date: "2026-09-14" },
+      status: "confirmed",
+    });
+    expect(event?.date).toBe("2026-09-11");
+    expect(event?.title).toBe("COH3 Campout!");
+    expect(event?.runNumber).toBe(130);
+    expect(event?.hares).toBeUndefined();
+  });
+});
+
+describe("DeMon H3 — hares named in a themeless title (#3407)", () => {
+  const build = (summary: string) => buildWithSeedConfig("DeMon H3 Google Calendar", { summary, start: { dateTime: "2026-12-28T18:30:00-05:00" }, status: "confirmed" });
+
+  it.each([
+    ["DeMon H3 #58 - A Girl Named Steve Haring", "A Girl Named Steve", "DeMon H3 #58"],
+    ["DeMon H3 #62 - Never Forget Haring (Tentative)", "Never Forget", "DeMon H3 #62"],
+  ])("%j → hares %j", (summary, hares, title) => {
+    const event = build(summary);
+    expect(event?.hares).toBe(hares);
+    expect(event?.title).toBe(title);
+  });
+
+  it("leaves a title without 'Haring' alone", () => {
+    const event = build("DeMon H3 #55 - The Pearl Necklace Hash");
+    expect(event?.title).toBe("DeMon H3 #55 - The Pearl Necklace Hash");
+    expect(event?.hares).toBeUndefined();
+  });
+});
+
+describe("WA Hash — CUNTh run number on the description's first line (#3400)", () => {
+  const build = (description: string) => buildWithSeedConfig("WA Hash Google Calendar", {
+    summary: "CUNTh H3 - Fenty Folds (Cougarican)",
+    description,
+    start: { date: "2025-08-07" },
+    end: { date: "2025-08-08" },
+    status: "confirmed",
+  });
+
+  it.each([
+    ["CUNTh #86: Kenmore Kenmore Kenmore\n\nWhen: 18:30, 07 August 2025", 86],
+    ["CunTH #87 - Goose Poop Loop\n\nWhen: Aug 21st 6:30 meet up", 87],
+  ])("%j → %i", (description, runNumber) => {
+    expect(build(description)?.runNumber).toBe(runNumber);
+  });
+
+  it("ignores a bare 'CUNTH #89' line", () => {
+    expect(build("CUNTH #89\n\nBeer Lover's hash")?.runNumber).toBeUndefined();
+  });
+
+  it("reads the all-day run's time from the description (#3401)", () => {
+    expect(build("CUNTh #86: Kenmore\n\nWhen: 18:30, 07 August 2025")?.startTime).toBe("18:30");
+  });
+});

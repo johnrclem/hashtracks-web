@@ -590,6 +590,9 @@ export const SOURCES = [
         // Back-fill matching events at scrape-post-pass time so each event
         // ends up with its own hare name.
         inlineHarelinePattern: { kennelTag: "4x2h4", blockHeader: "4x2 H4 Hareline:" },
+        // #3309: the summary is often only the kennel's name ("Chicago H3"); the
+        // trail's name is the description's "Event:" line ("Event: Snow Hash 18").
+        descriptionTitleLabel: "Event",
       },
       kennelCodes: ["ch3", "th3", "cfmh3", "fcmh3", "bdh3", "bmh3", "2ch3", "wwh3", "4x2h4", "rth3", "dlh3", "c2b3h4"],
     },
@@ -3570,6 +3573,9 @@ export const SOURCES = [
         // `COH3 <Theme> with <Hare1> & <Hare2>`. Capture is greedy + adapter
         // trims — avoids the lazy + trailing-`\s*$` ReDoS shape.
         titleHarePattern: String.raw`\bwith\s+(\S.*)`,
+        // #3353: the yearly campout ("COH3 Campout! (Trail #130-131 )") is an
+        // all-day, multi-day entry.
+        includeAllDayEvents: true,
       },
       kennelCodes: ["coh3"],
     },
@@ -3616,6 +3622,12 @@ export const SOURCES = [
         // ignored; covered by a regression test.)
         defaultTitles: { "hswtf-h3": "HSWTF Trail" },
         staleTitleAliases: { "hswtf-h3": ["HSWTFH3"] },
+        // #3400: CUNTh writes the run number on the description's first line when
+        // the title has none: "CUNTh #86: Kenmore…", "CunTH #87 - Goose Poop Loop".
+        // The ":" / "-" is required: a bare "CUNTH #89" line (Sep 4 2025) repeats
+        // the next run's number. This replaces the default description patterns for
+        // every kennel on the calendar; a 1,500-day replay lost no run number.
+        runNumberPatterns: [String.raw`^[ \t]*CUNTh[ \t]*#[ \t]*(\d{2,4})[ \t]*[:–—-]`],
       },
       kennelCodes: ["sh3-wa", "psh3", "nbh3-wa", "rch3-wa", "seamon-h3", "th3-wa", "ssh3-wa", "cunth3-wa", "taint-h3", "giggity-h3", "seh3-wa", "hswtf-h3", "leapyear-h3"],
     },
@@ -3787,6 +3799,9 @@ export const SOURCES = [
           [String.raw`^(?:Boulder H3|BH3)(?!\w)`, "bh3-co"],
           [String.raw`^(?:MiHiHuHa|MiHiHUHa|Mile High Humpin)\b`, "mihi-huha"],
         ],
+        // #3396: "DH3 1134: Hash of Lights 2026!" carries the run number without a "#".
+        // The separator is required so "DH3 2027 Kickoff" never reads a year as a run.
+        summaryRunNumberPatterns: [String.raw`^DH3\s+(\d{3,5})(?=\s*[:\-–—])`],
       },
       kennelCodes: ["dh3-co", "bh3-co", "mihi-huha"],
     },
@@ -3973,6 +3988,9 @@ export const SOURCES = [
           String.raw`(?:^|\n)\s*WHO\s*\(?(?:hares?)?\)?\s*:?\s*(.+)`,
           String.raw`(?:^|\n)[^\n\w]{0,8}(?:Hares?|Wolves)\s*[-–:]\s*(.+)`,
         ],
+        // #3407: before a run has a theme its title names the hares: "DeMon H3 #58 -
+        // A Girl Named Steve Haring", "#62 - Never Forget Haring (Tentative)".
+        titleHarePattern: String.raw`\s[-–]\s+(\S[^()]*?)\s+Haring\b(?:\s*\([^)]*\))?$`,
       },
       kennelCodes: ["demon-h3"],
     },
@@ -5203,6 +5221,15 @@ export const SOURCES = [
       config: {
         calendarId: "bmph3.onon@gmail.com",
         defaultKennelTag: "bmph3-be",
+        // #3433: besides "Hares:" lines, a post can open with "Hare Rack of Lamb is
+        // here to help…" or "Hare Chorizo Lover reminds you…". The name ends before
+        // the verb or at the sentence's end; a name that runs past 40 characters
+        // (an unknown verb) gives no hares. These replace the default hare patterns;
+        // the calendar uses no other shape ("Who:" and the like).
+        harePatterns: [
+          String.raw`(?:^|\n)[ \t]*Hares?[ \t]*:[ \t]*(.*)`,
+          String.raw`(?:^|\n)[ \t]*Hares?[ \t]+(?!(?:is|are|says?|will)\b)([A-Z*][^\n.!?,:]{0,40}?)(?=\s+(?:is|are|reminds?|says?|will|wants?|invites?|has|have)\b|[.!?](?:\s|$)|\n|$)`,
+        ],
       },
       kennelCodes: ["bmph3-be"],
     },
@@ -6383,6 +6410,9 @@ export const SOURCES = [
       config: {
         calendarId: "mutharuckerh3@gmail.com",
         defaultKennelTag: "mrh3",
+        // #3191: quarterly management meetings ("MRH3 Quarterly MisMan Meeting",
+        // "Quarterly MisManagement Meeting", "MM Quarterly meeting") are not runs.
+        skipPatterns: [String.raw`\b(?:MisMan(?:agement)?|MM)\b(?: Quarterly)? Meeting\b`],
       },
       kennelCodes: ["mrh3"],
     },

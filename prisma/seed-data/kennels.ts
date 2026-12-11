@@ -563,7 +563,12 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "bmh3", shortName: "Bushman H3", fullName: "Bushman Hash House Harriers", region: "Chicago, IL",
       website: "https://www.hhhinchicago.com",
+      facebookUrl: "https://www.facebook.com/groups/335697166557851/",
       contactEmail: "H3HornEH3@aol.com",
+      // #3388: Half-Mind listing #560 (first hash 2005-06-18; parent Chicago Full Moon H3).
+      foundedYear: 2005,
+      founder: "Horn-E",
+      parentKennelCode: "cfmh3",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "3rd Saturday afternoon",
       hashCash: "$5",
@@ -3324,7 +3329,7 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "demon-h3", shortName: "DeMon", fullName: "DeMon Hash House Harriers", region: "Detroit, MI",
       website: "https://demonh3.com",
       contactEmail: "demonhashhouseharriers@gmail.com",
-      logoUrl: "https://demonh3.com/DeMon_files/demon_logo.png",
+      logoUrl: "https://demonh3.com/assets/icons/apple-touch-icon.png", // #3409: the old /DeMon_files/ logo 404s
       scheduleDayOfWeek: "Monday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       hashCash: "$5", foundedYear: 2025,
       description: "Detroit's Monday evening hash — 'Detroit's Monday Kennel'.",
