@@ -159,10 +159,10 @@ function rawEventCreated(id: string): RawEventCreateReturn {
   return { id } as unknown as RawEventCreateReturn;
 }
 
-/** The `$queryRaw` call that looks up which sources' RawEvents carried which URL (#2909). */
+/** The `$queryRaw` call that looks up which sources' RawEvents carried which URL (#3486). */
 const isSourceUrlLookup = (strings: TemplateStringsArray) => strings.join("?").includes(`"rawData"->>'sourceUrl'`);
 
-/** Answer the #2909 URL-ownership lookup with these (sourceId, url) rows; every other `$queryRaw` gets []. */
+/** Answer the #3486 URL-ownership lookup with these (sourceId, url) rows; every other `$queryRaw` gets []. */
 function mockRawEventSourceUrls(rows: { sourceId: string; url: string }[]): void {
   vi.mocked(prisma.$queryRaw).mockImplementation(((strings: TemplateStringsArray) =>
     Promise.resolve(isSourceUrlLookup(strings) ? rows : [])) as never);
@@ -1602,6 +1602,8 @@ describe("double-header support", () => {
     expect(mockEventUpdate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ sourceUrl: "https://source-a.com/event" }),
     }));
+    // The decision went through the URL-ownership lookup for this event.
+    expect(sourceUrlLookups()).toEqual([["evt_1"]]);
     // Batched via end-of-loop createMany (Sentry JAVASCRIPT-NEXTJS-3 follow-up):
     // exactly one flush call carrying the alternate-source EventLink.
     expect(vi.mocked(prisma.eventLink.upsert)).not.toHaveBeenCalled();
@@ -1616,7 +1618,7 @@ describe("double-header support", () => {
     );
   });
 
-  describe("a post republished at a new URL (#2909)", () => {
+  describe("a post republished at a new URL (#3486)", () => {
     const OLD = "https://ofh3.example/2026/03/run-404.html";
     const NEW = "https://ofh3.example/2026/03/run-404-moved.html";
 

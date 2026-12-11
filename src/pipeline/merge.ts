@@ -2216,7 +2216,9 @@ async function repointSourceLink(eventId: string, sourceId: string, fromUrl: str
   try {
     await prisma.eventLink.updateMany({ where, data: { url: toUrl, label: getLabelForUrl(toUrl) } });
   } catch (err) {
-    if (!isUniqueConstraintViolation(err, ["eventId", "url"])) throw err;
+    // Gate on the code alone: `meta.target`'s shape drifts by engine (#1699), and
+    // an update that only changes `url` can only hit @@unique([eventId, url]).
+    if (!isUniqueConstraintViolation(err)) throw err;
     await prisma.eventLink.deleteMany({ where });
   }
 }
@@ -2251,7 +2253,7 @@ async function upsertCanonicalEvent(
 
     // Decided before the trust branch: the post's own URL replaces its dead
     // one whichever branch runs, so a lower-trust blog moving its post still
-    // fixes the event's link (#2909).
+    // fixes the event's link (#3486).
     const movedFrom = await detectSourceUrlMove(existingEvent, event, ctx);
     const replacesSourceUrl = movedFrom != null && movedFrom === existingEvent.sourceUrl;
 
@@ -2471,7 +2473,7 @@ async function upsertCanonicalEvent(
           dateUtc: updateDateUtc,
           timezone,
           // Preserve first source's URL; subsequent sources get EventLinks.
-          // A moved post replaces its own dead URL (#2909).
+          // A moved post replaces its own dead URL (#3486).
           sourceUrl: replacesSourceUrl ? event.sourceUrl : (existingEvent.sourceUrl ?? event.sourceUrl),
           trustLevel: ctx.trustLevel,
           // Write coords if resolved; clear them if the stored pin is stale (see stalePin).
@@ -2741,7 +2743,7 @@ async function upsertCanonicalEvent(
 
     // If this source provides a different sourceUrl, queue an EventLink for it.
     // Flushed with the rest of the batch via `eventLink.createMany` after the loop.
-    // A moved post instead replaces the URL it moved from (#2909).
+    // A moved post instead replaces the URL it moved from (#3486).
     if (movedFrom) {
       console.info(
         `[merge.source-url-move] eventId=${existingEvent.id} sourceId=${ctx.sourceId} ` +
