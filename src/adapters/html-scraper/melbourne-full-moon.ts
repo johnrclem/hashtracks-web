@@ -45,7 +45,7 @@ const NEXT_RUN_MAX_LINES = 25;
 
 const NEXT_RUN_RE = /^Next\s+Run\b[^#\d]*#?\s*(\d{1,4})?/i;
 /** "Run # 314", "Run No. 311", "Run 293", "RUN 283 – 26th May", "Full Moon Hash Run no 240" (#3446). */
-const RUN_HEADER_RE = /^(?:Full Moon Hash\s+)?Run\s*(?:No\.?|#)?\s*(\d{2,4})\b(.*)$/i;
+const RUN_HEADER_RE = /^(?:Full Moon Hash\s+)?Run\s*(?:(?:No\.?|#)\s*)?(\d{2,4})\b(.*)$/i;
 const END_OF_RUN_RE = /^About Us$/i;
 /** "20 December 2026", "27th September 2026", "16 th February 2025", "5 October, 2025". */
 const DATE_RE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:(?:st|nd|rd|th)\s+)?([A-Za-z]{3,9}),?\s+(20\d\d)\b/;
@@ -62,8 +62,12 @@ const START_AFTER_RE = /\bfor\s+(?:a\s+)?(\d.*)$/i;
 const FIELD_LABEL_RE = /\b(Date|Time|Hares?|Venue|Location|Run Site|On[- ]After|RSVP)\s*:/gi;
 /** The 2019 write-ups' form, at the start of a line: "Hares – Joan and Alan", "Location – Koomba Park". */
 const DASH_LABEL_RE = /^(Hares?|Venue|Location|Run Site)\s+[–—-]\s*(\S.*)$/i;
-/** Hares named without a colon: "Hares John …", "Hares are …", "The hares for this run are …" (#3448). */
-const HARES_SENTENCE_RE = /^(?:[Tt]he\s+)?[Hh]ares?(?:\s+for\s+this\s+run)?(?:\s+(?:are|is))?\s+([A-Z"“‘(].*?)(?:\.\s|\.?$)/;
+/** The opening of hares named without a colon: "Hares John …", "The hares for this run are …" (#3448). */
+const HARES_LEAD_RE = /^(?:[Tt]he\s+)?[Hh]ares?\s+/;
+/** Words between "Hares" and the names, dropped in this order. */
+const HARES_FILLERS = ["for this run ", "are ", "is "];
+/** A name starts with a capital, a quote or a bracket. */
+const NAME_START_RE = /^[A-Z"“‘(]/;
 /** A line about the hares ("Hares will supply bread"), never a venue. */
 const HARES_WORD_RE = /^(?:the\s+)?hares?\b/i;
 /** A subheading inside a write-up ("The Run"), never a venue. */
@@ -71,7 +75,9 @@ const SUBHEADING_RE = /^(?:the\s+)?(?:run|walk|circle|trail|on[- ]?after|run rep
 /** A venue named without a colon: "Location Private Property at 140 Monument Road" (#3448). */
 const LOCATION_WORD_RE = /^(?:Location|Venue)\s+([A-Z].*)$/;
 /** A street-directory reference after the venue: ", Melway 122 B9 .", " – Melway 103 C10.". */
-const MELWAY_RE = /[\s,.–—-]*\bMelways?\b.*$/i;
+const MELWAY_RE = /\bMelways?\b/i;
+/** Separators left before a removed Melway reference. */
+const VENUE_SEPARATORS = " \t,.–—-";
 /** The longest unlabelled line taken as a venue; longer lines are prose. */
 const VENUE_MAX_LENGTH = 100;
 const FUTURE_RUNS_RE = /^FUTURE FULL MOON RUNS$/i;
@@ -164,10 +170,29 @@ function fieldValue(value: string | undefined): string | null | undefined {
   return (kept?.endsWith(".") ? kept.slice(0, -1).trim() : kept) || null;
 }
 
+/** The venue without a Melway reference and the separators before it. */
+function stripMelway(venue: string): string {
+  let end = venue.search(MELWAY_RE);
+  if (end < 0) return venue;
+  while (end > 0 && VENUE_SEPARATORS.includes(venue[end - 1])) end--;
+  return venue.slice(0, end);
+}
+
+/** "The hares for this run are Nick & Lai Fun. Bring a plate." → "Nick & Lai Fun"; undefined for other lines. */
+function haresSentence(line: string): string | undefined {
+  const lead = HARES_LEAD_RE.exec(line);
+  if (!lead) return undefined;
+  let rest = line.slice(lead[0].length);
+  for (const filler of HARES_FILLERS) if (rest.startsWith(filler)) rest = rest.slice(filler.length);
+  if (!NAME_START_RE.test(rest)) return undefined;
+  const stop = rest.search(/\.(?:\s|$)/);
+  return (stop < 0 ? rest : rest.slice(0, stop)).trim();
+}
+
 /** Hares and venue of a run, from its fields. A street-directory reference leaves the venue. */
 function runPeople(fields: Partial<Record<FieldName, string>>): Pick<RawEventData, "hares" | "location"> {
   const hares = fieldValue(fields.hares);
-  const location = fieldValue(fields.location?.replace(MELWAY_RE, ""));
+  const location = fieldValue(fields.location === undefined ? undefined : stripMelway(fields.location));
   return {
     hares: hares ? (normalizeHaresField(hares) ?? null) : hares,
     location: location && DIRECTIONS_RE.test(location) ? null : location,
@@ -184,13 +209,13 @@ function readWriteUpFields(window: string[], dateLine: string | undefined): Part
   const fields = readFields(window);
   const afterDate = window.slice(dateLine ? window.indexOf(dateLine) + 1 : 1);
   for (const line of afterDate) {
-    const hares = HARES_SENTENCE_RE.exec(line)?.[1];
+    const hares = haresSentence(line);
     if (hares) {
       fields.hares ??= hares;
       continue;
     }
     if (fields.location || line.search(FIELD_LABEL_RE) >= 0 || DASH_LABEL_RE.test(line) || HARES_WORD_RE.test(line)) continue;
-    const venue = (LOCATION_WORD_RE.exec(line)?.[1] ?? line).replace(MELWAY_RE, "").trim();
+    const venue = stripMelway(LOCATION_WORD_RE.exec(line)?.[1] ?? line).trim();
     if (venue.length > VENUE_MAX_LENGTH) break;
     if (venue && !DIRECTIONS_RE.test(venue) && !SUBHEADING_RE.test(venue)) fields.location = venue;
   }
