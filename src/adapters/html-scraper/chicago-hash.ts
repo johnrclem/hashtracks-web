@@ -6,10 +6,10 @@ import type {
   RawEventData,
   ScrapeResult,
 } from "../types";
-import { chronoParseDate, googleMapsSearchUrl, isPlaceholder, WEEKDAY_NAMES } from "../utils";
+import { chronoParseDate, extractHashRunNumber, googleMapsSearchUrl, isPlaceholder, WEEKDAY_NAMES } from "../utils";
 import { labelValueAsTitle } from "../labelled-title";
 export { parseRunNumber, parseTimeString } from "./chicago-shared";
-import { parseRunNumber, parseTimeString, fetchWordPressBlogEvents } from "./chicago-shared";
+import { parseTimeString, fetchWordPressBlogEvents } from "./chicago-shared";
 
 const mapsUrl = googleMapsSearchUrl;
 
@@ -100,7 +100,7 @@ export function parseBodyFields(bodyText: string): {
 // WordPress post dates are set by hand to order the front page (a 2026 run
 // sits in a post dated 2019), so they never date a run. Posts without one
 // ("Welcome!", "*** PAST EVENTS ***", the Anthrax page) are not runs.
-const RUN_DATE_LINE_RE = /^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\s+[A-Za-z]+\.?\s+\d{1,2},?\s+\d{4}\b/i;
+const RUN_DATE_LINE_RE = /^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\s+[a-z]+\.?\s+\d{1,2},?\s+\d{4}\b/i;
 
 const BLOCK_ELEMENTS = "p, div, li, h1, h2, h3, h4, h5, h6";
 
@@ -121,10 +121,22 @@ function weekdayMatches(dateText: string, date: string): boolean {
   return WEEKDAY_NAMES[weekday] === new Date(`${date}T12:00:00Z`).getUTCDay();
 }
 
+/** The run's date and its whole date line, when the first date line's weekday agrees with its date. */
+function findRunDate(lines: string[]): { date: string; dateLine: string } | undefined {
+  for (const line of lines) {
+    const dateText = RUN_DATE_LINE_RE.exec(line)?.[0];
+    if (!dateText) continue;
+    const date = parseDateFromText(dateText);
+    return date && weekdayMatches(dateText, date) ? { date, dateLine: line } : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Parse a single WordPress article element into RawEventData. Returns null
- * for anything that is not a dated run post: no title, no run number, no run
- * date line, or a date line whose weekday disagrees with its date.
+ * for anything that is not a dated run post: no title, no run date line, a
+ * date line whose weekday disagrees with its date, or neither a run number
+ * in the heading nor a Hare / Venue line in the body.
  */
 export function parseArticle(
   $: CheerioAPI,
@@ -136,21 +148,10 @@ export function parseArticle(
   const titleText = titleEl.text().trim();
   if (!titleText) return null;
 
-  const runNumber = parseRunNumber(titleText);
-  if (runNumber === null) return null;
-
   const lines = contentLines($, $article);
-  let dateLine: string | undefined;
-  let dateText: string | undefined;
-  for (const line of lines) {
-    dateText = RUN_DATE_LINE_RE.exec(line)?.[0];
-    if (dateText) {
-      dateLine = line;
-      break;
-    }
-  }
-  const date = dateText ? parseDateFromText(dateText) : null;
-  if (!dateLine || !dateText || !date || !weekdayMatches(dateText, date)) return null;
+  const runDate = findRunDate(lines);
+  if (!runDate) return null;
+  const { date, dateLine } = runDate;
 
   // Source URL from title link or article permalink
   const titleHref = titleEl.attr("href") ?? titleEl.find("a").attr("href");
@@ -160,6 +161,11 @@ export function parseArticle(
 
   // Parse body content for labeled fields, one line per paragraph or <br>
   const fields = parseBodyFields(lines.join("\n"));
+
+  // A dated post with a Hare or Venue line is a run even when its heading lost
+  // the "#N" ("CH3 2630"); "Welcome!" and the Anthrax page have neither.
+  const runNumber = extractHashRunNumber(titleText);
+  if (runNumber === undefined && fields.hares === undefined && fields.location === undefined) return null;
 
   // Look for Google Maps links in the article
   let locationUrl: string | undefined;
@@ -201,10 +207,11 @@ export function parseArticle(
   };
 }
 
-// Stands in for a post that is not a run (no run number in its heading). The
-// shared page loop reports a null as a parse error, so such posts come back as
-// this marker and fetch() drops them, listing their headings. A numbered post
-// that fails to parse stays a null: a parse error, never a silent skip.
+// Stands in for a post that is not a run (no run number in its heading, and no
+// dated body with a Hare or Venue line). The shared page loop reports a null as
+// a parse error, so such posts come back as this marker and fetch() drops them,
+// listing their headings in diagnosticContext.skippedPosts. A numbered post that
+// fails to parse stays a null: a parse error, never a silent skip.
 const NOT_A_RUN: RawEventData = Object.freeze({ date: "", kennelTags: [] });
 
 /**
@@ -231,7 +238,7 @@ export class ChicagoHashAdapter implements SourceAdapter {
         const event = parseArticle($, $article, baseUrl);
         if (event) return event;
         const heading = $article.find(".entry-title, h2").first().text().trim();
-        if (parseRunNumber(heading) !== null) return null;
+        if (extractHashRunNumber(heading) !== undefined) return null;
         skippedPosts.push(heading.slice(0, 80));
         return NOT_A_RUN;
       },
@@ -241,9 +248,8 @@ export class ChicagoHashAdapter implements SourceAdapter {
     return {
       ...result,
       events,
-      diagnosticContext: result.diagnosticContext
-        ? { ...result.diagnosticContext, eventsParsed: events.length, skippedPosts }
-        : undefined,
+      // Always present, so a first-page fetch error still reports what was skipped.
+      diagnosticContext: { ...result.diagnosticContext, eventsParsed: events.length, skippedPosts },
     };
   }
 }

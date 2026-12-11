@@ -308,6 +308,27 @@ describe("parseArticle", () => {
     expect(event?.location).toBe("Otto’s");
   });
 
+  const parseOne = (heading: string, body: string) => {
+    const $one = cheerio.load(runArticle(12, "x/post", heading, "2019-01-01T10:00:00-06:00", body));
+    return parseArticle($one, $one("article").first(), "https://chicagohash.org/");
+  };
+
+  it("keeps a dated run whose heading lost its '#'", () => {
+    const event = parseOne("CH3 2630", "<p>Sunday, January 3, 2027 2:00 PM</p><p><strong>Hare:</strong> Charlie</p>");
+    expect(event?.date).toBe("2027-01-03");
+    expect(event?.runNumber).toBeUndefined();
+    expect(event?.hares).toBe("Charlie");
+  });
+
+  it("reads a run number with a space after the '#'", () => {
+    const event = parseOne("CH3 # 2630", "<p>Sunday, January 3, 2027 2:00 PM</p><p><strong>Venue:</strong> Otto’s</p>");
+    expect(event?.runNumber).toBe(2630);
+  });
+
+  it("returns null for a dated post with no run number, hare or venue", () => {
+    expect(parseOne("Holiday Party", "<p>Sunday, January 3, 2027 2:00 PM</p><p>Come party with us</p>")).toBeNull();
+  });
+
   it("returns null when the weekday contradicts the date", () => {
     const html = runArticle(9, "x/ch3-2599", "CH3 #2599", "2019-01-01T10:00:00-06:00", "<p>Saturday, June 21, 2026 2:00 PM</p>");
     const $one = cheerio.load(html);

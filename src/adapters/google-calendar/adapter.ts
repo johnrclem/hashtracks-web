@@ -148,7 +148,7 @@ const BARE_DARK_RE = /^\S+\s+DARK[\s!.]*$/;
 // "*CANCELLED* BAH3 #2012", "CANCLED: Third Saturday Hash". A cancel word inside
 // a sentence ("Daily Wire Is Canceled because…", "the cancelled one") is kept.
 // `cance?l+e?d` also covers the "CANCLED" typo.
-const CANCEL_WORD = String.raw`cance?l+e?d`;
+const CANCEL_WORD = "cance?l+e?d";
 const CANCEL_DELIM = String.raw`[-–—:|()[\]*!#/,]`;
 const CANCEL_MARKER_RE = new RegExp(
   String.raw`(?:^|${CANCEL_DELIM})\s*${CANCEL_WORD}\b|\b${CANCEL_WORD}\s*(?:$|${CANCEL_DELIM})`,
@@ -157,8 +157,12 @@ const CANCEL_MARKER_RE = new RegExp(
 /** A description that says nothing but "Cancelled" (#3291 Cherry City). */
 const CANCEL_ONLY_DESCRIPTION_RE = new RegExp(String.raw`^[\W_]*${CANCEL_WORD}[\W_]*$`, "i");
 
-// "never cancelled!", "not canceled", "no longer cancelled": the run is on.
-const NEGATED_CANCEL_RE = new RegExp(String.raw`\b(?:not|never|no\s+longer|isn'?t|wasn'?t)\s+${CANCEL_WORD}\b`, "i");
+// "never cancelled!", "not canceled", "no longer cancelled", "(rescheduled,
+// previously cancelled)", "UN-CANCELLED": the run is on.
+const NEGATED_CANCEL_RE = new RegExp(
+  String.raw`\b(?:(?:not|never|no\s+longer|isn'?t|wasn'?t|previously|formerly|originally)\s+|un-)${CANCEL_WORD}\b`,
+  "i",
+);
 
 /** True when the calendar entry is a notice that the run is cancelled. */
 export function isCancellationNotice(summary: string, rawDescription?: string): boolean {
@@ -788,6 +792,7 @@ function titleMatchesKennelTag(title: string, kennelTag: string): boolean {
 
 // #3309: a summary that is only a kennel's name: "Chicago H3", "Big Dogs H3", "4X2 H4".
 const KENNEL_NAME_ONLY_SUMMARY_RE = /^(?:[\w'’]+\s+){1,3}H[3-5]$/i;
+
 /**
  * Try description-based title sources in priority order: a labeled `What:`
  * value first (canonical for some calendars), then the generic
@@ -1026,7 +1031,8 @@ export function extractLooseTimeFromDescription(description: string): string | u
 // no am/pm. The label must open its line; the time is read from the rest of it.
 const LOOSE_TIME_LABEL_RE = /^[^\p{L}\p{N}\n]*(?:Pack\s*Meets?|Circle|Time|Start|When|Chalk\s*Talk|Meet(?:\s+up)?|Gather(?:ing)?)\b([^\n]*)/gimu;
 // First time-shaped token on the line: "2pm" / "9:45am", a bare "HH:MM", or "noon".
-const LOOSE_TIME_TOKEN_RE = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d{2})|\bnoon\b/i;
+// The digits must not continue a longer number ("Room 112am" is not 00:00).
+const LOOSE_TIME_TOKEN_RE = /(?<!\d)(?:(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d{2}))|\bnoon\b/i;
 // A time range sharing one am/pm: "6-9pm", "6 to 10 PM".
 const LOOSE_TIME_RANGE_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(?:-|–|—|to)\s*(\d{1,2})(?::\d{2})?\s*([ap])\.?m\b/i;
 // #3292 "Trail Saturday at Noon."
@@ -1039,20 +1045,8 @@ const AT_NOON_RE = /\bat\s+noon\b/i;
  * either half of the day, so it returns undefined rather than guess.
  */
 function readUnambiguousTime(text: string, m: RegExpExecArray): string | undefined {
-  // "6-9pm" / "6 to 10 PM": the am/pm belongs to the range, and the start is
-  // the first number. A start above the end ("11-1pm") is in the other half.
   const range = LOOSE_TIME_RANGE_RE.exec(text);
-  if (range && range.index <= m.index) {
-    const start = Number.parseInt(range[1], 10);
-    const end = Number.parseInt(range[3], 10);
-    const startMin = range[2] ? Number.parseInt(range[2], 10) : 0;
-    if (start < 1 || start > 12 || end < 1 || end > 12 || startMin > 59) return undefined;
-    const endHalf = range[4].toLowerCase();
-    const otherHalf = endHalf === "p" ? "am" : "pm";
-    // 12 is the first hour of its half: "10-12pm" runs from 10am to noon.
-    const sameHalf = start === 12 || (start <= end && end !== 12);
-    return formatAmPmTime(start, startMin, sameHalf ? `${endHalf}m` : otherHalf);
-  }
+  if (range && range.index <= m.index) return readTimeRangeStart(range);
   if (m[3]) {
     const hour = Number.parseInt(m[1], 10);
     const min = m[2] ? Number.parseInt(m[2], 10) : 0;
@@ -1064,6 +1058,22 @@ function readUnambiguousTime(text: string, m: RegExpExecArray): string | undefin
   const min = Number.parseInt(m[5], 10);
   if (min > 59 || hour > 23 || (hour !== 12 && hour < 13)) return undefined;
   return `${String(hour).padStart(2, "0")}:${m[5]}`;
+}
+
+/**
+ * "6-9pm" / "6 to 10 PM": the am/pm belongs to the range, and the start is the
+ * first number. A start above the end ("11-1pm") is in the other half.
+ */
+function readTimeRangeStart(range: RegExpExecArray): string | undefined {
+  const start = Number.parseInt(range[1], 10);
+  const end = Number.parseInt(range[3], 10);
+  const startMin = range[2] ? Number.parseInt(range[2], 10) : 0;
+  if (start < 1 || start > 12 || end < 1 || end > 12 || startMin > 59) return undefined;
+  const endHalf = range[4].toLowerCase();
+  const otherHalf = endHalf === "p" ? "am" : "pm";
+  // 12 is the first hour of its half: "10-12pm" runs from 10am to noon.
+  const sameHalf = start === 12 || (start <= end && end !== 12);
+  return formatAmPmTime(start, startMin, sameHalf ? `${endHalf}m` : otherHalf);
 }
 
 /**
