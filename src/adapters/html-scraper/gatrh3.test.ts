@@ -36,6 +36,21 @@ const POST_336 = {
   },
 };
 
+// Guest trail hosted by another kennel, posted on GATR's blog (#3149). The
+// "#749" is BOPH3's run number, not GATR's. Captured live 2026-12-11.
+const POST_GUEST_BOPH3 = {
+  id: 1612,
+  date: "2026-09-19T15:17:26",
+  link: "https://gatrh3.wordpress.com/2026/09/19/guest-bash-trail-boph3-749-bicycle-trail/",
+  title: {
+    rendered: "Guest BASH Trail (BOPH3 #749) &#8211; Bicycle&nbsp;Trail",
+  },
+  content: {
+    rendered:
+      '\n<p class="wp-block-paragraph">When: <strong>Sunday, October 4, 2026</strong>, at 2PM </p>\n\n\n\n<p class="wp-block-paragraph">Location: 69 SE 10th Ave, Gainesville, FL 32601 (southern tip of Depot Park)</p>\n\n\n\n<p class="wp-block-paragraph">BikeOPsychO is hosting a BASH (bicycle hash) in Gainesville. Bring your BICYCLE and a thirst for adventure.</p>\n\n\n\n<p class="wp-block-paragraph"></p>\n',
+  },
+};
+
 function run(post: typeof POST_343) {
   const errors: string[] = [];
   const errorDetails: ErrorDetails = {};
@@ -50,8 +65,14 @@ describe("parseGatrTitle", () => {
     ).toEqual({ runNumber: 343, theme: "Friday the 13th (on Saturday)" });
   });
 
-  it("returns no run number when the GATRH3 tag is absent", () => {
-    expect(parseGatrTitle("UPCOMING Gainesville Hash Trails").runNumber).toBeUndefined();
+  it("returns a null run number when the GATRH3 tag is absent", () => {
+    expect(parseGatrTitle("UPCOMING Gainesville Hash Trails").runNumber).toBeNull();
+  });
+
+  it("ignores another kennel's run number in a guest-trail title (#3149)", () => {
+    expect(
+      parseGatrTitle("Guest BASH Trail (BOPH3 #749) – Bicycle Trail").runNumber,
+    ).toBeNull();
   });
 });
 
@@ -94,6 +115,18 @@ describe("processPost", () => {
       trailLengthMinMiles: 2.69,
       trailLengthMaxMiles: 2.69,
       sourceUrl: POST_343.link,
+    });
+  });
+
+  it("keeps a guest trail but clears its run number, so a stored one is reset (#3149)", () => {
+    const { event, errors } = run(POST_GUEST_BOPH3);
+    expect(errors).toEqual([]);
+    expect(event).toMatchObject({
+      date: "2026-10-04",
+      kennelTags: ["gatr-h3"],
+      runNumber: null,
+      location: "69 SE 10th Ave, Gainesville, FL 32601 (southern tip of Depot Park)",
+      sourceUrl: POST_GUEST_BOPH3.link,
     });
   });
 

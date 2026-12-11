@@ -48,20 +48,26 @@ interface WPComPost {
   content: { rendered: string };
 }
 
+const GATR_TAG_RE = /^.*?\(\s*GATRH3\b[^)]*\)\s*/i;
+
 /**
  * Strip the "Gainesville Hash Trail (GATRH3 #NNN AD)" prefix off a post title,
  * leaving the theme. The run-number group can itself be followed by a nested
  * parenthetical theme ("Friday the 13th (on Saturday)"), so we anchor the strip
  * to the GATRH3 group specifically rather than the first ")".
+ *
+ * The run number comes only from that GATRH3 group. Guest trails hosted by
+ * another kennel ("Guest BASH Trail (BOPH3 #749)") carry that kennel's number,
+ * so a title without the group yields an explicit `null`, which also clears a
+ * number stored by an earlier scrape (#3149).
  */
 export function parseGatrTitle(title: string): {
-  runNumber?: number;
+  runNumber: number | null;
   theme?: string;
 } {
-  const runNumber = extractHashRunNumber(title);
-  const theme = title
-    .replace(/^.*?\(\s*GATRH3[^)]*\)\s*/i, "")
-    .trim();
+  const tag = GATR_TAG_RE.exec(title);
+  const runNumber = (tag && extractHashRunNumber(tag[0])) ?? null;
+  const theme = title.replace(GATR_TAG_RE, "").trim();
   return { runNumber, theme: theme || undefined };
 }
 
