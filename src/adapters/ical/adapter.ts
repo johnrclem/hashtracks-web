@@ -482,10 +482,11 @@ const ON_ON_LABEL_RE = /On[-\s]?On\s*:\s*/i;
 const ON_ON_TERMINATOR_RE = /\s*Hares?:|\s*Hash\s*Cash:|\n/i;
 // Guards against "On On On: Cozy Car" (after-run shorthand) false-positive.
 const PRECEDING_ON_RE = /\bOn[-\s]$/i;
-// Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times,
-// and a comma after the time (#3437 Reading: "On-on: 2pm, Tobias Frogg").
-const LEADING_TIME_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2}),?\s+/i;
-const TIME_ONLY_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2}),?$/i;
+// Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times.
+const LEADING_TIME_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2})\s+/i;
+const TIME_ONLY_RE = /^(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m?\.?|\d{1,2}:\d{2})$/i;
+// A short first segment followed by a comma: "2pm, Tobias Frogg" (#3437 Reading).
+const FIRST_SEGMENT_COMMA_RE = /^([^,]{1,10}),(?=\s)/;
 
 /**
  * Fallback for iCal DESCRIPTION bodies that embed the venue inline via
@@ -504,7 +505,9 @@ export function extractOnOnVenueFromDescription(description: string): string | u
   const afterLabel = normalized.slice(labelMatch.index + labelMatch[0].length);
   const termMatch = ON_ON_TERMINATOR_RE.exec(afterLabel);
   const rawVenue = termMatch ? afterLabel.slice(0, termMatch.index) : afterLabel;
-  let venue = rawVenue.replace(LEADING_TIME_RE, "").trim();
+  // #3437: drop a comma after the leading time, but only when that segment is a time.
+  const noComma = rawVenue.trimStart().replace(FIRST_SEGMENT_COMMA_RE, "$1");
+  let venue = (LEADING_TIME_RE.test(noComma) ? noComma : rawVenue).replace(LEADING_TIME_RE, "").trim();
   venue = venue.replaceAll(String.raw`\;`, ";").replaceAll(String.raw`\,`, ",");
   if (venue.length < 3 || venue.length > 300) return undefined;
   // Reject captures that are nothing but a time or a stray punctuation fragment.

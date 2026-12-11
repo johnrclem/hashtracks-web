@@ -3104,3 +3104,10 @@ describe("ICalAdapter — trailing CTA titles, zero-length DTEND, time before an
     expect((await fetchAll()).get("2026-12-12")?.location).toBe("Tobias Frogg, aka Frog Barn, lower lot");
   });
 });
+
+describe("extractOnOnVenueFromDescription — comma after the time (#3437)", () => {
+  it("drops '2pm,' but keeps a comma that follows a venue word", () => {
+    expect(extractOnOnVenueFromDescription("On-on: 2pm, Tobias Frogg, lower lot")).toBe("Tobias Frogg, lower lot");
+    expect(extractOnOnVenueFromDescription("On-on: Frog Barn, lower lot")).toBe("Frog Barn, lower lot");
+  });
+});
