@@ -1,10 +1,10 @@
 import * as cheerio from "cheerio";
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, PaginationOutcome } from "../types";
 import { hasAnyErrors } from "../types";
 import { safeFetch } from "../safe-fetch";
-import { chronoParseDate, parse12HourTime, decodeEntities, isPlaceholder } from "../utils";
+import { chronoParseDate, parse12HourTime, decodeEntities, isPlaceholder, buildDateWindow } from "../utils";
 
 /** WordPress.com REST API post shape (subset of fields we request). */
 interface WpComPost {
@@ -55,10 +55,16 @@ function extractFieldAfterLabel(
   return null;
 }
 
+/** How far before its publish date a post's event may fall (a late post or recap). */
+const POST_LOOKBACK_DAYS = 7;
+/** A weekday-corrected year must land within this many days of the post. */
+const WEEKDAY_FIX_MAX_DAYS = 120;
+
 /**
  * Parse a single Cape Fear H3 blog post body into partial RawEventData.
- * Uses the post's publish date year as chrono-node reference to resolve
- * year-less dates like "Saturday, March 21st" correctly.
+ * A year-less date ("Saturday, November 21st") is the first one on or after
+ * a week before the publish date. Anchoring on Jan 1 of the publish year
+ * put every autumn post a year early (#3252).
  *
  * Exported for unit testing.
  */
@@ -70,11 +76,12 @@ export function parseCfh3Post(
   const whenField = extractFieldAfterLabel($, LABEL_PATTERNS.when);
   if (!whenField) return null;
 
-  // Use publish date's year as reference for chrono parsing
-  const publishYear = new Date(publishDateIso).getFullYear();
-  const refDate = new Date(Date.UTC(publishYear, 0, 1, 12));
-  const date = chronoParseDate(whenField.text, "en-US", refDate);
-  if (!date) return null;
+  const published = new Date(publishDateIso);
+  if (Number.isNaN(published.getTime())) return null;
+  const refDate = new Date(published.getTime() - POST_LOOKBACK_DAYS * 86_400_000);
+  const parsed = chronoParseDate(whenField.text, "en-US", refDate, { forwardDate: true });
+  if (!parsed) return null;
+  const date = fixYearByWeekday(parsed, whenField.text, published);
 
   // Extract start time — normalize "p.m."→"pm" since parse12HourTime only handles "am/pm"
   const normalizedWhen = whenField.text.replace(/a\.m\./gi, "am").replace(/p\.m\./gi, "pm");
@@ -120,16 +127,40 @@ export function parseCfh3Post(
   };
 }
 
-/** Regex to extract M-D or M/D from the start of a date cell. */
-const DATE_PREFIX_RE = /^(\d{1,2})[/-](\d{1,2})/;
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 /**
- * Parse a single row from the CFH3 hare-line upcoming table.
+ * A written year that contradicts the written weekday is a typo: "Saturday,
+ * January 11, 2024" in a January 2025 post was 2025-01-11, the only Saturday
+ * January 11 near the post. Keeps the date when no neighbouring year matches.
+ */
+function fixYearByWeekday(date: string, text: string, published: Date): string {
+  const named = /\b(sun|mon|tues|wednes|thurs|fri|satur)day\b/i.exec(text);
+  if (!named) return date;
+  const want = WEEKDAYS.findIndex((d) => d.startsWith(named[1].toLowerCase()));
+  const weekday = (iso: string) => new Date(`${iso}T12:00:00Z`).getUTCDay();
+  if (weekday(date) === want) return date;
+  const year = Number(date.slice(0, 4));
+  const near = [year + 1, year - 1]
+    .map((y) => `${y}${date.slice(4)}`)
+    .find((iso) => {
+      const t = Date.parse(`${iso}T12:00:00Z`);
+      return !Number.isNaN(t) && weekday(iso) === want && Math.abs(t - published.getTime()) < WEEKDAY_FIX_MAX_DAYS * 86_400_000;
+    });
+  return near ?? date;
+}
+
+/** M-D or M/D at the start of a date cell, with an optional year ("1-2-2027"). */
+const DATE_PREFIX_RE = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}))?/;
+
+/**
+ * Parse a single row from the CFH3 hare-line upcoming table. `year` is the
+ * year the table walk resolved; a year written in the cell wins.
  * Exported for unit testing.
  */
 export function parseHarelineRow(
   cells: string[],
-  currentYear: number,
+  year: number,
   sourceUrl: string,
 ): RawEventData | null {
   const [trailNum, dateCell, haresCell] = cells;
@@ -144,15 +175,14 @@ export function parseHarelineRow(
   if (month === 2 && day > 29) return null;
   if ([4, 6, 9, 11].includes(month) && day > 30) return null;
 
-  // Handle year rollover: if current month is Nov/Dec and event is Jan/Feb, use next year
-  const now = new Date();
-  const currentMonth = now.getUTCMonth() + 1;
-  const year = (currentMonth >= 11 && month <= 2) ? currentYear + 1 : currentYear;
-  const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const rowYear = dateMatch[3] ? Number.parseInt(dateMatch[3], 10) : year;
+  const date = `${rowYear}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 
+  // What follows the date is the name: drop a range end ("– 7/26") and the
+  // separators before the name ("7-4 – BASH" → "BASH", #3254).
   const afterDate = dateCell.slice(dateMatch[0].length)
     .replace(/^\s*[–-]\s*\d{1,2}[/-]\d{1,2}\s*/, "")
-    .replace(/^[:\s]+/, "")
+    .replace(/^[:\s–—-]+/, "")
     .trim();
   const title = afterDate || undefined;
 
@@ -177,34 +207,70 @@ export function parseHarelineRow(
  * Stops before the receding hareline table.
  * Exported for unit testing.
  */
+/** A first row more than this far in the past belongs to next year. */
+const HARELINE_PAST_GRACE_DAYS = 60;
+
+/**
+ * The year of each row, walking the table in order: a written year wins,
+ * the first row takes the earliest year that is not long past, and a date earlier
+ * than the row before it starts the next year (#3253: "1-16" after
+ * "1-2-2027" is 2027, not 2026).
+ */
+function harelineYears(dateCells: string[], currentYear: number, today: Date): (number | undefined)[] {
+  let year: number | undefined;
+  let prev = 0;
+  return dateCells.map((cell) => {
+    const m = DATE_PREFIX_RE.exec(cell);
+    if (!m) return undefined;
+    const month = Number(m[1]);
+    const day = Number(m[2]);
+    const key = month * 100 + day;
+    if (m[3]) {
+      year = Number(m[3]);
+    } else if (year === undefined) {
+      // The earliest year that is not long past: "12-19" seen on Jan 5 is
+      // last December's, "3-7" seen in December is next March's.
+      year = currentYear - 1;
+      const pastDays = (y: number) => (today.getTime() - Date.UTC(y, month - 1, day, 12)) / 86_400_000;
+      while (pastDays(year) > HARELINE_PAST_GRACE_DAYS) year++;
+    } else if (key < prev) {
+      year++;
+    }
+    prev = key;
+    return year;
+  });
+}
+
 export function parseHarelineTable(
   $: CheerioAPI,
   currentYear: number,
   sourceUrl: string,
+  today: Date = new Date(),
 ): RawEventData[] {
   const events: RawEventData[] = [];
   const firstTable = $("table").first();
   if (!firstTable.length) return events;
 
+  const rows = firstTable.find("tr").toArray()
+    .filter((el) => $(el).find("th").length === 0)
+    .map((el) => $(el).find("td").toArray().map((td) => $(td).text().trim()))
+    .filter((cells) => cells.length >= 2);
+  const years = harelineYears(rows.map((cells) => cells[1] ?? ""), currentYear, today);
+
   let lastRunNumber: number | undefined;
 
-  firstTable.find("tr").each((_i, el) => {
-    if ($(el).find("th").length > 0) return; // skip header rows
-    const tds = $(el).find("td").toArray();
-    if (tds.length < 2) return;
-
-    const cells = tds.map(td => $(td).text().trim());
-    const event = parseHarelineRow(cells, currentYear, sourceUrl);
-    if (!event) return;
+  for (let i = 0; i < rows.length; i++) {
+    const year = years[i];
+    if (year === undefined) continue;
+    const event = parseHarelineRow(rows[i], year, sourceUrl);
+    if (!event) continue;
 
     // Stop if run numbers decrease (defense-in-depth)
-    if (event.runNumber != null && lastRunNumber != null && event.runNumber < lastRunNumber) {
-      return false; // break .each()
-    }
+    if (event.runNumber != null && lastRunNumber != null && event.runNumber < lastRunNumber) break;
     if (event.runNumber != null) lastRunNumber = event.runNumber;
 
     events.push(event);
-  });
+  }
 
   return events;
 }
@@ -219,38 +285,54 @@ export function parseHarelineTable(
  * The API provides ISO 8601 publish dates with years, which serve as
  * reference dates for resolving year-less event dates in the post body.
  */
+const POSTS_PER_PAGE = 100;
+const MAX_POST_PAGES = 5;
+
 export class CapeFearH3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
   async fetch(
     _source: Source,
-    _options?: { days?: number },
+    options?: { days?: number },
   ): Promise<ScrapeResult> {
     const events: RawEventData[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
-    const apiUrl =
-      "https://public-api.wordpress.com/rest/v1.1/sites/capefearh3.com/posts/" +
-      "?number=20&fields=ID,date,title,URL,content";
-
+    // Every post published in the scrape window (plus the lookback), not just
+    // the latest 20, so a wider scrape re-reads older trails (#3252).
+    const { minDate } = buildDateWindow(options?.days ?? 180);
+    const after = new Date(minDate.getTime() - POST_LOOKBACK_DAYS * 86_400_000).toISOString();
     const fetchStart = Date.now();
-    let posts: WpComPost[];
-    try {
-      const response = await safeFetch(apiUrl, {
-        headers: { Accept: "application/json" },
-      });
-      if (!response.ok) {
-        const message = `WordPress.com API HTTP ${response.status}`;
-        errorDetails.fetch = [{ url: apiUrl, status: response.status, message }];
+    const posts: WpComPost[] = [];
+    // Set when the page cap stops the walk with posts left: reconcile must not
+    // cancel runs from the older posts it never read.
+    let stopReason: string | null = null;
+    for (let page = 1; page <= MAX_POST_PAGES; page++) {
+      // Newest first, asked for explicitly: the same-date dedup below keeps the latest post.
+      const apiUrl =
+        "https://public-api.wordpress.com/rest/v1.1/sites/capefearh3.com/posts/" +
+        `?number=${POSTS_PER_PAGE}&page=${page}&order_by=date&order=DESC` +
+        `&after=${encodeURIComponent(after)}&fields=ID,date,title,URL,content`;
+      try {
+        const response = await safeFetch(apiUrl, {
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) {
+          const message = `WordPress.com API HTTP ${response.status}`;
+          errorDetails.fetch = [{ url: apiUrl, status: response.status, message }];
+          return { events: [], errors: [message], errorDetails };
+        }
+        const data = (await response.json()) as { posts?: WpComPost[] };
+        const batch = data.posts ?? [];
+        posts.push(...batch);
+        if (batch.length < POSTS_PER_PAGE) break;
+        if (page === MAX_POST_PAGES) stopReason = `post cap reached (${MAX_POST_PAGES * POSTS_PER_PAGE} posts)`;
+      } catch (err) {
+        const message = `WordPress.com API fetch failed: ${err}`;
+        errorDetails.fetch = [{ url: apiUrl, message }];
         return { events: [], errors: [message], errorDetails };
       }
-      const data = (await response.json()) as { posts?: WpComPost[] };
-      posts = data.posts ?? [];
-    } catch (err) {
-      const message = `WordPress.com API fetch failed: ${err}`;
-      errorDetails.fetch = [{ url: apiUrl, message }];
-      return { events: [], errors: [message], errorDetails };
     }
     for (let i = 0; i < posts.length; i++) {
       const post = posts[i];
@@ -262,6 +344,9 @@ export class CapeFearH3Adapter implements SourceAdapter {
         // Non-trail posts (no When field) are silently skipped
         continue;
       }
+      // Posts come newest first: a later post for the same date ("Peg Inland 3:
+      // JUST KIDDING!") replaces the earlier plan.
+      if (events.some((e) => e.date === parsed.date)) continue;
 
       events.push({
         ...parsed,
@@ -271,15 +356,16 @@ export class CapeFearH3Adapter implements SourceAdapter {
     }
 
     const harelineCount = await this.fetchHarelineUpcoming(events, errors);
-
-
     const fetchDurationMs = Date.now() - fetchStart;
+    const pagination: PaginationOutcome = { kennelPageFetchErrors: 0, kennelPagesStopReason: stopReason };
 
     return {
       events,
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
+      pagination,
       diagnosticContext: {
+        ...pagination,
         fetchMethod: "wordpress-com-api",
         postsFound: posts.length,
         blogEventsParsed: events.length - harelineCount,
