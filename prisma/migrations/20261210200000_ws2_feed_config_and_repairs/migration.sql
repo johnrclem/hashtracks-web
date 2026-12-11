@@ -250,10 +250,17 @@ UPDATE "Event"
 SET title = 'Full Sturgeon Moon Hash', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmrtanrpv002j04l6tioiotx8' AND title = 'Phoenix Full Moon Trail';
 
--- 10. Melbourne Bike Hash #138 (2026-09-19): a date note was stored as hares.
-UPDATE "Event"
+-- 10. Text stored as hares on runs that have left their Meetup source's window: Melbourne Bike Hash
+--     #138 (2026-09-19) kept a date note, and two Sans Clue runs (#1201 on 2026-10-25, #1203 on
+--     2026-12-06) kept the trail line below an empty "🐰 Hares :" label (#3271).
+UPDATE "Event" e
 SET "haresText" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmtq025dp001c04l47c7zdgvg' AND "haresText" = 'It’s on SATURDAY (not Sunday) 19th September';
+FROM (VALUES
+  ('cmtq025dp001c04l47c7zdgvg', 'It’s on SATURDAY (not Sunday) 19th September'),
+  ('cmtlydi8i002u04l7srdfzjvs', '👣 Trail: A-to-B trail, no bag drop'),
+  ('cmtlydil7003004l74g1j792q', '👣 Trail: A-to-B trail, no bag drop')
+) AS v(id, old_hares)
+WHERE e.id = v.id AND e."haresText" = v.old_hares;
 
 -- 11. #3449: Melbourne Full Moon profile, from the kennel site's origin page and Half-Mind #1584.
 --     Each field is filled only while empty. The Grand Mistress's personal email is not stored.
