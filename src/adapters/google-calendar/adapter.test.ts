@@ -7259,6 +7259,9 @@ describe("isCancellationNotice (#3280, #3291)", () => {
     "C2H3 Cherry City",
     "Polar Bear Hash - rain or shine, never cancelled!",
     "Trail #40 (not cancelled)",
+    "Trail #5 (rescheduled, previously cancelled)",
+    "Hash - formerly cancelled, now back on",
+    "UN-CANCELLED: Trail #41",
   ])("leaves %j alone", (summary) => {
     expect(isCancellationNotice(summary)).toBe(false);
   });
@@ -7287,6 +7290,7 @@ describe("extractLooseTimeFromDescription (#3287, #3292, #3401)", () => {
   it.each<[string, string | undefined]>([
     ["When: 18:30, 07 August 2025", "18:30"],
     ["Time: 12:30, Hares off at 1", "12:30"],
+    ["Time:12:30 Hares off at 1:00", "12:30"],
     ["🕒 Time: Meet @ 12:30", "12:30"],
     ["Meet up at 2pm in Beaverton. Hares away 30 minutes later.", "14:00"],
     ["When: Gather 6pm, hares away 6:45", "18:00"],
@@ -7307,6 +7311,8 @@ describe("extractLooseTimeFromDescription (#3287, #3292, #3401)", () => {
     ["When: Aug 21st 6:30 meet up 7ish hares away", undefined],
     // No label at all.
     ["~6:30pm hare away", undefined],
+    // A time token never starts inside a longer number.
+    ["Start: Room 112am", undefined],
   ])("%j → %j", (description, expected) => {
     expect(extractTimeFromDescription(description) ?? extractLooseTimeFromDescription(description)).toBe(expected);
   });
@@ -7379,6 +7385,21 @@ describe("buildRawEventFromGCalItem — venue under coordinate-only LOCATION (#3
     );
     expect(event?.location).toBe("Rothwood Park/Greenway Trailhead");
     expect(event?.locationStreet).toBe("23110 Fox Hunt Dr, Spring, TX 77389");
+  });
+
+  it("finds the street under a 'Starting at … and making our way' venue (#3401)", () => {
+    const event = buildRawEventFromGCalItem(
+      {
+        summary: "CUNTh H3 - Beer Lover's hash",
+        location: "47.6195, -122.3460",
+        description: "Where: Starting at Denny park, 100 Dexter Ave N and making our way through a carefully curated route\n100 Dexter Ave N, Seattle, WA 98109\n\nGather 6pm",
+        start: { dateTime: "2025-09-25T18:00:00-07:00" },
+        status: "confirmed",
+      },
+      { defaultKennelTag: "cunth3-wa" },
+    );
+    expect(event?.location).toBe("Denny park, 100 Dexter Ave N");
+    expect(event?.locationStreet).toBe("100 Dexter Ave N, Seattle, WA 98109");
   });
 
   it("adds no street when LOCATION is a real address", () => {
