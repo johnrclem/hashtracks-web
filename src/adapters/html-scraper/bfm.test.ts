@@ -363,13 +363,8 @@ describe("BFMAdapter.fetch late in the year (#3172)", () => {
     });
   });
 
-  it("rolls the upcoming list over New Year", async () => {
-    const events = await scrape("2026-12-12T12:00:00Z", DECEMBER_HTML);
-    expect(events.map((e) => e.date)).toEqual(["2026-12-17", "2026-12-24", "2026-12-31", "2027-01-07"]);
-  });
-
-  it("dates a late-December trail still on the page in January in the old year", async () => {
-    const events = await scrape("2027-01-02T12:00:00Z", DECEMBER_HTML);
+  it.each(["2026-12-12T12:00:00Z", "2027-01-02T12:00:00Z"])("dates the list across New Year when scraped at %s", async (now) => {
+    const events = await scrape(now, DECEMBER_HTML);
     expect(events.map((e) => e.date)).toEqual(["2026-12-17", "2026-12-24", "2026-12-31", "2027-01-07"]);
   });
 
@@ -379,6 +374,20 @@ describe("BFMAdapter.fetch late in the year (#3172)", () => {
     expect(current.title).toBeUndefined();
     expect(current.hares).toBe("Cockstradamus");
     expect(current.location).toBe("Casa de Cockstra (1759 Frankford Ave)");
+  });
+
+  it.each([
+    ["no newline between paragraphs", "<p>Trail #1192</p><p>The Boring Part:<br>When: Thursday, 12/24</p>", undefined],
+    ["name on the next line", "<p>Trail #1192:</p>\n<p>Holiday Trail</p>\n<p>When: Thursday, 12/24</p>", "Holiday Trail"],
+  ])("reads the trail name with %s", async (_label, html, title) => {
+    const [current] = await scrape("2026-12-12T12:00:00Z", `<html><body>${html}</body></html>`);
+    expect(current).toMatchObject({ date: "2026-12-24", runNumber: 1192 });
+    expect(current.title).toBe(title);
+  });
+
+  it.each(["TBD, 7:00 PM gather", "Thursday, 7:00 PM gather"])("does not guess a date for 'When: %s'", async (when) => {
+    const events = await scrape("2026-12-12T12:00:00Z", `<html><body><p>Trail #1192: TBD</p>\n<p>When: ${when}</p></body></html>`);
+    expect(events).toEqual([]);
   });
 
   it("ends an upcoming entry at its line break (#3171)", async () => {

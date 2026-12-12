@@ -2,14 +2,14 @@ import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { chronoParseDate, parse12HourTime, googleMapsSearchUrl, fetchHTMLPage } from "../utils";
+import { chronoParseDate, parse12HourTime, googleMapsSearchUrl, fetchHTMLPage, htmlToNewlineText } from "../utils";
 import { safeFetch } from "../safe-fetch";
 
 const mapsUrl = googleMapsSearchUrl;
 
 /** Precompiled terminators for BFM field extraction (avoids dynamic RegExp). */
 const BFM_FIELD_TERMINATORS: RegExp[] = [
-  /When:/i, /Where:/i, /Bring:/i, /Hares?:/i, /The Fun Part:/i,
+  /When:/i, /Where:/i, /Bring:/i, /Hares?:/i, /The Boring Part:/i, /The Fun Part:/i,
 ];
 
 /**
@@ -70,9 +70,13 @@ export function parseBfmDate(text: string, referenceYear: number): string | null
   return chronoParseDate(text, "en-US", new Date(Date.UTC(referenceYear, 6, 2, 12)));
 }
 
-/** Parse a homepage date. The homepage never states a year, so take the one closest to today. */
+/**
+ * Parse a homepage date. The homepage never states a year, so take the one
+ * closest to today. Text without a month and day ("TBD, 7:00 PM") gives null:
+ * chrono would fill them in from today.
+ */
 function parseHomepageDate(text: string): string | null {
-  return chronoParseDate(text, "en-US", new Date());
+  return chronoParseDate(text, "en-US", new Date(), { requireCertainDate: true });
 }
 
 /**
@@ -97,7 +101,7 @@ function scrapeCurrentTrail(
   const errors: string[] = [];
   const parseErrors: ErrorDetails["parse"] = [];
 
-  const trailMatch = /Trail\s*#(\d+)([^\n]*)/i.exec(bodyText);
+  const trailMatch = /Trail\s*#(\d+)/i.exec(bodyText);
   if (!trailMatch) {
     errors.push("No current trail found on page");
     parseErrors.push({ row: 0, section: "current_trail", error: "No current trail found on page", rawText: bodyText.slice(0, 2000), partialData: { kennelTags: ["bfm" ]} });
@@ -105,8 +109,8 @@ function scrapeCurrentTrail(
   }
 
   const runNumber = Number.parseInt(trailMatch[1], 10);
-  // An unnamed trail's heading is just "Trail #1191".
-  const trailName = trailMatch[2].replace(/^\s*:/, "").trim() || undefined;
+  // An unnamed trail's heading is just "Trail #1191", with the next section's label after it.
+  const trailName = extractBfmField(bodyText, /Trail\s*#\d+\s*:?\s*/i) ?? undefined;
   const whenText = extractBfmField(bodyText, /When:\s*/i);
   const whereText = extractBfmField(bodyText, /Where:\s*/i);
   const hareText = extractBfmField(bodyText, /Hares?:\s*/i);
@@ -302,9 +306,8 @@ export class BFMAdapter implements SourceAdapter {
     }
 
     // Phase 2: Upcoming hares
-    // .text() drops <br>, which would run each entry into the next line.
-    $("br").replaceWith("\n");
-    const upcomingEvents = scrapeUpcomingHares($("body").text(), baseUrl);
+    // bodyText drops <br>, which would run each entry into the next line.
+    const upcomingEvents = scrapeUpcomingHares(htmlToNewlineText($("body").html() ?? ""), baseUrl);
     const upcomingHaresCount = upcomingEvents.filter(e => !e.runNumber).length;
     events.push(...upcomingEvents);
 
