@@ -14,9 +14,9 @@
 --     entries are on the event's date.
 --
 -- Left out: OFH3 #404 (#3483), Tidewater (#3530), cancelled events, Big Hump (its rebuilt site needs
--- its own repair), and 202 events whose new link is a repeating Google Calendar entry that the kennel
--- hasn't edited: Google asks a logged-out visitor to sign in to see those, so the new link can't be
--- shown to work.
+-- its own repair), and 202 events whose new link is a repeating Google Calendar entry that sends a
+-- logged-out visitor to Google's sign-in page. Unmoved, live repeating entries on those calendars can
+-- do the same, so the links may be fine, but they can't be shown to open.
 --
 -- DATA-ONLY. Each statement moves sourceUrl, guarded on the event id and the old URL, and deletes the
 -- source's own EventLink to the new URL only for the events it moved (the hareline side panel would
