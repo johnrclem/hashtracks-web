@@ -5,7 +5,7 @@ feed the adapter would read, returns HTTP 500. The handoff was 31 days old, so i
 before building, and that check failed. Checked live 2026-12-12.
 
 **This may be temporary.** The kennel was active when the handoff was written (run #2597 on 2026-11-02), and
-nothing suggests it has folded. The site was only watched for part of one morning.
+nothing suggests it has folded. The site was only checked over about ten minutes.
 
 ## Evidence (2026-12-12, 10:10 to 10:19 UTC, repeated checks)
 
