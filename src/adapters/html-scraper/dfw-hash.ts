@@ -754,11 +754,16 @@ class DFWHttpError extends Error {
   }
 }
 
+/** The request's AbortSignal.timeout fired. */
+function isTimeoutError(err: unknown): boolean {
+  return err instanceof Error && err.name === "TimeoutError";
+}
+
 /** Failures worth another try: no connection, no answer, or a dropped one. */
 function isRetryableFetchError(err: unknown): boolean {
-  if (isTransientNetworkError(err)) return true;
-  if (!(err instanceof Error)) return false;
-  return err.name === "TimeoutError" || (err instanceof TypeError && err.message === "terminated");
+  return isTransientNetworkError(err)
+    || isTimeoutError(err)
+    || (err instanceof TypeError && err.message === "terminated");
 }
 
 function describePageError(err: unknown): string {
@@ -834,6 +839,7 @@ class DFWWalk {
     for (let attempt = 1; ; attempt++) {
       const remaining = this.deadline - Date.now();
       if (remaining <= 0) throw new DFWBudgetError();
+      const endsAtDeadline = remaining <= REQUEST_TIMEOUT_MS;
       try {
         const response = await safeFetch(url, {
           headers: { "User-Agent": USER_AGENT },
@@ -848,6 +854,9 @@ class DFWWalk {
         if (!response.ok) throw new DFWHttpError(response.status);
         return html;
       } catch (err) {
+        // The deadline cut this try short, so the page went unread for lack of
+        // time, even on the last try.
+        if (endsAtDeadline && isTimeoutError(err)) throw new DFWBudgetError();
         if (attempt >= MAX_ATTEMPTS || !isRetryableFetchError(err)) throw err;
         this.retries++;
         await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));

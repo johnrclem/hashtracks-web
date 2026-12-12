@@ -1243,6 +1243,33 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     );
   });
 
+  it("counts a last try cut short by the deadline as budget, not as a failed page", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const mockModule = await import("../safe-fetch");
+    let detailCalls = 0;
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url)) return new Response(SAMPLE_CALENDAR_HTML) as never;
+      detailCalls++;
+      if (detailCalls < 3) {
+        // Two failures use all but a few seconds of the 210 s budget.
+        vi.setSystemTime(Date.now() + 100_000);
+        throw connectTimeout();
+      }
+      // The deadline, not the 90 s request limit, ends the third try.
+      vi.setSystemTime(Date.now() + 10_000);
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(detailCalls).toBe(3);
+    // Every run's page went unread, so none is sent with grid fields only.
+    expect(result.events).toHaveLength(0);
+    expect(result.diagnosticContext?.detailPagesFailed).toBe(0);
+    expect(result.pagination?.kennelPagesStopReason).toMatch(/^time budget reached: /);
+    expect(result.errors.join()).toMatch(/Time budget reached: /);
+  });
+
   it("reads an event page once when several kennel icons in a cell share it", async () => {
     // A joint trail: two kennel icons, one event page (the same on every month fetched).
     const joint = `<table class="main"><tr><th>Sun</th><th>Mon</th><th>Tue</th></tr><tr><td class="day"><table class="inner">
