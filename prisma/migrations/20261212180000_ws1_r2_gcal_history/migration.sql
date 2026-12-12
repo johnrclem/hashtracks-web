@@ -17,6 +17,8 @@
 --      (7-Eleven, Lunar H3) that HashTracks doesn't have, so there is no co-host to add.
 --    * #3501: three runs haring "No Man on the Moon" from Boston Moon to Boston H3. The 2020-08-05
 --      one has no "BH3:" prefix: BH3 ran every other Wednesday that summer and it fills the gap.
+--      Its title still routes to Boston Moon, years outside the scrape window, so route it first
+--      if that range is ever backfilled.
 --    * #3497: CH4 #233 from CH3 to CH4.
 --    No event of the new kennel shares a date with any of them, and none has a check-in.
 -- 3. Boston Moon: #3502's 2025-03-21 hare; #3505's three run numbers ("Blue Moon Hash #2" counts
