@@ -45,7 +45,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "bdsmh3": ["BDSMH3", "BDSM Hash", "Bad Decisions Hash", "Bad Decisions Start Monday"],
     "cvilleh3": ["CvilleH3", "Charlottesville Hash", "Harlots", "cHARLOTtesville Hash", "Cville Hash"],
     "twh3": ["TH3", "Tidewater Hash", "Tidewater", "Tidewater HHH", "TH3 VA"],
-    // Tidewater sub-kennels (tidewaterh3.org). Bare "T3H3" omitted — globally
+    // Tidewater sub-kennels (th3.org). Bare "T3H3" omitted — globally
     // taken (Minneapolis t3h3 / Wellington t3h3-nz); the adapter routes by
     // kennelCode so no bare alias is needed for ingest.
     "t3h3-va": ["Tuesday Tuesday Tuesday H3", "Tuesday Tuesday Tuesday Hash House Harriers", "Tuesday Hash Norfolk", "Tuesday, Tuesday, Tuesday"],

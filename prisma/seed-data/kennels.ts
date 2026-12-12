@@ -1922,8 +1922,8 @@ export const KENNELS: KennelSeed[] = [
     // --- Hampton Roads (Tidewater) ---
     {
       kennelCode: "twh3", shortName: "Tidewater H3", fullName: "Tidewater Hash House Harriers", region: "Hampton Roads, VA",
-      website: "https://tidewaterh3.org/",
-      logoUrl: "https://tidewaterh3.org/assets/images/kennels/th3.png",
+      website: "https://th3.org/",
+      logoUrl: "/kennel-logos/twh3.png",
       facebookUrl: "https://www.facebook.com/groups/SEVAHHH",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly", scheduleTime: "2:00 PM",
       scheduleNotes: "Sundays year-round. Gather 1:30 PM, start 2:00 PM (spring/fall). Summer 3:30 PM, winter 1:00 PM. 11 sub-kennels run other days.",
@@ -1931,11 +1931,11 @@ export const KENNELS: KennelSeed[] = [
       description: "Hampton Roads' main hash kennel with 1,836+ trails and 11 sub-kennels across the Virginia Beach/Norfolk/Chesapeake area.",
       latitude: 36.85, longitude: -76.13,
     },
-    // --- Hampton Roads (Tidewater) sub-kennels — fed by tidewaterh3.org/calendar ---
+    // --- Hampton Roads (Tidewater) sub-kennels — fed by th3.org/calendar ---
     {
       kennelCode: "t3h3-va", slug: "t3h3-va", shortName: "T3H3", fullName: "Tuesday Tuesday Tuesday Hash House Harriers", region: "Hampton Roads, VA",
-      website: "https://tidewaterh3.org/", parentKennelCode: "twh3",
-      logoUrl: "https://tidewaterh3.org/assets/images/kennels/t3h3.png",
+      website: "https://th3.org/", parentKennelCode: "twh3",
+      logoUrl: "/kennel-logos/t3h3-va.png",
       scheduleDayOfWeek: "Tuesday", scheduleFrequency: "Biweekly", scheduleTime: "6:30 PM",
       scheduleNotes: "Tuesday-evening Tidewater sub-kennel. Gather 6:00 PM, start 6:30 PM.",
       hashCash: "$5",
@@ -1944,8 +1944,8 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "hoboh3", shortName: "HOBO H3", fullName: "HOBO Hash House Harriers", region: "Hampton Roads, VA",
-      website: "https://tidewaterh3.org/", parentKennelCode: "twh3",
-      logoUrl: "https://tidewaterh3.org/assets/images/kennels/hobo.png",
+      website: "https://th3.org/", parentKennelCode: "twh3",
+      logoUrl: "/kennel-logos/hoboh3.png",
       scheduleDayOfWeek: "Thursday", scheduleFrequency: "Biweekly", scheduleTime: "6:30 PM",
       scheduleNotes: "Thursday-evening Tidewater sub-kennel. Gather 6:00 PM, start 6:30 PM.",
       hashCash: "$5",
@@ -1954,8 +1954,8 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "vbfmh3", shortName: "VBFMH3", fullName: "Virginia Beach Full Moon H3", region: "Hampton Roads, VA",
-      website: "https://tidewaterh3.org/", parentKennelCode: "twh3",
-      logoUrl: "https://tidewaterh3.org/assets/images/kennels/vbfmh3.png",
+      website: "https://th3.org/", parentKennelCode: "twh3",
+      logoUrl: "/kennel-logos/vbfmh3.png",
       scheduleDayOfWeek: "Friday", scheduleFrequency: "Monthly", scheduleTime: "7:00 PM",
       scheduleNotes: "Monthly full-moon trail. Gather 6:30 PM, start 7:00 PM.",
       hashCash: "$5",
@@ -1964,16 +1964,16 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "mosh3", shortName: "MoSH3", fullName: "Men of Shenanigans H3", region: "Hampton Roads, VA",
-      website: "https://tidewaterh3.org/", parentKennelCode: "twh3",
-      logoUrl: "https://tidewaterh3.org/assets/images/kennels/MoSH3.png",
+      website: "https://th3.org/", parentKennelCode: "twh3",
+      logoUrl: "/kennel-logos/mosh3.png",
       scheduleNotes: "Occasional Tidewater special-event sub-kennel (e.g. Lingerie ShiggyFest).",
       description: "Tidewater-area Men of Shenanigans special-event hash.",
       latitude: 36.85, longitude: -76.13,
     },
     {
       kennelCode: "tkdh3", shortName: "TKDH3", fullName: "TKDH3", region: "Hampton Roads, VA",
-      website: "https://tidewaterh3.org/", parentKennelCode: "twh3",
-      logoUrl: "https://tidewaterh3.org/assets/images/kennels/kdh3.png",
+      website: "https://th3.org/", parentKennelCode: "twh3",
+      logoUrl: "/kennel-logos/tkdh3.png",
       scheduleNotes: "Occasional Tidewater special-event sub-kennel (e.g. Dead Elvis).",
       description: "Tidewater-area TKDH3 special-event hash.",
       latitude: 36.85, longitude: -76.13,
