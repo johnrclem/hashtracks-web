@@ -48,20 +48,32 @@ interface WPComPost {
   content: { rendered: string };
 }
 
+/** Prefix through GATR's own tag, "(GATRH3 #343 AD)" or drifted "(GATR H3 …)". */
+const GATR_TAG_RE = /^.*?(\(\s*GATR\s*H3\b[^)]*\))\s*/i;
+/** A parenthetical run tag of another kennel, e.g. "(BOPH3 #749)". */
+const OTHER_KENNEL_TAG_RE = /\(\s*(?!GATR)[^()#]*#\s*\d+/i;
+
 /**
  * Strip the "Gainesville Hash Trail (GATRH3 #NNN AD)" prefix off a post title,
  * leaving the theme. The run-number group can itself be followed by a nested
  * parenthetical theme ("Friday the 13th (on Saturday)"), so we anchor the strip
  * to the GATRH3 group specifically rather than the first ")".
+ *
+ * The run number comes only from GATR's tag. A guest trail with another
+ * kennel's tag and no GATR tag ("(BOPH3 #749)") gives `null`, which also clears
+ * a stored number (#3149); other titles keep the plain "#N" lookup.
  */
 export function parseGatrTitle(title: string): {
-  runNumber?: number;
+  runNumber?: number | null;
   theme?: string;
 } {
-  const runNumber = extractHashRunNumber(title);
-  const theme = title
-    .replace(/^.*?\(\s*GATRH3[^)]*\)\s*/i, "")
-    .trim();
+  const tag = GATR_TAG_RE.exec(title);
+  const runNumber = tag
+    ? extractHashRunNumber(tag[1])
+    : OTHER_KENNEL_TAG_RE.test(title)
+      ? null
+      : extractHashRunNumber(title);
+  const theme = (tag ? title.slice(tag[0].length) : title).trim();
   return { runNumber, theme: theme || undefined };
 }
 
