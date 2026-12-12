@@ -297,10 +297,10 @@ export const SOURCES = [
           [String.raw`Pink Taco|PT2H3|PTT\s*H3|\bTaco\b`, "pink-taco"],
           ["\\bZigZag\\b|Zig Zag|ZZH3", "zigzag"],
           ["\\bE4B\\b|Eager\\s*4\\s*Beaver", "e4b"],
-          // "MOOOOOOM TRAIL" / "MoooooooooM": any run of o's (Nov 2026 alert triage).
           // "BH3: No Man on the Moon" is BH3's run; the Moon is in the hare's name (#3501).
           [String.raw`^BH3[\s#\d]*:`, "boh3"],
-          // The last branch also takes "Hallowmoom trail" (#3500): no other word ends in "moom".
+          // "MOOOOOOM TRAIL" / "MoooooooooM": any run of o's (Nov 2026 alert triage). The last
+          // branch also takes "Hallowmoom trail" (#3500): no other word ends in "moom".
           [String.raw`Boston Moo[mn]|Full Moon|\bMo{2,}[mn]\b|Mo{2,}m\b`, "bos-moon"],
           ["Boston H3|Boston Hash|BoH3|BH3", "boh3"],
           // Bare "Misman meeting(location tbd)" — BH3's, like the "BH3 Misman meeting" rows above.
@@ -4266,7 +4266,7 @@ export const SOURCES = [
         // #3522: the description's "Run: #2298" is the run number; a "#2" in the title can
         // count something else ("Furry Run #2").
         runNumberPatterns: [
-          String.raw`(?:^|\n)[ \t]*Run:[ \t]*#[ \t]*(\d{3,4})\b`,
+          String.raw`^[ \t]*Run:[ \t]*#[ \t]*(\d{3,4})\b`,
           String.raw`BH3\s*#\s*(\d{3,4})\b`, // the adapter's default, which a custom list replaces
         ],
         descriptionRunNumberWins: true,
@@ -10161,7 +10161,7 @@ export const SOURCES = [
         defaultKennelTag: "coeh3",
         timezone: "Europe/London", // feed is UTC (Z); summer runs are 10:00Z = 11:00 BST
         defaultTitle: "City of Exeter H3 Trail",
-        // Shape A only: "City of Exeter H3 - <venue> - <hares>". Other shapes are not parsed for hares.
+        // Shape A: "City of Exeter H3 - <venue> - <hares>".
         // Shape D (#3528), since Dec 2026: "City of Exeter Hash <venue> <hare>" with nothing
         // between the two. Only the kennel's regular hares are split off, so a venue-only title
         // ("City of Exeter Hash Four Firs Woodbury") stays whole.

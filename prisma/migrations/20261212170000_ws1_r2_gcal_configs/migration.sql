@@ -22,14 +22,14 @@ SET LOCAL lock_timeout = '5s';
 
 -- 1. Source config ------------------------------------------------------------------------
 UPDATE "Source"
-SET config = COALESCE("Source".config, '{}'::jsonb) || t.patch,
+SET config = "Source".config || t.patch,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
   ('cmleho5fo002o9cm9w64szgr6', '{"kennelPatterns":[["Boston Ball\\s*Buster|\\bBall\\s*Buster\\b|BoBBH3|B3H4|BBH3","bobbh3"],["Beantown","beantown"],["Pink Taco|PT2H3|PTT\\s*H3|\\bTaco\\b","pink-taco"],["\\bZigZag\\b|Zig Zag|ZZH3","zigzag"],["\\bE4B\\b|Eager\\s*4\\s*Beaver","e4b"],["^BH3[\\s#\\d]*:","boh3"],["Boston Moo[mn]|Full Moon|\\bMo{2,}[mn]\\b|Mo{2,}m\\b","bos-moon"],["Boston H3|Boston Hash|BoH3|BH3","boh3"],["^Misman meeting\\b","boh3"]]}'::jsonb),
   ('src_coeh3_calendar', '{"titleHarePattern":["^City of Exeter H3\\s-\\s[^-]+?\\s-\\s(\\S[^-]*)$","^City of Exeter Hash\\s+[^-,]+?\\s(Belltoll|Blobby|Bollards|Brillo|Groucho|Happy Snapper|Hotlips|Mouthful|No Butt|Oddbitz|Paperwork|Sorepoint|Speedy|Spocky|Stix|Tampa|Twin Peaks|Wide(?: Receiver)?|Woodpecker|Zoot)$"],"titleLocationPattern":["^City of Exeter H3\\s-\\s(?!joint\\b|TBC\\b)([^-]+?)(?:\\s-\\s|$)","^City of Exeter Hash,\\s([^,]+?)(?:,|$)","^City of Exeter Hash\\s+([^-,]+)$"],"titleLocationFillEmpty":true}'::jsonb),
   ('cmnev2z5u001vfjhnnd1fzb76', '{"titleHarePattern":["[.]\\s*Hare:\\s*(.+)$","^CH3\\s+\\d+\\s+-\\s+[^-]+\\s+-\\s+(.+)$","^CH3\\s+\\d{3,5}(?:\\s*-\\s*|\\s+)(?![^-]*\\b(?:run|hash|trail|st|station|metro|invasion|memorial|weekend|bbq|birthday|note|summerhouse|prelube|wedding|stop|jyllinge|palindrome|halloween|christmas|xmas|hares?|party(?!\\s+penis))\\b)([A-Za-z0-9ÆØÅæøå][^-]*?)\\s*$","^CH4[\\s#]+\\d{3}\\b\\s*(?:\\(full moon\\))?[\\s-]+[^\\s(-][^-]*\\s-\\s+(?!note\\b|[?])([^-]+)$","^CH4[\\s#-]+(?:full moon)?[\\s#-]*\\d{3}\\b\\s*(?:\\(full moon\\))?\\s*-\\s*(?![^-]*\\b(?:run|hash|trail|st|station|metro|bar|cafe|bodega|kro|plads|birthday|\\d+th|anniversary|memorial|homebrew|full moon|mooning|note|tba|hares?)\\b)([A-Za-z0-9ÆØÅæøå][^-]*)$"],"summaryRunNumberPatterns":["^CH3\\s+(\\d{4})\\b","^CH4\\s+(?:full moon|run)?[\\s-]*(\\d{3})\\b"]}'::jsonb),
   ('cmmzbln7d002is9m9tecnq115', '{"summaryRunNumberPatterns":["^LAH3\\b.*\\bTrail\\s+(\\d{4})\\b"],"runNumberPatterns":["^\\s*LAH3\\s*[-–—]\\s*Trail\\s+(\\d{4})\\b"]}'::jsonb),
-  ('cmmzblndx002ks9m9bn84suru', '{"runNumberPatterns":["(?:^|\\n)[ \\t]*Run:[ \\t]*#[ \\t]*(\\d{3,4})\\b","BH3\\s*#\\s*(\\d{3,4})\\b"],"descriptionRunNumberWins":true}'::jsonb),
+  ('cmmzblndx002ks9m9bn84suru', '{"runNumberPatterns":["^[ \\t]*Run:[ \\t]*#[ \\t]*(\\d{3,4})\\b","BH3\\s*#\\s*(\\d{3,4})\\b"],"descriptionRunNumberWins":true}'::jsonb),
   ('cmn65fvew001qmfm9cpeekxau', '{"titleHarePattern":["Hare:?\\s+(?!(?:Roulette|Disaster)\\b)(.+?)(?:(?=[-\\u2013\\u2014]\\s*\\S)|\\s*$)","^DST\\s*#?\\s*\\d*\\s*-\\s*(.+)$"],"summaryRunNumberPatterns":["^SH3[\\s#]*(\\d{2,4})[A-Z]?\\b","^DST[\\s#]*(\\d{2,4})\\b"],"titleStripPatterns":["^SH3[\\s#]*\\d+(?!\\d|\\s?[A-Z]\\s*(?:$|[-:]))\\s*[-:]?\\s*","^FM[\\s#]*\\d+\\s*-?\\s*"]}'::jsonb)
 ) AS t(id, patch)
 WHERE "Source".id = t.id AND "Source".type = 'GOOGLE_CALENDAR'::"SourceType"

@@ -497,11 +497,11 @@ function splitVenueMapsLink(location: string): { venue: string; url: string } | 
 }
 
 // Pre-compiled regexes for extractLocationFromDescription.
-// #742: hash-vernacular labels (De'erections, Direcshits, Where to gather) are synonyms for "Location".
-// Assembled from a list to keep the alternation readable and below SonarCloud's regex-complexity limit.
 // #3517 DST: the start label doubles as the on-after's ("On Start/After:",
 // "On start/ on after:", "On Start & On After:") or follows "Where" ("Where / On Start:").
 const ON_START_LABEL = String.raw`(?:Where[ \t]*/[ \t]*)?On[\s-]?Start(?:[ \t]*(?:[/&+]|and)[ \t]*(?:On[ \t-]*)?After)?`;
+// #742: hash-vernacular labels (De'erections, Direcshits, Where to gather) are synonyms for "Location".
+// Assembled from a list to keep the alternation readable and below SonarCloud's regex-complexity limit.
 const LOCATION_LABEL_TOKENS = [
   ON_START_LABEL,
   String.raw`WHERE`,
@@ -573,10 +573,9 @@ function streetLineAfter(description: string, venue: string): string | undefined
   if (!next || next.length > LOCATION_MAX_LENGTH || !STREET_LINE_RE.test(next)) return undefined;
   return next;
 }
-// Secondary fallback: "Start:" as location label (lower priority — often contains time, not location)
-const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(\S.*)/im;
-// #3527 LAH3: the address on the line below a bare "Start:".
-const LOCATION_START_BLOCK_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*\n[ \t]*(\S.*)/im;
+// Secondary fallback: "Start:" as location label (lower priority — often contains time, not location).
+// The value can sit on the line below (#3527 LAH3).
+const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(?:\n[ \t]*)?(\S.*)/im;
 // Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
 const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}(\s*(?:am|pm))?\s*$/i;
 // #924 Chicagoland: WHERE: lines often contain themed instruction prose
@@ -911,7 +910,6 @@ export function extractLocationFromDescription(
   if (!match?.[1]) match = LOCATION_BARE_LABEL_RE.exec(description);
   if (!match?.[1] && venueBelowBlankLines) match = LOCATION_BLOCK_RE.exec(description);
   if (!match?.[1]) match = LOCATION_START_RE.exec(description);
-  if (!match?.[1]) match = LOCATION_START_BLOCK_RE.exec(description);
   if (!match?.[1]) return undefined;
 
   let location = match[1].trim();
@@ -1695,7 +1693,7 @@ export interface BuildRawEventFromGCalItemOptions {
 const PROMOTED_HEADER_RUN_RE = /#\s*\d+\s*[:–—-]/;
 
 /** A hare label typed as a question, with its value on the same line (#3502). */
-const QUESTION_HARE_LABEL_RE = /(^|\n)[ \t]*(Who|Hares?)[ \t]*\?[ \t]*:?[ \t]*(?:[-–—][ \t]+)?(?=\S)/i;
+const QUESTION_HARE_LABEL_RE = /^[ \t]*(Who|Hares?)[ \t]*\?[ \t]*:?[ \t]*(?:[-–—][ \t]+)?(?=\S)/im;
 const NAME_LIST_SEPARATOR_RE = /,|&|\band\b/;
 const MAX_HASH_NAME_WORDS = 5;
 
@@ -1837,8 +1835,8 @@ export function buildRawEventFromGCalItem(
   // #3502 Boston Moon writes its labels as questions: "Who? Shits and Ladders". After the
   // title, because the answer can be the crowd ("DST #710 - AC Squirter", "Who? You!").
   if (!hares && rawDescription && QUESTION_HARE_LABEL_RE.test(rawDescription)) {
-    const answer = extractHares(rawDescription.replace(QUESTION_HARE_LABEL_RE, "$1$2: "), compiledHarePatterns);
-    if (answer && isNameList(answer)) hares = answer;
+    const answer = extractHares(rawDescription.replace(QUESTION_HARE_LABEL_RE, "$1: "), compiledHarePatterns);
+    if (answer && looksLikeHareName(answer) && isNameList(answer)) hares = answer;
   }
   const resolved = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns);
   if (!resolved) return null;

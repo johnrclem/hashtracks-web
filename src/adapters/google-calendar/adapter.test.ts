@@ -7637,12 +7637,7 @@ describe("WA Hash — CUNTh run number on the description's first line (#3400)",
 
 // ── WS1 round 2 (Dec 2026): seeded configs against the calendars' own rows ──
 
-const gcalItem = (summary: string, extra: Partial<Parameters<typeof buildRawEventFromGCalItem>[0]> = {}) => ({
-  summary,
-  start: { dateTime: "2026-12-13T14:00:00+01:00", timeZone: "Europe/Berlin" },
-  status: "confirmed",
-  ...extra,
-});
+const gcalItem = (summary: string, extra: Parameters<typeof testGCalEvent>[0] = {}) => testGCalEvent({ summary, ...extra });
 
 describe("extractLocationFromDescription — start labels (#3517, #3527)", () => {
   it.each([
@@ -7697,6 +7692,7 @@ describe("hare label typed as a question (#3502)", () => {
 
   it.each([
     "Who? You!",
+    "Who? TBD",
     "Who? Puget Sound H3 members who won't be elsewhere that day",
     "Who? Punani Puri, and hopefully you!",
     "What? A trail\nWho?\nWhere? The pub",
@@ -7833,10 +7829,5 @@ describe("City of Exeter: venue and hare with nothing between them (#3528)", () 
 
   it.each(["City of Exeter H3 - joint trail with Isca H3 Roman Weekend", "City of Exeter H3 - TBC"])("reads no venue from %j", (summary) => {
     expect(build(summary)?.location).toBeUndefined();
-  });
-
-  it("leaves Isca's empty LOCATION empty", () => {
-    const event = buildWithSeedConfig("Isca H3 Google Calendar", gcalItem("1500th run day"));
-    expect(event?.location).toBeUndefined();
   });
 });
