@@ -2168,7 +2168,7 @@ export const SOURCES = [
       },
       kennelCodes: ["fuh3"],
     },
-    // --- Tidewater H3 family — official website calendar (tidewaterh3.org) ---
+    // --- Tidewater H3 family — official website calendar (th3.org) ---
     // The /calendar page inlines a FullCalendar feed (trailCalendarEvents) with
     // real run numbers, hares, locations, and themed titles, plus a forward
     // placeholder skeleton for the weekly kennels. The adapter also pulls
@@ -2177,7 +2177,7 @@ export const SOURCES = [
     // 5 sub-kennels). Replaces the retired STATIC_SCHEDULE source below (#2416).
     {
       name: "Tidewater H3 Website Calendar",
-      url: "https://tidewaterh3.org/calendar",
+      url: "https://th3.org/calendar",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",

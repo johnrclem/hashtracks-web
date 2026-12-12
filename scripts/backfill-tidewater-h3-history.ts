@@ -1,5 +1,5 @@
 /**
- * One-shot historical backfill for the Tidewater H3 family (tidewaterh3.org).
+ * One-shot historical backfill for the Tidewater H3 family (th3.org).
  *
  * The TidewaterH3Adapter parses the inline `trailCalendarEvents` FullCalendar
  * feed on /calendar, but `parseTidewaterCalendar` deliberately DROPS past
@@ -37,7 +37,7 @@ import {
 import type { RawEventData } from "@/adapters/types";
 
 const SOURCE_NAME = "Tidewater H3 Website Calendar";
-const SOURCE_URL = "https://tidewaterh3.org/calendar";
+const SOURCE_URL = "https://th3.org/calendar";
 // Hampton Roads, VA.
 const KENNEL_TIMEZONE = "America/New_York";
 

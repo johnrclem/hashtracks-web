@@ -5,7 +5,7 @@
  *
  * Run: `npx tsx scripts/live-verify-tidewater-fields.ts`
  *
- * Runs the real adapter against tidewaterh3.org with the seeded config, passing
+ * Runs the real adapter with the seeded URL and config, passing
  * `days: source.scrapeDays` explicitly. Read-only: no database access. Exits non-zero on an
  * adapter error, a page that could not be read, no events, or a value that breaks the rules
  * the fields promise.

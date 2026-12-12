@@ -1,5 +1,5 @@
 /**
- * Tidewater Hash House Harriers (TWH3) — tidewaterh3.org `/calendar`
+ * Tidewater Hash House Harriers (TWH3) — th3.org `/calendar`
  *
  * The calendar page is static SSR HTML that inlines a FullCalendar feed as a
  * JavaScript array literal:
@@ -58,7 +58,7 @@ import {
 import { namedOnAfterVenue } from "../on-after-text";
 import { parseShiggy, parseTrailLength } from "../trail-metrics";
 
-const DEFAULT_URL = "https://tidewaterh3.org/calendar";
+const DEFAULT_URL = "https://th3.org/calendar";
 const EVENTS_PATH = "/upcoming-events";
 const DEFAULT_PLACEHOLDER_WINDOW_DAYS = 120;
 const REAL_EVENT_WINDOW_DAYS = 365;

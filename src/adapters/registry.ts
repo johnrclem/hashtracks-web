@@ -264,7 +264,9 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   { pattern: onHost("hwh3.co.uk"), name: "HighWycombeHashAdapter", factory: () => new HighWycombeHashAdapter() },
   // Basel-Stadt H3 (Switzerland, est. 1996) — numbered hareline + per-run detail pages + RSS next-run.
   { pattern: onHost("basel.harrier.eu.org"), name: "BaselHashAdapter", factory: () => new BaselHashAdapter() },
-  { pattern: onHost("tidewaterh3.org"), name: "TidewaterH3Adapter", factory: () => new TidewaterH3Adapter() },
+  // Tidewater moved from tidewaterh3.org to th3.org. The old host stays routed so
+  // an un-migrated database, or a rollback, still resolves.
+  { pattern: onHost(["th3.org", "tidewaterh3.org"]), name: "TidewaterH3Adapter", factory: () => new TidewaterH3Adapter() },
   // Desert H3 (HashTracks' first UAE kennel, Dubai's oldest hash, est. 1979) — deserthash.org
   // WordPress/Elementor + Modern Events Calendar, fully SSR'd; wp-json + MEC/Tribe REST all
   // disabled → static Cheerio of the home MEC calendar (upcoming) + Hare Line page (recent).
