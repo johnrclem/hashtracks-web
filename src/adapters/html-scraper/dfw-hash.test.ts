@@ -1112,6 +1112,19 @@ describe("hash cash payment links (#3442)", () => {
     expect(parseDFWDetailPage(cheerio.load(html)).cost).toBe("$10.00");
   });
 
+  // Markup from the live pages: the text after the buttons is real (a day-of
+  // price, a BYOB note), so only the lead-in and its buttons go.
+  it.each([
+    ["a day-of price (2027-01-01)", `$10 - If prepaid - Pay Online: <A HREF="https://paypal.me/DallasH3DFW/10">Paypal $10 </A>                $20 Day off`, "$10 - If prepaid - $20 Day off"],
+    ["a note after a plain-text button (2026-04-18)", `$10.00 - Pay Online: Paypal $10, BYOB for after party`, "$10.00 - BYOB for after party"],
+    ["a note in brackets (2025-05-17)", `$10.00 - Pay Online: <A HREF="https://paypal.me/DallasH3DFW/10">Paypal $10</A> (donations for pig appreciated)`, "$10.00 - (donations for pig appreciated)"],
+    ["nothing but buttons", `$10.00 - Pay Online: Paypal  $10\nQR  Code`, "$10.00"],
+    ["a button with no amount (2024-06-29)", `$TBD - Pay Online: <A HREF=https://paypal.me/DallasH3DFW/>Paypal</A>`, "$TBD"],
+    ["a payment address, which is no button", `$10 - Pay Online: Paypal: hash@example.com`, "$10 - Paypal: hash@example.com"],
+  ])("keeps what follows the buttons: %s", (_name, cost, expected) => {
+    expect(parseDFWDetailPage(cheerio.load(`<h5><em>Hash cash:</em> ${cost}</h5>`)).cost).toBe(expected);
+  });
+
   it("leaves a cost without 'Pay Online' alone, and stays fast on long separator runs", () => {
     const html = `<h5><em>Hash cash:</em> $5 - ${"-".repeat(20000)} x</h5>`;
     const started = Date.now();

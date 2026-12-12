@@ -298,18 +298,31 @@ export function extractDFWMultiEvents(
 }
 
 /** Separators the cost text puts around "Pay Online:" ("$10.00 - Pay Online:"). */
-const COST_SEPARATOR_RE = /[\s,–—-]/;
+const COST_SEPARATOR_RE = /[\s,:–—-]/;
+const LEADING_SEPARATORS_RE = /^[\s,:–—-]+/;
 const PAY_ONLINE_RE = /Pay\s+Online\b/i;
+/** A payment button typed as plain text: "Paypal $10", a bare "Paypal", "QR Code". */
+const PAY_BUTTON_RE = /^(?:Paypal(?:\s+\$\d+(?:\.\d\d)?|$)|QR\s+Code)/i;
 /** " -  - " left where a link sat between two separators. */
 const DOUBLED_SEPARATOR_RE = / [-–—] +([-–—]) /;
 
-/** The cost before "Pay Online" and its leading separators, or the text unchanged. */
-function cutAtPayOnline(text: string): string {
-  const at = text.search(PAY_ONLINE_RE);
-  if (at < 0) return text;
-  let end = at;
+/**
+ * The cost without "Pay Online:" and the payment buttons right after it. Text
+ * that follows the buttons stays: it can be the day-of price ("$20 Day off").
+ */
+function dropPayOnline(text: string): string {
+  const match = PAY_ONLINE_RE.exec(text);
+  if (!match) return text;
+  let end = match.index;
   while (end > 0 && COST_SEPARATOR_RE.test(text[end - 1])) end--;
-  return text.slice(0, end);
+  const head = text.slice(0, end);
+  let rest = text.slice(match.index + match[0].length).replace(LEADING_SEPARATORS_RE, "");
+  while (PAY_BUTTON_RE.test(rest)) {
+    rest = rest.replace(PAY_BUTTON_RE, "").replace(LEADING_SEPARATORS_RE, "");
+  }
+  // A closing quote left over from a quoted cost is not worth keeping.
+  if (!/[a-z\d]/i.test(rest)) return head;
+  return head ? `${head} - ${rest}` : rest;
 }
 
 /** "cash -  - Zelle" → "cash - Zelle", one pair at a time (no backtracking scan). */
@@ -600,12 +613,12 @@ export function parseDFWDetailPage($: CheerioAPI): {
       // rawValue (no run-collapsing) so payment instructions and embedded
       // separators are preserved as the source published them.
       // "Pay Online:" leads into payment buttons ("Paypal $10", "QR Code"),
-      // linked or plain text; the buttons and the lead-in go (#3442). Other
-      // links lose their label only.
+      // linked or plain text; the buttons and the lead-in go, the text after
+      // them stays (#3442). Other links lose their label only.
       const $cost = $h5Clone.clone();
       $cost.find("a").remove();
       result.cost = collapseDoubledSeparators(
-        cutAtPayOnline(stripHtmlTags($cost.html() ?? "", ", ").replace(/^[\s:,]+/, "")),
+        dropPayOnline(stripHtmlTags($cost.html() ?? "", ", ").replace(/^[\s:,]+/, "")),
       ).trim();
     } else if (label.startsWith("description:")) {
       // Prose, not an address: join source line breaks with spaces, not ", "
