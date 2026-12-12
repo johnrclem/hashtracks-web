@@ -52,6 +52,14 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 const RUN_LINK_RE = />(\d{3,5})</;
 const NO_HARE = new Set(["hare needed!", "hare needed", "walang hare!", "walang hare", "tba", "tbc"]);
 const NO_LOCATION = new Set(["", "tba", "tbc", "tbd"]);
+// The page's Location cell also holds the run *type* ("Local" = around Sabang, "Away" = further
+// afield), which isn't a venue. Kept as a "Run type" note instead of a location.
+const RUN_TYPES = new Set(["away", "local"]);
+
+/** Splits a Location cell into a venue and an optional run-type note. */
+function splitLocation(raw: string): { venue: string; runType: string } {
+  return RUN_TYPES.has(raw.toLowerCase()) ? { venue: "", runType: `Run type: ${raw}` } : { venue: raw, runType: "" };
+}
 
 function clean(text: string | null | undefined): string {
   return (text ?? "").replaceAll(" ", " ").replaceAll(/\s+/g, " ").trim();
@@ -112,10 +120,10 @@ function parseAccordion($: cheerio.CheerioAPI, selector: string, now: Date, name
     const fields = labelledLines(body.html() ?? "");
     const run = RUN_RE.exec(fields.get("run") ?? "");
     const time = TIME_RE.exec(fields.get("departure") ?? "");
-    const location = clean(fields.get("location"));
+    const { venue: location, runType } = splitLocation(clean(fields.get("location")));
     const comments = clean(fields.get("comments"));
     const fees = clean(fields.get("fees"));
-    const notes = [comments, fees && fees.toLowerCase() !== "regular fee" ? `Fees: ${fees}` : ""].filter(Boolean);
+    const notes = [runType, comments, fees && fees.toLowerCase() !== "regular fee" ? `Fees: ${fees}` : ""].filter(Boolean);
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
@@ -159,10 +167,10 @@ export function runListRowToEvent(row: RunListRow): RawEventData | null {
   const run = typeof row.Run === "string" ? RUN_LINK_RE.exec(row.Run) : null;
   const date = typeof row.Date === "string" && ISO_RE.test(row.Date) ? row.Date : null;
   if (!run || !date) return null;
-  const location = typeof row.Location === "string" ? clean(row.Location) : "";
+  const { venue: location, runType } = splitLocation(typeof row.Location === "string" ? clean(row.Location) : "");
   const onOn = typeof row.OnOn === "string" ? clean(row.OnOn) : "";
   const comments = typeof row.Comments === "string" ? clean(row.Comments) : "";
-  const notes = [onOn ? `On On: ${onOn}` : "", comments].filter(Boolean);
+  const notes = [runType, onOn ? `On On: ${onOn}` : "", comments].filter(Boolean);
   return {
     date,
     kennelTags: [KENNEL_TAG],
