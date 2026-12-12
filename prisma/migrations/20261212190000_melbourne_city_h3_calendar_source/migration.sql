@@ -5,7 +5,8 @@
 -- Trust 6, below the Meetup's 7: on the seven Jun-Jul 2026 runs both list, the calendar only fills gaps.
 --
 -- Also clears three stored "T.B.A." / "t.b.d." hares. The adapters now treat the dotted forms as
--- placeholders and send no hare, which leaves the stored value alone.
+-- placeholders and send no hare, which leaves the stored value alone. One Copenhagen H3 run from
+-- 2021, "Summerhouse weekend (run 2441)", stored its run number as the hare; it moves to runNumber.
 --
 -- DATA-ONLY. Mirrors prisma/seed-data/sources.ts. Idempotent.
 BEGIN;
@@ -38,5 +39,11 @@ UPDATE "Event"
 SET "haresText" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id IN ('cmxda5yzf01ek08layuvi7p23', 'cmpsgoxkk01g6w6hnmwpgq9x1', 'cmpsgq1vd01v8w6hn5r35mcke')
   AND lower("haresText") IN ('t.b.a.', 't.b.d.');
+
+-- 4. CH3 (Copenhagen) 14 Aug 2021. The runs around it are 2439 and 2442.
+UPDATE "Event"
+SET "haresText" = NULL, "runNumber" = 2441, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmof6dpmd017nfdhnnu6fpo1q'
+  AND "haresText" = 'run 2441' AND "runNumber" IS NULL;
 
 COMMIT;
