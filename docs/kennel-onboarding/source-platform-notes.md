@@ -3328,3 +3328,12 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - chiangmaihhh.com pages also embed a cross-kennel "next events" widget with full `Mon 26/1/2026:` dates. It is a subset of the top list, but useful for checking the year inferred from `Month YYYY` headers.
 - The live site timed out from the Mac mini runner (DNS resolves) while prod scrapes it daily, so a timeout here is not evidence the site is dead.
 - The CDX prefix query (`url=<host>/*`) returned "Internet Archive: Temporarily Offline" twice on 2026-12-11 while the single-URL query worked. Retry later rather than concluding there are no other pages.
+
+## Hostinger Horizons (React shell): look for a public JSON endpoint in the bundle (2026-12-12, bssh3 — verified with curl)
+- Signature: `<meta name="generator" content="Hostinger Horizons" />`, a ~2 KB HTML shell and one `/assets/index-*.js`. An issue or audit may call such a site "client-rendered, curl gets an empty shell", but grep the bundle for `/api/` before planning `browserRender`.
+- bangkoksaturdayhash.com serves `{items, totalItems}` from `/api/get_runs.php` with no auth. `limit` is ignored, unknown `status` values return every row, and a row can be marked `past` before its run day, so filter by date. Other Horizons sites will have different endpoints, or none.
+- **Dates rendered a day early are a display bug, not source data.** `new Date("2026-11-28").getDate()` gives 27 west of UTC. Take the date from the JSON. Rows copied from such a page (PR #919) are off by one.
+- Read only the run feed. Sites like this can expose booking endpoints next to it, which may hold personal data.
+
+## Second source with a different venue meaning: carry it in `externalLinks` (2026-12-12, bssh3 — read in `merge.ts`, UNVERIFIED in prod)
+- When one source has the meeting point and another the trail site, a lower-trust source can't show its venue: enrichment only fills blanks. `externalLinks` are queued after the upsert at any trust level, and a custom label is shown as is, so `Run location: <place>` plus a map link still reaches the event page.
