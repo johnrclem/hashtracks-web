@@ -4,7 +4,7 @@ vi.mock("@/adapters/ssrf-dns", () => ({
   validateSourceUrlWithDns: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { safeFetch } from "@/adapters/safe-fetch";
+import { describeFetchError, safeFetch } from "@/adapters/safe-fetch";
 
 describe("safeFetch direct-fetch timeout", () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
@@ -54,6 +54,24 @@ describe("safeFetch direct-fetch timeout", () => {
     const second = initOf(1)?.signal;
     expect(first).toBeInstanceOf(AbortSignal);
     expect(second).toBe(first); // same object reused across the chain
+  });
+
+  it("cancels a redirect's body before the next hop, so it can't hold the connection", async () => {
+    const cancel = vi.fn();
+    const redirect = new Response(new ReadableStream({ cancel }), {
+      status: 302,
+      headers: { location: "https://example.com/next" },
+    });
+    let cancelledBeforeNextHop = false;
+    fetchSpy.mockResolvedValueOnce(redirect).mockImplementationOnce(async () => {
+      cancelledBeforeNextHop = cancel.mock.calls.length === 1;
+      return new Response("ok", { status: 200 });
+    });
+
+    const res = await safeFetch("https://example.com");
+
+    expect(cancelledBeforeNextHop).toBe(true);
+    expect(await res.text()).toBe("ok");
   });
 });
 
@@ -252,5 +270,15 @@ describe("safeFetch transient network retry", () => {
     spy.mockRejectedValueOnce(new DOMException("aborted", "TimeoutError"));
     await expect(safeFetch("https://example.com/")).rejects.toThrow("aborted");
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("describeFetchError", () => {
+  it("adds the cause's undici code when there is one", () => {
+    const err = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+    expect(describeFetchError(err)).toBe("TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)");
+    expect(describeFetchError(new DOMException("The operation was aborted due to timeout", "TimeoutError")))
+      .toBe("TimeoutError: The operation was aborted due to timeout");
+    expect(describeFetchError("boom")).toBe("boom");
   });
 });
