@@ -7,6 +7,7 @@ import { safeFetch } from "../safe-fetch";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
 import { isDeparturePhraseTitle, isFarewellNotice } from "../skip-rules";
 import { stripTrailingCtas } from "../title-cta";
+import { dropSeriesCopies, type SeriesPost } from "./series-copies";
 
 /** US state abbreviation → full name mapping (50 states + DC). */
 const US_STATE_ABBREV_TO_NAME: Record<string, string> = {
@@ -154,8 +155,9 @@ export interface ApolloEvent {
 const NUMERIC_ID_RE = /^\d+$/;
 
 /**
- * Returns true if the ID is purely numeric (customized occurrence).
- * Meetup uses numeric IDs for customized occurrences and alphanumeric tokens for templates.
+ * Returns true if the ID is purely numeric. A series occurrence has a token id until someone
+ * edits it, or until Meetup gives it a numeric one about three weeks ahead with its text
+ * unchanged, so a numeric id alone doesn't prove an edit (see `dropSeriesCopies`).
  */
 export function isNumericId(id: string): boolean {
   return NUMERIC_ID_RE.test(id);
@@ -1126,7 +1128,7 @@ export function apolloEventsToRawEvents(
   mergedState: Record<string, Record<string, unknown>>,
   config: MeetupConfig,
 ) {
-  const events: RawEventData[] = [];
+  const posts: SeriesPost[] = [];
   const errors: string[] = [];
   const parseErrors: { row: number; error: string }[] = [];
   // Detect group-template boilerplate structurally: a paragraph block the
@@ -1211,7 +1213,7 @@ export function apolloEventsToRawEvents(
       if (cleanedBefore !== undefined && rawEvent.description !== cleanedBefore) {
         boilerplateDescriptionsDropped++;
       }
-      events.push(rawEvent);
+      posts.push({ id: ev.id, inSeries: ev.series != null, text: `${ev.title}\n${cleanedBefore}`, raw: rawEvent });
     } catch (err) {
       const msg = `Failed to parse event "${ev.id}": ${err instanceof Error ? err.message : String(err)}`;
       errors.push(msg);
@@ -1219,12 +1221,15 @@ export function apolloEventsToRawEvents(
     }
   }
 
+  const { events, copiesDropped, copiesCleared } = dropSeriesCopies(posts);
 
   return {
     events,
     errors,
     parseErrors,
     cancelledSkipped,
+    seriesCopiesDropped: copiesDropped,
+    seriesCopiesCleared: copiesCleared,
     adminNoticeSkipped,
     adminNoticeTitles,
     boilerplateDescriptionsDropped,
@@ -1344,7 +1349,7 @@ export class MeetupAdapter implements SourceAdapter {
     if (converted.parseErrors.length > 0) {
       errorDetails.parse = [...(errorDetails.parse ?? []), ...converted.parseErrors];
     }
-    const { cancelledSkipped, adminNoticeSkipped, adminNoticeTitles, boilerplateDescriptionsDropped, foreignKennelSkipped } = converted;
+    const { cancelledSkipped, adminNoticeSkipped, adminNoticeTitles, boilerplateDescriptionsDropped, foreignKennelSkipped, seriesCopiesDropped, seriesCopiesCleared } = converted;
 
     const hasErrorDetails = hasAnyErrors(errorDetails);
 
@@ -1364,6 +1369,8 @@ export class MeetupAdapter implements SourceAdapter {
         adminNoticeTitles,
         boilerplateDescriptionsDropped,
         foreignKennelSkipped,
+        seriesCopiesDropped,
+        seriesCopiesCleared,
         detailPagesFetched,
         detailPagesEnriched,
       },
