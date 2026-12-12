@@ -42,7 +42,7 @@ function findCopies(posts: readonly SeriesPost[]): Set<SeriesPost> {
       if (n == null || !repeats(p)) return false;
       return posts.some((o) =>
         sameNumbering(o, p)
-        && o.raw.runNumber! >= n
+        && (o.raw.runNumber ?? 0) >= n
         && (o.raw.date < p.raw.date || (sameSlot(o, p) && !repeats(o))));
     }),
   );
