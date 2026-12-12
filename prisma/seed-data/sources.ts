@@ -5475,8 +5475,8 @@ export const SOURCES = [
           String.raw`[.]\s*Hare:\s*(.+)$`,
           String.raw`^CH3\s+\d+\s+-\s+[^-]+\s+-\s+(.+)$`,
           String.raw`^CH3\s+\d{3,5}(?:\s*-\s*|\s+)(?![^-]*\b(?:run|hash|trail|st|station|metro|invasion|memorial|weekend|bbq|birthday|note|summerhouse|prelube|wedding|stop|jyllinge|palindrome|halloween|christmas|xmas|hares?|party(?!\s+penis))\b)([A-Za-z0-9ÆØÅæøå][^-]*?)\s*$`,
-          String.raw`^CH4[\s#]+\d{3}\b\s*(?:\(full moon\))?[\s-]+[^\s(-][^-]*\s-\s+(?!note\b|[?])([^-]+)$`,
-          String.raw`^CH4[\s#-]+(?:full moon)?[\s#-]*\d{3}\b\s*(?:\(full moon\))?\s*-\s*(?![^-]*\b(?:run|hash|trail|st|station|metro|bar|cafe|bodega|kro|plads|birthday|\d+th|anniversary|memorial|homebrew|full moon|mooning|note|tba|hares?)\b)([A-Za-z0-9ÆØÅæøå][^-]*)$`,
+          String.raw`^CH4[\s#]+\d{3}\b(?:\(full moon\)|[\s-])+[^\s(-][^-]*\s-\s+(?![\s?]|note\b)([^-]+)$`,
+          String.raw`^CH4(?:full moon|[\s#-])+\d{3}\b(?:\(full moon\)|\s)*-\s*(?![^-]*\b(?:run|hash|trail|st|station|metro|bar|cafe|bodega|kro|plads|birthday|\d+th|anniversary|memorial|homebrew|full moon|mooning|note|tba|hares?)\b)([A-Za-z0-9ÆØÅæøå][^-]*)$`,
         ],
         // #3301: CH3 titles carry the run number with no "#" ("CH3 2765 - …"). CH4's too, with
         // "CH4 Full Moon 318" and "CH4 run258" among them (#3495).

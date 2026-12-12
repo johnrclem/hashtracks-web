@@ -520,7 +520,7 @@ const LOCATION_LABEL_TOKENS = [
 // than relying on a silent no-match.
 // An emoji may open the line ("🍺 On Start: Academy Garden", #3517).
 const LOCATION_LABEL_RE = new RegExp(
-  String.raw`(?:^|\n)\s*(?:\p{Extended_Pictographic}[^\p{L}\p{N}\n]*)?(?:${LOCATION_LABEL_TOKENS.join("|")})[ \t]*:[ \t]*(.*)`,
+  String.raw`(?:^|\n)[^\S\n]*(?:\p{Extended_Pictographic}[^\p{L}\p{N}\n]*)?(?:${LOCATION_LABEL_TOKENS.join("|")})[ \t]*:[ \t]*(.*)`,
   "imu",
 );
 // Fallback: bare label (with optional trailing colon) on a line by itself,

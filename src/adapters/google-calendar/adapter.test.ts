@@ -7768,6 +7768,7 @@ describe("Copenhagen H3 calendar: CH4 run number + hare from the title (#3493, #
     ["CH4 341 - Live Hares", 341],
     ["CH4 359 - Nyhavn 17 - ???", 359],
     ["CH4 332 (Full moon) - Mobile Dick - NOTE START TIME", 332],
+    ["CH4 332 - Mobile Dick -  NOTE START TIME", 332],
     ["CH4 run258", 258],
     ["CH4 Full Moon 318", 318],
   ])("names no hare for %j", (summary, runNumber) => {
