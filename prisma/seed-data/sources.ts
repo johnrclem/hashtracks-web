@@ -298,7 +298,10 @@ export const SOURCES = [
           ["\\bZigZag\\b|Zig Zag|ZZH3", "zigzag"],
           ["\\bE4B\\b|Eager\\s*4\\s*Beaver", "e4b"],
           // "MOOOOOOM TRAIL" / "MoooooooooM": any run of o's (Nov 2026 alert triage).
-          [String.raw`Boston Moo[mn]|Full Moon|\bMo{2,}[mn]\b`, "bos-moon"],
+          // "BH3: No Man on the Moon" is BH3's run; the Moon is in the hare's name (#3501).
+          [String.raw`^BH3[\s#\d]*:`, "boh3"],
+          // The last branch also takes "Hallowmoom trail" (#3500): no other word ends in "moom".
+          [String.raw`Boston Moo[mn]|Full Moon|\bMo{2,}[mn]\b|Mo{2,}m\b`, "bos-moon"],
           ["Boston H3|Boston Hash|BoH3|BH3", "boh3"],
           // Bare "Misman meeting(location tbd)" — BH3's, like the "BH3 Misman meeting" rows above.
           [String.raw`^Misman meeting\b`, "boh3"],
@@ -1069,8 +1072,10 @@ export const SOURCES = [
         // DST sub-kennel uses a different title shape: "DST # - Lucky
         // Testigel" (placeholder) or "DST #814 - Full of Spunk" (assigned).
         // The hare follows the dash with no `Hare:` label (#1208).
+        // "Hare Roulette" and "Hare Disaster" are what DST calls those runs' hares, not a
+        // label and a name (#3518); SH3 and "DST #679 - Hare LLSD - …" do use "Hare" as a label.
         titleHarePattern: [
-          String.raw`Hare:?\s+(.+?)(?:(?=[-\u2013\u2014]\s*\S)|\s*$)`,
+          String.raw`Hare:?\s+(?!(?:Roulette|Disaster)\b)(.+?)(?:(?=[-\u2013\u2014]\s*\S)|\s*$)`,
           String.raw`^DST\s*#?\s*\d*\s*-\s*(.+)$`,
         ],
         // #2652: when the description already carries the hare ("Hare: Ditch
@@ -1083,15 +1088,21 @@ export const SOURCES = [
         // from the summary (anchored to the SH3 prefix so a digit in a theme
         // can't false-match). Events that DO carry "#" ("SH3 #859") are already
         // handled by the shared parser before this runs.
-        summaryRunNumberPatterns: [String.raw`^SH3\s*(?:#\s*)?(\d{2,4})\b`],
+        // #3525: SH3 is lettering its runs after 899 ("899 B" … "899 E") until it gets to 900.
+        // They all carry 899, as "# 899 B" already does, and keep the letter in the title.
+        // #3519: "DST 651" too, but not DST's lettered runs of 2021 ("DST 599k").
+        summaryRunNumberPatterns: [
+          String.raw`^SH3[\s#]*(\d{2,4})[A-Z]?\b`,
+          String.raw`^DST[\s#]*(\d{2,4})\b`,
+        ],
         // #2349 / #2351: strip the redundant "SH3 [#] NNN" / "FM #NNN -" run
         // prefix that leaks into the title (the run number is already in its own
         // field). Leaves the theme ("Fit Squirter", "Photo Bleibt") or an empty
         // title that the default/merge synthesis fills. DST is intentionally
         // omitted \u2014 its post-dash text is the hare (titleHarePattern handles it).
         titleStripPatterns: [
-          String.raw`^SH3\s*(?:#\s*)?\d+\s*(?:[-:]\s*)?`,
-          String.raw`^FM\s*(?:#\s*)?\d+\s*(?:-\s*)?`,
+          String.raw`^SH3[\s#]*\d+(?!\d|\s?[A-Z]\s*(?:$|[-:]))\s*[-:]?\s*`,
+          String.raw`^FM[\s#]*\d+\s*-?\s*`,
         ],
       },
       kennelCodes: ["sh3-de", "dst-h3", "fm-stgt", "super-h3"],
@@ -4232,7 +4243,13 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "every_6h",
       scrapeDays: 90,
-      config: { defaultKennelTag: "lah3" },
+      config: {
+        defaultKennelTag: "lah3",
+        // #3527: "LAH3 - EARLY START – Trail 2422 Wankler & …", or the same words on the
+        // description's first line. No "#", so the shared parser misses them.
+        summaryRunNumberPatterns: [String.raw`^LAH3\b.*\bTrail\s+(\d{4})\b`],
+        runNumberPatterns: [String.raw`^\s*LAH3\s*[-–—]\s*Trail\s+(\d{4})\b`],
+      },
       kennelCodes: ["lah3"],
     },
     {
@@ -4244,7 +4261,16 @@ export const SOURCES = [
       // #1609: calendar archive spans 2006-2027 (1,172 VEVENTs). 90d window
       // indexed only 35 events. Wide window to recover the full LBH3 history.
       scrapeDays: 9999,
-      config: { defaultKennelTag: "lbh3" },
+      config: {
+        defaultKennelTag: "lbh3",
+        // #3522: the description's "Run: #2298" is the run number; a "#2" in the title can
+        // count something else ("Furry Run #2").
+        runNumberPatterns: [
+          String.raw`(?:^|\n)[ \t]*Run:[ \t]*#[ \t]*(\d{3,4})\b`,
+          String.raw`BH3\s*#\s*(\d{3,4})\b`, // the adapter's default, which a custom list replaces
+        ],
+        descriptionRunNumberWins: true,
+      },
       kennelCodes: ["lbh3"],
     },
     {
@@ -5439,15 +5465,25 @@ export const SOURCES = [
         //    themes and venues this calendar also puts there ("Gispert Memorial
         //    Run", "Scottish Invasion!!!", "Måløv Station"; checked against all
         //    845 CH3 titles since 2012), keeping "Party Penis" as a name.
+        // 4. CH4:  "CH4 365 - Rådhupladsen Metro - Oeuf", "CH4 371 Stengården St - Stand Up
+        //    Bob" and "CH4 #337 - Little Sperm Maid" (#3493): the last dash segment, unless it
+        //    is a note ("NOTE START TIME", "???") or, with no venue before it, a theme or venue
+        //    ("30th Anniversary", "Live Hares"). Checked against ch4.dk's hares, 2013-2026.
         // Patterns fire only when description has no hares. The first
         // capture-group hit wins.
         titleHarePattern: [
           String.raw`[.]\s*Hare:\s*(.+)$`,
           String.raw`^CH3\s+\d+\s+-\s+[^-]+\s+-\s+(.+)$`,
           String.raw`^CH3\s+\d{3,5}(?:\s*-\s*|\s+)(?![^-]*\b(?:run|hash|trail|st|station|metro|invasion|memorial|weekend|bbq|birthday|note|summerhouse|prelube|wedding|stop|jyllinge|palindrome|halloween|christmas|xmas|hares?|party(?!\s+penis))\b)([A-Za-z0-9ÆØÅæøå][^-]*?)\s*$`,
+          String.raw`^CH4[\s#]+\d{3}\b\s*(?:\(full moon\))?[\s-]+[^\s(-][^-]*\s-\s+(?!note\b|[?])([^-]+)$`,
+          String.raw`^CH4[\s#-]+(?:full moon)?[\s#-]*\d{3}\b\s*(?:\(full moon\))?\s*-\s*(?![^-]*\b(?:run|hash|trail|st|station|metro|bar|cafe|bodega|kro|plads|birthday|\d+th|anniversary|memorial|homebrew|full moon|mooning|note|tba|hares?)\b)([A-Za-z0-9ÆØÅæøå][^-]*)$`,
         ],
-        // #3301: CH3 titles carry the run number with no "#" ("CH3 2765 - …").
-        summaryRunNumberPatterns: [String.raw`^CH3\s+(\d{4})\b`],
+        // #3301: CH3 titles carry the run number with no "#" ("CH3 2765 - …"). CH4's too, with
+        // "CH4 Full Moon 318" and "CH4 run258" among them (#3495).
+        summaryRunNumberPatterns: [
+          String.raw`^CH3\s+(\d{4})\b`,
+          String.raw`^CH4\s+(?:full moon|run)?[\s-]*(\d{3})\b`,
+        ],
         // #2146 — RDH3 TBA rows ("RDH3 XX Walkers. Hare: ") carry an empty hare,
         // so titleHarePattern (which needs a non-empty capture) never fires and
         // the dangling ". Hare:" label stays on the title. Strip it when no hare
@@ -10126,13 +10162,21 @@ export const SOURCES = [
         timezone: "Europe/London", // feed is UTC (Z); summer runs are 10:00Z = 11:00 BST
         defaultTitle: "City of Exeter H3 Trail",
         // Shape A only: "City of Exeter H3 - <venue> - <hares>". Other shapes are not parsed for hares.
-        titleHarePattern: [String.raw`^City of Exeter H3\s-\s[^-]+?\s-\s(\S[^-]*)$`],
-        // Venue fill for shapes A and C when LOCATION is empty or a bare maps link.
+        // Shape D (#3528), since Dec 2026: "City of Exeter Hash <venue> <hare>" with nothing
+        // between the two. Only the kennel's regular hares are split off, so a venue-only title
+        // ("City of Exeter Hash Four Firs Woodbury") stays whole.
+        titleHarePattern: [
+          String.raw`^City of Exeter H3\s-\s[^-]+?\s-\s(\S[^-]*)$`,
+          String.raw`^City of Exeter Hash\s+[^-,]+?\s(Belltoll|Blobby|Bollards|Brillo|Groucho|Happy Snapper|Hotlips|Mouthful|No Butt|Oddbitz|Paperwork|Sorepoint|Speedy|Spocky|Stix|Tampa|Twin Peaks|Wide(?: Receiver)?|Woodpecker|Zoot)$`,
+        ],
+        // Venue fill for shapes A, C and D when LOCATION is empty or a bare maps link.
         titleLocationPattern: [
-          String.raw`^City of Exeter H3\s-\s([^-]+?)(?:\s-\s|$)`,
+          String.raw`^City of Exeter H3\s-\s(?!joint\b|TBC\b)([^-]+?)(?:\s-\s|$)`,
           String.raw`^City of Exeter Hash,\s([^,]+?)(?:,|$)`,
+          String.raw`^City of Exeter Hash\s+([^-,]+)$`,
         ],
         titleLocationFillOnly: true,
+        titleLocationFillEmpty: true,
         // Remove the repeated kennel prefix ("City of Exeter H3 - ", "City Of Exeter Hash, ", "City of Exeter Hash ").
         titleStripPatterns: [String.raw`^City of Exeter(?:\s+H3|\s+Hash)?\s*[-,]?\s*`],
         skipPatterns: [String.raw`^No City of Exeter`], // 2022-10-09 non-run

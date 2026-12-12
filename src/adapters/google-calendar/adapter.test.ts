@@ -2502,7 +2502,8 @@ describe("Copenhagen H3 calendar: CH3 run number + hare from the title (#3301)",
 
   it("leaves the CH4 and RDH3 titles to their own rules", () => {
     expect(build("RDH3 134 Walkers. Hare: Lust Jucie")!.hares).toBe("Lust Jucie");
-    expect(build("CH4 376 - Full Moon")!.runNumber).toBeUndefined();
+    expect(build("CH4 376 - Full Moon")).toMatchObject({ runNumber: 376, kennelTags: ["ch4-dk"] });
+    expect(build("CH4 376 - Full Moon")!.hares).toBeUndefined();
   });
 });
 
@@ -7631,5 +7632,211 @@ describe("WA Hash — CUNTh run number on the description's first line (#3400)",
     });
     expect(event?.kennelTags).toEqual([kennelTag]);
     expect(event?.runNumber).toBe(runNumber);
+  });
+});
+
+// ── WS1 round 2 (Dec 2026): seeded configs against the calendars' own rows ──
+
+const gcalItem = (summary: string, extra: Partial<Parameters<typeof buildRawEventFromGCalItem>[0]> = {}) => ({
+  summary,
+  start: { dateTime: "2026-12-13T14:00:00+01:00", timeZone: "Europe/Berlin" },
+  status: "confirmed",
+  ...extra,
+});
+
+describe("extractLocationFromDescription — start labels (#3517, #3527)", () => {
+  it.each([
+    ["Pack away: 18:45\nWhere / On Start: Chiko Sushi House\nhttps://maps.app.goo.gl/x", "Chiko Sushi House"],
+    ["On Start/After: Robert Koch Strasse 12. Stuttgart-Vaihingen", "Robert Koch Strasse 12. Stuttgart-Vaihingen"],
+    ["18:45 pack away\n\nOn start/ on after: Goldäcker Ristorante", "Goldäcker Ristorante"],
+    ["🏃‍♀️On Start : Karlsplatz (Corner closest to the Bo Complex Store)", "Karlsplatz (Corner closest to the Bo Complex Store)"],
+    ["Where: On Start is in front of the Auld Rogue", "in front of the Auld Rogue"],
+    ["Hares: Henry Wankler\n\nStart:\n48W3+M9 Rondell St, Calabasas, CA 91302\n\nParking: back lot", "48W3+M9 Rondell St, Calabasas, CA 91302"],
+  ])("%j → %j", (description, venue) => {
+    expect(extractLocationFromDescription(description)).toBe(venue);
+  });
+
+  it.each([
+    "Start:\n6:30pm",
+    "On After: La Grazia",
+    "We start on time: bring beer",
+  ])("reads no venue from %j", (description) => {
+    expect(extractLocationFromDescription(description)).toBeUndefined();
+  });
+});
+
+describe("title parens that are not hares (#3492, #3524)", () => {
+  const build = (summary: string) => buildRawEventFromGCalItem(gcalItem(summary), { defaultKennelTag: "x" });
+
+  it.each([
+    ["KAW!H3 #660 - Geni D Did(n’t)", "KAW!H3 #660 - Geni D Did(n’t)"],
+    ["Electric LAB(ia)", "Electric LAB(ia)"],
+    ["CH4 276 (Full moon)", "CH4 276"],
+    ["CH4 # 264 (Full Moon Hash)", "CH4 # 264"],
+  ])("%j", (summary, title) => {
+    const event = build(summary);
+    expect(event?.title).toBe(title);
+    expect(event?.hares).toBeUndefined();
+  });
+
+  it.each([
+    ["Worm Moon(Sweagle)", "Sweagle"],
+    ["Trail 12 (Blue Moon)", "Blue Moon"],
+  ])("%j still names the hare", (summary, hares) => {
+    expect(build(summary)?.hares).toBe(hares);
+  });
+});
+
+describe("hare label typed as a question (#3502)", () => {
+  const build = (description: string, summary = "Boston Moon: Possum Moon") =>
+    buildWithSeedConfig("Boston Hash Calendar", gcalItem(summary, { description }));
+
+  it("reads 'Who? <hare>'", () => {
+    expect(build("What? Possum moon\nWhen? Thursday Jan 22\nWho? Shits and Ladders\nBagcar? None yet")?.hares).toBe("Shits and Ladders");
+  });
+
+  it.each([
+    "Who? You!",
+    "Who? Puget Sound H3 members who won't be elsewhere that day",
+    "Who? Punani Puri, and hopefully you!",
+    "What? A trail\nWho?\nWhere? The pub",
+  ])("ignores the crowd in %j", (description) => {
+    expect(build(description)?.hares).toBeUndefined();
+  });
+});
+
+describe("Boston Hash Calendar routing (#3500, #3501)", () => {
+  it.each([
+    ["BH3: No Man on the Moon", "boh3"],
+    ["BH3: Just Hein and No Man on the Moon #2730", "boh3"],
+    ["BH3 #2612: Moon over Somerville", "boh3"],
+    ["Hallowmoom trail", "bos-moon"],
+    ["MOOOOOOM TRAIL", "bos-moon"],
+    ["Boston Moon: Possum Moon", "bos-moon"],
+    ["Boston Hash #2806", "boh3"],
+  ])("%j → %s", (summary, kennelTag) => {
+    expect(buildWithSeedConfig("Boston Hash Calendar", gcalItem(summary))?.kennelTags).toEqual([kennelTag]);
+  });
+});
+
+describe("Stuttgart H3 calendar (#3518, #3519, #3525)", () => {
+  const build = (summary: string) => buildWithSeedConfig("Stuttgart H3 Google Calendar", gcalItem(summary));
+
+  it.each([
+    ["SH3 899D Hare: LLSD & Anni Tua", "SH3 899D", "LLSD & Anni Tua"],
+    ["SH3 899 E Hare: BUMS & Bully", "SH3 899 E", "BUMS & Bully"],
+    ["SH3 # 899 B  Hare TIA", "SH3 # 899 B", "TIA"],
+    ["SH3 # 899 C  - Photo Bleibt", "SH3 # 899 C  - Photo Bleibt", undefined],
+  ])("%j keeps its letter and is run 899", (summary, title, hares) => {
+    expect(build(summary)).toMatchObject({ title, runNumber: 899, kennelTags: ["sh3-de"] });
+    expect(build(summary)?.hares).toBe(hares);
+  });
+
+  it.each([
+    ["SH3 879 Lone Thrills", "Lone Thrills", 879],
+    ["SH3 885 A Massage", "A Massage", 885],
+  ])("still strips the number from %j", (summary, title, runNumber) => {
+    expect(build(summary)).toMatchObject({ title, runNumber });
+  });
+
+  it.each([
+    ["DST #893 - Hare Roulette", "Hare Roulette"],
+    ["DST #405 - Hare Disaster", "Hare Disaster"],
+    ["DST #679 - Hare LLSD", "LLSD"],
+  ])("%j → hares %j", (summary, hares) => {
+    expect(build(summary)?.hares).toBe(hares);
+  });
+
+  it.each([["DST 651", 651], ["DST 542 !!!!4pm!!!!!", 542], ["DST 599k", undefined]])("%j → run %s", (summary, runNumber) => {
+    expect(build(summary)?.runNumber).toBe(runNumber);
+  });
+});
+
+describe("Copenhagen H3 calendar: CH4 run number + hare from the title (#3493, #3494, #3495)", () => {
+  const build = (summary: string) => buildWithSeedConfig("Copenhagen H3 Google Calendar", gcalItem(summary));
+
+  it.each([
+    ["CH4 365 - Rådhupladsen Metro - Oeuf", 365, "Oeuf", "CH4 365 - Rådhupladsen Metro"],
+    ["CH4 371 Stengården St - Stand Up Bob", 371, "Stand Up Bob", "CH4 371 Stengården St"],
+    ["CH4 374 - Nørrebro St - Escort Required", 374, "Escort Required", "CH4 374 - Nørrebro St"],
+    ["CH4 334 (Full moon) - Nordhavn METRO - Two Bottles and Sirena", 334, "Two Bottles and Sirena", "CH4 334 (Full moon) - Nordhavn METRO"],
+    ["CH4 #337 - Little Sperm Maid", 337, "Little Sperm Maid", "CH4 #337"],
+    ["CH4 Full Moon #335 - Codpiece and Friends", 335, "Codpiece and Friends", "CH4 Full Moon #335"],
+  ])("%j", (summary, runNumber, hares, title) => {
+    expect(build(summary)).toMatchObject({ runNumber, hares, title, kennelTags: ["ch4-dk"] });
+  });
+
+  it.each([
+    ["CH4 362 - 30th Anniversary", 362],
+    ["CH4 340 - Drinking Alligator's homebrew", 340],
+    ["CH4 341 - Live Hares", 341],
+    ["CH4 359 - Nyhavn 17 - ???", 359],
+    ["CH4 332 (Full moon) - Mobile Dick - NOTE START TIME", 332],
+    ["CH4 run258", 258],
+    ["CH4 Full Moon 318", 318],
+  ])("names no hare for %j", (summary, runNumber) => {
+    const event = build(summary);
+    expect(event?.runNumber).toBe(runNumber);
+    expect(event?.hares).toBeUndefined();
+  });
+});
+
+describe("LBH3: the description's 'Run: #' wins over a '#' in the title (#3522)", () => {
+  const build = (summary: string, description?: string) => buildWithSeedConfig("LBH3 Google Calendar", gcalItem(summary, { description }));
+
+  it("reads the labelled number", () => {
+    expect(build("LBH3—Where the Wild Things Are II /Furry Run #2", "<strong>Hares:</strong> Screw Loose\n\n<strong>Run:</strong> #2298\n")?.runNumber).toBe(2298);
+  });
+
+  it("falls back to the title", () => {
+    expect(build("LBH3 Run #1798", "No label here")?.runNumber).toBe(1798);
+    expect(build("LBH3 Run #1798")?.runNumber).toBe(1798);
+  });
+
+  it("leaves other sources on the title's number", () => {
+    const event = buildRawEventFromGCalItem(gcalItem("Run #12", { description: "Run: #99" }), { defaultKennelTag: "x", runNumberPatterns: [String.raw`Run: #(\d+)`] });
+    expect(event?.runNumber).toBe(12);
+  });
+});
+
+describe("LAH3: 'Trail NNNN' run numbers (#3527)", () => {
+  it.each([
+    ["LAH3 - EARLY START – Trail 2422 Wankler & Salt Lick – Calabasas", undefined, 2422],
+    ["LAH3 - Princess Labia", "LAH3 – Trail 2415 – Princess Labia\n\nHares: Princess Labia", 2415],
+    ["LAH3 - Trailhead", undefined, undefined],
+  ])("%j", (summary, description, runNumber) => {
+    expect(buildWithSeedConfig("LAH3 Google Calendar", gcalItem(summary, { description }))?.runNumber).toBe(runNumber);
+  });
+});
+
+describe("City of Exeter: venue and hare with nothing between them (#3528)", () => {
+  const build = (summary: string, location?: string) => buildWithSeedConfig("City of Exeter H3 Hash Diary Calendar", gcalItem(summary, { location }));
+
+  it.each([
+    ["City of Exeter Hash Blindwell Farmhouse TQ12 3AX Wide", "Blindwell Farmhouse TQ12 3AX", "Wide"],
+    ["City of Exeter Hash The Boathouse Dawlish Warren Stix", "The Boathouse Dawlish Warren", "Stix"],
+    ["City of Exeter Hash Model Airfield Car Park Tampa", "Model Airfield Car Park", "Tampa"],
+  ])("%j", (summary, venue, hares) => {
+    expect(build(summary)).toMatchObject({ title: venue, location: venue, hares });
+  });
+
+  it("names no hare when the title is only a venue", () => {
+    const event = build("City of Exeter Hash Four Firs Woodbury");
+    expect(event).toMatchObject({ title: "Four Firs Woodbury", location: "Four Firs Woodbury" });
+    expect(event?.hares).toBeUndefined();
+  });
+
+  it("keeps a LOCATION the calendar gives", () => {
+    expect(build("City of Exeter Hash Four Firs Woodbury", "Four Firs Carpark, Budleigh Salterton EX5 1JL, UK")?.location)
+      .toBe("Four Firs Carpark, Budleigh Salterton EX5 1JL, UK");
+  });
+
+  it.each(["City of Exeter H3 - joint trail with Isca H3 Roman Weekend", "City of Exeter H3 - TBC"])("reads no venue from %j", (summary) => {
+    expect(build(summary)?.location).toBeUndefined();
+  });
+
+  it("leaves Isca's empty LOCATION empty", () => {
+    const event = buildWithSeedConfig("Isca H3 Google Calendar", gcalItem("1500th run day"));
+    expect(event?.location).toBeUndefined();
   });
 });
