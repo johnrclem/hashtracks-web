@@ -13,12 +13,20 @@
  * The year comes from the preceding month header. Undecided venues render as
  * "TBD , Anywhere, CB1 2JW" (a generic Cambridge postcode) and are dropped.
  * Venue phone numbers are never emitted.
+ *
+ * Kennel socials (e.g. a dinner dance) are listed only on /calendar, a
+ * Date | Venue | Event table of future events. The "Venue" cell is the event's
+ * name. The "Event" cell can repeat a trail's run number ("Run 2500"), so it
+ * is ignored, and a row on a trail's date is dropped in favour of the trail.
+ * A Sunday row past the last listed trail is held until the run list reaches
+ * it: that trail may not be listed yet, and merge would fold it into the social.
  */
 
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { buildDateWindow, MONTHS } from "../utils";
+import { chronoParseDate, filterEventsByWindow, MONTHS } from "../utils";
+import { parseUtcNoonDate } from "@/lib/date";
 import { browserRender } from "@/lib/browser-render";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 
@@ -30,6 +38,8 @@ const PLACEHOLDER_POSTCODE = "CB1 2JW";
 
 const RUN_HEAD_RE = /Run\s+(\d{3,5})\s+([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?/;
 const MONTH_HEADER_RE = /^([A-Za-z]{3,9})\s+(\d{4})$/;
+/** "Fri, 11 Dec 2026". Ranges are rejected: chrono reads "11-13 Jun" as the 13th. */
+const CALENDAR_DATE_RE = /^(?:[A-Za-z]{3,9},? )?\d{1,2} [A-Za-z]{3,9} \d{4}$/;
 
 function clean(text: string): string {
   return text.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
@@ -129,6 +139,65 @@ export function parseCambridgeRunList(html: string, sourceUrl = DEFAULT_URL): Ra
   return events;
 }
 
+/**
+ * Parse the rendered /calendar table into untimed, unnumbered events.
+ * `unreadableRows` counts three-cell rows that yielded no event.
+ */
+export function parseCambridgeCalendar(
+  html: string,
+  sourceUrl: string,
+): { events: RawEventData[]; unreadableRows: number } {
+  const $ = cheerio.load(html);
+  const events: RawEventData[] = [];
+  let unreadableRows = 0;
+  $("main table.cse-table tbody tr").each((_i, row) => {
+    const cells = $(row)
+      .children("td")
+      .map((_j, cell) => clean($(cell).text()))
+      .get();
+    if (cells.length < 3) return;
+    const [dateText, title] = cells;
+    const date = CALENDAR_DATE_RE.test(dateText) ? chronoParseDate(dateText, "en-GB") : null;
+    if (!date || !title) {
+      unreadableRows++;
+      return;
+    }
+    events.push({ date, kennelTags: [KENNEL_TAG], title, sourceUrl });
+  });
+  return { events, unreadableRows };
+}
+
+/** Calendar events that can't be, or later collide with, a trail. */
+function socialsOnly(calendar: RawEventData[], trails: RawEventData[]): RawEventData[] {
+  const trailDates = new Set(trails.map((e) => e.date));
+  const lastTrailDate = trails.reduce((max, e) => (e.date > max ? e.date : max), "");
+  return calendar.filter((e) => {
+    const isSunday = parseUtcNoonDate(e.date).getUTCDay() === 0;
+    return !trailDates.has(e.date) && !(isSunday && e.date > lastTrailDate);
+  });
+}
+
+function renderPage(url: string, waitFor: string): Promise<string> {
+  return browserRender({ url, waitFor, timezoneId: "Europe/London", timeout: 30000 });
+}
+
+/**
+ * Render /calendar. Waiting on the table means a populated page is never read
+ * half-loaded. With nothing to list the table may be absent, so on failure a
+ * page that shows its "Future events." heading and no table counts as empty.
+ */
+async function renderCalendar(url: string): Promise<string> {
+  try {
+    return await renderPage(url, "main table.cse-table");
+  } catch (tableError) {
+    const html = await renderPage(url, "main h3").catch(() => "");
+    const $ = cheerio.load(html);
+    const loaded = $("main table.cse-table").length > 0 || clean($("main h3").text()).includes("Future events");
+    if (!loaded) throw tableError;
+    return html;
+  }
+}
+
 export class CambridgeHashAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -137,7 +206,7 @@ export class CambridgeHashAdapter implements SourceAdapter {
     const fetchStart = Date.now();
     let html: string;
     try {
-      html = await browserRender({ url, waitFor: ".RunList", timezoneId: "Europe/London", timeout: 30000 });
+      html = await renderPage(url, ".RunList");
     } catch (err) {
       const message = `Browser render failed: ${err}`;
       return { events: [], errors: [message], errorDetails: { fetch: [{ url, message }] } };
@@ -155,17 +224,37 @@ export class CambridgeHashAdapter implements SourceAdapter {
       };
     }
 
-    const { minDate, maxDate } = buildDateWindow(options?.days ?? 90);
-    const events = parsed.filter((e) => {
-      const d = new Date(`${e.date}T12:00:00Z`);
-      return d >= minDate && d <= maxDate;
-    });
+    // A calendar failure keeps the trails; any error also stops reconcile from
+    // cancelling socials that this scrape couldn't read.
+    const calendarUrl = new URL("/calendar", url).href;
+    let calendar: RawEventData[] = [];
+    const errors: string[] = [];
+    let errorDetails: ScrapeResult["errorDetails"];
+    try {
+      const page = parseCambridgeCalendar(await renderCalendar(calendarUrl), calendarUrl);
+      calendar = page.events;
+      if (page.unreadableRows > 0) {
+        errors.push(`Cambridge H3: ${page.unreadableRows} unreadable calendar row(s) at ${calendarUrl}`);
+      }
+    } catch (err) {
+      const message = `Calendar render failed: ${err}`;
+      errors.push(message);
+      errorDetails = { fetch: [{ url: calendarUrl, message }] };
+    }
+
+    const events = filterEventsByWindow([...parsed, ...socialsOnly(calendar, parsed)], options?.days ?? 90);
 
     return {
       events,
-      errors: [],
+      errors,
+      errorDetails,
       structureHash,
-      diagnosticContext: { runsParsed: parsed.length, eventsInWindow: events.length, fetchDurationMs },
+      diagnosticContext: {
+        runsParsed: parsed.length,
+        calendarRowsParsed: calendar.length,
+        eventsInWindow: events.length,
+        fetchDurationMs,
+      },
     };
   }
 }
