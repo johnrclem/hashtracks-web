@@ -7,6 +7,7 @@
  * DNS-rebinding protection: `validateSourceUrlWithDns` resolves each
  * hostname and re-validates every A/AAAA record against private ranges.
  */
+import type { Dispatcher } from "undici";
 import { validateSourceUrlWithDns } from "./ssrf-dns";
 
 // Re-export the sync variant for callers that imported it here historically.
@@ -21,8 +22,19 @@ const TRANSIENT_RETRY_DELAY_MS = 2_000;
  * refused, TLS or DNS hiccup). An abort/timeout throws a DOMException instead,
  * and an HTTP error status never throws, so neither is retried.
  */
-function isTransientNetworkError(err: unknown): boolean {
+export function isTransientNetworkError(err: unknown): boolean {
   return err instanceof TypeError && err.message === "fetch failed";
+}
+
+/**
+ * The error with its undici code, e.g. "TypeError: fetch failed
+ * (UND_ERR_CONNECT_TIMEOUT)". A bare "fetch failed" doesn't say whether the
+ * site refused, timed out or reset the connection.
+ */
+export function describeFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const code = (err.cause as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? `${err.name}: ${err.message} (${code})` : `${err.name}: ${err.message}`;
 }
 
 /**
@@ -77,6 +89,11 @@ export interface SafeFetchOptions extends RequestInit {
    * layers don't multiply attempts and waits.
    */
   retryTransient?: boolean;
+  /**
+   * undici dispatcher for the direct fetch, e.g. an `Agent` that keeps one
+   * connection open across a scrape's requests (DFW). Ignored on the proxy path.
+   */
+  dispatcher?: Dispatcher;
 }
 
 /**

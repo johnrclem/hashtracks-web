@@ -13,8 +13,10 @@
  * URL pattern: http://www.dfwhhh.org/calendar/YYYY/$MM-YYYY.php
  * HTTP-only (expired SSL) — uses safeFetch which handles HTTP.
  *
- * Scrapes current month + next month, then enriches with detail page data.
+ * Scrapes a forward window of month pages, then enriches each event from its
+ * detail page, all over one keep-alive connection (see `createDFWAgent`).
  */
+import { Agent, type Dispatcher } from "undici";
 import type { Source } from "@/generated/prisma/client";
 import type {
   SourceAdapter,
@@ -24,7 +26,7 @@ import type {
   PaginationOutcome,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { safeFetch } from "../safe-fetch";
+import { describeFetchError, isTransientNetworkError, safeFetch } from "../safe-fetch";
 import { MONTHS_ZERO, parse12HourTime, stripHtmlTags } from "../utils";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
@@ -661,14 +663,20 @@ export function parseDFWDetailPage($: CheerioAPI): {
   return result;
 }
 
-/** Concurrency limit for detail page fetches. */
-const DETAIL_CONCURRENCY = 3;
-/** Month pages fetched at once. */
-const MONTH_CONCURRENCY = 4;
-/** Delay between batches of detail page fetches (ms). */
-const DETAIL_BATCH_DELAY = 300;
-
 const USER_AGENT = "Mozilla/5.0 (compatible; HashTracks-Scraper)";
+
+/**
+ * Time the adapter may spend fetching. Vercel stops the scrape function at
+ * 300 s, and a merge that rewrites every run has taken up to ~16 s, so the
+ * pages must be read well before that or the whole scrape is lost.
+ */
+const FETCH_BUDGET_MS = 210_000;
+/** One request's limit. A new connection has taken 57 s to answer (Dec 2026). */
+const REQUEST_TIMEOUT_MS = 90_000;
+/** Tries per page. A failure is a connection that never opened or never answered. */
+const MAX_ATTEMPTS = 3;
+/** Pause before trying a page again. */
+const RETRY_DELAY_MS = 2_000;
 
 /** Default forward window when the caller passes no `days` (days fallback). */
 const DEFAULT_FORWARD_DAYS = 90;
@@ -717,16 +725,248 @@ export function computeForwardMonths(
 }
 
 /**
+ * One keep-alive connection for the whole scrape. Since Dec 2026 dfwhhh.org
+ * takes 15–25 s, sometimes over a minute, to answer a new connection, and
+ * drops some outright, but answers in about 0.1 s on one already open. It
+ * sends `Keep-Alive: timeout=1`, which undici's default 2 s margin turns into
+ * "close after every response", so the default fetch reconnected for each of
+ * ~125 pages and ran past Vercel's 300 s limit. A 500 ms margin keeps the
+ * socket for the next request, which follows at once. A 30 s connect timeout
+ * outlasts the dropped SYNs that undici's 10 s default gave up on.
+ */
+function createDFWAgent(): Agent {
+  return new Agent({ connections: 1, keepAliveTimeoutThreshold: 500, connect: { timeout: 30_000 } });
+}
+
+/** The scrape's time budget ran out before a page was read. */
+class DFWBudgetError extends Error {
+  constructor() {
+    super("time budget spent");
+    this.name = "DFWBudgetError";
+  }
+}
+
+/** A page answered with an HTTP error status. Not retried. */
+class DFWHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`);
+    this.name = "DFWHttpError";
+  }
+}
+
+/** Failures worth another try: no connection, no answer, or a dropped one. */
+function isRetryableFetchError(err: unknown): boolean {
+  if (isTransientNetworkError(err)) return true;
+  if (!(err instanceof Error)) return false;
+  return err.name === "TimeoutError" || (err instanceof TypeError && err.message === "terminated");
+}
+
+function describePageError(err: unknown): string {
+  return err instanceof DFWHttpError ? err.message : describeFetchError(err);
+}
+
+/** Copy an event page's fields onto the grid event. */
+function applyDetail(evt: RawEventData, detail: ReturnType<typeof parseDFWDetailPage>): void {
+  // Canonical event name from the detail page (#1768) — used when the
+  // calendar grid yielded no title, so merge uses "NODUH Hash" instead
+  // of synthesizing the "NODUHHH Trail #N" placeholder. Don't clobber a
+  // real grid title (e.g. a special-run name) that was extracted from
+  // the cell (CodeRabbit review).
+  if (detail.title && !evt.title) evt.title = detail.title;
+  if (detail.startTime) evt.startTime = detail.startTime;
+  if (detail.location) evt.location = detail.location;
+  if (detail.runNumber) evt.runNumber = detail.runNumber;
+  if (detail.hares) evt.hares = detail.hares;
+  if (detail.description) evt.description = detail.description;
+  if (detail.cost) evt.cost = detail.cost;
+  if (detail.dogFriendly !== undefined) evt.dogFriendly = detail.dogFriendly;
+  // Detail-page date is canonical — overrides the grid cell date when
+  // they disagree. Calendar grid can drift on multi-day cells (#1155).
+  if (detail.date && detail.date !== evt.date) {
+    console.warn(
+      `[dfw-hash] date override for run #${detail.runNumber ?? "?"}: grid=${evt.date} → detail=${detail.date}`,
+    );
+    evt.date = detail.date;
+  }
+}
+
+/** A multi-event day found on a month grid. */
+interface DFWMultiDayRef {
+  day: DFWMultiDay;
+  year: number;
+  /** The month page it came from (the events' sourceUrl). */
+  url: string;
+}
+
+/**
+ * One scrape's walk over the site: every request goes out one at a time on
+ * the scrape's connection, and the walk keeps what it read and how it went.
+ */
+class DFWWalk {
+  readonly events: DFWEventWithDetail[] = [];
+  readonly errors: string[] = [];
+  readonly errorDetails: ErrorDetails = {};
+  structureHash?: string;
+  readonly multiDays: DFWMultiDayRef[] = [];
+  multiDayPagesFailed = 0;
+  detailPagesFetched = 0;
+  detailPagesFailed = 0;
+  /** Event pages the budget didn't reach. */
+  detailPagesSkipped = 0;
+  /** Events whose page the budget didn't reach: left out of the scrape. */
+  leftOut = new Set<DFWEventWithDetail>();
+  /** Tries after a failure, across the scrape. */
+  retries = 0;
+
+  constructor(
+    private readonly dispatcher: Dispatcher,
+    /** Date.now() past which no request starts. */
+    private readonly deadline: number,
+    private readonly retryDelayMs: number,
+  ) {}
+
+  /**
+   * Read one page, trying again after a network failure while the budget
+   * lasts. Throws DFWHttpError (not retried) on an HTTP error status and
+   * DFWBudgetError once the budget is spent.
+   */
+  async fetchPage(url: string): Promise<string> {
+    for (let attempt = 1; ; attempt++) {
+      const remaining = this.deadline - Date.now();
+      if (remaining <= 0) throw new DFWBudgetError();
+      try {
+        const response = await safeFetch(url, {
+          headers: { "User-Agent": USER_AGENT },
+          dispatcher: this.dispatcher,
+          // This loop retries; safeFetch's own retry would double the waits.
+          retryTransient: false,
+          signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
+        });
+        // Read every body, error pages too: an unread body holds the connection.
+        // The timeout covers the read (#3441).
+        const html = await response.text();
+        if (!response.ok) throw new DFWHttpError(response.status);
+        return html;
+      } catch (err) {
+        if (attempt >= MAX_ATTEMPTS || !isRetryableFetchError(err)) throw err;
+        this.retries++;
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+      }
+    }
+  }
+
+  recordFetchError(url: string, message: string, status?: number): void {
+    this.errors.push(message);
+    this.errorDetails.fetch = [
+      ...(this.errorDetails.fetch ?? []),
+      { url, message, ...(status !== undefined && { status }) },
+    ];
+  }
+
+  /** The month grids (#3441: all 13 at once timed out). */
+  async readMonths(months: { year: number; month: number }[]): Promise<void> {
+    for (const { year, month } of months) {
+      const url = buildDFWMonthUrl(year, month);
+      let html: string;
+      try {
+        html = await this.fetchPage(url);
+      } catch (err) {
+        if (err instanceof DFWHttpError) this.recordFetchError(url, `HTTP ${err.status} for ${url}`, err.status);
+        else this.recordFetchError(url, `Fetch failed: ${url}: ${describeFetchError(err)}`);
+        continue;
+      }
+      this.structureHash ??= generateStructureHash(html);
+      const { events, multiDays, errors, errorDetails } = extractDFWEvents(cheerio.load(html), year, month, url);
+      this.events.push(...events);
+      for (const day of multiDays) this.multiDays.push({ day, year, url });
+      this.errors.push(...errors);
+      if (errorDetails.parse?.length) {
+        this.errorDetails.parse = [...(this.errorDetails.parse ?? []), ...errorDetails.parse];
+      }
+    }
+  }
+
+  /** Multi-event days: the grid cell carries only a "2 Events Today" link (#3440). */
+  async readMultiDays(): Promise<void> {
+    const known = new Set(this.events.map((e) => e.detailUrl));
+    for (const { day, year, url } of this.multiDays) {
+      try {
+        const html = await this.fetchPage(day.url);
+        // Filter the day as a batch, then record it: events within one day
+        // page are all kept, as before.
+        const fresh = extractDFWMultiEvents(cheerio.load(html), day, year, url)
+          .filter((e) => !known.has(e.detailUrl));
+        for (const e of fresh) known.add(e.detailUrl);
+        this.events.push(...fresh);
+      } catch (err) {
+        // A Dallas run missing from one scrape would be cancelled by reconcile,
+        // so a failed day page fails the scrape (errors[] skips reconcile).
+        this.multiDayPagesFailed++;
+        this.recordFetchError(day.url, `Multi-event page failed: ${day.url}: ${describePageError(err)}`);
+      }
+    }
+  }
+
+  /**
+   * The event pages, soonest run first, each read once (a grid cell's kennel
+   * icons share its page). A page that fails leaves its events with the
+   * grid's fields. When the budget runs out, the events whose page wasn't
+   * read are left out of the scrape: sent with grid fields only, a drifted
+   * grid date (#1155) would land as a new run.
+   */
+  async readDetailPages(): Promise<void> {
+    const byUrl = new Map<string, DFWEventWithDetail[]>();
+    const withUrls = this.events
+      .filter((e) => e.detailUrl)
+      .sort((a, b) => a.event.date.localeCompare(b.event.date));
+    for (const item of withUrls) {
+      const url = item.detailUrl!;
+      byUrl.set(url, [...(byUrl.get(url) ?? []), item]);
+    }
+    const pages = [...byUrl];
+    for (const [i, [url, items]] of pages.entries()) {
+      let html: string;
+      try {
+        html = await this.fetchPage(url);
+      } catch (err) {
+        if (err instanceof DFWBudgetError) {
+          const unread = pages.slice(i);
+          this.detailPagesSkipped = unread.length;
+          this.leftOut = new Set(unread.flatMap(([, rest]) => rest));
+          return;
+        }
+        this.detailPagesFailed++;
+        continue;
+      }
+      const detail = parseDFWDetailPage(cheerio.load(html));
+      for (const item of items) applyDetail(item.event, detail);
+      this.detailPagesFetched++;
+    }
+  }
+}
+
+/** Test seam: the pause between tries. */
+export interface DFWHashAdapterTuning {
+  retryDelayMs?: number;
+}
+
+/**
  * DFW Hash House Harriers Calendar Adapter
  *
  * Scrapes a forward window of monthly PHP calendar pages at dfwhhh.org (sized
  * from `options.days`), then enriches events with time/location from individual
- * detail pages. The window only ever runs forward from the current month; past
- * months are not refetched and the source's `upcomingOnly` config keeps the
- * reconciler from cancelling historical events (#1263).
+ * detail pages, every request on one keep-alive connection (`createDFWAgent`).
+ * The window only ever runs forward from the current month; past months are
+ * not refetched and the source's `upcomingOnly` config keeps the reconciler
+ * from cancelling historical events (#1263).
  */
 export class DFWHashAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
+  readonly #retryDelayMs: number;
+
+  constructor(tuning: DFWHashAdapterTuning = {}) {
+    this.#retryDelayMs = tuning.retryDelayMs ?? RETRY_DELAY_MS;
+  }
 
   async fetch(
     _source: Source,
@@ -741,160 +981,48 @@ export class DFWHashAdapter implements SourceAdapter {
     );
 
     const fetchStart = Date.now();
-
-    // Fetch the forward window's months a few at a time: all 13 at once made
-    // the slow DFW server time out (#3441).
-    const results: PromiseSettledResult<{ response: Response; html: string; url: string; year: number; month: number }>[] = [];
-    for (let i = 0; i < months.length; i += MONTH_CONCURRENCY) {
-      results.push(...await Promise.allSettled(months.slice(i, i + MONTH_CONCURRENCY).map(async ({ year, month }) => {
-        const url = buildDFWMonthUrl(year, month);
-        const response = await safeFetch(url, {
-          headers: { "User-Agent": USER_AGENT },
-        });
-        // Read the body here: the fetch timeout also covers it, and a slow body
-        // read outside allSettled threw out of the adapter (#3441).
-        const html = response.ok ? await response.text() : "";
-        return { response, html, url, year, month };
-      })));
+    const agent = createDFWAgent();
+    const walk = new DFWWalk(agent, fetchStart + FETCH_BUDGET_MS, this.#retryDelayMs);
+    try {
+      await walk.readMonths(months);
+      await walk.readMultiDays();
+      await walk.readDetailPages();
+    } finally {
+      await agent.destroy();
     }
 
-    const allEventsWithDetail: DFWEventWithDetail[] = [];
-    const allMultiDays: { day: DFWMultiDay; year: number; url: string }[] = [];
-    const allErrors: string[] = [];
-    const allErrorDetails: ErrorDetails = {};
-    let structureHash: string | undefined;
-
-    for (const result of results) {
-      if (result.status === "rejected") {
-        const message = `Fetch failed: ${result.reason}`;
-        allErrors.push(message);
-        allErrorDetails.fetch = [...(allErrorDetails.fetch ?? []), { url: "", message }];
-        continue;
-      }
-
-      const { response, html, url, year, month } = result.value;
-
-      if (!response.ok) {
-        const message = `HTTP ${response.status} for ${url}`;
-        allErrors.push(message);
-        allErrorDetails.fetch = [...(allErrorDetails.fetch ?? []), { url, status: response.status, message }];
-        continue;
-      }
-
-      const $ = cheerio.load(html);
-
-      if (!structureHash) {
-        structureHash = generateStructureHash(html);
-      }
-
-      const { events, multiDays, errors, errorDetails } = extractDFWEvents($, year, month, url);
-      allEventsWithDetail.push(...events);
-      for (const day of multiDays) allMultiDays.push({ day, year, url });
-      allErrors.push(...errors);
-
-      if (errorDetails.parse?.length) {
-        allErrorDetails.parse = [...(allErrorDetails.parse ?? []), ...errorDetails.parse];
-      }
+    const allEvents = walk.events.filter((e) => !walk.leftOut.has(e)).map((e) => e.event);
+    const stopReason = walk.detailPagesSkipped > 0
+      ? `time budget reached: ${walk.detailPagesSkipped} event pages not read`
+      : null;
+    if (stopReason) {
+      // Runs left out would look removed, so this fails the scrape (errors[]
+      // and the stop reason each keep reconcile off).
+      walk.errors.push(`Time budget reached: ${walk.detailPagesSkipped} event pages not read; their ${walk.leftOut.size} runs were left out`);
     }
-
-    // Multi-event days: the grid cell carries only a "2 Events Today" link (#3440).
-    let multiFailed = 0;
-    for (const [i, { day, year, url }] of allMultiDays.entries()) {
-      if (i > 0) await new Promise((r) => setTimeout(r, DETAIL_BATCH_DELAY));
-      try {
-        const resp = await safeFetch(day.url, { headers: { "User-Agent": USER_AGENT } });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const known = new Set(allEventsWithDetail.map((e) => e.detailUrl));
-        const dayEvents = extractDFWMultiEvents(cheerio.load(await resp.text()), day, year, url);
-        allEventsWithDetail.push(...dayEvents.filter((e) => !known.has(e.detailUrl)));
-      } catch (err) {
-        // A Dallas run missing from one scrape would be cancelled by reconcile,
-        // so a failed day page fails the scrape (errors[] skips reconcile).
-        multiFailed++;
-        const message = `Multi-event page failed: ${day.url}: ${err}`;
-        allErrors.push(message);
-        allErrorDetails.fetch = [...(allErrorDetails.fetch ?? []), { url: day.url, message }];
-      }
-    }
-
-    // Enrichment pass — fetch detail pages for time/location
-    const eventsWithUrls = allEventsWithDetail.filter((e) => e.detailUrl);
-    let detailFetched = 0;
-    let detailFailed = 0;
-
-    for (let i = 0; i < eventsWithUrls.length; i += DETAIL_CONCURRENCY) {
-      if (i > 0) await new Promise((r) => setTimeout(r, DETAIL_BATCH_DELAY));
-
-      const batch = eventsWithUrls.slice(i, i + DETAIL_CONCURRENCY);
-      const batchResults = await Promise.allSettled(
-        batch.map(async ({ detailUrl }) => {
-          const resp = await safeFetch(detailUrl!, {
-            headers: { "User-Agent": USER_AGENT },
-          });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          return { detailUrl, html: await resp.text() };
-        }),
-      );
-
-      for (let b = 0; b < batchResults.length; b++) {
-        const batchResult = batchResults[b];
-        if (batchResult.status === "fulfilled") {
-          const { html } = batchResult.value;
-          const $detail = cheerio.load(html);
-          const detail = parseDFWDetailPage($detail);
-          const evt = batch[b].event;
-
-          // Canonical event name from the detail page (#1768) — used when the
-          // calendar grid yielded no title, so merge uses "NODUH Hash" instead
-          // of synthesizing the "NODUHHH Trail #N" placeholder. Don't clobber a
-          // real grid title (e.g. a special-run name) that was extracted from
-          // the cell (CodeRabbit review).
-          if (detail.title && !evt.title) evt.title = detail.title;
-          if (detail.startTime) evt.startTime = detail.startTime;
-          if (detail.location) evt.location = detail.location;
-          if (detail.runNumber) evt.runNumber = detail.runNumber;
-          if (detail.hares) evt.hares = detail.hares;
-          if (detail.description) evt.description = detail.description;
-          if (detail.cost) evt.cost = detail.cost;
-          if (detail.dogFriendly !== undefined) evt.dogFriendly = detail.dogFriendly;
-          // Detail-page date is canonical — overrides the grid cell date when
-          // they disagree. Calendar grid can drift on multi-day cells (#1155).
-          if (detail.date && detail.date !== evt.date) {
-            console.warn(
-              `[dfw-hash] date override for run #${detail.runNumber ?? "?"}: grid=${evt.date} → detail=${detail.date}`,
-            );
-            evt.date = detail.date;
-          }
-
-          detailFetched++;
-        } else {
-          detailFailed++;
-        }
-      }
-    }
-
-    const allEvents = allEventsWithDetail.map((e) => e.event);
     // Month and day pages are the walk; a failed one means runs this scrape
     // never saw, so reconcile must stay off (errors[] already does the same).
     const pagination: PaginationOutcome = {
-      kennelPageFetchErrors: allErrorDetails.fetch?.length ?? 0,
-      kennelPagesStopReason: null,
+      kennelPageFetchErrors: walk.errorDetails.fetch?.length ?? 0,
+      kennelPagesStopReason: stopReason,
     };
 
     return {
       events: allEvents,
-      errors: allErrors,
-      structureHash,
-      errorDetails: hasAnyErrors(allErrorDetails) ? allErrorDetails : undefined,
+      errors: walk.errors,
+      structureHash: walk.structureHash,
+      errorDetails: hasAnyErrors(walk.errorDetails) ? walk.errorDetails : undefined,
       pagination,
       diagnosticContext: {
         ...pagination,
         monthsFetched: months.length,
-        multiDayPages: allMultiDays.length,
-        multiDayPagesFailed: multiFailed,
+        multiDayPages: walk.multiDays.length,
+        multiDayPagesFailed: walk.multiDayPagesFailed,
         eventsParsed: allEvents.length,
-        detailPagesFetched: detailFetched,
-        detailPagesFailed: detailFailed,
+        detailPagesFetched: walk.detailPagesFetched,
+        detailPagesFailed: walk.detailPagesFailed,
+        detailPagesSkipped: walk.detailPagesSkipped,
+        fetchRetries: walk.retries,
         fetchDurationMs: Date.now() - fetchStart,
       },
     };
