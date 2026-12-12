@@ -1346,6 +1346,8 @@ interface CalendarSourceConfig {
    * (matches the rest of the adapter's pattern fields). Used for kennels
    * that wrap titles in fixed delimiters that aren't real title content
    * (#1189 Eugene H3: leading "🌲" and trailing "🍺 6:69 pm- Location TBD").
+   * A trailing parenthetical that one of these removes is never read as the
+   * hare (#3247 Melbourne City H3: "City Hash House Harriers (Melbourne)").
    */
   titleStripPatterns?: string[];
   descriptionSuffix?: string;           // appended to every event description
@@ -2127,7 +2129,11 @@ export function buildRawEventFromGCalItem(
     // Event-type tags ("(Run/Walk)", #2000 DH4) and theme suffixes ending in
     // "trail" ("(Hangover trail)", #2008 PGH) are stripped from the title like
     // instructional parentheticals — never promoted to hares.
+    // #3247: one that the source's own titleStripPatterns remove, "(Melbourne)",
+    // is decoration too. The pattern must match the parenthetical itself, not a
+    // longer tail that happens to end in one.
     const isInstructional =
+      compiledTitleStripPatterns?.some((re) => parenMatch[0].replace(re, "").trim() === "") ||
       inner.length > MAX_HARE_PAREN_LENGTH ||
       INSTRUCTIONAL_PAREN_RE.test(inner) ||
       DATE_RANGE_PAREN_RE.test(inner) ||
