@@ -49,6 +49,9 @@ nothing would correct it. Put the place in `description` and in a labelled link 
 won't show on those. `merge.ts` queues `event.externalLinks` after the upsert whatever the trust level
 (`queueEventLinks(targetEventId, …)`), and `getLabelForUrl` shows a custom label as is. So a
 `Run location: Khlong Ta Phoem Pier` link appears on Meetup-owned events too.
+- Where it shows: in the event page's "Sources" menu (`SourcesDropdown`) and as a footer button in the
+  hareline side panel (`EventDetailPanel`), not in the Location block. **If the owner wants it more visible,
+  use `Refs #3264` instead of `Closes`.**
 - What this does **not** fix: runs with a blank `maps_link` (#20, #22, #23 and #29 in today's window) get
   no such link, so their place won't show on Meetup-owned events.
 
@@ -82,7 +85,7 @@ recommended, since the kennel counts it as a run. To prevent it, skip run 23 in 
 - **Dates are plain ISO and correct.** The site's own pages show them a day early in a browser west of UTC
   (`new Date("2026-11-28")` in local time), which is where #3265's and PR #919's "30 May / 31 May" came from.
 - **Placeholders:** `Coming soon` (#31–#36) and `Announced in December` (#30). `isPlaceholder` /
-  `stripPlaceholder` do not catch `Coming soon` or `Announced …`; the adapter needs its own rule.
+  `stripPlaceholder` do not catch either (both return `false` when run); the adapter needs its own rule.
 - **Outstation times are defaults.** #22 says 13:45; Meetup says the group met at 9:30 AM. Drop the time when
   `description` contains "Outstation".
 - **`price` is not usable.** `0.00` on #1–#20 means unset, not free. #29 shows the standard 500 although it
@@ -187,8 +190,12 @@ Guards:
 
 How rows merge (read in `src/pipeline/merge.ts`, not run against the DB):
 - One event that day → matched on kennel + date. A different run number does not block that match.
-- A run the kennel reschedules: the feed edits the row in place, and the fixed `sourceUrl` + run number
-  lets the date-correction path move a website-owned event. Meetup-owned events stay with Meetup.
+- Reschedules look like in-place edits: run 26's row was created 2026-06-13 and updated 2026-10-11, and the
+  site banner says the 26 September run was cancelled; #26 is now 10 October. The old row was not seen, so
+  this is inferred. For a moved run, the fixed `sourceUrl` + run number
+  should let merge's date-correction path move a website-owned event if the shift is within its day limit. Meetup-owned events stay with Meetup.
+- Meetup's reconcile won't cancel website-only events (#31 falls inside its 90 days): `protectedByOtherSources`
+  in `src/pipeline/reconcile.ts` shields events backed by another enabled source.
 - When Meetup later posts #31, its higher trust takes over title, times and venue. The website stays the
   event's main link, because merge keeps the first source's URL.
 
