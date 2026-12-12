@@ -34,6 +34,8 @@ FROM (VALUES
 WHERE k."kennelCode" = v."kennelCode"
   AND k."logoUrl" = v."oldUrl";
 
+-- The 2026-12-01 cut-off below is deliberate: it is the exact complement of the earlier
+-- migration's, so together they cover every Tidewater event.
 UPDATE "Event"
 SET "sourceUrl" = REPLACE("sourceUrl", 'https://tidewaterh3.org/', 'https://th3.org/'),
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
