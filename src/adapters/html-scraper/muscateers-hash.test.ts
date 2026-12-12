@@ -18,6 +18,12 @@ describe("helpers", () => {
     expect(splitHares("Prozac man, Omar Sharifa")).toBe("Omar Sharifa, Prozac man");
     expect(splitHares("")).toBeUndefined();
   });
+  it("strips a leading 'Live Hare(s)' descriptor, which is not a hasher name", () => {
+    expect(splitHares("Live Hares Groucho, Tuneless")).toBe("Groucho, Tuneless");
+    expect(splitHares("Live Hare: Groucho")).toBe("Groucho");
+    expect(splitHares("Live Hares")).toBeUndefined();
+    expect(splitHares("Livelihood, Groucho")).toBe("Groucho, Livelihood");
+  });
 });
 
 describe("parseRecedingHareline", () => {
