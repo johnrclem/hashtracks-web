@@ -15,7 +15,8 @@
 --
 -- DATA-ONLY. Each statement moves sourceUrl, guarded on the event id, run number and old URL. Only for the
 -- events it moved, it deletes this source's EventLinks that would repeat the new sourceUrl (83) or that
--- point at a dead runinfo.php page (48). A re-run changes nothing.
+-- point at a dead runinfo.php page (48). The source is cmnffinnd001chphns5unjaqm, Big Hump H3 Hareline.
+-- A re-run changes nothing.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
