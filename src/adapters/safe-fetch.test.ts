@@ -55,6 +55,24 @@ describe("safeFetch direct-fetch timeout", () => {
     expect(first).toBeInstanceOf(AbortSignal);
     expect(second).toBe(first); // same object reused across the chain
   });
+
+  it("cancels a redirect's body before the next hop, so it can't hold the connection", async () => {
+    const cancel = vi.fn();
+    const redirect = new Response(new ReadableStream({ cancel }), {
+      status: 302,
+      headers: { location: "https://example.com/next" },
+    });
+    let cancelledBeforeNextHop = false;
+    fetchSpy.mockResolvedValueOnce(redirect).mockImplementationOnce(async () => {
+      cancelledBeforeNextHop = cancel.mock.calls.length === 1;
+      return new Response("ok", { status: 200 });
+    });
+
+    const res = await safeFetch("https://example.com");
+
+    expect(cancelledBeforeNextHop).toBe(true);
+    expect(await res.text()).toBe("ok");
+  });
 });
 
 describe("safeFetch residential-proxy body forwarding", () => {

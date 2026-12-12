@@ -849,10 +849,13 @@ class DFWWalk {
           signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, remaining)),
         });
         // Read every body, error pages too: an unread body holds the connection.
-        // The timeout covers the read (#3441).
-        const html = await response.text();
-        if (!response.ok) throw new DFWHttpError(response.status);
-        return html;
+        // The timeout covers the read (#3441). An error page that stalls is
+        // still an HTTP error, so it isn't retried as a timeout.
+        if (!response.ok) {
+          await response.text().catch(() => undefined);
+          throw new DFWHttpError(response.status);
+        }
+        return await response.text();
       } catch (err) {
         // The deadline cut this try short, so the page went unread for lack of
         // time, even on the last try.

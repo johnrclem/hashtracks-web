@@ -248,6 +248,9 @@ export async function safeFetch(
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location) return response;
+      // An unread body over ~64 KB holds its connection, which stalls the next
+      // hop when the caller's dispatcher allows only one (DFW).
+      await response.body?.cancel().catch(() => undefined);
       currentUrl = new URL(location, currentUrl).toString();
       await validateSourceUrlWithDns(currentUrl);
       redirectCount++;

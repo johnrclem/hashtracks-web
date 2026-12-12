@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -1142,6 +1142,12 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
   const connectTimeout = () =>
     new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
 
+  // Two December/January months: the fixture's relative event links resolve to
+  // a different page per year, so each month's events keep their own pages.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-10T12:00:00Z") });
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -1217,8 +1223,23 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     expect(result.errors[0]).toMatch(/^HTTP 503 for /);
   });
 
+  it("doesn't retry an HTTP error whose body stalls", async () => {
+    const mockModule = await import("../safe-fetch");
+    const spy = vi.spyOn(mockModule, "safeFetch").mockImplementation(async () => {
+      const stalled = new ReadableStream({
+        start: (c) => c.error(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+      });
+      return new Response(stalled, { status: 503 }) as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(spy).toHaveBeenCalledTimes(computeForwardMonths(new Date(), 1).length);
+    expect(result.errors[0]).toMatch(/^HTTP 503 for /);
+    expect(result.diagnosticContext?.fetchRetries).toBe(0);
+  });
+
   it("leaves out the runs whose event page the time budget didn't reach, and keeps reconcile off", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
     const mockModule = await import("../safe-fetch");
     let detailCalls = 0;
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
@@ -1244,7 +1265,6 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
   });
 
   it("counts a last try cut short by the deadline as budget, not as a failed page", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
     const mockModule = await import("../safe-fetch");
     let detailCalls = 0;
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
