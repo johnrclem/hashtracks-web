@@ -59,12 +59,20 @@ export function extractFunPart(bodyText: string): string | undefined {
 }
 
 /**
- * Parse a BFM-style date string into YYYY-MM-DD using chrono-node.
+ * Parse a BFM-style date string into YYYY-MM-DD, in a year the source states.
  * Handles: "2/12", "Thursday, 2/12", "8/8/2026", "Feb 19th", "March 5th"
+ *
+ * chrono gives a year-less date the year that puts it closest to the reference,
+ * so the reference is mid-year: from January 1, July–December dates landed in
+ * the year before (#3172).
  */
 export function parseBfmDate(text: string, referenceYear: number): string | null {
-  const ref = new Date(Date.UTC(referenceYear, 0, 1));
-  return chronoParseDate(text, "en-US", ref);
+  return chronoParseDate(text, "en-US", new Date(Date.UTC(referenceYear, 6, 2, 12)));
+}
+
+/** Parse a homepage date. The homepage never states a year, so take the one closest to today. */
+function parseHomepageDate(text: string): string | null {
+  return chronoParseDate(text, "en-US", new Date());
 }
 
 /**
@@ -83,14 +91,13 @@ const parseTime = parse12HourTime;
 function scrapeCurrentTrail(
   bodyText: string,
   $: cheerio.CheerioAPI,
-  currentYear: number,
   baseUrl: string,
 ): { events: RawEventData[]; errors: string[]; parseErrors: ErrorDetails["parse"] } {
   const events: RawEventData[] = [];
   const errors: string[] = [];
   const parseErrors: ErrorDetails["parse"] = [];
 
-  const trailMatch = /Trail\s*#(\d+)\s*:?\s*([^\n]+?)(?:\n|$)/i.exec(bodyText);
+  const trailMatch = /Trail\s*#(\d+)([^\n]*)/i.exec(bodyText);
   if (!trailMatch) {
     errors.push("No current trail found on page");
     parseErrors.push({ row: 0, section: "current_trail", error: "No current trail found on page", rawText: bodyText.slice(0, 2000), partialData: { kennelTags: ["bfm" ]} });
@@ -98,7 +105,8 @@ function scrapeCurrentTrail(
   }
 
   const runNumber = Number.parseInt(trailMatch[1], 10);
-  const trailName = trailMatch[2].trim();
+  // An unnamed trail's heading is just "Trail #1191".
+  const trailName = trailMatch[2].replace(/^\s*:/, "").trim() || undefined;
   const whenText = extractBfmField(bodyText, /When:\s*/i);
   const whereText = extractBfmField(bodyText, /Where:\s*/i);
   const hareText = extractBfmField(bodyText, /Hares?:\s*/i);
@@ -107,7 +115,7 @@ function scrapeCurrentTrail(
   let startTime: string | undefined;
 
   if (whenText) {
-    dateStr = parseBfmDate(whenText, currentYear);
+    dateStr = parseHomepageDate(whenText);
     startTime = parseTime(whenText);
   }
 
@@ -167,7 +175,6 @@ function scrapeCurrentTrail(
 /** Scrape upcoming hares list from the main page body text. */
 function scrapeUpcomingHares(
   bodyText: string,
-  currentYear: number,
   baseUrl: string,
 ): RawEventData[] {
   const events: RawEventData[] = [];
@@ -201,7 +208,7 @@ function scrapeUpcomingHares(
     const harePart = lineMatch[2].trim();
     if (!harePart || /could be you/i.test(harePart)) continue;
 
-    const dateStr = parseBfmDate(datePart, currentYear);
+    const dateStr = parseHomepageDate(datePart);
     if (!dateStr) continue;
 
     events.push({
@@ -216,7 +223,11 @@ function scrapeUpcomingHares(
   return events;
 }
 
-/** Scrape special events page for future events with dates. */
+/**
+ * Scrape special events page for future events with dates. Past ones are
+ * skipped: the page keeps them for months, and reconcile would read one as
+ * proof that this scrape covers every weekly run since, then cancel them.
+ */
 async function scrapeSpecialEvents(
   baseUrl: string,
 ): Promise<{ events: RawEventData[]; errors: string[]; fetchErrors: ErrorDetails["fetch"] }> {
@@ -224,6 +235,7 @@ async function scrapeSpecialEvents(
   const errors: string[] = [];
   const fetchErrors: ErrorDetails["fetch"] = [];
 
+  const today = new Date().toISOString().slice(0, 10);
   const specialUrl = baseUrl.replace(/\/$/, "") + "/bfm-special-events/";
   try {
     const specialRes = await safeFetch(specialUrl, {
@@ -241,7 +253,7 @@ async function scrapeSpecialEvents(
       const year = Number.parseInt(dateLineMatch[1], 10);
       const monthDay = dateLineMatch[2];
       const dateStr = parseBfmDate(monthDay, year);
-      if (!dateStr) continue;
+      if (!dateStr || dateStr < today) continue;
 
       const beforeMatch = specialText.substring(Math.max(0, dateLineMatch.index - 200), dateLineMatch.index);
       const lines = beforeMatch.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -279,11 +291,10 @@ export class BFMAdapter implements SourceAdapter {
     const events: RawEventData[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-    const currentYear = new Date().getFullYear();
     const bodyText = $("body").text();
 
     // Phase 1: Current trail
-    const currentTrail = scrapeCurrentTrail(bodyText, $, currentYear, baseUrl);
+    const currentTrail = scrapeCurrentTrail(bodyText, $, baseUrl);
     events.push(...currentTrail.events);
     errors.push(...currentTrail.errors);
     if (currentTrail.parseErrors && currentTrail.parseErrors.length > 0) {
@@ -291,7 +302,9 @@ export class BFMAdapter implements SourceAdapter {
     }
 
     // Phase 2: Upcoming hares
-    const upcomingEvents = scrapeUpcomingHares(bodyText, currentYear, baseUrl);
+    // .text() drops <br>, which would run each entry into the next line.
+    $("br").replaceWith("\n");
+    const upcomingEvents = scrapeUpcomingHares($("body").text(), baseUrl);
     const upcomingHaresCount = upcomingEvents.filter(e => !e.runNumber).length;
     events.push(...upcomingEvents);
 

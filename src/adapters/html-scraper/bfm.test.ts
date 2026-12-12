@@ -23,6 +23,15 @@ describe("parseBfmDate", () => {
     expect(parseBfmDate("March 5", 2026)).toBe("2026-03-05");
   });
 
+  it("keeps the stated year for dates in the second half of the year (#3172)", () => {
+    expect(parseBfmDate("July 16", 2026)).toBe("2026-07-16");
+    expect(parseBfmDate("August 8", 2026)).toBe("2026-08-08");
+    expect(parseBfmDate("November 22", 2026)).toBe("2026-11-22");
+    expect(parseBfmDate("January 1", 2026)).toBe("2026-01-01");
+    expect(parseBfmDate("December 31", 2026)).toBe("2026-12-31");
+    expect(parseBfmDate("December 31", 2028)).toBe("2028-12-31");
+  });
+
   it("returns null for invalid input", () => {
     expect(parseBfmDate("no date here", 2026)).toBeNull();
     expect(parseBfmDate("", 2026)).toBeNull();
@@ -289,5 +298,98 @@ describe("BFMAdapter.fetch", () => {
     expect(result.events).toHaveLength(0);
     expect(result.errors[0]).toContain("403");
     expect(result.errorDetails?.fetch?.[0].status).toBe(403);
+  });
+});
+
+// Cut from the live homepage and /bfm-special-events/ on 2026-12-12 (#3172, #3171).
+const DECEMBER_HTML = `
+<html><body>
+<p class="wp-block-paragraph"><strong>Trail #1191</strong></p>
+
+<p class="wp-block-paragraph"><strong>The Boring Part:</strong><br>When: Thursday, 12/17, 7:00 PM gather, 7:30 PM pack away<br>Where: Casa de Cockstra (1759 Frankford Ave)<br>Bring: ID, Hash cash $10, Warm/Dry Clothing<br>Hare: Cockstradamus</p>
+
+<p class="wp-block-paragraph"><strong>The Fun Part:</strong><br>Chipmunks roasting on an open fire</p>
+
+<p class="wp-block-paragraph"><strong>Upcumming Hashes:</strong><br>Dec 24th – Catalina Piss Mixer<br>Dec 31st – Bilboner and Fly Me to the Poon<br>Jan 7th – Counterfeit Bills Rainbow Trail<br><em>and</em><br>12/18 Philly Full Moon hared by 60k9</p>
+
+<h3 class="wp-block-heading">New?</h3>
+</body></html>
+`;
+
+const SPECIAL_EVENTS_HTML = `
+<html><body>
+<p>Let’s Get Railed: Philly’s Second Anal Train Hash</p>
+<p>2026 Date: Saturday, June 20th</p>
+<p>AGM</p>
+<p>2027 Date: Thursday, February 4th</p>
+</body></html>
+`;
+
+describe("BFMAdapter.fetch late in the year (#3172)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function scrape(now: string, html: string, specialHtml = "<html><body></body></html>") {
+    vi.setSystemTime(new Date(now));
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(html, { status: 200 }))
+      .mockResolvedValueOnce(new Response(specialHtml, { status: 200 }));
+    const result = await new BFMAdapter().fetch({ id: "test", url: "https://benfranklinmob.com" } as never);
+    return result.events;
+  }
+
+  it("dates the Thanksgiving trail in the current year, not the year before", async () => {
+    const events = await scrape("2026-11-22T12:00:00Z", `
+      <html><body>
+      <p><strong>Trail #1188: You Can Gobble If You Want To</strong></p>
+      <p>When: Thursday 11/26, 9:45 AM gather</p>
+      <p>Where: Cret Park (110 N 16th St)</p>
+      <p>Hare: 60k9</p>
+      </body></html>
+    `);
+    expect(events[0]).toMatchObject({
+      date: "2026-11-26",
+      runNumber: 1188,
+      title: "You Can Gobble If You Want To",
+      startTime: "09:45",
+      location: "Cret Park (110 N 16th St)",
+      hares: "60k9",
+    });
+  });
+
+  it("rolls the upcoming list over New Year", async () => {
+    const events = await scrape("2026-12-12T12:00:00Z", DECEMBER_HTML);
+    expect(events.map((e) => e.date)).toEqual(["2026-12-17", "2026-12-24", "2026-12-31", "2027-01-07"]);
+  });
+
+  it("dates a late-December trail still on the page in January in the old year", async () => {
+    const events = await scrape("2027-01-02T12:00:00Z", DECEMBER_HTML);
+    expect(events.map((e) => e.date)).toEqual(["2026-12-17", "2026-12-24", "2026-12-31", "2027-01-07"]);
+  });
+
+  it("leaves the title empty when the trail has no name", async () => {
+    const [current] = await scrape("2026-12-12T12:00:00Z", DECEMBER_HTML);
+    expect(current.runNumber).toBe(1191);
+    expect(current.title).toBeUndefined();
+    expect(current.hares).toBe("Cockstradamus");
+    expect(current.location).toBe("Casa de Cockstra (1759 Frankford Ave)");
+  });
+
+  it("ends an upcoming entry at its line break (#3171)", async () => {
+    const events = await scrape("2026-12-12T12:00:00Z", DECEMBER_HTML);
+    expect(events.at(-1)?.hares).toBe("Counterfeit Bills Rainbow Trail");
+    expect(JSON.stringify(events)).not.toContain("Philly Full Moon");
+  });
+
+  it("emits upcoming special events only, so reconcile never treats past weekly runs as covered", async () => {
+    const events = await scrape("2026-12-12T12:00:00Z", DECEMBER_HTML, SPECIAL_EVENTS_HTML);
+    const special = events.filter((e) => e.sourceUrl?.includes("bfm-special-events"));
+    expect(special.map((e) => [e.date, e.title])).toEqual([["2027-02-04", "AGM"]]);
   });
 });
