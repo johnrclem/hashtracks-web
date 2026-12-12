@@ -1213,7 +1213,7 @@ export function apolloEventsToRawEvents(
       if (cleanedBefore !== undefined && rawEvent.description !== cleanedBefore) {
         boilerplateDescriptionsDropped++;
       }
-      posts.push({ id: ev.id, inSeries: ev.series != null, text: `${ev.title}\n${cleanedBefore}`, raw: rawEvent });
+      posts.push({ id: ev.id, inSeries: ev.series != null, text: `${ev.title}\n${cleanedBefore ?? ""}`, raw: rawEvent });
     } catch (err) {
       const msg = `Failed to parse event "${ev.id}": ${err instanceof Error ? err.message : String(err)}`;
       errors.push(msg);

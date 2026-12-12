@@ -24,7 +24,7 @@ WITH copies AS (
   WHERE e.date > TIMESTAMP '2026-12-12 12:00:00'
     AND e."runNumber" IN (1144, 1145, 1146)
     AND e.title = 'Paris H3 R*n ' || e."runNumber"
-    AND e.status = 'CONFIRMED'
+    AND e.status = 'CONFIRMED'  -- NOSONAR plsql:S1192
     AND NOT e."isManualEntry"
     AND e."adminAuditLog" IS NULL
     AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)  -- NOSONAR plsql:S1138
