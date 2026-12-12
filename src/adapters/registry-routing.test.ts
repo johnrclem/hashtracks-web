@@ -319,6 +319,10 @@ describe("HTML_SCRAPER registry routing (seeded sources)", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("still routes the domain Tidewater moved from", () => {
+    expect(matchingHtmlAdapters("https://tidewaterh3.org/calendar")).toEqual(["TidewaterH3Adapter"]);
+  });
+
   it("EXPECTED_SOURCES_BY_ADAPTER lists each source once and only seeded sources", () => {
     const seededNames = new Set(htmlSources.map((s) => s.name));
     const stale = [...expectedAdapterBySource.keys()].filter((name) => !seededNames.has(name));
