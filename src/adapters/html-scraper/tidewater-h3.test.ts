@@ -15,7 +15,11 @@ import {
   dropSupersededReposts,
 } from "./tidewater-h3";
 import { parseShiggy, parseTrailLength } from "../trail-metrics";
+import { resolveUpdatedTitle } from "@/pipeline/merge";
+import { KENNELS } from "../../../prisma/seed-data/kennels";
+import { KENNEL_ALIASES } from "../../../prisma/seed-data/aliases";
 
+vi.mock("@/lib/db", () => ({ prisma: {} }));
 vi.mock("@/adapters/safe-fetch", () => ({ safeFetch: vi.fn() }));
 vi.mock("@/pipeline/structure-hash", () => ({
   generateStructureHash: vi.fn(() => "mock-hash-twh3"),
@@ -196,6 +200,24 @@ describe("parseCalendarEntry", () => {
     expect(parsed.event.runNumber).toBeUndefined();
     // gather line kept, boilerplate placeholder prose dropped
     expect(parsed.event.description ?? "").not.toMatch(/Regularly scheduled trail placeholder/);
+  });
+
+  it("lets a numbered TH3 trail replace the schedule stub's title", () => {
+    const stubs = extractCalendarArray(CALENDAR_HTML)!
+      .filter((e) => e.extendedProps?.type === "schedule")
+      .map((e) => parseCalendarEntry(e, SOURCE_URL)!.event);
+    // Only TH3's stub is renamed.
+    expect([...new Set(stubs.map((e) => `${e.kennelTags[0]} ${e.title}`))].sort()).toEqual([
+      "hoboh3 HOBO Regular Trail",
+      "t3h3-va T3H3 Regular Trail",
+      "twh3 TH3 Trail",
+    ]);
+
+    // merge's own rules on the seeded kennel: the numbered title wins.
+    const { kennelCode, shortName, fullName } = KENNELS.find((k) => k.kennelCode === "twh3")!;
+    const twh3 = { kennelCode: kennelCode!, shortName, fullName, aliases: KENNEL_ALIASES.twh3 };
+    expect(resolveUpdatedTitle("TH3 Trail #1879", "TH3 Trail", twh3, 1879, "twh3"))
+      .toBe("Tidewater H3 Trail #1879");
   });
 });
 
