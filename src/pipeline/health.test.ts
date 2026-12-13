@@ -922,7 +922,9 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
 
     expect(unlisted(result)).toBeUndefined();
     expect(mockAlertFindFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { sourceId: "src_1", type: "UPCOMING_RUNS_UNLISTED", status: { in: ["OPEN", "ACKNOWLEDGED"] } },
+      // Snoozed counts too, or a page still broken when the snooze ends is
+      // forgotten once its last stored run has gone by.
+      where: { sourceId: "src_1", type: "UPCOMING_RUNS_UNLISTED", status: { not: "RESOLVED" } },
     }));
     expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
   });
@@ -950,6 +952,29 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
 
 const mockAlertFindMany = vi.mocked(prisma.alert.findMany);
 const mockAlertUpdate = vi.mocked(prisma.alert.update);
+
+it("reopens a snoozed UPCOMING_RUNS_UNLISTED alert when the kennel is still unlisted at expiry", async () => {
+  // Snoozed while the adapter waits for a fix; the kept runs have since gone by.
+  const snoozed = { id: "alert_z", context: { kennelIds: ["k_ams"] }, snoozedUntil: new Date(Date.now() - 1000) };
+  mockAlertUpdate.mockReset();
+  mockAlertFindFirst.mockReset();
+  mockAlertFindFirst.mockImplementation((({ where }: { where: { status: unknown } }) => {
+    const { status } = where;
+    const matches = status === "SNOOZED" || JSON.stringify(status) === JSON.stringify({ not: "RESOLVED" });
+    return Promise.resolve(matches ? snoozed : null);
+  }) as never);
+
+  const result = await analyzeHealth("src_1", "log_1", baseInput({
+    reconcileEvaluated: true, scrapeIntervalMs: MS_PER_DAY, keptUpcomingKennels: [], upcomingListedKennels: [],
+  }));
+  await persistAlerts("src_1", "log_1", result.alerts);
+
+  expect(mockAlertUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: "alert_z" },
+    data: expect.objectContaining({ status: "OPEN", snoozedUntil: null }),
+  }));
+  mockAlertFindFirst.mockReset();
+});
 
 describe("autoResolveCleared", () => {
   beforeEach(() => {

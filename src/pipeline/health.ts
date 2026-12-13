@@ -514,10 +514,10 @@ async function previouslyKeptKennels(sourceId: string, scrapeLogId: string): Pro
   return new Set(context?.reconciliation?.keptUpcomingKennels);
 }
 
-/** Kennels named by this source's open UPCOMING_RUNS_UNLISTED alert. */
+/** Kennels named by this source's unresolved UPCOMING_RUNS_UNLISTED alert, snoozed or not. */
 async function unlistedAlertKennels(sourceId: string): Promise<string[]> {
   const open = await prisma.alert.findFirst({
-    where: { sourceId, type: "UPCOMING_RUNS_UNLISTED", status: { in: ["OPEN", "ACKNOWLEDGED"] } },
+    where: { sourceId, type: "UPCOMING_RUNS_UNLISTED", status: { not: "RESOLVED" } },
     select: { context: true },
   });
   return (open?.context as { kennelIds?: string[] } | null | undefined)?.kennelIds ?? [];
