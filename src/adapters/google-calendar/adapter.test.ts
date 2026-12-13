@@ -7653,6 +7653,10 @@ describe("extractLocationFromDescription — start labels (#3517, #3527)", () =>
 
   it.each([
     "Start:\n6:30pm",
+    "Start:\nHares: Bob",
+    "Start:\nTheme: Red dress",
+    "Start:\n  Pack off: 7pm",
+    "Start:\n🍺 End: The Crown",
     "On After: La Grazia",
     "We start on time: bring beer",
   ])("reads no venue from %j", (description) => {
@@ -7807,7 +7811,8 @@ describe("LAH3: 'Trail NNNN' run numbers (#3527)", () => {
 });
 
 describe("City of Exeter: venue and hare with nothing between them (#3528)", () => {
-  const build = (summary: string, location?: string) => buildWithSeedConfig("City of Exeter H3 Hash Diary Calendar", gcalItem(summary, { location }));
+  const build = (summary: string, location?: string, description?: string) =>
+    buildWithSeedConfig("City of Exeter H3 Hash Diary Calendar", gcalItem(summary, { location, description }));
 
   it.each([
     ["City of Exeter Hash Blindwell Farmhouse TQ12 3AX Wide", "Blindwell Farmhouse TQ12 3AX", "Wide"],
@@ -7815,6 +7820,13 @@ describe("City of Exeter: venue and hare with nothing between them (#3528)", () 
     ["City of Exeter Hash Model Airfield Car Park Tampa", "Model Airfield Car Park", "Tampa"],
   ])("%j", (summary, venue, hares) => {
     expect(build(summary)).toMatchObject({ title: venue, location: venue, hares });
+  });
+
+  it.each([
+    ["City of Exeter Hash Blindwell Farmhouse TQ12 3AX Wide", "Hares: Wide", "Blindwell Farmhouse TQ12 3AX", "Wide"],
+    ["City of Exeter H3 - Four Firs - Speedy", "Hares: Speedy & Stix", "Four Firs", "Speedy & Stix"],
+  ])("leaves the hare out of the venue when the description names it too: %j", (summary, description, venue, hares) => {
+    expect(build(summary, undefined, description)).toMatchObject({ title: venue, location: venue, hares });
   });
 
   it("names no hare when the title is only a venue", () => {

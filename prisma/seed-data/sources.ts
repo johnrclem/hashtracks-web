@@ -10175,6 +10175,8 @@ export const SOURCES = [
           String.raw`^City of Exeter Hash,\s([^,]+?)(?:,|$)`,
           String.raw`^City of Exeter Hash\s+([^-,]+)$`,
         ],
+        // The venue is read from the title, so the hare comes off it even when the description has one.
+        alwaysStripTitleHareSpan: true,
         titleLocationFillOnly: true,
         titleLocationFillEmpty: true,
         // Remove the repeated kennel prefix ("City of Exeter H3 - ", "City Of Exeter Hash, ", "City of Exeter Hash ").

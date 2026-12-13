@@ -574,8 +574,9 @@ function streetLineAfter(description: string, venue: string): string | undefined
   return next;
 }
 // Secondary fallback: "Start:" as location label (lower priority — often contains time, not location).
-// The value can sit on the line below (#3527 LAH3).
-const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(?:\n[ \t]*)?(\S.*)/im;
+// The value can sit on the line below (#3527 LAH3), unless that line has a label of its own
+// ("Start:\nTheme: Red dress"): a colon near its start that isn't a time's or a URL's.
+const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(?:\n[ \t]*(?![^\n:]{0,40}:(?![\d/])))?(\S.*)/im;
 // Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
 const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}(\s*(?:am|pm))?\s*$/i;
 // #924 Chicagoland: WHERE: lines often contain themed instruction prose
@@ -1693,7 +1694,7 @@ export interface BuildRawEventFromGCalItemOptions {
 const PROMOTED_HEADER_RUN_RE = /#\s*\d+\s*[:–—-]/;
 
 /** A hare label typed as a question, with its value on the same line (#3502). */
-const QUESTION_HARE_LABEL_RE = /^[ \t]*(Who|Hares?)[ \t]*\?[ \t]*:?[ \t]*(?:[-–—][ \t]+)?(?=\S)/im;
+const QUESTION_HARE_LABEL_RE = /^[ \t]*(Who|Hares?)[ \t]*\?[ \t:]*(?:[-–—][ \t]+)?(?=\S)/im;
 const NAME_LIST_SEPARATOR_RE = /,|&|\band\b/;
 const MAX_HASH_NAME_WORDS = 5;
 
