@@ -760,7 +760,7 @@ describe("parseSFH3DetailPage — run fields (#3130–#3133)", () => {
 });
 
 describe("parseSFH3DetailPage — contacts MultiHash hides from bots (#3465)", () => {
-  /** As the site sends it: the link's markup as is ("PGEg…" is `<a `), with only other scripts' letters percent-encoded. */
+  /** As the site sends it: the link's markup as is ("PGEg…" is `<a `), with non-ASCII letters percent-encoded. */
   const obfusc = (html: string) =>
     `<span data-controller="obfusc">${btoa(html.replace(/[^ -~]/g, encodeURIComponent))}</span>`;
   const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
