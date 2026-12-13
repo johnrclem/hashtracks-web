@@ -301,9 +301,9 @@ export function parseCalendarEntry(
   const placeholder = isPlaceholderEntry(entry);
   const { code } = resolveKennel(entry);
 
-  // merge reads the calendar's "TH3 Regular Trail" stub as a real name, so it
-  // outlived the trail page's "TH3 Trail #N", which merge treats as a generated
-  // default (TH3 is a kennel alias). "TH3 Trail" is one too, so the number wins.
+  // merge reads "TH3 Regular Trail" as a real name, so it would outlive the trail
+  // page's "TH3 Trail #N", a merge default (TH3 is a kennel alias). "TH3 Trail" is
+  // one too. Not undefined: that would drop the title fill rate health watches.
   const rawTitle = cleanHtmlText(props.title ?? entry.title);
   const title = placeholder && rawTitle === "TH3 Regular Trail" ? "TH3 Trail" : rawTitle;
   const runNumber = placeholder ? undefined : parseRunNumber(title);
