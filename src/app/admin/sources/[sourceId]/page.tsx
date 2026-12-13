@@ -1036,6 +1036,11 @@ export default async function SourceDetailPage({
                                     Past runs protected: <span className="font-medium">{reconciliation.pastOutsideCoverage}</span>
                                   </div>
                                 )}
+                                {(reconciliation.keptNoUpcomingRow ?? 0) > 0 && (
+                                  <div title="Runs missing from this scrape but not cancelled, because it listed no upcoming run for their kennel. If this persists, check the source's upcoming page: either it no longer parses, or the runs were called off and need cancelling on the events page.">
+                                    Kept, no upcoming runs listed: <span className="font-medium">{reconciliation.keptNoUpcomingRow}</span>
+                                  </div>
+                                )}
                               </div>
                             </details>
                           )}

@@ -25,6 +25,7 @@ vi.mock("./reconcile", () => ({
     candidatesExamined: 0,
     multiSourcePreserved: 0,
     pastOutsideCoverage: 0,
+    keptNoUpcomingRow: 0,
     kennelsInScope: 0,
     totalLinkedKennels: 0,
     kennelsSuppressedForBadDate: [],
@@ -208,6 +209,7 @@ describe("scrapeSource", () => {
       candidatesExamined: 120,
       multiSourcePreserved: 0,
       pastOutsideCoverage: 0,
+      keptNoUpcomingRow: 0,
       kennelsInScope: 4,
       totalLinkedKennels: 4,
       kennelsSuppressedForBadDate: [],
@@ -672,6 +674,9 @@ describe("scrapeSource", () => {
       ]);
       const merged = mockProcessRaw.mock.calls[0][1] as Array<{ title?: string }>;
       expect(merged.some((e) => e.title === "LYNNE OFF")).toBe(false);
+      // Nor does reconcile: a dropped row must not pass for an upcoming run
+      // the source listed (hasNoUpcomingCoverage).
+      expect(mockReconcile.mock.calls[0][1]).toEqual([expect.objectContaining({ title: "Red Dress Run #42" })]);
     });
 
     it("records a PII-safe silentlySkipped diagnostic (no raw location value)", async () => {

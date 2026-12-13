@@ -20,6 +20,7 @@ import {
   reconcileStaleEvents,
   shouldBlockMassCancel,
   isPastOutsideCoverage,
+  hasNoUpcomingCoverage,
   protectedByOtherSources,
   findMovedRuns,
   sourcesThatFollowedMove,
@@ -1074,6 +1075,222 @@ describe("isPastOutsideCoverage", () => {
   it("treats the earliest scraped date itself as covered", () => {
     expect(check("k1", "2026-10-17")).toBe(false);
     expect(check("k1", "2026-10-24")).toBe(false);
+  });
+});
+
+describe("upcoming-side coverage guard", () => {
+  // A Saturday. The #3134 shape: the upcoming page parsed to nothing, the
+  // history page still listed past runs, so the scrape looked healthy.
+  const NOW = new Date("2026-11-07T04:00:00Z");
+  const history = [
+    buildRawEvent({ date: "2026-10-24", kennelTags: ["BoBBH3"] }),
+    buildRawEvent({ date: "2026-10-31", kennelTags: ["BoBBH3"] }),
+  ];
+  const historyEvents = [
+    mockEvent("past_1", "kennel_1", "2026-10-24"),
+    mockEvent("past_2", "kennel_1", "2026-10-31"),
+  ];
+
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+  });
+
+  it("keeps upcoming runs when the scrape listed only past ones", async () => {
+    mockEventFindMany.mockResolvedValueOnce([
+      ...historyEvents,
+      mockEvent("up_1", "kennel_1", "2026-11-14"),
+      mockEvent("up_2", "kennel_1", "2026-11-21"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", history, 90);
+
+    expect(result.cancelled).toBe(0);
+    expect(result.keptNoUpcomingRow).toBe(2);
+    expect(mockEventUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("cancels a removed upcoming run once the kennel lists any upcoming run", async () => {
+    mockEventFindMany.mockResolvedValueOnce([
+      ...historyEvents,
+      mockEvent("today", "kennel_1", "2026-11-07"),
+      mockEvent("removed", "kennel_1", "2026-11-14"),
+    ] as never);
+    const scraped = [...history, buildRawEvent({ date: "2026-11-07", kennelTags: ["BoBBH3"] })];
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["removed"]);
+    expect(result.keptNoUpcomingRow).toBe(0);
+  });
+
+  it("does not count a run held earlier today as an upcoming row", async () => {
+    // Seoul, 2026-12-12 16:03 UTC, already the 13th there: the page still
+    // featured the day's run and had dropped its whole upcoming list.
+    vi.setSystemTime(new Date("2026-12-12T16:03:00Z"));
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("featured", "kennel_1", "2026-12-12"),
+      mockEvent("up_1", "kennel_1", "2026-12-19"),
+      mockEvent("up_2", "kennel_1", "2026-12-26"),
+    ] as never);
+    const scraped = [buildRawEvent({ date: "2026-12-12", kennelTags: ["BoBBH3"] })];
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelled).toBe(0);
+    expect(result.keptNoUpcomingRow).toBe(2);
+  });
+
+  it("keeps a run that has just gone by until a row dated after it appears", async () => {
+    // The upcoming page has been empty for a week: 11-07 was protected while
+    // it was upcoming, and the history page stops at 10-31.
+    vi.setSystemTime(new Date("2026-11-09T04:00:00Z"));
+    const events = [
+      ...historyEvents,
+      mockEvent("just_ran", "kennel_1", "2026-11-07"),
+    ];
+    mockEventFindMany.mockResolvedValueOnce(events as never);
+
+    const gap = await reconcileStaleEvents("src_1", history, 90);
+
+    expect(gap.cancelled).toBe(0);
+    expect(gap.keptNoUpcomingRow).toBe(1);
+
+    // The history page moves on to 11-08 without it: a real removal.
+    mockEventFindMany.mockResolvedValueOnce(events as never);
+    const later = [...history, buildRawEvent({ date: "2026-11-08", kennelTags: ["BoBBH3"] })];
+
+    const closed = await reconcileStaleEvents("src_1", later, 90);
+
+    expect(closed.cancelledEventIds).toEqual(["just_ran"]);
+    expect(closed.keptNoUpcomingRow).toBe(0);
+  });
+
+  it("still cancels a past run missing from the middle of the history page", async () => {
+    mockEventFindMany.mockResolvedValueOnce([
+      ...historyEvents,
+      mockEvent("removed_past", "kennel_1", "2026-10-28"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", history, 90);
+
+    expect(result.cancelledEventIds).toEqual(["removed_past"]);
+    expect(result.keptNoUpcomingRow).toBe(0);
+  });
+
+  it("judges coverage per kennel on a multi-kennel source", async () => {
+    mockSourceKennelFind.mockResolvedValueOnce([
+      { kennelId: "kennel_1" },
+      { kennelId: "kennel_2" },
+      { kennelId: "kennel_3" },
+    ] as never);
+    mockResolve.mockImplementation(async (tag: string) => ({
+      kennelId: tag === "K2" ? "kennel_2" : "kennel_1",
+      matched: true,
+    }));
+    // kennel_1 lists an upcoming run, kennel_2 only a past one, kennel_3 nothing.
+    const scraped = [
+      buildRawEvent({ date: "2026-11-14", kennelTags: ["K1"] }),
+      buildRawEvent({ date: "2026-10-31", kennelTags: ["K2"] }),
+    ];
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("k1_up", "kennel_1", "2026-11-14"),
+      mockEvent("k1_removed", "kennel_1", "2026-11-21"),
+      mockEvent("k2_up", "kennel_2", "2026-11-14"),
+      mockEvent("k3_up", "kennel_3", "2026-11-14"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["k1_removed"]);
+    expect(result.keptNoUpcomingRow).toBe(2);
+  });
+
+  it("counts only runs it would otherwise have cancelled", async () => {
+    // A history-only source beside a primary that lists the upcoming runs:
+    // the primary already protects them, so the guard did nothing here.
+    mockEventFindMany.mockResolvedValueOnce([
+      ...historyEvents,
+      mockEvent("up_primary", "kennel_1", "2026-11-14"),
+    ] as never);
+    mockRawEventFindMany.mockResolvedValueOnce(otherSource("up_primary"));
+
+    const result = await reconcileStaleEvents("src_1", history, 90);
+
+    expect(result.cancelled).toBe(0);
+    expect(result.multiSourcePreserved).toBe(1);
+    expect(result.keptNoUpcomingRow).toBe(0);
+  });
+
+  it("lets allowMassCancel apply a removal the operator confirmed", async () => {
+    mockEventFindMany.mockResolvedValueOnce([
+      ...historyEvents,
+      mockEvent("up_1", "kennel_1", "2026-11-14"),
+    ] as never);
+
+    const result = await reconcileStaleEvents(
+      "src_1", history, 90, undefined, undefined, { allowMassCancel: true },
+    );
+
+    expect(result.cancelledEventIds).toEqual(["up_1"]);
+    expect(result.keptNoUpcomingRow).toBe(0);
+  });
+
+  it("still cancels a run the scrape lists on an earlier date", async () => {
+    // #1505 moved from 11-14 up to 11-05 and has been run: the history row
+    // for its own page says where it went, so nothing is in doubt.
+    const url = "https://example.com/runs/1505";
+    const run = { sourceUrl: url, runNumber: 1505 };
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("new_date", "kennel_1", "2026-11-05", run),
+      mockEvent("old_date", "kennel_1", "2026-11-14", run),
+    ] as never);
+    mockRawEventGroupBy.mockResolvedValueOnce([] as never);
+    const scraped = [
+      ...history,
+      buildRawEvent({ date: "2026-11-05", kennelTags: ["BoBBH3"], sourceUrl: url, runNumber: 1505 }),
+    ];
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.cancelledEventIds).toEqual(["old_date"]);
+    expect(result.keptNoUpcomingRow).toBe(0);
+  });
+
+  it("leaves a wipe-out above the breaker's threshold to the breaker, which raises the alert", async () => {
+    const future = weeklyCandidates(12, "2026-11-14", 7, "up_");
+    mockEventFindMany.mockResolvedValueOnce([...historyEvents, ...future] as never);
+    mockRawEventGroupBy.mockResolvedValueOnce(
+      [...historyEvents, ...future].map((c) => ({ eventId: c.id })) as never,
+    );
+
+    const result = await reconcileStaleEvents("src_1", history, 180);
+
+    expect(result.massCancelBlocked).toEqual({ wouldCancel: 12, candidatesExamined: 14 });
+    expect(result.keptNoUpcomingRow).toBe(12);
+    expect(mockEventUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("hasNoUpcomingCoverage", () => {
+  const latest = new Map([["k_past", "2026-10-31"], ["k_today", "2026-11-07"]]);
+  const check = (kennelId: string, date: string, now = "2026-11-07T04:00:00Z") =>
+    hasNoUpcomingCoverage(mockEvent("e", kennelId, date), latest, new Date(now));
+
+  it("is true for any run of a kennel the scrape returned no rows for", () => {
+    expect(check("k_none", "2026-11-14")).toBe(true);
+  });
+
+  it("is true only after the latest row when that row is past", () => {
+    expect(check("k_past", "2026-11-14")).toBe(true);
+    expect(check("k_past", "2026-11-01")).toBe(true);
+    expect(check("k_past", "2026-10-31")).toBe(false);
+    expect(check("k_past", "2026-10-24")).toBe(false);
+  });
+
+  it("counts a row dated today until noon UTC, like the rest of reconcile", () => {
+    expect(check("k_today", "2026-12-26")).toBe(false);
+    expect(check("k_today", "2026-12-26", "2026-11-07T18:00:00Z")).toBe(true);
+    expect(check("k_today", "2026-11-07", "2026-11-07T18:00:00Z")).toBe(false);
   });
 });
 
