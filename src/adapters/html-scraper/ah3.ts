@@ -184,7 +184,7 @@ export function parseEventSection(
   // ── Location: first bold text after the date line ──
   let location: string | undefined;
   const venueLine = lines[dateLineIdx + 1];
-  if (venueLine && !/Map$/.test(venueLine) && !/Let us know/.test(venueLine)) {
+  if (venueLine && !venueLine.endsWith("Map") && !venueLine.includes("Let us know")) {
     // "Leiden Somewhere" → "Leiden"; a bare "somewhere" is no venue at all.
     location = venueLine.replace(/\bsomewhere$/i, "").trim() || undefined;
   }
