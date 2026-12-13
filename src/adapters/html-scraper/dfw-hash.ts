@@ -648,7 +648,7 @@ export function parseDFWDetailPage($: CheerioAPI): {
   const detailTitle = extractDetailPageTitle($);
   if (detailTitle) result.title = detailTitle;
 
-  const runName = $("h6").first().text().trim();
+  const runName = stripHtmlTags($("h6").first().html() ?? "", " ").replace(/\s+/g, " ").trim();
   if (runName) result.runName = runName;
 
   const detailDate = extractDetailPageDate($);

@@ -398,6 +398,11 @@ describe("parseDFWDetailPage", () => {
     });
   });
 
+  it("keeps a space where the run's name breaks over two lines (run 1170)", () => {
+    const $ = cheerio.load(`<h3>Hash Run № 1170</h3><h6>Double Dribble A&amp;B<br />4 PM Start!</h6>`);
+    expect(parseDFWDetailPage($).runName).toBe("Double Dribble A&B 4 PM Start!");
+  });
+
   it("extracts verbatim FWH3 cost string without cleanup (#1151)", () => {
     // FWH3's hash cash row is a long free-form string with payment instructions.
     // The adapter must store it verbatim — issue authors explicitly call this out.
