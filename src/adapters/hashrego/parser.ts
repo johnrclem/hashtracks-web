@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import isSafeRegex from "safe-regex2";
 import type { RawEventData } from "../types";
-import { normalizeCostSigil, parse12HourTime, stripHtmlTags } from "../utils";
+import { bumpYearIfBefore, MS_PER_DAY, normalizeCostSigil, parse12HourTime, stripHtmlTags } from "../utils";
 import { detectVenueWeekendEndDate } from "@/pipeline/venue-weekend";
 import {
   cleanHashRegoCost,
@@ -190,9 +190,10 @@ export function parseHashRegoTime(text: string): string | null {
 
 /**
  * Extract structured data from an event detail page.
- * The description is in the og:description meta tag (markdown-like).
+ * The description is in the og:description meta tag (markdown-like), or in the
+ * page body until the rego opens.
  * Kennel slug is in sidebar links: /kennels/{slug}/
- * Date/time is in the h4 header in the content area.
+ * The start comes from the index entry; the h4 header gives the last day.
  */
 export function parseEventDetail(
   html: string,
@@ -315,7 +316,7 @@ export function parseEventDetail(
     perDayAddresses,
     perDayMapsUrls,
     perDayHares,
-  } = extractDates(rawDescription, indexEntry, title, kennelPatterns, scheduleTabs);
+  } = extractDates(rawDescription, indexEntry, title, kennelPatterns, scheduleTabs, extractHeaderEndDate($, indexEntry));
   // Drop "[UPDATED]", a dated tail ("…Trail, June 4, 2026, Dupont Circle (Red
   // Line)") and a doubled year (plan section 5.6, PR A). After extractDates,
   // which reads the original title for venue-weekend words.
@@ -323,7 +324,9 @@ export function parseEventDetail(
   const perDayTitles = rawPerDayTitles?.map((t) => (t ? cleanHashRegoTitle(t) : t));
 
   // Clean description: remove structured fields we already extracted
-  const description = cleanDescription(rawDescription);
+  const description = cleanDescription(
+    REGO_OPENS_ONLY_RE.test(rawDescription.trim()) ? extractBodyDescription($) : rawDescription,
+  );
 
   return {
     title,
@@ -346,6 +349,61 @@ export function parseEventDetail(
     perDayMapsUrls,
     perDayHares,
   };
+}
+
+/** The whole og:description until the rego opens: "Rego opens 01/01 12:00 AM EST". */
+const REGO_OPENS_ONLY_RE = /^rego opens [\d/]+ [\d:]+ [AP]M(?: \S+)?$/i;
+
+/**
+ * Description text from the page body: the blurb, then optional "Theme:" and
+ * "Stuff to Bring:" fields. Until the rego opens, this is the only place that
+ * has it (#3510). Used for the description alone: the other fields have their
+ * own place on the page, and prose here ("WHERE: We have a hotel takeover…")
+ * must not replace them.
+ */
+function extractBodyDescription($: cheerio.CheerioAPI): string {
+  // The page carries the text twice, for wide and narrow screens; this is the wide one.
+  const body = $(".half-size.pull-left.hidden-xs").first().html() ?? "";
+  return stripHtmlTags(body, "\n").replace(/^(Theme|Stuff to Bring):\s+/gm, "$1: ");
+}
+
+/** "07/09 12:00 PM to 07/11 06:00 PM": start date, end date, end time. */
+const HEADER_RANGE_RE = /^(\d{1,2}\/\d{1,2}) \d{1,2}:\d{2} [AP]M to (\d{1,2}\/\d{1,2}) (\d{1,2}:\d{2} [AP]M)$/i;
+
+/** An end before this hour belongs to the night before, not to a new day. */
+const HEADER_DAY_START = "06:00";
+
+/** Longer ranges are read as a typo. The longest live one was a 9-day tour. */
+const MAX_HEADER_RANGE_DAYS = 14;
+
+/**
+ * Inclusive last day (YYYY-MM-DD) from the page header, which reads
+ * `<h4><strong>07/09 12:00 PM</strong> to <strong>07/11 06:00 PM</strong></h4>`.
+ * The end is optional. Returns the start date for an event that ends the same
+ * day, and undefined when the header gives no end or disagrees with the index.
+ */
+function extractHeaderEndDate($: cheerio.CheerioAPI, indexEntry?: IndexEntry): string | undefined {
+  const startDate = parseHashRegoDate(indexEntry?.startDate ?? "");
+  if (!startDate) return undefined;
+
+  const range = $("h4")
+    .toArray()
+    .map((heading) => HEADER_RANGE_RE.exec($(heading).text().replaceAll(/\s+/g, " ").trim()))
+    .find((match) => match !== null);
+  if (!range) return undefined;
+
+  const [, start, end, endTime] = range;
+  const startYear = Number.parseInt(startDate.slice(0, 4), 10);
+  if (parseHashRegoDate(start, startYear) !== startDate) return undefined;
+  const endDate = parseHashRegoDate(end, startYear);
+  if (!endDate) return undefined;
+
+  const startMs = Date.parse(`${startDate}T00:00:00Z`);
+  let endMs = Date.parse(`${bumpYearIfBefore(endDate, startDate)}T00:00:00Z`);
+  const endsBeforeDawn = (parse12HourTime(endTime) ?? HEADER_DAY_START) < HEADER_DAY_START;
+  if (endsBeforeDawn && endMs > startMs) endMs -= MS_PER_DAY;
+  const isPlausible = endMs - startMs <= MAX_HEADER_RANGE_DAYS * MS_PER_DAY;
+  return isPlausible ? isoUtcDate(new Date(endMs)) : undefined;
 }
 
 /**
@@ -410,8 +468,8 @@ function extractHaresFromDom($: cheerio.CheerioAPI): string | undefined {
 }
 
 /**
- * Extract venue + address + maps URL from the `<h4>Start Location Details</h4>`
- * block in the `.location` column (#1578). Most hashrego events render their
+ * Extract venue + address + maps URL from the "Start Location Details" block in
+ * the `.location` column (#1578). Most hashrego events render their
  * location DOM-only — og:description carries the event blurb, not labeled
  * `Location:` fields — so without this fallback we drop venue/address entirely.
  *
@@ -426,6 +484,10 @@ function extractHaresFromDom($: cheerio.CheerioAPI): string | undefined {
  *     </div>
  *   </div>
  *
+ * When the event also lists a hotel, the column's `<h4>` reads "Location
+ * Details" and the start pane opens with `<label>Start Location Details:</label>`
+ * (#3554). The scope is then that pane, so the hotel pane beside it is not read.
+ *
  * Returns the first non-empty text `<p>` without a maps link as `venue`, the
  * first `<p>` whose `<a>` points at `maps.google.com/maps?q=` as `address`
  * (the link text), and the absolute URL as `mapsUrl`. Empty/missing fields
@@ -435,12 +497,12 @@ function extractHaresFromDom($: cheerio.CheerioAPI): string | undefined {
 function extractLocationFromDom(
   $: cheerio.CheerioAPI,
 ): { venue?: string; address?: string; mapsUrl?: string } {
-  const heading = $("h4")
+  const heading = $("h4, label")
     .filter((_, el) => /Start\s+Location\s+Details/i.test($(el).text()))
     .first();
   if (heading.length === 0) return {};
 
-  const column = heading.closest(".location, .col-sm-6").first();
+  const column = heading.closest(".tab-pane, .location, .col-sm-6").first();
   const scope = column.length > 0 ? column : heading.parent();
 
   let venue: string | undefined;
@@ -525,6 +587,7 @@ export function splitToRawEvents(
     // date-range pill without the "+ N trails" expansion (no children).
     const date = parsed.dates[0];
     if (!date) return [];
+    const { location, locationStreet, locationUrl, hares } = perDayLocationFields(parsed, 0);
 
     return [
       {
@@ -536,13 +599,14 @@ export function splitToRawEvents(
         // surface it onto Event.cost (merge maps RawEventData.cost). undefined
         // when the source has no cost (tri-state: preserve existing).
         cost: parsed.cost,
-        hares: parsed.hares,
-        location: parsed.location,
-        locationUrl: parsed.locationAddress || parsed.locationUrl,
+        hares,
+        location,
+        ...(locationStreet ? { locationStreet } : {}),
+        locationUrl,
         startTime: parsed.startTimes[0] || undefined,
         sourceUrl: hashRegoUrl,
         externalLinks,
-        ...(parsed.endDate ? { endDate: parsed.endDate } : {}),
+        ...(parsed.endDate && parsed.endDate !== date ? { endDate: parsed.endDate } : {}),
       },
     ];
   }
@@ -568,7 +632,7 @@ export function splitToRawEvents(
   // The parent always stays on the host kennel — the umbrella belongs to
   // whoever registered it on hashrego, not to a single day.
   const seriesId = slug; // Use the Hash Rego slug as series identifier
-  const lastDate = parsed.dates.at(-1);
+  const lastDate = parsed.endDate ?? parsed.dates.at(-1);
   const day1Code = parsed.perDayKennelCodes?.[0];
   // Compare the Day-1 override (a lowercase kennelCode from kennelPatterns:
   // "ggfm", "nych3", …) against the host's kennelCode. With an account mapping
@@ -602,7 +666,7 @@ export function splitToRawEvents(
       location,
       ...(locationStreet ? { locationStreet } : {}),
       ...(locationUrl ? { locationUrl } : {}),
-      startTime: parsed.startTimes[i] || parsed.startTimes[0] || undefined,
+      startTime: parsed.startTimes[i] || undefined,
       sourceUrl: hashRegoUrl,
       externalLinks,
       seriesId,
@@ -761,8 +825,8 @@ function generateDatesInRange(startDate: Date, endDate: Date): string[] {
   return dates;
 }
 
-/** Extract per-day start times from description text. */
-function extractPerDayStartTimes(description: string, dateCount: number): string[] {
+/** Extract start times ("7:00 show") from description text, in order. */
+function extractPerDayStartTimes(description: string): string[] {
   const startTimes: string[] = [];
   const timePatterns = description.matchAll(
     /(\d{1,2}):(\d{2})\s+(show|go|start)/gi,
@@ -775,10 +839,25 @@ function extractPerDayStartTimes(description: string, dateCount: number): string
       `${String(adjustedH).padStart(2, "0")}:${String(min).padStart(2, "0")}`,
     );
   }
-  while (startTimes.length < dateCount) {
-    startTimes.push(startTimes[0] || "");
-  }
   return startTimes;
+}
+
+/**
+ * One start time per date, "" when unknown. The index start time belongs to the
+ * index date only (#3510, #3548). Any other day without its own time takes the
+ * first one the page lists, if any.
+ */
+function fillStartTimes(
+  dates: string[],
+  listedTimes: ReadonlyArray<string | undefined>,
+  indexEntry: IndexEntry,
+): string[] {
+  const indexDate = parseHashRegoDate(indexEntry.startDate);
+  const indexTime = parseHashRegoTime(indexEntry.startTime);
+  const firstListed = listedTimes.find(Boolean) ?? "";
+  return dates.map((date, i) =>
+    listedTimes[i] || (date === indexDate && indexTime) || firstListed,
+  );
 }
 
 /**
@@ -1292,7 +1371,7 @@ function parseDateRangeFromDescription(
     const startDate = new Date(Date.UTC(year, startMonth - 1, startDay));
     const endDate = new Date(Date.UTC(endYear, endMonth - 1, endDay));
     const dates = generateDatesInRange(startDate, endDate);
-    const startTimes = extractPerDayStartTimes(description, dates.length);
+    const startTimes = fillStartTimes(dates, extractPerDayStartTimes(description), indexEntry);
     return { dates, startTimes, isMultiDay: dates.length > 1 };
   }
 
@@ -1303,12 +1382,8 @@ function parseDateRangeFromDescription(
   const dayHeaderEntries = parseDayHeaderSections(description, startDateStr, kennelPatterns);
   if (dayHeaderEntries.length >= 2) {
     const dates = dayHeaderEntries.map((e) => e.date);
-    // Per-section times pair correctly with dates after sort. Where a
-    // section has no `show/go/start` time, fall back to the first
-    // populated section's time so downstream display still has a value
-    // (mirrors the legacy padding behavior in `extractPerDayStartTimes`).
-    const firstTime = dayHeaderEntries.find((e) => e.startTime)?.startTime ?? "";
-    const startTimes = dayHeaderEntries.map((e) => e.startTime ?? firstTime);
+    // Per-section times pair correctly with dates after sort.
+    const startTimes = fillStartTimes(dates, dayHeaderEntries.map((e) => e.startTime), indexEntry);
     const perDayKennelCodes = dayHeaderEntries.map((e) => e.kennelCode);
     const perDayTitles = dayHeaderEntries.map((e) => e.sectionTitle);
     return { dates, startTimes, isMultiDay: true, perDayKennelCodes, perDayTitles };
@@ -1335,8 +1410,10 @@ export { detectVenueWeekendEndDate };
 
 /** One day of a hashrego `Schedule of Events` tab block. */
 export interface ScheduleTab {
-  /** Weekday label from the tab nav (e.g. "Wednesday"). */
+  /** Tab label, which starts with a weekday ("Wednesday", "Friday, January 15, 2027"). */
   weekday: string;
+  /** Day index of that weekday, 0 = Sunday. */
+  dow: number;
   venue?: string;
   address?: string;
   mapsUrl?: string;
@@ -1357,8 +1434,13 @@ const WEEKDAY_DOW: ReadonlyMap<string, number> = new Map([
   ["sat", 6], ["saturday", 6],
 ]);
 
+/**
+ * Day index for a label that starts with a weekday. Kennels write "Fri",
+ * "Thursday, January 14, 2027" (#3555) or "Saturday AM".
+ */
 function weekdayLabelToDow(label: string): number | null {
-  return WEEKDAY_DOW.get(label.trim().toLowerCase()) ?? null;
+  const firstWord = /^[a-z]+/i.exec(label.trim())?.[0] ?? "";
+  return WEEKDAY_DOW.get(firstWord.toLowerCase()) ?? null;
 }
 
 function isoUtcDate(d: Date): string {
@@ -1496,7 +1578,7 @@ function findScheduleTabAddress(lines: string[], whereIdx: number): string | und
 }
 
 /** Extract structured fields from one tab pane's text lines. */
-function parseScheduleTabFields(lines: string[]): Omit<ScheduleTab, "weekday"> {
+function parseScheduleTabFields(lines: string[]): Omit<ScheduleTab, "weekday" | "dow"> {
   const { venue, mapsUrl, startTime, whereIdx } = scanScheduleTabHeader(lines);
   return {
     venue,
@@ -1524,7 +1606,12 @@ export function parseScheduleTabs($: cheerio.CheerioAPI): ScheduleTab[] {
   const tabs: ScheduleTab[] = [];
   panes.each((i, pane) => {
     const label = labels[i];
-    if (!label || weekdayLabelToDow(label) === null) return;
+    const dow = weekdayLabelToDow(label ?? "");
+    if (dow === null) return;
+    // A plain "Saturday" again is the next week's. With more words ("Saturday PM",
+    // "Saturday Dinner Menu") it is about a day that already has its tab.
+    const isPlainWeekday = WEEKDAY_DOW.has(label.toLowerCase());
+    if (!isPlainWeekday && tabs.slice(-6).some((tab) => tab.dow === dow)) return;
     const $pane = $(pane);
     const fields = parseScheduleTabFields(scheduleTabLines($pane.html() ?? ""));
     // Prefer the maps link straight off the anchor href — survives a future
@@ -1536,7 +1623,7 @@ export function parseScheduleTabs($: cheerio.CheerioAPI): ScheduleTab[] {
       .first()
       .attr("href");
     if (href) fields.mapsUrl = href;
-    tabs.push({ weekday: label, ...fields });
+    tabs.push({ weekday: label, dow, ...fields });
   });
   // ≥2 weekday-labelled days required — single-day events / non-schedule blocks
   // must not trip the multi-day path (keeps Strategy 3 additive).
@@ -1559,26 +1646,24 @@ function nextUtcDateForDow(fromMs: number, dow: number): Date | null {
 
 /**
  * Build the per-day date list: day 0 is the anchor, each later day advances to
- * the next date matching that tab's weekday. Returns null on any unmappable or
- * unreachable weekday.
+ * the next date matching that tab's weekday. Returns null on an unreachable one.
  */
 function buildScheduleTabDates(startDateStr: string, startMs: number, tabs: ScheduleTab[]): string[] | null {
   const dates: string[] = [startDateStr];
-  let cursor = startMs + 86_400_000;
-  for (let i = 1; i < tabs.length; i++) {
-    const dow = weekdayLabelToDow(tabs[i].weekday);
-    if (dow === null) return null;
+  let cursor = startMs + MS_PER_DAY;
+  for (const { dow } of tabs.slice(1)) {
     const d = nextUtcDateForDow(cursor, dow);
     if (!d) return null;
     dates.push(isoUtcDate(d));
-    cursor = d.getTime() + 86_400_000;
+    cursor = d.getTime() + MS_PER_DAY;
   }
   return dates;
 }
 
 function parseScheduleTabRange(
   indexEntry: IndexEntry,
-  tabs: ScheduleTab[],
+  allTabs: ScheduleTab[],
+  headerEndDate?: string,
 ): DateRangeResult | null {
   const startDateStr = parseHashRegoDate(indexEntry.startDate);
   if (!startDateStr) return null;
@@ -1588,18 +1673,21 @@ function parseScheduleTabRange(
   // tabs to it would pair each day's venue/hares with the wrong date — bail to
   // the single-day path rather than publish misaligned data (Codex review).
   const startMs = Date.parse(`${startDateStr}T00:00:00Z`);
-  const firstDow = weekdayLabelToDow(tabs[0].weekday);
-  if (firstDow === null || firstDow !== new Date(startMs).getUTCDay()) return null;
+  if (allTabs[0].dow !== new Date(startMs).getUTCDay()) return null;
 
-  const dates = buildScheduleTabDates(startDateStr, startMs, tabs);
-  if (!dates) return null;
+  const tabDates = buildScheduleTabDates(startDateStr, startMs, allTabs);
+  if (!tabDates) return null;
 
-  const firstTime = tabs.find((t) => t.startTime)?.startTime ?? "";
+  // A tab after the event's last day is an extra ("Bonus day for those who
+  // don't have to go to work"), not a day of the event (#3511).
+  const dates = headerEndDate ? tabDates.filter((date) => date <= headerEndDate) : tabDates;
+  const tabs = allTabs.slice(0, dates.length);
+
   return {
     dates,
-    startTimes: tabs.map((t) => t.startTime ?? firstTime),
-    isMultiDay: true,
-    endDate: dates.at(-1),
+    startTimes: fillStartTimes(dates, tabs.map((t) => t.startTime), indexEntry),
+    isMultiDay: dates.length > 1,
+    endDate: headerEndDate ?? dates.at(-1),
     perDayLocations: tabs.map((t) => t.venue),
     perDayAddresses: tabs.map((t) => t.address),
     perDayMapsUrls: tabs.map((t) => t.mapsUrl),
@@ -1610,20 +1698,26 @@ function parseScheduleTabRange(
 const EMPTY_RANGE: DateRangeResult = { dates: [], startTimes: [], isMultiDay: false };
 
 /**
- * Single-day fallback from the index entry. Applies the venue-weekend campout
- * heuristic (#1560 PR C) so a single registration row can still carry an
- * inclusive `endDate` (Madison-style "Jan 16 – 18" pill, no child expansion).
+ * Single-day fallback from the index entry. The row still carries an inclusive
+ * `endDate` (Madison-style "Jan 16 – 18" pill, no child expansion) when the page
+ * header gives a later last day or, for a header without an end, when the
+ * venue-weekend campout heuristic finds one (#1560 PR C).
  */
-function singleDayRange(description: string, indexEntry: IndexEntry, title?: string): DateRangeResult {
+function singleDayRange(
+  description: string,
+  indexEntry: IndexEntry,
+  title?: string,
+  headerEndDate?: string,
+): DateRangeResult {
   const date = parseHashRegoDate(indexEntry.startDate);
   if (!date) return EMPTY_RANGE;
   const time = parseHashRegoTime(indexEntry.startTime);
-  const endDate = detectVenueWeekendEndDate(description, title ?? "", date);
+  const endDate = headerEndDate ?? detectVenueWeekendEndDate(description, title ?? "", date) ?? undefined;
   return {
     dates: [date],
     startTimes: time ? [time] : [],
     isMultiDay: false,
-    ...(endDate ? { endDate } : {}),
+    endDate,
   };
 }
 
@@ -1634,20 +1728,24 @@ function extractDates(
   title?: string,
   kennelPatterns?: KennelPatternConfig,
   scheduleTabs?: ScheduleTab[],
+  headerEndDate?: string,
 ): DateRangeResult {
   if (!indexEntry) return EMPTY_RANGE;
 
+  // Days dated in the text are not cut at the header's end date: a header can
+  // cover the main day alone (NYCH3 5-Boro's starts on the Saturday of a
+  // Friday-to-Sunday weekend).
   const rangeResult = parseDateRangeFromDescription(description, indexEntry, kennelPatterns);
   if (rangeResult) return rangeResult;
 
   // Strategy 3 (#875): per-day schedule tabs in the page body. Only after the
   // description-based strategies found nothing AND ≥2 weekday tabs exist.
   if (scheduleTabs && scheduleTabs.length >= 2) {
-    const tabResult = parseScheduleTabRange(indexEntry, scheduleTabs);
+    const tabResult = parseScheduleTabRange(indexEntry, scheduleTabs, headerEndDate);
     if (tabResult) return tabResult;
   }
 
-  return singleDayRange(description, indexEntry, title);
+  return singleDayRange(description, indexEntry, title, headerEndDate);
 }
 
 /** Extract year from "MM/DD/YY" format */
