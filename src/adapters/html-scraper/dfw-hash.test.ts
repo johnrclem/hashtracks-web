@@ -383,6 +383,21 @@ describe("parseDFWDetailPage", () => {
     expect(detail.date).toBe("2026-03-23");
   });
 
+  it("reads the run's own name, and the run number on the 2024 pages (№ for No)", () => {
+    const $ = cheerio.load(`
+      <h1>Dallas Urban Hash</h1>
+      <h2>Wednesday, July 3, 2024</h2>
+      <h3>Hash Run № 757</h3>
+      <h6>EOP #12</h6>
+    `);
+    expect(parseDFWDetailPage($)).toMatchObject({
+      title: "Dallas Urban Hash",
+      runName: "EOP #12",
+      runNumber: 757,
+      date: "2024-07-03",
+    });
+  });
+
   it("extracts verbatim FWH3 cost string without cleanup (#1151)", () => {
     // FWH3's hash cash row is a long free-form string with payment instructions.
     // The adapter must store it verbatim — issue authors explicitly call this out.

@@ -561,7 +561,10 @@ export function normalizeStateZipTail(location: string): string {
 }
 
 export function parseDFWDetailPage($: CheerioAPI): {
+  /** The kennel's name ("Dallas Hash"). */
   title?: string;
+  /** The run's own name, when it has one. The daily scrape takes it from the grid. */
+  runName?: string;
   startTime?: string;
   location?: string;
   hares?: string;
@@ -573,6 +576,7 @@ export function parseDFWDetailPage($: CheerioAPI): {
 } {
   const result: {
     title?: string;
+    runName?: string;
     startTime?: string;
     location?: string;
     hares?: string;
@@ -644,11 +648,15 @@ export function parseDFWDetailPage($: CheerioAPI): {
   const detailTitle = extractDetailPageTitle($);
   if (detailTitle) result.title = detailTitle;
 
+  const runName = $("h6").first().text().trim();
+  if (runName) result.runName = runName;
+
   const detailDate = extractDetailPageDate($);
   if (detailDate) result.date = detailDate;
 
   const h3Text = $("h3").first().text().trim();
-  const runMatch = h3Text.match(/Hash Run No\s*(\d+)/i);
+  // The 2024 pages write "Hash Run № 757".
+  const runMatch = h3Text.match(/Hash Run (?:No|№)\s*(\d+)/i);
   if (runMatch) {
     result.runNumber = parseInt(runMatch[1], 10);
   }
@@ -784,7 +792,7 @@ function describePageError(err: unknown): string {
 }
 
 /** Copy an event page's fields onto the grid event. */
-function applyDetail(evt: RawEventData, detail: ReturnType<typeof parseDFWDetailPage>): void {
+export function applyDetail(evt: RawEventData, detail: ReturnType<typeof parseDFWDetailPage>): void {
   // Canonical event name from the detail page (#1768) — used when the
   // calendar grid yielded no title, so merge uses "NODUH Hash" instead
   // of synthesizing the "NODUHHH Trail #N" placeholder. Don't clobber a
