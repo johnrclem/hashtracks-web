@@ -162,6 +162,20 @@ describe("the header's end date limits the schedule tabs (#3511)", () => {
     expect(events[0].endDate).toBe("2027-07-11");
   });
 
+  it("keeps the first tab's own time, venue and hares when only that day is left", () => {
+    const tabs: PageParts["tabs"] = [
+      ["Friday", "Our Darkside H3 kennel will kick things off.<br />Where: Actual Venue<br />When: 6:30 PM"],
+      ["Saturday", "Bonus day"],
+    ];
+    const location = `<div class="col-sm-6 location"><h4>Start Location Details</h4><p>Umbrella Venue</p></div>`;
+    const events = rawEvents({ header: "07/09 12:00 PM to 07/09 11:00 PM", tabs, location });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ date: "2027-07-09", startTime: "18:30", location: "Actual Venue" });
+    expect(events[0].hares).toBe("Darkside H3");
+    expect(events[0].seriesId).toBeUndefined();
+    expect(events[0].endDate).toBeUndefined();
+  });
+
   it("uses every tab when the header has no end", () => {
     const events = rawEvents({ header: "07/09 12:00 PM", tabs: CLH3_TABS });
     expect(events.at(-1)?.date).toBe("2027-07-12");
@@ -212,6 +226,11 @@ describe("schedule tab labels that start with a weekday (#3555)", () => {
       tabs: [["Friday", "Check in"], ["Saturday", "Trail"], ["Sunday", "Hangover"], ["Saturday Dinner Menu", "Tacos"]],
     });
     expect(events.map((e) => e.date)).toEqual(["2027-07-09", "2027-07-10", "2027-07-11"]);
+  });
+
+  it("reads a repeated plain weekday as the next week", () => {
+    const events = rawEvents({ tabs: ["Friday", "Saturday", "Friday", "Sunday"].map((day) => [day, "Trail"]) });
+    expect(events.map((e) => e.date)).toEqual(["2027-07-09", "2027-07-10", "2027-07-16", "2027-07-18"]);
   });
 
   it("still reads the second week of a longer event", () => {

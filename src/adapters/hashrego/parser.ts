@@ -587,6 +587,7 @@ export function splitToRawEvents(
     // date-range pill without the "+ N trails" expansion (no children).
     const date = parsed.dates[0];
     if (!date) return [];
+    const { location, locationStreet, locationUrl, hares } = perDayLocationFields(parsed, 0);
 
     return [
       {
@@ -598,13 +599,14 @@ export function splitToRawEvents(
         // surface it onto Event.cost (merge maps RawEventData.cost). undefined
         // when the source has no cost (tri-state: preserve existing).
         cost: parsed.cost,
-        hares: parsed.hares,
-        location: parsed.location,
-        locationUrl: parsed.locationAddress || parsed.locationUrl,
+        hares,
+        location,
+        ...(locationStreet ? { locationStreet } : {}),
+        locationUrl,
         startTime: parsed.startTimes[0] || undefined,
         sourceUrl: hashRegoUrl,
         externalLinks,
-        ...(parsed.endDate ? { endDate: parsed.endDate } : {}),
+        ...(parsed.endDate && parsed.endDate !== date ? { endDate: parsed.endDate } : {}),
       },
     ];
   }
@@ -1606,9 +1608,10 @@ export function parseScheduleTabs($: cheerio.CheerioAPI): ScheduleTab[] {
     const label = labels[i];
     const dow = weekdayLabelToDow(label ?? "");
     if (dow === null) return;
-    // The first tab stands for its day: a repeat within the week ("Saturday PM",
-    // "Saturday Dinner Menu") is not another date.
-    if (tabs.slice(-6).some((tab) => tab.dow === dow)) return;
+    // A plain "Saturday" again is the next week's. With more words ("Saturday PM",
+    // "Saturday Dinner Menu") it is about a day that already has its tab.
+    const isPlainWeekday = WEEKDAY_DOW.has(label.toLowerCase());
+    if (!isPlainWeekday && tabs.slice(-6).some((tab) => tab.dow === dow)) return;
     const $pane = $(pane);
     const fields = parseScheduleTabFields(scheduleTabLines($pane.html() ?? ""));
     // Prefer the maps link straight off the anchor href — survives a future
@@ -1678,13 +1681,12 @@ function parseScheduleTabRange(
   // A tab after the event's last day is an extra ("Bonus day for those who
   // don't have to go to work"), not a day of the event (#3511).
   const dates = headerEndDate ? tabDates.filter((date) => date <= headerEndDate) : tabDates;
-  if (dates.length < 2) return null;
   const tabs = allTabs.slice(0, dates.length);
 
   return {
     dates,
     startTimes: fillStartTimes(dates, tabs.map((t) => t.startTime), indexEntry),
-    isMultiDay: true,
+    isMultiDay: dates.length > 1,
     endDate: headerEndDate ?? dates.at(-1),
     perDayLocations: tabs.map((t) => t.venue),
     perDayAddresses: tabs.map((t) => t.address),
@@ -1710,12 +1712,12 @@ function singleDayRange(
   const date = parseHashRegoDate(indexEntry.startDate);
   if (!date) return EMPTY_RANGE;
   const time = parseHashRegoTime(indexEntry.startTime);
-  const endDate = headerEndDate ?? detectVenueWeekendEndDate(description, title ?? "", date);
+  const endDate = headerEndDate ?? detectVenueWeekendEndDate(description, title ?? "", date) ?? undefined;
   return {
     dates: [date],
     startTimes: time ? [time] : [],
     isMultiDay: false,
-    ...(endDate && endDate !== date ? { endDate } : {}),
+    endDate,
   };
 }
 
