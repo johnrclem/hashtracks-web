@@ -789,3 +789,62 @@ describe("parseDogFriendly", () => {
     expect(parseDogFriendly(input)).toBe(expected);
   });
 });
+
+// The history rows keep the scrape non-empty, so a hareline that stopped
+// parsing has to be reported or nothing notices (#3134).
+describe("SDH3Adapter — hareline with no rows", () => {
+  const source = makeSource({
+    config: {
+      kennelCodeMap: { SDH3: "sdh3", IRH3: "irh3-sd" },
+      kennelNameMap: { "San Diego": "sdh3", "Iron Rule": "irh3-sd" },
+      includeHistory: true,
+    },
+  });
+
+  async function scrape(harelineHtml: string) {
+    mockedSafeFetch.mockReset();
+    mockedSafeFetch.mockImplementation(async (url) => {
+      if (url.endsWith("/hareline.shtml")) return fakeResponse(harelineHtml);
+      if (url.endsWith("/history.shtml")) return fakeResponse(HISTORY_HTML);
+      return fakeResponse("<html></html>");
+    });
+    return new SDH3Adapter().fetch(source, { days: 36500 });
+  }
+
+  it("accepts an events list with no runs in it", async () => {
+    const result = await scrape(
+      `<dl id="events"><dt style="text-align:center">Last Updated: Sunday, 13-Dec-2026</dt><hr /></dl>`,
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events.length).toBeGreaterThan(0);
+  });
+
+  it("reports run rows it can't read, and still returns the history", async () => {
+    const result = await scrape(
+      `<dl id="events">${HARELINE_HTML.replaceAll("strong>", "b>")}</dl>`,
+    );
+    expect(result.diagnosticContext?.harelineEventsParsed).toBe(0);
+    expect(result.errors).toEqual([expect.stringContaining("Hareline page")]);
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "hareline", error: result.errors[0] },
+    ]);
+    expect(result.events.length).toBeGreaterThan(0);
+  });
+
+  it("does not take a start time without a date for a run today", async () => {
+    const result = await scrape(
+      `<dl id="events">${HARELINE_HTML.replaceAll(/[A-Z][a-z]+day, [A-Z][a-z]+ \d+, 2026/g, "Date TBD")}</dl>`,
+    );
+    expect(result.diagnosticContext?.harelineEventsParsed).toBe(0);
+    expect(result.errors).toEqual([expect.stringContaining("Hareline page")]);
+  });
+
+  it.each([
+    ["runs whose row class was renamed", `<dl id="events">${HARELINE_HTML.replaceAll("hashEvent", "eventRow")}</dl>`],
+    ["runs no longer marked up as <dt>", `<dl id="events">${HARELINE_HTML.replaceAll("<dt", "<div").replaceAll("</dt>", "</div>")}</dl>`],
+    ["a page without the events list", "<html><body>Site under maintenance</body></html>"],
+  ])("reports %s", async (_name, html) => {
+    const result = await scrape(html);
+    expect(result.errors).toEqual([expect.stringContaining("Hareline page")]);
+  });
+});

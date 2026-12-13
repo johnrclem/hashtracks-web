@@ -265,3 +265,57 @@ describe("SeoulH3Adapter.fetch", () => {
     expect(result.errors).toContain("Seoul H3: no current run parsed");
   });
 });
+
+// index.php always prints three text slots; the last one holds the Hareline, and
+// is blank when the kennel has none (18 of 31 scrapes from 24 October to
+// 23 November 2026, and again on 13 December). The wordings below are from archived pages.
+describe("SeoulH3Adapter.fetch — page without Hareline rows", () => {
+  const source = { url: SOURCE_URL } as Source;
+  const slot = (lines: string[]) =>
+    `<div class="subsection">${lines.map((l) => `<p>${l}</p>`).join("")}</div>`;
+  const page = (...slots: string[][]) =>
+    INDEX_FIXTURE.replace(/(?:<div class="subsection">.*<\/div>\s*)+/, slots.map(slot).join("\n"));
+  const THEME = ["On this day in 1972, the Supreme Court decided Eisenstadt v. Baird."];
+  const DIRECTIONS = ["From Seoul Station get on line 4 and head south for 2 stops."];
+
+  async function scrape(html: string) {
+    mockedSafeFetch.mockReset();
+    mockedSafeFetch.mockResolvedValue(htmlResponse(html));
+    return new SeoulH3Adapter().fetch(source);
+  }
+
+  it.each([
+    ["a blank slot (13 December 2026)", ["&nbsp;"]],
+    ["one dated notice (15 June 2026)", ["June 20 is the GM changeover at Ground Zero, Namsan! There will be beer."]],
+    ["a call for hares (15 July 2025)", ["We still need hares for 26 July and most every Saturday in August of 2025."]],
+    ["a Hareline heading with nothing under it", ["Hareline", "Contact Hymen to hare."]],
+  ])("accepts %s as no Hareline", async (_name, lines) => {
+    const result = await scrape(page(THEME, DIRECTIONS, lines));
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(1);
+  });
+
+  it.each([
+    ["a list headed 'Hare Line' (March 2025)", [THEME, DIRECTIONS, ["Hare Line", "March 29 - Double Deuce", "April 12 - Hare Needed"]]],
+    ["a list without a heading (August 2025)", [THEME, DIRECTIONS, ["If no one steps up to hare, you get an Hon Sec trail.", "Aug 23 - Joo Dog", "Aug 30 - Hare Needed"]]],
+    ["a list with the day first (November 2025)", [THEME, DIRECTIONS, ["22 Nov - Hymen", "29 Nov - Hare needed"]]],
+    ["a one-run list without a heading", [THEME, DIRECTIONS, ["27 Dec - Professor"]]],
+    ["a list inside the directions (5 April 2025)", [THEME, [...DIRECTIONS, "Hare Line", "April 12 - Longfellow"], ["&nbsp;"]]],
+    ["dates the parser can't resolve", [THEME, DIRECTIONS, ["Hareline", "Sept 05 - Hare needed"]]],
+    ["dates with a weekday", [THEME, DIRECTIONS, ["Hareline", "Sat, Dec 19 - Hymen"]]],
+    ["line breaks instead of paragraphs", [THEME, DIRECTIONS, ["Hareline<br>March 29 - Double Deuce<br>April 12 - Hare Needed"]]],
+  ])("reports %s, and still returns the featured run", async (_name, slots) => {
+    const result = await scrape(page(...slots));
+    expect(result.diagnosticContext?.harelineEvents).toBe(0);
+    expect(result.errors).toEqual([expect.stringContaining("Hareline")]);
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "hareline", error: result.errors[0] },
+    ]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([2897]);
+  });
+
+  it("reports a page without the text slots", async () => {
+    const result = await scrape(INDEX_FIXTURE.replaceAll('class="subsection"', 'class="text"'));
+    expect(result.errors).toEqual([expect.stringContaining("Hareline")]);
+  });
+});

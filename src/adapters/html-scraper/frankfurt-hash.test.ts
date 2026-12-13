@@ -676,3 +676,53 @@ describe("extractFrankfurtDescription — template lines", () => {
     expect(extractFrankfurtDescription(html)).toEqual({ description: undefined, cost: undefined });
   });
 });
+
+// ── Upcoming page that lists nothing (#3134) ──
+// The archive rows keep the scrape non-empty, so an upcoming page that stopped
+// parsing has to be reported or nothing notices.
+
+describe("FrankfurtHashAdapter — upcoming page with no rows", () => {
+  // JEM's own empty list, as the FFMH3 category showed it from March to May 2026.
+  const NO_EVENTS = `<ul class="eventlist"><li class="jem-event">Currently, no events are available.</li></ul>`;
+
+  async function scrape(upcomingHtml: string, archiveHtml = ARCHIVE_HTML) {
+    const source = makeSource();
+    mockedSafeFetch.mockReset();
+    mockedSafeFetch.mockImplementation(async (url) => {
+      const isArchive = String(url).includes("task=archive");
+      const isUpcoming = url === source.url;
+      const html = isArchive ? archiveHtml : isUpcoming ? upcomingHtml : "<main></main>";
+      return new Response(html) as never;
+    });
+    return new FrankfurtHashAdapter().fetch(source, { days: 36500 });
+  }
+
+  it("accepts JEM's own 'no events' row as an empty calendar", async () => {
+    const result = await scrape(NO_EVENTS);
+    expect(result.errors).toEqual([]);
+    expect(result.errorDetails).toBeUndefined();
+    expect(result.events).toHaveLength(3);
+  });
+
+  it("reports rows it can't read, and still returns the archive", async () => {
+    const result = await scrape(UPCOMING_HTML.replaceAll('itemprop="startDate"', 'itemprop="start"'));
+    expect(result.errors).toEqual([expect.stringContaining("Upcoming page")]);
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "upcoming", error: result.errors[0] },
+    ]);
+    expect(result.events).toHaveLength(3);
+  });
+
+  it.each([
+    ["a page without JEM's event list", "<html><body><h1>Coming runs</h1></body></html>"],
+    ["several rows without a link or microdata", `<ul><li class="jem-event">20.12.26 FH3 Run #2154</li><li class="jem-event">27.12.26 FH3 Run #2155</li></ul>`],
+  ])("reports %s", async (_name, html) => {
+    const result = await scrape(html);
+    expect(result.errors).toEqual([expect.stringContaining("Upcoming page")]);
+  });
+
+  it("does not apply the check to the archive page", async () => {
+    const result = await scrape(UPCOMING_HTML, "<html><body></body></html>");
+    expect(result.errors).toEqual([]);
+  });
+});

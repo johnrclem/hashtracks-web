@@ -73,6 +73,11 @@ function htmlToMerseyText(html: string): string {
     .join("\n");
 }
 
+/** The date on a line, or null when it only holds a time ("6pm start" is not a run today). */
+function parseRunDate(line: string): string | null {
+  return chronoParseDate(line, "en-GB", undefined, { requireCertainDate: true });
+}
+
 /**
  * Parse a single "next run" block (text between dash separators).
  * Exported for unit testing.
@@ -85,7 +90,7 @@ export function parseMerseyNextRunBlock(block: string): ParsedMerseyRun | null {
 
   // Find date — first line that looks like a UK date
   for (const line of lines) {
-    const date = chronoParseDate(line, "en-GB");
+    const date = parseRunDate(line);
     if (date) {
       result.date = date;
       break;
@@ -336,6 +341,36 @@ export function parseMerseyNextRuns(text: string): ParsedMerseyRun[] {
   return dedupByRunNumber(runs);
 }
 
+/** Labels printed under every run, whatever happens to its "Run NNN" header. */
+const RUN_LABEL_RE = /\b(?:Hares?|On Inn):/i;
+/** "No run" / "no runs": how the page marks a skipped Thursday. */
+const NO_RUN_RE = /\bno runs?\b/i;
+
+/**
+ * Why the next-runs page can't be trusted, or null when it can: its runs were
+ * read, or it has none.
+ *
+ * - Read: a "Run NNN" header has its date on the line above (or its own). Having
+ *   parsed a run isn't enough, since that takes the first date in a block, and a
+ *   list of later years' special runs ("8th July 2027, …") follows the last one.
+ * - None: the page has listed at least two runs in every copy checked
+ *   (2023-2026), so an empty one has to say so, and may not show a run header, a
+ *   run label or a date. "31st December / No run" is fine.
+ */
+function unreadableNextRunsReason(text: string, runCount: number): string | null {
+  if (!text) return "the page is blank";
+  const lines = text.split("\n");
+  const headers = lines.flatMap((line, i) => (RUN_HEADER_RE.test(line) ? [i] : []));
+  const hasDatedHeader = headers.some((i) => parseRunDate(lines[i - 1] ?? "") ?? parseRunDate(lines[i]));
+  if (runCount > 0 && (headers.length === 0 || hasDatedHeader)) return null;
+
+  const hasUnreadRun = headers.length > 0 || lines.some((line, i) =>
+    RUN_LABEL_RE.test(line) ||
+    (isRunDateHeading(line) && !NO_RUN_RE.test(`${line} ${lines[i + 1] ?? ""}`)));
+  if (hasUnreadRun) return "could not read any of the runs listed";
+  return NO_RUN_RE.test(text) ? null : "no runs found, and no note that there are none";
+}
+
 // ---------------------------------------------------------------------------
 // Past Runs page parsing (/past-runs/)
 // ---------------------------------------------------------------------------
@@ -557,6 +592,18 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
         const html = container.html() ?? $("body").html() ?? "";
         const text = htmlToMerseyText(html);
         const runs = parseMerseyNextRuns(text);
+
+        // The past runs keep the scrape non-empty, so nothing else would notice
+        // a next-runs page that stopped parsing (#3134). Judged on what was read,
+        // not on nextRunsCount, which leaves out runs outside the date window.
+        const reason = runs.length === 0 && container.length === 0
+          ? "no text module found"
+          : unreadableNextRunsReason(text, runs.length);
+        if (reason) {
+          const msg = `Next-runs page: ${reason} (${nextRunsUrl})`;
+          errors.push(msg);
+          (errorDetails.parse ??= []).push({ row: 0, section: "next-runs", error: msg });
+        }
 
         for (const run of runs) {
           if (!run.date) continue;

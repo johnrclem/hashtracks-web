@@ -125,7 +125,8 @@ export function parseHarelineDate(
   // Extract time before chrono parsing (chrono may misinterpret "6:00pm" in some contexts)
   const startTime = parse12HourTime(trimmed);
 
-  const date = chronoParseDate(trimmed, "en-US");
+  // Without requireCertainDate, "TBD 6:30pm" reads as a run today.
+  const date = chronoParseDate(trimmed, "en-US", undefined, { requireCertainDate: true });
   if (!date) return null;
 
   return { date, startTime };
@@ -420,6 +421,19 @@ export function parseHarelineEvents(
 }
 
 /**
+ * Why a hareline with no readable run isn't simply empty, or null when it is.
+ * The page always prints `<dl id="events">`, and each run in it links to its
+ * `/e/event-…` page. A list holding only kennels missing from `kennelCodeMap`
+ * counts as unreadable too: it looks the same as a renamed kennel class.
+ */
+function unreadableHarelineReason($: cheerio.CheerioAPI): string | null {
+  const list = $("dl#events");
+  if (list.length === 0) return "no events list found";
+  const hasRuns = list.find('dt.hashEvent, a[href*="/e/event-"]').length > 0;
+  return hasRuns ? "could not read any of the runs listed" : null;
+}
+
+/**
  * Parse history page HTML into RawEventData[].
  *
  * Structure: <ol><li>date text <a href="/e/...">Title (Kennel Name)</a></li></ol>
@@ -603,6 +617,14 @@ export class SDH3Adapter implements SourceAdapter {
       structureHash = harelinePage.structureHash;
       try {
         harelineEvents = parseHarelineEvents(harelinePage.html, config, baseUrl);
+        // The history rows keep the scrape non-empty, so nothing else would
+        // notice a hareline that stopped parsing (#3134).
+        const reason = harelineEvents.length === 0 ? unreadableHarelineReason(harelinePage.$) : null;
+        if (reason) {
+          const msg = `Hareline page: ${reason} (${harelineUrl})`;
+          allErrors.push(msg);
+          parseErrors.push({ row: 0, section: "hareline", error: msg });
+        }
       } catch (err) {
         const msg = `Hareline parse error: ${err instanceof Error ? err.message : String(err)}`;
         allErrors.push(msg);

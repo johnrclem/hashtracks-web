@@ -527,3 +527,77 @@ describe("MerseyThirstdaysAdapter", () => {
     });
   });
 });
+
+// The past-runs page keeps the scrape non-empty, so a next-runs page that
+// stopped parsing has to be reported or nothing notices (#3134).
+describe("MerseyThirstdaysAdapter — next-runs page with no rows", () => {
+  const source = {
+    id: "test",
+    url: "https://www.merseythirstdayshash.com/next-run-s/",
+    config: { pastRunsUrl: "https://www.merseythirstdayshash.com/past-runs/" },
+  } as unknown as Source;
+  const PAST = `<div class="n module-type-text diyfeLiveArea">
+    <div>597 19th February Hare 10 Seconds. Ring O' Bells, West Kirby</div><div>▲  2026  ▲</div></div>`;
+  const page = (lines: string[]) =>
+    `<html><body><nav><a>Next Run (s)</a><a>Past Runs</a></nav>
+     <div class="n module-type-text diyfeLiveArea">${lines.map((l) => `<div>${l}</div>`).join("")}</div></body></html>`;
+
+  async function scrape(nextHtml: string, days = 7300) {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) =>
+      new Response(String(url).includes("past-runs") ? PAST : nextHtml)));
+    try {
+      return await new MerseyThirstdaysAdapter().fetch(source, { days });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it.each([
+    ["a plain notice", ["There are no runs scheduled at the moment."]],
+    ["a skipped date", ["----------------", "31st December", "No run"]],
+    ["a skipped date on one line", ["31st December - No run"]],
+  ])("accepts %s as an empty calendar", async (_name, lines) => {
+    const result = await scrape(page(lines));
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([597]);
+  });
+
+  it.each([
+    ["a blank page", page([])],
+    ["a page with neither runs nor a notice", page(["Under construction"])],
+    ["a page without the text module", "<html><body><nav>Next Run (s)</nav></body></html>"],
+    ["run headers without a readable date", page(["Date to follow", "Run 600", "Venue tbc"])],
+    ["labelled details without a run number", page(["Date to follow", "On Inn: to be arranged"])],
+    ["a start time where the date should be", page(["Date to follow, 6pm for 6:30pm start!", "Run 616", "Hare: Sticky Rice"])],
+    ["dates it took no run from", page(["31st December", "No run", "14th January", "The Augustus John"])],
+  ])("reports %s, and still returns the past runs", async (_name, html) => {
+    const result = await scrape(html);
+    expect(result.diagnosticContext?.nextRunsParsed).toBe(0);
+    expect(result.errors).toEqual([expect.stringContaining("Next-runs page")]);
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "next-runs", error: result.errors[0] },
+    ]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([597]);
+  });
+
+  // Live layout, 13 December 2026: a list of later years' special runs follows the last run.
+  it("does not take a date elsewhere in the block for the run's own", async () => {
+    const result = await scrape(page([
+      "Date to follow", "Run 620", "Hare: TBC", "----------------", "Date to follow", "Run 621", "Hare: TBC",
+      "Future Hilbre Island runs, provided by the late Compo:", "8th July 2027, 8th June 2028, 28th June 2029",
+    ]));
+    expect(result.errors).toEqual([expect.stringContaining("Next-runs page")]);
+  });
+
+  it("accepts a page of special runs without run numbers", async () => {
+    const result = await scrape(page(["18th June", "Hilbre Island", "Hare: Compo"]));
+    expect(result.errors).toEqual([]);
+    expect(result.diagnosticContext?.nextRunsParsed).toBe(1);
+  });
+
+  it("does not report runs that were read but fall outside the window", async () => {
+    const result = await scrape(page(["16th April", "Run 600", "Hare: TBC"]), 14);
+    expect(result.diagnosticContext?.nextRunsParsed).toBe(0);
+    expect(result.errors).toEqual([]);
+  });
+});
