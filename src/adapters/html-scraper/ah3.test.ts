@@ -108,6 +108,97 @@ Brouwersgracht 72-2, Amsterdam, 1013 GX, <a href="#"><button>Map</button></a></p
 <hr class="wp-block-separator"/>
 </div></body></html>`;
 
+// Trimmed from the live page on 2026-12-13, with the broken nesting left as published: the
+// `<p id>` markers sit BEFORE their `<hr>`, and no block closes its `<div>`s, so every run is
+// nested inside the one above it. WhatsApp numbers are replaced.
+const LIVE_HTML = `<html><body><div class="entry-content">
+<style>mark { color: black; }</style>
+</p>
+<p id=>
+<p id=1504>
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<div style='text-align:center' ><font color=black  ><font size = 6><b>Hashy Christmas + MM Er*ctions + Pot Luck Dinner</b></font size><br />
+Run № <b> 1504 </b>by <b>  Sweet Hole Sister Slammer  </b><br />
+<b>Saturday 19 December </b> at <b>14:45</b>h<br />
+<b>SI and HM&#8217;s place</b><br />
+12 Stolwijkstraat, Amsterdam,  <html><a href=https://www.openstreetmap.org/?mlat=52.35109&#038;mlon=4.8483&#038;zoom=19#map=19 target="_blank"><button> Map </button></a></html><br />
+          <img src="https://example.org/1504.jpg"> </p>
+<div style='line-height:20px'>
+<div style='text-align:right' ><small><small>Let us know you&#8217;re coming<br />
+<html><a href=https://wa.me/31600000000?text=I%20am%20coming%20on%2019%20December.><button>WhatsApp</button></a></html> <html><a href=https://www.hashruns.org/AMSH3/1504><button>Harrier Central</button></a></html><br />
+ get <b><html><a href="https://harriercentral.com">Harrier Central </a></html></b>to see who else is coming.</small></small></p>
+<div style='line-height:30px'>
+<div style='text-align:left' ></font><br />
+<font color=black>This is a potluck and BYOB style evening! In lieu of hash cash, bring food to share.</p>
+<p>_____________<br />
+Fill out the form, Bring Food, Booze and Brilliant Ideas!</p>
+<p></font></p>
+<p id=>
+<p id=1506>
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<div style='text-align:center' ><font color=black  ><font size = 6><b>New Year&#8217;s OlieBollen Cross</b></font size><br />
+Run № <b> 1506 </b>by <b>  Layher &#038; Fuck A Duck   </b><br />
+<b>Sunday 03 January </b> at <b>15:00</b>h<br />
+<b>Station Weesp</b><br />
+Stationsplein, Amsterdam, 1382 <html><a href=https://www.openstreetmap.org/?mlat=52.31209&#038;mlon=5.0431&#038;zoom=19#map=19 target="_blank"><button> Map </button></a></html><br />
+          <img src="https://example.org/1506.jpg"> </p>
+<div style='line-height:20px'>
+<div style='text-align:right' ><small><small>Let us know you&#8217;re coming<br />
+<html><a href=https://wa.me/31600000000?text=I%20am%20coming%20on%2003%20January.><button>WhatsApp</button></a></html> <html><a href=https://www.hashruns.org/AMSH3/1506><button>Harrier Central</button></a></html><br />
+ get <b><html><a href="https://harriercentral.com">Harrier Central </a></html></b>to see who else is coming.</small></small></p>
+<div style='line-height:30px'>
+<div style='text-align:left' ></font><br />
+<font color=black>   _________________<br />
+Bring your leftover oliebollen!</p>
+<p>   _________________<br />
+• Bag Drop ?<br />
+• Hash Cash €7.50<br />
+• On After at Brouwerij Wispe</font></p>
+<p id=>
+<p id=3>
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<div style='text-align:center' ><font color=black  ><font size = 6><b>Full Moon Hash </b></font size><br />
+by <b>  FILTH someone  </b><br />
+<b>Saturday 20 February </b> at <b>19:30</b>h<br />
+<b>Leiden Somewhere</b><br />
+ &#8211;           <img src="https://example.org/moon.jpg"> </p>
+<div style='line-height:20px'>
+<div style='text-align:right' >
+<div style='line-height:30px'>
+<div style='text-align:left' ></font><br />
+<font color=black>It’s the Snow Moon, so let’s invade the FILTH and show them we can howl too!</p>
+<p>   _________________<br />
+• Hash Cash €7 (FILTH rate)<br />
+• On After TBD</font></p>
+<p id=>
+<p id=1515>
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<div style='text-align:center' ><font color=black  ><font size = 6><b>Are YOU the hare this weekend?</b></font size><br />
+Run № <b> 1515 </b><html><a href=https://wa.me/31600000000?text=I%20want%20to%20hare%20on%2030%20May.><button> Click if you want to hare this run </button></a></html></p>
+<p><b>Sunday 30 May </b> at <b>15:00</b>h<br />
+<b>Amsterdam Somewhere</b><br />
+ &#8211;           <img src="https://example.org/1515.jpg"> </p>
+<div style='line-height:20px'>
+<div style='text-align:right' ><small><small>Let us know you&#8217;re coming<br />
+<html><a href=https://wa.me/31600000000?text=I%20am%20coming%20on%2030%20May.><button>WhatsApp</button></a></html> <html><a href=https://www.hashruns.org/AMSH3/1515><button>Harrier Central</button></a></html><br />
+ get <b><html><a href="https://harriercentral.com">Harrier Central </a></html></b>to see who else is coming.</small></small></p>
+<div style='line-height:30px'>
+<div style='text-align:left' ></font><br />
+<font color=black>  _______________<br />
+Contact your friendly neighbourhood hare raiser.</p>
+<p>  _______________<br />
+&#8211; Hash Cash €7.50<br />
+&#8211; On After TBD</font></p>
+<p>
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<div style='line-height:20px'>
+<ul class="wp-block-page-list"><li><a href="https://ah3.nl/">Welcome to the Amsterdam Hash House Harriers</a></li><li><a href="https://ah3.nl/hashmas/">&#8211; HashMas Run, AGM &amp; Pot Luck Dinner</a></li></ul>
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+<p class="wp-block-paragraph"></p>
+</div></body></html>`;
+
+const LIVE_NOW = new Date("2026-12-13T12:00:00Z");
+
 // ── Unit tests: parseEventSection ──
 
 describe("parseEventSection — DOM-based event parsing", () => {
@@ -247,6 +338,90 @@ describe("extractEventsFromDOM", () => {
     const $ = cheerio.load("<html><body>No content</body></html>");
     const { events } = extractEventsFromDOM($, SOURCE_URL);
     expect(events).toHaveLength(0);
+  });
+});
+
+// ── Page markup since late October 2026 (#3134): no year, "h" instead of "hrs" ──
+
+describe("extractEventsFromDOM — year-less markup (#3134)", () => {
+  function parseLive(html = LIVE_HTML, now = LIVE_NOW) {
+    return extractEventsFromDOM(cheerio.load(html), SOURCE_URL, now);
+  }
+  function liveRun(runNumber: number) {
+    const event = parseLive().events.find((e) => e.runNumber === runNumber);
+    if (!event) throw new Error(`run ${runNumber} not found`);
+    return event;
+  }
+
+  it("reads every run, rolling January to May into next year", () => {
+    const { events, errors } = parseLive();
+    expect(errors).toEqual([]);
+    expect(events.map((e) => [e.runNumber, e.date, e.startTime])).toEqual([
+      [1504, "2026-12-19", "14:45"],
+      [1506, "2027-01-03", "15:00"],
+      [undefined, "2027-02-20", "19:30"], // unnumbered: must not borrow #1515's marker
+      [1515, "2027-05-30", "15:00"],
+    ]);
+  });
+
+  it("reads a run placed above the first <hr>", () => {
+    const { events } = parseLive(LIVE_HTML.replace(/<hr[^>]*>/, ""));
+    expect(events.map((e) => e.runNumber)).toEqual([1504, 1506, undefined, 1515]);
+  });
+
+  it("keeps a run that has just been held in its own year", () => {
+    const { events } = parseLive(LIVE_HTML, new Date("2027-01-05T12:00:00Z"));
+    expect(events.slice(0, 2).map((e) => e.date)).toEqual(["2026-12-19", "2027-01-03"]);
+  });
+
+  // Source.config.silentlySkipPatterns drops this exact title before it is stored.
+  it("keeps the run-day banner in the form the source's skip pattern matches", () => {
+    const html = LIVE_HTML.replace("Hashy Christmas + MM Er*ctions + Pot Luck Dinner", "NO RUN TODAY");
+    expect(parseLive(html).events[0].title).toBe("AH3 #1504 — NO RUN TODAY");
+  });
+
+  it("takes the title from the heading, not from the empty <p id> marker", () => {
+    expect(liveRun(1504).title).toBe("AH3 #1504 — Hashy Christmas + MM Er*ctions + Pot Luck Dinner");
+    expect(liveRun(1504).hares).toBe("Sweet Hole Sister Slammer");
+  });
+
+  it("leaves the hare-wanted banner out of the title", () => {
+    expect(liveRun(1515).title).toBe("AH3 #1515");
+    expect(liveRun(1515).hares).toBeUndefined();
+  });
+
+  it("reads the address on the Map line and drops the part the site cuts off", () => {
+    expect(liveRun(1504).location).toBe("SI and HM’s place");
+    expect(liveRun(1504).locationStreet).toBe("12 Stolwijkstraat, Amsterdam");
+    expect(liveRun(1506).locationStreet).toBe("Stationsplein, Amsterdam");
+  });
+
+  it("keeps only the city of a '<city> Somewhere' venue", () => {
+    expect(liveRun(1515).location).toBe("Amsterdam");
+    expect(liveRun(1515).locationStreet).toBeUndefined();
+  });
+
+  it("keeps each description to its own run, without buttons, address or site menu", () => {
+    expect(liveRun(1504).description).toBe(
+      "This is a potluck and BYOB style evening! In lieu of hash cash, bring food to share.\n" +
+      "_____________\nFill out the form, Bring Food, Booze and Brilliant Ideas!",
+    );
+    expect(liveRun(1515).description).toBe(
+      // "Contact …" lines are dropped on every run.
+      "_______________\n_______________\n– Hash Cash €7.50\n– On After TBD",
+    );
+  });
+
+  it.each([
+    { label: "weekday belongs to last year", from: "Saturday 19 December", to: "Friday 19 December" },
+    { label: "weekday belongs to next year", from: "Saturday 19 December", to: "Sunday 19 December" },
+    { label: "date line in an unknown format", from: "Saturday 19 December", to: "Sat 19/12" },
+    { label: "day that does not exist", from: "Saturday 19 December", to: "Saturday 31 November" },
+  ])("reports a run instead of guessing: $label", ({ from, to }) => {
+    const { events, errors } = parseLive(LIVE_HTML.replace(from, to));
+    expect(events.map((e) => e.runNumber)).toEqual([1506, undefined, 1515]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].error).toContain("1504");
   });
 });
 
@@ -419,6 +594,27 @@ describe("AH3Adapter", () => {
     const result = await adapter.fetch(makeSource());
     expect(result.events).toHaveLength(0);
     expect(result.errors.length).toBeGreaterThan(0);
+  });
+
+  // scrape.ts skips reconcile only when errors[] is non-empty. Without an entry there, the
+  // /previous/ tiles keep the scrape "successful" and reconcile cancels the upcoming runs (#3134).
+  it("reports an upcoming run it can't read in errors[]", async () => {
+    vi.setSystemTime(LIVE_NOW);
+    mockFetchResponses(LIVE_HTML.replace("Saturday 19 December", "Sat 19/12"), "<html><body></body></html>");
+    const result = await adapter.fetch(makeSource());
+    expect(result.events.map((e) => e.runNumber)).toEqual([1506, undefined, 1515]);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("1504");
+  });
+
+  it("reports an upcoming page with no runs on it in errors[]", async () => {
+    mockFetchResponses(
+      `<html><body><div class="entry-content"><p>Under construction</p></div></body></html>`,
+      FIXTURE_HTML,
+    );
+    const result = await adapter.fetch(makeSource());
+    expect(result.events).toHaveLength(3);
+    expect(result.errors).toEqual([expect.stringContaining("no upcoming runs")]);
   });
 
   it("continues with upcoming events if previous page fails", async () => {
