@@ -1107,6 +1107,7 @@ describe("upcoming-side coverage guard", () => {
     expect(result.cancelled).toBe(0);
     expect(result.keptNoUpcomingRow).toBe(2);
     expect(result.keptUpcomingKennels).toEqual(["kennel_1"]);
+    expect(result.upcomingListedKennels).toEqual([]);
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -1123,6 +1124,7 @@ describe("upcoming-side coverage guard", () => {
     expect(result.cancelledEventIds).toEqual(["removed"]);
     expect(result.keptNoUpcomingRow).toBe(0);
     expect(result.keptUpcomingKennels).toEqual([]);
+    expect(result.upcomingListedKennels).toEqual(["kennel_1"]);
   });
 
   it("does not count a run held earlier today as an upcoming row", async () => {
@@ -1140,6 +1142,7 @@ describe("upcoming-side coverage guard", () => {
 
     expect(result.cancelled).toBe(0);
     expect(result.keptNoUpcomingRow).toBe(2);
+    expect(result.upcomingListedKennels).toEqual([]);
   });
 
   it("keeps a run that has just gone by until a row dated after it appears", async () => {
@@ -1208,6 +1211,16 @@ describe("upcoming-side coverage guard", () => {
     expect(result.cancelledEventIds).toEqual(["k1_removed"]);
     expect(result.keptNoUpcomingRow).toBe(2);
     expect(result.keptUpcomingKennels).toEqual(["kennel_2", "kennel_3"]);
+    expect(result.upcomingListedKennels).toEqual(["kennel_1"]);
+  });
+
+  it("reports the kennels with an upcoming row even when nothing went missing", async () => {
+    mockEventFindMany.mockResolvedValueOnce([mockEvent("up_1", "kennel_1", "2026-11-14")] as never);
+    const scraped = [buildRawEvent({ date: "2026-11-14", kennelTags: ["BoBBH3"] })];
+
+    const result = await reconcileStaleEvents("src_1", scraped, 90);
+
+    expect(result.upcomingListedKennels).toEqual(["kennel_1"]);
   });
 
   it("names each kennel once, in a stable order", async () => {

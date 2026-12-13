@@ -30,6 +30,7 @@ vi.mock("./reconcile", () => ({
     totalLinkedKennels: 0,
     kennelsSuppressedForBadDate: [],
     keptUpcomingKennels: [],
+    upcomingListedKennels: [],
   })),
 }));
 
@@ -215,6 +216,7 @@ describe("scrapeSource", () => {
       totalLinkedKennels: 4,
       kennelsSuppressedForBadDate: [],
       keptUpcomingKennels: [],
+      upcomingListedKennels: [],
       massCancelBlocked: { wouldCancel: 89, candidatesExamined: 120 },
     });
     // Shared spy (a later describe installs one at collection time) — don't
@@ -246,6 +248,7 @@ describe("scrapeSource", () => {
       totalLinkedKennels: 1,
       kennelsSuppressedForBadDate: [],
       keptUpcomingKennels: ["k_ams"],
+      upcomingListedKennels: ["k_sel"],
     });
 
     await scrapeSource("src_1");
@@ -255,8 +258,8 @@ describe("scrapeSource", () => {
       "log_1",
       expect.objectContaining({
         reconcileEvaluated: true,
-        keptNoUpcomingRow: 5,
         keptUpcomingKennels: ["k_ams"],
+        upcomingListedKennels: ["k_sel"],
       }),
     );
     // The next scrape's health check reads both back from this row.

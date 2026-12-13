@@ -74,7 +74,8 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   upcoming one. `reconciliation.keptNoUpcomingRow` counts the cancellations it held back. Two such
   scrapes in a row raise an `UPCOMING_RUNS_UNLISTED` alert (a weekly source alerts on the first):
   check the source by hand. If a run really was called off, or is a phantom left by a fixed adapter
-  bug, cancel it on the admin events page. `allowMassCancel` also lifts the guard, but for every
+  bug, cancel it on the admin events page and resolve the alert, which clears by itself only once the
+  source lists an upcoming run for the kennel. `allowMassCancel` also lifts the guard, but for every
   kennel on the source, and it lifts the mass-cancel breaker too.
 - **One upcoming row lifts that guard**, so an adapter still has to report an error when its upcoming
   page returns no rows. Rows `silentlySkipPatterns` drops don't count as upcoming rows.

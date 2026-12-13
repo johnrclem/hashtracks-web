@@ -729,6 +729,10 @@ describe("createIssueFromAlert", () => {
     expect(body.body).toContain("- Amsterdam H3");
     expect(body.body).toContain("src/pipeline/reconcile.ts");
     expect(body.body).toContain("called off");
+    // Only the named kennels: an incident label pauses audit fixes for its kennel.
+    expect(mockSourceKennelFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { sourceId: "src_1", kennelId: { in: ["k_ams"] } } }),
+    );
   });
 
   it("returns error on GitHub API failure", async () => {
