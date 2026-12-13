@@ -888,6 +888,10 @@ class DFWWalk {
     ];
   }
 
+  private leaveOut(items: DFWEventWithDetail[]): void {
+    for (const item of items) this.leftOut.add(item);
+  }
+
   /** The month grids (#3441: all 13 at once timed out). */
   async readMonths(months: { year: number; month: number }[]): Promise<void> {
     for (const { year, month } of months) {
@@ -959,12 +963,12 @@ class DFWWalk {
           const unread = pages.slice(i);
           const unreadItems = unread.flatMap(([, rest]) => rest);
           this.detailPagesSkipped = unread.length;
-          for (const item of unreadItems) this.leftOut.add(item);
+          this.leaveOut(unreadItems);
           this.errors.push(`Time budget reached: ${unread.length} event pages not read; their ${unreadItems.length} runs were left out`);
           return;
         }
         this.detailPagesFailed++;
-        for (const item of items) this.leftOut.add(item);
+        this.leaveOut(items);
         this.recordFetchError(
           url,
           `Event page failed: ${url}: ${describePageError(err)}; runs left out: ${items.length}`,
@@ -1052,6 +1056,7 @@ export class DFWHashAdapter implements SourceAdapter {
         detailPagesFetched: walk.detailPagesFetched,
         detailPagesFailed: walk.detailPagesFailed,
         detailPagesSkipped: walk.detailPagesSkipped,
+        runsLeftOut: walk.leftOut.size,
         fetchRetries: walk.retries,
         fetchDurationMs: Date.now() - fetchStart,
       },

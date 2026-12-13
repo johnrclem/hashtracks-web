@@ -1327,7 +1327,7 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     expect(result.errors).toEqual([message]);
     expect(result.errorDetails?.fetch).toEqual([{ url: badUrl, message, ...status }]);
     expect(result.pagination).toEqual({ kennelPageFetchErrors: 1, kennelPagesStopReason: null });
-    expect(result.diagnosticContext).toMatchObject({ detailPagesFailed: 1, detailPagesSkipped: 0 });
+    expect(result.diagnosticContext).toMatchObject({ detailPagesFailed: 1, detailPagesSkipped: 0, runsLeftOut: 1 });
   });
 
   it("still leaves out a failed page's run when the time budget runs out later", async () => {
@@ -1349,6 +1349,8 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     expect(result.events[0]).toMatchObject({ runNumber: 1239, startTime: "12:00" });
     const skipped = result.diagnosticContext?.detailPagesSkipped as number;
     expect(skipped).toBeGreaterThan(0);
+    // Both kinds add up in the log.
+    expect(result.diagnosticContext?.runsLeftOut).toBe(1 + skipped);
     // Each error counts its own runs: the failed page's isn't in the budget's total.
     expect(result.errors).toEqual([
       `Event page failed: ${detailUrls[0]}: HTTP 503; runs left out: 1`,
@@ -1371,6 +1373,7 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     // One page, one error, however many icons share it.
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toMatch(/HTTP 503; runs left out: 4$/);
+    expect(result.diagnosticContext).toMatchObject({ detailPagesFailed: 1, runsLeftOut: 4 });
   });
 
   it("reads an event page once when several kennel icons in a cell share it", async () => {
@@ -1385,7 +1388,7 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
 
     expect(detailUrls).toHaveLength(1);
-    expect(result.diagnosticContext?.detailPagesFetched).toBe(1);
+    expect(result.diagnosticContext).toMatchObject({ detailPagesFetched: 1, runsLeftOut: 0 });
     const joints = result.events.filter((e) => e.title === "Joint Trail");
     expect(new Set(joints.map((e) => e.kennelTags[0]))).toEqual(new Set(["dh3-tx", "duhhh"]));
     for (const e of joints) expect(e).toMatchObject({ runNumber: 1239, startTime: "12:00" });
