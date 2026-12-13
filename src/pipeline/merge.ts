@@ -124,16 +124,17 @@ function sanitizeRawFields(event: RawEventData): void {
   // PR H (#1560 audit follow-up) — venue-weekend campout heuristic.
   // Run here so it generalizes across all adapters, not just Hash Rego.
   // Conditions:
-  //   - The adapter didn't already set endDate (don't override an explicit
+  //   - The adapter said nothing about the end (don't override an explicit
   //     date range from the source — e.g. Hash Rego's parser already runs
   //     this same heuristic, so its RawEventData arrives with endDate set
-  //     and this call is a no-op).
+  //     and this call is a no-op). "" is also an answer: Tidewater sends it
+  //     for an event that ends the day it starts.
   //   - This raw isn't an explicit series parent or child — the series
   //     logic in mergePipeline handles those endDates separately.
   //   - We have both a description and a date string to anchor on.
   // Surfaced 4 non-Hash-Rego A.2 audit findings (#1718): Hollyweird HapPy
   // Hour Brewfish/Tin Fish, RIH3 40th Analversary, KWH3 Anniversary 1993.
-  if (!event.endDate && !event.seriesId && !event.seriesParent && event.description && event.date) {
+  if (event.endDate === undefined && !event.seriesId && !event.seriesParent && event.description && event.date) {
     const detected = detectVenueWeekendEndDate(
       event.description,
       event.title ?? "",
@@ -2292,7 +2293,7 @@ async function upsertCanonicalEvent(
     let canonicalFallbackEndDate: string | null = null;
     if (
       existingEvent.endDate == null &&
-      !event.endDate &&
+      event.endDate === undefined &&
       existingEvent.description
     ) {
       const dateStr = existingEvent.date instanceof Date
