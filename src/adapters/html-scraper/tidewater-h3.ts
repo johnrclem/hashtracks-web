@@ -286,6 +286,15 @@ function isPlaceholderEntry(entry: CalendarEntry): boolean {
   );
 }
 
+/**
+ * merge reads "TH3 Regular Trail" as a real name, so it would outlive the trail
+ * page's "TH3 Trail #N", a merge default (TH3 is a kennel alias). "TH3 Trail" is
+ * one too. Not undefined: that would drop the title fill rate health watches.
+ */
+function calendarTitle(raw: string | undefined, placeholder: boolean): string | undefined {
+  return placeholder && raw === "TH3 Regular Trail" ? "TH3 Trail" : raw;
+}
+
 /** Map a single calendar entry to RawEventData (no detail enrichment). */
 export function parseCalendarEntry(
   entry: CalendarEntry,
@@ -301,11 +310,7 @@ export function parseCalendarEntry(
   const placeholder = isPlaceholderEntry(entry);
   const { code } = resolveKennel(entry);
 
-  // merge reads "TH3 Regular Trail" as a real name, so it would outlive the trail
-  // page's "TH3 Trail #N", a merge default (TH3 is a kennel alias). "TH3 Trail" is
-  // one too. Not undefined: that would drop the title fill rate health watches.
-  const rawTitle = cleanHtmlText(props.title ?? entry.title);
-  const title = placeholder && rawTitle === "TH3 Regular Trail" ? "TH3 Trail" : rawTitle;
+  const title = calendarTitle(cleanHtmlText(props.title ?? entry.title), placeholder);
   const runNumber = placeholder ? undefined : parseRunNumber(title);
   // The ISO `start` is the *gather* time (FullCalendar block start); the actual
   // trail start is `extendedProps.startTime`. Prefer it, fall back to the ISO.
