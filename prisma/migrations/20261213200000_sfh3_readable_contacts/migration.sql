@@ -21,7 +21,7 @@ FROM (
   -- The text around the links, with the nth link put back after the nth piece.
   SELECT ev.id, string_agg(piece.txt || COALESCE(link.txt, ''), '' ORDER BY piece.n) AS description
   FROM "Event" ev
-  CROSS JOIN LATERAL regexp_split_to_table(ev.description, 'PGEg[A-Za-z0-9+/]{20,}=*')
+  CROSS JOIN LATERAL regexp_split_to_table(ev.description, 'PGEg[A-Za-z0-9+/]{20,}=*')  -- NOSONAR plsql:S1192
     WITH ORDINALITY AS piece(txt, n)
   LEFT JOIN LATERAL (
     SELECT btrim(regexp_replace(
