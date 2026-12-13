@@ -30,7 +30,7 @@ const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TRAIL_NUMBER_RE = /\btrail ?# ?(\d+)/i;
 const HASH_CASH_RE = /\bhash ?cash: ?(\$\d+(?:\.\d{2})?)/i;
 // The three lines Gmail puts above a copied message: sender, time, "to me".
-const EMAIL_HEADER_RES = [/<[^<>\s]+@[^<>\s]+>$/, /^\d{1,2}:\d{2}\s?[AP]M \([^)]* ago\)$/i, /^to me$/i];
+const EMAIL_HEADER_RES = [/<[^<>\s@]+@[^<>\s@]+>$/, /^\d{1,2}:\d{2}\s?[AP]M \([^)]* ago\)$/i, /^to me$/i];
 
 type FeedRow = Record<string, unknown>;
 
@@ -109,7 +109,7 @@ export class SanAntonioH3Adapter implements SourceAdapter {
         // The id only: rows can hold a person's contact details.
         const error = `SAH3 feed: unreadable date on event ${String(row.eventId)}`;
         errors.push(error);
-        (errorDetails.parse ??= []).push({ row: index, field: "date", error });
+        errorDetails.parse = [...(errorDetails.parse ?? []), { row: index, field: "date", error }];
       }
     });
 
