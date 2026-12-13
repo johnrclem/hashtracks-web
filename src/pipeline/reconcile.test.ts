@@ -1288,9 +1288,9 @@ describe("hasNoUpcomingCoverage", () => {
   });
 
   it("counts a row dated today until noon UTC, like the rest of reconcile", () => {
-    expect(check("k_today", "2026-12-26")).toBe(false);
-    expect(check("k_today", "2026-12-26", "2026-11-07T18:00:00Z")).toBe(true);
-    expect(check("k_today", "2026-11-07", "2026-11-07T18:00:00Z")).toBe(false);
+    expect(check("k_today", "2026-12-26", "2026-11-07T11:59:00Z")).toBe(false);
+    expect(check("k_today", "2026-12-26", "2026-11-07T12:01:00Z")).toBe(true);
+    expect(check("k_today", "2026-11-07", "2026-11-07T12:01:00Z")).toBe(false);
   });
 });
 
