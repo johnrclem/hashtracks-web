@@ -28,7 +28,7 @@ const RAW_HARES_TRIMMED_SQL = Prisma.sql`regexp_replace(r."rawData"->>'hares', '
  */
 const RAW_NO_HARES_SQL = Prisma.sql`(
   COALESCE(${RAW_HARES_TRIMMED_SQL}, '') = ''
-  OR ${RAW_HARES_TRIMMED_SQL} ~* '^(venue[[:space:]-]+)?(tbd|tba|tbc)$'
+  OR ${RAW_HARES_TRIMMED_SQL} ~* '^(venue[[:space:]-]+)?(tb[dac]|t[.]b[.][dac][.]?)$'
   OR ${RAW_HARES_TRIMMED_SQL} ~* '^(n/a|none|null|needed|required|registration|sign[[:space:]_-]*up!?|volunteer|vacant|[?]{1,3})$'
   OR ${RAW_HARES_TRIMMED_SQL} ~* '^(hares?[[:space:]]+(needed|required|wanted)|needs?[[:space:]]+(a[[:space:]]+)?hares?)[[:>:]]'
 )`;

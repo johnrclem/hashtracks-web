@@ -23,7 +23,9 @@ Manneke Piss = `bmph3`).
 > Cooperative: John can reorder, add, or strike rows anytime. The daily run respects the current
 > top `queued` row.
 
-**Latest top-line (2026-12-01 — Agana H3 history backfill, Guam):** ✅ handed off (`handoffs/2026-12-01-ah3-gu-history.md`) from `onboarding-candidate` issue #2961, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 107 runs 2023-01-07 → 2024-12-28 (two tabs of the kennel's published sheet; the issue saw only 65) for the live `ah3-gu`. The newer 2025-2026 rows live only in a Wix Table Master iframe and are listed as a follow-up.
+**Latest top-line (2026-12-13 — CH3 website Runlist, Copenhagen, Denmark):** ✅ handed off (`handoffs/2026-12-13-ch3-dk-runlist.md`) from `onboarding-candidate` issue #3303, not from this queue. Source-add for the live `ch3-dk` (new ~100–130 LoC `ch3.dk/?Runlist` adapter, trust 6) plus 609 missing runs, 1999 → 2024. Queue unchanged: 0 `queued`, refill owed.
+
+**Prior top-line (2026-12-01 — Agana H3 history backfill, Guam):** ✅ handed off (`handoffs/2026-12-01-ah3-gu-history.md`) from `onboarding-candidate` issue #2961, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 107 runs 2023-01-07 → 2024-12-28 (two tabs of the kennel's published sheet; the issue saw only 65) for the live `ah3-gu`. The newer 2025-2026 rows live only in a Wix Table Master iframe and are listed as a follow-up.
 
 **Prior top-line (2026-11-29 — DA2B history backfill, Plymouth, England):** ✅ handed off (`handoffs/2026-11-29-da2b-history.md`) from `onboarding-candidate` issue #2947, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 90 evidence-backed runs 2007-06-02 → 2021-10-02 (Sites archive list, Blogger feed, blog `/p/words.html`, calendar rows with detail) for the live `da2b`; calendar `vytbc` placeholders and ~25 unrecoverable runs (#20-#44) deliberately excluded. Queue unchanged; refill still owed.
 

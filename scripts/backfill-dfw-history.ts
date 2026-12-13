@@ -41,6 +41,7 @@ import type { CheerioAPI } from "cheerio";
 import { runBackfillScript } from "./lib/backfill-runner";
 import { safeFetch } from "@/adapters/safe-fetch";
 import {
+  applyDetail,
   buildDFWMonthUrl,
   extractDFWEvents,
   parseDFWDetailPage,
@@ -65,7 +66,8 @@ const HEADING_TO_KENNEL: Array<[RegExp, string]> = [
   [/Dallas Urban Hash/i, "duhhh"],
   [/NoDuh Hash|NODUH Hash/i, "noduhhh"],
   [/Dallas Hash/i, "dh3-tx"],
-  [/Fort Worth Hash/i, "fwh3"],
+  // Some pages say "Ft Worth Hash" (#1049, #1053).
+  [/(?:Fort|Ft) Worth Hash/i, "fwh3"],
 ];
 
 interface MonthRef {
@@ -221,20 +223,12 @@ async function fetchTargeted(dates: string[], kennel: string): Promise<RawEventD
       const $ = cheerio.load(html);
       const detail = parseDFWDetailPage($);
       if (detectKennelFromHeadings($) !== kennel || detail.date !== date || detail.runNumber === undefined) continue;
-      console.log(`  ${date} no=${no}: #${detail.runNumber} ${detail.startTime ?? "—"} ${detail.location ?? "—"}`);
-      out.push({
-        date,
-        kennelTags: [kennel],
-        sourceUrl: url,
-        runNumber: detail.runNumber,
-        // No title: the page heading is the kennel name ("Dallas Hash"), and
-        // it would replace a run's real name ("Pink Dress Run") on restore.
-        ...(detail.startTime && { startTime: detail.startTime }),
-        ...(detail.location && { location: detail.location }),
-        ...(detail.hares && { hares: detail.hares }),
-        ...(detail.description && { description: detail.description }),
-        ...(detail.cost && { cost: detail.cost }),
-      });
+      console.log(`  ${date} no=${no}: #${detail.runNumber} ${detail.runName ?? "(no name)"} | ${detail.startTime ?? "—"} | ${detail.location ?? "—"}`);
+      const event: RawEventData = { date, kennelTags: [kennel], sourceUrl: url };
+      // Not the page's title: that is the kennel name ("Dallas Hash"), and on
+      // restore it would replace a run's real name ("Pink Dress Run").
+      applyDetail(event, { ...detail, title: detail.runName });
+      out.push(event);
       break;
     }
   }

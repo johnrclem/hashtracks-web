@@ -544,6 +544,14 @@ describe("isPlaceholder", () => {
     },
   );
 
+  it.each(["T.B.D.", "T.B.A.", "t.b.c.", "T.B.D", "venue T.B.A."])("returns true for dotted '%s' (#3247)", (val) => {
+    expect(isPlaceholder(val)).toBe(true);
+  });
+
+  it.each(["T.B. Dog", "T.B.", "T.B.D. maybe the pub"])("returns false for '%s'", (val) => {
+    expect(isPlaceholder(val)).toBe(false);
+  });
+
   it("trims whitespace before matching", () => {
     expect(isPlaceholder("  TBD  ")).toBe(true);
     expect(isPlaceholder(" tba ")).toBe(true);
