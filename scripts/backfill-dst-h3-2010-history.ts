@@ -68,7 +68,7 @@ const RUNS: [date: string, runNumber: number, hares: string, title?: string][] =
 function calendarLink(date: string): string {
   const utcHour = date < "2010-10-31" ? 16 : 17;
   const instance = `${SERIES_ID}_${date.replaceAll("-", "")}T${utcHour}3000Z ${CALENDAR_ID}@g`;
-  return `https://www.google.com/calendar/event?eid=${Buffer.from(instance).toString("base64").replace(/=+$/, "")}`;
+  return `https://www.google.com/calendar/event?eid=${Buffer.from(instance).toString("base64url")}`;
 }
 
 /** The archive rows as RawEvents. */
