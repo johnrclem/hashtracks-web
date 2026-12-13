@@ -3337,3 +3337,13 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 
 ## Second source with a different venue meaning: carry it in `externalLinks` (2026-12-12, bssh3 — read in `merge.ts`, UNVERIFIED in prod)
 - When one source has the meeting point and another the trail site, a lower-trust source can't show its venue: enrichment only fills blanks. `externalLinks` are queued after the upsert at any trust level, and a custom label is shown as is, so `Run location: <place>` plus a map link still reaches the event page.
+
+## CMSimple club site with a `Ch3Runlist` plugin: look for the "since 2003" subpage (2026-12-13, ch3-dk — verified with curl and `fetchHTMLPage`)
+- `https://ch3.dk/?Runlist` is the forward list. Its subpage `?Runlist___Runlist_since_2003` is the whole archive (2,037 entries for several kennels) on one 1.6 MB page. The issue that reported the site mentioned only the forward page, so open the submenu before judging history depth.
+- Each entry starts with `<b>YYYY-MM-DD CODE NNN</b>`. Entries with no details print `<xmp>?</xmp>` and leave out the next entry's `<p>`, so split on the dated `<b>`, never on `<p>`.
+- The "add to Google Calendar" link is not a time source: its `dates=` always uses UTC+2 and start + 2 h.
+- Older rows have `?` in place of Danish letters in the page itself (`K?benhavn`). It is not a decoding bug on our side.
+
+## Deciding which source has the right run number (2026-12-13, ch3-dk)
+- When two sources disagree on a number for the same date, compare each with the runs before and after it. For `ch3-dk` the website fit its neighbours on all 25 conflicting dates and the calendar on none.
+- Don't raise a source's trust just to fix numbers. At a higher trust level it owns the whole event, and later venue or time changes from the other source stop applying. A fill-only source plus a small keyed migration keeps both.
