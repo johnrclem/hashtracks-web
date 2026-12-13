@@ -494,33 +494,36 @@ async function checkReconcileSuppressed(
   };
 }
 
-/** `keptUpcomingKennels` as the last scrape that reconciled stored it in its ScrapeLog. */
-async function previouslyKeptKennels(sourceId: string, scrapeLogId: string): Promise<Set<string>> {
-  const previous = await prisma.scrapeLog.findFirst({
+/** How many reconciled scrapes to search for the last one that says anything about a kennel. */
+const UNLISTED_LOOKBACK = 7;
+
+/**
+ * Those of `kennelIds` whose runs an earlier scrape also held, with none in
+ * between that listed an upcoming run for them. A scrape can reconcile and still
+ * leave a kennel out (its page failed, its dates didn't parse); that says
+ * nothing about its list, so look past it.
+ */
+async function heldBefore(kennelIds: string[], sourceId: string, scrapeLogId: string): Promise<string[]> {
+  const recent = await prisma.scrapeLog.findMany({
     where: {
       sourceId,
       id: { not: scrapeLogId },
       // Present on every reconciled scrape, zero included; absent when reconcile
-      // was skipped, which says nothing about the source's upcoming list.
+      // was skipped, which says nothing about any kennel.
       diagnosticContext: { path: ["reconciliation", "keptNoUpcomingRow"], gte: 0 },
     },
     orderBy: { startedAt: "desc" },
+    take: UNLISTED_LOOKBACK,
     select: { diagnosticContext: true },
   });
-  const context = previous?.diagnosticContext as
-    | { reconciliation?: Partial<ReconcileResult> }
-    | null
-    | undefined;
-  return new Set(context?.reconciliation?.keptUpcomingKennels);
-}
-
-/** Kennels named by this source's unresolved UPCOMING_RUNS_UNLISTED alert, snoozed or not. */
-async function unlistedAlertKennels(sourceId: string): Promise<string[]> {
-  const open = await prisma.alert.findFirst({
-    where: { sourceId, type: "UPCOMING_RUNS_UNLISTED", status: { not: "RESOLVED" } },
-    select: { context: true },
+  const results = recent.map((log) =>
+    (log.diagnosticContext as { reconciliation?: Partial<ReconcileResult> } | null)?.reconciliation);
+  return kennelIds.filter((id) => {
+    const last = results.find(
+      (r) => r?.keptUpcomingKennels?.includes(id) || r?.upcomingListedKennels?.includes(id),
+    );
+    return last?.keptUpcomingKennels?.includes(id) ?? false;
   });
-  return (open?.context as { kennelIds?: string[] } | null | undefined)?.kennelIds ?? [];
 }
 
 /**
@@ -532,28 +535,39 @@ async function unlistedAlertKennels(sourceId: string): Promise<string[]> {
  * Waiting costs nothing, since the runs stay listed, and a page that is empty
  * for one scrape clears itself.
  *
- * An open alert keeps naming a kennel until the source lists an upcoming run
- * for it again. No held runs is not an all-clear: the last one may simply have
- * gone by, or the kennel may have sat this reconcile out.
+ * An unresolved alert keeps naming a kennel until the source lists an upcoming
+ * run for it again. No held runs is not an all-clear: the last one may simply
+ * have gone by, or the kennel may have sat this reconcile out.
  */
 async function checkUpcomingRunsUnlisted(
   input: AnalyzeInput,
   sourceId: string,
   scrapeLogId: string,
 ): Promise<AlertCandidate | null> {
+  const unresolved = await prisma.alert.findFirst({
+    where: { sourceId, type: "UPCOMING_RUNS_UNLISTED", status: { not: "RESOLVED" } },
+    select: { id: true, status: true, context: true },
+  });
+  const named = (unresolved?.context as { kennelIds?: string[] } | null | undefined)?.kennelIds ?? [];
   const listed = new Set(input.upcomingListedKennels);
-  const unresolved = (await unlistedAlertKennels(sourceId)).filter((id) => !listed.has(id));
 
   let held = input.keptUpcomingKennels ?? [];
   if (held.length > 0 && !isInfrequent(input)) {
-    const previous = await previouslyKeptKennels(sourceId, scrapeLogId);
-    held = held.filter((id) => previous.has(id));
+    held = await heldBefore(held, sourceId, scrapeLogId);
   }
 
-  const kennelIds = [...new Set([...unresolved, ...held])];
+  const kennelIds = [...new Set([...named.filter((id) => !listed.has(id)), ...held])];
+  const kennels = kennelIds.length > 0 ? await kennelLabels(kennelIds, "UPCOMING_RUNS_UNLISTED") : [];
+  const context = { kennelIds, kennels };
+
+  // persistAlerts and autoResolveCleared leave a snoozed alert alone, so keep
+  // its kennels current here. Otherwise it reopens for one that has recovered,
+  // or without one that went missing during the snooze.
+  if (unresolved?.status === "SNOOZED") {
+    await prisma.alert.update({ where: { id: unresolved.id }, data: { context } });
+  }
   if (kennelIds.length === 0) return null;
 
-  const kennels = await kennelLabels(kennelIds, "UPCOMING_RUNS_UNLISTED");
   return {
     type: "UPCOMING_RUNS_UNLISTED",
     severity: "WARNING",
@@ -564,7 +578,7 @@ async function checkUpcomingRunsUnlisted(
       "If it lists runs that aren't marked cancelled, the adapter has stopped reading them and needs a fix. " +
       "If the runs were called off, cancel them at /admin/events and resolve this alert. " +
       "It clears by itself only when the source lists an upcoming run for each kennel again.",
-    context: { kennelIds, kennels },
+    context,
   };
 }
 

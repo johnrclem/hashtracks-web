@@ -591,7 +591,7 @@ export async function scrapeSource(
           `Fix the adapter/config, or re-scrape with allowMassCancel if the removal is genuine.`,
         );
       }
-      const { cancelledEventIds: _, upcomingListedKennels: _listed, ...reconDiag } = reconciled;
+      const { cancelledEventIds: _, ...reconDiag } = reconciled;
       cancelledCount = reconciled.cancelled;
       reconcileContext = reconDiag;
       if (reconciled.cancelled > 5) {

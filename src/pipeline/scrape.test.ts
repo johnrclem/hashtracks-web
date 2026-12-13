@@ -262,7 +262,7 @@ describe("scrapeSource", () => {
         upcomingListedKennels: ["k_sel"],
       }),
     );
-    // The next scrape's health check reads both back from this row.
+    // Later health checks read all three back from this row.
     expect(mockLogUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -270,6 +270,7 @@ describe("scrapeSource", () => {
             reconciliation: expect.objectContaining({
               keptNoUpcomingRow: 5,
               keptUpcomingKennels: ["k_ams"],
+              upcomingListedKennels: ["k_sel"],
             }),
           }),
         }),

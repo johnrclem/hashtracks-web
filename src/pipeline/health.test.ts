@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -802,8 +802,8 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
     r.alerts.find((a) => a.type === "UPCOMING_RUNS_UNLISTED");
   /** The last scrape that reconciled, as its ScrapeLog row stored it. */
   function mockPreviousReconcile(reconciliation: Record<string, unknown> | null) {
-    mockScrapeLogFindFirst.mockResolvedValueOnce(
-      (reconciliation && { diagnosticContext: { scrapeDays: 365, reconciliation } }) as never,
+    mockScrapeLogFind.mockResolvedValueOnce(
+      (reconciliation ? [{ diagnosticContext: { scrapeDays: 365, reconciliation } }] : []) as never,
     );
   }
   function mockOpenAlert(kennelIds: string[]) {
@@ -818,7 +818,6 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
   });
 
   beforeEach(() => {
-    mockScrapeLogFindFirst.mockReset();
     mockAlertFindFirst.mockReset();
     mockAlertFindFirst.mockResolvedValue(null);
     mockKennelFindMany.mockReset();
@@ -853,7 +852,7 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
     expect(alert?.context).toEqual({ kennelIds: ["k_ams"], kennels: ["Amsterdam H3"] });
     expect(result.healthStatus).toBe("DEGRADED");
     // Skips scrapes that failed or were forced in between: they reconciled nothing.
-    expect(mockScrapeLogFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockScrapeLogFind).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         sourceId: "src_1",
         id: { not: "log_1" },
@@ -877,7 +876,6 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
     }));
 
     expect(unlisted(result)?.context).toMatchObject({ kennelIds: ["k_ams"] });
-    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -921,12 +919,6 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
     const result = await analyzeHealth("src_1", "log_1", reconciled());
 
     expect(unlisted(result)).toBeUndefined();
-    expect(mockAlertFindFirst).toHaveBeenCalledWith(expect.objectContaining({
-      // Snoozed counts too, or a page still broken when the snooze ends is
-      // forgotten once its last stored run has gone by.
-      where: { sourceId: "src_1", type: "UPCOMING_RUNS_UNLISTED", status: { not: "RESOLVED" } },
-    }));
-    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
   });
 
   it("leaves a tripped mass-cancel breaker to its own alert, and an open one untouched", async () => {
@@ -953,27 +945,118 @@ describe("UPCOMING_RUNS_UNLISTED alerts", () => {
 const mockAlertFindMany = vi.mocked(prisma.alert.findMany);
 const mockAlertUpdate = vi.mocked(prisma.alert.update);
 
-it("reopens a snoozed UPCOMING_RUNS_UNLISTED alert when the kennel is still unlisted at expiry", async () => {
-  // Snoozed while the adapter waits for a fix; the kept runs have since gone by.
-  const snoozed = { id: "alert_z", context: { kennelIds: ["k_ams"] }, snoozedUntil: new Date(Date.now() - 1000) };
-  mockAlertUpdate.mockReset();
-  mockAlertFindFirst.mockReset();
-  mockAlertFindFirst.mockImplementation((({ where }: { where: { status: unknown } }) => {
-    const { status } = where;
-    const matches = status === "SNOOZED" || JSON.stringify(status) === JSON.stringify({ not: "RESOLVED" });
-    return Promise.resolve(matches ? snoozed : null);
-  }) as never);
+describe("UPCOMING_RUNS_UNLISTED from one scrape to the next", () => {
+  type Row = { id: string; status: string; snoozedUntil: Date | null; context: { kennelIds: string[] } };
+  type StatusFilter = string | { in?: string[]; not?: string };
+  let alert: Row | null;
+  let history: unknown[];
 
-  const result = await analyzeHealth("src_1", "log_1", baseInput({
-    reconcileEvaluated: true, scrapeIntervalMs: MS_PER_DAY, keptUpcomingKennels: [], upcomingListedKennels: [],
-  }));
-  await persistAlerts("src_1", "log_1", result.alerts);
+  const find = (status: StatusFilter) => {
+    if (!alert) return null;
+    const matches = typeof status === "string"
+      ? alert.status === status
+      : (status.in?.includes(alert.status) ?? alert.status !== status.not);
+    return matches ? alert : null;
+  };
 
-  expect(mockAlertUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: "alert_z" },
-    data: expect.objectContaining({ status: "OPEN", snoozedUntil: null }),
-  }));
-  mockAlertFindFirst.mockReset();
+  /** One reconciled scrape: health check, alert writes, then its ScrapeLog row. */
+  async function scrape(held: string[], listed: string[] = []) {
+    const { alerts, checkedTypes } = await analyzeHealth("src_1", "log_1", baseInput({
+      reconcileEvaluated: true,
+      scrapeIntervalMs: MS_PER_DAY,
+      keptUpcomingKennels: held,
+      upcomingListedKennels: listed,
+    }));
+    await persistAlerts("src_1", "log_1", alerts);
+    await autoResolveCleared("src_1", new Set(alerts.map((a) => a.type)), false, checkedTypes);
+    history.unshift({ diagnosticContext: { reconciliation: {
+      keptNoUpcomingRow: held.length, keptUpcomingKennels: held, upcomingListedKennels: listed,
+    } } });
+  }
+  const snoozeUntil = (ms: number) => Object.assign(alert!, { status: "SNOOZED", snoozedUntil: new Date(Date.now() + ms) });
+
+  beforeEach(() => {
+    alert = null;
+    history = [];
+    mockScrapeLogFind.mockReset();
+    mockScrapeLogFind.mockImplementation((({ where, take }: { where: object; take: number }) =>
+      Promise.resolve("diagnosticContext" in where ? history.slice(0, take) : [])) as never);
+    mockAlertFindFirst.mockReset();
+    mockAlertFindFirst.mockImplementation((({ where }: { where: { status: StatusFilter } }) =>
+      Promise.resolve(find(where.status))) as never);
+    mockAlertFindMany.mockReset();
+    mockAlertFindMany.mockImplementation((({ where }: { where: { status: StatusFilter } }) =>
+      Promise.resolve([find(where.status)].filter(Boolean))) as never);
+    mockAlertUpdate.mockReset();
+    mockAlertUpdate.mockImplementation((({ data }: { data: object }) =>
+      Promise.resolve(Object.assign(alert!, data))) as never);
+    vi.mocked(prisma.alert.create).mockReset();
+    vi.mocked(prisma.alert.create).mockImplementation((({ data }: { data: object }) => {
+      alert = { id: "alert_1", status: "OPEN", snoozedUntil: null, ...data } as Row;
+      return Promise.resolve(alert);
+    }) as never);
+  });
+  afterEach(() => {
+    for (const mock of [mockScrapeLogFind, mockAlertFindFirst, mockAlertFindMany, mockAlertUpdate]) mock.mockReset();
+    vi.mocked(prisma.alert.create).mockReset();
+  });
+
+  it("opens on the second held scrape and resolves when the source lists a run", async () => {
+    await scrape(["k_ams"]);
+    expect(alert).toBeNull();
+    await scrape(["k_ams"]);
+    expect(alert).toMatchObject({ status: "OPEN", context: { kennelIds: ["k_ams"] } });
+    await scrape([], ["k_ams"]);
+    expect(alert).toMatchObject({ status: "RESOLVED" });
+  });
+
+  it("looks past a scrape that left the kennel out", async () => {
+    // Its page failed or its dates didn't parse: neither held nor listed.
+    await scrape(["k_ams"]);
+    await scrape([], ["k_sel"]);
+    await scrape(["k_ams"]);
+    expect(alert).toMatchObject({ status: "OPEN", context: { kennelIds: ["k_ams"] } });
+  });
+
+  it("starts over when the source listed a run in between", async () => {
+    await scrape(["k_ams"]);
+    await scrape([], ["k_ams"]);
+    await scrape(["k_ams"]);
+    expect(alert).toBeNull();
+  });
+
+  it("reopens after a snooze if the page is still empty, even once the kept runs have gone by", async () => {
+    await scrape(["k_ams"]);
+    await scrape(["k_ams"]);
+    snoozeUntil(MS_PER_DAY);
+    await scrape([]);
+    expect(alert).toMatchObject({ status: "SNOOZED" });
+    snoozeUntil(-1000);
+    await scrape([]);
+    expect(alert).toMatchObject({ status: "OPEN", snoozedUntil: null, context: { kennelIds: ["k_ams"] } });
+  });
+
+  it("stays quiet after a snooze if the source listed a run during it", async () => {
+    await scrape(["k_ams"]);
+    await scrape(["k_ams"]);
+    snoozeUntil(MS_PER_DAY);
+    await scrape([], ["k_ams"]);
+    snoozeUntil(-1000);
+    await scrape([]);
+    expect(alert).toMatchObject({ status: "SNOOZED", context: { kennelIds: [] } });
+  });
+
+  it("names a kennel that went missing during the snooze once it ends", async () => {
+    await scrape(["k_ams"]);
+    await scrape(["k_ams"]);
+    snoozeUntil(MS_PER_DAY);
+    await scrape(["k_ams", "k_sel"]);
+    await scrape(["k_ams", "k_sel"]);
+    expect(alert).toMatchObject({ status: "SNOOZED" });
+    snoozeUntil(-1000);
+    await scrape([]);
+    expect(alert).toMatchObject({ status: "OPEN", context: { kennelIds: ["k_ams", "k_sel"] } });
+  });
 });
 
 describe("autoResolveCleared", () => {
