@@ -574,9 +574,10 @@ function streetLineAfter(description: string, venue: string): string | undefined
   return next;
 }
 // Secondary fallback: "Start:" as location label (lower priority — often contains time, not location).
+const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(\S.*)/im;
 // The value can sit on the line below (#3527 LAH3), unless that line has a label of its own
 // ("Start:\nTheme: Red dress"): a colon near its start that isn't a time's or a URL's.
-const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(?:\n[ \t]*(?![^\n:]{0,40}:(?![\d/])))?(\S.*)/im;
+const LOCATION_START_BELOW_RE = /^[ \t]*Start[ \t]*:[ \t]*\n[ \t]*(?![^\n:]{0,40}:(?![\d/]))(\S.*)/im;
 // Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
 const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}(\s*(?:am|pm))?\s*$/i;
 // #924 Chicagoland: WHERE: lines often contain themed instruction prose
@@ -910,7 +911,7 @@ export function extractLocationFromDescription(
   if (match && !match[1]?.trim()) match = null;
   if (!match?.[1]) match = LOCATION_BARE_LABEL_RE.exec(description);
   if (!match?.[1] && venueBelowBlankLines) match = LOCATION_BLOCK_RE.exec(description);
-  if (!match?.[1]) match = LOCATION_START_RE.exec(description);
+  if (!match?.[1]) match = LOCATION_START_RE.exec(description) ?? LOCATION_START_BELOW_RE.exec(description);
   if (!match?.[1]) return undefined;
 
   let location = match[1].trim();
