@@ -456,6 +456,9 @@ export async function createIssueFromAlert(alertId: string) {
       case "SOURCE_KENNEL_MISMATCH":
         contextSection = `### Blocked Tags\n${(ctx.tags as string[]).map((t) => `- \`${t}\``).join("\n")}\n\nThese tags resolved to valid kennels but those kennels are not linked to this source via SourceKennel.`;
         break;
+      case "UPCOMING_RUNS_UNLISTED":
+        contextSection = `### Kennels\n${(ctx.kennels as string[]).map((k) => `- ${k}`).join("\n")}\n\nHashTracks still shows upcoming runs for these kennels, but the source no longer lists any. Reconcile kept the runs instead of cancelling them.`;
+        break;
     }
   }
 
@@ -576,6 +579,10 @@ function getRelevantFiles(alertType: string, sourceType: string): string[] {
       files.push("src/pipeline/kennel-resolver.ts");
       files.push("prisma/seed.ts");
       break;
+    case "UPCOMING_RUNS_UNLISTED":
+      files.push("src/pipeline/reconcile.ts");
+      files.push("src/adapters/registry.ts");
+      break;
   }
 
   return files;
@@ -604,6 +611,8 @@ function getSuggestedApproach(alertType: string, context?: Record<string, unknow
       return "Check source URL accessibility. Review error messages for network, auth, or parsing failures. Verify API keys are valid.";
     case "SOURCE_KENNEL_MISMATCH":
       return "The kennel tag resolved to a valid kennel, but that kennel is not linked to this source via SourceKennel. Either add the SourceKennel link (if the source legitimately provides events for that kennel) or update the adapter/config to produce the correct tag.";
+    case "UPCOMING_RUNS_UNLISTED":
+      return "Open the source's upcoming page. If it lists runs, the adapter has stopped reading them: fix the parser, and make it report an error when the upcoming page returns no rows. If the runs were called off, cancel them on the admin events page.";
     default:
       return "Investigate the alert context and relevant files.";
   }

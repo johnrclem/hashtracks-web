@@ -547,6 +547,8 @@ export async function scrapeSource(
     let reconcileContext: Record<string, unknown> | undefined;
     let reconcileEvaluated = false;
     let reconcileSuppressedKennels: string[] = [];
+    let keptNoUpcomingRow = 0;
+    let keptUpcomingKennels: string[] = [];
     let massCancelBlocked: { wouldCancel: number; candidatesExamined: number } | undefined;
     let reconcileCandidatesExamined: number | undefined;
     const heldEvents = scrapeResult.heldEvents ?? [];
@@ -579,6 +581,8 @@ export async function scrapeSource(
       reconcileEvaluated = true;
       massCancelBlocked = reconciled.massCancelBlocked;
       reconcileCandidatesExamined = reconciled.candidatesExamined;
+      keptNoUpcomingRow = reconciled.keptNoUpcomingRow;
+      keptUpcomingKennels = reconciled.keptUpcomingKennels;
       if (massCancelBlocked) {
         console.warn(
           `[scrape] Mass-cancel circuit breaker tripped for source "${source.name}" (${sourceId}): ` +
@@ -651,6 +655,8 @@ export async function scrapeSource(
       massCancelBlocked,
       reconcileEvaluated,
       reconcileSuppressedKennels,
+      keptNoUpcomingRow,
+      keptUpcomingKennels,
       // Adapter-declared expected-empty scrape (e.g. seasonal STATIC_SCHEDULE
       // off-season window) — suppresses the zero-event anomaly alert (#2557).
       expectedZero: scrapeResult.diagnosticContext?.expectedZero === true,

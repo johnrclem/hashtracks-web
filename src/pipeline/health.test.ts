@@ -795,6 +795,163 @@ describe("RECONCILE_SUPPRESSED alerts", () => {
   });
 });
 
+describe("UPCOMING_RUNS_UNLISTED alerts", () => {
+  const DAY_MS = 86_400_000;
+  const unlisted = (r: Awaited<ReturnType<typeof analyzeHealth>>) =>
+    r.alerts.find((a) => a.type === "UPCOMING_RUNS_UNLISTED");
+  /** The last scrape that reconciled, as its ScrapeLog row stored it. */
+  function mockPreviousReconcile(reconciliation: Record<string, unknown> | null) {
+    mockScrapeLogFindFirst.mockResolvedValueOnce(
+      (reconciliation && { diagnosticContext: { scrapeDays: 365, reconciliation } }) as never,
+    );
+  }
+  const held = (kennels: string[], overrides = {}) => baseInput({
+    reconcileEvaluated: true,
+    scrapeIntervalMs: DAY_MS,
+    keptNoUpcomingRow: 5,
+    keptUpcomingKennels: kennels,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    mockScrapeLogFindFirst.mockReset();
+    mockKennelFindMany.mockReset();
+    mockKennelFindMany.mockResolvedValue([
+      { id: "k_ams", shortName: "Amsterdam H3" },
+      { id: "k_sel", shortName: "Seoul H3" },
+    ] as never);
+  });
+
+  it("waits for a second scrape, without resolving an alert that is already open", async () => {
+    mockPreviousReconcile({ keptNoUpcomingRow: 0, keptUpcomingKennels: [] });
+
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams"]));
+
+    expect(unlisted(result)).toBeUndefined();
+    expect(result.checkedTypes).not.toContain("UPCOMING_RUNS_UNLISTED");
+    expect(result.healthStatus).toBe("HEALTHY");
+  });
+
+  it("alerts when the last reconcile kept runs for the same kennel", async () => {
+    mockPreviousReconcile({ keptNoUpcomingRow: 5, keptUpcomingKennels: ["k_ams"] });
+
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams"]));
+
+    const alert = unlisted(result);
+    expect(alert?.severity).toBe("WARNING");
+    expect(alert?.title).toBe("No upcoming runs listed for 1 kennel");
+    // The kennel, and both explanations with what to do about each.
+    expect(alert?.details).toContain("Amsterdam H3");
+    expect(alert?.details).toMatch(/adapter/i);
+    expect(alert?.details).toMatch(/called off/i);
+    expect(alert?.details).toContain("/admin/events");
+    expect(alert?.context).toEqual({ kennelIds: ["k_ams"], kennels: ["Amsterdam H3"] });
+    expect(result.checkedTypes).toContain("UPCOMING_RUNS_UNLISTED");
+    expect(result.healthStatus).toBe("DEGRADED");
+  });
+
+  it("compares with the last scrape that reconciled, not a failed or forced one in between", async () => {
+    mockPreviousReconcile({ keptNoUpcomingRow: 5, keptUpcomingKennels: ["k_ams"] });
+
+    await analyzeHealth("src_1", "log_1", held(["k_ams"]));
+
+    expect(mockScrapeLogFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        sourceId: "src_1",
+        id: { not: "log_1" },
+        diagnosticContext: { path: ["reconciliation", "keptNoUpcomingRow"], gte: 0 },
+      },
+      orderBy: { startedAt: "desc" },
+    }));
+  });
+
+  it("names only the kennels held twice in a row on a multi-kennel source", async () => {
+    mockPreviousReconcile({ keptNoUpcomingRow: 2, keptUpcomingKennels: ["k_sel"] });
+
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams", "k_sel"]));
+
+    expect(unlisted(result)?.context).toEqual({ kennelIds: ["k_sel"], kennels: ["Seoul H3"] });
+  });
+
+  it("pluralizes for several kennels", async () => {
+    mockPreviousReconcile({ keptNoUpcomingRow: 2, keptUpcomingKennels: ["k_ams", "k_sel"] });
+
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams", "k_sel"]));
+
+    expect(unlisted(result)?.title).toBe("No upcoming runs listed for 2 kennels");
+    expect(unlisted(result)?.details).toContain("Amsterdam H3, Seoul H3");
+  });
+
+  it("alerts at once on a source scraped less than daily", async () => {
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams"], { scrapeIntervalMs: 7 * DAY_MS }));
+
+    expect(unlisted(result)?.context).toMatchObject({ kennelIds: ["k_ams"] });
+    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no earlier reconcile", null],
+    ["a row from before the field existed", { keptNoUpcomingRow: 5 }],
+    ["a malformed field", { keptNoUpcomingRow: 5, keptUpcomingKennels: "k_ams" }],
+  ])("waits when the history has %s", async (_label, previous) => {
+    mockPreviousReconcile(previous);
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams"]));
+    expect(unlisted(result)).toBeUndefined();
+    expect(result.checkedTypes).not.toContain("UPCOMING_RUNS_UNLISTED");
+  });
+
+  it("neither raises nor resolves when only runs that have gone by are held", async () => {
+    // Dropped from the page on run day, not on the history page yet. Nothing
+    // to cancel, so no new alert; nothing newer listed, so no all-clear either.
+    const result = await analyzeHealth("src_1", "log_1", held([], { keptNoUpcomingRow: 1 }));
+
+    expect(unlisted(result)).toBeUndefined();
+    expect(result.checkedTypes).not.toContain("UPCOMING_RUNS_UNLISTED");
+    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("registers as checked when nothing was held, so an open alert resolves", async () => {
+    // Also the shape of an allowMassCancel scrape, which cancels the runs.
+    const result = await analyzeHealth("src_1", "log_1", held([], { keptNoUpcomingRow: 0 }));
+
+    expect(unlisted(result)).toBeUndefined();
+    expect(result.checkedTypes).toContain("UPCOMING_RUNS_UNLISTED");
+    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("leaves a tripped mass-cancel breaker to its own alert, and an open one untouched", async () => {
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams"], {
+      scrapeIntervalMs: 7 * DAY_MS,
+      massCancelBlocked: { wouldCancel: 12, candidatesExamined: 14 },
+    }));
+
+    expect(unlisted(result)).toBeUndefined();
+    expect(result.checkedTypes).not.toContain("UPCOMING_RUNS_UNLISTED");
+    expect(result.alerts.map((a) => a.type)).toEqual(["EXCESSIVE_CANCELLATIONS"]);
+  });
+
+  it("does not check or alert when reconcile did not run", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      keptNoUpcomingRow: 5, keptUpcomingKennels: ["k_ams"], scrapeIntervalMs: 7 * DAY_MS,
+    }));
+
+    expect(unlisted(result)).toBeUndefined();
+    expect(result.checkedTypes).not.toContain("UPCOMING_RUNS_UNLISTED");
+  });
+
+  it("falls back to kennel IDs when the name lookup fails", async () => {
+    mockPreviousReconcile({ keptNoUpcomingRow: 5, keptUpcomingKennels: ["k_ams"] });
+    mockKennelFindMany.mockReset();
+    mockKennelFindMany.mockRejectedValueOnce(new Error("transient DB error") as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await analyzeHealth("src_1", "log_1", held(["k_ams"]));
+
+    expect(unlisted(result)?.details).toContain("k_ams");
+    warn.mockRestore();
+  });
+});
+
 const mockAlertFindMany = vi.mocked(prisma.alert.findMany);
 const mockAlertUpdate = vi.mocked(prisma.alert.update);
 

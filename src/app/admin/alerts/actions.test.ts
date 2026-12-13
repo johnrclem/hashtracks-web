@@ -709,6 +709,28 @@ describe("createIssueFromAlert", () => {
     expect(body.body).not.toContain(key);
   });
 
+  it("names the kennels and the next step for unlisted upcoming runs", async () => {
+    mockAlertFind.mockResolvedValueOnce({
+      ...baseAlert({
+        type: "UPCOMING_RUNS_UNLISTED",
+        context: { kennelIds: ["k_ams"], kennels: ["Amsterdam H3"] },
+      }),
+      source: { name: "Amsterdam H3 Website", url: "https://example.com", type: "HTML_SCRAPER" },
+    } as never);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ html_url: "https://github.com/test/issues/3", number: 3 }), { status: 201 }),
+    );
+    mockAlertUpdate.mockResolvedValueOnce({} as never);
+
+    await createIssueFromAlert("alert_1");
+
+    const body = JSON.parse(fetchSpy.mock.calls[0][1]!.body as string);
+    expect(body.labels).toContain("alert:upcoming-runs-unlisted");
+    expect(body.body).toContain("- Amsterdam H3");
+    expect(body.body).toContain("src/pipeline/reconcile.ts");
+    expect(body.body).toContain("called off");
+  });
+
   it("returns error on GitHub API failure", async () => {
     mockAlertFind.mockResolvedValueOnce({
       ...baseAlert(),

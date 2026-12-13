@@ -55,6 +55,10 @@ interface AnalyzeInput {
   reconcileEvaluated?: boolean;
   /** Kennel IDs whose stale-event cancellation was suppressed because the adapter emitted unparseable dates. */
   reconcileSuppressedKennels?: string[];
+  /** Runs reconcile kept because the scrape listed no upcoming run for their kennel, including ones that have just gone by. */
+  keptNoUpcomingRow?: number;
+  /** Kennel IDs with at least one such run still upcoming. */
+  keptUpcomingKennels?: string[];
   /** SHA-256 of `Source.config` at scrape time. Used as a regime-boundary key — rolling-window baselines (#1115) only consider scrape rows whose hash matches this one (or is NULL during the migration backfill window). */
   currentConfigHash?: string;
   /** Optional manual baseline boundary (`Source.baselineResetAt`). Health checks ignore scrape rows older than this when computing rolling averages. Use after a code-led adapter improvement that doesn't change `Source.config`. */
@@ -444,14 +448,11 @@ function checkExcessiveCancellations(
   };
 }
 
-/** Alert when reconciliation suppressed stale-event cancellation due to unparseable dates. */
-async function checkReconcileSuppressed(
-  input: AnalyzeInput,
-): Promise<AlertCandidate | null> {
-  const kennelIds = input.reconcileSuppressedKennels ?? [];
-  if (kennelIds.length === 0) return null;
-
-  // ShortName enrichment is best-effort — a lookup failure must not fail the scrape.
+/**
+ * ShortNames for kennel IDs, in order. Best-effort: a failed lookup must not
+ * fail the scrape, so an ID without a name stands for itself.
+ */
+async function kennelLabels(kennelIds: string[], alertType: AlertType): Promise<string[]> {
   let shortNameById = new Map<string, string>();
   try {
     const kennels = await prisma.kennel.findMany({
@@ -461,10 +462,20 @@ async function checkReconcileSuppressed(
     shortNameById = new Map(kennels.map((k) => [k.id, k.shortName]));
   } catch (err) {
     console.warn(
-      `[health] RECONCILE_SUPPRESSED shortName lookup failed; falling back to raw IDs: ${String(err)}`,
+      `[health] ${alertType} shortName lookup failed; falling back to raw IDs: ${String(err)}`,
     );
   }
-  const labels = kennelIds.map((id) => shortNameById.get(id) ?? id);
+  return kennelIds.map((id) => shortNameById.get(id) ?? id);
+}
+
+/** Alert when reconciliation suppressed stale-event cancellation due to unparseable dates. */
+async function checkReconcileSuppressed(
+  input: AnalyzeInput,
+): Promise<AlertCandidate | null> {
+  const kennelIds = input.reconcileSuppressedKennels ?? [];
+  if (kennelIds.length === 0) return null;
+
+  const labels = await kennelLabels(kennelIds, "RECONCILE_SUPPRESSED");
   const suffix = kennelIds.length === 1 ? "" : "s";
 
   return {
@@ -475,6 +486,65 @@ async function checkReconcileSuppressed(
       `Stale-event cancellation skipped for ${labels.join(", ")} because the adapter emitted unparseable dates. ` +
       "Stale CONFIRMED events in these kennels will remain until the adapter returns valid dates — investigate the source/adapter parse path.",
     context: { kennelsSuppressed: kennelIds },
+  };
+}
+
+/** `keptUpcomingKennels` as the last scrape that reconciled stored it in its ScrapeLog. */
+async function previouslyKeptKennels(sourceId: string, scrapeLogId: string): Promise<Set<string>> {
+  const previous = await prisma.scrapeLog.findFirst({
+    where: {
+      sourceId,
+      id: { not: scrapeLogId },
+      // Present on every reconciled scrape, zero included; absent when reconcile
+      // was skipped, which says nothing about the source's upcoming list.
+      diagnosticContext: { path: ["reconciliation", "keptNoUpcomingRow"], gte: 0 },
+    },
+    orderBy: { startedAt: "desc" },
+    select: { diagnosticContext: true },
+  });
+  const context = previous?.diagnosticContext as
+    | { reconciliation?: { keptUpcomingKennels?: unknown } }
+    | null
+    | undefined;
+  const kennels = context?.reconciliation?.keptUpcomingKennels;
+  return new Set(Array.isArray(kennels) ? kennels : []);
+}
+
+/**
+ * Alert when the source has stopped listing upcoming runs for a kennel that
+ * still has some, so reconcile kept them (`hasNoUpcomingCoverage`). Either the
+ * upcoming page no longer parses (Amsterdam, #3134) or the runs were called off.
+ *
+ * Waits for two reconciled scrapes in a row to hold runs for the same kennel.
+ * Waiting costs nothing, since the runs stay listed, and a page that is empty
+ * for one scrape clears itself. Sources scraped less than daily alert at once,
+ * as in `checkScrapeFailure`.
+ */
+async function checkUpcomingRunsUnlisted(
+  input: AnalyzeInput,
+  sourceId: string,
+  scrapeLogId: string,
+): Promise<AlertCandidate | null> {
+  let kennelIds = input.keptUpcomingKennels ?? [];
+  if (kennelIds.length === 0) return null;
+
+  if ((input.scrapeIntervalMs ?? 0) <= MS_PER_DAY) {
+    const previous = await previouslyKeptKennels(sourceId, scrapeLogId);
+    kennelIds = kennelIds.filter((id) => previous.has(id));
+    if (kennelIds.length === 0) return null;
+  }
+
+  const kennels = await kennelLabels(kennelIds, "UPCOMING_RUNS_UNLISTED");
+  return {
+    type: "UPCOMING_RUNS_UNLISTED",
+    severity: "WARNING",
+    title: `No upcoming runs listed for ${kennelIds.length} kennel${kennelIds.length === 1 ? "" : "s"}`,
+    details:
+      `HashTracks still shows upcoming runs for ${kennels.join(", ")}, but this source no longer lists any. ` +
+      "Reconcile kept them instead of cancelling. Check the source's upcoming page. " +
+      "If it lists runs, the adapter has stopped reading them and needs a fix. " +
+      "If the runs were called off, cancel them at /admin/events.",
+    context: { kennelIds, kennels },
   };
 }
 
@@ -694,6 +764,15 @@ export async function analyzeHealth(
     checkedTypes.add("RECONCILE_SUPPRESSED");
     const reconcileAlert = await checkReconcileSuppressed(input);
     if (reconcileAlert) alerts.push(reconcileAlert);
+  }
+
+  // 10. Upcoming runs the source no longer lists. A tripped breaker raises its
+  // own alert for the same runs. While any run is held back the problem may
+  // still be there, so only a pass that held none may resolve an open alert.
+  if (input.reconcileEvaluated && !input.massCancelBlocked) {
+    const unlistedAlert = await checkUpcomingRunsUnlisted(input, sourceId, scrapeLogId);
+    if (unlistedAlert) alerts.push(unlistedAlert);
+    if (unlistedAlert || !input.keptNoUpcomingRow) checkedTypes.add("UPCOMING_RUNS_UNLISTED");
   }
 
   // Determine overall health status

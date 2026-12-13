@@ -29,6 +29,12 @@ export interface ReconcileResult {
    */
   keptNoUpcomingRow: number;
   /**
+   * Sorted IDs of the kennels with a `keptNoUpcomingRow` event that is still
+   * upcoming. Health alerts on these. A kept run that has gone by is counted
+   * above but not here: it was probably held, so there is nothing to cancel.
+   */
+  keptUpcomingKennels: string[];
+  /**
    * Number of orphaned events this scrape lists on another date (see
    * {@link findMovedRuns}). Present only when non-zero.
    */
@@ -419,7 +425,7 @@ export async function reconcileStaleEvents(
     cancelled: 0, cancelledEventIds: [],
     candidatesExamined: 0, multiSourcePreserved: 0, pastOutsideCoverage: 0,
     keptNoUpcomingRow: 0, kennelsInScope: 0, totalLinkedKennels: 0,
-    kennelsSuppressedForBadDate: [],
+    kennelsSuppressedForBadDate: [], keptUpcomingKennels: [],
   };
 
   // Resolve kennelId for every scraped event up front so we can bucket them by
@@ -645,13 +651,21 @@ export async function reconcileStaleEvents(
 
   // Keep the runs this scrape gives no evidence about. A moved run is the
   // exception: its new date is evidence.
-  const cancelledEventIds = removed
-    .filter((event) =>
-      options?.allowMassCancel
-      || moved.has(event.id)
-      || !hasNoUpcomingCoverage(event, latestScrapedByKennel, now))
-    .map((event) => event.id);
-  const keptNoUpcomingRow = removed.length - cancelledEventIds.length;
+  const cancelledEventIds: string[] = [];
+  const kept: typeof removed = [];
+  for (const event of removed) {
+    const noEvidence = !options?.allowMassCancel
+      && !moved.has(event.id)
+      && hasNoUpcomingCoverage(event, latestScrapedByKennel, now);
+    if (noEvidence) kept.push(event);
+    else cancelledEventIds.push(event.id);
+  }
+  const keptDiag = {
+    keptNoUpcomingRow: kept.length,
+    keptUpcomingKennels: [
+      ...new Set(kept.filter((event) => event.date >= now).map((event) => event.kennelId)),
+    ].sort((a, b) => a.localeCompare(b)),
+  };
 
   // Mass-cancel circuit breaker. The denominator is the candidates THIS source
   // backs (has RawEvents for), not every CONFIRMED event in the linked kennels:
@@ -672,7 +686,7 @@ export async function reconcileStaleEvents(
         cancelled: 0,
         cancelledEventIds: [],
         multiSourcePreserved: eventsWithOtherSources.size,
-        keptNoUpcomingRow,
+        ...keptDiag,
         ...baseDiag,
         ...movedDiag,
         massCancelBlocked: {
@@ -695,7 +709,7 @@ export async function reconcileStaleEvents(
     cancelled: cancelledEventIds.length,
     cancelledEventIds,
     multiSourcePreserved: eventsWithOtherSources.size,
-    keptNoUpcomingRow,
+    ...keptDiag,
     ...baseDiag,
     ...movedDiag,
   };

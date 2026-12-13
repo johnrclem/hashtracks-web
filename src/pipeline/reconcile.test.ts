@@ -1106,6 +1106,7 @@ describe("upcoming-side coverage guard", () => {
 
     expect(result.cancelled).toBe(0);
     expect(result.keptNoUpcomingRow).toBe(2);
+    expect(result.keptUpcomingKennels).toEqual(["kennel_1"]);
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -1121,6 +1122,7 @@ describe("upcoming-side coverage guard", () => {
 
     expect(result.cancelledEventIds).toEqual(["removed"]);
     expect(result.keptNoUpcomingRow).toBe(0);
+    expect(result.keptUpcomingKennels).toEqual([]);
   });
 
   it("does not count a run held earlier today as an upcoming row", async () => {
@@ -1154,6 +1156,8 @@ describe("upcoming-side coverage guard", () => {
 
     expect(gap.cancelled).toBe(0);
     expect(gap.keptNoUpcomingRow).toBe(1);
+    // Held, but nothing anyone should cancel: the run was probably held.
+    expect(gap.keptUpcomingKennels).toEqual([]);
 
     // The history page moves on to 11-08 without it: a real removal.
     mockEventFindMany.mockResolvedValueOnce(events as never);
@@ -1203,6 +1207,24 @@ describe("upcoming-side coverage guard", () => {
 
     expect(result.cancelledEventIds).toEqual(["k1_removed"]);
     expect(result.keptNoUpcomingRow).toBe(2);
+    expect(result.keptUpcomingKennels).toEqual(["kennel_2", "kennel_3"]);
+  });
+
+  it("names each kennel once, in a stable order", async () => {
+    mockSourceKennelFind.mockResolvedValueOnce([
+      { kennelId: "kennel_2" },
+      { kennelId: "kennel_1" },
+    ] as never);
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("k2_a", "kennel_2", "2026-11-14"),
+      mockEvent("k1_a", "kennel_1", "2026-11-14"),
+      mockEvent("k2_b", "kennel_2", "2026-11-21"),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", history, 90);
+
+    expect(result.keptNoUpcomingRow).toBe(3);
+    expect(result.keptUpcomingKennels).toEqual(["kennel_1", "kennel_2"]);
   });
 
   it("counts only runs it would otherwise have cancelled", async () => {
@@ -1219,6 +1241,7 @@ describe("upcoming-side coverage guard", () => {
     expect(result.cancelled).toBe(0);
     expect(result.multiSourcePreserved).toBe(1);
     expect(result.keptNoUpcomingRow).toBe(0);
+    expect(result.keptUpcomingKennels).toEqual([]);
   });
 
   it("lets allowMassCancel apply a removal the operator confirmed", async () => {
@@ -1233,6 +1256,7 @@ describe("upcoming-side coverage guard", () => {
 
     expect(result.cancelledEventIds).toEqual(["up_1"]);
     expect(result.keptNoUpcomingRow).toBe(0);
+    expect(result.keptUpcomingKennels).toEqual([]);
   });
 
   it("still cancels a run the scrape lists on an earlier date", async () => {
@@ -1267,6 +1291,7 @@ describe("upcoming-side coverage guard", () => {
 
     expect(result.massCancelBlocked).toEqual({ wouldCancel: 12, candidatesExamined: 14 });
     expect(result.keptNoUpcomingRow).toBe(12);
+    expect(result.keptUpcomingKennels).toEqual(["kennel_1"]);
     expect(mockEventUpdateMany).not.toHaveBeenCalled();
   });
 });
