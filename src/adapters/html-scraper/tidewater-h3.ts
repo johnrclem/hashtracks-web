@@ -301,7 +301,11 @@ export function parseCalendarEntry(
   const placeholder = isPlaceholderEntry(entry);
   const { code } = resolveKennel(entry);
 
-  const title = cleanHtmlText(props.title ?? entry.title);
+  // merge reads the calendar's "TH3 Regular Trail" stub as a real name, so it
+  // outlived the trail page's "TH3 Trail #N", which merge treats as a generated
+  // default (TH3 is a kennel alias). "TH3 Trail" is one too, so the number wins.
+  const rawTitle = cleanHtmlText(props.title ?? entry.title);
+  const title = placeholder && rawTitle === "TH3 Regular Trail" ? "TH3 Trail" : rawTitle;
   const runNumber = placeholder ? undefined : parseRunNumber(title);
   // The ISO `start` is the *gather* time (FullCalendar block start); the actual
   // trail start is `extendedProps.startTime`. Prefer it, fall back to the ISO.

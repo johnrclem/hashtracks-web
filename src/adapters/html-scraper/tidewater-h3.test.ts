@@ -15,7 +15,9 @@ import {
   dropSupersededReposts,
 } from "./tidewater-h3";
 import { parseShiggy, parseTrailLength } from "../trail-metrics";
+import { isReplaceableDefaultTitle, resolveUpdatedTitle } from "@/pipeline/merge";
 
+vi.mock("@/lib/db", () => ({ prisma: {} }));
 vi.mock("@/adapters/safe-fetch", () => ({ safeFetch: vi.fn() }));
 vi.mock("@/pipeline/structure-hash", () => ({
   generateStructureHash: vi.fn(() => "mock-hash-twh3"),
@@ -196,6 +198,35 @@ describe("parseCalendarEntry", () => {
     expect(parsed.event.runNumber).toBeUndefined();
     // gather line kept, boilerplate placeholder prose dropped
     expect(parsed.event.description ?? "").not.toMatch(/Regularly scheduled trail placeholder/);
+  });
+
+  it("lets a numbered TH3 trail replace the schedule stub's title", () => {
+    const stub = parseCalendarEntry(
+      {
+        start: "2026-07-05T13:30:00",
+        extendedProps: { type: "schedule", title: "TH3 Regular Trail", kennel: "TH3" },
+        title: "TH3",
+      },
+      SOURCE_URL,
+    )!;
+    expect(stub.event.title).toBe("TH3 Trail");
+
+    // The contract that makes this work, on merge's own rules.
+    const twh3 = { kennelCode: "twh3", shortName: "Tidewater H3", fullName: "Tidewater Hash House Harriers", aliases: ["TH3"] };
+    expect(isReplaceableDefaultTitle(stub.event.title!, twh3)).toBe(true);
+    expect(resolveUpdatedTitle("TH3 Trail #1879", "Tidewater H3 Trail", twh3, 1879, "twh3"))
+      .toBe("Tidewater H3 Trail #1879");
+  });
+
+  it("keeps the other kennels' stub titles", () => {
+    const arr = extractCalendarArray(CALENDAR_HTML)!;
+    const titles = arr
+      .filter((e) => e.extendedProps?.type === "schedule")
+      .map((e) => parseCalendarEntry(e, SOURCE_URL)!.event)
+      .filter((e) => e.kennelTags[0] !== "twh3")
+      .map((e) => e.title);
+    expect(titles.length).toBeGreaterThan(0);
+    expect(titles.every((t) => t?.endsWith(" Regular Trail"))).toBe(true);
   });
 });
 
