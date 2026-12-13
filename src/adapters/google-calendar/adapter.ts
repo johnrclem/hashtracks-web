@@ -497,12 +497,15 @@ function splitVenueMapsLink(location: string): { venue: string; url: string } | 
 }
 
 // Pre-compiled regexes for extractLocationFromDescription.
+// #3517 DST: the start label doubles as the on-after's ("On Start/After:",
+// "On start/ on after:", "On Start & On After:") or follows "Where" ("Where / On Start:").
+const ON_START_LABEL = String.raw`(?:Where[ \t]*/[ \t]*)?On[\s-]?Start(?:[ \t]*(?:[/&+]|and)[ \t]*(?:On[ \t-]*)?After)?`;
 // #742: hash-vernacular labels (De'erections, Direcshits, Where to gather) are synonyms for "Location".
 // Assembled from a list to keep the alternation readable and below SonarCloud's regex-complexity limit.
 const LOCATION_LABEL_TOKENS = [
+  ON_START_LABEL,
   String.raw`WHERE`,
   String.raw`Location`,
-  String.raw`On[\s-]Start`,
   String.raw`Start\s+Address`,
   String.raw`Address`,
   String.raw`Meet(?:ing)?\s*(?:spot|point|at)?`,
@@ -515,9 +518,10 @@ const LOCATION_LABEL_TOKENS = [
 // next line's content (#1129). `(.*)` (NOT `(.+)`) matches the empty-value
 // shape so `extractLocationFromDescription` can discard it explicitly rather
 // than relying on a silent no-match.
+// An emoji may open the line ("🍺 On Start: Academy Garden", #3517).
 const LOCATION_LABEL_RE = new RegExp(
-  String.raw`(?:^|\n)\s*(?:${LOCATION_LABEL_TOKENS.join("|")})[ \t]*:[ \t]*(.*)`,
-  "im",
+  String.raw`(?:^|\n)[^\S\n]*(?:\p{Extended_Pictographic}[^\p{L}\p{N}\n]*)?(?:${LOCATION_LABEL_TOKENS.join("|")})[ \t]*:[ \t]*(.*)`,
+  "imu",
 );
 // Fallback: bare label (with optional trailing colon) on a line by itself,
 // value on the subsequent non-empty line — covers both `WHERE\n<addr>` and
@@ -546,7 +550,8 @@ const REPEATED_LOCATION_LABEL_RE = /^(?:where|location)\s*:\s*/i;
 const PROSE_TAIL_RE = /\s+and\s+[a-z]+ing\b.*$/;
 // "Start is Rothwood Park" / "Starting at Denny park, 100 Dexter Ave N" (#3234,
 // #3401): the venue follows the lead-in.
-const START_LEAD_IN_RE = /^start(?:ing)?\s+(?:is\s+(?:at\s+)?|at\s+)/i;
+// "On Start is outside the gate of Patch Barracks" (#3517 DST) is the same lead-in.
+const START_LEAD_IN_RE = /^(?:on[\s-])?start(?:ing)?\s+(?:is\s+(?:at\s+)?|at\s+)/i;
 // A street line: house number, then text, then a comma ("23110 Fox Hunt Dr, Spring, TX").
 // Coordinates ("30.10, -95.48") fail it: the digits run into a "." not a space.
 const STREET_LINE_RE = /^\d+\s+[^,\n]+,/;
@@ -568,8 +573,11 @@ function streetLineAfter(description: string, venue: string): string | undefined
   if (!next || next.length > LOCATION_MAX_LENGTH || !STREET_LINE_RE.test(next)) return undefined;
   return next;
 }
-// Secondary fallback: "Start:" as location label (lower priority — often contains time, not location)
-const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(.+)/im;
+// Secondary fallback: "Start:" as location label (lower priority — often contains time, not location).
+const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(\S.*)/im;
+// The value can sit on the line below (#3527 LAH3), unless that line has a label of its own
+// ("Start:\nTheme: Red dress"): a colon near its start that isn't a time's or a URL's.
+const LOCATION_START_BELOW_RE = /^[ \t]*Start[ \t]*:[ \t]*\n[ \t]*(?![^\n:]{0,40}:(?![\d/]))(\S.*)/im;
 // Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
 const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}(\s*(?:am|pm))?\s*$/i;
 // #924 Chicagoland: WHERE: lines often contain themed instruction prose
@@ -643,10 +651,16 @@ const EVENT_TYPE_PAREN_RE = /^(?:run|walk|jog|bike|ride|hike)(?:\s*[/&+]\s*(?:ru
 // "(Hangover trail)" with a lowercase t. Title-Case hash names like "(Happy
 // Trail)" / "(Snail Trail)" capitalize "Trail" and must survive as hares.
 const THEME_TRAIL_PAREN_RE = /\btrail$/;
+// #3492 CH4: "CH4 276 (Full moon)", "CH4 # 264 (Full Moon Hash)". Exact, because
+// "Blue Moon" and the like are real hash names.
+const FULL_MOON_PAREN_RE = /^full moon(?: hash)?$/i;
 function isEventTypeOrThemeParen(inner: string): boolean {
   const t = inner.trim();
-  return EVENT_TYPE_PAREN_RE.test(t) || THEME_TRAIL_PAREN_RE.test(t);
+  return EVENT_TYPE_PAREN_RE.test(t) || THEME_TRAIL_PAREN_RE.test(t) || FULL_MOON_PAREN_RE.test(t);
 }
+// #3524 KAW!H3 "Geni D Did(n't)": a lowercase ending in brackets, glued to its word, is
+// part of the word. "Worm Moon(Sweagle)" is glued too, but capitalised: a hare.
+const WORD_ENDING_PAREN_RE = /\p{L}\([\p{Ll}'’]+\)$/u;
 // #1547 ABQ: parenthetical date-range strings like "(Friday 5/22-Monday 5/25)"
 // are multi-day campout date hints, not hare names. M/D digit pair is the
 // reliable signal — real hare names never contain slash-separated date
@@ -897,7 +911,7 @@ export function extractLocationFromDescription(
   if (match && !match[1]?.trim()) match = null;
   if (!match?.[1]) match = LOCATION_BARE_LABEL_RE.exec(description);
   if (!match?.[1] && venueBelowBlankLines) match = LOCATION_BLOCK_RE.exec(description);
-  if (!match?.[1]) match = LOCATION_START_RE.exec(description);
+  if (!match?.[1]) match = LOCATION_START_RE.exec(description) ?? LOCATION_START_BELOW_RE.exec(description);
   if (!match?.[1]) return undefined;
 
   let location = match[1].trim();
@@ -1295,6 +1309,10 @@ interface CalendarSourceConfig {
   skipPatterns?: string[];              // regex strings — skip events whose summary matches
   harePatterns?: string[];              // regex strings to extract hares from descriptions
   runNumberPatterns?: string[];         // regex strings to extract run numbers from descriptions
+  /** #3522 LBH3: every description carries "Run: #2298", while a "#2" in the title
+   *  counts something else ("Furry Run #2"). When true, a `runNumberPatterns` match in
+   *  the description wins over the title's number. */
+  descriptionRunNumberWins?: boolean;
   /** #2349 Stuttgart SH3: regex(es) (capture group = digits) to pull a run
    *  number from the SUMMARY when it omits the `#` ("SH3 871", "SH3 879 Lone
    *  Thrills"). Distinct from `runNumberPatterns` (description-only) — these
@@ -1315,6 +1333,8 @@ interface CalendarSourceConfig {
    *  only when LOCATION is a bare maps URL (kept as `locationUrl`), never strip
    *  the venue from the title, and keep a LOCATION that equals the title. */
   titleLocationFillOnly?: boolean;
+  /** #3528 City of Exeter: with `titleLocationFillOnly`, fill an empty LOCATION too. */
+  titleLocationFillEmpty?: boolean;
   /**
    * ABQ H3 (#3126): read the description's `Type / Length / Friendliness / On After` template
    * lines into trailType, trail length, difficulty, dogFriendly and onAfter. Opt-in, so no
@@ -1674,6 +1694,21 @@ export interface BuildRawEventFromGCalItemOptions {
 // by a title delimiter ("NBH3 #448: …").
 const PROMOTED_HEADER_RUN_RE = /#\s*\d+\s*[:–—-]/;
 
+/** A hare label typed as a question, with its value on the same line (#3502). */
+const QUESTION_HARE_LABEL_RE = /^[ \t]*(Who|Hares?)[ \t]*\?[ \t:]*(?:[-–—][ \t]+)?(?=\S)/im;
+const NAME_LIST_SEPARATOR_RE = /,|&|\band\b/;
+const MAX_HASH_NAME_WORDS = 5;
+
+/**
+ * "Who?" also asks who should come ("Puget Sound H3 members who won't be elsewhere",
+ * "Punani Puri, and hopefully you!"). Every part of a list of hares is a short name.
+ */
+function isNameList(text: string): boolean {
+  const parts = text.split(NAME_LIST_SEPARATOR_RE).map((p) => p.trim()).filter(Boolean);
+  return parts.every((p) =>
+    /^[\p{Lu}\p{N}]/u.test(p) && !/^you\b/i.test(p) && p.split(/\s+/).length <= MAX_HASH_NAME_WORDS);
+}
+
 /** Build a RawEventData from a single Google Calendar event item. Returns null if the item should be skipped. */
 export function buildRawEventFromGCalItem(
   item: GCalEvent,
@@ -1798,6 +1833,12 @@ export function buildRawEventFromGCalItem(
         }
       }
     }
+  }
+  // #3502 Boston Moon writes its labels as questions: "Who? Shits and Ladders". After the
+  // title, because the answer can be the crowd ("DST #710 - AC Squirter", "Who? You!").
+  if (!hares && rawDescription && QUESTION_HARE_LABEL_RE.test(rawDescription)) {
+    const answer = extractHares(rawDescription.replace(QUESTION_HARE_LABEL_RE, "$1: "), compiledHarePatterns);
+    if (answer && looksLikeHareName(answer) && isNameList(answer)) hares = answer;
   }
   const resolved = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns);
   if (!resolved) return null;
@@ -2068,10 +2109,11 @@ export function buildRawEventFromGCalItem(
   // with LOCATION stays in the title: on EWH3 it can be a hare's name.
   // #2910 Isca H3: with `titleLocationFillOnly` the title IS the venue. It only
   // labels a LOCATION that is just a maps link (the link stays as the
-  // locationUrl, so it still drives the pin), and the title is left as it is.
+  // locationUrl, so it still drives the pin) or, with `titleLocationFillEmpty`, an
+  // empty one (#3528 Exeter), and the title is left as it is.
   const titleIsVenue = sourceConfig?.titleLocationFillOnly === true;
   if (compiledTitleLocationPatterns?.length && titleIsVenue) {
-    if (location && URL_PREFIX_RE.test(location)) {
+    if (location ? URL_PREFIX_RE.test(location) : sourceConfig.titleLocationFillEmpty === true) {
       for (const re of compiledTitleLocationPatterns) {
         const candidate = titleLocationCandidate(re.exec(title));
         if (!candidate) continue;
@@ -2118,7 +2160,7 @@ export function buildRawEventFromGCalItem(
   // Trailing "(Hare Name)" parenthetical (common in Boston/many kennels).
   // When hares are already set from description, the parenthetical is left in the title
   // since it may be a subtitle rather than a hare name.
-  const parenMatch = TITLE_TRAILING_PAREN_RE.exec(title);
+  const parenMatch = WORD_ENDING_PAREN_RE.test(title) ? null : TITLE_TRAILING_PAREN_RE.exec(title);
   if (parenMatch) {
     const inner = parenMatch[1].trim();
     // #1547: a parenthetical date-range like "(Friday 5/22-Monday 5/25)" is
@@ -2308,7 +2350,12 @@ export function buildRawEventFromGCalItem(
   // #1761 — a run number promoted from a placeholder summary's description
   // header overrides the cleared placeholder (extractRunNumber returns null
   // for "#?"). Otherwise fall back to the normal summary/description scan.
-  const runNumber = promotedRunNumber ?? extractRunNumber(summary, rawDescription, compiledRunNumberPatterns, compiledSummaryRunNumberPatterns);
+  const labelledRunNumber = sourceConfig?.descriptionRunNumberWins === true && rawDescription && compiledRunNumberPatterns?.length
+    ? extractNumberFromPatterns(rawDescription, compiledRunNumberPatterns)
+    : undefined;
+  const runNumber = promotedRunNumber
+    ?? labelledRunNumber
+    ?? extractRunNumber(summary, rawDescription, compiledRunNumberPatterns, compiledSummaryRunNumberPatterns);
 
   // #1426 — sport-domain title (e.g. "Lansing Crisis Rugby Game") with no
   // hash-confirming signal. Three signals override: runNumber, hares, or
