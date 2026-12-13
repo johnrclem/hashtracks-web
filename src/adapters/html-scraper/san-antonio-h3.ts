@@ -67,12 +67,14 @@ export function parseSanAntonioEvent(row: FeedRow): RawEventData | null {
     kennelTags: [KENNEL_TAG],
     runNumber: trailNumber ? Number(trailNumber[1]) : undefined,
     title: name || theme,
-    startTime: parseBucharestTime(field(row, "time") ?? ""),
-    hares: normalizeHaresField(field(row, "hare")),
-    location: field(row, "location"),
+    // null, not undefined: the feed is the kennel's only source, so an emptied
+    // field must clear the stored value.
+    startTime: parseBucharestTime(field(row, "time") ?? "") ?? null,
+    hares: normalizeHaresField(field(row, "hare")) ?? null,
+    location: field(row, "location") ?? null,
     locationUrl: mapUrl?.startsWith("https://") ? mapUrl : undefined,
-    cost: HASH_CASH_RE.exec(description)?.[1],
-    description: [name && theme && `Theme: ${theme}`, description].filter(Boolean).join("\n") || undefined,
+    cost: HASH_CASH_RE.exec(description)?.[1] ?? null,
+    description: [name && theme && `Theme: ${theme}`, description].filter(Boolean).join("\n") || null,
     sourceUrl: SITE_URL,
   };
 }
@@ -91,7 +93,8 @@ export class SanAntonioH3Adapter implements SourceAdapter {
       if (!Array.isArray(body?.events)) throw new Error("no events list in the response");
       // Past runs stay listed, so an empty feed is a fault, not a quiet month.
       if (body.events.length === 0) throw new Error("the feed is empty");
-      rows = body.events as FeedRow[];
+      // A non-object entry becomes an empty row, which is reported below.
+      rows = body.events.map((entry) => (entry && typeof entry === "object" ? (entry as FeedRow) : {}));
     } catch (err) {
       const message = `SAH3 feed: ${err instanceof Error ? err.message : String(err)}`;
       return { events: [], errors: [message], errorDetails: { fetch: [{ url, message }] } };

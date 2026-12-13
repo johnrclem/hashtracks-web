@@ -61,7 +61,7 @@ describe("parseSanAntonioEvent", () => {
     expect(event).toMatchObject({ title: "Turkey Trot", description: "Theme: Pilgrims\nBring a light" });
   });
 
-  it.each([["6:30PM", "18:30"], ["2:15PM", "14:15"], ["11:00 AM", "11:00"], ["TBD", undefined], ["", undefined]])(
+  it.each([["6:30PM", "18:30"], ["2:15PM", "14:15"], ["11:00 AM", "11:00"], ["TBD", null], ["", null]])(
     "reads the time %j as %j",
     (time, expected) => {
       expect(parseSanAntonioEvent(row({ time }))?.startTime).toBe(expected);
@@ -81,6 +81,16 @@ describe("parseSanAntonioEvent", () => {
     const event = parseSanAntonioEvent(row({ description }));
     expect(event?.description).toBe("HashCash: $5.69\n\nCum enjoy a trot. Questions: [redacted]");
     expect(event?.cost).toBe("$5.69");
+  });
+
+  it("clears a field the kennel has emptied, instead of leaving the old value up", () => {
+    expect(parseSanAntonioEvent(row({ time: "", hare: "TBD", location: "", description: "", theme: "" }))).toMatchObject({
+      startTime: null,
+      hares: null,
+      location: null,
+      cost: null,
+      description: null,
+    });
   });
 
   it("keeps the map link only when it is one", () => {
@@ -126,6 +136,13 @@ describe("SanAntonioH3Adapter.fetch", () => {
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain("bad-1");
     expect(JSON.stringify(result.errors) + JSON.stringify(result.errorDetails)).not.toContain("Secret Name");
+  });
+
+  it("reports an entry that is not an event and keeps the rest", async () => {
+    respond({ events: [null, row({ date: day(5) })] });
+    const result = await run();
+    expect(result.events).toHaveLength(1);
+    expect(result.errors).toHaveLength(1);
   });
 
   it.each([
