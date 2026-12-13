@@ -20,11 +20,12 @@
  * Not here: #96 (deleted in the source), #97 (never in it), and #144, which the
  * API files under "Berlin H3" and prod already shows under berlinh3.
  *
- * PII: a re-scan of every string field for emails and phone numbers (dashed /
- * spaced / parenthesised / 10-digit / 7-digit / international / German) finds 0.
+ * PII: a re-scan of every string field for emails and phone numbers finds 0.
  *
  * Binds to "Berlin H3 Run API". That source is not upcomingOnly, but reconcile
  * looks back only `scrapeDays` (365), and the newest row is older than that.
+ * Don't scrape it with a wider window: the API would overwrite the edits above
+ * and bring #117's address back.
  *
  *   Dry run:  npx tsx scripts/backfill-bh3fm-history.ts
  *   Apply:    BACKFILL_ALLOW_SELF_SIGNED_CERT=1 BACKFILL_APPLY=1 npx tsx scripts/backfill-bh3fm-history.ts
