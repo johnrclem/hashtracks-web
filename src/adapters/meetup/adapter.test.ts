@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents, stripSentencePeriod, extractMeetupDescriptionLocation } from "./adapter";
+import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents, stripSentencePeriod, extractMeetupDescriptionLocation, type ApolloEvent } from "./adapter";
 import { compilePatterns, normalizeDescriptionKey } from "../utils";
 import { SOURCES } from "../../../prisma/seed-data/sources";
 import type { Source } from "@/generated/prisma/client";
@@ -2738,3 +2738,60 @@ describe("apolloEventsToRawEvents — farewell words in a trail theme (#3343)", 
   });
 });
 
+
+describe("apolloEventsToRawEvents — copies left by overlapping series (Paris H3)", () => {
+  const series = { description: "Every 2 weeks on Saturday" } as never;
+  const ev = (id: string, date: string, runNumber: number, hares: string, over: Partial<ApolloEvent> = {}): ApolloEvent => ({
+    __typename: "Event",
+    id,
+    title: `Paris H3 R*n ${runNumber}`,
+    description: `**Paris H3 R*n ${runNumber}|**\n\n**🐰 Hares : ${hares}**\n**💶 Hash Cash: 5 €**`,
+    dateTime: `${date}T14:00:00+01:00`,
+    status: "ACTIVE",
+    eventUrl: `https://www.meetup.com/parish3-schhh/events/${id}/`,
+    series,
+    ...over,
+  });
+  const config = {
+    groupUrlname: "parish3-schhh",
+    kennelTag: "paris-h3",
+    extractRunNumber: true,
+    runNumberPrefix: "R*n",
+    keepRepeatedDescription: true,
+  };
+
+  it("emits one run per Saturday and clears the number a copy repeats", () => {
+    const out = apolloEventsToRawEvents(
+      [
+        ev("317338855", "2026-12-12", 1149, "Baby Cuffs"),
+        ev("317536175", "2026-12-26", 1150, ""),
+        ev("317723267", "2026-12-26", 1145, "Sleeping Booty"),
+        ev("317723268", "2026-12-26", 1144, "Piglet & W2L"),
+        ev("qnblbvykcdbjb", "2027-02-06", 1144, "Piglet & W2L"),
+        ev("znblbvykcdbjb", "2027-02-06", 1145, "Sleeping Booty"),
+      ],
+      {},
+      config,
+    );
+    expect(out.events.map((e) => [e.date, e.runNumber, e.title, e.hares, e.cost])).toEqual([
+      ["2026-12-12", 1149, "Paris H3 R*n 1149", "Baby Cuffs", "5 €"],
+      ["2026-12-26", 1150, "Paris H3 R*n 1150", null, "5 €"],
+      ["2027-02-06", null, undefined, null, "5 €"],
+    ]);
+    expect(out).toMatchObject({ seriesCopiesDropped: 3, seriesCopiesCleared: 1 });
+  });
+
+  it("does not count a cancelled post as another date of the series", () => {
+    // #1150 was posted for 12 Dec, cancelled, and posted again unchanged for 26 Dec.
+    const out = apolloEventsToRawEvents(
+      [
+        ev("317338855", "2026-12-12", 1149, "Baby Cuffs"),
+        ev("317535111", "2026-12-12", 1150, "Gasbag", { status: "CANCELLED" }),
+        ev("317536225", "2026-12-26", 1150, "Gasbag"),
+      ],
+      {},
+      config,
+    );
+    expect(out.events.map((e) => [e.runNumber, e.hares])).toEqual([[1149, "Baby Cuffs"], [1150, "Gasbag"]]);
+  });
+});
