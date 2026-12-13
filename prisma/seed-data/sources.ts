@@ -1717,6 +1717,18 @@ export const SOURCES = [
       },
       kennelCodes: ["bjh3"],
     },
+    // --- San Antonio H3 (#3249) ---
+    // The public JSON feed behind sanantonioh3.com's event list. It keeps past runs.
+    // sah3.com is a parked domain and sah3.org an unfinished site with made-up events.
+    {
+      name: "San Antonio H3 Website Events",
+      url: "https://mc8qc7mip3.execute-api.us-east-1.amazonaws.com/events",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 7,
+      scrapeFreq: "daily",
+      scrapeDays: 365,
+      kennelCodes: ["sah3"],
+    },
     // --- Corpus Christi (1 Google Calendar) ---
     {
       name: "Corpus Christi H3 Calendar",
@@ -3892,6 +3904,29 @@ export const SOURCES = [
         // (Rex Manning Day, anniversaries). Trail events are timed and
         // unaffected.
         includeAllDayEvents: true,
+      },
+      kennelCodes: ["fch3-co"],
+    },
+    // --- Fort Collins H3 hareline (Google Sheets, #3249) ---
+    // The sheet on the kennel site's HareLine page lists runs the calendar never gets.
+    // Below the calendar's trust: its "Location (general)" is often a joke or a town.
+    // Every Saturday is dated up front, hence skipUnplannedRows. A new year's tab is
+    // picked up by its name; the 330-day window stops short of the differently laid out 2025 tab.
+    {
+      name: "Fort Collins H3 Hareline Sheet",
+      url: "https://docs.google.com/spreadsheets/d/1lDv2urqmetpPbRTd9-mIF6JotJYQ_60PNxl4fSyC4kI",
+      type: "GOOGLE_SHEETS" as const,
+      trustLevel: 6,
+      scrapeFreq: "daily",
+      scrapeDays: 330,
+      config: {
+        sheetId: "1lDv2urqmetpPbRTd9-mIF6JotJYQ_60PNxl4fSyC4kI",
+        exportTabs: true,
+        skipUnplannedRows: true,
+        // "Trail Number" holds the number or the name of an unnumbered run.
+        columns: { date: 0, runNumber: 1, title: 1, hares: 2, location: 4, description: 9 },
+        columnHeaders: { location: ["Location (general)"], description: ["Special Notes"] },
+        kennelTagRules: { default: "fch3-co" },
       },
       kennelCodes: ["fch3-co"],
     },

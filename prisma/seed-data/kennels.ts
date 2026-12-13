@@ -2243,7 +2243,7 @@ export const KENNELS: KennelSeed[] = [
     // --- San Antonio ---
     {
       kennelCode: "sah3", shortName: "San Antonio H3", fullName: "San Antonio Hash House Harriers", region: "San Antonio, TX",
-      website: "https://www.sah3.com/",
+      website: "https://sanantonioh3.com/",
       facebookUrl: "https://www.facebook.com/groups/355324508352374",
       scheduleFrequency: "Weekly",
       scheduleNotes: "Seasonal: Fridays 6:30 PM (summer) / Sundays 3:30 PM (winter). $5 trail fee.",
@@ -3159,7 +3159,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "hswtf-h3", shortName: "HSWTF", fullName: "Holy Sh*t! What the F*ck? Hash House Harriers", region: "Bremerton, WA",
-      website: "https://hswtfh3.com", foundedYear: 2012,
+      website: "https://www.hswtfh3.com", foundedYear: 2012,
       scheduleDayOfWeek: "Sunday", scheduleTime: "12:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Every other Sunday. Bremerton/Silverdale/Kitsap area.",
       description: "Biweekly Sunday hash in the Bremerton/Silverdale/Kitsap area. Founded 2012.",

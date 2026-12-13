@@ -208,6 +208,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   RIH3Adapter: ["RIH3 Website Hareline"],
   RenegadeH3Adapter: ["Renegade H3 Website"],
   RiyadhH3Adapter: ["Riyadh H3 Supabase API"],
+  SanAntonioH3Adapter: ["San Antonio H3 Website Events"],
   SDH3Adapter: ["SDH3 Hareline"],
   SFH3Adapter: ["SFH3 MultiHash HTML Hareline"],
   SHITH3Adapter: ["SHITH3 Website"],
