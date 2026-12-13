@@ -1,4 +1,4 @@
-import { inferYearClosestToPublish } from "./year-inference";
+import { inferUpcomingDate, inferYearClosestToPublish } from "./year-inference";
 
 describe("inferYearClosestToPublish", () => {
   it("uses the publish year for a date near the publish date", () => {
@@ -30,5 +30,27 @@ describe("inferYearClosestToPublish preferWeekday", () => {
   });
   it("falls back to the closest year when no candidate matches the weekday", () => {
     expect(inferYearClosestToPublish(4, 12, "2026-11-13T00:00:00Z", 0)).toBe("2026-12-04");
+  });
+});
+
+describe("inferUpcomingDate", () => {
+  const NOW = new Date("2026-12-13T12:00:00Z");
+
+  it.each([
+    { label: "later this month", day: 19, month: 12, weekday: 6, expected: "2026-12-19" },
+    { label: "early next year", day: 3, month: 1, weekday: 0, expected: "2027-01-03" },
+    { label: "ten months ahead", day: 10, month: 10, weekday: 0, expected: "2027-10-10" },
+    { label: "two weeks ago", day: 29, month: 11, weekday: 0, expected: "2026-11-29" },
+  ])("resolves a date $label", ({ day, month, weekday, expected }) => {
+    expect(inferUpcomingDate(day, month, weekday, NOW)).toBe(expected);
+  });
+
+  it("rejects a date whose weekday belongs to another year", () => {
+    expect(inferUpcomingDate(19, 12, 5, NOW)).toBeNull(); // Friday in 2025
+    expect(inferUpcomingDate(19, 12, 0, NOW)).toBeNull(); // Sunday in 2027
+  });
+
+  it("rejects a day that does not exist", () => {
+    expect(inferUpcomingDate(31, 11, 6, NOW)).toBeNull();
   });
 });

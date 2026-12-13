@@ -1,3 +1,5 @@
+import { MS_PER_DAY } from "./utils";
+
 /**
  * Year inference for year-less blog date lines ("Monday 20th July",
  * "Sunday, 7th of June").
@@ -50,4 +52,30 @@ export function inferYearClosestToPublish(
   }
   if (bestUtc === null) return null;
   return new Date(bestUtc).toISOString().slice(0, 10);
+}
+
+/** Middle of the window an upcoming-events page covers: a month back to eleven months ahead. */
+const UPCOMING_WINDOW_MIDPOINT_DAYS = 150;
+
+/**
+ * Resolve a year-less date on a page of upcoming events ("Saturday 19 December").
+ *
+ * The year comes from the window such a page can cover, and the stated weekday
+ * then has to agree. A mismatch means a typo or last year's page still being up,
+ * so it returns null: unlike `preferWeekday` above, it never moves the date to
+ * the year the weekday would fit, which would file the event a year off.
+ *
+ * @param weekday 0 (Sunday) – 6
+ * @returns "YYYY-MM-DD", or null when the date doesn't exist or the weekday disagrees
+ */
+export function inferUpcomingDate(
+  day: number,
+  month: number,
+  weekday: number,
+  now: Date,
+): string | null {
+  const midpoint = new Date(now.getTime() + UPCOMING_WINDOW_MIDPOINT_DAYS * MS_PER_DAY);
+  const date = inferYearClosestToPublish(day, month, midpoint.toISOString());
+  if (!date) return null;
+  return new Date(`${date}T12:00:00Z`).getUTCDay() === weekday ? date : null;
 }

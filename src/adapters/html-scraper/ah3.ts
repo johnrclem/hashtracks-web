@@ -5,14 +5,16 @@
  *   1. /nextrun/   — upcoming events
  *   2. /previous/  — historical/past events
  *
- * DOM-based parsing: each event sits between consecutive `<hr>` elements
- * inside `.entry-content`. Within each section:
- *   - `<p id="NNNN">Title</p>` carries the event title (id is usually the
- *     run number but can be a placeholder like "1" for special events)
+ * Each event sits between consecutive `<hr>` elements inside `.entry-content`.
+ * Within each section:
+ *   - The run name is the first line. Older markup put it in
+ *     `<p id="NNNN">Title</p>` (id is usually the run number but can be a
+ *     placeholder like "1" for special events)
  *   - "Run № NNNN by Hare Name" line carries the authoritative run number
  *     and optional hare(s). Not every event has this line (special events
  *     like pub crawls omit it).
- *   - "Saturday 04 April, 2026 at 14:45 hrs" line — date + time
+ *   - "Saturday 19 December at 14:45h" line — date + time. Until October 2026
+ *     it read "Saturday 04 April, 2026 at 14:45 hrs"; both forms are parsed.
  *   - Bold venue name followed by an address line — location
  *   - Free-text paragraphs between the header and `___good_to_know` — description
  *
@@ -22,8 +24,7 @@
 
 import * as cheerio from "cheerio";
 import type { Cheerio } from "cheerio";
-import type { AnyNode, Element } from "domhandler";
-import * as chrono from "chrono-node";
+import type { AnyNode } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type {
   SourceAdapter,
@@ -33,7 +34,8 @@ import type {
   ParseError,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { fetchHTMLPage, decodeEntities, stripHtmlTags, filterEventsByWindow, chronoParseDate, parse12HourTime, normalizeHaresField } from "../utils";
+import { fetchHTMLPage, decodeEntities, stripHtmlTags, filterEventsByWindow, chronoParseDate, parse12HourTime, normalizeHaresField, WEEKDAY_NAMES } from "../utils";
+import { inferUpcomingDate } from "../year-inference";
 
 // ── Constants ──
 
@@ -48,9 +50,9 @@ const MIN_VALID_RUN_NUMBER = 100;
 /** Match run number and optional hare(s): "Run № 1476 by War 'n Piece & MiaB" */
 const RUN_NUMBER_RE = /Run\s*[№#]\s*(\d{4,5})\s*(?:by\s+(.+))?/i;
 
-/** Match date + time: "Saturday 04 April, 2026 at 14:45 hrs" */
+/** Match date + time: "Saturday 19 December at 14:45h", "Saturday 04 April, 2026 at 14:45 hrs" */
 const DATE_TIME_RE =
-  /(?:Sunday|Saturday|Monday|Tuesday|Wednesday|Thursday|Friday)\s+(\d{1,2}\s+\w+,?\s+\d{4})\s+at\s+(\d{1,2}):(\d{2})\s*hrs/i;
+  /(Sunday|Saturday|Monday|Tuesday|Wednesday|Thursday|Friday)\s+(\d{1,2}\s+\w+(?:,?\s+\d{4})?)\s+at\s+(\d{1,2}):(\d{2})\s*h(?:rs)?\b/i;
 
 /** Block metadata marker — everything after this is structured metadata
  *  (Bag Drop, BeerMeister, Hash Cash, On After) not event description. */
@@ -60,6 +62,33 @@ const GOOD_TO_KNOW_RE = /___good_to_know/i;
  *  editors prepend to the next run's name. Stripped so the event keeps its real
  *  title rather than the banner (#2311). */
 const TEASER_BANNER_RE = /^We Have A Run\b[^–—\-]*[–—-]\s*/i;
+
+/** Heading the site puts on a run that has no hare yet, in place of a name. */
+const HARE_WANTED_RE = /^Are you the hare\b/i;
+
+/** A complete Dutch postcode: "1077 XS" */
+const POSTCODE_RE = /\d{4}\s*[A-Z]{2}/;
+
+/** Resolve the date line to YYYY-MM-DD, or null when the date can't be trusted. */
+function resolveRunDate(weekday: string, dateText: string, now: Date): string | null {
+  const parsed = chronoParseDate(dateText, "en-US", now, { requireCertainDate: true });
+  if (!parsed || /\d{4}$/.test(dateText)) return parsed;
+  const [, month, day] = parsed.split("-").map(Number);
+  return inferUpcomingDate(day, month, WEEKDAY_NAMES[weekday.toUpperCase()], now);
+}
+
+/**
+ * Street address from the line under the venue, which carries the Map button.
+ * The site cuts addresses off at 30 characters, so without a full postcode the
+ * last part of one that long is a fragment ("Stationsplein, Amsterdam, 1382").
+ */
+function parseAddressLine(line: string): string | undefined {
+  const hasPostcode = POSTCODE_RE.test(line);
+  if (!hasPostcode && !/\bMap$/.test(line)) return undefined;
+  const address = line.replace(/Map$/, "").trim();
+  const isCutOff = !hasPostcode && address.length >= 29; // 30 minus a trimmed space
+  return address.replace(isCutOff ? /,[^,]*$/ : /,$/, "") || undefined;
+}
 
 /**
  * The run-name heading line of a block: the first pre-date line that is neither
@@ -83,12 +112,13 @@ function pickHeadingTitle(preDateLines: string[]): string | undefined {
  * Parse a single `<hr>`-delimited section of the .entry-content into
  * RawEventData. Returns null if the section lacks a valid date. Uses the
  * `<p[id]>` element for the title and the `id` attribute as a fallback
- * run number when the "Run №" line is absent.
+ * run number when the "Run №" line is absent. `now` anchors year-less dates.
  */
 export function parseEventSection(
   $section: Cheerio<AnyNode>,
   $: cheerio.CheerioAPI,
   sourceUrl: string,
+  now: Date = new Date(),
 ): RawEventData | null {
   // ── Title from <p id="NNNN"> ──
   // find() only matches descendants; filter() matches the top-level nodes
@@ -97,10 +127,10 @@ export function parseEventSection(
   // (so filter is the fallback).
   let titleP = $section.find("p[id]").first();
   if (titleP.length === 0) titleP = $section.filter("p[id]").first();
-  const title = titleP.length > 0
-    ? decodeEntities(titleP.text()).trim()
-    : undefined;
-  const pId = titleP.length > 0 ? titleP.attr("id") : undefined;
+  // Current markup only has empty `<p id>` anchors, and they belong to the NEXT
+  // run: ignore both their text and their id (#3134).
+  const title = decodeEntities(titleP.text()).trim() || undefined;
+  const pId = title ? titleP.attr("id") : undefined;
 
   // ── Convert section HTML to text with block-boundary newlines ──
   // $section is a cheerio collection of sibling nodes (text + elements).
@@ -109,19 +139,20 @@ export function parseEventSection(
   const sectionHtml = $section.toArray().map((n) => $.html(n)).join("");
   const text = stripHtmlTags(sectionHtml, "\n").replaceAll("\u00a0", " ");
 
-  // Split into lines once; the extractors below are line-anchored. The live
-  // DOM nests each run in wrapping <div>s, so the <hr>-sibling walk
-  // over-collects into the following runs. The first DATE_TIME line marks the
-  // end of THIS block's header — everything the parser binds to this event
-  // (run number, hares, title heading) lives at or above it (#2311).
+  // Split into lines once; the extractors below are line-anchored. A teaser and
+  // the next run can share one <hr> block, so the first DATE_TIME line marks the
+  // end of THIS event's header — everything the parser binds to it (run number,
+  // hares, title heading) lives at or above that line (#2311).
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const dateLineIdx = lines.findIndex((l) => DATE_TIME_RE.test(l));
+  const dtMatch = DATE_TIME_RE.exec(lines[dateLineIdx] ?? "");
+  if (!dtMatch) return null;
 
   // ── Run number + hares from the "Run №" line that PRECEDES this block's
   // date. Scoping to the pre-date lines stops a teaser block (its own date +
   // venue but NO "Run №") from borrowing the next block's run number + hares
   // out of the over-collected section text (#2311).
-  const preDateLines = dateLineIdx >= 0 ? lines.slice(0, dateLineIdx) : lines;
+  const preDateLines = lines.slice(0, dateLineIdx);
   const runMatch = RUN_NUMBER_RE.exec(preDateLines.join("\n"));
   let runNumber: number | undefined;
   let hares: string | undefined;
@@ -145,45 +176,19 @@ export function parseEventSection(
   }
 
   // ── Date + time ──
-  const dtMatch = DATE_TIME_RE.exec(text);
-  if (!dtMatch) return null;
-
-  const dateStr = dtMatch[1];
-  const hours = dtMatch[2];
-  const minutes = dtMatch[3];
-
-  const parsed = chrono.en.parse(dateStr);
-  if (parsed.length === 0) return null;
-  const result = parsed[0].start;
-  const year = result.get("year");
-  const month = result.get("month");
-  const day = result.get("day");
-  if (year == null || month == null || day == null) return null;
-
-  const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const [, weekday, dateText, hours, minutes] = dtMatch;
+  const date = resolveRunDate(weekday, dateText, now);
+  if (!date) return null;
   const startTime = `${hours.padStart(2, "0")}:${minutes}`;
 
   // ── Location: first bold text after the date line ──
   let location: string | undefined;
-  let locationStreet: string | undefined;
-
-  if (dateLineIdx >= 0) {
-    const venueLine = lines[dateLineIdx + 1];
-    if (venueLine && !/Map\s*$/.test(venueLine) && !/Let us know/.test(venueLine)) {
-      location = venueLine
-        .replace(/Map\s*$/, "")
-        .trim();
-      if (/^somewhere$/i.test(location)) {
-        location = undefined;
-      }
-    }
-    const addressLine = lines[dateLineIdx + 2];
-    if (addressLine && /\d{4}\s*[A-Z]{2}/.test(addressLine)) {
-      locationStreet = addressLine
-        .replace(/Map\s*$/, "")
-        .trim();
-    }
+  const venueLine = lines[dateLineIdx + 1];
+  if (venueLine && !/Map$/.test(venueLine) && !/Let us know/.test(venueLine)) {
+    // "Leiden Somewhere" → "Leiden"; a bare "somewhere" is no venue at all.
+    location = venueLine.replace(/\bsomewhere$/i, "").trim() || undefined;
   }
+  const locationStreet = parseAddressLine(lines[dateLineIdx + 2] ?? "");
 
   // ── Description: text between the event header and ___good_to_know ──
   // Start scanning from dateLineIdx + 1 (after the date line) and filter
@@ -192,63 +197,54 @@ export function parseEventSection(
   // ___good_to_know marker. The +3 hard-coded offset from the prior
   // version was too aggressive — it skipped the description start when
   // the address line was absent.
-  let description: string | undefined;
   const goodToKnowIdx = lines.findIndex((l) => GOOD_TO_KNOW_RE.test(l));
-  const descStartIdx = dateLineIdx >= 0 ? dateLineIdx + 1 : -1;
-  if (descStartIdx > 0) {
-    // Bound the description at the next block boundary too — the next run's
-    // "Run №" or date line — so an over-collected section doesn't fold the
-    // following events' prose into this one's description (#2311). The next run's
-    // HEADING sits one line ABOVE its "Run №" line, so also stop at `nextRunIdx
-    // - 1` to keep that heading ("Bubbles & Beers") out of this description
-    // (CodeRabbit review).
-    const nextRunIdx = lines.findIndex((l, i) => i > descStartIdx && RUN_NUMBER_RE.test(l));
-    const nextRunHeadingIdx = nextRunIdx > descStartIdx ? nextRunIdx - 1 : -1;
-    const nextDateIdx = lines.findIndex((l, i) => i > descStartIdx && DATE_TIME_RE.test(l));
-    const bounds = [goodToKnowIdx, nextRunHeadingIdx, nextRunIdx, nextDateIdx].filter(
-      (x) => x > descStartIdx,
-    );
-    const descEndIdx = bounds.length > 0 ? Math.min(...bounds) : lines.length;
-    const descLines = lines.slice(descStartIdx, descEndIdx).filter((l) => {
-      // Skip venue name (already captured as location)
-      if (location && l === location) return false;
-      // Skip address line (already captured as locationStreet)
-      if (/^\d{4}\s*[A-Z]{2}/.test(l)) return false;
-      if (locationStreet && l.includes(locationStreet)) return false;
-      // Skip plus-codes (e.g. "9M5R+65, Amsterdam, 1077 XS")
-      if (/^[A-Z0-9]{4}\+[A-Z0-9]+/.test(l)) return false;
-      // Skip non-description noise
-      if (/^Let us know/i.test(l)) return false;
-      if (/^WhatsApp$/i.test(l)) return false;
-      if (/^RSVP$/i.test(l)) return false;
-      if (/^Map$/i.test(l)) return false;
-      if (/^Contact\b/i.test(l)) return false;
-      if (/^somewhere$/i.test(l)) return false;
-      if (/^–\s*$/.test(l)) return false;
-      if (l.length < 3) return false;
-      return true;
-    });
-    const descText = descLines.join("\n").trim();
-    if (descText.length > 5) {
-      description = descText;
-    }
-  }
+  const descStartIdx = dateLineIdx + 1;
+  // Bound the description at the next block boundary too — the next run's
+  // "Run №" or date line — so an over-collected section doesn't fold the
+  // following events' prose into this one's description (#2311). The next run's
+  // HEADING sits one line ABOVE its "Run №" line, so also stop at `nextRunIdx
+  // - 1` to keep that heading ("Bubbles & Beers") out of this description
+  // (CodeRabbit review).
+  const nextRunIdx = lines.findIndex((l, i) => i > descStartIdx && RUN_NUMBER_RE.test(l));
+  const nextRunHeadingIdx = nextRunIdx > descStartIdx ? nextRunIdx - 1 : -1;
+  const nextDateIdx = lines.findIndex((l, i) => i > descStartIdx && DATE_TIME_RE.test(l));
+  const bounds = [goodToKnowIdx, nextRunHeadingIdx, nextRunIdx, nextDateIdx].filter(
+    (x) => x > descStartIdx,
+  );
+  const descEndIdx = bounds.length > 0 ? Math.min(...bounds) : lines.length;
+  const descLines = lines.slice(descStartIdx, descEndIdx).filter((l) => {
+    // Skip venue name (already captured as location)
+    if (location && l === venueLine) return false;
+    // Skip address line (already captured as locationStreet)
+    if (/^\d{4}\s*[A-Z]{2}/.test(l)) return false;
+    if (locationStreet && l.includes(locationStreet)) return false;
+    // Skip plus-codes (e.g. "9M5R+65, Amsterdam, 1077 XS")
+    if (/^[A-Z0-9]{4}\+[A-Z0-9]+/.test(l)) return false;
+    // Skip non-description noise
+    if (/^Let us know/i.test(l)) return false;
+    if (/^WhatsApp(?: Harrier Central)?$/i.test(l)) return false;
+    if (/^get Harrier Central\b/i.test(l)) return false;
+    if (/^RSVP$/i.test(l)) return false;
+    if (/^Map$/i.test(l)) return false;
+    if (/^Contact\b/i.test(l)) return false;
+    if (/^somewhere$/i.test(l)) return false;
+    if (/^–\s*$/.test(l)) return false;
+    if (l.length < 3) return false;
+    return true;
+  });
+  const descText = descLines.join("\n").trim();
+  const description = descText.length > 5 ? descText : undefined;
 
   // ── Build event title ──
   // Prefer the <p id> title (legacy markup); fall back to the block's heading
-  // line (current markup omits <p id>). Strip the imminent-run teaser banner so
-  // the title is the run name, not "We Have A Run Tomorrow – …" (#2311).
+  // line (current markup leaves <p id> empty). Strip the imminent-run teaser
+  // banner so the title is the run name, not "We Have A Run Tomorrow – …" (#2311).
   const rawTitle = title ?? pickHeadingTitle(preDateLines);
-  const cleanTitle = rawTitle
+  const isHareWanted = runNumber != null && HARE_WANTED_RE.test(rawTitle ?? "");
+  const cleanTitle = rawTitle && !isHareWanted
     ? rawTitle.replace(TEASER_BANNER_RE, "").trim() || rawTitle
     : undefined;
-  const eventTitle = cleanTitle
-    ? runNumber
-      ? `AH3 #${runNumber} — ${cleanTitle}`
-      : cleanTitle
-    : runNumber
-      ? `AH3 #${runNumber}`
-      : undefined;
+  const eventTitle = [runNumber && `AH3 #${runNumber}`, cleanTitle].filter(Boolean).join(" — ");
 
   if (!eventTitle) return null;
 
@@ -269,10 +265,12 @@ export function parseEventSection(
 /**
  * Extract all events from a page's DOM by splitting on `<hr>` elements.
  * Each `<hr>` marks the boundary between events in the .entry-content.
+ * A block that is clearly a run but can't be read is reported, never skipped.
  */
 export function extractEventsFromDOM(
   $: cheerio.CheerioAPI,
   sourceUrl: string,
+  now: Date = new Date(),
 ): { events: RawEventData[]; errors: ParseError[] } {
   const events: RawEventData[] = [];
   const errors: ParseError[] = [];
@@ -282,39 +280,28 @@ export function extractEventsFromDOM(
   // Remove <style> blocks that leak CSS rules into .text()
   content.find("style").remove();
 
-  // Split content into sections by <hr>. We wrap each section's content
-  // between consecutive <hr> elements into a virtual container for parsing.
-  const hrs = content.find("hr").toArray();
-  if (hrs.length === 0) return { events, errors };
+  // Split the HTML, not the DOM: the page never closes a run's <div>s, so in
+  // the DOM each run is nested inside the one above it.
+  const blocks = (content.html() ?? "").split(/<hr\b[^>]*>/i).slice(1);
 
-  for (let i = 0; i < hrs.length; i++) {
+  for (const [row, block] of blocks.entries()) {
     try {
-      // Collect all sibling nodes between this <hr> and the next (or end)
-      const sectionNodes: AnyNode[] = [];
-      let node: AnyNode | null = (hrs[i] as Element).nextSibling;
-      const nextHr = i + 1 < hrs.length ? hrs[i + 1] : null;
-      while (node && node !== nextHr) {
-        sectionNodes.push(node);
-        node = node.nextSibling;
+      const $block = cheerio.load(block);
+      const event = parseEventSection($block("body"), $block, sourceUrl, now);
+      if (event) {
+        events.push(event);
+        continue;
       }
-      if (sectionNodes.length === 0) continue;
-
-      // Wrap in a cheerio object for querying
-      const $section = $(sectionNodes);
-      const event = parseEventSection($section, $, sourceUrl);
-      if (event) events.push(event);
+      const text = stripHtmlTags(block);
+      if (RUN_NUMBER_RE.test(text) || DATE_TIME_RE.test(text)) {
+        // No rawText: it would send the block to AI recovery, which would guess
+        // the date that was just rejected.
+        errors.push({ row, error: `Can't read the run "${text.slice(0, 160)}"` });
+      }
     } catch (err) {
-      // Include the section's outer HTML in the error so the AI parse-recovery
+      // Include the section's HTML in the error so the AI parse-recovery
       // pipeline can attempt re-extraction from the raw source material.
-      const nextNode = (hrs[i] as Element | undefined)?.nextSibling;
-      const sectionSnippet = nextNode
-        ? ($.html(nextNode as AnyNode)?.slice(0, 2000) ?? "")
-        : "";
-      errors.push({
-        row: i,
-        error: String(err),
-        rawText: sectionSnippet || `Section ${i} after <hr>`,
-      });
+      errors.push({ row, error: String(err), rawText: block.slice(0, 2000) });
     }
   }
 
@@ -462,6 +449,14 @@ export class AH3Adapter implements SourceAdapter {
       (errorDetails.parse ??= []).push(
         ...upcomingErrors.map((e) => ({ ...e, section: "upcoming" })),
       );
+    }
+    // The /previous/ tiles alone make a scrape look healthy, and reconcile then
+    // cancels every stored upcoming run. Only an entry in errors[] stops it (#3134).
+    // The prefix is deliberate: scrape.ts clears errors that start with an
+    // AI-recovered parse error, and a recovered run would have a guessed year.
+    allErrors.push(...upcomingErrors.map((e) => `Upcoming page: ${e.error}`));
+    if (upcomingEvents.length === 0 && upcomingErrors.length === 0) {
+      allErrors.push(`Upcoming page: no upcoming runs found at ${upcomingUrl}`);
     }
 
     // ── 2. Fetch previous page ──
