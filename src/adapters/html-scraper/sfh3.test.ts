@@ -760,9 +760,9 @@ describe("parseSFH3DetailPage — run fields (#3130–#3133)", () => {
 });
 
 describe("parseSFH3DetailPage — contacts MultiHash hides from bots (#3465)", () => {
-  /** The site's own encoding: `Base64.strict_encode64(encode_uri_component(html))`. */
+  /** As the site sends it: the link's markup as is ("PGEg…" is `<a `), with only other scripts' letters percent-encoded. */
   const obfusc = (html: string) =>
-    `<span data-controller="obfusc">${Buffer.from(encodeURI(html)).toString("base64")}</span>`;
+    `<span data-controller="obfusc">${btoa(html.replace(/[^ -~]/g, encodeURIComponent))}</span>`;
   const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
   it("shows the hare's email and phone as the page does", () => {
