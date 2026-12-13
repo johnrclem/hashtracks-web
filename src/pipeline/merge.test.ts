@@ -6224,6 +6224,122 @@ describe("linkMultiDaySeries (#1560)", () => {
   });
 });
 
+// Every day of a Hash Rego weekend carries the whole weekend's text, so the
+// venue-weekend guess fired on each later day too: Party Gras 2027 ran 19-21 Feb,
+// but its Day 2 (Sat) and Day 3 (Sun) were stored as ending on Tuesday the 23rd.
+describe("end dates on the days of a series", () => {
+  const WEEKEND_TEXT = "Campout weekend! Friday prelube, Saturday trail, Sunday hangover trail.";
+
+  /** Saturday, Day 2 of a weekend, already stored with the weekend's text. */
+  const storedDay2 = (overrides: Record<string, unknown> = {}) => ({
+    ...buildCanonicalEventRow("evt_sat"),
+    date: new Date("2027-02-20T12:00:00Z"),
+    title: "Party Gras! 2027 (Day 2)",
+    description: WEEKEND_TEXT,
+    parentEventId: "evt_fri",
+    ...overrides,
+  });
+  const day2Raw = (overrides: Partial<RawEventData> = {}) =>
+    buildRawEvent({ date: "2027-02-20", title: "Party Gras! 2027 (Day 2)", description: WEEKEND_TEXT, runNumber: undefined, ...overrides });
+
+  /** Merge one raw onto `stored` and return the `data` of the update that wrote it. */
+  async function mergeOnto(stored: Record<string, unknown>, raw: RawEventData): Promise<Record<string, unknown>> {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([stored] as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_sat"));
+    await processRawEvents("src_1", [raw]);
+    expect(mockEventCreate).not.toHaveBeenCalled();
+    return Object.assign({}, ...mockEventUpdate.mock.calls.map(([args]) => args.data));
+  }
+
+  it("doesn't guess an end for a later day when its series updates it", async () => {
+    const data = await mergeOnto(storedDay2(), day2Raw({ seriesId: "party-gras-2027" }));
+    expect(data.endDate ?? null).toBeNull();
+  });
+
+  it("doesn't guess one when another source, which knows no series, updates it", async () => {
+    const data = await mergeOnto(storedDay2(), day2Raw({ description: undefined }));
+    expect(data.endDate ?? null).toBeNull();
+  });
+
+  it("doesn't guess one from a lower-trust source", async () => {
+    const data = await mergeOnto(storedDay2({ trustLevel: 8 }), day2Raw({ description: undefined, cost: "$5" }));
+    expect(data).toHaveProperty("cost", "$5");
+    expect(data.endDate ?? null).toBeNull();
+  });
+
+  it("drops the guess a per-day post brings with it, and clears one already stored (NashHash26)", async () => {
+    // No seriesId: the same-title linker made this row a child, so sanitizeRawFields
+    // still turns the post's text into an end date.
+    const data = await mergeOnto(storedDay2({ endDate: new Date("2027-02-23T12:00:00Z") }), day2Raw());
+    expect(data).toHaveProperty("endDate", null);
+  });
+
+  it("doesn't take an end date from a lower-trust per-day post either", async () => {
+    const data = await mergeOnto(storedDay2({ trustLevel: 8 }), day2Raw({ cost: "$5" }));
+    expect(data).toHaveProperty("cost", "$5");
+    expect(data).not.toHaveProperty("endDate");
+  });
+
+  it("keeps the end date of a child row that is now its series' first day", async () => {
+    const data = await mergeOnto(storedDay2(), day2Raw({ seriesId: "party-gras-2027", seriesParent: true, endDate: "2027-02-22" }));
+    expect(data.endDate).toEqual(new Date("2027-02-22T12:00:00Z"));
+  });
+
+  it("still guesses the end for a first day whose source names no parent (Bangkok Bikers)", async () => {
+    const data = await mergeOnto(storedDay2({ parentEventId: null, isSeriesParent: true }), day2Raw({ seriesId: "bhhb-weekend-1" }));
+    expect(data.endDate).toEqual(new Date("2027-02-21T12:00:00Z"));
+  });
+
+  it("still guesses the end of a one-row weekend", async () => {
+    const data = await mergeOnto(storedDay2({ parentEventId: null }), day2Raw({ description: undefined }));
+    expect(data.endDate).toEqual(new Date("2027-02-21T12:00:00Z"));
+  });
+
+  it("clears an end date when linking a row to its series parent", async () => {
+    primeFreshCreate(["evt_fri", "evt_sat"], [
+      { id: "evt_fri", status: "CONFIRMED" },
+      { id: "evt_sat", status: "CONFIRMED" },
+    ]);
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2027-02-19", seriesId: "party-gras-2027", seriesParent: true, endDate: "2027-02-21" }),
+      buildRawEvent({ date: "2027-02-20", seriesId: "party-gras-2027" }),
+    ]);
+    expect(prisma.event.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["evt_sat"] } },
+      data: { parentEventId: "evt_fri", isSeriesParent: false, endDate: null },
+    });
+  });
+
+  it("gives the range back to a first day that was a child for a while", async () => {
+    // A Thursday was added and then removed, so Friday went parent, child, parent.
+    // Both raws are unchanged from the first scrape: only the linker writes here.
+    mockFingerprint.mockReturnValueOnce("fp_fri").mockReturnValueOnce("fp_sat");
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValueOnce([
+      { id: "raw_fri", fingerprint: "fp_fri", processed: true, eventId: "evt_fri" },
+      { id: "raw_sat", fingerprint: "fp_sat", processed: true, eventId: "evt_sat" },
+    ] as never);
+    const rows = [
+      { ...buildCanonicalEventRow("evt_fri"), date: new Date("2027-02-19T12:00:00Z") },
+      { ...buildCanonicalEventRow("evt_sat"), date: new Date("2027-02-20T12:00:00Z") },
+    ];
+    mockEventFindMany.mockImplementation((async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in ? rows : []) as never);
+
+    const result = await processRawEvents("src_1", [
+      buildRawEvent({ date: "2027-02-19", seriesId: "party-gras-2027", seriesParent: true, endDate: "2027-02-21" }),
+      buildRawEvent({ date: "2027-02-20", seriesId: "party-gras-2027" }),
+    ]);
+
+    expect(result.skipped).toBe(2);
+    // Only an empty range is filled: a stored one may come from a higher-trust source.
+    expect(prisma.event.updateMany).toHaveBeenCalledWith({
+      where: { id: "evt_fri", endDate: null },
+      data: { endDate: new Date("2027-02-21T12:00:00Z") },
+    });
+  });
+});
+
 // Builds the EventRow shape EVENT_CACHE_SELECT returns from the same-sourceUrl
 // correction probe (#1613 / #1648). Date defaults to MarinH3's pre-correction
 // date so the +14d shape is the natural call site. Hoisted to module scope
