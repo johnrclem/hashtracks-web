@@ -45,6 +45,9 @@ const KENNEL_TAG = "ah3-nl";
  *  placeholders (e.g. id="1" for special events), not real run numbers. */
 const MIN_VALID_RUN_NUMBER = 100;
 
+/** The site cuts street addresses off at this many characters. */
+const SITE_ADDRESS_LIMIT = 30;
+
 // ── Regex patterns ──
 
 /** Match run number and optional hare(s): "Run № 1476 by War 'n Piece & MiaB" */
@@ -79,14 +82,14 @@ function resolveRunDate(weekday: string, dateText: string, now: Date): string | 
 
 /**
  * Street address from the line under the venue, which carries the Map button.
- * The site cuts addresses off at 30 characters, so without a full postcode the
- * last part of one that long is a fragment ("Stationsplein, Amsterdam, 1382").
+ * Without a full postcode, the last part of an address that reaches the site's
+ * limit is a fragment ("Stationsplein, Amsterdam, 1382").
  */
 function parseAddressLine(line: string): string | undefined {
   const hasPostcode = POSTCODE_RE.test(line);
   if (!hasPostcode && !/\bMap$/.test(line)) return undefined;
   const address = line.replace(/Map$/, "").trim();
-  const isCutOff = !hasPostcode && address.length >= 29; // 30 minus a trimmed space
+  const isCutOff = !hasPostcode && address.length >= SITE_ADDRESS_LIMIT - 1; // - 1: a trailing space is trimmed
   return address.replace(isCutOff ? /,[^,]*$/ : /,$/, "") || undefined;
 }
 
@@ -282,7 +285,7 @@ export function extractEventsFromDOM(
 
   // Split the HTML, not the DOM: the page never closes a run's <div>s, so in
   // the DOM each run is nested inside the one above it.
-  const blocks = (content.html() ?? "").split(/<hr\b[^>]*>/i).slice(1);
+  const blocks = (content.html() ?? "").split(/<hr\b[^>]*>/i);
 
   for (const [row, block] of blocks.entries()) {
     try {

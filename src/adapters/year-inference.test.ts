@@ -41,8 +41,14 @@ describe("inferUpcomingDate", () => {
     { label: "early next year", day: 3, month: 1, weekday: 0, expected: "2027-01-03" },
     { label: "ten months ahead", day: 10, month: 10, weekday: 0, expected: "2027-10-10" },
     { label: "two weeks ago", day: 29, month: 11, weekday: 0, expected: "2026-11-29" },
+    { label: "on the earliest day of the window", day: 11, month: 11, weekday: 3, expected: "2026-11-11" },
+    { label: "on the latest day of the window", day: 10, month: 11, weekday: 3, expected: "2027-11-10" },
   ])("resolves a date $label", ({ day, month, weekday, expected }) => {
     expect(inferUpcomingDate(day, month, weekday, NOW)).toBe(expected);
+  });
+
+  it("resolves a leap day", () => {
+    expect(inferUpcomingDate(29, 2, 2, new Date("2027-12-13T12:00:00Z"))).toBe("2028-02-29");
   });
 
   it("rejects a date whose weekday belongs to another year", () => {

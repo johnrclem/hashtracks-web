@@ -364,6 +364,11 @@ describe("extractEventsFromDOM — year-less markup (#3134)", () => {
     ]);
   });
 
+  it("reads a run placed above the first <hr>", () => {
+    const { events } = parseLive(LIVE_HTML.replace(/<hr[^>]*>/, ""));
+    expect(events.map((e) => e.runNumber)).toEqual([1504, 1506, undefined, 1515]);
+  });
+
   it("keeps a run that has just been held in its own year", () => {
     const { events } = parseLive(LIVE_HTML, new Date("2027-01-05T12:00:00Z"));
     expect(events.slice(0, 2).map((e) => e.date)).toEqual(["2026-12-19", "2027-01-03"]);
