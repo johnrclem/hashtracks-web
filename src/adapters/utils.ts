@@ -966,11 +966,12 @@ export function hasPlaceholderRunNumber(text: string | undefined): boolean {
 
 // Split into narrow patterns to stay under SonarCloud's per-regex complexity
 // budget (S5856). `(?:venue[\s-]+)?` on the TBC branch lets "venue TBC" /
-// "venue TBD" / "venue TBA" pass through (#1222 Capital H3). The
+// "venue TBD" / "venue TBA" pass through (#1222 Capital H3). Dotted "T.B.D." /
+// "T.B.A" count too (#3247 Melbourne City H3, Norfolk H3, West of England). The
 // `hares?\s+needed` / `needs?\s+(?:a\s+)?hares?` branches share the same
 // `[\s\S]*` tail so they're folded into a single anchored regex via
 // alternation and a single tail.
-const PLACEHOLDER_TBD_RE = /^(?:venue[\s-]+)?(?:tbd|tba|tbc)$/i;
+const PLACEHOLDER_TBD_RE = /^(?:venue[\s-]+)?(?:tb[dac]|t\.b\.[dac]\.?)$/i;
 const PLACEHOLDER_OTHER_RE =
   /^(?:n\/a|none|null|needed|required|registration|sign[\s\-_]*up!?|volunteer|vacant|\?{1,3})$/i;
 // "Hare(s) required(!?)" / "Hare(s) wanted" added in WS6 (#1521/#1523) —

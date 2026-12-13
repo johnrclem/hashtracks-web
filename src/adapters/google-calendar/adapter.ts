@@ -675,8 +675,9 @@ const LOCATION_QUALIFIER_PAREN_RE = /\b(?:location|parking)\b/i;
 // #3353 COH3: "Campout! (Trail #130-131 )" only numbers the runs, so it leaves the title.
 const RUN_NUMBERS_ONLY_PAREN_RE = /^(?:(?:trail|run|hash)s?\s+)?#\s*\d+(?:\s*[-–&,]\s*\d+)*$/i;
 // A "#N" never names a hare. A theme that carries one, "(Brewery Tour - District #1)" or
-// "(Joint Run with KFMH3 #505)", stays in the title.
-const RUN_NUMBER_PAREN_RE = /#\s*\d/;
+// "(Joint Run with KFMH3 #505)", stays in the title. So does a bare run label without the
+// "#": "(Trail 1382)", "(Run 188)" (#3247).
+const RUN_NUMBER_PAREN_RE = /#\s*\d|^(?:trail|run|hash)\s+\d+$/i;
 const MAX_HARE_PAREN_LENGTH = 40;
 
 /**
@@ -1366,6 +1367,8 @@ interface CalendarSourceConfig {
    * (matches the rest of the adapter's pattern fields). Used for kennels
    * that wrap titles in fixed delimiters that aren't real title content
    * (#1189 Eugene H3: leading "🌲" and trailing "🍺 6:69 pm- Location TBD").
+   * A trailing parenthetical that one of these removes is never read as the
+   * hare (#3247 Melbourne City H3: "City Hash House Harriers (Melbourne)").
    */
   titleStripPatterns?: string[];
   descriptionSuffix?: string;           // appended to every event description
@@ -2169,7 +2172,10 @@ export function buildRawEventFromGCalItem(
     // Event-type tags ("(Run/Walk)", #2000 DH4) and theme suffixes ending in
     // "trail" ("(Hangover trail)", #2008 PGH) are stripped from the title like
     // instructional parentheticals — never promoted to hares.
+    // #3247: so is one the source's own titleStripPatterns remove. The pattern must
+    // match the parenthetical itself, not a longer tail that happens to end in one.
     const isInstructional =
+      compiledTitleStripPatterns?.some((re) => parenMatch[0].replace(re, "").trim() === "") ||
       inner.length > MAX_HARE_PAREN_LENGTH ||
       INSTRUCTIONAL_PAREN_RE.test(inner) ||
       DATE_RANGE_PAREN_RE.test(inner) ||

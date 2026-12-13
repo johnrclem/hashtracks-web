@@ -6883,6 +6883,35 @@ export const SOURCES = [
       ],
     },
     {
+      // Melbourne City H3's own calendar, embedded on melctyhhh.net/next-run (#3247);
+      // the Meetup above stopped carrying its runs after 23 Jul 2026. The calendar
+      // also lists other Melbourne groups and run clubs, hence the strict routing.
+      // The 5km beer runs and the themed runs share the City Hash run sequence.
+      name: "Melbourne City H3 Google Calendar",
+      url: "melctyhhh@gmail.com",
+      type: "GOOGLE_CALENDAR" as const,
+      trustLevel: 6, // below the Meetup (7): fill gaps on runs it also listed, whose titles and write-ups are richer
+      scrapeFreq: "daily",
+      scrapeDays: 365,
+      config: {
+        kennelPatterns: [
+          [String.raw`\bCity\s+Hash\b|^Run\s+\d+,\s*5km\s+beer\s+run\b`, "melbourne-city-h3"],
+          [String.raw`^(?:12\s+Pubs\b|Race\s+the\s+Tram\b|Run\s+Like\s+a\s+Pirate\b|Mid-?Winter\s+Run\b|Beer\s+Mile\b)`, "melbourne-city-h3"],
+        ],
+        strictKennelRouting: true,
+        futureHorizonDays: 90, // recurring "Run xxx … T.B.D." placeholders start about 4 months out
+        timezone: "Australia/Melbourne",
+        summaryRunNumberPatterns: [String.raw`^(?:City\s+Hash\s+)?Run\s+(\d{2,4})\b`, String.raw`\(Run\s+(\d{2,4})\)`],
+        titleStripPatterns: [
+          String.raw`^Run\s+(?:\d{2,4}|x+),\s*`,
+          String.raw`\s*\(Melbourne\)$`,
+          String.raw`\s*\(Run\s+\d{2,4}\)$`,
+          "^City Hash House Harriers$", // only the kennel's name: let merge write "… Trail #N"
+        ],
+      },
+      kennelCodes: ["melbourne-city-h3"],
+    },
+    {
       // Melbourne Full Moon H3's own Google Site (#3247); the Meetup above never
       // carried its runs. The home page has the next run; "Write Up of Recent
       // Runs" (/last-run) has every run back to Apr 2019, hence the wide window.

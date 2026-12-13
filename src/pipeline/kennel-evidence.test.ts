@@ -66,7 +66,7 @@ describe("refreshScheduleOnlyFlags", () => {
     const trimmed = `regexp_replace(r."rawData"->>'hares', '^[[:space:]]+|[[:space:]]+$', '', 'g')`;
     expect(sql).toContain(`COALESCE(${trimmed}, '') = ''`);
     // One case-insensitive anchored pattern per isPlaceholderText regex (src/adapters/utils.ts).
-    expect(sql).toContain(`${trimmed} ~* '^(venue[[:space:]-]+)?(tbd|tba|tbc)$'`);
+    expect(sql).toContain(`${trimmed} ~* '^(venue[[:space:]-]+)?(tb[dac]|t[.]b[.][dac][.]?)$'`);
     expect(sql).toContain(
       `${trimmed} ~* '^(n/a|none|null|needed|required|registration|sign[[:space:]_-]*up!?|volunteer|vacant|[?]{1,3})$'`,
     );

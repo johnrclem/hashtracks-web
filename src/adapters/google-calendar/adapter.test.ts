@@ -607,6 +607,54 @@ describe("Voodoo H3 — bare 'by' hare suffix stripped from title (#2442)", () =
   });
 });
 
+// ── #3247 Melbourne City H3 — a parenthetical the source strips is never the hare ──
+
+describe("Melbourne City H3 — decoration parentheticals are not hares (#3247)", () => {
+  const { config, compiled } = seedGCal("Melbourne City H3 Google Calendar");
+  const build = (summary: string, location = "Huzzah, Glen Iris", opts = compiled) =>
+    buildRawEventFromGCalItem(
+      { summary, location, start: { dateTime: "2026-12-17T18:30:00+11:00" }, status: "confirmed" },
+      config,
+      opts,
+    );
+
+  it.each([
+    ["Run 178, City Hash House Harriers (Melbourne)", "", 178], // merge writes "… Trail #178"
+    ["Race the Tram, 5th annual (Run 188)", "Race the Tram, 5th annual", 188],
+    ["City Hash Run 134", "City Hash Run 134", 134],
+  ])("%s has no hare", (summary, title, runNumber) => {
+    const result = build(summary);
+    expect(result?.hares).toBeUndefined();
+    expect(result).toMatchObject({ title, runNumber, kennelTags: ["melbourne-city-h3"] });
+  });
+
+  it("still reads a real hare in the same spot", () => {
+    expect(build("Run 175, City Hash House Harriers (GooseHole)")).toMatchObject({
+      hares: "GooseHole", runNumber: 175, location: "Huzzah, Glen Iris",
+    });
+  });
+
+  it("drops a dotted T.B.D. venue", () => {
+    expect(build("Run 175, City Hash House Harriers (GooseHole)", "T.B.D.")?.location).toBeUndefined();
+  });
+
+  it("leaves a bare run label in the title when the source has no strip for it", () => {
+    const memphis = seedGCal("Memphis H3 Google Calendar");
+    const result = buildRawEventFromGCalItem(
+      { summary: "Anything But a Vessel Hash (Trail 1382)", start: { dateTime: "2026-07-11T14:00:00-05:00" }, status: "confirmed" },
+      memphis.config,
+      memphis.compiled,
+    );
+    expect(result?.hares).toBeUndefined();
+    expect(result?.title).toBe("Anything But a Vessel Hash (Trail 1382)");
+  });
+
+  it("keeps the hare when a pattern strips more than the parenthetical", () => {
+    const tail = { ...compiled, compiledTitleStripPatterns: [/\s+by\s.+$/i] };
+    expect(build("City Hash by the river (GooseHole)", undefined, tail)?.hares).toBe("GooseHole");
+  });
+});
+
 // ── #2384/#2394/#2344 — all-day admission for the affected sources ──
 
 describe("Minneapolis H3 — all-day T3H3 specials admitted, travel-hash skipped (#2384)", () => {
