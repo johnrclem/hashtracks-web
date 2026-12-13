@@ -14,10 +14,12 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { filterEventsByWindow, isoDate, normalizeHaresField, stripPlaceholder, trimEdgeChars } from "../utils";
+import { applyDateWindow, isoDate, normalizeHaresField, stripPlaceholder, trimEdgeChars } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { isCancellationNotice } from "../google-calendar/adapter";
 import { scrubDescriptionPii } from "../harrier-central/adapter";
+import { stripDescriptionLines } from "../ical/adapter";
+import { safeUrl } from "@/lib/safe-url";
 import { parseBucharestTime } from "./bucharest-hash";
 
 const KENNEL_TAG = "sah3";
@@ -45,9 +47,7 @@ function parseDate(row: FeedRow): string | null {
 
 /** Drop a pasted e-mail header (it names the sender) and redact phones and addresses. */
 function cleanDescription(text: string): string {
-  const lines = text.split("\n").map((line) => line.trim());
-  const kept = lines.filter((line) => !EMAIL_HEADER_RES.some((re) => re.test(line)));
-  return scrubDescriptionPii(kept.join("\n").replaceAll(/\n{3,}/g, "\n\n").trim());
+  return scrubDescriptionPii(stripDescriptionLines(text, EMAIL_HEADER_RES) ?? "");
 }
 
 /** One feed row, or null when the run is cancelled or has no real date. Exported for tests. */
@@ -60,7 +60,6 @@ export function parseSanAntonioEvent(row: FeedRow): RawEventData | null {
   const name = trimEdgeChars(rawTitle.replace(TRAIL_NUMBER_RE, ""), " :-–—");
   const theme = field(row, "theme");
   const description = cleanDescription(field(row, "description") ?? "");
-  const mapUrl = field(row, "mapUrl");
 
   return {
     date,
@@ -72,7 +71,7 @@ export function parseSanAntonioEvent(row: FeedRow): RawEventData | null {
     startTime: parseBucharestTime(field(row, "time") ?? "") ?? null,
     hares: normalizeHaresField(field(row, "hare")) ?? null,
     location: field(row, "location") ?? null,
-    locationUrl: mapUrl?.startsWith("https://") ? mapUrl : undefined,
+    locationUrl: safeUrl(field(row, "mapUrl")) ?? undefined,
     cost: HASH_CASH_RE.exec(description)?.[1] ?? null,
     description: [name && theme && `Theme: ${theme}`, description].filter(Boolean).join("\n") || null,
     sourceUrl: SITE_URL,
@@ -114,12 +113,11 @@ export class SanAntonioH3Adapter implements SourceAdapter {
       }
     });
 
-    const filtered = filterEventsByWindow(events, options?.days ?? source.scrapeDays ?? 365);
-    return {
-      events: filtered,
+    return applyDateWindow<ScrapeResult>({
+      events,
       errors,
       ...(hasAnyErrors(errorDetails) ? { errorDetails } : {}),
-      diagnosticContext: { rowsFetched: rows.length, eventsParsed: filtered.length, fetchDurationMs: Date.now() - fetchStart },
-    };
+      diagnosticContext: { rowsFetched: rows.length, fetchDurationMs: Date.now() - fetchStart },
+    }, options?.days ?? source.scrapeDays ?? 365);
   }
 }

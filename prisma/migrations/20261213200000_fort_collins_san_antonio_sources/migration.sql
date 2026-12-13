@@ -22,7 +22,7 @@ VALUES
   'src_fch3_co_hareline_sheet', 'Fort Collins H3 Hareline Sheet',
   'https://docs.google.com/spreadsheets/d/1lDv2urqmetpPbRTd9-mIF6JotJYQ_60PNxl4fSyC4kI',
   'GOOGLE_SHEETS'::"SourceType",
-  '{"sheetId":"1lDv2urqmetpPbRTd9-mIF6JotJYQ_60PNxl4fSyC4kI","exportTabs":true,"skipUnplannedRows":true,"columns":{"date":0,"runNumber":1,"title":1,"hares":2,"location":4,"description":9},"columnHeaders":{"location":["Location (general)"],"description":["Special Notes"]},"kennelTagRules":{"default":"fch3-co"}}'::jsonb,
+  '{"sheetId":"1lDv2urqmetpPbRTd9-mIF6JotJYQ_60PNxl4fSyC4kI","exportTabs":true,"skipUnplannedRows":true,"columns":{"date":0,"runNumber":1,"title":1,"hares":2,"location":4,"description":9},"columnHeaders":{"location":["Location (general)"],"description":["Special Notes"]},"kennelTagRules":{"default":"fch3-co"},"silentlySkipPatterns":[{"pattern":"^cance?l+e?d\\b","field":"title"}]}'::jsonb,
   6, 'daily', 330, true, 'UNKNOWN'::"SourceHealth",
   NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
 ),

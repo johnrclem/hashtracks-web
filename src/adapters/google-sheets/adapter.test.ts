@@ -853,6 +853,11 @@ function dMonYY(offsetDays: number): string {
   const d = offsetDate(offsetDays);
   return `${d.getUTCDate()}-${TEST_MONTHS[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
 }
+/** M/D/YYYY for `now + offsetDays`. */
+function mdy(offsetDays: number): string {
+  const d = offsetDate(offsetDays);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()}`;
+}
 /** The tab-discovery response of a sheet with these tab titles, newest first. */
 function tabsResponse(...titles: string[]) {
   return mockFetchResponse(JSON.stringify({ sheets: titles.map((title) => ({ properties: { title } })) }));
@@ -2097,7 +2102,6 @@ describe("Fort Collins H3 hareline layout (#3249)", () => {
   it.each([
     ["a date with nothing booked", row("12/26/26")],
     ["a note with no number and no hare", row("8/29/26", "TOUR DE FAT")],
-    ["a cancelled run", row("10/17/26", "cancelled due to no interest ", "Put A Cock in It")],
   ])("skips %s", (_label, cells) => {
     expect(build(cells)).toBeNull();
   });
@@ -2108,10 +2112,6 @@ describe("Fort Collins H3 hareline layout (#3249)", () => {
   });
 
   it("reads each year tab through the export URL, which keeps text in a mostly-numeric column", async () => {
-    const day = (n: number) => {
-      const d = new Date(Date.now() + n * 86_400_000);
-      return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()}`;
-    };
     const header = "Date,Trail Number,Hare(s),Co-Hare,Location,Type,Special,Terrain,Cash,Notes";
     mockedSafeFetch.mockImplementation(async (url: string | URL) => {
       const u = String(url);
@@ -2125,10 +2125,10 @@ describe("Fort Collins H3 hareline layout (#3249)", () => {
         }));
       }
       if (u.endsWith("/export?format=csv&gid=0")) {
-        return mockFetchResponse([header, `${day(20)},315,Next Hare,,,,,,,`].join("\n"));
+        return mockFetchResponse([header, `${mdy(20)},315,Next Hare,,,,,,,`].join("\n"));
       }
       if (u.endsWith("/export?format=csv&gid=220194073")) {
-        return mockFetchResponse([header, `${day(6)},Mismanagement hash,Mismanagement,,,,,,,`, `${day(13)},,,,,,,,,`].join("\n"));
+        return mockFetchResponse([header, `${mdy(6)},Mismanagement hash,Mismanagement,,,,,,,`, `${mdy(13)},,,,,,,,,`].join("\n"));
       }
       return mockFetchResponse("unexpected", false, 404);
     });
@@ -2140,11 +2140,9 @@ describe("Fort Collins H3 hareline layout (#3249)", () => {
 
   it("drops the location and notes of a tab whose columns have moved", async () => {
     // The live 2025 tab has a Title column that 2026 lacks, so index 4 is "Co-Hare Needed".
-    const today = new Date();
-    const date = `${today.getUTCMonth() + 1}/${today.getUTCDate()}/${today.getUTCFullYear()}`;
     mockedSafeFetch.mockResolvedValue(mockFetchResponse([
       "Date (insert),Trail Number (To be assigned),Hare(s),Title,Co-Hare Needed,Location (general),Type,Special Event?,Terrain,Hash Cash,Special Notes",
-      `${date},287,A Hare,,No,Ft Collins,TBD,,,7,Bring a friend`,
+      `${mdy(0)},287,A Hare,,No,Ft Collins,TBD,,,7,Bring a friend`,
     ].join("\n")));
     const config = {
       ...FCH3_CONFIG,
@@ -2155,7 +2153,7 @@ describe("Fort Collins H3 hareline layout (#3249)", () => {
     expect(result.errors).toEqual([]);
     expect(result.events).toHaveLength(1);
     expect(result.events[0]).toMatchObject({ runNumber: 287, hares: "A Hare" });
-    expect(result.events[0].location ?? undefined).toBeUndefined();
-    expect(result.events[0].description ?? undefined).toBeUndefined();
+    expect(result.events[0].location).toBeUndefined();
+    expect(result.events[0].description).toBeUndefined();
   });
 });

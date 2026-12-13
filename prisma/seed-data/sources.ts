@@ -3927,6 +3927,8 @@ export const SOURCES = [
         columns: { date: 0, runNumber: 1, title: 1, hares: 2, location: 4, description: 9 },
         columnHeaders: { location: ["Location (general)"], description: ["Special Notes"] },
         kennelTagRules: { default: "fch3-co" },
+        // "cancelled due to no interest" (17 Oct 2026), typed over the number.
+        silentlySkipPatterns: [{ pattern: String.raw`^cance?l+e?d\b`, field: "title" }],
       },
       kennelCodes: ["fch3-co"],
     },

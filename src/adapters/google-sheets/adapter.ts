@@ -3,7 +3,6 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
 import { safeFetch } from "../safe-fetch";
-import { isCancellationNotice } from "../google-calendar/adapter";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
 
@@ -43,8 +42,7 @@ function isCityShorthand(value: string): boolean {
 }
 
 /** Optional columns a tab can lose when its header disagrees (`columnHeaders`). */
-const GUARDED_COLUMNS = ["onAfter", "moonName", "location", "description"] as const;
-type GuardedColumn = (typeof GUARDED_COLUMNS)[number];
+type GuardedColumn = Exclude<keyof GoogleSheetsConfig["columns"], "date" | "hares" | "extraHares">;
 
 /** Config stored in Source.config JSON for Google Sheets sources */
 export interface GoogleSheetsConfig {
@@ -189,7 +187,7 @@ export interface GoogleSheetsConfig {
   /**
    * Opt-in: the sheet dates its free weeks up front (Fort Collins H3 lists every
    * Saturday of the year), so a date alone is no run. Skips rows with neither a
-   * run number nor a hare, and rows whose title says the run is cancelled.
+   * run number nor a hare.
    */
   skipUnplannedRows?: boolean;
   /**
@@ -514,8 +512,13 @@ function sheetEventKey(ev: RawEventData): string {
   return `${ev.kennelTags[0] ?? ""}|${ev.date}|${ev.runNumber ?? ""}`;
 }
 
-/** Discover sheet tabs via Sheets API, returning year-prefixed tab names sorted newest-first. */
-async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tabNames: string[]; tabGids?: Map<string, number>; error?: { message: string; url?: string; status?: number } }> {
+interface SheetTab {
+  name: string;
+  gid?: number;
+}
+
+/** Discover sheet tabs via Sheets API, returning year-prefixed tabs sorted newest-first. */
+async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tabs: SheetTab[]; error?: { message: string; url?: string; status?: number } }> {
   const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties(title,sheetId)&key=${apiKey}`;
   const safeMetaUrl = metaUrl.replace(/key=[^&]+/, "key=***");
   const controller = new AbortController();
@@ -524,25 +527,20 @@ async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tab
     const metaRes = await safeFetch(metaUrl, { signal: controller.signal });
     if (!metaRes.ok) {
       const message = `Sheets API error ${metaRes.status}: ${await metaRes.text()}`;
-      return { tabNames: [], error: { message, url: safeMetaUrl, status: metaRes.status } };
+      return { tabs: [], error: { message, url: safeMetaUrl, status: metaRes.status } };
     }
     const meta = await metaRes.json();
     if (!meta || !Array.isArray(meta.sheets)) {
-      return { tabNames: [], error: { message: "Unexpected Sheets API response shape", url: safeMetaUrl } };
+      return { tabs: [], error: { message: "Unexpected Sheets API response shape", url: safeMetaUrl } };
     }
-    const sheets = meta.sheets as Array<{ properties?: { title?: string; sheetId?: number } }>;
-    const tabGids = new Map(
-      sheets.flatMap(({ properties: p }) => (p?.title && p.sheetId != null ? [[p.title, p.sheetId] as const] : [])),
-    );
-    const tabNames = sheets
-      .filter((s) => s.properties?.title)
-      .map((s) => s.properties!.title!)
-      .filter((name) => /^\d/.test(name))
-      .sort((a, b) => a.localeCompare(b))
+    const tabs = (meta.sheets as Array<{ properties?: { title?: string; sheetId?: number } }>)
+      .map((s) => ({ name: s.properties?.title ?? "", gid: s.properties?.sheetId }))
+      .filter((tab) => /^\d/.test(tab.name))
+      .sort((a, b) => a.name.localeCompare(b.name))
       .reverse();
-    return { tabNames, tabGids };
+    return { tabs };
   } catch (err) {
-    return { tabNames: [], error: { message: `Failed to discover tabs: ${err}`, url: safeMetaUrl } };
+    return { tabs: [], error: { message: `Failed to discover tabs: ${err}`, url: safeMetaUrl } };
   } finally {
     clearTimeout(timeout);
   }
@@ -807,7 +805,7 @@ function guardColumnsByHeader(config: GoogleSheetsConfig, header: string[]): Goo
   const guards = config.columnHeaders;
   if (!guards) return config;
   const columns = { ...config.columns };
-  for (const key of GUARDED_COLUMNS) {
+  for (const key of Object.keys(guards) as GuardedColumn[]) {
     const idx = columns[key];
     const accepted = guards[key];
     if (idx != null && accepted?.length && !headerMatches(header[idx], accepted)) columns[key] = undefined;
@@ -835,6 +833,8 @@ export function buildEventFromSheetRow(
   if (!resolved) return null;
 
   const hares = resolveHares(row, config);
+  if (config.skipUnplannedRows && resolved.runNumber === undefined && !hares) return null;
+
   const { location, locationStreet, locationUrl } = resolveLocationFields(row, config);
   let title = config.columns.title != null ? stripPlaceholder(row[config.columns.title]) : undefined;
 
@@ -845,11 +845,6 @@ export function buildEventFromSheetRow(
   // One column for number and name: the number is not also the title.
   if (resolved.runNumber !== undefined && config.columns.title === config.columns.runNumber) {
     title = undefined;
-  }
-
-  if (config.skipUnplannedRows) {
-    if (title && isCancellationNotice(title)) return null;
-    if (resolved.runNumber === undefined && !hares) return null;
   }
 
   // Synthesize "Run #<N> w/ <hares>" when opted in and no title cell (#1973).
@@ -1018,13 +1013,12 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const groupFilterSet = normalizeGroupFilter(config.groupFilter);
 
     // Step 1: Discover tabs via Sheets API (or use explicit tabs/gid from config)
-    let tabNames: string[];
-    let tabGids: ReadonlyMap<string, number> | undefined;
+    let tabs: SheetTab[];
     if (config.tabs && config.tabs.length > 0) {
-      tabNames = config.tabs;
+      tabs = config.tabs.map((name) => ({ name }));
     } else if (config.gid != null) {
       // Explicit gid — single tab, no discovery needed
-      tabNames = [""];
+      tabs = [{ name: "", gid: config.gid }];
     } else {
       const discovery = await discoverSheetTabs(config.sheetId, apiKey);
       if (discovery.error) {
@@ -1034,17 +1028,15 @@ export class GoogleSheetsAdapter implements SourceAdapter {
           errorDetails: { fetch: [{ url: discovery.error.url, status: discovery.error.status, message: discovery.error.message }] },
         };
       }
-      tabNames = discovery.tabNames;
-      if (config.exportTabs) tabGids = discovery.tabGids;
+      tabs = config.exportTabs ? discovery.tabs : discovery.tabs.map(({ name }) => ({ name }));
     }
 
     // Step 2: Process each tab (newest first, stop when all events are too old)
     const seenKeys = new Set<string>();
     const tabOf = new Map<RawEventData, string>();
     const moons = new Map<RawEventData, string>();
-    for (const tabName of tabNames) {
+    for (const { name: tabName, gid } of tabs) {
       let csvText: string;
-      const gid = config.gid ?? tabGids?.get(tabName);
       const csvUrl = gid != null
         ? `https://docs.google.com/spreadsheets/d/${config.sheetId}/export?format=csv&gid=${gid}`
         : `https://docs.google.com/spreadsheets/d/${config.sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
@@ -1116,7 +1108,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       errors,
       errorDetails: hasErrorDetails ? errorDetails : undefined,
       diagnosticContext: {
-        tabsDiscovered: tabNames,
+        tabsDiscovered: tabs.map((tab) => tab.name),
         tabsProcessed,
         rowsPerTab,
       },
