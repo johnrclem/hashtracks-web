@@ -1015,7 +1015,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     // Step 1: Discover tabs via Sheets API (or use explicit tabs/gid from config)
     let tabs: SheetTab[];
     if (config.tabs && config.tabs.length > 0) {
-      tabs = config.tabs.map((name) => ({ name }));
+      tabs = config.tabs.map((name) => ({ name, gid: config.gid }));
     } else if (config.gid != null) {
       // Explicit gid — single tab, no discovery needed
       tabs = [{ name: "", gid: config.gid }];

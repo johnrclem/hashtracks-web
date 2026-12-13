@@ -1005,6 +1005,14 @@ describe("GoogleSheetsAdapter.fetch — gid", () => {
     expect(result.events.length).toBe(1);
     expect(result.events[0].title).toBe("Mountain Hash");
   });
+
+  it("reads the gid when explicit tabs are configured too", async () => {
+    mockedSafeFetch.mockResolvedValueOnce(mockFetchResponse(`Run#,Date,Hares,Location,Title\n100,${testDateMDY},A,B,C`));
+    await new GoogleSheetsAdapter().fetch(
+      makeSource({ config: { ...sheetConfig, tabs: ["2026"], gid: 42 } as unknown as null }),
+    );
+    expect(mockedSafeFetch.mock.calls[0][0]).toContain("/export?format=csv&gid=42");
+  });
 });
 
 describe("GoogleSheetsAdapter.fetch — csvUrl", () => {
