@@ -41,6 +41,9 @@ function isCityShorthand(value: string): boolean {
   return /^[a-z][a-z'-]+$/.test(trimmed);
 }
 
+/** Optional columns a tab can lose when its header disagrees (`columnHeaders`). */
+type GuardedColumn = Exclude<keyof GoogleSheetsConfig["columns"], "date" | "hares" | "extraHares">;
+
 /** Config stored in Source.config JSON for Google Sheets sources */
 export interface GoogleSheetsConfig {
   sheetId: string;
@@ -86,6 +89,12 @@ export interface GoogleSheetsConfig {
      * column is gated on the other being populated (#1579).
      */
     address?: number;
+    /**
+     * Optional column index for the event title. May be the `runNumber` column
+     * when one cell holds either the number or the name of an unnumbered run
+     * (Fort Collins H3: "314" / "Mismanagement hash"): a numeric cell is then the
+     * run number only.
+     */
     title?: number;
     description?: number;
     /**
@@ -131,10 +140,7 @@ export interface GoogleSheetsConfig {
    * the data) does not carry an accepted label at the column's index loses that
    * column for its rows (`undefined`: preserve whatever is stored).
    */
-  columnHeaders?: {
-    onAfter?: string[];
-    moonName?: string[];
-  };
+  columnHeaders?: Partial<Record<GuardedColumn, string[]>>;
   /**
    * Required group-cell value(s) for rows to be ingested when `columns.group`
    * is configured. String or string[] — first match wins. Empty cells never
@@ -178,6 +184,19 @@ export interface GoogleSheetsConfig {
    * legitimately mix numbered and unnumbered rows (MASS H3, MFMH3).
    */
   requireRunNumber?: boolean;
+  /**
+   * Opt-in: the sheet dates its free weeks up front (Fort Collins H3 lists every
+   * Saturday of the year), so a date alone is no run. Skips rows with neither a
+   * run number nor a hare.
+   */
+  skipUnplannedRows?: boolean;
+  /**
+   * Opt-in: read each discovered tab through `export?format=csv&gid=` instead of
+   * the gviz URL. gviz gives a column one type and blanks the cells that don't
+   * fit, so in a mostly-numeric column it drops the text ones ("Mismanagement
+   * hash", "cancelled due to no interest").
+   */
+  exportTabs?: boolean;
   /**
    * Read two-digit-first numeric dates day-first ("04/01/2026" = 4 Jan), as UK
    * sheets write them. Default false keeps the month-first US reading. Year-first
@@ -493,9 +512,14 @@ function sheetEventKey(ev: RawEventData): string {
   return `${ev.kennelTags[0] ?? ""}|${ev.date}|${ev.runNumber ?? ""}`;
 }
 
-/** Discover sheet tabs via Sheets API, returning year-prefixed tab names sorted newest-first. */
-async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tabNames: string[]; error?: { message: string; url?: string; status?: number } }> {
-  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties.title&key=${apiKey}`;
+interface SheetTab {
+  name: string;
+  gid?: number;
+}
+
+/** Discover sheet tabs via Sheets API, returning year-prefixed tabs sorted newest-first. */
+async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tabs: SheetTab[]; error?: { message: string; url?: string; status?: number } }> {
+  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties(title,sheetId)&key=${apiKey}`;
   const safeMetaUrl = metaUrl.replace(/key=[^&]+/, "key=***");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -503,21 +527,20 @@ async function discoverSheetTabs(sheetId: string, apiKey: string): Promise<{ tab
     const metaRes = await safeFetch(metaUrl, { signal: controller.signal });
     if (!metaRes.ok) {
       const message = `Sheets API error ${metaRes.status}: ${await metaRes.text()}`;
-      return { tabNames: [], error: { message, url: safeMetaUrl, status: metaRes.status } };
+      return { tabs: [], error: { message, url: safeMetaUrl, status: metaRes.status } };
     }
     const meta = await metaRes.json();
     if (!meta || !Array.isArray(meta.sheets)) {
-      return { tabNames: [], error: { message: "Unexpected Sheets API response shape", url: safeMetaUrl } };
+      return { tabs: [], error: { message: "Unexpected Sheets API response shape", url: safeMetaUrl } };
     }
-    const tabNames = (meta.sheets as Array<{ properties?: { title?: string } }>)
-      .filter((s) => s.properties?.title)
-      .map((s) => s.properties!.title!)
-      .filter((name) => /^\d/.test(name))
-      .sort((a, b) => a.localeCompare(b))
+    const tabs = (meta.sheets as Array<{ properties?: { title?: string; sheetId?: number } }>)
+      .map((s) => ({ name: s.properties?.title ?? "", gid: s.properties?.sheetId }))
+      .filter((tab) => /^\d/.test(tab.name))
+      .sort((a, b) => a.name.localeCompare(b.name))
       .reverse();
-    return { tabNames };
+    return { tabs };
   } catch (err) {
-    return { tabNames: [], error: { message: `Failed to discover tabs: ${err}`, url: safeMetaUrl } };
+    return { tabs: [], error: { message: `Failed to discover tabs: ${err}`, url: safeMetaUrl } };
   } finally {
     clearTimeout(timeout);
   }
@@ -782,7 +805,7 @@ function guardColumnsByHeader(config: GoogleSheetsConfig, header: string[]): Goo
   const guards = config.columnHeaders;
   if (!guards) return config;
   const columns = { ...config.columns };
-  for (const key of ["onAfter", "moonName"] as const) {
+  for (const key of Object.keys(guards) as GuardedColumn[]) {
     const idx = columns[key];
     const accepted = guards[key];
     if (idx != null && accepted?.length && !headerMatches(header[idx], accepted)) columns[key] = undefined;
@@ -810,10 +833,17 @@ export function buildEventFromSheetRow(
   if (!resolved) return null;
 
   const hares = resolveHares(row, config);
+  if (config.skipUnplannedRows && resolved.runNumber === undefined && !hares) return null;
+
   const { location, locationStreet, locationUrl } = resolveLocationFields(row, config);
   let title = config.columns.title != null ? stripPlaceholder(row[config.columns.title]) : undefined;
 
   if (title && INSTRUCTION_TITLE_RE.test(title)) {
+    title = undefined;
+  }
+
+  // One column for number and name: the number is not also the title.
+  if (resolved.runNumber !== undefined && config.columns.title === config.columns.runNumber) {
     title = undefined;
   }
 
@@ -983,12 +1013,12 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const groupFilterSet = normalizeGroupFilter(config.groupFilter);
 
     // Step 1: Discover tabs via Sheets API (or use explicit tabs/gid from config)
-    let tabNames: string[];
+    let tabs: SheetTab[];
     if (config.tabs && config.tabs.length > 0) {
-      tabNames = config.tabs;
+      tabs = config.tabs.map((name) => ({ name, gid: config.gid }));
     } else if (config.gid != null) {
       // Explicit gid — single tab, no discovery needed
-      tabNames = [""];
+      tabs = [{ name: "", gid: config.gid }];
     } else {
       const discovery = await discoverSheetTabs(config.sheetId, apiKey);
       if (discovery.error) {
@@ -998,17 +1028,17 @@ export class GoogleSheetsAdapter implements SourceAdapter {
           errorDetails: { fetch: [{ url: discovery.error.url, status: discovery.error.status, message: discovery.error.message }] },
         };
       }
-      tabNames = discovery.tabNames;
+      tabs = config.exportTabs ? discovery.tabs : discovery.tabs.map(({ name }) => ({ name }));
     }
 
     // Step 2: Process each tab (newest first, stop when all events are too old)
     const seenKeys = new Set<string>();
     const tabOf = new Map<RawEventData, string>();
     const moons = new Map<RawEventData, string>();
-    for (const tabName of tabNames) {
+    for (const { name: tabName, gid } of tabs) {
       let csvText: string;
-      const csvUrl = config.gid != null
-        ? `https://docs.google.com/spreadsheets/d/${config.sheetId}/export?format=csv&gid=${config.gid}`
+      const csvUrl = gid != null
+        ? `https://docs.google.com/spreadsheets/d/${config.sheetId}/export?format=csv&gid=${gid}`
         : `https://docs.google.com/spreadsheets/d/${config.sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
       const csvController = new AbortController();
       const csvTimeout = setTimeout(() => csvController.abort(), 15_000);
@@ -1078,7 +1108,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       errors,
       errorDetails: hasErrorDetails ? errorDetails : undefined,
       diagnosticContext: {
-        tabsDiscovered: tabNames,
+        tabsDiscovered: tabs.map((tab) => tab.name),
         tabsProcessed,
         rowsPerTab,
       },

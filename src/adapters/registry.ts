@@ -186,6 +186,7 @@ import { HarrierCentralAdapter } from "./harrier-central/adapter";
 import { FacebookHostedEventsAdapter } from "./facebook-hosted-events/adapter";
 import { HashStatsAdapter } from "./hashstats/adapter";
 import { RiyadhH3Adapter } from "./html-scraper/riyadh-h3";
+import { SanAntonioH3Adapter } from "./html-scraper/san-antonio-h3";
 import { HellgateHashAdapter } from "./html-scraper/hellgate-hash";
 
 const adapters: Partial<Record<SourceType, () => SourceAdapter>> = {
@@ -413,6 +414,8 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   { pattern: onHost("hanoih3.com"), name: "HanoiH3Adapter", factory: () => new HanoiH3Adapter() },
   // ── Oman ──
   { pattern: onHost("muscateersh3.com"), name: "MuscateersHashAdapter", factory: () => new MuscateersHashAdapter() },
+  // ── Texas ── San Antonio H3: the JSON feed behind sanantonioh3.com.
+  { pattern: onHost("mc8qc7mip3.execute-api.us-east-1.amazonaws.com"), name: "SanAntonioH3Adapter", factory: () => new SanAntonioH3Adapter() },
   // ── Romania ──
   { pattern: onHost("docs.google.com", { path: "/spreadsheets/d/17NUJ3M9Th9fPi9oYkK8cLGhydW7nNq6yFMyD0x34fkQ", subdomains: "none" }), name: "BucharestHashAdapter", factory: () => new BucharestHashAdapter() },
   // ── Germany ──

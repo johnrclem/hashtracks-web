@@ -853,6 +853,11 @@ function dMonYY(offsetDays: number): string {
   const d = offsetDate(offsetDays);
   return `${d.getUTCDate()}-${TEST_MONTHS[d.getUTCMonth()]}-${String(d.getUTCFullYear()).slice(2)}`;
 }
+/** M/D/YYYY for `now + offsetDays`. */
+function mdy(offsetDays: number): string {
+  const d = offsetDate(offsetDays);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()}`;
+}
 /** The tab-discovery response of a sheet with these tab titles, newest first. */
 function tabsResponse(...titles: string[]) {
   return mockFetchResponse(JSON.stringify({ sheets: titles.map((title) => ({ properties: { title } })) }));
@@ -999,6 +1004,14 @@ describe("GoogleSheetsAdapter.fetch — gid", () => {
 
     expect(result.events.length).toBe(1);
     expect(result.events[0].title).toBe("Mountain Hash");
+  });
+
+  it("reads the gid when explicit tabs are configured too", async () => {
+    mockedSafeFetch.mockResolvedValueOnce(mockFetchResponse(`Run#,Date,Hares,Location,Title\n100,${testDateMDY},A,B,C`));
+    await new GoogleSheetsAdapter().fetch(
+      makeSource({ config: { ...sheetConfig, tabs: ["2026"], gid: 42 } as unknown as null }),
+    );
+    expect(mockedSafeFetch.mock.calls[0][0]).toContain("/export?format=csv&gid=42");
   });
 });
 
@@ -2053,5 +2066,102 @@ describe("GoogleSheetsAdapter.fetch — season-tab seams keep their fingerprint 
     );
     expect(result.events).toHaveLength(2);
     expect(result.events.every((e) => e.onAfter === undefined)).toBe(true);
+  });
+});
+
+// Fort Collins H3 (#3249): every Saturday of the year is dated up front, and one
+// "Trail Number" column holds either the number or the name of an unnumbered run.
+describe("Fort Collins H3 hareline layout (#3249)", () => {
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    mockedSafeFetch.mockReset();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const FCH3_CONFIG: GoogleSheetsConfig = {
+    sheetId: "fch3-sheet",
+    exportTabs: true,
+    skipUnplannedRows: true,
+    columns: { date: 0, runNumber: 1, title: 1, hares: 2, location: 4, description: 9 },
+    kennelTagRules: { default: "fch3-co" },
+  };
+  const row = (...cells: string[]) => [...cells, ...Array(10 - cells.length).fill("")];
+  const build = (cells: string[], config = FCH3_CONFIG) =>
+    buildEventFromSheetRow(cells, config, "https://example.com", "2026-12-19");
+
+  it("reads a numeric cell as the run number, never as the title", () => {
+    const event = build(row("8/15/26", "311", "Bash"));
+    expect(event).toMatchObject({ runNumber: 311, hares: "Bash" });
+    expect(event?.title).toBeUndefined();
+  });
+
+  it("reads a text cell in the same column as the title of an unnumbered run", () => {
+    expect(build(row("12/19/26", "Mismanagement hash", "Mismanagement"))).toMatchObject({
+      title: "Mismanagement hash",
+      runNumber: undefined,
+      hares: "Mismanagement",
+    });
+  });
+
+  it("keeps a row that names only its hares", () => {
+    expect(build(row("11/28/26", "", "COMB and Merkin"))).toMatchObject({ hares: "COMB and Merkin" });
+  });
+
+  it.each([
+    ["a date with nothing booked", row("12/26/26")],
+    ["a note with no number and no hare", row("8/29/26", "TOUR DE FAT")],
+  ])("skips %s", (_label, cells) => {
+    expect(build(cells)).toBeNull();
+  });
+
+  it("still emits those rows for a sheet that has not opted in", () => {
+    const event = build(row("12/26/26"), { ...FCH3_CONFIG, skipUnplannedRows: undefined });
+    expect(event).toMatchObject({ date: "2026-12-19", hares: null });
+  });
+
+  it("reads each year tab through the export URL, which keeps text in a mostly-numeric column", async () => {
+    const header = "Date,Trail Number,Hare(s),Co-Hare,Location,Type,Special,Terrain,Cash,Notes";
+    mockedSafeFetch.mockImplementation(async (url: string | URL) => {
+      const u = String(url);
+      if (u.includes("sheets.googleapis.com")) {
+        return mockFetchResponse(JSON.stringify({
+          sheets: [
+            { properties: { title: "2026", sheetId: 220194073 } },
+            { properties: { title: "Haberdashery", sheetId: 1590903690 } },
+            { properties: { title: "2027", sheetId: 0 } },
+          ],
+        }));
+      }
+      if (u.endsWith("/export?format=csv&gid=0")) {
+        return mockFetchResponse([header, `${mdy(20)},315,Next Hare,,,,,,,`].join("\n"));
+      }
+      if (u.endsWith("/export?format=csv&gid=220194073")) {
+        return mockFetchResponse([header, `${mdy(6)},Mismanagement hash,Mismanagement,,,,,,,`, `${mdy(13)},,,,,,,,,`].join("\n"));
+      }
+      return mockFetchResponse("unexpected", false, 404);
+    });
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: FCH3_CONFIG as unknown as null }), { days: 90 });
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.title ?? e.runNumber)).toEqual([315, "Mismanagement hash"]);
+    expect(result.diagnosticContext).toMatchObject({ tabsProcessed: ["2027", "2026"] });
+  });
+
+  it("drops the location and notes of a tab whose columns have moved", async () => {
+    // The live 2025 tab has a Title column that 2026 lacks, so index 4 is "Co-Hare Needed".
+    mockedSafeFetch.mockResolvedValue(mockFetchResponse([
+      "Date (insert),Trail Number (To be assigned),Hare(s),Title,Co-Hare Needed,Location (general),Type,Special Event?,Terrain,Hash Cash,Special Notes",
+      `${mdy(0)},287,A Hare,,No,Ft Collins,TBD,,,7,Bring a friend`,
+    ].join("\n")));
+    const config = {
+      ...FCH3_CONFIG,
+      gid: 0,
+      columnHeaders: { location: ["Location (general)"], description: ["Special Notes"] },
+    };
+    const result = await new GoogleSheetsAdapter().fetch(makeSource({ config: config as unknown as null }));
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({ runNumber: 287, hares: "A Hare" });
+    expect(result.events[0].location).toBeUndefined();
+    expect(result.events[0].description).toBeUndefined();
   });
 });
