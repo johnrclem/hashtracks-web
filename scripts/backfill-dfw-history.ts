@@ -33,6 +33,10 @@
  *   reads event.php no=1..4 for each listed date instead of walking the grid,
  *   and keeps only that kennel's numbered runs. Use it to fill known gaps
  *   (multi-event days, event-week cells) without re-feeding every past row.
+ *   Add BACKFILL_NUMBERS_ONLY=1 to send just the run number and name, so the
+ *   merge keeps an existing run's venue, cost and description as they are
+ *   (an end date is cleared, so leave multi-day runs out). Only for dates that
+ *   already have a run: a new one would get no venue or time.
  */
 
 import "dotenv/config";
@@ -66,8 +70,8 @@ const HEADING_TO_KENNEL: Array<[RegExp, string]> = [
   [/Dallas Urban Hash/i, "duhhh"],
   [/NoDuh Hash|NODUH Hash/i, "noduhhh"],
   [/Dallas Hash/i, "dh3-tx"],
-  // Some pages say "Ft Worth Hash" (#1049, #1053).
-  [/(?:Fort|Ft) Worth Hash/i, "fwh3"],
+  // Some pages say "Ft Worth Hash" (#1049, #1053) or "Forth Worth Hash" (#1018).
+  [/(?:Forth?|Ft) Worth Hash/i, "fwh3"],
 ];
 
 interface MonthRef {
@@ -209,10 +213,11 @@ function probeUrl(year: number, month1: number, day: number, no = 1): string {
 }
 
 /** Targeted mode: one kennel's numbered runs on the listed dates (event.php no=1..4). */
-async function fetchTargeted(dates: string[], kennel: string): Promise<RawEventData[]> {
+async function fetchTargeted(dates: string[], kennel: string, numbersOnly: boolean): Promise<RawEventData[]> {
   const out: RawEventData[] = [];
   for (const date of dates) {
     const [year, month, day] = date.split("-").map(Number);
+    const before = out.length;
     for (let no = 1; no <= 4; no++) {
       const url = probeUrl(year, month, day, no);
       const html = await fetchHtml(url);
@@ -224,13 +229,27 @@ async function fetchTargeted(dates: string[], kennel: string): Promise<RawEventD
       const detail = parseDFWDetailPage($);
       if (detectKennelFromHeadings($) !== kennel || detail.date !== date || detail.runNumber === undefined) continue;
       console.log(`  ${date} no=${no}: #${detail.runNumber} ${detail.runName ?? "(no name)"} | ${detail.startTime ?? "—"} | ${detail.location ?? "—"}`);
-      const event: RawEventData = { date, kennelTags: [kennel], sourceUrl: url };
-      // Not the page's title: that is the kennel name ("Dallas Hash"), and on
-      // restore it would replace a run's real name ("Pink Dress Run").
-      applyDetail(event, { ...detail, title: detail.runName });
+      const event: RawEventData = {
+        date,
+        kennelTags: [kennel],
+        sourceUrl: url,
+        runNumber: detail.runNumber,
+        // Not the page's title: that is the kennel name ("Dallas Hash"), and on
+        // restore it would replace a run's real name ("Pink Dress Run").
+        title: detail.runName,
+      };
+      if (numbersOnly) {
+        // "" = no end date. Left unset, the merge guesses one from weekday names
+        // in the stored description, e.g. a Tuesday sign-up deadline (run 1181).
+        event.endDate = "";
+      } else {
+        applyDetail(event, { ...detail, title: undefined });
+      }
       out.push(event);
       break;
     }
+    // Often a heading HEADING_TO_KENNEL can't read yet ("Forth Worth Hash").
+    if (out.length === before) console.warn(`  ${date}: no numbered ${kennel} run found`);
   }
   return out;
 }
@@ -267,12 +286,14 @@ async function probeDate(
 
 async function fetchAllEvents(): Promise<RawEventData[]> {
   const targetDates = process.env.BACKFILL_DATES?.split(",").map((d) => d.trim()).filter(Boolean);
+  const numbersOnly = process.env.BACKFILL_NUMBERS_ONLY === "1";
   if (targetDates?.length) {
     const kennel = process.env.BACKFILL_KENNEL;
     if (!kennel) throw new Error("BACKFILL_DATES needs BACKFILL_KENNEL");
-    console.log(`Targeted: ${kennel} on ${targetDates.length} dates`);
-    return fetchTargeted(targetDates, kennel);
+    console.log(`Targeted: ${kennel} on ${targetDates.length} dates, ${numbersOnly ? "run numbers and names only" : "all fields"}`);
+    return fetchTargeted(targetDates, kennel, numbersOnly);
   }
+  if (numbersOnly) throw new Error("BACKFILL_NUMBERS_ONLY needs BACKFILL_DATES and BACKFILL_KENNEL");
   const months = parseInt(process.env.BACKFILL_MONTHS ?? "24", 10);
   const probeDays = parseInt(process.env.BACKFILL_PROBE_DAYS ?? "730", 10);
   const probeEnabled = process.env.BACKFILL_PROBE !== "0";
