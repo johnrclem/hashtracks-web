@@ -52,7 +52,7 @@ const RUN_NUMBER_RE = /Run\s*[№#]\s*(\d{4,5})\s*(?:by\s+(.+))?/i;
 
 /** Match date + time: "Saturday 19 December at 14:45h", "Saturday 04 April, 2026 at 14:45 hrs" */
 const DATE_TIME_RE =
-  /(Sunday|Saturday|Monday|Tuesday|Wednesday|Thursday|Friday)\s+(\d{1,2}\s+\w+(?:,?\s+\d{4})?)\s+at\s+(\d{1,2}):(\d{2})\s*h(?:rs)?\b/i;
+  /(\w{3,6}day)\s+(\d{1,2}\s+\w+(?:,?\s+\d{4})?)\s+at\s+(\d{1,2}):(\d{2})\s*h(?:rs)?\b/i;
 
 /** Block metadata marker — everything after this is structured metadata
  *  (Bag Drop, BeerMeister, Hash Cash, On After) not event description. */

@@ -369,6 +369,12 @@ describe("extractEventsFromDOM — year-less markup (#3134)", () => {
     expect(events.slice(0, 2).map((e) => e.date)).toEqual(["2026-12-19", "2027-01-03"]);
   });
 
+  // Source.config.silentlySkipPatterns drops this exact title before it is stored.
+  it("keeps the run-day banner in the form the source's skip pattern matches", () => {
+    const html = LIVE_HTML.replace("Hashy Christmas + MM Er*ctions + Pot Luck Dinner", "NO RUN TODAY");
+    expect(parseLive(html).events[0].title).toBe("AH3 #1504 — NO RUN TODAY");
+  });
+
   it("takes the title from the heading, not from the empty <p id> marker", () => {
     expect(liveRun(1504).title).toBe("AH3 #1504 — Hashy Christmas + MM Er*ctions + Pot Luck Dinner");
     expect(liveRun(1504).hares).toBe("Sweet Hole Sister Slammer");
