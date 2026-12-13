@@ -7,13 +7,15 @@
  * 2026-12-08, #3170). Frozen 2026-12-13 from
  * https://www.berlin-h3.eu/api/v1/runs/all by running each row through the
  * adapter's own `parseBerlinRun`, so they match what a live scrape emits
- * apart from the two edits below.
+ * apart from the edits below.
  *
- * Two edits:
+ * Edits:
  *   - #94's sourceUrl used the retired new.berlin-h3.eu host (its TLS
  *     certificate is invalid); it now points at the same post on www.
  *   - #114's startTime is 14:45 in the API; its own post says the trail "will
  *     begin at 7pm", so it is 19:00 here. (#111's odd 18:36 is intentional.)
+ *   - #132's hare is Ringpiece in the API; its own post says "Hare: Lemmiwanks".
+ *   - #117's description gave a hasher's home address and surname; removed.
  *
  * Not here: #96 (deleted in the source), #97 (never in it), and #144, which the
  * API files under "Berlin H3" and prod already shows under berlinh3.
