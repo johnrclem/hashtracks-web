@@ -35,7 +35,8 @@
  *   (multi-event days, event-week cells) without re-feeding every past row.
  *   Add BACKFILL_NUMBERS_ONLY=1 to send just the run number and name, so the
  *   merge keeps an existing run's venue, cost and description as they are
- *   (an end date is cleared, so leave multi-day runs out).
+ *   (an end date is cleared, so leave multi-day runs out). Only for dates that
+ *   already have a run: a new one would get no venue or time.
  */
 
 import "dotenv/config";
@@ -212,9 +213,8 @@ function probeUrl(year: number, month1: number, day: number, no = 1): string {
 }
 
 /** Targeted mode: one kennel's numbered runs on the listed dates (event.php no=1..4). */
-async function fetchTargeted(dates: string[], kennel: string): Promise<RawEventData[]> {
+async function fetchTargeted(dates: string[], kennel: string, numbersOnly: boolean): Promise<RawEventData[]> {
   const out: RawEventData[] = [];
-  const numbersOnly = process.env.BACKFILL_NUMBERS_ONLY === "1";
   for (const date of dates) {
     const [year, month, day] = date.split("-").map(Number);
     const before = out.length;
@@ -286,12 +286,14 @@ async function probeDate(
 
 async function fetchAllEvents(): Promise<RawEventData[]> {
   const targetDates = process.env.BACKFILL_DATES?.split(",").map((d) => d.trim()).filter(Boolean);
+  const numbersOnly = process.env.BACKFILL_NUMBERS_ONLY === "1";
   if (targetDates?.length) {
     const kennel = process.env.BACKFILL_KENNEL;
     if (!kennel) throw new Error("BACKFILL_DATES needs BACKFILL_KENNEL");
-    console.log(`Targeted: ${kennel} on ${targetDates.length} dates`);
-    return fetchTargeted(targetDates, kennel);
+    console.log(`Targeted: ${kennel} on ${targetDates.length} dates, ${numbersOnly ? "run numbers and names only" : "all fields"}`);
+    return fetchTargeted(targetDates, kennel, numbersOnly);
   }
+  if (numbersOnly) throw new Error("BACKFILL_NUMBERS_ONLY needs BACKFILL_DATES and BACKFILL_KENNEL");
   const months = parseInt(process.env.BACKFILL_MONTHS ?? "24", 10);
   const probeDays = parseInt(process.env.BACKFILL_PROBE_DAYS ?? "730", 10);
   const probeEnabled = process.env.BACKFILL_PROBE !== "0";
