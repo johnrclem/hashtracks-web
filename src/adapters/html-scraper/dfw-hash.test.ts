@@ -1006,34 +1006,24 @@ describe("DFWHashAdapter.fetch", () => {
     }
   });
 
-  it("gracefully handles detail page fetch failures", async () => {
-    const adapter = new DFWHashAdapter();
-
+  it("sends nothing and fails the scrape when every event page fails", async () => {
     const mockModule = await import("../safe-fetch");
-    vi.spyOn(mockModule, "safeFetch")
-      // Month 1 calendar
-      .mockResolvedValueOnce(
-        new Response(SAMPLE_CALENDAR_HTML, { status: 200 }) as never,
-      )
-      // Month 2 calendar
-      .mockResolvedValueOnce(
-        new Response(SAMPLE_CALENDAR_HTML, { status: 200 }) as never,
-      )
-      // All detail pages fail
-      .mockImplementation(
-        async () => { throw new Error("Network error"); },
-      );
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (url.includes("event.php")) throw new Error("Network error");
+      return new Response(SAMPLE_CALENDAR_HTML) as never;
+    });
 
-    const result = await adapter.fetch({
+    const result = await new DFWHashAdapter().fetch({
       id: "test-dfw",
       url: "http://www.dfwhhh.org/calendar/",
     } as never);
 
-    // Events should still exist (just without enrichment)
-    expect(result.events.length).toBeGreaterThan(0);
-    // All events should lack startTime since detail fetches failed
-    expect(result.events.every((e) => !e.startTime)).toBe(true);
-    expect(result.diagnosticContext?.detailPagesFailed).toBeGreaterThan(0);
+    // Grid fields alone aren't enough to send a run: its grid date may have drifted.
+    expect(result.events).toEqual([]);
+    const failed = result.diagnosticContext?.detailPagesFailed as number;
+    expect(failed).toBeGreaterThan(0);
+    expect(result.errors).toHaveLength(failed);
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: failed, kennelPagesStopReason: null });
   });
 });
 
@@ -1088,7 +1078,7 @@ describe("multi-event days (#3440)", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps the day page's start time when the event page fails", async () => {
+  it("leaves out a multi-event day's run when its event page fails", async () => {
     const mockModule = await import("../safe-fetch");
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
       if (/\$\d{2}-\d{4}\.php$/.test(url)) return new Response(GRID_CELL) as never;
@@ -1096,7 +1086,8 @@ describe("multi-event days (#3440)", () => {
       return new Response("down", { status: 503 }) as never;
     });
     const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
-    expect(result.events.find((e) => e.title === "Thooper Theecret Anal Halloween Party")?.startTime).toBe("17:00");
+    expect(result.events).toEqual([]);
+    expect(result.errors.join()).toMatch(/Event page failed: \S+&day=31&year=2026&no=2: HTTP 503; runs left out: 1/);
     vi.restoreAllMocks();
   });
 });
@@ -1154,6 +1145,13 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
   const DETAIL = "<h3>Hash Run No 1239</h3><h5><em>Time:</em> 12:00 PM</h5>";
   const connectTimeout = () =>
     new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+
+  // A joint trail: two kennel icons, one event page (the same on every month fetched).
+  const JOINT = `<table class="main"><tr><th>Sun</th><th>Mon</th><th>Tue</th></tr><tr><td class="day"><table class="inner">
+      <tr><td class="dom">12</td></tr><tr><td class="event">
+        <a href="http://www.dfwhhh.org/calendar/2026/event.php?month=12&day=12&year=2026&no=1"><img src="/icons/dallas.png" /></a>
+        <img src="/icons/DUH.png" /><br />Joint Trail
+      </td></tr></table></td></tr></table>`;
 
   // Two December/January months: the fixture's relative event links resolve to
   // a different page per year, so each month's events keep their own pages.
@@ -1303,17 +1301,86 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     expect(result.errors.join()).toMatch(/Time budget reached: /);
   });
 
-  it("reads an event page once when several kennel icons in a cell share it", async () => {
-    // A joint trail: two kennel icons, one event page (the same on every month fetched).
-    const joint = `<table class="main"><tr><th>Sun</th><th>Mon</th><th>Tue</th></tr><tr><td class="day"><table class="inner">
-      <tr><td class="dom">12</td></tr><tr><td class="event">
-        <a href="http://www.dfwhhh.org/calendar/2026/event.php?month=12&day=12&year=2026&no=1"><img src="/icons/dallas.png" /></a>
-        <img src="/icons/DUH.png" /><br />Joint Trail
-      </td></tr></table></td></tr></table>`;
+  it.each<[string, () => Response, string, number, { status?: number }]>([
+    ["keeps timing out", () => { throw connectTimeout(); }, "TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT)", 3, {}],
+    ["answers 404", () => new Response("gone", { status: 404 }), "HTTP 404", 1, { status: 404 }],
+  ])("leaves out only the run whose event page %s, names the page, and keeps reconcile off", async (_label, fail, described, tries, status) => {
+    const mockModule = await import("../safe-fetch");
+    let badUrl: string | undefined;
+    let badTries = 0;
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url)) return new Response(SAMPLE_CALENDAR_HTML) as never;
+      badUrl ??= url;
+      if (url !== badUrl) return new Response(DETAIL) as never;
+      badTries++;
+      return fail() as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(badTries).toBe(tries);
+    // The rest of the day's scrape still goes out, every run with its page's fields.
+    expect(result.events).toHaveLength(result.diagnosticContext?.detailPagesFetched as number);
+    expect(result.events.length).toBeGreaterThan(0);
+    expect(result.events.every((e) => e.startTime === "12:00")).toBe(true);
+    const message = `Event page failed: ${badUrl}: ${described}; runs left out: 1`;
+    expect(result.errors).toEqual([message]);
+    expect(result.errorDetails?.fetch).toEqual([{ url: badUrl, message, ...status }]);
+    expect(result.pagination).toEqual({ kennelPageFetchErrors: 1, kennelPagesStopReason: null });
+    expect(result.diagnosticContext).toMatchObject({ detailPagesFailed: 1, detailPagesSkipped: 0, runsLeftOut: 1 });
+  });
+
+  it("still leaves out a failed page's run when the time budget runs out later", async () => {
     const mockModule = await import("../safe-fetch");
     const detailUrls: string[] = [];
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
-      if (isMonthUrl(url)) return new Response(joint) as never;
+      if (isMonthUrl(url)) return new Response(SAMPLE_CALENDAR_HTML) as never;
+      detailUrls.push(url);
+      if (detailUrls.length === 1) return new Response("down", { status: 503 }) as never;
+      // The second event page is read, and takes the rest of the budget.
+      vi.setSystemTime(Date.now() + 1_000_000);
+      return new Response(DETAIL) as never;
+    });
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(detailUrls).toHaveLength(2);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({ runNumber: 1239, startTime: "12:00" });
+    const skipped = result.diagnosticContext?.detailPagesSkipped as number;
+    expect(skipped).toBeGreaterThan(0);
+    // Both kinds add up in the log.
+    expect(result.diagnosticContext?.runsLeftOut).toBe(1 + skipped);
+    // Each error counts its own runs: the failed page's isn't in the budget's total.
+    expect(result.errors).toEqual([
+      `Event page failed: ${detailUrls[0]}: HTTP 503; runs left out: 1`,
+      `Time budget reached: ${skipped} event pages not read; their ${skipped} runs were left out`,
+    ]);
+    expect(result.pagination).toEqual({
+      kennelPageFetchErrors: 1,
+      kennelPagesStopReason: `time budget reached: ${skipped} event pages not read`,
+    });
+  });
+
+  it("leaves out every kennel's run when a joint trail's event page fails", async () => {
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) =>
+      (isMonthUrl(url) ? new Response(JOINT) : new Response("down", { status: 503 })) as never);
+
+    const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(result.events).toEqual([]);
+    // One page, one error, however many icons share it.
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toMatch(/HTTP 503; runs left out: 4$/);
+    expect(result.diagnosticContext).toMatchObject({ detailPagesFailed: 1, runsLeftOut: 4 });
+  });
+
+  it("reads an event page once when several kennel icons in a cell share it", async () => {
+    const mockModule = await import("../safe-fetch");
+    const detailUrls: string[] = [];
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (isMonthUrl(url)) return new Response(JOINT) as never;
       detailUrls.push(url);
       return new Response(DETAIL) as never;
     });
@@ -1321,7 +1388,7 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
     const result = await new DFWHashAdapter({ retryDelayMs: 0 }).fetch({ id: "t", url: "u" } as never, { days: 1 });
 
     expect(detailUrls).toHaveLength(1);
-    expect(result.diagnosticContext?.detailPagesFetched).toBe(1);
+    expect(result.diagnosticContext).toMatchObject({ detailPagesFetched: 1, runsLeftOut: 0 });
     const joints = result.events.filter((e) => e.title === "Joint Trail");
     expect(new Set(joints.map((e) => e.kennelTags[0]))).toEqual(new Set(["dh3-tx", "duhhh"]));
     for (const e of joints) expect(e).toMatchObject({ runNumber: 1239, startTime: "12:00" });

@@ -279,7 +279,7 @@ export function extractDFWMultiEvents(
     const href = $link.attr("href") ?? "";
     const hares = $div.find("em").map((_k, em) => $(em).text().trim()).get().filter(Boolean).join(", ");
     // "1:00 PM to 5:00 PM" → "13:00". The event page's time overrides it at
-    // enrichment; this one stands when that page fails.
+    // enrichment; this one stands when that page gives none.
     const startTime = parse12HourTime($div.find(".time").text());
     const $name = $div.clone();
     $name.find(".time, a, em").remove();
@@ -831,8 +831,8 @@ class DFWWalk {
   detailPagesFailed = 0;
   /** Event pages the budget didn't reach. */
   detailPagesSkipped = 0;
-  /** Events whose page the budget didn't reach: left out of the scrape. */
-  leftOut = new Set<DFWEventWithDetail>();
+  /** Events whose page wasn't read, failed or not reached: left out of the scrape. */
+  readonly leftOut = new Set<DFWEventWithDetail>();
   /** Tries after a failure, across the scrape. */
   retries = 0;
 
@@ -888,6 +888,10 @@ class DFWWalk {
     ];
   }
 
+  private leaveOut(items: DFWEventWithDetail[]): void {
+    for (const item of items) this.leftOut.add(item);
+  }
+
   /** The month grids (#3441: all 13 at once timed out). */
   async readMonths(months: { year: number; month: number }[]): Promise<void> {
     for (const { year, month } of months) {
@@ -934,10 +938,11 @@ class DFWWalk {
 
   /**
    * The event pages, soonest run first, each read once (a grid cell's kennel
-   * icons share its page). A page that fails leaves its events with the
-   * grid's fields. When the budget runs out, the events whose page wasn't
-   * read are left out of the scrape: sent with grid fields only, a drifted
-   * grid date (#1155) would land as a new run.
+   * icons share its page). Events whose page wasn't read, because it failed or
+   * the budget ran out first, are left out of the scrape: sent with grid
+   * fields only, a drifted grid date (#1155) would land as a new run. Merge
+   * runs on a failed scrape too, so an error alone wouldn't stop that. The
+   * other events still go out.
    */
   async readDetailPages(): Promise<void> {
     const byUrl = new Map<string, DFWEventWithDetail[]>();
@@ -956,11 +961,19 @@ class DFWWalk {
       } catch (err) {
         if (err instanceof DFWBudgetError) {
           const unread = pages.slice(i);
+          const unreadItems = unread.flatMap(([, rest]) => rest);
           this.detailPagesSkipped = unread.length;
-          this.leftOut = new Set(unread.flatMap(([, rest]) => rest));
+          this.leaveOut(unreadItems);
+          this.errors.push(`Time budget reached: ${unread.length} event pages not read; their ${unreadItems.length} runs were left out`);
           return;
         }
         this.detailPagesFailed++;
+        this.leaveOut(items);
+        this.recordFetchError(
+          url,
+          `Event page failed: ${url}: ${describePageError(err)}; runs left out: ${items.length}`,
+          err instanceof DFWHttpError ? err.status : undefined,
+        );
         continue;
       }
       const detail = parseDFWDetailPage(cheerio.load(html));
@@ -1020,13 +1033,9 @@ export class DFWHashAdapter implements SourceAdapter {
     const stopReason = walk.detailPagesSkipped > 0
       ? `time budget reached: ${walk.detailPagesSkipped} event pages not read`
       : null;
-    if (stopReason) {
-      // Runs left out would look removed, so this fails the scrape (errors[]
-      // and the stop reason each keep reconcile off).
-      walk.errors.push(`Time budget reached: ${walk.detailPagesSkipped} event pages not read; their ${walk.leftOut.size} runs were left out`);
-    }
-    // Month and day pages are the walk; a failed one means runs this scrape
-    // never saw, so reconcile must stay off (errors[] already does the same).
+    // Runs missing from this scrape, for a failed page of any kind or the
+    // budget, would look removed, so reconcile must stay off (errors[] already
+    // does the same).
     const pagination: PaginationOutcome = {
       kennelPageFetchErrors: walk.errorDetails.fetch?.length ?? 0,
       kennelPagesStopReason: stopReason,
@@ -1047,6 +1056,7 @@ export class DFWHashAdapter implements SourceAdapter {
         detailPagesFetched: walk.detailPagesFetched,
         detailPagesFailed: walk.detailPagesFailed,
         detailPagesSkipped: walk.detailPagesSkipped,
+        runsLeftOut: walk.leftOut.size,
         fetchRetries: walk.retries,
         fetchDurationMs: Date.now() - fetchStart,
       },
