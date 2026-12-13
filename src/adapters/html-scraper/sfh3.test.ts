@@ -759,6 +759,44 @@ describe("parseSFH3DetailPage — run fields (#3130–#3133)", () => {
   });
 });
 
+describe("parseSFH3DetailPage — contacts MultiHash hides from bots (#3465)", () => {
+  /** The site's own encoding: `Base64.strict_encode64(encode_uri_component(html))`. */
+  const obfusc = (html: string) =>
+    `<span data-controller="obfusc">${Buffer.from(encodeURI(html)).toString("base64")}</span>`;
+  const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
+
+  it("shows the hare's email and phone as the page does", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      header: headerRow("run_hares", "Hares", `<a href="/users/1">Hare One</a>, <a href="/users/2">Hare Two</a>
+        (${obfusc(`${mail("hare@example.com")} <a href="tel:415-555-0100"> 415-555-0100</a>`)})`),
+    }));
+    expect(detail.description).toBe("Hares: Hare One, Hare Two (hare@example.com 415-555-0100)");
+  });
+
+  it("reads every contact in a comment, whatever the link's attributes", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      body: bodyField("run_comment", "Comment", `<p>RSVP to ${obfusc(mail("one@example.com"))} or
+        ${obfusc('<a target="_blank" href="mailto:two@example.com">two@example.com</a>')}.</p>`),
+    }));
+    expect(detail.description).toBe("Comment: RSVP to one@example.com or two@example.com.");
+  });
+
+  it("decodes accented text", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      body: bodyField("run_comment", "Comment", `<p>Ask ${obfusc('<a href="mailto:z@example.com">Zoë &amp; Co</a>')}</p>`),
+    }));
+    expect(detail.description).toBe("Comment: Ask Zoë & Co");
+  });
+
+  it("leaves out a contact it can't decode", () => {
+    const detail = parseSFH3DetailPage(runPage({
+      body: bodyField("run_comment", "Comment", `<p>Bring a torch.
+        <span data-controller="obfusc">${Buffer.from("%E0%A4%A").toString("base64")}</span></p>`),
+    }));
+    expect(detail.description).toBe("Comment: Bring a torch.");
+  });
+});
+
 describe("enrichSFH3Events — run-page fields (#3130–#3133)", () => {
   const now = new Date("2026-11-30T20:00:00Z");
   const page = runPage({
