@@ -373,8 +373,9 @@ export async function scrapeSource(
     force?: boolean;
     /**
      * Apply reconcile cancellations even if they trip the mass-cancel circuit
-     * breaker (see `shouldBlockMassCancel` in reconcile.ts). Operator-only
-     * escape hatch for a genuine mass removal; cron scrapes never set it.
+     * breaker, or the scrape listed no upcoming run for the kennel (see
+     * `shouldBlockMassCancel` and `hasNoUpcomingCoverage` in reconcile.ts).
+     * Operator-only escape hatch for a genuine removal; cron scrapes never set it.
      * (`force` is unrelated — it skips reconcile entirely.)
      */
     allowMassCancel?: boolean;

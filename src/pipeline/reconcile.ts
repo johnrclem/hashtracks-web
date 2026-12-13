@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { toIsoDateString } from "@/lib/date";
+import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
 import type { RawEventData } from "@/adapters/types";
 import { resolveKennelTag } from "./kennel-resolver";
 import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
@@ -21,6 +21,14 @@ export interface ReconcileResult {
    */
   pastOutsideCoverage: number;
   /**
+   * Number of events this pass would have cancelled but kept, because the
+   * scrape listed no upcoming run for their kennel (see
+   * {@link hasNoUpcomingCoverage}). Non-zero on scrape after scrape means
+   * either the source's upcoming list no longer parses, or it really is empty
+   * and these runs were called off.
+   */
+  keptNoUpcomingRow: number;
+  /**
    * Number of orphaned events this scrape lists on another date (see
    * {@link findMovedRuns}). Present only when non-zero.
    */
@@ -40,8 +48,8 @@ export interface ReconcileResult {
   /**
    * Set when the mass-cancel circuit breaker refused to apply this pass's
    * cancellations (see `shouldBlockMassCancel`). `cancelled` is 0 in that
-   * case; `wouldCancel` is how many sole-source events the pass wanted to
-   * cancel. Absent when the breaker did not trip.
+   * case; `wouldCancel` is how many sole-source events went missing, including
+   * the `keptNoUpcomingRow` ones. Absent when the breaker did not trip.
    */
   massCancelBlocked?: {
     wouldCancel: number;
@@ -53,9 +61,11 @@ export interface ReconcileResult {
 /** Options for {@link reconcileStaleEvents}. */
 export interface ReconcileOptions {
   /**
-   * Apply cancellations even when they trip the mass-cancel circuit breaker.
-   * Operator escape hatch for a genuine mass removal (e.g. a kennel cancelled
-   * its season); scheduled scrapes never set it.
+   * Apply cancellations even when they trip the mass-cancel circuit breaker,
+   * or when the scrape listed no upcoming run for the kennel
+   * ({@link hasNoUpcomingCoverage}). Operator escape hatch for a genuine
+   * removal (e.g. a kennel cancelled its season); scheduled scrapes never set
+   * it. Past runs outside the scrape's coverage stay protected.
    */
   allowMassCancel?: boolean;
 }
@@ -277,6 +287,33 @@ export function isPastOutsideCoverage(
   return earliest === undefined || earliest > toIsoDateString(event.date);
 }
 
+/**
+ * True when the scrape listed no upcoming row for `event`'s kennel and `event`
+ * falls after the last row it did list. The miss is then not a removal signal:
+ * an adapter that reads an upcoming page and a history page still returns rows
+ * when the upcoming page parses to nothing (#3134). One upcoming row is enough
+ * to trust the list again. Rows dropped by `silentlySkipPatterns` don't count:
+ * Amsterdam's "NO RUN TODAY" placeholder is misdated onto run day, and would
+ * lift the guard for every later run.
+ *
+ * A row is upcoming until noon UTC on its date, the same line reconcile draws
+ * for events. Past that, a row for today may be a run already held: at 16:00
+ * UTC it is tomorrow in Seoul.
+ *
+ * Covers a run that has just gone by as well as upcoming ones. Otherwise a run
+ * kept while it was upcoming would be cancelled the day after, before the
+ * history page lists it. `latestScrapedByKennel`: kennelId → latest YYYY-MM-DD.
+ */
+export function hasNoUpcomingCoverage(
+  event: { kennelId: string; date: Date },
+  latestScrapedByKennel: ReadonlyMap<string, string>,
+  now: Date,
+): boolean {
+  const latest = latestScrapedByKennel.get(event.kennelId);
+  if (latest === undefined) return true;
+  return parseUtcNoonDate(latest) < now && latest < toIsoDateString(event.date);
+}
+
 /** Scraped rows bucketed for reconcile; see {@link bucketScrapedRows}. */
 interface ScrapedBuckets {
   /** `kennelId:YYYY-MM-DD` → scraped rows for that slot. */
@@ -362,10 +399,13 @@ function bucketScrapedRows(
  * - Were not returned in the current scrape results
  * - If past-dated, fall within the scrape's past coverage for their kennel
  *   (`isPastOutsideCoverage`); `upcomingOnly` skips the past side entirely
+ * - Belong to a kennel the scrape listed an upcoming run for, or are dated on
+ *   or before its last listed run (`hasNoUpcomingCoverage`), unless the scrape
+ *   lists the run on another date (`findMovedRuns`)
  *
  * A pass that would cancel too many events at once is blocked by the
- * mass-cancel circuit breaker (`shouldBlockMassCancel`) unless
- * `options.allowMassCancel` is set.
+ * mass-cancel circuit breaker (`shouldBlockMassCancel`).
+ * `options.allowMassCancel` lifts the breaker and the last condition.
  */
 export async function reconcileStaleEvents(
   sourceId: string,
@@ -378,7 +418,7 @@ export async function reconcileStaleEvents(
   const emptyResult: ReconcileResult = {
     cancelled: 0, cancelledEventIds: [],
     candidatesExamined: 0, multiSourcePreserved: 0, pastOutsideCoverage: 0,
-    kennelsInScope: 0, totalLinkedKennels: 0,
+    keptNoUpcomingRow: 0, kennelsInScope: 0, totalLinkedKennels: 0,
     kennelsSuppressedForBadDate: [],
   };
 
@@ -568,7 +608,7 @@ export async function reconcileStaleEvents(
   };
 
   if (orphaned.length === 0) {
-    return { cancelled: 0, cancelledEventIds: [], multiSourcePreserved: 0, ...baseDiag };
+    return { ...emptyResult, ...baseDiag };
   }
 
   // Who backs each orphaned event (single query on the RawEvent.eventId index)
@@ -601,31 +641,42 @@ export async function reconcileStaleEvents(
   const eventsWithOtherSources = protectedByOtherSources(
     sourceId, backing, upcomingInCoverage, followedMove,
   );
-  const cancelledEventIds = orphaned
-    .filter((event) => !eventsWithOtherSources.has(event.id))
+  const removed = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
+
+  // Keep the runs this scrape gives no evidence about. A moved run is the
+  // exception: its new date is evidence.
+  const cancelledEventIds = removed
+    .filter((event) =>
+      options?.allowMassCancel
+      || moved.has(event.id)
+      || !hasNoUpcomingCoverage(event, latestScrapedByKennel, now))
     .map((event) => event.id);
+  const keptNoUpcomingRow = removed.length - cancelledEventIds.length;
 
   // Mass-cancel circuit breaker. The denominator is the candidates THIS source
   // backs (has RawEvents for), not every CONFIRMED event in the linked kennels:
   // events only another source supplies would otherwise dilute the fraction and
   // let a broken secondary source wipe out most of its own rows. Past runs the
   // coverage guard protects are left out too, for the same reason. Only queried
-  // when the floor is exceeded, so ordinary passes pay nothing extra.
-  if (!options?.allowMassCancel && cancelledEventIds.length > MASS_CANCEL_MIN) {
+  // when the floor is exceeded, so ordinary passes pay nothing extra. Runs
+  // kept above still count here: a source that lost more than the threshold
+  // needs the blocked-cancellation alert, whichever check saved its runs.
+  if (!options?.allowMassCancel && removed.length > MASS_CANCEL_MIN) {
     const ownBacked = await prisma.rawEvent.groupBy({
       by: ["eventId"],
       where: { eventId: { in: cancellable.map((c) => c.id) }, sourceId },
     });
     const sourceCandidates = ownBacked.length;
-    if (shouldBlockMassCancel(cancelledEventIds.length, sourceCandidates)) {
+    if (shouldBlockMassCancel(removed.length, sourceCandidates)) {
       return {
         cancelled: 0,
         cancelledEventIds: [],
         multiSourcePreserved: eventsWithOtherSources.size,
+        keptNoUpcomingRow,
         ...baseDiag,
         ...movedDiag,
         massCancelBlocked: {
-          wouldCancel: cancelledEventIds.length,
+          wouldCancel: removed.length,
           candidatesExamined: sourceCandidates,
         },
       };
@@ -644,6 +695,7 @@ export async function reconcileStaleEvents(
     cancelled: cancelledEventIds.length,
     cancelledEventIds,
     multiSourcePreserved: eventsWithOtherSources.size,
+    keptNoUpcomingRow,
     ...baseDiag,
     ...movedDiag,
   };

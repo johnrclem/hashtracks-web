@@ -67,6 +67,16 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   a featured past event) but drops the runs after it. That row makes the gap look covered.
   `ScrapeLog.diagnosticContext.reconciliation.pastOutsideCoverage` counts the past runs the guard
   protected on each scrape.
+- **Reconcile also keeps a kennel's upcoming runs when the scrape listed none for it.** With no row for
+  the kennel dated today (until noon UTC) or later, nothing after its last listed run is cancelled
+  (`hasNoUpcomingCoverage`), because an upcoming page that parses to nothing looks healthy when a
+  history page still returns rows (Amsterdam, #3134). The run stays until the kennel lists an
+  upcoming one. `reconciliation.keptNoUpcomingRow` counts the cancellations it held back. If that
+  persists, check the source by hand. If a run really was called off, or is a phantom left by a fixed
+  adapter bug, cancel it on the admin events page. `allowMassCancel` also lifts the guard, but for
+  every kennel on the source, and it lifts the mass-cancel breaker too.
+- **One upcoming row lifts that guard**, so an adapter still has to report an error when its upcoming
+  page returns no rows. Rows `silentlySkipPatterns` drops don't count as upcoming rows.
 - **Restoring wrongly cancelled runs:** skip any row whose (kennel, date) or run number already
   has a CONFIRMED event, since that is a reschedule or duplicate. Never touch admin-cancelled
   rows. `scripts/uncancel-stale-by-source.ts` only accepts events with 2+ RawEvents, but a
