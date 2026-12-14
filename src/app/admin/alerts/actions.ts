@@ -456,6 +456,9 @@ export async function createIssueFromAlert(alertId: string) {
       case "SOURCE_KENNEL_MISMATCH":
         contextSection = `### Blocked Tags\n${(ctx.tags as string[]).map((t) => `- \`${t}\``).join("\n")}\n\nThese tags resolved to valid kennels but those kennels are not linked to this source via SourceKennel.`;
         break;
+      case "ALL_DAY_RUNS_SKIPPED":
+        contextSection = `### Skipped Runs (${ctx.count})\n${((ctx.runs as { date: string; title: string }[]) ?? []).map((r) => `- ${r.date} ${r.title}`).join("\n")}`;
+        break;
     }
   }
 
@@ -576,6 +579,10 @@ function getRelevantFiles(alertType: string, sourceType: string): string[] {
       files.push("src/pipeline/kennel-resolver.ts");
       files.push("prisma/seed.ts");
       break;
+    case "ALL_DAY_RUNS_SKIPPED":
+      files.push("src/adapters/google-calendar/adapter.ts");
+      files.push("prisma/seed-data/sources.ts");
+      break;
   }
 
   return files;
@@ -604,6 +611,8 @@ function getSuggestedApproach(alertType: string, context?: Record<string, unknow
       return "Check source URL accessibility. Review error messages for network, auth, or parsing failures. Verify API keys are valid.";
     case "SOURCE_KENNEL_MISMATCH":
       return "The kennel tag resolved to a valid kennel, but that kennel is not linked to this source via SourceKennel. Either add the SourceKennel link (if the source legitimately provides events for that kennel) or update the adapter/config to produce the correct tag.";
+    case "ALL_DAY_RUNS_SKIPPED":
+      return "Check the listed entries on the calendar. If they are real runs, set includeAllDayEvents in the source config (or includeNumberedAllDayEvents when the calendar's other all-day entries aren't runs) with a data migration.";
     default:
       return "Investigate the alert context and relevant files.";
   }

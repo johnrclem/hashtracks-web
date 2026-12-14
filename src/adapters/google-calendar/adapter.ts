@@ -1,5 +1,5 @@
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, SkippedAllDayRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
@@ -599,7 +599,7 @@ const TRAILING_COORD_PAREN_RE = /\s*\(\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*\
 const MAPS_URL_RE = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|google\.\w+\/maps)\//i;
 
 // Pre-compiled regex for extractTimeFromDescription
-const TIME_LABEL_RE = /(?:^|\n)\s*(?:Pack\s*Meet|Circle|Time|Start|When|Chalk\s*Talk)\s*:?\s*.*?(\d{1,2}:\d{2}\s*[ap]m)/im;
+const TIME_LABEL_RE = /(?:^|\n)\s*(?:Pack\s*Meet|Circle|Time|(?:Run\s*)?Start|When|Chalk\s*Talk)\s*:?\s*.*?(\d{1,2}:\d{2}\s*[ap]m)/im;
 // "go" time (#1775): NOH3 (and other kennels) publish "6pm show, 6:30pm go" in
 // the description body — the "go" time is the actual start. Capture the time
 // immediately preceding the literal "go" so it wins over the "show" time and
@@ -650,7 +650,7 @@ const EVENT_TYPE_PAREN_RE = /^(?:run|walk|jog|bike|ride|hike)(?:\s*[/&+]\s*(?:ru
 // Lowercase final "trail" only (case-SENSITIVE): the leaked PGH theme is
 // "(Hangover trail)" with a lowercase t. Title-Case hash names like "(Happy
 // Trail)" / "(Snail Trail)" capitalize "Trail" and must survive as hares.
-const THEME_TRAIL_PAREN_RE = /\btrail$/;
+const THEME_TRAIL_PAREN_RE = /\btrail[!.?]*$/;
 // #3492 CH4: "CH4 276 (Full moon)", "CH4 # 264 (Full Moon Hash)". Exact, because
 // "Blue Moon" and the like are real hash names.
 const FULL_MOON_PAREN_RE = /^full moon(?: hash)?$/i;
@@ -1374,6 +1374,12 @@ interface CalendarSourceConfig {
   descriptionSuffix?: string;           // appended to every event description
   includeAllDayEvents?: boolean;        // if true, don't skip all-day events (some calendars use them for real runs)
   defaultStartTime?: string;            // "HH:MM" fallback when neither the calendar item nor the description yields a start time (paired with includeAllDayEvents)
+  /**
+   * For a calendar whose other all-day entries are not runs (birthdays,
+   * campouts, "may happen" dates): admit only the all-day entries that are
+   * posted runs ({@link isPostedRun}). Unused with `includeAllDayEvents`.
+   */
+  includeNumberedAllDayEvents?: boolean;
   goTimeWins?: boolean;                 // #1775 NOH3 — promote the "go" time ("6:30pm go") over the Start:/Circle: label time. Scoped per-source (the "show/go" convention is NOH3-specific) so it can't mis-fire on the ~200 other calendars.
   /**
    * Per-source override for the future-window cap on `timeMax`. Default 180.
@@ -2738,6 +2744,65 @@ export function dedupGCalEvents(
   return { events: result, compositeDedupedCount, allDayCollapsedCount, runDescriptorMergedCount };
 }
 
+/** Words a kennel puts in the title of a date nobody has claimed yet. */
+const OPEN_SLOT_WORD_RE = /\b(?:vacant|tbd|tba|hare\s+needed|claim\s+this\s+date)\b/i;
+/** "Open" only where it stands for the whole slot ("#12 - Open"), not "US Open". */
+const OPEN_SLOT_TRAILING_RE = /(?:^|[-–—:|]|#\s*\d+)\s*open(?:\s+(?:date|slot|trail))?[\s!?.]*$/i; // NOSONAR — anchored at the end, no nested quantifiers
+
+function isOpenSlotTitle(summary: string): boolean {
+  return [OPEN_SLOT_WORD_RE, OPEN_SLOT_TRAILING_RE, ...CTA_EMBEDDED_PATTERNS].some((re) => re.test(summary));
+}
+
+/**
+ * Whether a skipped all-day entry is a posted run: its title carries a run
+ * number, it isn't an open slot, and it isn't a repeating entry with neither a
+ * venue nor a hare (a placeholder nobody posted).
+ */
+function isPostedRun(summary: string, event: RawEventData): boolean {
+  if (typeof extractRunNumber(summary) !== "number") return false;
+  if (isOpenSlotTitle(summary)) return false;
+  return !(event.recurringSeriesId && !event.location && !event.hares);
+}
+
+/** An all-day item the source's config leaves out. */
+interface SkippedAllDayItem {
+  item: GCalEvent;
+  orphanOverride: boolean;
+}
+
+/**
+ * Read the all-day items a source skips as if it had opted in, so the drop can
+ * be counted. `postedRuns` are the ones that pass every other filter, carry a
+ * run number and have no timed entry for that kennel and date: runs HashTracks
+ * would otherwise lose without a trace.
+ */
+function readSkippedAllDayRuns(
+  skipped: Iterable<SkippedAllDayItem>,
+  events: RawEventData[],
+  sourceConfig: CalendarSourceConfig | null,
+  options: BuildRawEventFromGCalItemOptions & { allDayEventSet: WeakSet<RawEventData> },
+): { event: RawEventData; summary: string }[] {
+  const optedIn: CalendarSourceConfig = { ...sourceConfig, includeAllDayEvents: true };
+  const timed = new Set(
+    events.filter((e) => !options.allDayEventSet.has(e)).map((e) => `${e.kennelTags[0]}|${e.date}`),
+  );
+  const postedRuns: { event: RawEventData; summary: string }[] = [];
+  for (const { item, orphanOverride } of skipped) {
+    let event: RawEventData | null;
+    try {
+      event = buildRawEventFromGCalItem(item, optedIn, options);
+    } catch {
+      // A skipped entry must not add a scrape error: that would stop reconcile.
+      continue;
+    }
+    const summary = decodeEntities(item.summary ?? "").trim();
+    if (!event || !isPostedRun(summary, event) || timed.has(`${event.kennelTags[0]}|${event.date}`)) continue;
+    if (orphanOverride) event.recurringSeriesId = "";
+    postedRuns.push({ event, summary });
+  }
+  return postedRuns;
+}
+
 /** Google Calendar API v3 adapter. Fetches events from a public calendar and extracts kennel tags via configurable patterns. */
 export class GoogleCalendarAdapter implements SourceAdapter {
   type = "GOOGLE_CALENDAR" as const;
@@ -2780,6 +2845,9 @@ export class GoogleCalendarAdapter implements SourceAdapter {
       ? new WeakMap<RawEventData, string>()
       : undefined;
 
+    // Keyed by item id: the secondary call returns some of the same items again.
+    const skippedAllDay = new Map<string, SkippedAllDayItem>();
+
     const buildEvents = (
       items: GCalEvent[],
       filter?: (item: GCalEvent) => boolean,
@@ -2799,6 +2867,10 @@ export class GoogleCalendarAdapter implements SourceAdapter {
           // "not repeating" marker rather than none (see RawEventData).
           if (event && orphanOverrides) event.recurringSeriesId = "";
           if (event) events.push(event);
+          else if (!sourceConfig?.includeAllDayEvents && item.start?.date && !item.start.dateTime && item.status !== "cancelled") {
+            const key = item.id ?? `${item.start.date}|${item.summary}`;
+            if (!skippedAllDay.has(key)) skippedAllDay.set(key, { item, orphanOverride: orphanOverrides });
+          }
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           errors.push(`Event parse error (${item.summary ?? "unknown"}): ${message}`);
@@ -2852,6 +2924,19 @@ export class GoogleCalendarAdapter implements SourceAdapter {
       errorDetails.fetch = [...(errorDetails.fetch ?? []), { status: 0, message: `Exception-recovery call failed: ${message}` }];
     }
 
+    const postedAllDayRuns = readSkippedAllDayRuns(
+      skippedAllDay.values(), events, sourceConfig, { ...compiled, gcalIdMap, allDayEventSet, summaryMap },
+    );
+    const admitNumbered = sourceConfig?.includeNumberedAllDayEvents === true;
+    if (admitNumbered) events.push(...postedAllDayRuns.map((run) => run.event));
+    const allDaySkipped = skippedAllDay.size - (admitNumbered ? postedAllDayRuns.length : 0);
+    const skippedAllDayRuns: SkippedAllDayRun[] = (admitNumbered ? [] : postedAllDayRuns).map(({ event, summary }) => ({
+      date: event.date,
+      title: summary,
+      runNumber: event.runNumber as number,
+      kennelTag: event.kennelTags[0],
+    }));
+
     // Some calendars (e.g. Chicagoland's 4X2H4 routing) only populate the
     // soonest-upcoming event's description; its hareline block carries the
     // future dates → hare mappings used to back-fill the rest.
@@ -2872,8 +2957,11 @@ export class GoogleCalendarAdapter implements SourceAdapter {
       events: compositeDeduped,
       errors,
       errorDetails: hasErrorDetails ? errorDetails : undefined,
+      skippedAllDayRuns,
       diagnosticContext: {
         calendarId: decodeURIComponent(calendarId),
+        allDaySkipped,
+        allDayRunsSkipped: skippedAllDayRuns.length,
         pagesProcessed,
         itemsReturned: totalItemsReturned,
         ...(backfillCount > 0 && { inlineHarelineBackfilled: backfillCount }),

@@ -7892,3 +7892,85 @@ describe("City of Exeter: venue and hare with nothing between them (#3528)", () 
     expect(build(summary)?.location).toBeUndefined();
   });
 });
+
+describe("GoogleCalendarAdapter — skipped all-day entries", () => {
+  const adapter = RECOVERY_ADAPTER;
+  const makeSource = makeRecoverySource;
+
+  const allDay = (id: string, summary: string, date: string, extra: Record<string, unknown> = {}) => ({
+    id, summary, start: { date }, end: { date }, status: "confirmed", ...extra,
+  });
+  const items = [
+    allDay("a", "Hash #2270: Cosmo", "2027-01-17"),
+    allDay("b", "NEED A HARE !! AH3# 2311", "2027-01-10"),
+    allDay("c", "AH3 #2312 - Open", "2027-01-24"),
+    allDay("d", "CAMPOUT AH3", "2027-02-07"),
+    allDay("e", "Hash #2275", "2027-03-07", { recurringEventId: "series" }),
+    allDay("f", "Hash #2272", "2027-01-31"),
+    allDay("g", "Hash #2273 - Claim this date", "2027-02-14"),
+    allDay("h", "Hash #2274 TBD", "2027-02-21"),
+    {
+      id: "t", summary: "Hash #2272: Timed", status: "confirmed",
+      start: { dateTime: "2027-01-31T14:00:00-05:00" }, end: { dateTime: "2027-01-31T16:00:00-05:00" },
+    },
+  ];
+
+  async function fetchWith(config: Record<string, unknown>) {
+    let result!: Awaited<ReturnType<typeof adapter.fetch>>;
+    await withApiKey(async () => {
+      const fetchSpy = mockTwoCalls({ items }, { items: [] });
+      try {
+        result = await adapter.fetch(makeSource({ defaultKennelTag: "ah3", ...config }), { days: 90 });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+    return result;
+  }
+
+  it("counts what it skips and names the numbered runs with no timed entry that day", async () => {
+    const result = await fetchWith({});
+
+    expect(result.events.map((e) => e.runNumber)).toEqual([2272]);
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 8, allDayRunsSkipped: 1 });
+    expect(result.skippedAllDayRuns).toEqual([
+      { date: "2027-01-17", title: "Hash #2270: Cosmo", runNumber: 2270, kennelTag: "ah3" },
+    ]);
+  });
+
+  it("admits only the posted runs with includeNumberedAllDayEvents", async () => {
+    const result = await fetchWith({ includeNumberedAllDayEvents: true });
+
+    expect(result.events.map((e) => e.runNumber).sort()).toEqual([2270, 2272]);
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 7, allDayRunsSkipped: 0 });
+    expect(result.skippedAllDayRuns).toEqual([]);
+  });
+
+  it("reports zero for a source that reads all-day entries", async () => {
+    const result = await fetchWith({ includeAllDayEvents: true });
+
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 0, allDayRunsSkipped: 0 });
+  });
+});
+
+describe("GoogleCalendarAdapter — 'Run start' label and punctuated theme parentheticals", () => {
+  it("reads 'Run start: 3:30PM' as the start time", () => {
+    expect(extractTimeFromDescription("Hare: Pink Fundoshi\nRun start: 3:30PM")).toBe("15:30");
+  });
+
+  it("does not read '(B-day trail!)' as the hare", () => {
+    const result = buildRawEventFromGCalItem(
+      testGCalEvent({ summary: "N2H3 #797: Squirt (B-day trail!)" }),
+      { defaultKennelTag: "n2h3" },
+    );
+    expect(result!.hares).toBeUndefined();
+  });
+
+  it("keeps a Title-Case '(Happy Trail!)' as the hare", () => {
+    const result = buildRawEventFromGCalItem(
+      testGCalEvent({ summary: "Trail #5 (Happy Trail!)" }),
+      { defaultKennelTag: "test-h3" },
+    );
+    expect(result!.hares).toBe("Happy Trail!");
+  });
+});
