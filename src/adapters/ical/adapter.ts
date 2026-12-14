@@ -1230,14 +1230,12 @@ export class ICalAdapter implements SourceAdapter {
       events = coalesceEndpointDuplicates(events);
     }
 
-    // SFH3 publishes multi-day campouts as a /events/{n} umbrella VEVENT plus
-    // per-day /runs/{m} trail VEVENTs. Mark series membership in place
-    // (#1560 — replaces the pre-existing umbrella-suppression hack from
-    // #1421). The umbrella becomes the series parent so its rich description
-    // (theme, registration, lodging) lands on the canonical parent Event;
-    // trails fall under it via parentEventId after merge.
+    // SFH3 publishes events as /events/{n} umbrella VEVENTs beside the /runs/{m}
+    // VEVENTs. The umbrella becomes the series parent (#1560); a run joins it
+    // only when its run page links that event. Not added to `errors`: a failed
+    // page only delays a link, and must not stop reconcile.
     // No-op for feeds without sfh3.com/events URLs, so unconditional is safe.
-    markSFH3SeriesMembership(events);
+    const seriesPageFailures = (await markSFH3SeriesMembership(events)).failures;
 
     // SFH3-specific enrichment: the .ics SUMMARY omits "Run" and has no Comment
     // field. Pull the canonical title + Comment from /runs/{id} so the merge
@@ -1294,6 +1292,7 @@ export class ICalAdapter implements SourceAdapter {
         contentType,
         ...(enrichmentEnriched !== undefined && { enrichmentEnriched }),
         ...(enrichmentFailures !== undefined && { enrichmentFailures }),
+        ...(seriesPageFailures.length > 0 && { seriesPageFailures }),
       },
     };
   }

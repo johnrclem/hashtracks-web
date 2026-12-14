@@ -1124,7 +1124,6 @@ function buildTrail(overrides: Partial<RawEventData> = {}): RawEventData {
 function buildUmbrella(overrides: Partial<RawEventData> = {}): RawEventData {
   return {
     date: "2026-05-14",
-    endDate: "2026-05-17",
     kennelTags: ["sfh3"],
     title: "Bay 2 Blackout 2026",
     description: "Weekend campout — registration at sfh3.com/events/134, lodging info attached.",
@@ -1133,183 +1132,103 @@ function buildUmbrella(overrides: Partial<RawEventData> = {}): RawEventData {
   };
 }
 
+/**
+ * A run page as sfh3.com serves it: a run that belongs to an event carries the
+ * `.run_event` link above its title. Its Cost field can link the same event.
+ */
+function seriesRunPage(eventNum?: number): string {
+  const event = eventNum ? `<div class="run_event">\n<a href="/events/${eventNum}">Some Event</a>\n</div>` : "";
+  return `<html><body>${event}<div class="run_title "><a href="/runs?kennel=1">SFH3</a> B2B</div>
+<table><tr><th><label for="run_day_date">When</label></th><td>Friday</td></tr>
+<tr><th><label for="run_cost">Cost</label></th><td>(see <a href="/events/134">Bay 2 Blackout 2026</a>)</td></tr></table>
+</body></html>`;
+}
+
+/** Serve each run page by URL: the event it links, `null` for none; unlisted runs 500. */
+function serveRunPages(pages: Record<number, number | null>) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const run = Number(url.split("/runs/")[1]);
+    if (!(run in pages)) return new Response("boom", { status: 500 });
+    return new Response(seriesRunPage(pages[run] ?? undefined), { status: 200 });
+  });
+}
+
+const trail = (run: number, date: string, kennel = "sfh3") =>
+  buildTrail({ date, kennelTags: [kennel], sourceUrl: `https://www.sfh3.com/runs/${run}` });
+
 describe("markSFH3SeriesMembership (#1560)", () => {
-  it("tags umbrella + same-kennel trails in the window with shared seriesId", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("tags only the runs whose page links the event, not others on its dates", async () => {
+    serveRunPages({ 6675: null, 6627: null, 6549: 138 });
+    const bareBunz = buildUmbrella({
+      date: "2026-08-15", title: "10th Bare Bunz", sourceUrl: "https://www.sfh3.com/events/138",
+    });
     const events = [
-      buildUmbrella(),
-      buildTrail({ date: "2026-05-15" }),
-      buildTrail({ date: "2026-05-16", sourceUrl: "https://www.sfh3.com/runs/6490", startTime: "11:30" }),
-      buildTrail({ date: "2026-05-17", sourceUrl: "https://www.sfh3.com/runs/6488", startTime: "08:00" }),
+      bareBunz,
+      trail(6549, "2026-08-15", "svh3"),
+      trail(6675, "2026-08-15", "marinh3"),
+      trail(6627, "2026-08-15", "262h3"),
     ];
-    markSFH3SeriesMembership(events); // mutates in place; void return
-    expect(events.map((e) => e.seriesId)).toEqual([
-      "sfh3-event-134", "sfh3-event-134", "sfh3-event-134", "sfh3-event-134",
-    ]);
-    // Only the umbrella carries the explicit parent flag.
-    expect(events[0].seriesParent).toBe(true);
-    expect(events.slice(1).every((e) => e.seriesParent !== true)).toBe(true);
-    // Rich description preserved on the parent (was being dropped pre-#1560).
-    expect(events[0].description).toMatch(/registration|lodging/);
+    await markSFH3SeriesMembership(events);
+    expect(events.map((e) => e.seriesId)).toEqual(["sfh3-event-138", "sfh3-event-138", undefined, undefined]);
+    expect(events.map((e) => e.seriesParent)).toEqual([true, undefined, undefined, undefined]);
   });
 
-  it("does not tag a trail outside the umbrella's [date, endDate] window", () => {
+  it("tags marked runs after a one-day umbrella and ends the series on the last (Bay 2 Blackout)", async () => {
+    serveRunPages({ 6457: null, 6485: 134, 6490: 134, 6488: 134 });
+    const umbrella = buildUmbrella();
     const events = [
-      buildUmbrella({ endDate: "2026-05-17" }),
-      buildTrail({ date: "2026-05-20", sourceUrl: "https://www.sfh3.com/runs/9999" }),
+      umbrella,
+      trail(6457, "2026-05-14"),
+      trail(6485, "2026-05-15"),
+      trail(6490, "2026-05-16"),
+      trail(6488, "2026-05-17"),
     ];
-    markSFH3SeriesMembership(events);
-    expect(events[0].seriesId).toBe("sfh3-event-134");
+    await markSFH3SeriesMembership(events);
+    expect(events.map((e) => e.seriesId)).toEqual([
+      "sfh3-event-134", undefined, "sfh3-event-134", "sfh3-event-134", "sfh3-event-134",
+    ]);
+    expect(umbrella.endDate).toBe("2026-05-17");
+  });
+
+  it("reads no run pages for a season-long umbrella such as dues", async () => {
+    const fetchSpy = serveRunPages({});
+    const dues = buildUmbrella({
+      date: "2026-10-15", endDate: "2027-04-15", title: "Dues Winter 2026/2027",
+      sourceUrl: "https://www.sfh3.com/events/142",
+    });
+    const events = [dues, trail(6590, "2026-10-17", "svh3")];
+    await markSFH3SeriesMembership(events);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(events[1].seriesId).toBeUndefined();
+    expect(dues.seriesParent).toBe(true);
+  });
+
+  it("leaves a run untagged when the event it links isn't in the feed", async () => {
+    serveRunPages({ 6590: 142 });
+    const events = [buildUmbrella(), trail(6590, "2026-05-15")];
+    await markSFH3SeriesMembership(events);
     expect(events[1].seriesId).toBeUndefined();
   });
 
-  // PR D.2 (#1560) — sibling-kennel trails in window DO get linked. The SFH3
-  // iCal feed is pre-filtered to SF Bay kennels via `kennels=all`, so any
-  // `/runs/N` trail inside an umbrella's `[date, endDate]` window IS a
-  // participating sibling — regardless of kennel tag. BAWC5 (June 19–21) is
-  // the canonical real-world case: umbrella is SFH3, children are MarinH3 /
-  // SVH3 / EBH3 trails. Before PR D the `sharesKennel` filter rejected them
-  // and the trails rendered as 3 unrelated standalone cards.
-  it("tags sibling-kennel trails inside the umbrella's window (PR D.2 / BAWC5 fix)", () => {
-    const siblingTrail = buildTrail({
-      date: "2026-05-15",
-      kennelTags: ["gph3"],
-      sourceUrl: "https://www.sfh3.com/runs/6500",
-    });
-    const events = [siblingTrail, buildUmbrella()];
-    markSFH3SeriesMembership(events);
-    expect(siblingTrail.seriesId).toBe("sfh3-event-134");
+  it("reports a page it couldn't read, and doesn't guess the end date without it", async () => {
+    serveRunPages({ 6485: 134 });
+    const umbrella = buildUmbrella();
+    const events = [umbrella, trail(6485, "2026-05-15"), trail(6490, "2026-05-16")];
+    const { failures } = await markSFH3SeriesMembership(events);
+    expect(failures.map((f) => f.url)).toEqual(["https://www.sfh3.com/runs/6490"]);
     expect(events[1].seriesId).toBe("sfh3-event-134");
+    expect(events[2].seriesId).toBeUndefined();
+    expect(umbrella.endDate).toBeUndefined();
   });
 
-  it("tags BAWC5-style 3-sibling-kennel weekend (MarinH3 / SVH3 / EBH3) under SFH3 umbrella", () => {
-    const umbrella = buildUmbrella({
-      date: "2026-06-19",
-      endDate: "2026-06-21",
-      sourceUrl: "https://www.sfh3.com/events/133",
-      title: "Fifth Anal Bay Area Weekend Campout (BAWC5)",
-      kennelTags: ["sfh3"],
-    });
-    const friday = buildTrail({
-      date: "2026-06-19",
-      kennelTags: ["marinh3"],
-      sourceUrl: "https://www.sfh3.com/runs/7001",
-    });
-    const saturday = buildTrail({
-      date: "2026-06-20",
-      kennelTags: ["svh3"],
-      sourceUrl: "https://www.sfh3.com/runs/7002",
-    });
-    const sunday = buildTrail({
-      date: "2026-06-21",
-      kennelTags: ["ebh3"],
-      sourceUrl: "https://www.sfh3.com/runs/7003",
-    });
-    markSFH3SeriesMembership([friday, saturday, sunday, umbrella]);
-    expect([friday.seriesId, saturday.seriesId, sunday.seriesId]).toEqual([
-      "sfh3-event-133", "sfh3-event-133", "sfh3-event-133",
-    ]);
-    expect(umbrella.seriesParent).toBe(true);
-  });
-
-  // CodeRabbit review on PR D — overlapping umbrellas disambiguation. Live
-  // SFH3 publishes one umbrella per weekend so this branch fires ~never,
-  // but defense-in-depth: if two umbrellas' date windows overlap, the
-  // trail's kennel-tag determines which umbrella wins. No kennel overlap →
-  // null (fail loud, don't silently re-parent the wrong trail).
-  it("disambiguates overlapping umbrellas by trail's kennel overlap", () => {
-    const sfh3Umbrella = buildUmbrella({
-      date: "2026-06-19",
-      endDate: "2026-06-21",
-      sourceUrl: "https://www.sfh3.com/events/133",
-      kennelTags: ["sfh3"],
-    });
-    const barh3Umbrella = buildUmbrella({
-      date: "2026-06-19",
-      endDate: "2026-06-21",
-      sourceUrl: "https://www.sfh3.com/events/201",
-      kennelTags: ["barh3"],
-    });
-    const barTrail = buildTrail({
-      date: "2026-06-20",
-      kennelTags: ["barh3"],
-      sourceUrl: "https://www.sfh3.com/runs/7010",
-    });
-    markSFH3SeriesMembership([barTrail, sfh3Umbrella, barh3Umbrella]);
-    expect(barTrail.seriesId).toBe("sfh3-event-201");
-  });
-
-  it("leaves trail untagged when overlapping umbrellas have no kennel overlap (fail loud)", () => {
-    const sfh3Umbrella = buildUmbrella({
-      date: "2026-06-19",
-      endDate: "2026-06-21",
-      sourceUrl: "https://www.sfh3.com/events/133",
-      kennelTags: ["sfh3"],
-    });
-    const barh3Umbrella = buildUmbrella({
-      date: "2026-06-19",
-      endDate: "2026-06-21",
-      sourceUrl: "https://www.sfh3.com/events/201",
-      kennelTags: ["barh3"],
-    });
-    const marinTrail = buildTrail({
-      date: "2026-06-20",
-      kennelTags: ["marinh3"], // neither umbrella's kennel
-      sourceUrl: "https://www.sfh3.com/runs/7011",
-    });
-    markSFH3SeriesMembership([marinTrail, sfh3Umbrella, barh3Umbrella]);
-    expect(marinTrail.seriesId).toBeUndefined();
-  });
-
-  it("attaches co-hosted umbrella's trails for EACH co-host kennel", () => {
-    const cohostedUmbrella = buildUmbrella({ kennelTags: ["sfh3", "barh3"] });
-    const sfh3Trail = buildTrail({ date: "2026-05-15", kennelTags: ["sfh3"] });
-    const barh3Trail = buildTrail({
-      date: "2026-05-16",
-      kennelTags: ["barh3"],
-      sourceUrl: "https://www.sfh3.com/runs/6600",
-    });
-    markSFH3SeriesMembership([sfh3Trail, barh3Trail, cohostedUmbrella]);
-    expect(sfh3Trail.seriesId).toBe("sfh3-event-134");
-    expect(barh3Trail.seriesId).toBe("sfh3-event-134");
-  });
-
-  it("is case-insensitive on kennelTags (iCal emits 'SFH3', HTML emits 'sfh3')", () => {
-    const trail = buildTrail({ kennelTags: ["SFH3"] });
-    const umbrella = buildUmbrella({ kennelTags: ["sfh3"] });
-    markSFH3SeriesMembership([trail, umbrella]);
-    expect(trail.seriesId).toBe("sfh3-event-134");
-  });
-
-  it("leaves the input untouched when there are no /events/ umbrellas", () => {
-    const events = [buildTrail()];
-    markSFH3SeriesMembership(events);
-    expect(events[0].seriesId).toBeUndefined();
-  });
-
-  it("ignores events without sfh3.com sourceUrls", () => {
-    const otherSourced: RawEventData = {
-      date: "2026-05-14",
-      kennelTags: ["sfh3"],
-      title: "Bay 2 Blackout 2026",
-      sourceUrl: "https://example.com/events/134",
-    };
-    markSFH3SeriesMembership([buildTrail(), otherSourced]);
+  it("fetches nothing without an sfh3.com umbrella", async () => {
+    const fetchSpy = serveRunPages({});
+    const otherSourced = buildUmbrella({ sourceUrl: "https://example.com/events/134" });
+    await markSFH3SeriesMembership([trail(6485, "2026-05-15"), otherSourced]);
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(otherSourced.seriesId).toBeUndefined();
-  });
-
-  it("preserves an umbrella with no in-window trails as a standalone (no children)", () => {
-    const standalone = buildUmbrella({
-      date: "2026-08-01",
-      endDate: "2026-08-03",
-      sourceUrl: "https://www.sfh3.com/events/200",
-      title: "BAWC5 Campout",
-    });
-    markSFH3SeriesMembership([buildTrail({ date: "2026-05-15" }), standalone]);
-    // Umbrella keeps its own seriesId + parent flag + endDate even with zero
-    // matched children — UI renders it as a Madison-style "weekend, no trails
-    // visible" date-range card. The May 15 trail stays untagged.
-    expect(standalone.seriesId).toBe("sfh3-event-200");
-    expect(standalone.seriesParent).toBe(true);
-    expect(standalone.endDate).toBe("2026-08-03");
   });
 });
