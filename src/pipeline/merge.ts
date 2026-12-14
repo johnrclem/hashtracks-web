@@ -8,7 +8,7 @@ import { composeUtcStart } from "@/lib/timezone";
 import { isRecordNotFound, isUniqueConstraintViolation } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
-import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
+import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, isValidCoords, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
 import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
@@ -1035,10 +1035,11 @@ async function resolveAndGuardKennel(
 
 /**
  * Extract lat/lng from a raw event, preferring explicit coords then parsing the locationUrl.
+ * Explicit coords that are no real point (Meetup's 0,0) count as missing.
  * Returns an empty object if no coordinates can be determined.
  */
 function extractRawCoords(event: RawEventData): { latitude?: number; longitude?: number } {
-  if (event.latitude != null && event.longitude != null) {
+  if (event.latitude != null && event.longitude != null && isValidCoords(event.latitude, event.longitude)) {
     return { latitude: event.latitude, longitude: event.longitude };
   }
   if (event.locationUrl) {

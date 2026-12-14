@@ -5,9 +5,37 @@
 
 import { levenshtein } from "@/lib/fuzzy";
 
+/**
+ * The end of a Google directions link, `/maps/dir/<start>/<end>/@<map view>/data=…`.
+ * Plain coordinates stand in the path. A named stop has its point in `data`, as
+ * `!2m2!1d<lng>!2d<lat>` or, shared from a phone, `!8m2!3d<lat>!4d<lng>`. Stops come last
+ * there and in order, so the last point belongs to the end, unless a stop without a point
+ * (`!1m0`, or `!1m1!4e1` for coordinates) follows it.
+ */
+function directionsEnd(url: string): { lat: number; lng: number } | null {
+  const [path] = url.split("/maps/dir/")[1].split(/\/(?:@|data=|$)|\/?[?#]/);
+  const end = path.slice(path.lastIndexOf("/") + 1).replace(/%2C/i, ",").replace(/\+|%20/g, "");
+  if (!end) return null;
+  const inPath = /^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(end);
+  if (inPath) return validPoint(inPath[1], inPath[2]);
+  const inData = [...url.matchAll(/!(2m2!1|8m2!3)d(-?\d+(?:\.\d+)?)![24]d(-?\d+(?:\.\d+)?)/g)].at(-1);
+  if (!inData || /!1m(?:0|1!4e1)/.test(url.slice(inData.index))) return null;
+  const [, form, first, second] = inData;
+  return form === "8m2!3" ? validPoint(first, second) : validPoint(second, first);
+}
+
+function validPoint(latText: string, lngText: string): { lat: number; lng: number } | null {
+  const lat = Number(latText);
+  const lng = Number(lngText);
+  return isValidCoords(lat, lng) ? { lat, lng } : null;
+}
+
 /** Extract lat/lng from a Google Maps URL. Returns null if not parseable. */
 export function extractCoordsFromMapsUrl(url: string): { lat: number; lng: number } | null {
   if (!url) return null;
+  // A directions link's "@lat,lng" is the view of the whole route, which can be 50 km
+  // from where it leads. With no readable end, the venue text is the better guide.
+  if (url.includes("/maps/dir/")) return directionsEnd(url);
 
   try {
     // Pattern 1a: !3d...!4d... place coordinates (precise pin location in Google Maps data segment)
@@ -272,7 +300,8 @@ export function boundingBoxFromCenter(
  *   - TBD/TBA/TBC, optionally punctuated ("TBD.") and optionally followed by a
  *     separator + note ("TBA - Christmas Run") — but not "TBD Brewing";
  *   - bare N/A, none, or "?" runs;
- *   - "see calendar/website/facebook/details/description" pointers.
+ *   - "see calendar/website/facebook/details/description" pointers;
+ *   - "Online event", Meetup's venue for an event with no place.
  * Kept local (not adapters/utils' isPlaceholder) because this module is also
  * bundled for client components.
  */
@@ -280,6 +309,7 @@ const GEOCODE_PLACEHOLDER_RES: RegExp[] = [
   /^(?:tbd|tba|tbc)[.!]?(?:\s*[-–:(,].*)?$/i,
   /^(?:n\/a|none|\?+)$/i,
   /^see (?:calendar|website|facebook|details|description)\b/i,
+  /^online(?: event)?$/i,
 ];
 
 function isGeocodePlaceholder(address: string): boolean {
@@ -740,6 +770,29 @@ export function cityFromTimezone(timezone: string | null): string | null {
 }
 
 /**
+ * Every ending Google itself uses, from https://www.google.com/supported_domains (Dec 2026).
+ * A short link keeps the country site it was shared from: a Thai kennel's lands on
+ * www.google.co.th. Kept as one string, which a browser bundle drops when unused.
+ */
+const GOOGLE_DOMAIN_ENDINGS = `
+  ad ae al am as at az ba be bf bg bi bj bs bt by ca cat cd cf cg ch ci cl cm cn co.ao co.bw co.ck
+  co.cr co.id co.il co.in co.jp co.ke co.kr co.ls co.ma co.mz co.nz co.th co.tz co.ug co.uk co.uz
+  co.ve co.vi co.za co.zm co.zw com com.af com.ag com.ar com.au com.bd com.bh com.bn com.bo com.br
+  com.bz com.co com.cu com.cy com.do com.ec com.eg com.et com.fj com.gh com.gi com.gt com.hk com.jm
+  com.kh com.kw com.lb com.ly com.mm com.mt com.mx com.my com.na com.ng com.ni com.np com.om com.pa
+  com.pe com.pg com.ph com.pk com.pr com.py com.qa com.sa com.sb com.sg com.sl com.sv com.tj com.tr
+  com.tw com.ua com.uy com.vc com.vn cv cz de dj dk dm dz ee es fi fm fr ga ge gg gl gm gr gy hn hr ht
+  hu ie im iq is it je jo kg ki kz la li lk lt lu lv md me mg mk ml mn mu mv mw ne nl no nr nu pl pn
+  ps pt ro rs ru rw sc se sh si sk sm sn so sr st td tg tl tm tn to tt vu ws
+`;
+
+function isGoogleHost(hostname: string): boolean {
+  if (hostname === "goo.gl" || hostname.endsWith(".goo.gl")) return true;
+  const ending = /(?:^|\.)google\.([a-z.]+)$/.exec(hostname)?.[1];
+  return ending !== undefined && GOOGLE_DOMAIN_ENDINGS.split(/\s+/).includes(ending);
+}
+
+/**
  * Resolve a Google Maps short URL (maps.app.goo.gl or goo.gl/maps)
  * by following HTTP redirects to get the full URL with coordinates.
  * Returns null if resolution fails or the URL is not a short Maps URL.
@@ -765,12 +818,7 @@ export async function resolveShortMapsUrl(
       });
       if (res.url === url) return null;
       // Verify the resolved URL is a Google domain (guard against unexpected redirects)
-      const resolved = new URL(res.url);
-      const isGoogleDomain =
-        resolved.hostname.endsWith("google.com") ||
-        resolved.hostname.endsWith("google.co.uk") ||
-        resolved.hostname.endsWith("goo.gl");
-      return isGoogleDomain ? res.url : null;
+      return isGoogleHost(new URL(res.url).hostname) ? res.url : null;
     } finally {
       clearTimeout(timeout);
     }

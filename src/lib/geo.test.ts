@@ -96,6 +96,76 @@ describe("extractCoordsFromMapsUrl", () => {
       extractCoordsFromMapsUrl("https://maps.google.com/?q=0.00000000,0.00000000"),
     ).toBeNull();
   });
+
+  // In a directions link "@lat,lng" is the map view, which frames the whole route
+  // (or a 48 km wide one), not the place the link leads to.
+  it.each([
+    {
+      case: "a place, over the map view",
+      // STL H3 2026-06-07: the view is 48 km west of the bottle.
+      url: "https://www.google.com/maps/dir//Worlds+Largest+Catsup+Bottle,+800+S+Morrison+Ave,+Collinsville,+IL+62234/@38.575623,-90.5342001,153882m/data=!3m1!1e3!4m8!4m7!1m0!1m5!1m1!1s0x8875ffe7e8c3c399:0xe1560a90b6fc14c3!2m2!1d-89.9823174!2d38.6629213?entry=ttu",
+      expected: { lat: 38.6629213, lng: -89.9823174 },
+    },
+    {
+      case: "a place in a link with no map view",
+      url: "https://www.google.com/maps/dir//Paul+C.+Wehner+Senior+Memorial+Park,+7600+Hazel+Avenue,+St.+Louis,+MO/data=!4m9!4m8!1m0!1m5!1m1!19sChIJa3iP1jbK2IcRZ1FjCOEL6Ic!2m2!1d-90.330722!2d38.5849799!3e0",
+      expected: { lat: 38.5849799, lng: -90.330722 },
+    },
+    {
+      case: "the second of two places, not the start",
+      url: "https://www.google.com/maps/dir/Union+Station,+St.+Louis,+MO/Forest+Park,+St.+Louis,+MO/@38.6322,-90.2702,14z/data=!4m14!4m13!1m5!1m1!1s0x1:0x2!2m2!1d-90.2078!2d38.6283!1m5!1m1!1s0x3:0x4!2m2!1d-90.2849!2d38.6386!3e0",
+      expected: { lat: 38.6386, lng: -90.2849 },
+    },
+    {
+      case: "plain coordinates",
+      // STL H3 2026-12-06
+      url: "https://www.google.com/maps/dir//38.6733962,-90.3562148/@38.6322581,-90.390739,19220m/data=!3m1!1e3!4m5!4m4!1m0!1m1!4e1!3e0?entry=ttu",
+      expected: { lat: 38.6733962, lng: -90.3562148 },
+    },
+    {
+      case: "plain coordinates after a start point",
+      // Riyadh H3 2025-07-18
+      url: "https://www.google.com/maps/dir/24.7517162,46.640321/24.656794,46.4707292/@24.6568046,46.4657447,1042m/data=!3m1!1e3!4m6!4m5!1m1!4e1!1m1!4e1!3e0",
+      expected: { lat: 24.656794, lng: 46.4707292 },
+    },
+    {
+      case: "plain coordinates, not the named start",
+      url: "https://www.google.com/maps/dir/Union+Station,+St.+Louis,+MO/38.6386,+-90.2849/@38.6322,-90.2702,14z/data=!4m9!4m8!1m5!1m1!1s0x1:0x2!2m2!1d-90.2078!2d38.6283!1m1!4e1!3e0",
+      expected: { lat: 38.6386, lng: -90.2849 },
+    },
+    {
+      case: "a place, in a link shared from a phone",
+      // NCH3 2026-11-21
+      url: "https://www.google.com/maps/dir/32.9450856,-117.0894735/Sabre+Springs+Park/data=!4m12!4m11!1m1!4e1!1m5!1m4!1s0x80dbf990c577154b:0x9455641a7de38c25!8m2!3d32.9509019!4d-117.0961758!2m1!11b1!3e0",
+      expected: { lat: 32.9509019, lng: -117.0961758 },
+    },
+    {
+      case: "a place, past the place card that was open",
+      url: "https://www.google.com/maps/dir//Sublette+Park/@38.6075,-90.2824,16z/data=!4m17!1m7!3m6!1s0x1:0x2!2sFremont+Park!8m2!3d38.601354!4d-90.21881!16s%2Fg%2F1!4m8!1m0!1m5!1m1!1s0x3:0x4!2m2!1d-90.2823936!2d38.6074895!3e2",
+      expected: { lat: 38.6074895, lng: -90.2823936 },
+    },
+    {
+      case: "plain coordinates with an encoded comma and no map view",
+      url: "https://www.google.com/maps/dir//38.6733962%2C-90.3562148?entry=ttu",
+      expected: { lat: 38.6733962, lng: -90.3562148 },
+    },
+    {
+      case: "plain coordinates with an encoded space and a closing slash",
+      url: "https://www.google.com/maps/dir/Union+Station/38.6386,%20-90.2849/",
+      expected: { lat: 38.6386, lng: -90.2849 },
+    },
+  ])("reads the destination of a directions link: $case", ({ url, expected }) => {
+    expect(extractCoordsFromMapsUrl(url)).toEqual(expected);
+  });
+
+  it.each([
+    { case: "only has a map view", url: "https://www.google.com/maps/dir//Sublette+Park,+St.+Louis,+MO/@38.5971,-90.4216,12z" },
+    { case: "has a point for the start only", url: "https://www.google.com/maps/dir/Airport/Trailhead/@38.6,-90.5,11z/data=!4m9!4m8!1m5!1m1!1s0x1:0x2!2m2!1d-90.37!2d38.7487!1m0!3e0" },
+    { case: "has no end", url: "https://www.google.com/maps/dir/38.7487,-90.37//@38.6,-90.5,11z" },
+    { case: "ends outside the globe", url: "https://www.google.com/maps/dir//138.67,-90.35/@38.6,-90.5,11z" },
+  ])("gives no point for a directions link that $case", ({ url }) => {
+    expect(extractCoordsFromMapsUrl(url)).toBeNull();
+  });
 });
 
 describe("getEventCoords", () => {
@@ -195,7 +265,7 @@ describe("geocodeAddress", () => {
     expect(result).toBeNull();
   });
 
-  it.each(["TBD", "tba", "TBD.", "TBA!", "TBA - Christmas Run", "?", "N/A", "See calendar details"])(
+  it.each(["TBD", "tba", "TBD.", "TBA!", "TBA - Christmas Run", "?", "N/A", "See calendar details", "Online event", "online event ", "Online"])(
     "skips the API call for placeholder venue %j",
     async (address) => {
       const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -1083,13 +1153,24 @@ describe("resolveShortMapsUrl", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("returns null when redirect goes to non-Google domain", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-      url: "https://evil.example.com/phishing",
-    } as Response);
-    const result = await resolveShortMapsUrl("https://maps.app.goo.gl/abc123");
-    expect(result).toBeNull();
-  });
+  it.each(["goo.gl", "maps.google.com", "www.google.co.th", "www.google.co.uk", "www.google.com.au", "www.google.de", "google.ch"])(
+    "accepts a link that lands on %s",
+    async (host) => {
+      const fullUrl = `https://${host}/maps/place/Wat/@19.9769,99.8325,17z`;
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ url: fullUrl } as Response);
+      expect(await resolveShortMapsUrl("https://maps.app.goo.gl/abc123")).toBe(fullUrl);
+    },
+  );
+
+  it.each(["evil.example.com", "www.google.co.th.example.com", "notgoogle.com", "www.google.zz", "google.example"])(
+    "returns null when the redirect goes to %s",
+    async (host) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+        url: `https://${host}/maps/place/Wat/@19.9769,99.8325,17z`,
+      } as Response);
+      expect(await resolveShortMapsUrl("https://maps.app.goo.gl/abc123")).toBeNull();
+    },
+  );
 });
 
 // ── parseDMSFromLocation ──

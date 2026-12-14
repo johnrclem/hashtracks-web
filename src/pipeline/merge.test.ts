@@ -2398,6 +2398,30 @@ describe("location preservation on update", () => {
   });
 });
 
+describe("coordinates a source sends that are no real point", () => {
+  const mergeWith = async (raw: Partial<RawEventData>) => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValue({ lat: 47.3769, lng: 8.5417 } as never);
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([
+      { id: "evt_1", trustLevel: 5, latitude: null, longitude: null, locationAddress: null },
+    ] as never);
+    mockEventUpdate.mockResolvedValueOnce({} as never);
+    await processRawEvents("src_1", [buildRawEvent({ location: "Zürich HB", ...raw })]);
+    vi.mocked(geocodeVenue).mockResolvedValue(null as never);
+    return (mockEventUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+  };
+
+  // Meetup sends 0,0 for a venue it has no point for (35 Zurich and Winterthur runs).
+  it("geocodes the venue instead of pinning 0,0", async () => {
+    expect(await mergeWith({ latitude: 0, longitude: 0 })).toMatchObject({ latitude: 47.3769, longitude: 8.5417 });
+  });
+
+  it("keeps a point on the prime meridian", async () => {
+    expect(await mergeWith({ latitude: 51.48, longitude: 0 })).toMatchObject({ latitude: 51.48, longitude: 0 });
+  });
+});
+
 describe("dropCachedCoords signal (#957)", () => {
   it("re-geocodes and overwrites stale coords when adapter signals dropCachedCoords", async () => {
     // Canonical event currently stores HC's bad fallback pin (Imperial Palace).

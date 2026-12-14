@@ -2702,6 +2702,37 @@ describe("location from the description when Meetup has no venue (#3272)", () =>
   });
 });
 
+// Meetup gives an online event a point of its own: Tuvalu for most, Tokyo or the group's
+// city for some. None of them is where a run meets.
+describe("Meetup's point for an online event", () => {
+  const state = {
+    "Venue:online": { __typename: "Venue", name: "Online event", address: "", city: "", state: "", lat: -8.521147, lng: 179.1962 },
+    "Venue:real": { __typename: "Venue", name: "Surf Inn", address: "3549 N Sharon Amity Rd", city: "Charlotte", state: "NC", lat: 35.2125, lng: -80.7617 },
+  };
+  const base = { __typename: "Event", id: "a", title: "Trail #1252", dateTime: "2026-10-31T14:00:00-04:00" };
+
+  it("is not taken as the run's pin", () => {
+    const raw = buildRawEventFromApollo({ ...base, venue: { __ref: "Venue:online" } }, state, "zh3");
+    expect(raw.location).toBe("Online event");
+    expect(raw.latitude).toBeUndefined();
+    expect(raw.longitude).toBeUndefined();
+  });
+
+  it("is not taken as the pin of a place named in the description", () => {
+    const raw = buildRawEventFromApollo(
+      { ...base, description: "Location: Reedy Creek Nature Center", venue: { __ref: "Venue:online" } }, state, "ch3-nc",
+    );
+    expect(raw.location).toBe("Reedy Creek Nature Center");
+    expect(raw.latitude).toBeUndefined();
+    expect(raw.longitude).toBeUndefined();
+  });
+
+  it("does not affect a real venue's point", () => {
+    const raw = buildRawEventFromApollo({ ...base, venue: { __ref: "Venue:real" } }, state, "ch3-nc");
+    expect(raw).toMatchObject({ latitude: 35.2125, longitude: -80.7617 });
+  });
+});
+
 describe("apolloEventsToRawEvents — farewell words in a trail theme (#3343)", () => {
   const ev = (id: string, title: string, description?: string) => ({
     __typename: "Event",
