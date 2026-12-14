@@ -1377,7 +1377,8 @@ interface CalendarSourceConfig {
   /**
    * For a calendar whose other all-day entries are not runs (birthdays,
    * campouts, "may happen" dates): admit only the all-day entries that are
-   * posted runs ({@link isPostedRun}). Unused with `includeAllDayEvents`.
+   * posted runs: numbered, not an open slot, no timed entry that day. Unused with
+   * `includeAllDayEvents`.
    */
   includeNumberedAllDayEvents?: boolean;
   goTimeWins?: boolean;                 // #1775 NOH3 — promote the "go" time ("6:30pm go") over the Start:/Circle: label time. Scoped per-source (the "show/go" convention is NOH3-specific) so it can't mis-fire on the ~200 other calendars.
@@ -1760,7 +1761,7 @@ export function buildRawEventFromGCalItem(
   // `recurringEventId` here: that field is also set on materialized RRULE instances,
   // so a carve-out would silently ingest unwanted all-day recurring instances on
   // sources that never opted in.
-  const isAllDay = !!(item.start?.date && !item.start?.dateTime);
+  const isAllDay = isAllDayItem(item);
   if (isAllDay && !sourceConfig?.includeAllDayEvents) {
     // #1787 Capital H3: admit an all-day run descriptor ("Run #2397 …") even
     // without includeAllDayEvents so dedupGCalEvents can merge it into its
@@ -2745,31 +2746,34 @@ export function dedupGCalEvents(
 }
 
 /** Words that mark a date nobody has claimed, wherever they stand in the title. */
-const OPEN_SLOT_WORD_RE = /\b(?:vacant|hare\s+needed|claim\s+this\s+date)\b/i;
+const OPEN_SLOT_WORD_RE = /\b(?:vacant|claim\s+this\s+date)\b/i;
 /**
  * "Open" / "TBD" only where it stands for the whole slot ("#12 - Open",
  * "Hare TBD"), not "US Open", "Re-Open" or "venue TBD".
  */
-const OPEN_SLOT_TRAILING_RE = /(?:^|\s[-–—]|[:|]|#\s*\d+\s*[-–—]?|\bhares?\b)\s*(?:open|tbd|tba)(?:\s+(?:date|slot|trail))?[\s!?.]*$/i; // NOSONAR — anchored at the end, no nested quantifiers
+const OPEN_SLOT_TRAILING_RE = /(?:^|\s[-–—]|[:|]|#\s*\d+\s*[-–—]?|\bhares?\b)\s*(?:open|tbd|tba|tbc)(?:\s+(?:date|slot|trail))?[\s!?.]*$/i; // NOSONAR — anchored at the end, no nested quantifiers
 
 function isOpenSlotTitle(summary: string): boolean {
   return [OPEN_SLOT_WORD_RE, OPEN_SLOT_TRAILING_RE, ...CTA_EMBEDDED_PATTERNS].some((re) => re.test(summary));
 }
 
 /**
- * The title's run number when a skipped all-day entry is a posted run: not an
- * open slot, and not a repeating entry with neither a venue nor a hare (a
- * placeholder nobody posted). Undefined otherwise.
+ * The title's run number, unless the title marks a date nobody has claimed.
+ * Undefined means the entry is not a posted run, whatever else it holds.
  */
-function postedRunNumber(
-  summary: string,
-  event: RawEventData,
-  summaryPatterns?: RegExp[],
-): number | undefined {
+function postedRunNumber(summary: string, summaryPatterns?: RegExp[]): number | undefined {
   const runNumber = extractRunNumber(summary, undefined, undefined, summaryPatterns);
-  if (typeof runNumber !== "number" || isOpenSlotTitle(summary)) return undefined;
-  if (event.recurringSeriesId && !event.location && !event.hares) return undefined;
-  return runNumber;
+  return typeof runNumber === "number" && !isOpenSlotTitle(summary) ? runNumber : undefined;
+}
+
+/** A repeating entry with neither a venue nor a hare is a placeholder nobody posted. */
+function isBlankRepeat(event: RawEventData): boolean {
+  return !!event.recurringSeriesId && !event.location && !event.hares;
+}
+
+/** A calendar item with a date and no time. */
+function isAllDayItem(item: GCalEvent): boolean {
+  return !!(item.start?.date && !item.start.dateTime);
 }
 
 interface PostedAllDayRun {
@@ -2797,11 +2801,13 @@ function readSkippedAllDayRuns(
   options: BuildRawEventFromGCalItemOptions & { allDayEventSet: WeakSet<RawEventData> },
 ): PostedAllDayRun[] {
   const optedIn: CalendarSourceConfig = { ...sourceConfig, includeAllDayEvents: true };
-  const timed = new Set(
-    events.filter((e) => !options.allDayEventSet.has(e)).map((e) => `${e.kennelTags[0]}|${e.date}`),
-  );
+  const timed = indexTimedByKennelDate(events, options.allDayEventSet);
   const postedRuns: PostedAllDayRun[] = [];
   for (const { item, orphanOverride } of skipped) {
+    // The title rules out most entries before the cost of building one.
+    const summary = decodeEntities(item.summary ?? "").trim();
+    const runNumber = postedRunNumber(summary, options.compiledSummaryRunNumberPatterns);
+    if (runNumber === undefined) continue;
     let event: RawEventData | null;
     try {
       event = buildRawEventFromGCalItem(item, optedIn, options);
@@ -2809,11 +2815,10 @@ function readSkippedAllDayRuns(
       // A skipped entry must not add a scrape error: that would stop reconcile.
       continue;
     }
-    const summary = decodeEntities(item.summary ?? "").trim();
-    if (!event || timed.has(`${event.kennelTags[0]}|${event.date}`)) continue;
-    const runNumber = postedRunNumber(summary, event, options.compiledSummaryRunNumberPatterns);
-    if (runNumber === undefined) continue;
+    if (!event) continue;
+    // Individually posted, not a repeating instance (see buildEvents).
     if (orphanOverride) event.recurringSeriesId = "";
+    if (isBlankRepeat(event) || timed.has(`${event.kennelTags[0]}|${event.date}`)) continue;
     postedRuns.push({ event, summary, runNumber });
   }
   return postedRuns;
@@ -2883,8 +2888,8 @@ export class GoogleCalendarAdapter implements SourceAdapter {
           // "not repeating" marker rather than none (see RawEventData).
           if (event && orphanOverrides) event.recurringSeriesId = "";
           if (event) events.push(event);
-          else if (!sourceConfig?.includeAllDayEvents && item.start?.date && !item.start.dateTime && item.status !== "cancelled") {
-            const key = item.id ?? `${item.start.date}|${item.summary}`;
+          else if (!sourceConfig?.includeAllDayEvents && isAllDayItem(item) && item.status !== "cancelled") {
+            const key = item.id ?? `${item.start?.date}|${item.summary}`;
             if (!skippedAllDay.has(key)) skippedAllDay.set(key, { item, orphanOverride: orphanOverrides });
           }
         } catch (err) {
@@ -2943,10 +2948,11 @@ export class GoogleCalendarAdapter implements SourceAdapter {
     const postedAllDayRuns = readSkippedAllDayRuns(
       skippedAllDay.values(), events, sourceConfig, { ...compiled, gcalIdMap, allDayEventSet, summaryMap },
     );
-    const admitNumbered = sourceConfig?.includeNumberedAllDayEvents === true;
-    if (admitNumbered) events.push(...postedAllDayRuns.map((run) => run.event));
-    const allDaySkipped = skippedAllDay.size - (admitNumbered ? postedAllDayRuns.length : 0);
-    const skippedAllDayRuns: SkippedAllDayRun[] = (admitNumbered ? [] : postedAllDayRuns).map(({ event, summary, runNumber }) => ({
+    const admit = sourceConfig?.includeNumberedAllDayEvents === true;
+    const admitted = admit ? postedAllDayRuns : [];
+    events.push(...admitted.map((run) => run.event));
+    const allDaySkipped = skippedAllDay.size - admitted.length;
+    const skippedAllDayRuns: SkippedAllDayRun[] = (admit ? [] : postedAllDayRuns).map(({ event, summary, runNumber }) => ({
       date: event.date,
       title: summary,
       runNumber,
