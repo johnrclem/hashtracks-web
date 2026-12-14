@@ -116,7 +116,7 @@ describe("parseJamaicaHareline", () => {
       `<tr><td>${run}</td><td>${date}</td><td>${location}</td><td>Hares</td></tr>`;
     const parse = (...rows: string[]) => parseJamaicaHareline(`<table class="hareline">${rows.join("")}</table>`);
 
-    it("reports each form with its run number, and leaves postponed runs out", () => {
+    it("reports each form by run number, and leaves out postponed and suffixed runs", () => {
       const { events, cancelledRuns, parseErrors } = parse(
         row("643c", "Sunday, 9 Aug, 2026", "*** CANCELLED *** Historic Folly ruins & Monkey island"),
         row("621", "Sunday, 30 Mar, 2025", "CANCELLED"),
@@ -127,7 +127,7 @@ describe("parseJamaicaHareline", () => {
       expect(events).toEqual([]);
       expect(parseErrors).toEqual([]);
       expect(cancelledRuns.map((r) => [r.date, r.runNumber])).toEqual([
-        ["2026-08-09", undefined], ["2025-03-30", 621], ["2016-10-02", 477], ["2014-07-06", 422],
+        ["2025-03-30", 621], ["2016-10-02", 477], ["2014-07-06", 422],
       ]);
       // Every run shares the hareline page, so it identifies none of them.
       expect(cancelledRuns.every((r) => r.sourceUrl === undefined && r.kennelTags[0] === "jah3")).toBe(true);

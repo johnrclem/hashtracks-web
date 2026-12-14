@@ -170,6 +170,12 @@ describe("parseCancelledPost", () => {
     });
   });
 
+  it("never publishes a post it reports, misspelled marker included", () => {
+    const post = { ...CANCELLED_POST, title: { rendered: "Gainesville Hash Trail (CANCLED) Turkey Tails" } };
+    expect(parseCancelledPost(post)).not.toBeNull();
+    expect(run(post).event).toBeNull();
+  });
+
   it("ignores live, undated and malformed posts", () => {
     expect(parseCancelledPost(POST_343)).toBeNull();
     expect(parseCancelledPost({ ...CANCELLED_POST, content: { rendered: "<p>See you next month.</p>" } })).toBeNull();

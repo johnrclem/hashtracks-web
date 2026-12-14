@@ -290,7 +290,7 @@ export function parseCancelledNotes(html: string, opts: BangkokHashParseOptions)
   const runs: CancelledRun[] = [];
   $(".hl-row").each((_i, el) => {
     const note = squish($(el).find(".hl-notetext").text());
-    const fullmoon = /^Fullmoon(?:-(\d+))?/i.exec(note);
+    const fullmoon = /^Full ?moon(?:[ -]+(\d+))?/i.exec(note);
     const kennelTag = fullmoon ? opts.fullmoonTag : opts.kennelTag;
     if (!kennelTag || !isMarkedCancelled([note.slice(fullmoon?.[0].length ?? 0)], [])) return;
     const date = rowDate($(el));
@@ -483,6 +483,11 @@ async function renderHashWebApp(url: string, waitFor: string): Promise<string | 
   }
 }
 
+/** True when the hareline has a row that isn't a note, so a run should have parsed. */
+function hasRunRows(html: string): boolean {
+  return cheerio.load(html)(".hl-row:not(.hl-note)").length > 0;
+}
+
 /** Same date and kennel. The hareline lists one run per kennel and day. */
 function isSameRun(a: CancelledRun, b: CancelledRun): boolean {
   return a.date === b.date && a.kennelTags[0] === b.kennelTags[0];
@@ -557,8 +562,13 @@ export class BangkokHashAdapter implements SourceAdapter {
     if (typeof nextRunResult === "string") {
       structureHash = generateStructureHash(nextRunResult);
       const nextRun = parseNextRunDirections(nextRunResult, parseOpts);
-      // The directions page can still show a run the hareline has cancelled.
-      if (nextRun && !cancelledRuns.some((off) => isSameRun(off, nextRun))) {
+      // The directions page can still show a run the hareline has cancelled. Don't
+      // re-add it; its number and time identify the run better than the note does.
+      const off = nextRun && cancelledRuns.find((run) => isSameRun(run, nextRun));
+      if (nextRun && off) {
+        off.runNumber = nextRun.runNumber ?? off.runNumber;
+        off.startTime = nextRun.startTime;
+      } else if (nextRun) {
         nextRunFound = true;
         events = mergeNextRun(events, nextRun);
       }
@@ -568,7 +578,9 @@ export class BangkokHashAdapter implements SourceAdapter {
       errors.push(`Next-run page failed: ${nextRunResult.error}`);
     }
 
-    if (events.length === 0 && errors.length === 0) {
+    // No run is fine only when the hareline holds nothing but notes, one of them a cancellation.
+    const allOff = cancelledRuns.length > 0 && typeof harelineResult === "string" && !hasRunRows(harelineResult);
+    if (events.length === 0 && errors.length === 0 && !allOff) {
       errors.push(`BangkokHash ${subSite}: zero events parsed`);
     }
 

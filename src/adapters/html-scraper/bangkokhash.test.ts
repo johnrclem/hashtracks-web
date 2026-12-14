@@ -369,6 +369,7 @@ describe("parseCancelledNotes", () => {
     expect(parseCancelledNotes(note("Friday 22 January 2027", "Fullmoon-264 - Cancelled"), BTH3_OPTS)).toEqual([
       { date: "2027-01-22", kennelTags: ["bfmh3"], runNumber: 264, startTime: "18:30" },
     ]);
+    expect(parseCancelledNotes(note("Friday 22 January 2027", "Full Moon 264 Cancelled"), BTH3_OPTS)[0].runNumber).toBe(264);
   });
 
   it("ignores other notes, and Full Moon notes on a feed that doesn't cross-list them", () => {
@@ -471,7 +472,10 @@ describe("BangkokHashAdapter.fetch (browser-rendered HashWebApp)", () => {
     const result = await new BangkokHashAdapter().fetch(source, { days: 3650 });
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => e.date)).not.toContain("2026-11-12");
-    expect(result.cancelledRuns).toContainEqual({ date: "2026-11-12", kennelTags: ["bth3"], startTime: "18:30" });
+    // The directions page still names the run, so the report carries its number.
+    expect(result.cancelledRuns).toContainEqual({
+      date: "2026-11-12", kennelTags: ["bth3"], runNumber: 542, startTime: "18:30",
+    });
   });
 
   it("doesn't report a date the hareline also lists a run on", async () => {
@@ -481,8 +485,14 @@ describe("BangkokHashAdapter.fetch (browser-rendered HashWebApp)", () => {
     expect(result.cancelledRuns?.map((r) => r.date)).not.toContain("2026-11-12");
   });
 
-  it("still fails loud when no run row parses, cancelled notes or not", async () => {
-    render(CANCELLED_542, "<table class='run'></table>");
+  it("reports the cancelled run without an error when it is the only row", async () => {
+    render(CANCELLED_542, BTH3_NEXT_RUN_PENDING_HTML);
+    const result = await new BangkokHashAdapter().fetch(source, { days: 3650 });
+    expect(result).toMatchObject({ events: [], errors: [], cancelledRuns: [{ date: "2026-11-12", runNumber: 542 }] });
+  });
+
+  it("still fails loud when run rows don't parse beside a cancelled note", async () => {
+    render(CANCELLED_542 + "<div class='hl-row'><div class='new-date'>19 Nov</div></div>", "<table class='run'></table>");
     const result = await new BangkokHashAdapter().fetch(source, { days: 3650 });
     expect(result.errors[0]).toMatch(/zero events/);
   });

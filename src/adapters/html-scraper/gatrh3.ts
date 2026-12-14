@@ -227,7 +227,7 @@ export function processPost(
   // Cancelled-trail posts ("(cancelled)" in the title) aren't real runs — skip
   // them silently so their "TRAIL CANCELLED" placeholder text can't leak into an
   // event. `parseCancelledPost` reports them.
-  if (/cancel{1,2}ed/i.test(titleText)) return null;
+  if (/cancel{1,2}ed/i.test(titleText) || isCancellationNotice(titleText)) return null;
 
   const { runNumber, theme } = parseGatrTitle(titleText);
   const body = parseGatrBody(post.content.rendered, post.date);

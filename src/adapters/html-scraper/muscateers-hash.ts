@@ -27,7 +27,6 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
 import { fetchHTMLPage, filterEventsByWindow } from "../utils";
-import { isCancellationNotice } from "../google-calendar/adapter";
 
 const KENNEL_TAG = "mush3";
 const DEFAULT_URL = "https://muscateersh3.com/mush3-meets/receding-hareline/";
@@ -174,7 +173,7 @@ export function parseDiary(html: string): RawEventData[] {
     if (!day || year === undefined) continue;
     const month = MONTHS.get(day[2].slice(0, 3).toLowerCase());
     const date = month ? toIso(year, month, Number.parseInt(day[1], 10)) : null;
-    if (!date || isCancellationNotice(line)) continue;
+    if (!date || isCancelled([line])) continue;
     const dash = Math.max(line.indexOf("–"), line.indexOf(" - "));
     const note = dash >= 0 ? clean(line.slice(dash + 1)).replace(/^-\s?/, "").replace(/\.$/, "") : "";
     events.push({ date, kennelTags: [KENNEL_TAG], title: note || undefined, sourceUrl: DIARY_URL });

@@ -106,13 +106,14 @@ export function parseHarelineRow(cells: string[], baseUrl: string): RawEventData
 
 /**
  * A row marked cancelled, or null. Postponed runs don't count, and an unreadable
- * date is no error: errors stop reconcile for the whole source.
+ * date is no error: errors stop reconcile for the whole source. A suffixed run
+ * ("643c") has no number to match it by, so it isn't reported.
  */
 function parseCancelledRow(cells: string[], baseUrl: string): CancelledRun | null {
   if (cells.length < 4 || !isCancellationNotice(cells[2]) || /postponed/i.test(cells[2])) return null;
   if (!parseJamaicaDate(cells[1])) return null;
   const run = parseHarelineRow([cells[0], cells[1], "", cells[3]], baseUrl);
-  return run && toCancelledRun(run, { ownPage: false });
+  return run?.runNumber ? toCancelledRun(run, { ownPage: false }) : null;
 }
 
 function rowCells($: CheerioAPI, tr: Element): string[] {

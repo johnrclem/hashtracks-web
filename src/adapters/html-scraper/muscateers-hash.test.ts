@@ -126,7 +126,7 @@ describe("parseDiary", () => {
 
 describe("cancelled meets", () => {
   it("drops a diary line marked cancelled", () => {
-    const diary = "<p>January 2027</p><p>8th January</p><p>22nd January – CANCELLED</p>";
+    const diary = "<p>January 2027</p><p>8th January</p><p>22nd January – CANCELLED</p><p>29th January – Hash cancelled due to weather</p>";
     expect(parseDiary(diary).map((e) => e.date)).toEqual(["2027-01-08"]);
   });
 
