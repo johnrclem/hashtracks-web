@@ -1,6 +1,8 @@
 import * as cheerio from "cheerio";
+import type { Element } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, CancelledRun } from "../types";
+import { isMarkedCancelled, toCancelledRun } from "../cancelled-run";
 import { browserRender } from "@/lib/browser-render";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import {
@@ -31,7 +33,8 @@ import {
  *        .hl-hare > .hl-wanted "Hare wanted!"), .hl-comment, .hl-num "#542".
  *      Note rows (`.hl-row.hl-note`) carry `.hl-notetext` instead — the BTH3
  *      feed cross-lists the Full Moon runs as "Fullmoon-262"; other notes are
- *      "Cancelled" / party markers.
+ *      "Cancelled" / "Fullmoon - Cancelled" (reported in `cancelledRuns`) or
+ *      party markers.
  *
  *   2. Next-run directions: `/HashWebApp/Runs/05_Hareline/ViewNextRunDirections.php?b=BTH3`
  *      → `table.run` (caption "BTH3  Run #542"; th/td rows Date / Start Time /
@@ -270,6 +273,38 @@ export interface BangkokHashParseOptions {
   sourceUrl: string;
 }
 
+/** A row's date: "Thursday 12 November 2026". A 4-digit year is always present. */
+function rowDate($row: cheerio.Cheerio<Element>): string | null {
+  const dateTitle = $row.find(".hl-date").attr("title")?.trim();
+  if (!dateTitle || !/\b(?:19|20)\d{2}\b/.test(dateTitle)) return null;
+  return chronoParseDate(dateTitle, "en-GB");
+}
+
+/**
+ * The hareline's "Cancelled" and "Fullmoon - Cancelled" notes. The note replaces
+ * the run's number and hares, so the club's fixed start time is what matches it
+ * to the stored run: in effect, the kennel's only run that day.
+ */
+export function parseCancelledNotes(html: string, opts: BangkokHashParseOptions): CancelledRun[] {
+  const $ = cheerio.load(html);
+  const runs: CancelledRun[] = [];
+  $(".hl-row").each((_i, el) => {
+    const note = squish($(el).find(".hl-notetext").text());
+    const fullmoon = /^Fullmoon(?:-(\d+))?/i.exec(note);
+    const kennelTag = fullmoon ? opts.fullmoonTag : opts.kennelTag;
+    if (!kennelTag || !isMarkedCancelled([note.slice(fullmoon?.[0].length ?? 0)], [])) return;
+    const date = rowDate($(el));
+    if (!date) return;
+    runs.push(toCancelledRun({
+      date,
+      kennelTags: [kennelTag],
+      runNumber: fullmoon?.[1] ? Number.parseInt(fullmoon[1], 10) : undefined,
+      startTime: fullmoon ? FULLMOON_TIME : opts.defaultTime,
+    }, { ownPage: false }));
+  });
+  return runs;
+}
+
 /**
  * Parse the HashWebApp hareline `html` payload (`div.hl-row` cards).
  * Exported for unit testing.
@@ -281,17 +316,14 @@ export function parseHarelineRows(html: string, opts: BangkokHashParseOptions): 
 
   $(".hl-row").each((_i, el) => {
     const $row = $(el);
-    const dateTitle = $row.find(".hl-date").attr("title")?.trim();
-    // "Thursday 12 November 2026" — a 4-digit year is always present.
-    if (!dateTitle || !/\b(?:19|20)\d{2}\b/.test(dateTitle)) return;
-    const date = chronoParseDate(dateTitle, "en-GB");
+    const date = rowDate($row);
     if (!date) return;
 
     const note = squish($row.find(".hl-notetext").text());
     let event: RawEventData | undefined;
     if (note) {
       // Note rows: only the BTH3 feed's "Fullmoon-NNN" cross-listing is a run.
-      // "Fullmoon - Cancelled", "Cancelled", "AGM & Xmas Party" are skipped.
+      // Cancelled notes go to parseCancelledNotes; "AGM & Xmas Party" is skipped.
       const fm = /^Fullmoon-(\d+)$/i.exec(note);
       if (!fm || !opts.fullmoonTag) return;
       event = {
@@ -451,11 +483,14 @@ async function renderHashWebApp(url: string, waitFor: string): Promise<string | 
   }
 }
 
+/** Same date and kennel. The hareline lists one run per kennel and day. */
+function isSameRun(a: CancelledRun, b: CancelledRun): boolean {
+  return a.date === b.date && a.kennelTags[0] === b.kennelTags[0];
+}
+
 /** Overlay the next-run directions onto the matching hareline row (same date + kennel). */
 function mergeNextRun(events: RawEventData[], nextRun: RawEventData): RawEventData[] {
-  const idx = events.findIndex(
-    (e) => e.date === nextRun.date && e.kennelTags[0] === nextRun.kennelTags[0],
-  );
+  const idx = events.findIndex((e) => isSameRun(e, nextRun));
   if (idx === -1) return [...events, nextRun];
   const base = events[idx];
   const merged: RawEventData = {
@@ -507,8 +542,11 @@ export class BangkokHashAdapter implements SourceAdapter {
 
     // 1. Hareline (the event list) — required.
     let events: RawEventData[] = [];
+    let cancelledRuns: CancelledRun[] = [];
     if (typeof harelineResult === "string") {
       events = parseHarelineRows(harelineResult, parseOpts);
+      cancelledRuns = parseCancelledNotes(harelineResult, parseOpts)
+        .filter((off) => !events.some((e) => isSameRun(e, off)));
     } else {
       errors.push(harelineResult.error);
     }
@@ -519,7 +557,8 @@ export class BangkokHashAdapter implements SourceAdapter {
     if (typeof nextRunResult === "string") {
       structureHash = generateStructureHash(nextRunResult);
       const nextRun = parseNextRunDirections(nextRunResult, parseOpts);
-      if (nextRun) {
+      // The directions page can still show a run the hareline has cancelled.
+      if (nextRun && !cancelledRuns.some((off) => isSameRun(off, nextRun))) {
         nextRunFound = true;
         events = mergeNextRun(events, nextRun);
       }
@@ -536,6 +575,7 @@ export class BangkokHashAdapter implements SourceAdapter {
     return applyDateWindow(
       {
         events,
+        cancelledRuns,
         errors,
         structureHash,
         diagnosticContext: {

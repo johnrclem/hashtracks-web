@@ -3,6 +3,7 @@ import {
   parseGatrTitle,
   parseGatrBody,
   processPost,
+  parseCancelledPost,
 } from "./gatrh3";
 import type { ErrorDetails } from "../types";
 
@@ -145,5 +146,33 @@ describe("processPost", () => {
     const { event, errors } = run(broken);
     expect(event).toBeNull();
     expect(errors).toHaveLength(1);
+  });
+});
+
+describe("parseCancelledPost", () => {
+  // The kennel's one cancelled post (live id 1512). Its run tag gave way to
+  // "(cancelled)", but the link still carries it.
+  const link = "https://gatrh3.wordpress.com/2025/11/15/gainesville-hash-trail-gatrh3-328-ad-turkey-tails-in-micanopy/";
+  const CANCELLED_POST = {
+    id: 1512,
+    date: "2025-11-15T12:00:00",
+    link,
+    title: { rendered: "Gainesville Hash Trail (cancelled) Turkey Tails in Micanopy" },
+    content: {
+      rendered:
+        "<p>When: <strong>Saturday, November 22, 2025</strong>, at <strong>10:00am</strong> ET</p><p>Where: TRAIL CANCELLED</p>",
+    },
+  };
+
+  it("reports the trail by its own page", () => {
+    expect(parseCancelledPost(CANCELLED_POST)).toMatchObject({
+      date: "2025-11-22", kennelTags: ["gatr-h3"], startTime: "10:00", sourceUrl: link,
+    });
+  });
+
+  it("ignores live, undated and malformed posts", () => {
+    expect(parseCancelledPost(POST_343)).toBeNull();
+    expect(parseCancelledPost({ ...CANCELLED_POST, content: { rendered: "<p>See you next month.</p>" } })).toBeNull();
+    expect(parseCancelledPost({ id: 1 } as unknown as typeof CANCELLED_POST)).toBeNull();
   });
 });

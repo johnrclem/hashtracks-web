@@ -4,7 +4,7 @@ vi.mock("@/lib/browser-render", () => ({ browserRender: vi.fn() }));
 vi.mock("@/pipeline/structure-hash", () => ({ generateStructureHash: vi.fn(() => "hash") }));
 
 import { browserRender } from "@/lib/browser-render";
-import { BangkokHashAdapter, parseNextRunArticle, parseHarelineRows, parseNextRunDirections } from "./bangkokhash";
+import { BangkokHashAdapter, parseNextRunArticle, parseHarelineRows, parseCancelledNotes, parseNextRunDirections } from "./bangkokhash";
 
 const NEXT_RUN_HTML = `
 <div class="item-content">
@@ -354,6 +354,32 @@ describe("parseHarelineRows", () => {
   });
 });
 
+describe("parseCancelledNotes", () => {
+  const note = (date: string, text: string) =>
+    `<div class='hl-row hl-note'><div class='hl-date' title='${date}'></div><div class='hl-main'><span class='hl-notetext'>${text}</span></div></div>`;
+
+  it("reports the club's own run and the cross-listed Full Moon run, at their usual time", () => {
+    expect(parseCancelledNotes(BTH3_HARELINE_HTML, { ...BTH3_OPTS, defaultTime: "18:00" })).toEqual([
+      { date: "2020-10-23", kennelTags: ["bfmh3"], startTime: "18:30" },
+      { date: "2020-03-19", kennelTags: ["bth3"], startTime: "18:00" },
+    ]);
+  });
+
+  it("keeps the Full Moon number when the note still has it", () => {
+    expect(parseCancelledNotes(note("Friday 22 January 2027", "Fullmoon-264 - Cancelled"), BTH3_OPTS)).toEqual([
+      { date: "2027-01-22", kennelTags: ["bfmh3"], runNumber: 264, startTime: "18:30" },
+    ]);
+  });
+
+  it("ignores other notes, and Full Moon notes on a feed that doesn't cross-list them", () => {
+    const html = note("Thursday 14 January 2027", "AGM & Xmas Party")
+      + note("Thursday 21 January 2027", "Xmas Party - cancelled")
+      + note("Friday 22 January 2027", "Fullmoon-264");
+    expect(parseCancelledNotes(html, BTH3_OPTS)).toEqual([]);
+    expect(parseCancelledNotes(note("Friday 22 January 2027", "Fullmoon - Cancelled"), { ...BTH3_OPTS, fullmoonTag: null })).toEqual([]);
+  });
+});
+
 // Trimmed from live GET /HashWebApp/Runs/05_Hareline/ViewNextRunDirections.php?b=S2H3
 const S2H3_NEXT_RUN_HTML = `<!DOCTYPE html><html lang="en"><head><title>S2H3 Run Directions</title></head><body>
 <div class="wrap">
@@ -430,6 +456,35 @@ describe("BangkokHashAdapter.fetch (browser-rendered HashWebApp)", () => {
       "https://bangkokhash.com/HashWebApp/Runs/05_Hareline/ViewNextRunDirections.php?b=BTH3",
     ]);
     expect(urls.map((u) => u.waitFor)).toEqual([".hl-row", "table.run"]);
+  });
+
+  const render = (hareline: string, nextRun: string) =>
+    vi.mocked(browserRender).mockImplementation(async (opts: { url: string }) =>
+      opts.url.includes("ViewHL.php") ? hareline : nextRun,
+    );
+  const RUN_542 = /<div class='hl-row hl-booked hl-next'>.*?#542<\/span><\/div><\/div>/;
+  const CANCELLED_542 =
+    "<div class='hl-row hl-note'><div class='hl-date' title='Thursday 12 November 2026'></div><div class='hl-main'><span class='hl-notetext'>Cancelled</span></div></div>";
+
+  it("reports a cancelled run and doesn't re-add it from the next-run page", async () => {
+    render(BTH3_HARELINE_HTML.replace(RUN_542, CANCELLED_542), BTH3_NEXT_RUN_PENDING_HTML);
+    const result = await new BangkokHashAdapter().fetch(source, { days: 3650 });
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.date)).not.toContain("2026-11-12");
+    expect(result.cancelledRuns).toContainEqual({ date: "2026-11-12", kennelTags: ["bth3"], startTime: "18:30" });
+  });
+
+  it("doesn't report a date the hareline also lists a run on", async () => {
+    render(BTH3_HARELINE_HTML + CANCELLED_542, "<table class='run'></table>");
+    const result = await new BangkokHashAdapter().fetch(source, { days: 3650 });
+    expect(result.events.map((e) => e.runNumber)).toContain(542);
+    expect(result.cancelledRuns?.map((r) => r.date)).not.toContain("2026-11-12");
+  });
+
+  it("still fails loud when no run row parses, cancelled notes or not", async () => {
+    render(CANCELLED_542, "<table class='run'></table>");
+    const result = await new BangkokHashAdapter().fetch(source, { days: 3650 });
+    expect(result.errors[0]).toMatch(/zero events/);
   });
 
   it("fails loud when the hareline render fails", async () => {

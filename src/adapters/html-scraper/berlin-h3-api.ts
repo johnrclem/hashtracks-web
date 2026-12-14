@@ -15,12 +15,16 @@
  *     with kennel name, run number, hares, venue, map pin and hash cash.
  *
  * `deleted` (unpublished, or `_cancelled` set) and `event_hidden` rows are
- * dropped, so reconcile cancels them like the ICS did. "Drinking Practice"
+ * dropped, so reconcile cancels them like the ICS did. An upcoming `deleted` run
+ * whose own page says it is cancelled is also reported in `cancelledRuns`, so it
+ * comes off even when it was the kennel's only one. "Drinking Practice"
  * posts are socials, not trails, and are dropped too.
  */
 
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, CancelledRun } from "../types";
+import { toCancelledRun } from "../cancelled-run";
+import * as cheerio from "cheerio";
 import { extractHashRunNumber, filterEventsByWindow, stripHtmlTags } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { extractHares } from "../hare-extraction";
@@ -160,6 +164,36 @@ function isRunRow(row: unknown): row is BerlinApiRun {
   );
 }
 
+const REQUEST_HEADERS = { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" };
+
+/**
+ * WP Event Manager prints `<span class="event-cancelled">` on a cancelled event's
+ * page. An unpublished post has no page, so a failed fetch means "not stated".
+ */
+async function pageSaysCancelled(url: string): Promise<boolean> {
+  try {
+    const res = await safeFetch(url, { headers: REQUEST_HEADERS, signal: AbortSignal.timeout(10_000) });
+    return res.ok && cheerio.load(await res.text())(".event-cancelled").length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The upcoming `deleted` runs that their own page says are cancelled. */
+async function findCancelledRuns(runs: BerlinApiRun[], days: number): Promise<CancelledRun[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const withdrawn = runs
+    .map((run) => parseBerlinRun({ ...run, deleted: false }))
+    .flatMap((outcome) => ("event" in outcome ? [outcome.event] : []))
+    .filter((event) => event.date >= today);
+  const checked = await Promise.all(
+    filterEventsByWindow(withdrawn, days).map(async (event) =>
+      event.sourceUrl && (await pageSaysCancelled(event.sourceUrl)) ? event : null),
+  );
+  // The API gives some events two forms of the same link, so it isn't a reliable key.
+  return checked.filter((event) => event !== null).map((event) => toCancelledRun(event, { ownPage: false }));
+}
+
 export class BerlinH3ApiAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -169,7 +203,7 @@ export class BerlinH3ApiAdapter implements SourceAdapter {
     let runs: unknown[];
     try {
       const res = await safeFetch(url, {
-        headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)", Accept: "application/json" },
+        headers: { ...REQUEST_HEADERS, Accept: "application/json" },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body: unknown = await res.json();
@@ -183,6 +217,7 @@ export class BerlinH3ApiAdapter implements SourceAdapter {
     }
 
     const parsed: RawEventData[] = [];
+    const deleted: BerlinApiRun[] = [];
     const errors: string[] = [];
     const skipped: Record<string, number> = {};
     for (const [i, run] of runs.entries()) {
@@ -191,15 +226,18 @@ export class BerlinH3ApiAdapter implements SourceAdapter {
         errors.push(`Berlin H3 API: row ${i} is missing id, event_name or start_date`);
         continue;
       }
+      if (run.deleted) deleted.push(run);
       const outcome = parseBerlinRun(run);
       if ("event" in outcome) parsed.push(outcome.event);
       else if ("skipped" in outcome) skipped[outcome.skipped] = (skipped[outcome.skipped] ?? 0) + 1;
       else errors.push(`Berlin H3 API: ${outcome.error}`);
     }
-    const events = filterEventsByWindow(parsed, options?.days ?? DEFAULT_DAYS);
+    const days = options?.days ?? DEFAULT_DAYS;
+    const events = filterEventsByWindow(parsed, days);
 
     return {
       events,
+      cancelledRuns: await findCancelledRuns(deleted, days),
       errors,
       diagnosticContext: {
         runsFetched: runs.length,

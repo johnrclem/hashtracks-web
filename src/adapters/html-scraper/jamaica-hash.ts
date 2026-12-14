@@ -24,7 +24,9 @@ import * as cheerio from "cheerio";
 import type { CheerioAPI } from "cheerio";
 import type { Element } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ParseError } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ParseError, CancelledRun } from "../types";
+import { toCancelledRun } from "../cancelled-run";
+import { isCancellationNotice } from "../google-calendar/adapter";
 import { filterEventsByWindow } from "../utils";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import { browserRender } from "@/lib/browser-render";
@@ -102,6 +104,17 @@ export function parseHarelineRow(cells: string[], baseUrl: string): RawEventData
   };
 }
 
+/**
+ * A row marked cancelled, or null. Postponed runs don't count, and an unreadable
+ * date is no error: errors stop reconcile for the whole source.
+ */
+function parseCancelledRow(cells: string[], baseUrl: string): CancelledRun | null {
+  if (cells.length < 4 || !isCancellationNotice(cells[2]) || /postponed/i.test(cells[2])) return null;
+  if (!parseJamaicaDate(cells[1])) return null;
+  const run = parseHarelineRow([cells[0], cells[1], "", cells[3]], baseUrl);
+  return run && toCancelledRun(run, { ownPage: false });
+}
+
 function rowCells($: CheerioAPI, tr: Element): string[] {
   return $(tr)
     .find("td")
@@ -113,10 +126,11 @@ function rowCells($: CheerioAPI, tr: Element): string[] {
 export function parseJamaicaHareline(
   html: string,
   baseUrl = DEFAULT_URL,
-): { events: RawEventData[]; tables: number; parseErrors: ParseError[] } {
+): { events: RawEventData[]; cancelledRuns: CancelledRun[]; tables: number; parseErrors: ParseError[] } {
   const $ = cheerio.load(html);
   const tables = $("table.hareline");
   const events: RawEventData[] = [];
+  const cancelled = new Map<string, CancelledRun>();
   const parseErrors: ParseError[] = [];
   const seen = new Set<string>();
   tables.each((t, table) => {
@@ -124,6 +138,11 @@ export function parseJamaicaHareline(
       .find("tr")
       .each((i, tr) => {
         const cells = rowCells($, tr);
+        const off = parseCancelledRow(cells, baseUrl);
+        if (off) {
+          cancelled.set(`${cells[0]}|${off.date}`, off);
+          return;
+        }
         try {
           const event = parseHarelineRow(cells, baseUrl);
           // A run can appear in both tables during the hand-off; keep the first.
@@ -141,7 +160,9 @@ export function parseJamaicaHareline(
         }
       });
   });
-  return { events, tables: tables.length, parseErrors };
+  // A run one table still lists as on isn't reported.
+  const cancelledRuns = [...cancelled].filter(([key]) => !seen.has(key)).map(([, run]) => run);
+  return { events, cancelledRuns, tables: tables.length, parseErrors };
 }
 
 export class JamaicaHashAdapter implements SourceAdapter {
@@ -158,7 +179,7 @@ export class JamaicaHashAdapter implements SourceAdapter {
       return { events: [], errors: [message], errorDetails: { fetch: [{ url, message }] } };
     }
 
-    const { events, tables, parseErrors } = parseJamaicaHareline(html, url);
+    const { events, cancelledRuns, tables, parseErrors } = parseJamaicaHareline(html, url);
     const windowed = filterEventsByWindow(events, options?.days ?? 90);
 
     const errors = parseErrors.map((p) => p.error);
@@ -168,6 +189,7 @@ export class JamaicaHashAdapter implements SourceAdapter {
 
     return {
       events: windowed,
+      cancelledRuns,
       errors,
       structureHash: generateStructureHash(html),
       errorDetails: parseErrors.length > 0 ? { parse: parseErrors } : undefined,

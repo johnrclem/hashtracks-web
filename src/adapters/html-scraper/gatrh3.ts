@@ -4,8 +4,11 @@ import type {
   RawEventData,
   ScrapeResult,
   ErrorDetails,
+  CancelledRun,
 } from "../types";
 import { hasAnyErrors } from "../types";
+import { toCancelledRun } from "../cancelled-run";
+import { isCancellationNotice } from "../google-calendar/adapter";
 import {
   chronoParseDate,
   stripHtmlTags,
@@ -178,6 +181,23 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
   };
 }
 
+/**
+ * The trail of a post titled "(cancelled)", or null. Its link identifies it: the
+ * kennel types the word over the run tag, and WordPress keeps the old link.
+ */
+export function parseCancelledPost(post: WPComPost): CancelledRun | null {
+  if (typeof post?.title?.rendered !== "string" || typeof post.content?.rendered !== "string") return null;
+  const title = decodeEntities(post.title.rendered);
+  if (typeof post.date !== "string" || !isCancellationNotice(title)) return null;
+  const { date, startTime } = parseGatrBody(post.content.rendered, post.date);
+  if (!date) return null;
+  const { runNumber } = parseGatrTitle(title);
+  return toCancelledRun(
+    { date, kennelTags: ["gatr-h3"], startTime, runNumber, sourceUrl: post.link },
+    { ownPage: true },
+  );
+}
+
 /** Process a single WordPress.com post into a RawEventData (null if no date). */
 export function processPost(
   post: WPComPost,
@@ -206,7 +226,7 @@ export function processPost(
 
   // Cancelled-trail posts ("(cancelled)" in the title) aren't real runs — skip
   // them silently so their "TRAIL CANCELLED" placeholder text can't leak into an
-  // event. The static fallback still covers the date if the kennel met anyway.
+  // event. `parseCancelledPost` reports them.
   if (/cancel{1,2}ed/i.test(titleText)) return null;
 
   const { runNumber, theme } = parseGatrTitle(titleText);
@@ -312,6 +332,7 @@ export class GATRH3Adapter implements SourceAdapter {
 
     return {
       events,
+      cancelledRuns: posts.map(parseCancelledPost).filter((run) => run !== null),
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
       diagnosticContext: {

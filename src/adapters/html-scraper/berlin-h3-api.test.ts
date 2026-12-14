@@ -131,6 +131,50 @@ describe("BerlinH3ApiAdapter.fetch", () => {
     });
   });
 
+  describe("runs the API marks deleted", () => {
+    // The API says `deleted` for a cancelled post and an unpublished one alike;
+    // only the post's page says "This event has been cancelled."
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
+      vi.mocked(safeFetch).mockReset();
+    });
+    afterEach(() => vi.useRealTimers());
+    const deleted = { ...byName("Run #2362"), deleted: true };
+    const page = (html: string, status = 200) =>
+      vi.mocked(safeFetch).mockResolvedValueOnce(new Response(html, { status }) as never);
+    const fetchDeleted = () => new BerlinH3ApiAdapter().fetch(source, { days: 365 });
+
+    it("reports one whose page says the event is cancelled", async () => {
+      respond([RUNS[1], deleted]);
+      page(`<div class="wpem-alert wpem-alert-danger"><span class="event-cancelled">This event has been cancelled.</span></div>`);
+      const result = await fetchDeleted();
+      expect(result.errors).toEqual([]);
+      expect(result.cancelledRuns).toEqual([
+        { date: "2026-11-15", kennelTags: ["berlinh3"], runNumber: 2362, title: "Run #2362", startTime: "13:45" },
+      ]);
+      expect(vi.mocked(safeFetch).mock.calls[1][0]).toBe(deleted.event_url);
+    });
+
+    it.each([
+      ["is gone", () => page("Not found", 404)],
+      ["says nothing about it", () => page(`<span class="listing-expired">Registrations have closed.</span>`)],
+      ["can't be fetched", () => vi.mocked(safeFetch).mockRejectedValueOnce(new Error("timeout"))],
+    ])("reports nothing, and no error, when the page %s", async (_label, mockPage) => {
+      respond([RUNS[1], deleted]);
+      mockPage();
+      const result = await fetchDeleted();
+      expect(result).toMatchObject({ errors: [], cancelledRuns: [] });
+      expect(result.events).toHaveLength(1);
+    });
+
+    it("doesn't fetch pages of past or hidden runs", async () => {
+      respond([RUNS[1], byName("BH3 Run #2110"), { ...deleted, event_hidden: true }]);
+      expect((await fetchDeleted()).cancelledRuns).toEqual([]);
+      expect(safeFetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("reports a malformed row without dropping the others", async () => {
     respond([RUNS[0], { id: 9, event_name: null }]);
     const result = await new BerlinH3ApiAdapter().fetch(source, { days: 365 * 30 });
