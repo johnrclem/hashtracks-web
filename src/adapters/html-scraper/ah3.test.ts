@@ -374,6 +374,16 @@ describe("extractEventsFromDOM — year-less markup (#3134)", () => {
     expect(events.slice(0, 2).map((e) => e.date)).toEqual(["2026-12-19", "2027-01-03"]);
   });
 
+  it("gives every run its own link on the upcoming page", () => {
+    const { events } = parseLive(LIVE_HTML);
+    expect(events.map((e) => e.sourceUrl)).toEqual([
+      `${SOURCE_URL}#1504`, // the page has an anchor per run number
+      `${SOURCE_URL}#1506`,
+      `${SOURCE_URL}#2027-02-20`, // no run number, so no anchor: the date keeps it unique
+      `${SOURCE_URL}#1515`,
+    ]);
+  });
+
   // Source.config.silentlySkipPatterns drops this exact title before it is stored.
   it("keeps the run-day banner in the form the source's skip pattern matches", () => {
     const html = LIVE_HTML.replace("Hashy Christmas + MM Er*ctions + Pot Luck Dinner", "NO RUN TODAY");
@@ -452,7 +462,7 @@ describe("parseGalleryDate", () => {
 describe("extractEventsFromGallery", () => {
   const GALLERY_HTML = `<html><body><div class="entry-content">
 <div class="harrier-gallery-grid">
-<a class="harrier-gallery-tile-link" href="/rundetail?publiceventid=abc">
+<a class="harrier-gallery-tile-link" href="/rundetail?apikey=SECRET&#038;publickennelid=k1&#038;publiceventid=abc">
   <div class="harrier-gallery-tile">
     <div class="harrier-gallery-image"><img alt="The A to Birthday Run"></div>
     <h3>The A to Birthday Run</h3>
@@ -462,7 +472,7 @@ describe("extractEventsFromGallery", () => {
     <p><strong>Description:</strong><br>&lt;b&gt;Saturday&lt;/b&gt; Birthday run from Haarlem.</p>
   </div>
 </a>
-<a class="harrier-gallery-tile-link" href="/rundetail?publiceventid=def">
+<a class="harrier-gallery-tile-link" href="/rundetail?apikey=SECRET">
   <div class="harrier-gallery-tile">
     <h3>No Run</h3>
     <p><strong>Date:</strong> Sunday, May 5th, 2024 2:45PM</p>
@@ -485,8 +495,15 @@ describe("extractEventsFromGallery", () => {
     expect(events[0].description).toContain("Birthday run from Haarlem");
     expect(events[0].description).not.toContain("<b>");
     expect(events[0].kennelTags[0]).toBe("ah3-nl");
-    // sourceUrl should come from the tile's per-event href, not the listing page
-    expect(events[0].sourceUrl).toContain("publiceventid=abc");
+  });
+
+  it("links each tile to the past-runs page, not to its dead /rundetail page", () => {
+    const $ = cheerio.load(GALLERY_HTML);
+    const { events } = extractEventsFromGallery($, PREVIOUS_URL);
+    expect(events.map((e) => e.sourceUrl)).toEqual([
+      `${PREVIOUS_URL}#abc`, // one link per run, so merge can move the run's old link to it
+      PREVIOUS_URL, // a tile without an event id
+    ]);
   });
 
   it("handles tiles with minimal fields (no location, hares, description)", () => {

@@ -261,7 +261,11 @@ export function parseEventSection(
     locationStreet,
     startTime,
     description,
-    sourceUrl,
+    // One link per run, never the bare page. After the run its /previous/ tile
+    // has a new link, and merge swaps the old one out only if no other row still
+    // carries it (`detectSourceUrlMove`). The page has an anchor per run number;
+    // for a run without one the date just keeps the link unique.
+    sourceUrl: `${sourceUrl}#${runNumber ?? date}`,
   };
 }
 
@@ -339,13 +343,10 @@ export function extractEventsFromGallery(
     try {
       const $tile = $(this);
 
-      // Per-event detail URL — preserves same-day event identity for
-      // reconciliation and merge disambiguation. The tile's href is a
-      // relative /rundetail?... path with a publiceventid query param.
-      const tileHref = $tile.attr("href");
-      const eventSourceUrl = tileHref
-        ? new URL(tileHref, "https://ah3.nl").href
-        : sourceUrl;
+      // The tile's own /rundetail page is a 404 for every run, so link to this
+      // page. The event id keeps the link unique per run, which merge needs.
+      const eventId = new URL($tile.attr("href") ?? "", sourceUrl).searchParams.get("publiceventid");
+      const eventSourceUrl = eventId ? `${sourceUrl}#${eventId}` : sourceUrl;
 
       // Title from <h3> or image alt
       const title = $tile.find("h3").first().text().trim()
