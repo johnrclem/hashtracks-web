@@ -47,6 +47,7 @@ vi.mock("@/lib/db", () => {
   };
   return { prisma: prismaMock };
 });
+vi.mock("@/pipeline/series-release", () => ({ releaseBrokenSeries: vi.fn().mockResolvedValue(0) }));
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   revalidateTag: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock("next/cache", () => ({
 
 import { getAdminUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { releaseBrokenSeries } from "@/pipeline/series-release";
 import {
   deleteEvent,
   previewBulkDelete,
@@ -428,6 +430,19 @@ describe("adminCancelEvent", () => {
     expect(log[0].userId).toBe("clerk_admin");
     expect(log[0].changes?.status).toEqual({ old: "CONFIRMED", new: "CANCELLED" });
     expect(log[0].details?.reason).toBe("City bridge run");
+  });
+
+  it.each([
+    ["a series parent", null, ["evt_1"]],
+    ["a day of a series", "evt_weekend", ["evt_1", "evt_weekend"]],
+  ])("releases the days left stranded by cancelling %s", async (_name, parentEventId, seriesIds) => {
+    mockEventFindUnique.mockResolvedValueOnce({ ...eventBase, parentEventId } as never);
+
+    await adminCancelEvent("evt_1", "City bridge run");
+
+    const releaseMock = vi.mocked(releaseBrokenSeries);
+    expect(releaseMock).toHaveBeenCalledWith(prisma, { id: { in: seriesIds } });
+    expect(mockEventUpdate.mock.invocationCallOrder[0]).toBeLessThan(releaseMock.mock.invocationCallOrder[0]);
   });
 
   it("appends to existing audit log on subsequent cancel cycles", async () => {

@@ -2987,7 +2987,7 @@ async function linkOneSeries(members: SeriesMember[]): Promise<void> {
     return;
   }
 
-  const seriesEvents = await prisma.event.findMany({
+  const rows = await prisma.event.findMany({
     where: { id: { in: unique.map(m => m.eventId) } },
     // Compound order: dates can tie when an umbrella + a same-day child
     // both fall on the same day (SFH3 Bay 2 Blackout). `id` is
@@ -2998,6 +2998,15 @@ async function linkOneSeries(members: SeriesMember[]): Promise<void> {
     // adminCancelledAt selected so the cascade honors the admin lock.
     select: { id: true, status: true, adminCancelledAt: true },
   });
+
+  // An admin who cancels one event of a series cancels only that one. So its
+  // umbrella takes no days, since a day is listed only through its parent's card,
+  // and its cancelled days don't count towards cancelling the live ones below.
+  const adminCancelled = new Set(
+    rows.filter(e => e.status === "CANCELLED" && e.adminCancelledAt != null).map(e => e.id),
+  );
+  if (unique.some(m => m.isExplicitParent && adminCancelled.has(m.eventId))) return;
+  const seriesEvents = rows.filter(e => !adminCancelled.has(e.id));
   if (seriesEvents.length < 2) return;
 
   const parentRow = pickSeriesParentRow(unique, seriesEvents);

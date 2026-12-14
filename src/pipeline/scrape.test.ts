@@ -41,6 +41,10 @@ vi.mock("./kennel-resolver", () => ({
   ),
 }));
 
+vi.mock("./series-release", () => ({
+  releaseBrokenSeries: vi.fn(() => Promise.resolve(0)),
+}));
+
 vi.mock("./kennel-evidence", () => ({
   refreshScheduleOnlyFlags: vi.fn(() => Promise.resolve(0)),
   refreshKennelEvidence: vi.fn(() => Promise.resolve(0)),
@@ -77,6 +81,7 @@ import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { analyzeHealth } from "./health";
 import { reconcileStaleEvents } from "./reconcile";
+import { releaseBrokenSeries } from "./series-release";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { scrapeSource, buildKennelCodesBySlug } from "./scrape";
 import { revalidateTag } from "next/cache";
@@ -145,6 +150,38 @@ describe("scrapeSource", () => {
     expect(result.success).toBe(true);
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("kennel evidence refresh failed"), "boom");
     expect(vi.mocked(refreshKennelEvidence)).not.toHaveBeenCalled();
+    errSpy.mockClear();
+  });
+
+  it("releases broken series in this source's kennels after reconcile has cancelled", async () => {
+    await scrapeSource("src_1");
+    const releaseMock = vi.mocked(releaseBrokenSeries);
+    expect(releaseMock).toHaveBeenCalledWith(prisma, { kennel: { sources: { some: { sourceId: "src_1" } } } });
+    expect(mockReconcile.mock.invocationCallOrder[0]).toBeLessThan(releaseMock.mock.invocationCallOrder[0]);
+  });
+
+  it("releases broken series when reconcile is skipped too, and refreshes the Hareline for them", async () => {
+    mockGetAdapter.mockReturnValue({
+      type: "HTML_SCRAPER",
+      fetch: vi.fn().mockResolvedValue({ events: [], errors: ["page 2 timed out"] }),
+    } as never);
+    mockProcessRaw.mockResolvedValueOnce({ ...fakeMergeResult, created: 0, updated: 0 });
+    vi.mocked(releaseBrokenSeries).mockResolvedValueOnce(3);
+
+    await scrapeSource("src_1");
+
+    expect(mockReconcile).not.toHaveBeenCalled();
+    expect(vi.mocked(revalidateTag)).toHaveBeenCalledWith("hareline:events", { expire: 0 });
+    const diagnostics = mockLogUpdate.mock.calls[0][0].data.diagnosticContext as Record<string, unknown>;
+    expect(diagnostics.brokenSeriesReleased).toBe(3);
+  });
+
+  it("a failed series release is logged and doesn't fail the scrape", async () => {
+    vi.mocked(releaseBrokenSeries).mockRejectedValueOnce(new Error("boom"));
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await scrapeSource("src_1");
+    expect(result.success).toBe(true);
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("series release failed"), "boom");
     errSpy.mockClear();
   });
 

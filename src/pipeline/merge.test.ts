@@ -6091,6 +6091,62 @@ describe("linkMultiDaySeries (#1560)", () => {
     expect(restoreUpdate).toBeUndefined();
   });
 
+  it("does not attach days to a parent an admin cancelled", async () => {
+    // The days are still on, and a day shows only through its parent's card.
+    primeFreshCreate(["evt_p", "evt_c1", "evt_c2"], [
+      { id: "evt_p", status: "CANCELLED", adminCancelledAt: new Date("2026-06-01") } as never,
+      { id: "evt_c1", status: "CONFIRMED" },
+      { id: "evt_c2", status: "CONFIRMED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-01", seriesId: "campout-off", seriesParent: true }),
+      buildRawEvent({ date: "2026-06-02", seriesId: "campout-off" }),
+      buildRawEvent({ date: "2026-06-03", seriesId: "campout-off" }),
+    ]);
+
+    const linkWrites = [...mockEventUpdate.mock.calls, ...vi.mocked(prisma.event.updateMany).mock.calls]
+      .map(([args]) => (args as { data: Record<string, unknown> }).data)
+      .filter((data) => "parentEventId" in data || "isSeriesParent" in data);
+    expect(linkWrites).toEqual([]);
+  });
+
+  it("does not cancel a live day because an admin cancelled the other one", async () => {
+    primeFreshCreate(["evt_sat", "evt_sun"], [
+      { id: "evt_sat", status: "CONFIRMED" },
+      { id: "evt_sun", status: "CANCELLED", adminCancelledAt: new Date("2026-06-01") } as never,
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-06", seriesId: "two-day-ride" }),
+      buildRawEvent({ date: "2026-06-07", seriesId: "two-day-ride" }),
+    ]);
+
+    const cancelled = mockEventUpdate.mock.calls.filter(
+      ([args]) => (args as { data?: { status?: string } }).data?.status === "CANCELLED",
+    );
+    expect(cancelled).toEqual([]);
+  });
+
+  it("keeps the remaining days together when an admin cancels the first day", async () => {
+    primeFreshCreate(["evt_1", "evt_2", "evt_3"], [
+      { id: "evt_1", status: "CANCELLED", adminCancelledAt: new Date("2026-06-01") } as never,
+      { id: "evt_2", status: "CONFIRMED" },
+      { id: "evt_3", status: "CONFIRMED" },
+    ]);
+
+    await processRawEvents("src_1", [
+      buildRawEvent({ date: "2026-06-05", seriesId: "three-days" }),
+      buildRawEvent({ date: "2026-06-06", seriesId: "three-days" }),
+      buildRawEvent({ date: "2026-06-07", seriesId: "three-days" }),
+    ]);
+
+    const link = vi.mocked(prisma.event.updateMany).mock.calls
+      .map(([args]) => args as { where: unknown; data: { parentEventId?: string } })
+      .find(({ data }) => data.parentEventId !== undefined);
+    expect(link).toMatchObject({ where: { id: { in: ["evt_3"] } }, data: { parentEventId: "evt_2" } });
+  });
+
   it("does NOT cascade-cancel an admin-locked CONFIRMED parent (mirror case)", async () => {
     // Admin un-cancelled but the lock stays set (lock survives uncancel by
     // design). All children cancelled — without the admin-lock guard the

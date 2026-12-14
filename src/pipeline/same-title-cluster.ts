@@ -36,7 +36,9 @@
  *
  * The linker is invoked at the end of `processRawEvents` after the
  * adapter-driven `linkMultiDaySeries` so adapter-emitted `seriesId`
- * groups always win — this linker only acts on the residue.
+ * groups always win — this linker only acts on the residue. It runs before
+ * reconcile, so it can pair a run's new date with the old one about to be
+ * cancelled; `releaseBrokenSeries` (series-release.ts) takes those apart.
  */
 
 import type { PrismaClient } from "@/generated/prisma/client";

@@ -82,6 +82,9 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   rows. `scripts/uncancel-stale-by-source.ts` only accepts events with 2+ RawEvents, but a
   RawEvent is added only when data changes, so single-RawEvent rows are equally real.
   Restore only once the source can no longer re-cancel them (the coverage guard, or `upcomingOnly`).
+- **Cancelling a series parent by SQL hides its days.** A day is listed only through its parent's card.
+  The next scrape of the parent kennel's source takes the series apart (`src/pipeline/series-release.ts`),
+  so a migration that cancels a parent should also clear its days' `parentEventId`.
 - **Year-less upcoming pages can keep stale past rows.** "First row's month < this month ⇒ next
   year" turns already-run rows into next-year phantoms (Hash House Horrors, Nov 2026). Anchor
   years on run numbers: anchor run + Δrun × cadence (memory `reference_runnumber_anchored_year_inference`).
