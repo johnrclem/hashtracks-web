@@ -445,7 +445,7 @@ const DAY_WORD_RE = /^\d{1,2}(?:st|nd|rd|th)?$/;
 function mentionsDate(text: string): boolean {
   const words = text.toLowerCase().split(/[^a-z0-9]+/);
   return words.some((word, i) =>
-    typeof MONTHS[word] === "number" &&
+    Object.hasOwn(MONTHS, word) &&
     (DAY_WORD_RE.test(words[i - 1] ?? "") || DAY_WORD_RE.test(words[i + 1] ?? "")));
 }
 

@@ -279,7 +279,7 @@ function textAfterLeadingDate(line: string): string | null {
   const match = MONTH_FIRST_RE.exec(text) ?? DAY_FIRST_RE.exec(text);
   if (!match) return null;
   const month = match[1].toLowerCase();
-  return month === "sept" || typeof MONTHS[month] === "number" ? text.slice(match[0].length) : null;
+  return month === "sept" || Object.hasOwn(MONTHS, month) ? text.slice(match[0].length) : null;
 }
 
 /**
