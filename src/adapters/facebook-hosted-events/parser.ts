@@ -30,7 +30,7 @@ import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/ti
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
 import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
 import { extractHares } from "../hare-extraction";
-import { isValidCoords } from "@/lib/geo";
+import { parseDecimalCoordPair } from "@/lib/geo";
 import {
   compileKennelPatterns,
   matchCompiledKennelPatterns,
@@ -583,14 +583,6 @@ type BagOutcome =
 // adapter strip in `google-calendar/adapter.ts` (#756 / #1060).
 const TITLE_TRAILING_DELIMITER_RE = /\s*[-–—:]\s*$/; // NOSONAR — anchored end-of-string strip, single char class
 
-/** A place name that is nothing but "lat, lng". */
-function parseCoordinatePair(value: string): { lat: number; lng: number } | null {
-  const parts = value.split(",").map((part) => part.trim());
-  if (parts.length !== 2 || parts.some((part) => !part.includes("."))) return null;
-  const [lat, lng] = parts.map(Number);
-  return isValidCoords(lat, lng) ? { lat, lng } : null;
-}
-
 function projectBag(
   bag: EventBag,
   resolveKennelTags: KennelTagResolver,
@@ -663,10 +655,11 @@ function projectBag(
   if (Number.isFinite(lat) && Number.isFinite(lng)) {
     event.latitude = lat;
     event.longitude = lng;
-  } else if (location !== undefined) {
+  } else {
     // A dropped pin has its coordinates as the place name ("26.1889319,127.6826173") and no
-    // `location` block. Merge strips such a name, so without this the pin would be lost.
-    const pin = parseCoordinatePair(location);
+    // `location` block. Merge strips such a name, so read the pin here rather than leave it
+    // to the geocoder.
+    const pin = location === undefined ? null : parseDecimalCoordPair(location);
     if (pin) {
       event.latitude = pin.lat;
       event.longitude = pin.lng;
