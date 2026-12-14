@@ -7,7 +7,7 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (457)
+# Active Sources (458)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
@@ -644,14 +644,15 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Kingston (1)
 - **Jamaica H3 Website Hareline** -> HTML_SCRAPER -> jah3
 
-## Japan (11 sources)
+## Japan (12 sources)
 
 ### Kansai (3)
 - **KFMH3 Google Calendar** -> GOOGLE_CALENDAR -> kfmh3
 - **Kyoto H3 Google Calendar** -> GOOGLE_CALENDAR -> kyoto-h3
 - **Osaka H3 Google Calendar** -> GOOGLE_CALENDAR -> osaka-h3
 
-### Okinawa (1)
+### Okinawa (2)
+- **Okinawa H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> okinawa-h3
 - **Okinawa Poofters Harrier Central** -> HARRIER_CENTRAL -> oph3
 
 ### Tokyo (7)

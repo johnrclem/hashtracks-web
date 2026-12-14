@@ -687,6 +687,7 @@ export async function scrapeSource(
       unmatchedTags: mergeResult.unmatched,
       blockedTags: mergeResult.blockedTags,
       heldEvents: scrapeResult.heldEvents,
+      skippedAllDayRuns: scrapeResult.skippedAllDayRuns,
       fillRates,
       structureHash: scrapeResult.structureHash,
       aiRecovery: aiRecovery && aiRecovery.attempted > 0

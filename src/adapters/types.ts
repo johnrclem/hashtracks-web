@@ -261,6 +261,8 @@ export interface ScrapeResult {
    * in `events`: proof that a page's event moved there (`departed-listings.ts`).
    */
   listedOutsideWindow?: ListedPage[];
+  /** Numbered all-day calendar entries dropped because the source doesn't read them. Unset: not checked. */
+  skippedAllDayRuns?: SkippedAllDayRun[];
   sampleRows?: string[][]; // First 10 raw CSV rows from first tab (Google Sheets only — for AI column detection)
 }
 
@@ -281,6 +283,14 @@ export interface AdapterFetchOptions {
    * page's host display name. Slugs linked to more than one kennel are left out.
    */
   kennelCodesBySlug?: Record<string, string>;
+}
+
+/** A run posted as an all-day entry that the source's config leaves out. */
+export interface SkippedAllDayRun {
+  date: string; // "YYYY-MM-DD"
+  title: string;
+  runNumber: number;
+  kennelTag: string;
 }
 
 /**

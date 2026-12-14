@@ -1055,3 +1055,44 @@ describe("looksLikeFbBlock (#1939)", () => {
     ).toBe(false);
   });
 });
+
+// Real shapes from facebook.com/OkinawaH3 (13 Dec 2026).
+describe("Okinawa H3 page shapes", () => {
+  const pinHtml = (placeName: string, place = "") =>
+    `<script type="application/json">{"e":{
+      "rich":{"__typename":"Event","id":"123456789012345","name":"OH3 #4480","event_place":{"contextual_name":"${placeName}"${place}}},
+      "time":{"id":"123456789012345","start_timestamp":1796443200}
+    }}</script>`;
+  const parsePin = (placeName: string, place?: string) =>
+    parseFacebookHostedEvents(pinHtml(placeName, place), { kennelTag: "okinawa-h3", timezone: "Asia/Tokyo" })[0];
+
+  it("reads coordinates from a place named only by its dropped pin", () => {
+    const event = parsePin("26.1889319,127.6826173");
+    expect(event).toMatchObject({ latitude: 26.1889319, longitude: 127.6826173, runNumber: 4480, startTime: "13:00", date: "2026-12-05" });
+  });
+
+  it("accepts a space after the comma", () => {
+    expect(parsePin("26.316537752080382, 127.77945715185298").latitude).toBeCloseTo(26.3165378);
+  });
+
+  it("prefers the place's own location block", () => {
+    const event = parsePin("26.1,127.6", ',"location":{"latitude":26.5,"longitude":127.9}');
+    expect(event).toMatchObject({ latitude: 26.5, longitude: 127.9 });
+  });
+
+  it.each(["Casa de Pirates", "Gate 2, Kadena", "1, 2", "95.5,127.6"])("leaves %s without a pin", (name) => {
+    expect(parsePin(name).latitude).toBeUndefined();
+  });
+
+  it("does not read a schedule note under an empty LOCATION: line as a street", () => {
+    const f = extractFieldsFromFbDescription(
+      "HARES: Pirates Dream\nLOCATION: \n1700 after trail come over to Casa de Pirates in Yomitan for our gift exchange and pot luck\n\nCasa de Pirates East, \n26.404924, 127.729917",
+    );
+    expect(f.locationStreet).toBeUndefined();
+    expect(f.hares).toBe("Pirates Dream");
+  });
+
+  it("still reads a four-digit house number", () => {
+    expect(extractFieldsFromFbDescription("Location: 1700 Washington Ave").locationStreet).toBe("1700 Washington Ave");
+  });
+});

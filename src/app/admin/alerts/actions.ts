@@ -460,6 +460,15 @@ export async function createIssueFromAlert(alertId: string) {
       case "UPCOMING_RUNS_UNLISTED":
         contextSection = `### Kennels\n${((ctx.kennels as string[]) ?? []).map((k) => `- ${k}`).join("\n")}\n\nThe source stopped listing upcoming runs for these kennels while HashTracks still had some. Reconcile kept the runs instead of cancelling them.`;
         break;
+      case "ALL_DAY_RUNS_SKIPPED": {
+        // Backticks keep an "@name" in a calendar title from notifying anyone.
+        const rows = ((ctx.runs as { date: string; title: string }[]) ?? []).map((r) => {
+          const title = r.title.replaceAll("`", "'");
+          return `- ${r.date} \`${title}\``;
+        });
+        contextSection = `### Skipped Runs (${ctx.count})\n${rows.join("\n")}`;
+        break;
+      }
     }
   }
 
@@ -588,6 +597,9 @@ function getRelevantFiles(alertType: string, sourceType: string): string[] {
       files.push("src/pipeline/reconcile.ts");
       files.push("src/adapters/registry.ts");
       break;
+    case "ALL_DAY_RUNS_SKIPPED":
+      files.push("src/adapters/google-calendar/adapter.ts", "prisma/seed-data/sources.ts");
+      break;
   }
 
   return files;
@@ -618,6 +630,8 @@ function getSuggestedApproach(alertType: string, context?: Record<string, unknow
       return "The kennel tag resolved to a valid kennel, but that kennel is not linked to this source via SourceKennel. Either add the SourceKennel link (if the source legitimately provides events for that kennel) or update the adapter/config to produce the correct tag.";
     case "UPCOMING_RUNS_UNLISTED":
       return "Open the source's upcoming page. If it lists runs that aren't marked cancelled, the adapter has stopped reading them: fix the parser, and make it report an error when the upcoming page returns no rows. If the runs were called off, cancel them on the admin events page and resolve the alert.";
+    case "ALL_DAY_RUNS_SKIPPED":
+      return "Check the listed entries on the calendar. If they are real runs, set includeAllDayEvents in the source config (or includeNumberedAllDayEvents when the calendar's other all-day entries aren't runs) with a data migration.";
     default:
       return "Investigate the alert context and relevant files.";
   }

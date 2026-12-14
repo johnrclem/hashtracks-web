@@ -30,6 +30,13 @@ function validPoint(latText: string, lngText: string): { lat: number; lng: numbe
   return isValidCoords(lat, lng) ? { lat, lng } : null;
 }
 
+/** A string that is nothing but a decimal "lat, lng" pair, such as a dropped pin's place name. */
+export function parseDecimalCoordPair(value: string): { lat: number; lng: number } | null {
+  const parts = value.split(",").map((part) => part.trim());
+  if (parts.length !== 2 || parts.some((part) => !part.includes("."))) return null;
+  return validPoint(parts[0], parts[1]);
+}
+
 /** Extract lat/lng from a Google Maps URL. Returns null if not parseable. */
 export function extractCoordsFromMapsUrl(url: string): { lat: number; lng: number } | null {
   if (!url) return null;

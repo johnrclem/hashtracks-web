@@ -1528,6 +1528,9 @@ export const SOURCES = [
         // ("- AH3 #493"). With no titleHarePattern, all summaries pass
         // through verbatim; hares come from the description path only
         // (which already handles the common formats Austin uses).
+        // Numbered runs without a time yet are all-day entries. The rest are
+        // campouts and "may happen" dates, so only the numbered ones.
+        includeNumberedAllDayEvents: true,
       },
       kennelCodes: ["ah3"],
     },
@@ -1585,6 +1588,9 @@ export const SOURCES = [
         // to a bare kennel tag — the per-kennel `defaultTitles` above is
         // the source of truth for those placeholder events.
         preferDefaultTitleOverDescription: true,
+        // A few runs are all-day entries (Galveston #303), among birthdays,
+        // campout weekends and jokes: admit only the numbered ones.
+        includeNumberedAllDayEvents: true,
       },
       kennelCodes: ["h4-tx", "bmh3-tx", "mosquito-h3", "moooouston-h3", "space-city-h3", "galh3"],
     },
@@ -1914,6 +1920,8 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "pgh-h3",
+        // Some runs are posted as all-day entries until the details are set.
+        includeAllDayEvents: true,
       },
       kennelCodes: ["pgh-h3"],
     },
@@ -3418,6 +3426,9 @@ export const SOURCES = [
         // backfill surfaced ~1,090 misrouted rows back to 2018. Each sibling
         // has (or should get) its own source.
         strictKennelRouting: true,
+        // Some runs are all-day entries (OH3 #1379); strict routing keeps the
+        // parties and weekends that name no kennel out.
+        includeAllDayEvents: true,
         // N2H3 and Kahuna used to be skipPatterns (#584, #1867); they are now
         // routed to n2h3 / okh3 above, and merge dedupes against their own
         // calendars by (kennel, date).
@@ -4516,6 +4527,8 @@ export const SOURCES = [
         // having been recoded to dh4. Adapter substitutes this fallback when
         // the summary is a bare {kennel-code} #N pattern.
         defaultTitle: "Dayton H4 Trail",
+        // A run still being planned is posted as an all-day entry (#1685).
+        includeAllDayEvents: true,
       },
       kennelCodes: ["dh4"],
     },
@@ -9909,6 +9922,25 @@ export const SOURCES = [
         upcomingOnly: true,
       },
       kennelCodes: ["yh3"],
+    },
+    {
+      name: "Okinawa H3 Facebook Hosted Events",
+      url: "https://www.facebook.com/OkinawaH3/upcoming_hosted_events",
+      type: "FACEBOOK_HOSTED_EVENTS" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 90,
+      config: {
+        kennelTag: "okinawa-h3",
+        pageHandle: "OkinawaH3",
+        timezone: "Asia/Tokyo",
+        upcomingOnly: true,
+        includePastEvents: true,
+        // The Page is shared with the Okinawa Poofters (oph3), whose runs come from their own
+        // Harrier Central source. Skip them here so they are never filed under the main hash.
+        silentlySkipPatterns: [{ pattern: String.raw`^\s*(?:OPH3\b|Okinawa Poofter|Poofter)`, field: "title" }],
+      },
+      kennelCodes: ["okinawa-h3"],
     },
     {
       name: "Okinawa Poofters Harrier Central",
