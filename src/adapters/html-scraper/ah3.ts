@@ -343,11 +343,6 @@ export function extractEventsFromGallery(
     try {
       const $tile = $(this);
 
-      // The tile's own /rundetail page is a 404 for every run, so link to this
-      // page. The event id keeps the link unique per run, which merge needs.
-      const eventId = new URL($tile.attr("href") ?? "", sourceUrl).searchParams.get("publiceventid");
-      const eventSourceUrl = eventId ? `${sourceUrl}#${eventId}` : sourceUrl;
-
       // Title from <h3> or image alt
       const title = $tile.find("h3").first().text().trim()
         || $tile.find("img").first().attr("alt")?.trim()
@@ -390,6 +385,10 @@ export function extractEventsFromGallery(
         ? stripHtmlTags(decodeEntities(descRaw)).trim() || undefined
         : undefined;
 
+      // The tile's own /rundetail page is a 404 for every run, so link to this
+      // page. The event id keeps the link unique per run, which merge needs.
+      const eventId = new URL($tile.attr("href") ?? "", sourceUrl).searchParams.get("publiceventid");
+
       events.push({
         date: dateParsed.date,
         kennelTags: [KENNEL_TAG],
@@ -398,7 +397,7 @@ export function extractEventsFromGallery(
         location,
         description,
         startTime: dateParsed.startTime,
-        sourceUrl: eventSourceUrl,
+        sourceUrl: `${sourceUrl}#${eventId ?? dateParsed.date}`,
       });
     } catch (err) {
       errors.push({ row: i, error: String(err), rawText: $(this).text().slice(0, 500) });

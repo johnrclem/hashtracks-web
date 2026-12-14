@@ -502,7 +502,7 @@ describe("extractEventsFromGallery", () => {
     const { events } = extractEventsFromGallery($, PREVIOUS_URL);
     expect(events.map((e) => e.sourceUrl)).toEqual([
       `${PREVIOUS_URL}#abc`, // one link per run, so merge can move the run's old link to it
-      PREVIOUS_URL, // a tile without an event id
+      `${PREVIOUS_URL}#2024-05-05`, // a tile without an event id uses its date
     ]);
   });
 
