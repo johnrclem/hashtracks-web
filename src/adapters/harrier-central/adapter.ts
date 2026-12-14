@@ -11,8 +11,8 @@ const API_URL = "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi
 // HC's getEvents API (above) never returns a description/notes field — verified
 // live against multiple kennels (#2626, #2569, #2553, #2550, #2539): the response
 // keys are fixed and description is not among them, regardless of extra request
-// params. The free-text "About this run" note IS available, but only from the
-// separate hashruns.org public front-end's `global-runs` endpoint (the same data
+// params. The free-text "About this run" note (and each run's short code) IS
+// available, but only from the separate hashruns.org public front-end's `global-runs` endpoint (the same data
 // source the one-shot historical backfills use — see
 // scripts/lib/hashruns-ssr-backfill.ts). Fetched once per adapter.fetch() call
 // (not per event) and joined back to getEvents rows by PublicEventId.
@@ -31,6 +31,8 @@ export interface HCGlobalRun {
   PublicEventId: string;
   PublicKennelId?: string;
   KennelSlug?: string;
+  /** Harrier Central's permanent code for the run — see `buildHashrunsPermalink`. */
+  ShortCode?: string;
   KennelName?: string;
   KennelShortName?: string;
   KennelIANATimezone?: string;
@@ -58,10 +60,11 @@ export interface HCGlobalRun {
  * enrichment on top of the primary getEvents fetch, so any failure here must
  * not fail the whole scrape — callers record the miss in diagnosticContext
  * (never in `errors`), mirroring the FACEBOOK_HOSTED_EVENTS past-tab
- * best-effort convention. Used for two things:
+ * best-effort convention. Used for three things:
  *   1. fields getEvents lacks (description, price, street), joined by
  *      PublicEventId — see `indexGlobalRuns`;
- *   2. upcoming runs getEvents omits for some kennels (#2590/#2591: Newcastle
+ *   2. each run's `ShortCode`, which its `sourceUrl` is built from;
+ *   3. upcoming runs getEvents omits for some kennels (#2590/#2591: Newcastle
  *      H3's getEvents returns [] while hashruns.org lists 34 upcoming runs).
  */
 async function fetchGlobalFutureRuns(): Promise<HCGlobalRun[]> {
@@ -507,12 +510,12 @@ export class HarrierCentralAdapter implements SourceAdapter {
       catch { return null; }
     }).filter((p): p is [RegExp, string] => p !== null);
 
-    // #2626/#2569/#2553/#2550/#2539: getEvents (above) carries no description
-    // (or price) field at all, so the only way to surface HC's "About this run"
-    // note is a second, best-effort fetch of the separate hashruns.org
-    // front-end feed. A failure here must not fail the primary scrape — record
-    // it in diagnosticContext (not `errors`) and proceed with undefined
-    // descriptions, same convention as the FACEBOOK_HOSTED_EVENTS past-tab fetch.
+    // #2626/#2569/#2553/#2550/#2539: getEvents (above) carries no description,
+    // price or run short code, so those (and so `sourceUrl`) come from a second,
+    // best-effort fetch of the hashruns.org global-runs feed. A failure here must
+    // not fail the primary scrape — record it in diagnosticContext (not `errors`)
+    // and leave those fields undefined, same convention as the
+    // FACEBOOK_HOSTED_EVENTS past-tab fetch.
     let globalRuns: HCGlobalRun[] = [];
     let descriptionFetchError: string | undefined;
     try {
@@ -642,19 +645,6 @@ export function hcEventToRawEvent(
     !locationUrl &&
     hcGeocodeFailed(hcEvent.locationOneLineDesc, hcEvent.resolvableLocation);
 
-  // #2601: the adapter's long-standing comment here said sourceUrl was
-  // intentionally omitted because the hashruns.org Flutter UI's
-  // `#/event/${publicEventId}` links no longer resolve (#706, #725) — true
-  // of the OLD Flutter app, but hashruns.org has since been rebuilt as a
-  // Next.js SSR site (see reference_harrier_central_getevents_future_only
-  // memory note) with a DIFFERENT, currently-working per-run permalink:
-  // `hashruns.org/<kennelUniqueShortName>/<eventNumber>` (verified live
-  // 2026-08 against 7 different HC kennels — AH3, TITs, KRASHH3,
-  // Heraultics, BNH3, TNTH3, BeerH3, BSH3 — all 200 with real page content;
-  // an unknown run number 404s cleanly). Both fields are already present
-  // on every getEvents row, so build the link with no extra request.
-  const sourceUrl = buildHashrunsPermalink(hcEvent, config);
-
   // #2626/#2569/#2553/#2550/#2539: no global-runs row → undefined (preserve);
   // a blank or placeholder note → null (clear); else the scrubbed note.
   const description = globalRun ? hcDescription(globalRun.EventDescription) : undefined;
@@ -683,7 +673,7 @@ export function hcEventToRawEvent(
     description,
     // #2944/#3060: the per-run member price (undefined = preserve).
     cost: globalRun ? hcRunCost(globalRun) : undefined,
-    sourceUrl,
+    sourceUrl: buildHashrunsPermalink(globalRun),
     // Socials / "drinking practices" come back as eventNumber=0 (and uncounted
     // runs are mapped to 0 above). Map that sentinel to null (explicit clear)
     // and positive values to the number; anything else stays undefined so the
@@ -914,30 +904,27 @@ function normalizeHcEventNumber(n: number | undefined | null): number | null | u
 /**
  * #3116: an uncounted run (IsCountedRun 0: a drinking practice, an away weekend)
  * carries a number that belongs to another run or to none, so it counts as 0:
- * no run number, no numbered title and no per-run permalink.
+ * no run number and no numbered title.
  */
 function countedEventNumber(event: HCEvent): number {
   return event.isCountedRun === 0 ? 0 : event.eventNumber;
 }
 
 /**
- * Build the hashruns.org per-run permalink (#2601), or undefined when there's
- * no reliable per-event number to key it on:
- *   - `suppressRunNumber` kennels (Manchester H3, #2654) return the kennel's
- *     *current* number on every row, not a genuine per-event number — a link
- *     built from it would point several distinct events at the same page.
- *   - `eventNumber <= 0` (missing, or the 0 "social" sentinel) has no
- *     corresponding run page.
- *   - an uncounted run (#3116) reuses another run's number: hashruns.org/YH3/2195
- *     opens the real August #2195, not the AGPU weekend that carries it.
+ * The run's own page on hashruns.org: `/<kennelSlug>/<shortCode>`.
+ *
+ * Never `/<kennelSlug>/<runNumber>`: that names a number, not a run. Inserting
+ * a run renumbers the later ones, so a stored link then showed another run
+ * (Tokyo H3, Dec 2026). The short code stays with the run and redirects to its
+ * current page, so uncounted runs and `suppressRunNumber` kennels get one too.
+ *
+ * Only global-runs carries the code. Without a row (failed fetch, run not
+ * listed there) this is undefined, so the merge keeps the stored link; falling
+ * back to the number would swap the link back and forth.
  */
-export function buildHashrunsPermalink(
-  event: HCEvent,
-  config: HarrierCentralConfig,
-): string | undefined {
-  const n = countedEventNumber(event);
-  if (config.suppressRunNumber || !event.kennelUniqueShortName || !Number.isFinite(n) || n <= 0) return undefined;
-  return `https://www.hashruns.org/${encodeURIComponent(event.kennelUniqueShortName)}/${n}`;
+export function buildHashrunsPermalink(run: HCGlobalRun | undefined): string | undefined {
+  if (!run?.KennelSlug || !run.ShortCode) return undefined;
+  return `https://www.hashruns.org/${encodeURIComponent(run.KennelSlug)}/${encodeURIComponent(run.ShortCode)}`;
 }
 
 /**
