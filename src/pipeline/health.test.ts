@@ -1307,3 +1307,34 @@ describe("persistAlerts", () => {
     });
   });
 });
+
+describe("analyzeHealth — skipped all-day runs", () => {
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const run = (offset: number, runNumber: number) => ({
+    date: day(offset), title: `Hash #${runNumber}`, runNumber, kennelTag: "pgh-h3",
+  });
+
+  it("warns about recent and upcoming runs, not old ones", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      skippedAllDayRuns: [run(20, 2271), run(-90, 2225), run(-3, 2269)],
+    }));
+    const alert = result.alerts.find((a) => a.type === "ALL_DAY_RUNS_SKIPPED");
+    expect(result.healthStatus).toBe("DEGRADED");
+    expect(alert?.title).toBe("2 numbered all-day runs skipped");
+    expect(alert?.context).toMatchObject({ count: 2, runs: [{ runNumber: 2269 }, { runNumber: 2271 }] });
+  });
+
+  it("clears once the adapter reports none", async () => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput({ skippedAllDayRuns: [] }));
+    expect(result.alerts).toHaveLength(0);
+    expect(result.checkedTypes).toContain("ALL_DAY_RUNS_SKIPPED");
+  });
+
+  it.each([
+    ["the scrape had errors", { scrapeFailed: true, errors: ["boom"], skippedAllDayRuns: [] }],
+    ["the adapter doesn't report them", {}],
+  ])("leaves an open alert alone when %s", async (_label, input) => {
+    const result = await analyzeHealth("src_1", "log_1", baseInput(input));
+    expect(result.checkedTypes).not.toContain("ALL_DAY_RUNS_SKIPPED");
+  });
+});
