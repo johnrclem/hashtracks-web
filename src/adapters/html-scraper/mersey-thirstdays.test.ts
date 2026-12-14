@@ -96,6 +96,52 @@ describe("MerseyThirstdaysAdapter", () => {
       expect(run!.location).toContain("CH44 6PH");
     });
 
+    // The site, 14 December 2026. The markup leaves a space before the comma.
+    const PARTY = [
+      "17th December 6pm for 6:30pm start!",
+      "Run 616 & Christmas Party!",
+      'Hare: Sticky Rice + Just Paul a.k.a. "Currant Squeeze"',
+      "Meet: Black Lodge Brewery Taproom , 3 Banks Rd, West Kirby, Wirral CH48 4HD",
+      "On Inn: A sumptuous feast at the Royal Bengal , 150 Banks Rd, West Kirby, Wirral CH48",
+      "0QB",
+      "Please book your place on the WhatsApp group (or tell SR)",
+      "Nearest station: West Kirby (start is right by the station, on-inn 10 minutes walk)",
+    ].join("\n");
+
+    it("takes the meeting time, meeting point and on-inn from a run that states them", () => {
+      expect(parseMerseyNextRunBlock(PARTY)).toMatchObject({
+        date: expect.stringMatching(/-12-17$/),
+        runNumber: 616,
+        startTime: "18:00",
+        location: "Black Lodge Brewery Taproom, 3 Banks Rd, West Kirby, Wirral CH48 4HD",
+        locationUrl: expect.stringMatching(/CH48.*4HD/),
+        onAfter: "A sumptuous feast at the Royal Bengal, 150 Banks Rd, West Kirby, Wirral CH48 0QB",
+        description: "6pm for 6:30pm start. Nearest station: West Kirby (start is right by the station, on-inn 10 minutes walk)",
+      });
+    });
+
+    it("meets at the on-inn, and gives no on-after, when no meeting point is stated", () => {
+      const run = parseMerseyNextRunBlock(
+        "28th January\nRun 617\nOn Inn: Lion Tavern, 67 Moorfields, Liverpool L2 2BP\nMeet: TBC",
+      );
+      expect(run).toMatchObject({ location: "Lion Tavern, 67 Moorfields, Liverpool L2 2BP", startTime: "19:00" });
+      expect(run?.onAfter).toBeUndefined();
+    });
+
+    it.each([
+      ["18:00", ["18th June ** Note 6pm start! **", "Run 603"]],
+      ["18:00", ["15th December", "Run 513", "N.B. 6.00 p.m. for 6.30", "start.", "Buffet booked for 8.00 p.m."]],
+      ["11:00", ["29th December", "Run 418", "11 am Start"]],
+      ["19:00", ["12 October", "Run 535 12 October at 7.00 p.m."]],
+      ["18:30", ["4th June", "Run 602", "Meet 6:30pm at the station"]],
+      // Times that aren't the start.
+      ["19:00", ["4th June", "Run 602", "Buffet booked for 8.00 p.m."]],
+      ["19:00", ["4th June", "Run 602", "Train from Lime Street at 18.17 arriving 18.39"]],
+      ["19:00", ["4th June", "Run 602", "On Inn: The Start Inn, food until 9pm"]],
+    ])("reads a start of %s from %j", (startTime, lines) => {
+      expect(parseMerseyNextRunBlock(lines.join("\n"))?.startTime).toBe(startTime);
+    });
+
     it("returns null for empty block", () => {
       expect(parseMerseyNextRunBlock("")).toBeNull();
       expect(parseMerseyNextRunBlock("  \n  ")).toBeNull();
@@ -635,6 +681,19 @@ describe("MerseyThirstdaysAdapter — next-runs page with no rows", () => {
 
 // merge takes the same number and source URL within 30 days for one run whose
 // date changed, and moves the first event to the second date.
+describe("MerseyThirstdaysAdapter — on-inn away from the meeting point", () => {
+  it("sends the on-inn as onAfter only for the run that states a meeting point", async () => {
+    const { events } = await scrape(page([
+      "16th April 6pm start", "Run 600", "Meet: The Lodge, Wirral CH48 4HD", "On Inn: The Curry House",
+      "----------------", "14th May", "Run 601", "On Inn: The Ship",
+    ]));
+    expect(events.slice(0, 2).map((e) => [e.startTime, e.location, e.onAfter])).toEqual([
+      ["18:00", "The Lodge, Wirral CH48 4HD", "The Curry House"],
+      ["19:00", "The Ship", undefined],
+    ]);
+  });
+});
+
 describe("MerseyThirstdaysAdapter — one number on two dates", () => {
   const PARTY = ["16th April", "Run 600 & Spring Party!", "Hare: Sticky Rice", "----------------"];
   const LATER = ["14th May", "Run 600", "Hare: ET", "----------------", "28th May", "Run 601", "Hare: TBC"];

@@ -11,7 +11,8 @@
  *  2. /past-runs/ — ~597 historical runs (2006–2026). Year sections marked
  *     by ▲ YYYY ▲. Three distinct format eras.
  *
- * Biweekly Thursday at 7pm, Liverpool/Merseyside area.
+ * Biweekly Thursday at 7pm, Liverpool/Merseyside area. Runs meet at the On Inn
+ * unless a "Meet:" line says otherwise.
  */
 import type { Source } from "@/generated/prisma/client";
 import type {
@@ -21,13 +22,13 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
+import { namedOnAfterVenue } from "../on-after-text";
 import * as cheerio from "cheerio";
 import {
   chronoParseDate,
   decodeEntities,
   extractUkPostcode,
   googleMapsSearchUrl,
-  parse12HourTime,
   stripPlaceholder,
   buildDateWindow,
   fetchHTMLPage,
@@ -45,6 +46,7 @@ export interface ParsedMerseyRun {
   hares?: string;
   location?: string;
   locationUrl?: string;
+  onAfter?: string; // the On Inn, when the run meets somewhere else
   nearestStation?: string;
   description?: string;
   trashUrl?: string;
@@ -81,6 +83,59 @@ function parseRunDate(line: string): string | null {
   return chronoParseDate(line.replace(SPLIT_ORDINAL_RE, "$1"), "en-GB", undefined, { requireCertainDate: true });
 }
 
+const RUN_HEADER_RE = /\bRun\s+\d+\b/i;
+/** Lines that can state the start; a buffet or train time sits on its own line. */
+const START_LINE_RE = /\b(?:meet|start(?:ing)?|n\.?b)\b/i;
+/** Labelled lines whose text can hold "start" or a time that isn't the run's. */
+const NOT_START_LINE_RE = /^(?:Hares?|On Inn|Nearest station)\b/i;
+const CLOCK_TIME_RE = /\b(\d{1,2})(?:[:.](\d{2}))?\s?([ap])\.?m\b/i;
+
+/**
+ * The line that states when to meet, and that time as "HH:MM". Only the date
+ * line, the "Run NNN" line and "meet" / "start" / "N.B." lines count. "6pm for
+ * 6:30pm start" is 18:00: the usual 7pm is when people meet, too.
+ */
+function findStartTime(lines: string[], dateLine: string): { line: string; time: string } | null {
+  for (const line of lines) {
+    const statesStart = line === dateLine || RUN_HEADER_RE.test(line) || START_LINE_RE.test(line);
+    if (!statesStart || NOT_START_LINE_RE.test(line)) continue;
+    const match = CLOCK_TIME_RE.exec(line);
+    if (!match) continue;
+    const hour = (Number(match[1]) % 12) + (match[3].toLowerCase() === "p" ? 12 : 0);
+    return { line, time: `${String(hour).padStart(2, "0")}:${match[2] ?? "00"}` };
+  }
+  return null;
+}
+
+/** "17th December 6pm for 6:30pm start!" → "6pm for 6:30pm start" */
+function startNote(line: string): string {
+  const note = isRunDateHeading(line) ? line.replace(/^\S+\s+[a-z]+/i, "") : line;
+  return note.replace(/^[\s*]+/, "").replace(/[\s*!.]+$/, "");
+}
+
+/** Lines a venue can't run on into. */
+const VENUE_END_RE = /^(?:Nearest station|Meet|On Inn|Get your|Please|Starting from|Hare)/i;
+
+/** The venue after a "Meet:" or "On Inn:" label, over as many lines as it takes. */
+function readVenue(lines: string[], labelRe: RegExp): string | undefined {
+  const start = lines.findIndex((line) => labelRe.test(line));
+  if (start < 0) return undefined;
+  const parts = [lines[start].slice(lines[start].search(labelRe)).replace(labelRe, "")];
+  for (const line of lines.slice(start + 1)) {
+    if (VENUE_END_RE.test(line)) break;
+    parts.push(line);
+  }
+  const venue = parts
+    .join("\n")
+    // A postcode wrapped onto the next line ("CH48" / "0QB") is one postcode.
+    .replace(/([A-Z]\d[A-Z\d]?)\n(?=\d[A-Z]{2}\b)/g, "$1 ")
+    .split(/[\n,]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(", ");
+  return stripPlaceholder(venue);
+}
+
 /**
  * Parse a single "next run" block (text between dash separators).
  * Exported for unit testing.
@@ -92,10 +147,12 @@ export function parseMerseyNextRunBlock(block: string): ParsedMerseyRun | null {
   const result: ParsedMerseyRun = {};
 
   // Find date — first line that looks like a UK date
+  let dateLine = "";
   for (const line of lines) {
     const date = parseRunDate(line);
     if (date) {
       result.date = date;
+      dateLine = line;
       break;
     }
   }
@@ -118,24 +175,16 @@ export function parseMerseyNextRunBlock(block: string): ParsedMerseyRun | null {
     result.hares = stripPlaceholder(haresMatch[1].split("\n")[0].trim());
   }
 
-  // On Inn / venue — multi-line after "On Inn:" label
-  const onInnMatch = fullText.match(
-    /On Inn:\s*([\s\S]*?)(?=\n\s*(?:Nearest station|Meet|Get your|Starting from|Hare|$))/i,
-  );
-  if (onInnMatch) {
-    const venueText = onInnMatch[1]
-      .replace(/\n/g, ", ")
-      .replace(/,\s*,/g, ",")
-      .replace(/,\s*$/, "")
-      .replace(/^\s*,\s*/, "")
-      .trim();
-    const venue = stripPlaceholder(venueText);
-    if (venue) {
-      result.location = venue;
-      const postcode = extractUkPostcode(venue);
-      if (postcode) result.locationUrl = googleMapsSearchUrl(postcode);
-    }
+  // The meeting point, else the On Inn, where runs meet unless told otherwise
+  const onInn = readVenue(lines, /\bOn Inn:/i);
+  const meet = readVenue(lines, /^Meet:/i);
+  const meetingPoint = meet ?? onInn;
+  if (meetingPoint) {
+    result.location = meetingPoint;
+    const postcode = extractUkPostcode(meetingPoint);
+    if (postcode) result.locationUrl = googleMapsSearchUrl(postcode);
   }
+  if (meet) result.onAfter = namedOnAfterVenue(onInn) ?? undefined;
 
   // Starting from (A-to-B runs)
   if (!result.location) {
@@ -170,20 +219,13 @@ export function parseMerseyNextRunBlock(block: string): ParsedMerseyRun | null {
     result.nearestStation = stationMatch[1].split("\n")[0].trim();
   }
 
-  // Start time — look for explicit time mentions
-  const timeMatch = /Meet\s+(\d{1,2}(?::\d{2})?\s*(?:pm|am))/i.exec(fullText);
-  if (timeMatch) {
-    const raw = timeMatch[1]
-      .replace(/(\d{1,2})(pm|am)/i, "$1:00 $2")
-      .replace(/(\d{1,2}:\d{2})(pm|am)/i, "$1 $2");
-    const parsed = parse12HourTime(raw);
-    result.startTime = parsed ?? DEFAULT_START_TIME;
-  } else {
-    result.startTime = DEFAULT_START_TIME;
-  }
+  const start = findStartTime(lines, dateLine);
+  result.startTime = start?.time ?? DEFAULT_START_TIME;
 
   // Build description from notable lines
   const descParts: string[] = [];
+  // "6pm for 6:30pm start!" says more than the stored time does.
+  if (start && start.time !== DEFAULT_START_TIME) descParts.push(startNote(start.line));
   if (result.nearestStation) descParts.push(`Nearest station: ${result.nearestStation}`);
   // Capture special event details
   for (const line of lines) {
@@ -200,8 +242,6 @@ export function parseMerseyNextRunBlock(block: string): ParsedMerseyRun | null {
 
   return result;
 }
-
-const RUN_HEADER_RE = /\bRun\s+\d+\b/i;
 
 // Month prefixes for the strict date-heading detector below. Kept as a Set
 // lookup rather than a 12-branch regex alternation (cheaper + dodges Sonar's
@@ -664,6 +704,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
             hares: run.hares,
             location: run.location,
             locationUrl: run.locationUrl,
+            onAfter: run.onAfter,
             startTime: run.startTime ?? DEFAULT_START_TIME,
             sourceUrl: nextRunsUrl,
             description: run.description,
