@@ -16,7 +16,7 @@ UPDATE "Source" AS s
 SET config = s.config || add.config, "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
   ('No Name H3 Calendar',
-   '{"includeAllDayEvents":true,"defaultStartTime":"18:45","titleStripPatterns":["\\s*\\([^().]*\\b(?:trail|hash)!*\\)$"]}'::jsonb),
+   '{"includeAllDayEvents":true,"defaultStartTime":"18:45","titleStripPatterns":["\\([^().]*\\b(?:trail|hash)!+\\)$"]}'::jsonb),
   ('Osaka H3 Google Calendar', '{"includeAllDayEvents":true}'::jsonb)
 ) AS add(source_name, config)
 WHERE s.name = add.source_name
@@ -46,8 +46,9 @@ JOIN "Kennel" k ON k."kennelCode" = 'bbch3'
 WHERE s.name = 'Brum and Black Country H3 Meetup' AND s.type = 'MEETUP'::"SourceType"
 ON CONFLICT ("sourceId", "kennelId") DO NOTHING;
 
--- 4. No Name #792: the occasion in the title was stored as the hare. A scrape can't correct it, because
---    merge keeps the stored hare when the source sends none. Its details say "Who: Prodigal Son of Dick Cheney".
+-- 4. No Name #792: the occasion in the title was stored as the hare. A scrape can't correct it: the
+--    details glue the label to the run number ("#792Who: Prodigal Son of Dick Cheney"), so no hare is
+--    read, and merge then keeps the stored one.
 UPDATE "Event"
 SET "haresText" = 'Prodigal Son of Dick Cheney', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmn0gfskw003204l53z5klntf' AND "haresText" = 'Squirt''s Analversay Hash!';

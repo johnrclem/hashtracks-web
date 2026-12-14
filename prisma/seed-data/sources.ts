@@ -3455,7 +3455,9 @@ export const SOURCES = [
         includeAllDayEvents: true,
         defaultStartTime: "18:45",
         // "(B-day trail!)" and "(Squirt's Analversay Hash!)" name the occasion, not the hare.
-        titleStripPatterns: [String.raw`\s*\([^().]*\b(?:trail|hash)!*\)$`],
+        // The "!" is required, so a hare called "(Snail Trail)" is still read; no "." inside, so
+        // #789's "(Also..Cockjaw's B-Day Trail!)" stays in its title.
+        titleStripPatterns: [String.raw`\([^().]*\b(?:trail|hash)!+\)$`],
       },
       kennelCodes: ["n2h3"],
     },
