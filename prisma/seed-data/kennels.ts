@@ -7259,6 +7259,24 @@ export const KENNELS: KennelSeed[] = [
       // latitude/longitude omitted — the kennel roves across West Yorkshire; the Leeds metro centroid drives the map.
     },
     {
+      kennelCode: "okinawa-h3", shortName: "Okinawa H3", fullName: "Okinawa Hash House Harriers",
+      // Not "OH3", the kennel's own abbreviation: Oregon, Oslo and Ottawa already share it.
+      region: "Okinawa", country: "Japan",
+      website: "https://okinawah3.wixsite.com/okih3",
+      facebookUrl: "https://www.facebook.com/OkinawaH3",
+      instagramHandle: "okinawah3",
+      foundedYear: 1980, // okinawah3.wixsite.com/okih3/history: February 1980
+      founder: "Dal \"Jock\" Trader", // same history page
+      scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Weekly",
+      scheduleNotes: "Saturdays at 1pm (2pm in summer), with extra trails on other days posted as they come.",
+      scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "13:00" }],
+      walkersWelcome: true,
+      description:
+        "Okinawa Hash House Harriers has been laying trail on Okinawa Island, Japan, since February 1980. " +
+        "The main hash runs every Saturday afternoon, with trails of 2–5 miles for runners and walkers. First trail free.",
+      latitude: 26.34, longitude: 127.77,
+    },
+    {
       kennelCode: "oph3", shortName: "OPH3", fullName: "Okinawa Poofters Hash House Harriers",
       region: "Okinawa", country: "Japan",
       website: "https://okinawah3.wixsite.com/okih3",

@@ -9911,6 +9911,25 @@ export const SOURCES = [
       kennelCodes: ["yh3"],
     },
     {
+      name: "Okinawa H3 Facebook Hosted Events",
+      url: "https://www.facebook.com/OkinawaH3/upcoming_hosted_events",
+      type: "FACEBOOK_HOSTED_EVENTS" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 90,
+      config: {
+        kennelTag: "okinawa-h3",
+        pageHandle: "OkinawaH3",
+        timezone: "Asia/Tokyo",
+        upcomingOnly: true,
+        includePastEvents: true,
+        // The Page is shared with the Okinawa Poofters (oph3), whose runs come from their own
+        // Harrier Central source. Skip them here so they are never filed under the main hash.
+        silentlySkipPatterns: [{ pattern: String.raw`^\s*(?:OPH3\b|Okinawa Poofter|Poofter)`, field: "title" }],
+      },
+      kennelCodes: ["okinawa-h3"],
+    },
+    {
       name: "Okinawa Poofters Harrier Central",
       url: "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi/",
       type: "HARRIER_CENTRAL" as const,

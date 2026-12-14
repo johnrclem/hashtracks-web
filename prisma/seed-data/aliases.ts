@@ -784,6 +784,8 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "sierra-h4": ["Sierra Hash", "Sierra HHH", "Sierra Hash House Harriers", "Sierra Hash House Harriers and Harriettes", "Sierra H4 Freetown"],
     // ===== HC BATCH (Nov 2026) =====
     "yh3": ["Yorkshire H3", "Yorkshire HHH", "Yorkshire Hash House Harriers", "Yorkshire"],
+    // No bare "OH3": it already belongs to Oregon and Oslo.
+    "okinawa-h3": ["Okinawa H3", "Okinawa HHH", "Okinawa Hash", "Okinawa Hash House Harriers"],
     "oph3": ["Okinawa Poofters", "Okinawa Poofters H3", "Okinawa Poofters Hash House Harriers"],
     // bare "BDH3" OMITTED — resolves to Big Dogs H3 (bdh3).
     "bdh3-uk": ["Black Death", "BD H3", "BDH3-UK", "Black Death Hash House Harriers"],
