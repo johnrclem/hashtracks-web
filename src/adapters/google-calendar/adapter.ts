@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun, SkippedAllDayRun } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
+import { trimEdgeChars, googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
@@ -1035,8 +1035,9 @@ export function extractTimeFromDescription(
 /**
  * Last resort for an all-day entry's start, after a source's defaultStartTime:
  * the shapes TIME_LABEL_RE misses (below). A labelled line with no time
- * ("Start: Sprague High School") is skipped; the first line that has one
- * decides, even when it is unreadable.
+ * ("Start: Sprague High School") or whose time is a closing one ("Start Notes:
+ * Park closes at 7pm") is skipped, even if a later time follows on it; the
+ * first other line with a time decides, even when it is unreadable.
  */
 export function extractLooseTimeFromDescription(description: string): string | undefined {
   for (const line of description.split("\n")) {
@@ -1045,9 +1046,31 @@ export function extractLooseTimeFromDescription(description: string): string | u
     if (!label) continue;
     const rest = text.slice(label[0].length);
     const token = firstTimeToken(rest);
-    if (token) return readUnambiguousTime(rest, token);
+    if (!token) continue;
+    const found = LOOSE_TIME_RANGE_RE.exec(rest);
+    const range = found && found.index <= token.index ? found : undefined;
+    // In "closed 6-7pm" the closing word sits before the range, not the token.
+    if (followsClosingWord(rest.slice(0, range?.index ?? token.index))) continue;
+    return range ? readTimeRangeStart(range) : readUnambiguousTime(token);
   }
-  return AT_NOON_RE.test(description) ? "12:00" : undefined;
+  for (const noon of description.matchAll(AT_NOON_RE)) {
+    if (!followsClosingWord(description.slice(0, noon.index))) return "12:00";
+  }
+  return undefined;
+}
+
+/**
+ * True when the words just before a time say something closes or ends then
+ * ("lot closes at", "until", "till Sunday at"). "by" and "before" are left
+ * alone: "Gather by 6:30pm" is a start.
+ */
+function followsClosingWord(before: string): boolean {
+  const last = before
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word) => trimEdgeChars(word, "(:"))
+    .findLast((word) => word && !CLOSING_FILLER_WORDS.has(word));
+  return CLOSING_WORDS.has(last ?? "");
 }
 
 /** The first time token in `text` that does not continue a longer number ("Room 112am" has none). */
@@ -1070,8 +1093,14 @@ const LOOSE_TIME_TOKEN_RE = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d
 const DIGIT_RE = /\d/;
 // A time range sharing one am/pm: "6-9pm", "6 to 10 PM".
 const LOOSE_TIME_RANGE_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(?:-|–|—|to)\s*(\d{1,2})(?::\d{2})?\s*([ap])\.?m\b/i;
-// #3292 "Trail Saturday at Noon."
-const AT_NOON_RE = /\bat\s+noon\b/i;
+// #3292 "Trail Saturday at Noon." Global for matchAll only: .test/.exec would keep lastIndex.
+const AT_NOON_RE = /\bat\s+noon\b/gi;
+// Words that make the time after them an end, and words that may sit between.
+const CLOSING_WORDS = new Set(["closes", "closed", "closing", "ends", "ending", "until", "till", "til", "'til", "’til"]);
+const CLOSING_FILLER_WORDS = new Set([
+  "at", "@", "by", "around", "time", "is", "-", "–",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+]);
 
 /**
  * Read the first time on a labelled line, only when it can be read one way:
@@ -1079,9 +1108,7 @@ const AT_NOON_RE = /\bat\s+noon\b/i;
  * 13:00–23:59. A bare 1:00–11:59 ("When: Aug 21st 6:30 meet up") could be
  * either half of the day, so it returns undefined rather than guess.
  */
-function readUnambiguousTime(text: string, m: RegExpExecArray): string | undefined {
-  const range = LOOSE_TIME_RANGE_RE.exec(text);
-  if (range && range.index <= m.index) return readTimeRangeStart(range);
+function readUnambiguousTime(m: RegExpExecArray): string | undefined {
   if (m[3]) {
     const hour = Number.parseInt(m[1], 10);
     const min = m[2] ? Number.parseInt(m[2], 10) : 0;

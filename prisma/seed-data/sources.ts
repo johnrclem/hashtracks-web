@@ -606,6 +606,9 @@ export const SOURCES = [
         // #3309: the summary is often only the kennel's name ("Chicago H3"); the
         // trail's name is the description's "Event:" line ("Event: Snow Hash 18").
         descriptionTitleLabel: "Event",
+        // A few runs are all-day entries (C2B3H4 #6), beside an unnumbered
+        // all-day Hash Ball: admit only the numbered ones.
+        includeNumberedAllDayEvents: true,
       },
       kennelCodes: ["ch3", "th3", "cfmh3", "fcmh3", "bdh3", "bmh3", "2ch3", "wwh3", "4x2h4", "rth3", "dlh3", "c2b3h4"],
     },
@@ -4235,6 +4238,9 @@ export const SOURCES = [
         // events before the organizer fills in the full description).
         // Closes #575.
         titleHarePattern: "^AH3\\s*#\\d+.*-\\s+(.+)$",
+        // Campout runs are all-day entries (AH3 #1838), beside open "#18nn"
+        // slots and the kennel's birthday: admit only the numbered ones.
+        includeNumberedAllDayEvents: true,
       },
       kennelCodes: ["ah3-hi", "h5-hi", "phh-hi", "fool-moon-h3"],
     },
@@ -6283,6 +6289,9 @@ export const SOURCES = [
       config: {
         calendarId: "q206h4gbp4cfg5m13ip95vch88@group.calendar.google.com",
         defaultKennelTag: "madisonh3",
+        // Some runs are all-day entries (campouts, #2127), beside "No Hare"
+        // full moons and marathons: admit only the numbered ones.
+        includeNumberedAllDayEvents: true,
       },
       kennelCodes: ["madisonh3"],
     },
