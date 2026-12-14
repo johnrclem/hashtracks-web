@@ -48,7 +48,7 @@ describe("runlogUrl", () => {
 
 describe("parseQuornRunlog", () => {
   it("parses real 2026 runs, clearing tba/boilerplate values", () => {
-    const events = parseQuornRunlog(XML_2026, "u");
+    const { events } = parseQuornRunlog(XML_2026, "u");
     expect(events.map((e) => [e.runNumber, e.date])).toEqual([
       [1144, "2026-11-01"],
       [1145, "2026-12-06"],
@@ -67,14 +67,14 @@ describe("parseQuornRunlog", () => {
   });
 
   it("handles unpadded 2014 dates, '_' info and skips 0000 cancelled placeholders", () => {
-    const events = parseQuornRunlog(XML_MIXED, "u");
+    const { events } = parseQuornRunlog(XML_MIXED, "u");
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ runNumber: 819, date: "2014-01-05", description: undefined });
   });
 
   it("drops an out-of-range time instead of emitting it (run #1066 was '10:66')", () => {
     const xml = XML_MIXED.replace("<time>11:00</time>", "<time>10:66</time>");
-    const events = parseQuornRunlog(xml, "u");
+    const { events } = parseQuornRunlog(xml, "u");
     expect(events[0]).toMatchObject({ runNumber: 819, startTime: undefined });
   });
 });
@@ -93,6 +93,44 @@ describe("QuornH3Adapter.fetch", () => {
     expect(result.errors).toEqual([]);
     expect(result.events).toHaveLength(3);
     expect(result.diagnosticContext?.nextYearFile).toBe("not published");
+  });
+
+  /** Serve `xml` as the current year's file and return the scrape. */
+  async function scrape(xml: string) {
+    mockedSafeFetch.mockImplementation(async (url) => (String(url).endsWith("runlog2026.xml") ? xmlResponse(xml) : NOT_FOUND));
+    return new QuornH3Adapter().fetch(makeSource(), { days: 365 });
+  }
+  const RUN_1145 = /<run>\s*<number>1145<[\s\S]*?<\/run>/;
+  const edit1145 = (edit: (run: string) => string) => XML_2026.replace(RUN_1145, edit);
+
+  it("reports a cancelled run whose number was reset to 0000, as the club does it", async () => {
+    const result = await scrape(edit1145((run) => run
+      .replace("1145", "0000")
+      .replace(/<pubname>.*<\/pubname>/, "<pubname>***CANCELLED***</pubname>")));
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([1144, 1146]);
+    expect(result.cancelledRuns).toEqual([
+      { date: "2026-12-06", kennelTags: ["quorn-h3"], startTime: "11:00", runNumber: undefined, title: undefined },
+    ]);
+  });
+
+  it.each(["hares", "pubname", "place", "info"])("reports a numbered run marked cancelled in <%s>", async (tag) => {
+    const result = await scrape(edit1145((run) => run.replace(new RegExp(`<${tag}>[\\s\\S]*</${tag}>`), `<${tag}>****CANCELLED****</${tag}>`)));
+    expect(result.events.map((e) => e.runNumber)).toEqual([1144, 1146]);
+    expect(result.cancelledRuns).toMatchObject([{ date: "2026-12-06", runNumber: 1145 }]);
+  });
+
+  it("keeps a run whose notes only mention a cancellation", async () => {
+    const result = await scrape(edit1145((run) => run.replace(/<info>[\s\S]*<\/info>/, "<info>Replaces the trail cancelled in October</info>")));
+    expect(result.events.map((e) => e.runNumber)).toEqual([1144, 1145, 1146]);
+    expect(result.cancelledRuns).toEqual([]);
+  });
+
+  it("reads a file whose only run is cancelled without calling it schema drift", async () => {
+    const result = await scrape(XML_MIXED.replace(/<run>\s*<number>819[\s\S]*?<\/run>/, ""));
+    expect(result.errors).toEqual([]);
+    expect(result.events).toEqual([]);
+    expect(result.cancelledRuns).toMatchObject([{ date: "2025-10-05" }]);
   });
 
   it("falls back to last year's file when the current year 404s", async () => {

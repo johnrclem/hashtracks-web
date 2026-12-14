@@ -298,6 +298,49 @@ describe("HertsHashAdapter.fetch", () => {
     expect(run?.location).toBe("Attimore Hall £6 ENTRY FEE");
   });
 
+  describe("cancelled runs", () => {
+    const scrape = async (html: string) => {
+      mockFetchResponse(html);
+      return new HertsHashAdapter().fetch(makeSource(), { days: 3650 });
+    };
+    const numbers = (events: { runNumber?: number | null }[]) => events.map((e) => e.runNumber);
+
+    it.each([
+      ["under the run number", "</sup>2230</b></p>", "</sup>2230</b></p><p><b>CANCELLED!</b></p>"],
+      ["over the venue", "The Admiral Byng", "CANCELLED DUE TO SNOW"],
+      ["over the hare", "My Lil'", "** CANCELED **"],
+      ["on a line of its own in the notes", "186-192 Darkes Lane, Potter's Bar", "186-192 Darkes Lane, Potter's Bar<br>CANCELLED"],
+    ])("reports a run marked cancelled %s", async (_where, from, to) => {
+      expect(REAL_FIXTURE).toContain(from);
+      const result = await scrape(REAL_FIXTURE.replace(from, to));
+      expect(result.errors).toEqual([]);
+      expect(numbers(result.events)).toEqual([2229, 2231, 2233]);
+      expect(result.cancelledRuns).toMatchObject([
+        { date: "2026-08-24", kennelTags: ["herts-h3"], runNumber: 2230, startTime: "19:00" },
+      ]);
+    });
+
+    it("keeps a run whose notes only mention a cancellation", async () => {
+      const result = await scrape(REAL_FIXTURE.replace("186-192 Darkes Lane, Potter's Bar", "186-192 Darkes Lane, Potter's Bar<br>Cancelled trains, so drive"));
+      expect(numbers(result.events)).toEqual([2229, 2230, 2231, 2233]);
+      expect(result.cancelledRuns).toEqual([]);
+    });
+
+    it("still reads the next row's text date from a cancelled row", async () => {
+      const result = await scrape(REAL_FIXTURE
+        .replace("</sup>2230</b></p>", "</sup>2230</b></p><p><b>CANCELLED</b></p>")
+        .replace("31/08/26", "31st August"));
+      expect(result.events.find((e) => e.runNumber === 2231)?.date).toBe("2026-08-31");
+    });
+
+    it("does not report markup drift when every run is cancelled", async () => {
+      const result = await scrape(REAL_FIXTURE.replaceAll(/<\/sup>(22\d\d)<\/b><\/p>/g, "</sup>$1</b></p><p>CANCELLED</p>"));
+      expect(result.errors).toEqual([]);
+      expect(result.events).toEqual([]);
+      expect(numbers(result.cancelledRuns ?? [])).toEqual([2229, 2230, 2231, 2233]);
+    });
+  });
+
   it("fails loud when 0 Herts H3 rows parse (markup drift)", async () => {
     mockFetchResponse("<table><tr><td>nothing here</td></tr></table>");
     const adapter = new HertsHashAdapter();

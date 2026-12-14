@@ -1,5 +1,17 @@
 import type { CancelledRun } from "./types";
 
+const OPENS_CANCELLED_RE = /^\W*cancell?ed\b/i;
+const ONLY_CANCELLED_RE = /^\W*cancell?ed\W*$/i;
+
+/**
+ * A hareline row with "CANCELLED" typed over one of its cells. The word must
+ * open one of the `values` (run, hare, venue), or be the whole of one of the
+ * `notes`: prose there can mention something else that was cancelled.
+ */
+export function isMarkedCancelled(values: readonly string[], notes: readonly string[]): boolean {
+  return values.some((v) => OPENS_CANCELLED_RE.test(v)) || notes.some((n) => ONLY_CANCELLED_RE.test(n));
+}
+
 /**
  * Report a row the source marks cancelled (`ScrapeResult.cancelledRuns`).
  * Build `row` as if the run were on, so its values match the stored event.
