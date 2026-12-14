@@ -37,6 +37,22 @@ export function parseDecimalCoordPair(value: string): { lat: number; lng: number
   return validPoint(parts[0], parts[1]);
 }
 
+/**
+ * The point a place or search link is named with, `/maps/place/40°50'14.7"N+3°32'26.8"W/…` or
+ * `/maps/search/-33.87,+151.22`. Such a link can carry no other point than its map view.
+ */
+function pointInName(url: string): { lat: number; lng: number } | null {
+  const name = /\/maps\/(?:place|search)\/([^/?#@]+)/.exec(url)?.[1];
+  if (!name) return null;
+  let text: string;
+  try {
+    text = decodeURIComponent(name.replaceAll("+", " ")).trim();
+  } catch {
+    return null; // a stray "%" in a venue name
+  }
+  return parseDecimalCoordPair(text.replace(/[, ] */, ",")) ?? parseDMSFromLocation(text);
+}
+
 /** Extract lat/lng from a Google Maps URL. Returns null if not parseable. */
 export function extractCoordsFromMapsUrl(url: string): { lat: number; lng: number } | null {
   if (!url) return null;
@@ -47,12 +63,16 @@ export function extractCoordsFromMapsUrl(url: string): { lat: number; lng: numbe
   try {
     // Pattern 1a: !3d...!4d... place coordinates (precise pin location in Google Maps data segment)
     // e.g. ...!3d40.7103089!4d-74.0165895... — always prefer over @lat,lng which is viewport center
-    const placeMatch = url.match(/!3d(-?\d+\.?\d*)!4d(-?\d+\.?\d*)/);
+    // A link can also carry the place viewed before this one, which comes first.
+    const placeMatch = [...url.matchAll(/!3d(-?\d+(?:\.\d*)?)!4d(-?\d+(?:\.\d*)?)/g)].at(-1);
     if (placeMatch) {
       const lat = Number.parseFloat(placeMatch[1]);
       const lng = Number.parseFloat(placeMatch[2]);
       if (isValidCoords(lat, lng)) return { lat, lng };
     }
+
+    const named = pointInName(url);
+    if (named) return named;
 
     // Pattern 1b: @lat,lng,zoom path segment (viewport center — less precise than !3d/!4d)
     // e.g. https://www.google.com/maps/place/Name/@40.748,-73.985,17z

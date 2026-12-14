@@ -166,6 +166,59 @@ describe("extractCoordsFromMapsUrl", () => {
   ])("gives no point for a directions link that $case", ({ url }) => {
     expect(extractCoordsFromMapsUrl(url)).toBeNull();
   });
+
+  it.each([
+    {
+      case: "a place in degrees, not its map view",
+      url: "https://www.google.es/maps/place/40%C2%B050'14.7%22N+3%C2%B032'26.8%22W/@40.8127989,-3.5985317,13.38z/data=!4m2!3m1!1s0x0:0x0?shorturl=1",
+      expected: { lat: 40.837417, lng: -3.540778 },
+    },
+    {
+      case: "a decimal place, not its map view",
+      url: "https://www.google.com/maps/place/24.735667,46.331389/@24.8,46.2,12z",
+      expected: { lat: 24.735667, lng: 46.331389 },
+    },
+    {
+      case: "a place with a space between the numbers",
+      url: "https://www.google.com/maps/place/37.456571+126.990082",
+      expected: { lat: 37.456571, lng: 126.990082 },
+    },
+    {
+      case: "a search",
+      url: "https://www.google.com/maps/search/-33.873530,+151.229978?entry=tts&g_ep=EgoyMDI2MDQyMi4wIPu8ASoASAFQAw%3D%3D",
+      expected: { lat: -33.87353, lng: 151.229978 },
+    },
+    {
+      case: "a search with an encoded comma and a map view",
+      url: "https://www.google.com/maps/search/32.910452%2C-117.082769/@32.8,-117.2,14z",
+      expected: { lat: 32.910452, lng: -117.082769 },
+    },
+  ])("reads the coordinates a link is named with: $case", ({ url, expected }) => {
+    expect(extractCoordsFromMapsUrl(url)).toEqual(expected);
+  });
+
+  it("reads the place a link shows, not the one viewed before it", () => {
+    const url = "https://www.google.com/maps/place/Farrell's/@40.66,-73.98,17z/data=!4m13!1m7!3m6!1s0x1:0x2!2s158+Rogers+Ave!3b1!8m2!3d40.671123!4d-73.953447!3m4!1s0x3:0x4!8m2!3d40.6601935!4d-73.9801989";
+    expect(extractCoordsFromMapsUrl(url)).toEqual({ lat: 40.6601935, lng: -73.9801989 });
+  });
+
+  it("prefers a place's own pin to the coordinates in its name", () => {
+    const url = "https://www.google.com/maps/place/24.8758,121.4144/@24.88,121.38,14z/data=!4m4!3m3!8m2!3d24.8758889!4d121.4144444";
+    expect(extractCoordsFromMapsUrl(url)).toEqual({ lat: 24.8758889, lng: 121.4144444 });
+  });
+
+  it.each([
+    { case: "a name in words", name: "The+Swan" },
+    { case: "an address with a house number", name: "1521+Washington+Place,+San+Diego" },
+    { case: "coordinates outside the globe", name: "124.5,-190.2" },
+    { case: "a broken escape", name: "50%+Off+Pub" },
+  ])("uses the map view when a place link has $case", ({ name }) => {
+    expect(extractCoordsFromMapsUrl(`https://www.google.com/maps/place/${name}/@52.7238,-1.7936,17z`)).toEqual({ lat: 52.7238, lng: -1.7936 });
+  });
+
+  it("gives no point for a search by name", () => {
+    expect(extractCoordsFromMapsUrl("https://www.google.com/maps/search/Chequers+Inn,+DE73+7JH")).toBeNull();
+  });
 });
 
 describe("getEventCoords", () => {

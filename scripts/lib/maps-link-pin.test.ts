@@ -17,8 +17,18 @@ const PINS = [
   "https://www.google.com/maps/dir//38.6733962,-90.3562148?entry=ttu",
   "https://www.google.com/maps/dir/Union+Station/38.6386,+-90.2849/data=!3m1!1e3",
   "https://www.google.com/maps/dir/Sabre+Springs+Park/data=!4m7!4m6!1m5!1m4!1s0x1:0x2!8m2!3d32.9509019!4d-117.0961758",
+  // Links named with the coordinates themselves.
+  "https://www.google.com/maps/place/37.456571+126.990082",
+  "https://www.google.com/maps/place/40%C2%B050'14.7%22N+3%C2%B032'26.8%22W",
+  "https://www.google.com/maps/place/ 37.542526+127.016940",
+  "https://www.google.com/maps/place/24.735667, 46.331389",
+  "https://www.google.com/maps/place/+40%C2%B050'14.7%22N+3%C2%B032'26.8%22W",
+  "https://www.google.com/maps/search/-33.873530,+151.229978?entry=tts",
+  "https://www.google.com/maps/search/32.910452%2C-117.082769",
 ];
 const NOT_PINS = [
+  "https://www.google.com/maps/search/Chequers+Inn,+DE73+7JH",
+  "https://www.google.com/maps/place/1521+Washington+Place,+San+Diego",
   // A directions link with only a map view names no place.
   "https://www.google.com/maps/dir//Sublette+Park,+St.+Louis,+MO/@38.5971,-90.4216,12z",
   // Mickleover's sheet adapter (#3015): a search by venue text.
