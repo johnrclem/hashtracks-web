@@ -246,7 +246,7 @@ export function parseFacebookHostedEventsWithStats(
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
-      if (outcome.reason === "cancelled") cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titleStripRes));
+      cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titleStripRes));
     }
   }
   return { events, filtered, cancelledRuns };
@@ -559,14 +559,15 @@ export function facebookEventToRawEvent(
   );
 }
 
-/** The run a cancelled bag calls off, read as if it were on so its values match the stored event. Empty when it makes no event. */
+/** The run a cancelled bag calls off, read as if it were on so its values match the stored event. Empty for any other bag. */
 function readCancelledBag(
   bag: EventBag,
   resolveKennelTags: KennelTagResolver,
   timezone: string,
   titleStripRes: RegExp[] = [],
 ): CancelledRun[] {
-  const on = projectBag({ ...bag, rich: { ...bag.rich!, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
+  if (bag.rich?.is_canceled !== true) return [];
+  const on = projectBag({ ...bag, rich: { ...bag.rich, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
   return on.kind === "event" ? [toCancelledRun(on.event, { ownPage: true })] : [];
 }
 
