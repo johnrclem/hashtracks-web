@@ -127,9 +127,29 @@ export interface SFH3EnrichFailure {
 
 type EnrichableEvent = RawEventData & { sourceUrl: string };
 
+/**
+ * Put back the contacts MultiHash hides from bots. A hare's email or phone is
+ * served as `<span data-controller="obfusc">BASE64</span>`, and the page's own
+ * script shows every visitor the link by running this same decoding. Without
+ * it the base64 ends up in the description (#3465). One that doesn't decode is
+ * dropped: its code is no use to a reader.
+ */
+function revealContacts($: cheerio.CheerioAPI): void {
+  $('[data-controller="obfusc"]').each((_i, el) => {
+    let link = "";
+    try {
+      link = decodeURIComponent(atob($(el).text()));
+    } catch {
+      // Not base64, or not a valid URI encoding.
+    }
+    $(el).html(link);
+  });
+}
+
 /** Parse a SFH3 run detail page. Returns the canonical run name and Comment text if present. */
 export function parseSFH3DetailPage(html: string): SFH3Detail {
   const $ = cheerio.load(html);
+  revealContacts($);
 
   // Title comes from the JSON-LD Event block (structured, includes "Run #N").
   // Fallback: <title> tag, format "SFH3\n\t- 26.2H3 Run #7" → strip the "SFH3 -" prefix.
