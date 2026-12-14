@@ -23,6 +23,9 @@ import {
   clusterGroupKey,
   isConsecutiveCluster,
   isNumberedRunOnlyTitle,
+  hasEventName,
+  kennelNameWords,
+  type KennelNames,
 } from "../src/pipeline/same-title-cluster";
 import fs from "node:fs";
 import path from "node:path";
@@ -150,7 +153,7 @@ interface AuditRow {
   endDate: Date | null;
   description: string | null;
   sourceUrl: string | null;
-  kennel: { id: string; shortName: string; kennelCode: string; region: string };
+  kennel: KennelNames & { id: string };
   eventLinks: Array<{ url: string }>;
   childEvents: Array<{ id: string }>;
 }
@@ -308,7 +311,7 @@ function clusterA5Groups(rows: AuditRow[]): Map<string, A5Group> {
     if (isNumberedRunOnlyTitle(r.title)) continue;
     const norm = normalizeTitleForCluster(r.title);
     const prefix = clusterGroupKey(norm);
-    if (!prefix) continue;
+    if (!prefix || !hasEventName(prefix, kennelNameWords(r.kennel))) continue;
     const key = `${r.kennel.id}::${prefix}`;
     const g = groups.get(key) ?? { kennelId: r.kennel.id, norm: prefix, events: [] };
     g.events.push(r);
@@ -799,7 +802,16 @@ async function runAudit(prisma: PrismaClient): Promise<void> {
       endDate: true,
       description: true,
       sourceUrl: true,
-      kennel: { select: { id: true, shortName: true, kennelCode: true, region: true } },
+      kennel: {
+        select: {
+          id: true,
+          shortName: true,
+          fullName: true,
+          kennelCode: true,
+          region: true,
+          aliases: { select: { alias: true } },
+        },
+      },
       eventLinks: { select: { url: true } },
       childEvents: { select: { id: true } },
     },

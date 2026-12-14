@@ -32,6 +32,12 @@
  *     the earliest event's title verbatim. PR K (title normalization)
  *     will handle synthetic umbrella names, possibly via AI per a user
  *     discussion in PR #1742.
+ *   - The shared words must include an event name. Ordinary consecutive runs
+ *     often share a title made only of the kennel's name, its town, a run
+ *     number and filler ("Glasgow H3 #2216", "Dead Whores", "HOBO H3
+ *     Presents"); those are never linked (`hasEventName`). Run numbers that
+ *     differ between days are NOT a signal: real weekends often number each
+ *     day.
  *   - Idempotent: clusters whose members are ALREADY linked (any member
  *     has `isSeriesParent=true` OR `parentEventId!=null`) skip cleanly.
  *
@@ -67,6 +73,48 @@ export function normalizeTitleForCluster(title: string): string {
 const NUMBERED_RUN_ONLY_RE = /^[^#]*\b(?:trail|run)\s*#\s*\d+\s*$/i;
 export function isNumberedRunOnlyTitle(title: string): boolean {
   return NUMBERED_RUN_ONLY_RE.test(title.trim());
+}
+
+/** Words that say "a hash run is happening" without saying which event. */
+const FILLER_WORDS = new Set(
+  (
+    "a an and at be for in of on or the to with your here " +
+    "h3 h4 hhh hash hashes house harriers run runs trail trails weekly monthly " +
+    "hare hares needed wanted required found volunteer presents number no " +
+    "tba tbc tbd announced confirmed " +
+    "monday tuesday wednesday thursday friday saturday sunday " +
+    "january february march april may june july august september october november december"
+  ).split(" "),
+);
+
+/** Lower-case words of a string, with punctuation, symbols and emoji removed. */
+function words(text: string): string[] {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+export interface KennelNames {
+  shortName: string;
+  fullName: string;
+  kennelCode: string;
+  region: string;
+  aliases: ReadonlyArray<{ alias: string }>;
+}
+
+/** Every word of a kennel's names and town: none of them names an event. */
+export function kennelNameWords(kennel: KennelNames): Set<string> {
+  const names = [kennel.shortName, kennel.fullName, kennel.kennelCode, kennel.region];
+  return new Set([...names, ...kennel.aliases.map((a) => a.alias)].flatMap(words));
+}
+
+/**
+ * True when the group key holds at least one word that names an event: not
+ * filler, not part of the kennel's name or town, and not a run number
+ * (including a "17xx" placeholder).
+ */
+export function hasEventName(key: string, kennelWords: ReadonlySet<string>): boolean {
+  return words(key).some(
+    (w) => !FILLER_WORDS.has(w) && !kennelWords.has(w) && !/^\d*x*$/.test(w),
+  );
 }
 
 /**
@@ -168,12 +216,13 @@ function bucketByClusterKey(
     isSeriesParent: boolean;
     parentEventId: string | null;
   }>,
+  wordsByKennel: ReadonlyMap<string, ReadonlySet<string>>,
 ): Map<string, ClusterEvent[]> {
   const buckets = new Map<string, ClusterEvent[]>();
   for (const e of events) {
     if (!e.title || isNumberedRunOnlyTitle(e.title)) continue;
     const key = clusterGroupKey(normalizeTitleForCluster(e.title));
-    if (!key) continue;
+    if (!key || !hasEventName(key, wordsByKennel.get(e.kennelId) ?? new Set())) continue;
     const bucketKey = `${e.kennelId}::${key}`;
     const arr = buckets.get(bucketKey) ?? [];
     arr.push({
@@ -257,7 +306,20 @@ export async function linkSameTitleConsecutiveClusters(
     orderBy: { date: "asc" },
   });
 
-  for (const bucket of bucketByClusterKey(events).values()) {
+  const kennels = await prisma.kennel.findMany({
+    where: { id: { in: [...kennelIds] } },
+    select: {
+      id: true,
+      shortName: true,
+      fullName: true,
+      kennelCode: true,
+      region: true,
+      aliases: { select: { alias: true } },
+    },
+  });
+  const wordsByKennel = new Map(kennels.map((k) => [k.id, kennelNameWords(k)]));
+
+  for (const bucket of bucketByClusterKey(events, wordsByKennel).values()) {
     if (bucket.length < 2) continue;
     const sorted = [...bucket].sort((a, b) => a.date.getTime() - b.date.getTime());
     // Split into per-weekend runs so an annual recurrence in the same window
