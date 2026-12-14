@@ -1036,8 +1036,8 @@ export function extractTimeFromDescription(
  * Last resort for an all-day entry's start, after a source's defaultStartTime:
  * the shapes TIME_LABEL_RE misses (below). A labelled line with no time
  * ("Start: Sprague High School") or whose time is a closing one ("Start Notes:
- * Park closes at 7pm") is skipped; the first other line with a time decides,
- * even when it is unreadable.
+ * Park closes at 7pm") is skipped, even if a later time follows on it; the
+ * first other line with a time decides, even when it is unreadable.
  */
 export function extractLooseTimeFromDescription(description: string): string | undefined {
   for (const line of description.split("\n")) {
@@ -1093,7 +1093,7 @@ const LOOSE_TIME_TOKEN_RE = /(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(\d{1,2}):(\d
 const DIGIT_RE = /\d/;
 // A time range sharing one am/pm: "6-9pm", "6 to 10 PM".
 const LOOSE_TIME_RANGE_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(?:-|–|—|to)\s*(\d{1,2})(?::\d{2})?\s*([ap])\.?m\b/i;
-// #3292 "Trail Saturday at Noon."
+// #3292 "Trail Saturday at Noon." Global for matchAll only: .test/.exec would keep lastIndex.
 const AT_NOON_RE = /\bat\s+noon\b/gi;
 // Words that make the time after them an end, and words that may sit between.
 const CLOSING_WORDS = new Set(["closes", "closed", "closing", "ends", "ending", "until", "till", "til", "'til", "’til"]);

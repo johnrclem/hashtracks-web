@@ -7453,6 +7453,7 @@ describe("extractLooseTimeFromDescription (#3287, #3292, #3401)", () => {
     // A closing or ending time is not a start (AH3 #1838).
     ["Start Notes: Park closes at 7pm.", undefined],
     ["Start: lot closes at10pm", undefined],
+    ["Start: park closes: 7pm", undefined],
     ["When: From right now until 8pm on Tuesday", undefined],
     ["Time: open till Sunday at Noon", undefined],
     ["Start: park is closed 6-7pm", undefined],
