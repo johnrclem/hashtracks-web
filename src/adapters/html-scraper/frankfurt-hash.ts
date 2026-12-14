@@ -362,7 +362,8 @@ function unreadableListReason($: cheerio.CheerioAPI, unreadRows: number[]): stri
   if (rows.length === 0) return "no event list found";
   if (rows.length === 1 && rows.find("a, [itemprop]").length === 0 && !/\d/.test(rows.text())) return null;
   if (unreadRows.length === 0) return null;
-  return `could not read ${unreadRows.length} of its ${rows.length} event rows (${unreadRows.map((n) => `row ${n}`).join(", ")})`;
+  const positions = unreadRows.map((n) => `row ${n}`).join(", ");
+  return `could not read ${unreadRows.length} of its ${rows.length} event rows (${positions})`;
 }
 
 // ── Page fetch processing helper ──
