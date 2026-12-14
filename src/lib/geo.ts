@@ -50,7 +50,7 @@ function pointInName(url: string): { lat: number; lng: number } | null {
   } catch {
     return null; // a stray "%" in a venue name
   }
-  const decimal = /^(-?\d+\.\d+)(?:,| ) *(-?\d+\.\d+)$/.exec(text);
+  const decimal = /^(-?\d+\.\d+)[, ] *(-?\d+\.\d+)$/.exec(text);
   return decimal ? validPoint(decimal[1], decimal[2]) : parseDMSFromLocation(text);
 }
 
