@@ -3,7 +3,7 @@ import type { CheerioAPI } from "cheerio";
 import type { Element } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { fetchHTMLPage, MONTHS } from "../utils";
+import { fetchHTMLPage, MONTHS, stripHtmlTags } from "../utils";
 import { scrubHarePii } from "./sh3-pii";
 
 /**
@@ -266,9 +266,48 @@ export function parseSeoulHareline(
   return events;
 }
 
+// Looser than the parser on purpose: these spot a list it can't read. The page
+// has used "Hare Line", "22 Nov - …" and "Sept 05 - …" at one time or another.
+const LIST_HEADING_RE = /^hare\s?line\b/i;
+const WEEKDAY_PREFIX_RE = /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+/i;
+const MONTH_FIRST_RE = /^([a-z]+)\.?\s+\d{1,2}(?:st|nd|rd|th)?(?![a-z\d])/i;
+const DAY_FIRST_RE = /^\d{1,2}(?:st|nd|rd|th)?\s+([a-z]+)/i;
+
+/** What follows the date a line starts with, or null when it doesn't start with one. */
+function textAfterLeadingDate(line: string): string | null {
+  const text = line.replace(WEEKDAY_PREFIX_RE, "");
+  const match = MONTH_FIRST_RE.exec(text) ?? DAY_FIRST_RE.exec(text);
+  if (!match) return null;
+  const month = match[1].toLowerCase();
+  return month === "sept" || Object.hasOwn(MONTHS, month) ? text.slice(match[0].length) : null;
+}
+
+/**
+ * Why a page with no readable Hareline row isn't simply a week without one, or
+ * null when it is. The page always prints its text slots, and the last one is
+ * blank when there is no Hareline. Prose can open with a date too ("June 20 is
+ * the GM changeover…"), so a dated line only counts as a list under a heading,
+ * before a dash, or next to another one.
+ */
+function unreadableHarelineReason($: CheerioAPI): string | null {
+  const slots = $(".content .event .section .subsection").toArray();
+  if (slots.length === 0) return "no text slots found";
+  for (const slot of slots) {
+    const lines = stripHtmlTags($(slot).html() ?? "", "\n").split("\n");
+    const entries = lines.map(textAfterLeadingDate).filter((rest) => rest !== null);
+    const isList =
+      entries.length > 1 ||
+      (entries.length === 1 &&
+        (/^\s*[-–—:]/.test(entries[0]) || lines.some((line) => LIST_HEADING_RE.test(line))));
+    if (isList) return `could not read any of its ${entries.length} dated line(s)`;
+  }
+  return null;
+}
+
 /**
  * Seoul H3 HTML scraper. Fetches index.php (static SSR — no browser render),
- * parses the single current run, and fails loud on markup/format drift.
+ * parses the single current run plus the Hareline, and fails loud on
+ * markup/format drift in either.
  */
 export class SeoulH3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
@@ -299,9 +338,15 @@ export class SeoulH3Adapter implements SourceAdapter {
     const hareline = parseSeoulHareline(html, featured.date, url);
     const all = [featured, ...hareline];
 
+    // The featured run keeps the scrape non-empty, so nothing else would notice
+    // a Hareline that stopped parsing (#3134).
+    const reason = hareline.length === 0 ? unreadableHarelineReason(page.$) : null;
+    const message = reason ? `Seoul H3 Hareline: ${reason} (${url})` : null;
+
     return {
       events: all,
-      errors: [],
+      errors: message ? [message] : [],
+      errorDetails: message ? { parse: [{ row: 0, section: "hareline", error: message }] } : undefined,
       structureHash,
       diagnosticContext: {
         eventsParsed: all.length,

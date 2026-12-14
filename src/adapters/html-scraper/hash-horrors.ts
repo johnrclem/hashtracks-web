@@ -437,6 +437,31 @@ export function parseHashHorrorsUpcoming(
   });
 }
 
+/** How the kennel marks a gap in the schedule ("BREAK"), or might word one. */
+const NO_RUNS_NOTICE_RE = /\b(?:break|no (?:hash|runs?))\b/i;
+const DAY_WORD_RE = /^\d{1,2}(?:st|nd|rd|th)?$/;
+
+/** True when the text holds a day next to a month name, in either order. */
+function mentionsDate(text: string): boolean {
+  const words = text.toLowerCase().split(/[^a-z0-9]+/);
+  return words.some((word, i) =>
+    Object.hasOwn(MONTHS, word) &&
+    (DAY_WORD_RE.test(words[i - 1] ?? "") || DAY_WORD_RE.test(words[i + 1] ?? "")));
+}
+
+/**
+ * Why an upcoming page with no readable row isn't simply empty, or null when it
+ * is: it has to say there is a break, and may not show a date that no row was
+ * read from. The date goes first, because the page also prints BREAK between runs.
+ */
+function unreadableUpcomingReason(text: string, parsed: ParseHarelineResult): string | null {
+  // A BREAK row counts as read; a dropped line is reported on its own.
+  if (parsed.events.length + parsed.skippedMarkers + parsed.skippedLines > 0) return null;
+  if (!text) return "the page is blank";
+  if (mentionsDate(text)) return "could not read any of the dates listed";
+  return NO_RUNS_NOTICE_RE.test(text) ? null : "no runs found, and no note about a break";
+}
+
 export function flattenHashHorrorsPageText(content: string): string {
   return decodeEntities(stripHtmlTags(content)).replaceAll(/\s+/g, " ").trim();
 }
@@ -543,6 +568,14 @@ export class HashHorrorsAdapter implements SourceAdapter {
     // single dropped line is enough to suppress reconciliation since the format
     // is fragile and silent drops would be indistinguishable from real removals.
     const parseErrors: NonNullable<ErrorDetails["parse"]> = [];
+    // The archive keeps the scrape non-empty, so nothing else would notice an
+    // upcoming page that stopped parsing (#3134).
+    const reason = upcomingUrl ? unreadableUpcomingReason(upcomingText, upcoming) : null;
+    if (reason) {
+      const message = `Hash Horrors upcoming page: ${reason} (${upcomingUrl})`;
+      errors.push(message);
+      parseErrors.push({ row: 0, section: "upcoming", error: message });
+    }
     if (skippedLines > 0) {
       const message = `Hash Horrors hareline parser dropped ${skippedLines} line(s) — possible format drift`;
       errors.push(message);

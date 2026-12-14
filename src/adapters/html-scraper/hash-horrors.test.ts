@@ -365,3 +365,46 @@ describe("HashHorrorsAdapter structure fingerprint", () => {
     expect(result.structureHash).toBeUndefined();
   });
 });
+
+// The archive keeps the scrape non-empty, so an upcoming page that stopped
+// parsing has to be reported or nothing notices (#3134).
+describe("HashHorrorsAdapter — upcoming page with no rows", () => {
+  const source = { id: "src", url: "https://hashhousehorrors.com", config: null, scrapeDays: 365 } as never;
+  const ARCHIVE = "<p>2026</p><p>1014 – April 19 – Smith Family – Pearl Hill</p><p>1013 – April 5 – Wade Family</p>";
+
+  async function scrape(upcomingContent: string) {
+    vi.mocked(fetchWordPressComPage).mockImplementation(async (_domain, slug) => ({
+      page: {
+        ID: 1, URL: `https://hashhousehorrors.com/${slug}/`, modified: "2026-04-28",
+        content: slug === "hareline" ? ARCHIVE : upcomingContent,
+      },
+      fetchDurationMs: 1,
+    }) as never);
+    return new HashHorrorsAdapter().fetch(source, { days: 36500 });
+  }
+
+  it.each([
+    ["a BREAK row", "<p>1018 – June 14 – Hash Committee</p><p>BREAK</p>"],
+    ["a break notice", "<p>SUMMER BREAK! See you in September 2027.</p>"],
+    ["a no-runs notice", "<p>No runs planned yet.</p>"],
+  ])("accepts %s as an empty calendar", async (_name, content) => {
+    const result = await scrape(content);
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([1014, 1013]);
+  });
+
+  it.each([
+    ["a blank page", ""],
+    ["a page with neither runs nor a notice", "<p>Coming soon</p>"],
+    ["rows without their run number", "<p>May 3 – Baudoux Family</p><p>BREAK</p><p>August 9 – Hares Needed</p>"],
+    ["rows in another date order", "<p>Hash #1015 on Sunday 3rd May with the Baudoux Family. No run on the 17th.</p>"],
+  ])("reports %s, and still returns the archive", async (_name, content) => {
+    const result = await scrape(content);
+    expect(result.diagnosticContext?.upcomingRunsParsed).toBe(0);
+    expect(result.errors).toEqual([expect.stringContaining("upcoming page")]);
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "upcoming", error: result.errors[0] },
+    ]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([1014, 1013]);
+  });
+});
