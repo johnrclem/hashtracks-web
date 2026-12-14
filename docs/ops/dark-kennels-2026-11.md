@@ -64,9 +64,9 @@ what `stopKennelFor` does (`src/lib/kennel-confirmations.ts`).
 | `snash-eh3` SNASH | **live in prod 9 Dec**: post-deploy scrape (ScrapeLog `cmxgjuxb3000008l4stbm838t`) created SNASH #293 and BASH #881; kennel page shows #293 on 15 Dec | #3405 |
 | `fch3-co` Fort Collins H3 | **live in prod 13 Dec**: post-deploy scrape (ScrapeLog `cmxm9w5we000007kzdwo62u5w`) found 18 events, created 12 and updated 6; kennel page shows the "Mismanagement hash" on 19 Dec | #3591 |
 | `sah3` San Antonio H3 | source live in prod 13 Dec, no coming run yet: post-deploy scrape (ScrapeLog `cmxm9w8t4001207kzq9b8hsum`) created 4 events, the latest on 12 Dec | #3591 |
-| `n2h3` No Name H3 | its calendar lists #803 to #808 every Thursday from 17 Dec to 21 Jan, then #811 and #813, each with a named hare. A scrape on a prod copy restored 18 cancelled runs (#793 on) | PR (all-day entries) |
-| `bbch3` Brum and Black Country H3 | no coming run posted yet. Its Meetup group adds #2 to #4 (to 6 Dec); it posts 10 to 22 days ahead and runs on the first Sunday, so the January run is due any day | PR (Meetup source) |
-| `osaka-h3` Osaka H3 | history only: its calendar adds #279 and #281 (13 Dec); nothing is posted after that | PR (all-day entries) |
+| `n2h3` No Name H3 | its calendar lists #803 to #808 every Thursday from 17 Dec to 21 Jan, then #811 and #813, each with a named hare. A scrape on a prod copy restored 18 cancelled runs (#793 on) | #3609 |
+| `bbch3` Brum and Black Country H3 | no coming run posted yet. Its Meetup group adds #2 to #4 (to 6 Dec); it posts 10 to 22 days ahead and runs on the first Sunday, so the January run is due any day | #3609 |
+| `osaka-h3` Osaka H3 | history only: its calendar adds #279 and #281 (13 Dec); nothing is posted after that | #3609 |
 | `bnh3` Brazil Nuts H3 | none: Harrier Central has no future run on 7 Dec; #274–#279 (to 26 Nov) are past | #3241 |
 
 Each one that moves gets a post-deploy scrape showing its events before it counts.
