@@ -270,6 +270,21 @@ export function hashToRawEvent(h: BigHumpHash): RawEventData | null {
   return event;
 }
 
+/**
+ * The run a cancelled document calls off. Read as a "done" run: its details may
+ * have been cleared, and "scheduled" drops those as empty slots. Null when it
+ * can't be read: an error would make reconcile skip the whole source.
+ */
+function readCancelledRun(h: BigHumpHash): CancelledRun | null {
+  if (h.status !== "cancelled") return null;
+  try {
+    const run = hashToRawEvent({ ...h, status: "done" });
+    return run && toCancelledRun(run, { ownPage: true });
+  } catch {
+    return null;
+  }
+}
+
 // ─── Adapter ────────────────────────────────────────────────────────────────
 
 /**
@@ -328,10 +343,8 @@ export class BigHumpAdapter implements SourceAdapter {
         const event = hashToRawEvent(hash);
         if (event) events.push(event);
         else skipped++;
-        // Read it as a "done" run: a called-off one may have had its details cleared,
-        // and "scheduled" drops those as empty slots.
-        const off = hash.status === "cancelled" && hashToRawEvent({ ...hash, status: "done" });
-        if (off) cancelledRuns.push(toCancelledRun(off, { ownPage: true }));
+        const off = readCancelledRun(hash);
+        if (off) cancelledRuns.push(off);
       } catch (err) {
         const msg = `Error mapping hash ${i}: ${err instanceof Error ? err.message : String(err)}`;
         errors.push(msg);
