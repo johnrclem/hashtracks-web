@@ -292,6 +292,7 @@ describe("linkSameTitleConsecutiveClusters", () => {
     ["Kowloon H3", "Kowloon Hash House Harriers", "Hong Kong", "Kowloon H3 Weekly Run", "Kowloon H3 Weekly Run"],
     ["FH3", "Frankfurt Hash House Harriers", "Frankfurt", "Frankfurt Hash House Harriers #2097", "Frankfurt Hash House Harriers #2098"],
     ["BruH3", "Brussels Hash House Harriers", "Brussels", "BruH3 — December 12", "BruH3 — December 13"],
+    ["Seattle H3", "Seattle Hash House Harriers", "Seattle, WA", "Seattle H3 Hashy Hour", "Seattle H3 Hashy Hour"],
   ])("does not fuse ordinary %s runs", async (shortName, fullName, region, first, second) => {
     mockKennels = [
       {
@@ -322,6 +323,7 @@ describe("linkSameTitleConsecutiveClusters", () => {
     ["C2H3", "Run #2864 — Palace Hotel", "Run #2865 — Palace Hotel"],
     ["Morgantown H3", "Ragnar Invasion: Let's Get Shiggy!", "Ragnar Invasion: Let's Get Shiggy!"],
     ["Newcastle H3", "Newcastle H3 2000th Hash", "Newcastle H3 2000th Hash"],
+    ["O2H3", "WTFH3 Pre Red Dress Happy Hour", "WTFH3 Pre Red Dress Run Hash"],
   ])("still links a %s event weekend", async (shortName, first, second) => {
     mockKennels = [
       {
