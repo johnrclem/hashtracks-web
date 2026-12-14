@@ -559,9 +559,13 @@ export async function scrapeSource(
     // A zero-event scrape normally skips reconcile (an empty page is far more
     // often breakage than a real "everything was removed"). allowMassCancel is
     // the operator saying the removal is genuine, so it opts the empty case in.
+    // So does a run the source marks cancelled, but for that run alone: the
+    // pass then says nothing about the rest, so it must not clear their alerts.
+    const { cancelledRuns } = scrapeResult;
+    const fullReconcile = scrapeResult.events.length > 0 || options?.allowMassCancel === true;
     if (
       !force &&
-      (scrapeResult.events.length > 0 || options?.allowMassCancel === true) &&
+      (fullReconcile || !!cancelledRuns?.length) &&
       scrapeResult.errors.length === 0 &&
       reconcileScope &&
       !slugMapScopeMismatch
@@ -574,10 +578,10 @@ export async function scrapeSource(
         days,
         reconcileScope.kennelIds,
         upcomingOnly,
-        { allowMassCancel: options?.allowMassCancel === true },
+        { allowMassCancel: options?.allowMassCancel === true, cancelledRuns },
       );
-      reconcileEvaluated = true;
       massCancelBlocked = reconciled.massCancelBlocked;
+      reconcileEvaluated = fullReconcile || massCancelBlocked !== undefined;
       reconcileCandidatesExamined = reconciled.candidatesExamined;
       if (massCancelBlocked) {
         console.warn(

@@ -579,6 +579,45 @@ describe("ICalAdapter", () => {
     expect(adapter.type).toBe("ICAL_FEED");
   });
 
+  describe("cancelled VEVENTs", () => {
+    const feed = (...extra: string[]) => [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN",
+      "BEGIN:VEVENT", "UID:run-1510@example.org", "DTSTAMP:20260201T000000Z",
+      "DTSTART;TZID=America/Los_Angeles:20260312T183000", "SUMMARY:Agnews #1510",
+      "URL:https://www.example.org/runs/1510", "STATUS:CANCELLED", ...extra, "END:VEVENT", "END:VCALENDAR",
+    ].join("\r\n");
+    const fetchFeed = (ics: string, config: object = {}) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(ics, { status: 200 }));
+      return adapter.fetch(
+        buildMockSource({ config: { kennelPatterns: [["^Agnews", "AGNEWS"]], defaultKennelTag: "SFH3", ...config } } as Partial<Source>),
+        { days: 9999 },
+      );
+    };
+
+    it("reports the run when it was the only one in the feed, without an error", async () => {
+      const result = await fetchFeed(feed());
+      expect(result.events).toEqual([]);
+      expect(result.errors).toEqual([]);
+      expect(result.cancelledRuns).toEqual([
+        expect.objectContaining({
+          date: "2026-03-12", kennelTags: ["AGNEWS"], startTime: "18:30", runNumber: 1510,
+          sourceUrl: "https://www.example.org/runs/1510",
+        }),
+      ]);
+    });
+
+    it("leaves out a URL every run in the feed shares", async () => {
+      const result = await fetchFeed(feed(), { sourceUrlOverride: "https://www.example.org/runs" });
+      expect(result.cancelledRuns).toHaveLength(1);
+      expect(result.cancelledRuns![0]).not.toHaveProperty("sourceUrl");
+    });
+
+    it("doesn't report an entry the source's filters drop", async () => {
+      const result = await fetchFeed(feed(), { skipPatterns: ["^Agnews"] });
+      expect(result.cancelledRuns).toEqual([]);
+    });
+  });
+
   it("reads UTC times in config.timezone when the feed has no TZID (hashstats.org, Dayton H3)", async () => {
     const ics = `BEGIN:VCALENDAR
 VERSION:2.0
@@ -665,7 +704,8 @@ END:VCALENDAR`;
     );
     expect(handpump).toBeUndefined();
 
-    // Cancelled Agnews should be skipped
+    // Cancelled Agnews should be skipped, and reported as cancelled
+    expect(result.cancelledRuns?.map((r) => r.runNumber)).toEqual([1510]);
     const agnews = result.events.find((e) => e.kennelTags[0] === "AGNEWS");
     expect(agnews).toBeUndefined();
 

@@ -26,8 +26,9 @@
  */
 
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, isPlaceholder, stripHtmlTags } from "../utils";
 import { formatTimeInZone, formatYmdInTimezone } from "@/lib/timezone";
@@ -318,13 +319,19 @@ export class BigHumpAdapter implements SourceAdapter {
     }
 
     const events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
     let skipped = 0;
     docs.forEach((doc, i) => {
       try {
-        const event = hashToRawEvent(decodeHashDocument(doc));
+        const hash = decodeHashDocument(doc);
+        const event = hashToRawEvent(hash);
         if (event) events.push(event);
         else skipped++;
+        // Read it as a "done" run: a called-off one may have had its details cleared,
+        // and "scheduled" drops those as empty slots.
+        const off = hash.status === "cancelled" && hashToRawEvent({ ...hash, status: "done" });
+        if (off) cancelledRuns.push(toCancelledRun(off, { ownPage: true }));
       } catch (err) {
         const msg = `Error mapping hash ${i}: ${err instanceof Error ? err.message : String(err)}`;
         errors.push(msg);
@@ -348,6 +355,7 @@ export class BigHumpAdapter implements SourceAdapter {
     return {
       events,
       errors,
+      cancelledRuns,
       ...(hasAnyErrors(errorDetails) ? { errorDetails } : {}),
       diagnosticContext: {
         documentsRead: docs.length,

@@ -1,6 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { stripTrailingCtas } from "../title-cta";
 import { safeFetch } from "../safe-fetch";
@@ -744,8 +745,6 @@ function buildRawEventFromVEvent(
   compiledLocationOmit?: RegExp[],
   compiledDescriptionStrip?: RegExp[],
 ): RawEventData | null {
-  if (vevent.status === "CANCELLED") return null;
-
   const summary = paramValue(vevent.summary);
   if (!summary) return null;
   if (!vevent.start) return null;
@@ -1149,6 +1148,7 @@ export class ICalAdapter implements SourceAdapter {
       : undefined;
 
     let events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     let totalVEvents = 0;
@@ -1170,7 +1170,6 @@ export class ICalAdapter implements SourceAdapter {
       try {
         const summary = paramValue(vevent.summary);
         if (!summary) continue;
-        if (vevent.status === "CANCELLED") continue;
 
         if (skipPatterns?.some((p) => p.test(summary))) {
           skippedPattern++;
@@ -1192,8 +1191,16 @@ export class ICalAdapter implements SourceAdapter {
         }
 
         const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip);
-        if (event) events.push(event);
+        if (!event) continue;
+        if (vevent.status === "CANCELLED") {
+          cancelledRuns.push(toCancelledRun(event, { ownPage: !config?.sourceUrlOverride }));
+        } else {
+          events.push(event);
+        }
       } catch (err) {
+        // An error here makes reconcile skip the whole scrape; a cancelled run we
+        // can't read isn't worth that.
+        if (vevent.status === "CANCELLED") continue;
         const message = err instanceof Error ? err.message : String(err);
         const diag = buildICalDiagnosticContext(vevent);
         errors.push(`Event parse error (${diag.summary}): ${message}`);
@@ -1271,6 +1278,7 @@ export class ICalAdapter implements SourceAdapter {
     return {
       events,
       errors,
+      cancelledRuns,
       errorDetails: hasErrorDetails ? errorDetails : undefined,
       diagnosticContext: {
         url: source.url,

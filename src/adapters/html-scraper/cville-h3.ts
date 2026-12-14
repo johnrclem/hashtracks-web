@@ -198,7 +198,7 @@ function readHares(lines: string[]): string | null | undefined {
 export type PostParse =
   | { kind: "event"; event: RawEventData }
   /** A trail the post's title calls off ("CANCELLED!! CHHH Trail #686"): no event, and no widget row for its date. */
-  | { kind: "cancelled"; date: string }
+  | { kind: "cancelled"; date: string; runNumber?: number }
   | { kind: "skip" }
   | { kind: "error"; error: string };
 
@@ -221,7 +221,7 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
   if (dateText && !date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
   if (!date) return numberedTrail ? { kind: "error", error: "trail post has no date" } : { kind: "skip" };
   // "CANCELLED!! CHHH Trail #686": the marker opens the title, so "… not cancelled" isn't one.
-  if (/^\W*cancell?ed\b/i.test(post.title)) return { kind: "cancelled", date };
+  if (/^\W*cancell?ed\b/i.test(post.title)) return { kind: "cancelled", date, runNumber };
 
   const where = parseWhere(labelValueOrNextLine(lines, WHERE_LABELS) ?? "");
   const length = parseTrailLength(labelValue(lines, ["distance"]));
@@ -415,28 +415,28 @@ type ParseError = NonNullable<ErrorDetails["parse"]>[number];
 
 interface CollectedPosts {
   byDate: Map<string, RawEventData>;
-  /** Dates a post calls off: their widget rows are dropped too. */
-  cancelledDates: Set<string>;
+  /** Dates a post calls off, with the trail's number: their widget rows are dropped too. */
+  cancelled: Map<string, number | undefined>;
   parseErrors: ParseError[];
 }
 
 /** Trail posts by run date. Posts come newest first, so a later post for the same date wins. */
 function collectPosts(posts: WordPressComPage[]): CollectedPosts {
   const byDate = new Map<string, RawEventData>();
-  const cancelledDates = new Set<string>();
+  const cancelled = new Map<string, number | undefined>();
   const parseErrors: ParseError[] = [];
   for (const post of posts) {
     const parsed = parseTrailPost(post);
     if (parsed.kind === "error") parseErrors.push({ row: post.ID, error: parsed.error, rawText: post.title.slice(0, 200) });
-    if (parsed.kind === "cancelled") cancelledDates.add(parsed.date);
+    if (parsed.kind === "cancelled") cancelled.set(parsed.date, parsed.runNumber);
     if (parsed.kind !== "event") continue;
-    if (byDate.has(parsed.event.date) || cancelledDates.has(parsed.event.date)) {
+    if (byDate.has(parsed.event.date) || cancelled.has(parsed.event.date)) {
       console.warn(`CvilleH3: a newer post covers ${parsed.event.date}; dropping "${post.title}"`);
     } else {
       byDate.set(parsed.event.date, parsed.event);
     }
   }
-  return { byDate, cancelledDates, parseErrors };
+  return { byDate, cancelled, parseErrors };
 }
 
 export class CvilleH3Adapter implements SourceAdapter {
@@ -461,7 +461,7 @@ export class CvilleH3Adapter implements SourceAdapter {
         { url: `wordpress.com posts for ${SITE_DOMAIN}`, message: postsResult.error.message, status: postsResult.error.status },
       ];
     }
-    const { byDate, cancelledDates, parseErrors } = collectPosts(postsResult.posts);
+    const { byDate, cancelled, parseErrors } = collectPosts(postsResult.posts);
 
     const widget: WidgetRows = home.ok ? parseHarelineWidget(home.$, today, baseUrl) : { events: [] };
     if (!home.ok) errors.push(...home.result.errors);
@@ -476,12 +476,14 @@ export class CvilleH3Adapter implements SourceAdapter {
     if (parseErrors.length) errorDetails.parse = parseErrors;
     // A trail post is the fuller record of the same run, so it beats the widget
     // row; a cancelled trail's row goes too.
-    const widgetOnly = widget.events.filter((row) => !byDate.has(row.date) && !cancelledDates.has(row.date));
+    const widgetOnly = widget.events.filter((row) => !byDate.has(row.date) && !cancelled.has(row.date));
     const events = [...byDate.values(), ...widgetOnly].sort((a, b) => a.date.localeCompare(b.date));
     return applyDateWindow(
       {
         events,
         errors,
+        // No URL: the stored run may link to its widget row or to an earlier post.
+        cancelledRuns: Array.from(cancelled, ([date, runNumber]) => ({ date, kennelTags: [KENNEL_TAG], runNumber })),
         errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
         structureHash: home.ok ? home.structureHash : undefined,
         pagination,

@@ -413,6 +413,43 @@ describe("MeetupAdapter", () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0].title).toMatch(/Snow Melt/);
     expect(result.diagnosticContext?.cancelledSkipped).toBe(1);
+    expect(result.cancelledRuns?.map((r) => r.title)).toEqual([expect.stringMatching(/SOUP Cook off/)]);
+  });
+
+  it("reports a cancelled run that was the only one listed, without an error", async () => {
+    const url = "https://www.meetup.com/test-hash/events/313348941/";
+    mockHtmlResponse(buildMeetupHtml({
+      "Event:313348941": buildApolloEvent({ status: "CANCELLED", eventUrl: url }),
+      "Venue:123": VENUE_ENTRY,
+    }));
+
+    const result = await new MeetupAdapter().fetch(
+      makeSource({ groupUrlname: "test-hash", kennelTag: "NYCH3", extractRunNumber: true }),
+      { days: 365 },
+    );
+
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual([]);
+    expect(result.cancelledRuns).toEqual([{
+      date: isoDaysFromNow(DEFAULT_EVENT_DAYS, "18:00").slice(0, 10),
+      kennelTags: ["NYCH3"],
+      startTime: "18:00",
+      runNumber: 42,
+      title: "Trail #42 — Central Park",
+      sourceUrl: url,
+    }]);
+  });
+
+  it("leaves the URL out for a cancelled occurrence of a series (its id, and so its URL, can change)", () => {
+    const { events, cancelledRuns } = apolloEventsToRawEvents(
+      [buildApolloEvent({ status: "CANCELLED", series: { description: "Every week" } }) as never],
+      {},
+      { groupUrlname: "test-hash", kennelTag: "NYCH3" },
+    );
+    expect(events).toEqual([]);
+    expect(cancelledRuns).toHaveLength(1);
+    expect(cancelledRuns[0]).toMatchObject({ startTime: "18:00", title: "Trail #42 — Central Park" });
+    expect(cancelledRuns[0]).not.toHaveProperty("sourceUrl");
   });
 
   it("filters out admin-notice posts (#1689 Narwhal H3)", async () => {

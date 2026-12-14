@@ -12,8 +12,9 @@
  */
 
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { applyDateWindow, isoDate, normalizeHaresField, stripPlaceholder, trimEdgeChars } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { isCancellationNotice } from "../google-calendar/adapter";
@@ -50,11 +51,13 @@ function cleanDescription(text: string): string {
   return scrubDescriptionPii(stripDescriptionLines(text, EMAIL_HEADER_RES) ?? "");
 }
 
-/** One feed row, or null when the run is cancelled or has no real date. Exported for tests. */
+const isCancelled = (row: FeedRow) => isCancellationNotice(field(row, "title") ?? "");
+
+/** One feed row, or null when it has no real date. Exported for tests. */
 export function parseSanAntonioEvent(row: FeedRow): RawEventData | null {
   const date = parseDate(row);
   const rawTitle = field(row, "title") ?? "";
-  if (!date || isCancellationNotice(rawTitle)) return null;
+  if (!date) return null;
 
   const trailNumber = TRAIL_NUMBER_RE.exec(rawTitle);
   const name = trimEdgeChars(rawTitle.replace(TRAIL_NUMBER_RE, ""), " :-–—");
@@ -102,10 +105,12 @@ export class SanAntonioH3Adapter implements SourceAdapter {
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     const events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     rows.forEach((row, index) => {
       const event = parseSanAntonioEvent(row);
-      if (event) events.push(event);
-      else if (!parseDate(row)) {
+      if (event && isCancelled(row)) cancelledRuns.push(toCancelledRun(event, { ownPage: false }));
+      else if (event) events.push(event);
+      else {
         // The id only: rows can hold a person's contact details.
         const error = `SAH3 feed: unreadable date on event ${String(row.eventId)}`;
         errors.push(error);
@@ -116,6 +121,7 @@ export class SanAntonioH3Adapter implements SourceAdapter {
     return applyDateWindow<ScrapeResult>({
       events,
       errors,
+      cancelledRuns,
       ...(hasAnyErrors(errorDetails) ? { errorDetails } : {}),
       diagnosticContext: { rowsFetched: rows.length, fetchDurationMs: Date.now() - fetchStart },
     }, options?.days ?? source.scrapeDays ?? 365);

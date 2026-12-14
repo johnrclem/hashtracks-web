@@ -1,7 +1,8 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, extractNumberFromPatterns, HARE_BOILERPLATE_RE, splitDescriptionBlocks, normalizeDescriptionKey, isPlaceholder, cleanLocationName } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
@@ -1156,6 +1157,7 @@ export function apolloEventsToRawEvents(
   const skipTitleRes = compilePatterns(config.skipTitlePatterns ?? [], "i");
   let foreignKennelSkipped = 0;
   let cancelledSkipped = 0;
+  const cancelledRuns: CancelledRun[] = [];
   let adminNoticeSkipped = 0;
   let boilerplateDescriptionsDropped = 0;
   // Collect the titles we drop as admin notices so admins can audit
@@ -1164,18 +1166,6 @@ export function apolloEventsToRawEvents(
   for (const [i, ev] of allApolloEvents.entries()) {
     try {
       if (!ev.dateTime) continue;
-      // Drop cancelled events at ingest. Meetup's Apollo payload exposes
-      // `status: "CANCELLED"` for trails that were called off (e.g.
-      // Charlotte H3 #1235, Jan 10 — weather cancellation, re-held later
-      // as a different trail with the same number). Without this filter
-      // they show on HashTracks as normal past runs with no cancellation
-      // indicator; the reconcile pipeline transitions any pre-existing
-      // CONFIRMED row to CANCELLED on the next scrape because the event
-      // is no longer in the active set. See #917.
-      if (ev.status === "CANCELLED") {
-        cancelledSkipped++;
-        continue;
-      }
       // Drop platform-departure admin posts (kennel migration announcements,
       // farewell posts). Narwhal H3 surfaced "Moving to a new website site -
       // Last day in Meetup is March 10th" (#1689); Miami posted "...ARE
@@ -1201,6 +1191,19 @@ export function apolloEventsToRawEvents(
       // doesn't re-run the heavy cleanMeetupDescription/cheerio parse.
       const cleanedBefore = cleanedDescriptions[i];
       const rawEvent = buildRawEventFromApollo(ev, mergedState, config.kennelTag, compiledPatterns, shouldExtractRunNumber, config.runNumberPrefix, { blocks: boilerplateBlocks, preCleaned: { value: cleanedBefore }, anchorTrail: anchorTrailRunNumber, titleRunNumberPatterns });
+      // Drop cancelled events at ingest. Meetup's Apollo payload exposes
+      // `status: "CANCELLED"` for trails that were called off (e.g.
+      // Charlotte H3 #1235, Jan 10 — weather cancellation, re-held later
+      // as a different trail with the same number). Without this filter
+      // they show on HashTracks as normal past runs with no cancellation
+      // indicator (#917). Reported separately so reconcile cancels the stored
+      // run even when it was the only one listed. An occurrence of a series
+      // changes its URL when Meetup gives it a numeric id, so it goes without.
+      if (ev.status === "CANCELLED") {
+        cancelledSkipped++;
+        cancelledRuns.push(toCancelledRun(rawEvent, { ownPage: ev.series == null }));
+        continue;
+      }
       // #3343: a farewell word ("Heretics Trail - Irish Goodbye") drops the
       // event only when no run number or hare says it is a trail.
       if (ev.title && isFarewellNotice({ title: ev.title, runNumber: rawEvent.runNumber, hares: rawEvent.hares })) {
@@ -1228,6 +1231,7 @@ export function apolloEventsToRawEvents(
     errors,
     parseErrors,
     cancelledSkipped,
+    cancelledRuns,
     seriesCopiesDropped: copiesDropped,
     seriesCopiesCleared: copiesCleared,
     adminNoticeSkipped,
@@ -1356,6 +1360,7 @@ export class MeetupAdapter implements SourceAdapter {
     return {
       events,
       errors,
+      cancelledRuns: converted.cancelledRuns,
       errorDetails: hasErrorDetails ? errorDetails : undefined,
       diagnosticContext: {
         groupUrlname: config.groupUrlname,

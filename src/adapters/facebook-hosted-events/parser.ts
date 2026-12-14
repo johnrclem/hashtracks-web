@@ -24,7 +24,8 @@
  * See `parser.test.ts` for behavioral specification.
  */
 
-import type { RawEventData } from "../types";
+import type { CancelledRun, RawEventData } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
 import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
@@ -168,6 +169,8 @@ export interface ParseFacebookResult {
    * diagnosticContext without branching on undefined keys.
    */
   filtered: Record<FbBagRejectReason, number>;
+  /** The bags Facebook marks `is_canceled`, for `ScrapeResult.cancelledRuns`. */
+  cancelledRuns: CancelledRun[];
 }
 
 function emptyFilteredCounts(): Record<FbBagRejectReason, number> {
@@ -235,6 +238,7 @@ export function parseFacebookHostedEventsWithStats(
   }
 
   const events: RawEventData[] = [];
+  const cancelledRuns: CancelledRun[] = [];
   const filtered = emptyFilteredCounts();
   for (const bag of byId.values()) {
     const outcome = projectBag(bag, resolveKennelTags, tz, titleStripRes);
@@ -242,9 +246,10 @@ export function parseFacebookHostedEventsWithStats(
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
+      if (outcome.cancelledRun) cancelledRuns.push(outcome.cancelledRun);
     }
   }
-  return { events, filtered };
+  return { events, filtered, cancelledRuns };
 }
 
 interface EventBag {
@@ -556,7 +561,7 @@ export function facebookEventToRawEvent(
 
 type BagOutcome =
   | { kind: "event"; event: RawEventData }
-  | { kind: "rejected"; reason: FbBagRejectReason };
+  | { kind: "rejected"; reason: FbBagRejectReason; cancelledRun?: CancelledRun };
 
 // Title trailing-delimiter strip (#1557 Memphis): Page admins frequently
 // leave templated suffixes like " - " in the FB event name when the theme
@@ -572,7 +577,14 @@ function projectBag(
   titleStripRes: RegExp[] = [],
 ): BagOutcome {
   if (!bag.time || !bag.rich) return { kind: "rejected", reason: "missing-half" };
-  if (bag.rich.is_canceled === true) return { kind: "rejected", reason: "cancelled" };
+  if (bag.rich.is_canceled === true) {
+    const on = projectBag({ ...bag, rich: { ...bag.rich, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
+    return {
+      kind: "rejected",
+      reason: "cancelled",
+      ...(on.kind === "event" && { cancelledRun: toCancelledRun(on.event, { ownPage: true }) }),
+    };
+  }
   // Inner `.trim()` is needed before the regex so the anchored `\s*$` strip
   // sees a delimiter at the end; the regex itself absorbs surrounding spaces.
   const rawTitle = bag.rich.name?.trim().replace(TITLE_TRAILING_DELIMITER_RE, "") || undefined;
