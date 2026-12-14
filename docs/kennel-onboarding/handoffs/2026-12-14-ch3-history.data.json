@@ -979,15 +979,6 @@
    "sourceUrl": "https://chicagohash.org/hare-line/hash-run-history/"
   },
   {
-   "date": "2004-07-12",
-   "kennelTags": [
-    "ch3"
-   ],
-   "runNumber": 1341,
-   "location": "4200 N. St Louis Ave",
-   "sourceUrl": "https://chicagohash.org/hare-line/hash-run-history/"
-  },
-  {
    "date": "2004-08-23",
    "kennelTags": [
     "ch3"
@@ -1018,7 +1009,6 @@
    ],
    "runNumber": 1349,
    "hares": "Mount Me Please & Coffee Tea or Me",
-   "location": "10721 S Rockwell",
    "startTime": "19:00",
    "sourceUrl": "https://chicagohash.org/2004/09/06/ch3-1349/"
   },
@@ -1726,7 +1716,6 @@
    ],
    "runNumber": 1421,
    "hares": "Magnetic Muff",
-   "location": "6400 W Montrose",
    "sourceUrl": "https://chicagohash.org/2006/01/22/ch3-1421/"
   },
   {
@@ -2761,7 +2750,7 @@
    "location": "Chi-Town Tap",
    "locationStreet": "2642 N Lincoln, Chicago, IL",
    "startTime": "14:00",
-   "cost": "$30",
+   "cost": "$30 in advance, $35 day of",
    "sourceUrl": "https://chicagohash.org/2007/10/13/ch3-1513/"
   },
   {
@@ -3951,7 +3940,7 @@
    "hares": "Ladies of POP",
    "location": "Manhattans",
    "locationStreet": "415 S Dearborn, Chicago, IL",
-   "cost": "$40",
+   "cost": "$40 in advance, $45 walk-up",
    "sourceUrl": "https://chicagohash.org/2009/07/18/ch3-1610/"
   },
   {
@@ -6742,7 +6731,7 @@
    "location": "Lincoln Tap Room",
    "locationStreet": "3010 N. Lincoln Ave, Chicago, IL",
    "startTime": "12:00",
-   "cost": "$40",
+   "cost": "$40 early, up to $70 at the door",
    "sourceUrl": "https://chicagohash.org/2013/05/26/ch3-1845/"
   },
   {
@@ -8139,7 +8128,6 @@
    "title": "Cicero!",
    "hares": "TampOn-TampOff & Lifa",
    "location": "Mariscos El Oceano",
-   "locationStreet": "2120 S. Cicero Ave, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2015/02/08/ch3-1953/"
@@ -8391,7 +8379,7 @@
    "hares": "WJew-40, Gaping Panda Hidden Homo & It's Too Soft",
    "location": "Ruji's Foofdeck",
    "startTime": "12:00",
-   "cost": "$10",
+   "cost": "$10, or included in the weekend package",
    "sourceUrl": "https://chicagohash.org/2015/05/25/ch3-1971/"
   },
   {
@@ -8875,7 +8863,7 @@
    "location": "Duffy's",
    "locationStreet": "420 W. Diversey, Chicago, IL",
    "startTime": "19:00",
-   "cost": "$25",
+   "cost": "$25 wristband or pay as you go",
    "sourceUrl": "https://chicagohash.org/2015/12/18/ch3-2008/"
   },
   {
@@ -9388,6 +9376,11 @@
    "reason": "venue \"Bangers & Lace - Evanston\" looks out of period for 2004; unverified, no hares, no post"
   },
   {
+   "run": "1341",
+   "date": "2004-07-12",
+   "reason": "only detail is a bare street address (maybe a home); no hares, no post"
+  },
+  {
    "run": "1342",
    "date": "2004-07-19",
    "reason": "placeholder: no hares, event or venue in the sheet, no post"
@@ -9455,7 +9448,7 @@
   {
    "run": "1429",
    "date": "2006-03-19",
-   "reason": "placeholder: no hares, event or venue in the sheet, no post"
+   "reason": "placeholder in the sheet (???); the post titled CH3 #1429 is really about #1427"
   }
  ],
  "venueReview": [

@@ -23,7 +23,7 @@ Manneke Piss = `bmph3`).
 > Cooperative: John can reorder, add, or strike rows anytime. The daily run respects the current
 > top `queued` row.
 
-**Latest top-line (2026-12-14 — Chicago H3 history backfill, Chicago, IL):** ✅ handed off (`handoffs/2026-12-14-ch3-history.md`) from `onboarding-candidate` issue #3311, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 773 runs, 2001-04-08 → 2016-03-06, for the live `ch3`. Queue unchanged: 0 `queued`, refill owed.
+**Latest top-line (2026-12-14 — Chicago H3 history backfill, Chicago, IL):** ✅ handed off (`handoffs/2026-12-14-ch3-history.md`) from `onboarding-candidate` issue #3311, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 772 runs, 2001-04-08 → 2016-03-06, for the live `ch3`. Queue unchanged: 0 `queued`, refill owed.
 
 **Prior top-line (2026-12-13 — CH3 website Runlist, Copenhagen, Denmark):** ✅ handed off (`handoffs/2026-12-13-ch3-dk-runlist.md`) from `onboarding-candidate` issue #3303, not from this queue. Source-add for the live `ch3-dk` (new ~100–130 LoC `ch3.dk/?Runlist` adapter, trust 6) plus 609 missing runs, 1999 → 2024. Queue unchanged: 0 `queued`, refill owed.
 
