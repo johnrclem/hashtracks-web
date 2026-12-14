@@ -11,7 +11,7 @@ export const MAPS_PIN_RES: readonly RegExp[] = [
   /!3d-?\d+(?:\.\d*)?!4d-?\d/i, // a place pin
   /^(?!.*\/maps\/dir\/).*@-?\d+(?:\.\d*)?,-?\d/i, // an @lat,lng path; in a directions link that is only the map view
   /\/maps\/dir\/.*!2m2!1d-?\d+(?:\.\d*)?!2d-?\d/i, // directions to a named place
-  /\/maps\/dir\/(?:.*\/)?-?\d+(?:\.\d*)?(?:,|%2C)(?:\+|%20)*-?\d+(?:\.\d*)?\/?(?:$|[?#@]|data=)/i, // directions to plain coordinates
+  /\/maps\/dir.*\/-?\d+(?:\.\d*)?(?:,|%2C)(?:\+|%20)*-?\d+(?:\.\d*)?\/?(?:$|[?#@]|data=)/i, // directions to plain coordinates
   /[?&](?:q|ll|query)=-?\d+(?:\.\d*)?(?:,|%2C)-?\d+(?:\.\d*)?(?:&|$)/i, // a q=, ll= or query= coordinate pair
 ];
 
