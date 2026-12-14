@@ -130,7 +130,7 @@ function fillGaps(row: RawEventData, others: RawEventData[]): RawEventData {
 }
 
 /** Write the rebuilt content and undo what hung off the moved details, all or nothing. */
-async function writeRebuild(
+function writeRebuild(
   event: StoredEvent,
   sourceId: string,
   data: Prisma.EventUpdateInput,
