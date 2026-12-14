@@ -681,7 +681,7 @@ describe("extractFrankfurtDescription — template lines", () => {
 // The archive rows keep the scrape non-empty, so an upcoming page that stopped
 // parsing has to be reported or nothing notices.
 
-describe("FrankfurtHashAdapter — upcoming page with no rows", () => {
+describe("FrankfurtHashAdapter — upcoming page it can't fully read", () => {
   // JEM's own empty list, as the FFMH3 category showed it from March to May 2026.
   const NO_EVENTS = `<ul class="eventlist"><li class="jem-event">Currently, no events are available.</li></ul>`;
 
@@ -717,6 +717,7 @@ describe("FrankfurtHashAdapter — upcoming page with no rows", () => {
     ["a page without JEM's event list", "<html><body><h1>Coming runs</h1></body></html>"],
     ["a single run without a link or microdata", `<ul><li class="jem-event">23.12.26, 19:00 h Frankfurt Full Moon Hash re-reloaded #25</li></ul>`],
     ["several rows without a link or microdata", `<ul><li class="jem-event">20.12.26 FH3 Run #2154</li><li class="jem-event">27.12.26 FH3 Run #2155</li></ul>`],
+    ["several rows without a link, microdata or any digit", `<ul><li class="jem-event">Frankfurt Full Moon Hash</li><li class="jem-event">DOM Run</li></ul>`],
   ])("reports %s", async (_name, html) => {
     const result = await scrape(html);
     expect(result.errors).toEqual([expect.stringContaining("Upcoming page")]);
@@ -725,5 +726,58 @@ describe("FrankfurtHashAdapter — upcoming page with no rows", () => {
   it("does not apply the check to the archive page", async () => {
     const result = await scrape(UPCOMING_HTML, "<html><body></body></html>");
     expect(result.errors).toEqual([]);
+  });
+
+  // One readable row used to be enough to pass, so reconcile could cancel the runs
+  // behind the rows that were lost.
+  describe("with only some rows readable", () => {
+    /** UPCOMING_HTML's five runs, then one more row with this date cell. */
+    const withRow = (dateCell: string) =>
+      UPCOMING_HTML.replace(
+        "</ul>",
+        `<li class="jem-event jem-list-column jem-odd2">
+          <div class="jem-event-date">${dateCell}</div>
+          <div class="jem-event-title"><h4><a href="/coming-runs/event/1239:agm">FH3 AGM Run</a></h4></div>
+        </li></ul>`,
+      );
+
+    it("reports the rows it can't read, and still returns the others", async () => {
+      const html = UPCOMING_HTML
+        .replace('content="2026-04-12T19:00"', 'content="12.04.2026"')
+        .replace("DOM Run #42", "");
+      const result = await scrape(html);
+      expect(result.errors).toEqual([
+        expect.stringContaining("Upcoming page: could not read 2 of its 5 event rows (row 2, row 4)"),
+      ]);
+      // Exactly these keys: a rawText would send it to AI recovery, which clears the error.
+      expect(result.errorDetails?.parse).toEqual([
+        { row: 0, section: "upcoming", error: result.errors[0] },
+      ]);
+      expect(result.diagnosticContext?.upcomingEventsParsed).toBe(3);
+    });
+
+    it("reports a row that shows a date but carries none the parser can read", async () => {
+      const result = await scrape(withRow('<span class="jem_date-1">20.12.26</span>'));
+      expect(result.errors).toEqual([expect.stringContaining("1 of its 6 event rows (row 6)")]);
+      expect(result.diagnosticContext?.upcomingOpenDateRows).toBe(0);
+    });
+
+    // JEM lists events that have no date yet on a category page. Older versions put the
+    // bare start time in startDate.
+    it.each([
+      ["no date", '<span class="jem_date-1">Open date</span>'],
+      ["a start time but no date", '<span class="jem_date-1">Open date</span><span class="jem_time-1">, 19:00 h</span><meta itemprop="startDate" content="19:00" />'],
+    ])("accepts an event with %s", async (_name, dateCell) => {
+      const result = await scrape(withRow(dateCell));
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext).toMatchObject({ upcomingEventsParsed: 5, upcomingOpenDateRows: 1 });
+    });
+
+    it("accepts JEM's month headings, which share the row class", async () => {
+      const heading = `<li class="jem-event jem-row jem-justify-center bg-body-secondary" itemscope="itemscope"><span class="row-month">March 2026</span></li>`;
+      const result = await scrape(UPCOMING_HTML.replace('<ul class="eventlist">', `<ul class="eventlist">${heading}`));
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext?.upcomingEventsParsed).toBe(5);
+    });
   });
 });
