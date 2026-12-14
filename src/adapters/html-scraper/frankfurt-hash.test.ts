@@ -715,6 +715,7 @@ describe("FrankfurtHashAdapter — upcoming page with no rows", () => {
 
   it.each([
     ["a page without JEM's event list", "<html><body><h1>Coming runs</h1></body></html>"],
+    ["a single run without a link or microdata", `<ul><li class="jem-event">23.12.26, 19:00 h Frankfurt Full Moon Hash re-reloaded #25</li></ul>`],
     ["several rows without a link or microdata", `<ul><li class="jem-event">20.12.26 FH3 Run #2154</li><li class="jem-event">27.12.26 FH3 Run #2155</li></ul>`],
   ])("reports %s", async (_name, html) => {
     const result = await scrape(html);

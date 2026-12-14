@@ -326,12 +326,12 @@ export function parseJEMEventList(
  * it is. JEM prints its empty list in the row markup, as one plain
  * `<li class="jem-event">Currently, no events are available.</li>` (the Full Moon
  * category, March to May 2026). Told apart by shape, so a change of site
- * language doesn't matter.
+ * language doesn't matter; a digit means it's a run whose markup changed.
  */
 function unreadableListReason($: cheerio.CheerioAPI): string | null {
   const rows = $("li.jem-event");
   if (rows.length === 0) return "no event list found";
-  if (rows.length === 1 && rows.find("a, [itemprop]").length === 0) return null;
+  if (rows.length === 1 && rows.find("a, [itemprop]").length === 0 && !/\d/.test(rows.text())) return null;
   return `could not read any of its ${rows.length} event row(s)`;
 }
 
