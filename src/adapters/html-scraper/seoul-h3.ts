@@ -156,7 +156,8 @@ interface TextSlot {
  * The other slots need two with a dash.
  */
 function readTextSlot(html: string, isLast: boolean): TextSlot {
-  const lines = stripHtmlTags(html, "\n").split("\n").filter(Boolean);
+  // A line ends with its paragraph or <br>; a line break in the page's source is a space.
+  const lines = stripHtmlTags(html.replace(/\s+/g, " "), "\n").split("\n").filter(Boolean);
   const heading = lines.findIndex((line) => LIST_HEADING_RE.test(line));
   const read = lines.map((line, index) => (index > heading ? readHarelineRow(line) : null));
   const rows = read.filter((row) => row !== null);

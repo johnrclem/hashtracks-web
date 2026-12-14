@@ -343,6 +343,9 @@ describe("parseSeoulHareline — wordings the page has used", () => {
     ["line breaks instead of paragraphs (not seen yet)", "2025-03-22",
       ["Hareline<br>March 29 - Double Deuce<br>April 12 - Hare Needed"],
       [["2025-03-29", "Double Deuce"], ["2025-04-12", null]]],
+    ["a paragraph wrapped in the page's source (not seen yet)", "2026-06-20",
+      ["Hareline", "June 27 -\nHymen", "July\n4 - Hare needed"],
+      [["2026-06-27", "Hymen"], ["2026-07-04", null]]],
   ])("reads %s", (_name, featured, lines, expected) => {
     expect(readHareline(featured, THEME, DIRECTIONS, lines)).toEqual(expected);
   });
