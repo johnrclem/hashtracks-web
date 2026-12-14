@@ -583,6 +583,20 @@ type BagOutcome =
 // adapter strip in `google-calendar/adapter.ts` (#756 / #1060).
 const TITLE_TRAILING_DELIMITER_RE = /\s*[-–—:]\s*$/; // NOSONAR — anchored end-of-string strip, single char class
 
+/**
+ * The event's pin: the place's own `location` block, else a place name that is only coordinates
+ * ("26.1889319,127.6826173", a dropped pin). Merge strips such a name, so read it here rather than
+ * leave it to the geocoder.
+ */
+function eventPin(rich: RichNode, placeName: string | undefined): { lat: number; lng: number } | null {
+  const lat = rich.event_place?.location?.latitude;
+  const lng = rich.event_place?.location?.longitude;
+  // `Number.isFinite` guards `NaN` / `Infinity` that a schema-drift node could ship
+  // (`typeof NaN === "number"` is true).
+  if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat: lat as number, lng: lng as number };
+  return placeName === undefined ? null : parseDecimalCoordPair(placeName);
+}
+
 function projectBag(
   bag: EventBag,
   resolveKennelTags: KennelTagResolver,
@@ -617,8 +631,6 @@ function projectBag(
   if (isAdminNoticeTitle(displayTitle)) return { kind: "rejected", reason: "admin-notice" };
 
   const location = bag.rich.event_place?.contextual_name?.trim() || undefined;
-  const lat = bag.rich.event_place?.location?.latitude;
-  const lng = bag.rich.event_place?.location?.longitude;
   const parsedRunNumber = extractHashRunNumber(rawTitle);
   const placeholderRun = parsedRunNumber === undefined && hasPlaceholderRunNumber(rawTitle);
 
@@ -650,20 +662,10 @@ function projectBag(
     ],
   };
   if (location !== undefined) event.location = location;
-  // `Number.isFinite` guards `NaN` / `Infinity` that a schema-drift node
-  // could ship — `typeof NaN === "number"` is true.
-  if (Number.isFinite(lat) && Number.isFinite(lng)) {
-    event.latitude = lat;
-    event.longitude = lng;
-  } else {
-    // A dropped pin has its coordinates as the place name ("26.1889319,127.6826173") and no
-    // `location` block. Merge strips such a name, so read the pin here rather than leave it
-    // to the geocoder.
-    const pin = location === undefined ? null : parseDecimalCoordPair(location);
-    if (pin) {
-      event.latitude = pin.lat;
-      event.longitude = pin.lng;
-    }
+  const pin = eventPin(bag.rich, location);
+  if (pin) {
+    event.latitude = pin.lat;
+    event.longitude = pin.lng;
   }
 
   // Placeholder titles ("H6#28?") emit `runNumber: null` so the merge
