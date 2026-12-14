@@ -55,6 +55,46 @@ describe("parseNurembergPage", () => {
     expect(on("2026-01-17")).toBeUndefined();
   });
 
+  it("reports the cancelled row, but not the unscheduled month", () => {
+    expect(parseNurembergPage(RENDERED).cancelledRuns).toEqual([
+      { date: "2026-01-17", kennelTags: ["nh3-de"], onlyRunThatDay: true },
+    ]);
+  });
+
+  describe("a run with a detail block", () => {
+    const detail = (date: string, title: string) =>
+      `<table><tr><td>Number:</td><td>NH3 Run #108 – ${title}</td></tr><tr><td>Date:</td><td>${date}</td></tr><tr><td>Time:</td><td>14:00</td></tr></table>`;
+    const hareline = (...rows: string[]) => `<table><tr><td>Date</td><td>HARE</td><td>LOCATION</td></tr>${rows.join("")}</table>`;
+    const off = { date: "2027-01-16", kennelTags: ["nh3-de"], runNumber: 108, startTime: "14:00", onlyRunThatDay: true };
+
+    it("is cancelled when the hareline cancels its date", () => {
+      const page = parseNurembergPage(
+        detail("Saturday 16th January 2027", "Snow r*n")
+        + hareline("<tr><td>January 16th, 2027 (Saturday)</td><td>Cancelled</td><td>Cancelled</td></tr>"),
+      );
+      expect(page.events).toEqual([]);
+      expect(page.cancelledRuns).toEqual([{ ...off, title: "Snow r*n" }]);
+    });
+
+    it("is cancelled when its own block says so, and the hareline row goes with it", () => {
+      const page = parseNurembergPage(
+        detail("Saturday 16th January 2027", "CANCELLED")
+        + hareline("<tr><td>January 16th, 2027 (Saturday)</td><td>MFT</td><td>Fürth</td></tr>"),
+      );
+      expect(page.events).toEqual([]);
+      expect(page.cancelledRuns).toEqual([{ ...off, title: "CANCELLED" }]);
+    });
+
+    it("stays on when only a neighbouring date is cancelled", () => {
+      const page = parseNurembergPage(
+        detail("Sunday 17th January 2027", "Snow r*n")
+        + hareline("<tr><td>January 16th, 2027 (Saturday)</td><td>Cancelled</td><td>Cancelled</td></tr>"),
+      );
+      expect(page.events.map((e) => e.date)).toEqual(["2027-01-17"]);
+      expect(page.cancelledRuns.map((r) => r.date)).toEqual(["2027-01-16"]);
+    });
+  });
+
   it("lets a detail block replace a nearby weekend hareline row", () => {
     expect(on("2025-12-19")).toBeUndefined();
     expect(on("2025-12-20")?.runNumber).toBe(91);

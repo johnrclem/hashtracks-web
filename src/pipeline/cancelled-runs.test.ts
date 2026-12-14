@@ -14,7 +14,7 @@ function cancelled(overrides: Partial<ResolvedCancelledRun> = {}): ResolvedCance
   return { date: "2026-11-14", kennelTags: ["K1"], kennelId: "k1", ...overrides };
 }
 
-const find = (run: ResolvedCancelledRun, ...events: StoredRun[]) => [...findCancelledRuns([run], events)];
+const find = (run: ResolvedCancelledRun, ...events: StoredRun[]) => [...findCancelledRuns([run], events, events)];
 
 describe("findCancelledRuns", () => {
   it("finds the run by its own page, whatever else changed", () => {
@@ -73,6 +73,39 @@ describe("findCancelledRuns", () => {
   it("never goes by the date alone", () => {
     expect(find(cancelled(), stored("a", { startTime: "14:00" }))).toEqual([]);
     expect(find(cancelled({ startTime: null, title: undefined }), stored("a"))).toEqual([]);
+  });
+
+  describe("a source that lists one run a day (onlyRunThatDay)", () => {
+    const run = cancelled({ onlyRunThatDay: true });
+
+    it("goes by the date when the kennel has one run that day", () => {
+      expect(find(run, stored("a", { startTime: "14:00", title: "X-mas r*n" }))).toEqual(["a"]);
+    });
+
+    it("finds nothing when the kennel has two, even if only one is missing from the scrape", () => {
+      const [a, b] = [stored("a", { title: "Morning" }), stored("b", { title: "Evening" })];
+      expect(find(run, a, b)).toEqual([]);
+      expect([...findCancelledRuns([run], [a], [a, b])]).toEqual([]);
+    });
+
+    it("finds nothing when the run is still listed", () => {
+      expect([...findCancelledRuns([run], [], [stored("a")])]).toEqual([]);
+    });
+
+    it("leaves a run whose number or time differs", () => {
+      expect(find({ ...run, runNumber: 10 }, stored("a", { runNumber: 11 }))).toEqual([]);
+      expect(find({ ...run, startTime: "10:00" }, stored("a", { startTime: "14:00" }))).toEqual([]);
+    });
+
+    it("ignores another date, another kennel and an unresolved kennel", () => {
+      expect(find(run, stored("a", { date: new Date("2026-11-15T12:00:00Z") }))).toEqual([]);
+      expect(find(run, stored("a", { kennelId: "k2" }))).toEqual([]);
+      expect(find({ ...run, kennelId: null }, stored("a"))).toEqual([]);
+    });
+
+    it("isn't confused by another kennel's run that day", () => {
+      expect(find(run, stored("a"), stored("b", { kennelId: "k2" }))).toEqual(["a"]);
+    });
   });
 
   it("ignores another date or another kennel", () => {

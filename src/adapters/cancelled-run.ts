@@ -16,9 +16,17 @@ export function isMarkedCancelled(values: readonly string[], notes: readonly str
 /**
  * Report a row the source marks cancelled (`ScrapeResult.cancelledRuns`).
  * Build `row` as if the run were on, so its values match the stored event.
- * For `ownPage`, see {@link CancelledRun.sourceUrl}.
+ * For `ownPage`, see {@link CancelledRun.sourceUrl}; for `onlyRunThatDay`, the
+ * field of that name.
  */
-export function toCancelledRun(row: CancelledRun, { ownPage }: { ownPage: boolean }): CancelledRun {
+export function toCancelledRun(
+  row: CancelledRun,
+  { ownPage, onlyRunThatDay }: { ownPage: boolean; onlyRunThatDay?: true },
+): CancelledRun {
   const { date, kennelTags, startTime, runNumber, title, sourceUrl } = row;
-  return { date, kennelTags, startTime, runNumber, title, ...(ownPage && sourceUrl && { sourceUrl }) };
+  return {
+    date, kennelTags, startTime, runNumber, title,
+    ...(ownPage && sourceUrl && { sourceUrl }),
+    ...(onlyRunThatDay && { onlyRunThatDay }),
+  };
 }

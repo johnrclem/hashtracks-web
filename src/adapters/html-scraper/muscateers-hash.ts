@@ -24,9 +24,10 @@
 import * as cheerio from "cheerio";
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { fetchHTMLPage, filterEventsByWindow } from "../utils";
+import { isMarkedCancelled, toCancelledRun } from "../cancelled-run";
 
 const KENNEL_TAG = "mush3";
 const DEFAULT_URL = "https://muscateersh3.com/mush3-meets/receding-hareline/";
@@ -81,6 +82,15 @@ function isCancelled(cells: string[]): boolean {
 }
 
 /**
+ * A meet on either page whose text opens with "Cancelled". Upcoming meets are
+ * stored from the diary, which gives only a date.
+ */
+function cancelledMeet(date: string, texts: string[], runNumber?: number): CancelledRun[] {
+  if (!isMarkedCancelled(texts, [])) return [];
+  return [toCancelledRun({ date, kennelTags: [KENNEL_TAG], runNumber }, { ownPage: false, onlyRunThatDay: true })];
+}
+
+/**
  * The year before or after `date` that puts it strictly between the previous and
  * next meets' dates; null if neither does or a neighbour is missing.
  */
@@ -96,28 +106,33 @@ function correctYear(date: string, prev?: RawEventData, next?: RawEventData): st
 /** Parse the receding-hareline table (newest first). Exported for tests. */
 export function parseRecedingHareline(html: string): {
   events: RawEventData[];
+  /** Every date with a cancelled row; `cancelledRuns` holds the clearly marked ones. */
   cancelledDates: string[];
+  cancelledRuns: CancelledRun[];
   droppedTypos: number;
   correctedTypos: number;
 } {
   const $ = cheerio.load(html);
   const rows: RawEventData[] = [];
   const cancelledDates: string[] = [];
+  const cancelledRuns: CancelledRun[] = [];
   $("table tr").each((_i, tr) => {
     const cells = $(tr).find("td").toArray().map((td) => clean($(td).text()));
     const date = cells.length < 4 ? null : parseDottedDate(cells[0]);
     if (!date) return; // header / spacer rows
+    const numbered = RUN_RE.test(cells[1]);
+    const runNumber = numbered ? Number.parseInt(cells[1], 10) : undefined;
     if (isCancelled(cells)) {
       cancelledDates.push(date);
+      cancelledRuns.push(...cancelledMeet(date, cells.slice(1), runNumber));
       return;
     }
-    const numbered = RUN_RE.test(cells[1]);
     const details = cells[2] || undefined;
     const detailsIsLocation = numbered || (VENUE_SUFFIX_RE.test(cells[2]) && !SPECIAL_MARKER_RE.test(cells[3]));
     rows.push({
       date,
       kennelTags: [KENNEL_TAG],
-      runNumber: numbered ? Number.parseInt(cells[1], 10) : undefined,
+      runNumber,
       // Numbered meets: Details is the venue and merge synthesizes the title.
       // Un-numbered rows: Details names the event, with the VENUE_SUFFIX_RE exception.
       title: detailsIsLocation ? undefined : details,
@@ -149,7 +164,7 @@ export function parseRecedingHareline(html: string): {
   const events = rows
     .filter((e) => !typos.has(e))
     .map((e) => ({ ...e, date: corrections.get(e) ?? e.date }));
-  return { events, cancelledDates, droppedTypos: typos.size, correctedTypos: corrections.size };
+  return { events, cancelledDates, cancelledRuns, droppedTypos: typos.size, correctedTypos: corrections.size };
 }
 
 function diaryParagraphs($: CheerioAPI): string[] {
@@ -160,8 +175,9 @@ function diaryParagraphs($: CheerioAPI): string[] {
 }
 
 /** Parse the Diary page's "Month YYYY" headings + "Nth Month" lines. Exported for tests. */
-export function parseDiary(html: string): RawEventData[] {
+export function parseDiary(html: string): { events: RawEventData[]; cancelledRuns: CancelledRun[] } {
   const events: RawEventData[] = [];
+  const cancelledRuns: CancelledRun[] = [];
   let year: number | undefined;
   for (const line of diaryParagraphs(cheerio.load(html))) {
     const heading = MONTH_HEADING_RE.exec(line);
@@ -173,12 +189,16 @@ export function parseDiary(html: string): RawEventData[] {
     if (!day || year === undefined) continue;
     const month = MONTHS.get(day[2].slice(0, 3).toLowerCase());
     const date = month ? toIso(year, month, Number.parseInt(day[1], 10)) : null;
-    if (!date || isCancelled([line])) continue;
+    if (!date) continue;
+    if (isCancelled([line])) {
+      cancelledRuns.push(...cancelledMeet(date, [line.slice(day[0].length)]));
+      continue;
+    }
     const dash = Math.max(line.indexOf("–"), line.indexOf(" - "));
     const note = dash >= 0 ? clean(line.slice(dash + 1)).replace(/^-\s?/, "").replace(/\.$/, "") : "";
     events.push({ date, kennelTags: [KENNEL_TAG], title: note || undefined, sourceUrl: DIARY_URL });
   }
-  return events;
+  return { events, cancelledRuns };
 }
 
 export class MuscateersHashAdapter implements SourceAdapter {
@@ -191,14 +211,17 @@ export class MuscateersHashAdapter implements SourceAdapter {
 
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-    const { events, cancelledDates, droppedTypos, correctedTypos } = parseRecedingHareline(hareline.html);
+    const { events, cancelledDates, cancelledRuns, droppedTypos, correctedTypos } = parseRecedingHareline(hareline.html);
     if (events.length === 0) errors.push(`MusH3: no meets parsed from ${url}`);
 
     let diaryEvents: RawEventData[] = [];
     if (diary.ok) {
       // The diary can still list a meet the hareline marks cancelled.
       const known = new Set([...events.map((e) => e.date), ...cancelledDates]);
-      diaryEvents = parseDiary(diary.html).filter((e) => !known.has(e.date));
+      const parsed = parseDiary(diary.html);
+      diaryEvents = parsed.events.filter((e) => !known.has(e.date));
+      // A meet the hareline lists as held, or already cancels, isn't reported again.
+      cancelledRuns.push(...parsed.cancelledRuns.filter((run) => !known.has(run.date)));
     } else {
       errors.push(`MusH3: diary fetch failed (${diary.result.errors.join("; ")})`);
       errorDetails.fetch = diary.result.errorDetails?.fetch;
@@ -207,6 +230,7 @@ export class MuscateersHashAdapter implements SourceAdapter {
     const windowed = filterEventsByWindow([...events, ...diaryEvents], options?.days ?? 90);
     return {
       events: windowed,
+      cancelledRuns,
       errors,
       structureHash: hareline.structureHash,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
