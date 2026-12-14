@@ -350,8 +350,12 @@ export function resolveVenue(
     }
   }
 
+  const location = parts.length > 0 ? parts.join(", ") : undefined;
+  // The point Meetup gives an online event (Tuvalu, Tokyo, the group's city) is no meeting place.
+  if (location && ONLINE_VENUE_RE.test(location)) return { location };
+
   return {
-    location: parts.length > 0 ? parts.join(", ") : undefined,
+    location,
     latitude: typeof resolved.lat === "number" ? resolved.lat : undefined,
     longitude: typeof resolved.lng === "number" ? resolved.lng : undefined,
   };
