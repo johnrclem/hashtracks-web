@@ -30,6 +30,7 @@ import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/ti
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
 import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
 import { extractHares } from "../hare-extraction";
+import { parseDecimalCoordPair } from "@/lib/geo";
 import {
   compileKennelPatterns,
   matchCompiledKennelPatterns,
@@ -582,6 +583,20 @@ type BagOutcome =
 // adapter strip in `google-calendar/adapter.ts` (#756 / #1060).
 const TITLE_TRAILING_DELIMITER_RE = /\s*[-–—:]\s*$/; // NOSONAR — anchored end-of-string strip, single char class
 
+/**
+ * The event's pin: the place's own `location` block, else a place name that is only coordinates
+ * ("26.1889319,127.6826173", a dropped pin). Merge strips such a name, so read it here rather than
+ * leave it to the geocoder.
+ */
+function eventPin(rich: RichNode, placeName: string | undefined): { lat: number; lng: number } | null {
+  const lat = rich.event_place?.location?.latitude;
+  const lng = rich.event_place?.location?.longitude;
+  // `Number.isFinite` guards `NaN` / `Infinity` that a schema-drift node could ship
+  // (`typeof NaN === "number"` is true).
+  if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat: lat as number, lng: lng as number };
+  return placeName === undefined ? null : parseDecimalCoordPair(placeName);
+}
+
 function projectBag(
   bag: EventBag,
   resolveKennelTags: KennelTagResolver,
@@ -616,8 +631,6 @@ function projectBag(
   if (isAdminNoticeTitle(displayTitle)) return { kind: "rejected", reason: "admin-notice" };
 
   const location = bag.rich.event_place?.contextual_name?.trim() || undefined;
-  const lat = bag.rich.event_place?.location?.latitude;
-  const lng = bag.rich.event_place?.location?.longitude;
   const parsedRunNumber = extractHashRunNumber(rawTitle);
   const placeholderRun = parsedRunNumber === undefined && hasPlaceholderRunNumber(rawTitle);
 
@@ -649,11 +662,10 @@ function projectBag(
     ],
   };
   if (location !== undefined) event.location = location;
-  // `Number.isFinite` guards `NaN` / `Infinity` that a schema-drift node
-  // could ship — `typeof NaN === "number"` is true.
-  if (Number.isFinite(lat) && Number.isFinite(lng)) {
-    event.latitude = lat;
-    event.longitude = lng;
+  const pin = eventPin(bag.rich, location);
+  if (pin) {
+    event.latitude = pin.lat;
+    event.longitude = pin.lng;
   }
 
   // Placeholder titles ("H6#28?") emit `runNumber: null` so the merge
@@ -1007,9 +1019,12 @@ function extractStreetBlock(description: string): string | undefined {
  * digits but no `H:MM` clock pattern.
  */
 const FB_CLOCK_TIME_RE = /^\s*\d{1,2}:\d{2}(?:\s*[AaPp]\.?[Mm]\.?)?\s*$/;
+// A schedule note that opens with a 24-hour time ("1700 after trail come over to …"),
+// which the digit check below would otherwise read as a house number.
+const FB_TIMED_NOTE_RE = /^(?:[01]\d|2[0-3])[0-5]\d\s+(?:after|at|we|meet)\b/i;
 function looksLikeAddress(value: string): boolean {
   if (FB_ZIP_AT_END_RE.test(value)) return true;
-  if (FB_CLOCK_TIME_RE.test(value)) return false;
+  if (FB_CLOCK_TIME_RE.test(value) || FB_TIMED_NOTE_RE.test(value)) return false;
   return /\d/.test(value);
 }
 
