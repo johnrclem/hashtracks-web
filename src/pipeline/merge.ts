@@ -531,6 +531,8 @@ interface EventBatchState {
   pendingEventLinks: Map<string, { eventId: string; url: string; label: string; sourceId: string }>;
   /** How many of the batch's rows carry each `sourceUrl` (`detectSourceUrlMove`). */
   sourceUrlCounts: Map<string, number>;
+  /** The batch's numbered rows by `runKey` (`otherListedDates`). */
+  rowsByRun: Map<string, RawEventData[]>;
 }
 
 /** `select` for the dedup prefetch — kept as a hoisted const so the value type
@@ -1860,6 +1862,27 @@ function eventScalarFields(event: RawEventData, kennelId: string, eventDate: Dat
 }
 
 /**
+ * The other dates on which this batch lists `event`'s run number for its kennel.
+ * A run still listed on its old date hasn't moved: the source gave two runs one
+ * number (RS2H3 2863 on both 1 and 7 January 2027; Summit, where one season's
+ * numbers overlap the next). Two rows that name the same hares don't count. That
+ * is one run listed twice, like Amsterdam 1486 with a "We Run Tomorrow" post.
+ *
+ * The URL isn't compared, because a run can change page once it is over.
+ */
+function otherListedDates(event: RawEventData, ctx: MergeContext): Date[] {
+  const key = runKey(event);
+  const rows = key === null ? [] : ctx.eventBatch.rowsByRun.get(key) ?? [];
+  const hares = event.hares?.trim().toLowerCase();
+  return rows
+    .filter((row) =>
+      row.date !== event.date
+      && row.kennelTags.includes(event.kennelTags[0])
+      && !(hares && row.hares?.trim().toLowerCase() === hares))
+    .map((row) => parseUtcNoonDate(row.date));
+}
+
+/**
  * The read-only half of `upsertCanonicalEvent`: decide whether an incoming row
  * matches an existing canonical Event (and how), without writing anything.
  * Reads go through the per-batch caches, plus the date-correction query and the
@@ -2121,6 +2144,7 @@ async function findCanonicalMatch(
           gte: new Date(eventDate.getTime() - windowMs),
           lte: new Date(eventDate.getTime() + windowMs),
           not: eventDate,
+          notIn: otherListedDates(event, ctx),
         },
         parentEventId: null,
         isSeriesParent: false,
@@ -3980,6 +4004,7 @@ async function processBackfillBatch(
     batchDates,
     // Backfill mode never updates a matched event, so it never reads these.
     sourceUrlCounts: new Map(),
+    rowsByRun: new Map(),
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
@@ -4059,6 +4084,23 @@ function countSourceUrls(events: RawEventData[]): Map<string, number> {
   return counts;
 }
 
+/** A row's run number and sub-run label, or null when it has no number. */
+function runKey(event: RawEventData): string | null {
+  return event.runNumber == null ? null : `${event.runNumber}|${event.eventLabel ?? ""}`;
+}
+
+function groupRowsByRun(events: RawEventData[]): Map<string, RawEventData[]> {
+  const byRun = new Map<string, RawEventData[]>();
+  for (const event of events) {
+    const key = runKey(event);
+    if (key === null) continue;
+    const rows = byRun.get(key);
+    if (rows) rows.push(event);
+    else byRun.set(key, [event]);
+  }
+  return byRun;
+}
+
 function createMergeContext(args: {
   sourceId: string;
   trustLevel: number;
@@ -4067,6 +4109,7 @@ function createMergeContext(args: {
   prefetched: ExistingRawEventEntry[];
   batchDates: Date[];
   sourceUrlCounts: Map<string, number>;
+  rowsByRun: Map<string, RawEventData[]>;
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
@@ -4092,6 +4135,7 @@ function createMergeContext(args: {
       processedRawEvents: new Map(),
       pendingEventLinks: new Map(),
       sourceUrlCounts: args.sourceUrlCounts,
+      rowsByRun: args.rowsByRun,
     },
     archive: args.archive,
     createOnly: args.createOnly,
@@ -4195,6 +4239,7 @@ export async function processRawEvents(
     prefetched: prefetchedRawEvents,
     batchDates,
     sourceUrlCounts: countSourceUrls(events),
+    rowsByRun: groupRowsByRun(events.filter((e) => fingerprintByEvent.has(e))),
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,
