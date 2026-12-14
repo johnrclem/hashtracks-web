@@ -7450,6 +7450,21 @@ describe("extractLooseTimeFromDescription (#3287, #3292, #3401)", () => {
     ["~6:30pm hare away", undefined],
     // A time token never starts inside a longer number.
     ["Start: Room 112am", undefined],
+    // A closing or ending time is not a start (AH3 #1838).
+    ["Start Notes: Park closes at 7pm.", undefined],
+    ["Start: lot closes at10pm", undefined],
+    ["When: From right now until 8pm on Tuesday", undefined],
+    ["Time: open till Sunday at Noon", undefined],
+    ["Start: park is closed 6-7pm", undefined],
+    ["The parking lot closes at noon, so run fast!", undefined],
+    // A later line, or an earlier time on the same line, still counts.
+    ["Start Notes: Park closes at 7pm.\nMeet: 3pm", "15:00"],
+    ["Start: 6pm, park closes at 9pm", "18:00"],
+    ["Closes at noon Friday. Trail Saturday at noon.", "12:00"],
+    // Not closing times: an arrival deadline, a venue name, a new clause.
+    ["Gather by 6:30pm", "18:30"],
+    ["Start: Mile End 7pm", "19:00"],
+    ["Time: doors closed, 7pm start", "19:00"],
   ])("%j → %j", (description, expected) => {
     expect(extractTimeFromDescription(description) ?? extractLooseTimeFromDescription(description)).toBe(expected);
   });
@@ -7460,6 +7475,21 @@ describe("extractLooseTimeFromDescription (#3287, #3292, #3401)", () => {
       { defaultKennelTag: "ewh3", includeAllDayEvents: true, defaultStartTime: "18:45" },
     );
     expect(event?.startTime).toBe("18:45");
+  });
+
+  it("gives the AH3 #1838 campout no start from its park's closing time", () => {
+    const event = buildRawEventFromGCalItem(
+      {
+        summary: "AH3 #1838 - Bellows Field Beach Park - Memorial Day Campout",
+        description: "Saturday: 3pm - Aloha H3 run #1838\nStart Notes: Park closes at 7pm.",
+        start: { date: "2026-05-22" },
+        end: { date: "2026-05-25" },
+        status: "confirmed",
+      },
+      { defaultKennelTag: "ah3-hi", includeNumberedAllDayEvents: true, includeAllDayEvents: true },
+    );
+    expect(event).not.toBeNull();
+    expect(event?.startTime).toBeUndefined();
   });
 
   it("fills an all-day entry with no defaultStartTime", () => {

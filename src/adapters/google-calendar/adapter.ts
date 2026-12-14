@@ -1035,8 +1035,9 @@ export function extractTimeFromDescription(
 /**
  * Last resort for an all-day entry's start, after a source's defaultStartTime:
  * the shapes TIME_LABEL_RE misses (below). A labelled line with no time
- * ("Start: Sprague High School") is skipped; the first line that has one
- * decides, even when it is unreadable.
+ * ("Start: Sprague High School") or whose time is a closing one ("Start Notes:
+ * Park closes at 7pm") is skipped; the first other line with a time decides,
+ * even when it is unreadable.
  */
 export function extractLooseTimeFromDescription(description: string): string | undefined {
   for (const line of description.split("\n")) {
@@ -1045,9 +1046,30 @@ export function extractLooseTimeFromDescription(description: string): string | u
     if (!label) continue;
     const rest = text.slice(label[0].length);
     const token = firstTimeToken(rest);
-    if (token) return readUnambiguousTime(rest, token);
+    if (!token) continue;
+    // In "closed 6-7pm" the closing word sits before the range, not the token.
+    const range = LOOSE_TIME_RANGE_RE.exec(rest);
+    const timeIndex = range && range.index <= token.index ? range.index : token.index;
+    if (!followsClosingWord(rest.slice(0, timeIndex))) return readUnambiguousTime(rest, token);
   }
-  return AT_NOON_RE.test(description) ? "12:00" : undefined;
+  for (const noon of description.matchAll(AT_NOON_RE)) {
+    if (!followsClosingWord(description.slice(0, noon.index))) return "12:00";
+  }
+  return undefined;
+}
+
+/**
+ * True when the words just before a time say something closes or ends then
+ * ("lot closes at", "until", "till Sunday at"). "by" and "before" are left
+ * alone: "Gather by 6:30pm" is a start.
+ */
+function followsClosingWord(before: string): boolean {
+  const words = before.toLowerCase().split(/\s+/);
+  for (let i = words.length - 1; i >= 0; i--) {
+    const word = words[i].replace(/^\(/, "").replace(/:$/, "");
+    if (word && !CLOSING_FILLER_WORDS.has(word)) return CLOSING_WORDS.has(word);
+  }
+  return false;
 }
 
 /** The first time token in `text` that does not continue a longer number ("Room 112am" has none). */
@@ -1071,7 +1093,13 @@ const DIGIT_RE = /\d/;
 // A time range sharing one am/pm: "6-9pm", "6 to 10 PM".
 const LOOSE_TIME_RANGE_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(?:-|–|—|to)\s*(\d{1,2})(?::\d{2})?\s*([ap])\.?m\b/i;
 // #3292 "Trail Saturday at Noon."
-const AT_NOON_RE = /\bat\s+noon\b/i;
+const AT_NOON_RE = /\bat\s+noon\b/gi;
+// Words that make the time after them an end, and words that may sit between.
+const CLOSING_WORDS = new Set(["closes", "closed", "closing", "ends", "ending", "until", "till", "til", "'til", "’til"]);
+const CLOSING_FILLER_WORDS = new Set([
+  "at", "@", "by", "around", "time", "is", "-", "–",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+]);
 
 /**
  * Read the first time on a labelled line, only when it can be read one way:
