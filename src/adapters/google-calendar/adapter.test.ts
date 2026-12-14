@@ -8058,6 +8058,22 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
     expect((await fetchWith({}, calendar)).cancelledRuns).toEqual([]);
   });
 
+  // Reconcile matches a cancelled run by its own page, run number, start time or
+  // title, never by date alone, so this cannot cancel the timed run beside it.
+  it("names a cancelled entry beside a live timed run by its own page only", async () => {
+    const calendar = [
+      allDay("x", "Hash #2280 - Cancelled", "2027-01-31", { htmlLink: "https://calendar.example/x" }),
+      items.at(-1)!,
+    ];
+
+    const result = await fetchWith({ includeNumberedAllDayEvents: true }, calendar);
+
+    expect(result.events.map((e) => e.runNumber)).toEqual([2272]);
+    expect(result.cancelledRuns).toEqual([
+      { date: "2027-01-31", kennelTags: ["ah3"], startTime: undefined, sourceUrl: "https://calendar.example/x" },
+    ]);
+  });
+
   it("reports zero for a source that reads all-day entries", async () => {
     const result = await fetchWith({ includeAllDayEvents: true });
 
