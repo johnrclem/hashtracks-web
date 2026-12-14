@@ -100,6 +100,15 @@ export interface KennelNames {
   aliases: ReadonlyArray<{ alias: string }>;
 }
 
+/** The Prisma `select` that yields a {@link KennelNames}. */
+export const KENNEL_NAMES_SELECT = {
+  shortName: true,
+  fullName: true,
+  kennelCode: true,
+  region: true,
+  aliases: { select: { alias: true } },
+} as const;
+
 /** Every word of a kennel's names and town: none of them names an event. */
 export function kennelNameWords(kennel: KennelNames): Set<string> {
   const names = [kennel.shortName, kennel.fullName, kennel.kennelCode, kennel.region];
@@ -134,6 +143,15 @@ export function clusterGroupKey(normalizedTitle: string): string | null {
   // Same threshold the audit uses (PR G).
   if (key.length < 8) return null;
   return key;
+}
+
+/**
+ * The key a title can cluster on, before the kennel-name check
+ * ({@link hasEventName}); `null` when it never can.
+ */
+export function titleClusterKey(title: string): string | null {
+  if (isNumberedRunOnlyTitle(title)) return null;
+  return clusterGroupKey(normalizeTitleForCluster(title));
 }
 
 interface ClusterEvent {
@@ -202,6 +220,12 @@ interface LinkResult {
  * consecutive-day clusters and link them. Idempotent — a cluster whose
  * members are already linked is skipped.
  */
+interface Bucket {
+  kennelId: string;
+  key: string;
+  events: ClusterEvent[];
+}
+
 /**
  * Build the `(kennelId, clusterGroupKey)` → events map from a flat list
  * of upcoming canonical Events. Events with missing titles or
@@ -216,25 +240,42 @@ function bucketByClusterKey(
     isSeriesParent: boolean;
     parentEventId: string | null;
   }>,
-  wordsByKennel: ReadonlyMap<string, ReadonlySet<string>>,
-): Map<string, ClusterEvent[]> {
-  const buckets = new Map<string, ClusterEvent[]>();
+): Map<string, Bucket> {
+  const buckets = new Map<string, Bucket>();
   for (const e of events) {
-    if (!e.title || isNumberedRunOnlyTitle(e.title)) continue;
-    const key = clusterGroupKey(normalizeTitleForCluster(e.title));
-    if (!key || !hasEventName(key, wordsByKennel.get(e.kennelId) ?? new Set())) continue;
+    if (!e.title) continue;
+    const key = titleClusterKey(e.title);
+    if (!key) continue;
     const bucketKey = `${e.kennelId}::${key}`;
-    const arr = buckets.get(bucketKey) ?? [];
-    arr.push({
+    const bucket = buckets.get(bucketKey) ?? { kennelId: e.kennelId, key, events: [] };
+    bucket.events.push({
       id: e.id,
       date: e.date,
       title: e.title,
       isSeriesParent: e.isSeriesParent,
       parentEventId: e.parentEventId,
     });
-    buckets.set(bucketKey, arr);
+    buckets.set(bucketKey, bucket);
   }
   return buckets;
+}
+
+/**
+ * The buckets of two or more events whose key names an event. Kennel names are
+ * read only when some bucket could link.
+ */
+async function eventNamedBuckets(
+  prisma: PrismaClient,
+  buckets: Map<string, Bucket>,
+): Promise<Bucket[]> {
+  const candidates = [...buckets.values()].filter((b) => b.events.length >= 2);
+  if (candidates.length === 0) return [];
+  const kennels = await prisma.kennel.findMany({
+    where: { id: { in: [...new Set(candidates.map((b) => b.kennelId))] } },
+    select: { id: true, ...KENNEL_NAMES_SELECT },
+  });
+  const words = new Map(kennels.map((k) => [k.id, kennelNameWords(k)]));
+  return candidates.filter((b) => hasEventName(b.key, words.get(b.kennelId) ?? new Set()));
 }
 
 /**
@@ -306,21 +347,7 @@ export async function linkSameTitleConsecutiveClusters(
     orderBy: { date: "asc" },
   });
 
-  const kennels = await prisma.kennel.findMany({
-    where: { id: { in: [...kennelIds] } },
-    select: {
-      id: true,
-      shortName: true,
-      fullName: true,
-      kennelCode: true,
-      region: true,
-      aliases: { select: { alias: true } },
-    },
-  });
-  const wordsByKennel = new Map(kennels.map((k) => [k.id, kennelNameWords(k)]));
-
-  for (const bucket of bucketByClusterKey(events, wordsByKennel).values()) {
-    if (bucket.length < 2) continue;
+  for (const { events: bucket } of await eventNamedBuckets(prisma, bucketByClusterKey(events))) {
     const sorted = [...bucket].sort((a, b) => a.date.getTime() - b.date.getTime());
     // Split into per-weekend runs so an annual recurrence in the same window
     // doesn't disqualify the current weekend (Codex P2 on PR #1743).

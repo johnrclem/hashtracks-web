@@ -7,6 +7,7 @@ import {
   isConsecutiveCluster,
   splitIntoConsecutiveRuns,
   linkSameTitleConsecutiveClusters,
+  type KennelNames,
 } from "./same-title-cluster";
 
 // ──────────────────────────────────────────────────────────────────────
@@ -111,14 +112,6 @@ describe("splitIntoConsecutiveRuns", () => {
 // ──────────────────────────────────────────────────────────────────────
 
 describe("linkSameTitleConsecutiveClusters", () => {
-  type KennelNames = {
-    id: string;
-    shortName: string;
-    fullName: string;
-    kennelCode: string;
-    region: string;
-    aliases: Array<{ alias: string }>;
-  };
   type EvShape = {
     id: string;
     date: Date;
@@ -130,7 +123,7 @@ describe("linkSameTitleConsecutiveClusters", () => {
   let mockEvents: EvShape[];
   let updates: Array<{ where: { id?: string; id_in?: string[] }; data: Record<string, unknown> }>;
   let mockPrisma: never;
-  let mockKennels: KennelNames[];
+  let mockKennels: Array<KennelNames & { id: string }>;
 
   beforeEach(() => {
     mockEvents = [];
