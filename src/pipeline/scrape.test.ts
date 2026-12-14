@@ -29,6 +29,8 @@ vi.mock("./reconcile", () => ({
     kennelsInScope: 0,
     totalLinkedKennels: 0,
     kennelsSuppressedForBadDate: [],
+    keptUpcomingKennels: [],
+    upcomingListedKennels: [],
   })),
 }));
 
@@ -213,6 +215,8 @@ describe("scrapeSource", () => {
       kennelsInScope: 4,
       totalLinkedKennels: 4,
       kennelsSuppressedForBadDate: [],
+      keptUpcomingKennels: [],
+      upcomingListedKennels: [],
       massCancelBlocked: { wouldCancel: 89, candidatesExamined: 120 },
     });
     // Shared spy (a later describe installs one at collection time) — don't
@@ -230,6 +234,48 @@ describe("scrapeSource", () => {
       }),
     );
     expect(warn.mock.calls.some((c) => String(c[0]).includes("circuit breaker tripped"))).toBe(true);
+  });
+
+  it("forwards runs kept without an upcoming row to health analysis and the scrape log", async () => {
+    mockReconcile.mockResolvedValueOnce({
+      cancelled: 0,
+      cancelledEventIds: [],
+      candidatesExamined: 8,
+      multiSourcePreserved: 0,
+      pastOutsideCoverage: 0,
+      keptNoUpcomingRow: 5,
+      kennelsInScope: 1,
+      totalLinkedKennels: 1,
+      kennelsSuppressedForBadDate: [],
+      keptUpcomingKennels: ["k_ams"],
+      upcomingListedKennels: ["k_sel"],
+    });
+
+    await scrapeSource("src_1");
+
+    expect(mockAnalyzeHealth).toHaveBeenCalledWith(
+      "src_1",
+      "log_1",
+      expect.objectContaining({
+        reconcileEvaluated: true,
+        keptUpcomingKennels: ["k_ams"],
+        upcomingListedKennels: ["k_sel"],
+      }),
+    );
+    // Later health checks read all three back from this row.
+    expect(mockLogUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          diagnosticContext: expect.objectContaining({
+            reconciliation: expect.objectContaining({
+              keptNoUpcomingRow: 5,
+              keptUpcomingKennels: ["k_ams"],
+              upcomingListedKennels: ["k_sel"],
+            }),
+          }),
+        }),
+      }),
+    );
   });
 
   it("passes scrape results to processRawEvents", async () => {

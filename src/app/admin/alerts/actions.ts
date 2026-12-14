@@ -403,13 +403,14 @@ export async function linkKennelToSource(
 }
 
 /**
- * `kennel:<code>` for each kennel the source feeds. The audit fixer skips any kennel with an
+ * `kennel:<code>` for each kennel the source feeds, or only `kennelIds` when the alert names the
+ * kennels it is about. The audit fixer skips any kennel with an
  * open `lane:incident` issue (its source is failing, so a data fix would be premature), and it
  * finds those kennels through these labels.
  */
-async function incidentKennelLabels(sourceId: string): Promise<string[]> {
+async function incidentKennelLabels(sourceId: string, kennelIds?: string[]): Promise<string[]> {
   const links = await prisma.sourceKennel.findMany({
-    where: { sourceId },
+    where: { sourceId, ...(kennelIds && { kennelId: { in: kennelIds } }) },
     select: { kennel: { select: { kennelCode: true } } },
   });
   const codes = new Set(links.map((link) => link.kennel.kennelCode).filter(isValidKennelCode));
@@ -456,6 +457,9 @@ export async function createIssueFromAlert(alertId: string) {
       case "SOURCE_KENNEL_MISMATCH":
         contextSection = `### Blocked Tags\n${(ctx.tags as string[]).map((t) => `- \`${t}\``).join("\n")}\n\nThese tags resolved to valid kennels but those kennels are not linked to this source via SourceKennel.`;
         break;
+      case "UPCOMING_RUNS_UNLISTED":
+        contextSection = `### Kennels\n${((ctx.kennels as string[]) ?? []).map((k) => `- ${k}`).join("\n")}\n\nThe source stopped listing upcoming runs for these kennels while HashTracks still had some. Reconcile kept the runs instead of cancelling them.`;
+        break;
     }
   }
 
@@ -483,8 +487,12 @@ ${getSuggestedApproach(alert.type, ctx)}
   const typeLabel = `alert:${alert.type.toLowerCase().replace(/_/g, "-")}`;
   const severityLabel = `severity:${alert.severity.toLowerCase()}`;
 
+  const alertKennelIds = alert.type === "UPCOMING_RUNS_UNLISTED"
+    ? (ctx?.kennelIds as string[] | undefined)
+    : undefined;
+
   try {
-    const labels = [LANE_LABELS.incident, typeLabel, severityLabel, ...(await incidentKennelLabels(alert.sourceId))];
+    const labels = [LANE_LABELS.incident, typeLabel, severityLabel, ...(await incidentKennelLabels(alert.sourceId, alertKennelIds))];
     const res = await fetch(
       `https://api.github.com/repos/${getValidatedRepo()}/issues`,
       {
@@ -576,6 +584,10 @@ function getRelevantFiles(alertType: string, sourceType: string): string[] {
       files.push("src/pipeline/kennel-resolver.ts");
       files.push("prisma/seed.ts");
       break;
+    case "UPCOMING_RUNS_UNLISTED":
+      files.push("src/pipeline/reconcile.ts");
+      files.push("src/adapters/registry.ts");
+      break;
   }
 
   return files;
@@ -604,6 +616,8 @@ function getSuggestedApproach(alertType: string, context?: Record<string, unknow
       return "Check source URL accessibility. Review error messages for network, auth, or parsing failures. Verify API keys are valid.";
     case "SOURCE_KENNEL_MISMATCH":
       return "The kennel tag resolved to a valid kennel, but that kennel is not linked to this source via SourceKennel. Either add the SourceKennel link (if the source legitimately provides events for that kennel) or update the adapter/config to produce the correct tag.";
+    case "UPCOMING_RUNS_UNLISTED":
+      return "Open the source's upcoming page. If it lists runs that aren't marked cancelled, the adapter has stopped reading them: fix the parser, and make it report an error when the upcoming page returns no rows. If the runs were called off, cancel them on the admin events page and resolve the alert.";
     default:
       return "Investigate the alert context and relevant files.";
   }

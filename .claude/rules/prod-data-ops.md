@@ -71,10 +71,12 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   the kennel dated today (until noon UTC) or later, nothing after its last listed run is cancelled
   (`hasNoUpcomingCoverage`), because an upcoming page that parses to nothing looks healthy when a
   history page still returns rows (Amsterdam, #3134). The run stays until the kennel lists an
-  upcoming one. `reconciliation.keptNoUpcomingRow` counts the cancellations it held back. If that
-  persists, check the source by hand. If a run really was called off, or is a phantom left by a fixed
-  adapter bug, cancel it on the admin events page. `allowMassCancel` also lifts the guard, but for
-  every kennel on the source, and it lifts the mass-cancel breaker too.
+  upcoming one. `reconciliation.keptNoUpcomingRow` counts the cancellations it held back. Two such
+  scrapes in a row raise an `UPCOMING_RUNS_UNLISTED` alert (a weekly source alerts on the first):
+  check the source by hand. If a run really was called off, or is a phantom left by a fixed adapter
+  bug, cancel it on the admin events page and resolve the alert, which clears by itself only once the
+  source lists an upcoming run for the kennel. `allowMassCancel` also lifts the guard, but for every
+  kennel on the source, and it lifts the mass-cancel breaker too.
 - **One upcoming row lifts that guard**, so an adapter still has to report an error when its upcoming
   page returns no rows. Rows `silentlySkipPatterns` drops don't count as upcoming rows.
 - **Restoring wrongly cancelled runs:** skip any row whose (kennel, date) or run number already

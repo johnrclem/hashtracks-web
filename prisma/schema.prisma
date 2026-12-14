@@ -598,6 +598,7 @@ enum AlertType {
   SOURCE_KENNEL_MISMATCH // Resolved kennel not linked to source
   EXCESSIVE_CANCELLATIONS // Too many events cancelled in one scrape
   RECONCILE_SUPPRESSED // Reconcile skipped stale-event cancellation for kennel(s) due to unparseable dates
+  UPCOMING_RUNS_UNLISTED // Source stopped listing upcoming runs for kennel(s) that still have some; reconcile kept them
 }
 
 enum AlertSeverity {
