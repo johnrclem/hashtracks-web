@@ -1,11 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { parseDiary, parseDottedDate, parseRecedingHareline, splitHares } from "./muscateers-hash";
+import type { Source } from "@/generated/prisma/client";
+import { MuscateersHashAdapter, parseDiary, parseDottedDate, parseRecedingHareline, splitHares } from "./muscateers-hash";
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, "fixtures", name), "utf-8");
 // Trimmed from the live muscateersh3.com pages (2026-11-05).
 const HARELINE = fixture("muscateers-hash-receding-hareline-2026-11-05.html.fixture");
 const DIARY = fixture("muscateers-hash-diary-2026-11-05.html.fixture");
+
+vi.mock("../utils", async (original) => ({ ...(await original<typeof import("../utils")>()), fetchHTMLPage: vi.fn() }));
+import { fetchHTMLPage } from "../utils";
 
 describe("helpers", () => {
   it("parses dotted D.M.YY dates", () => {
@@ -117,5 +121,25 @@ describe("parseDiary", () => {
     ]);
     expect(events.at(-1)?.title).toBe("50 years of Hashing in Oman event");
     expect(events[0].title).toBeUndefined();
+  });
+});
+
+describe("cancelled meets", () => {
+  it("drops a diary line marked cancelled", () => {
+    const diary = "<p>January 2027</p><p>8th January</p><p>22nd January – CANCELLED</p><p>29th January – Hash cancelled due to weather</p>";
+    expect(parseDiary(diary).map((e) => e.date)).toEqual(["2027-01-08"]);
+  });
+
+  it("doesn't publish a meet from the diary that the hareline marks cancelled", async () => {
+    const page = (html: string) => ({ ok: true, html, structureHash: "h", fetchDurationMs: 1 }) as never;
+    vi.mocked(fetchHTMLPage).mockImplementation(async (url) => page(
+      url.includes("calendar")
+        ? "<p>January 2027</p><p>8th January</p><p>22nd January</p>"
+        : "<table><tr><td>22.1.27</td><td>88</td><td>Cancelled due to weather</td><td></td></tr>"
+          + "<tr><td>11.12.26</td><td>85</td><td>Seeb</td><td></td></tr></table>",
+    ));
+    const result = await new MuscateersHashAdapter().fetch({} as Source, { days: 365 * 30 });
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.date)).toEqual(["2026-12-11", "2027-01-08"]);
   });
 });

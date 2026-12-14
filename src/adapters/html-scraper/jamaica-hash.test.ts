@@ -110,6 +110,42 @@ describe("parseJamaicaHareline", () => {
     });
   });
 
+  describe("cancelled runs", () => {
+    // Every marked row on the live page (2026-12-14).
+    const row = (run: string, date: string, location: string) =>
+      `<tr><td>${run}</td><td>${date}</td><td>${location}</td><td>Hares</td></tr>`;
+    const parse = (...rows: string[]) => parseJamaicaHareline(`<table class="hareline">${rows.join("")}</table>`);
+
+    it("reports each form by run number, and leaves out postponed and suffixed runs", () => {
+      const { events, cancelledRuns, parseErrors } = parse(
+        row("643c", "Sunday, 9 Aug, 2026", "*** CANCELLED *** Historic Folly ruins & Monkey island"),
+        row("621", "Sunday, 30 Mar, 2025", "CANCELLED"),
+        row("491", "Sunday, 21 May, 2017", "Goodwill Farms, Guys Hill, St Catherine - POSTPONED"),
+        row("477", "Sunday, 2 Oct, 2016", "CANCELLED - Devon's Pen, St Mary"),
+        row("422", "Sunday, 6 Jul, 2014", "All seasons resort Greenwood, St. James (cancelled)"),
+      );
+      expect(events).toEqual([]);
+      expect(parseErrors).toEqual([]);
+      expect(cancelledRuns.map((r) => [r.date, r.runNumber])).toEqual([
+        ["2025-03-30", 621], ["2016-10-02", 477], ["2014-07-06", 422],
+      ]);
+      // Every run shares the hareline page, so it identifies none of them.
+      expect(cancelledRuns.every((r) => r.sourceUrl === undefined && r.kennelTags[0] === "jah3")).toBe(true);
+    });
+
+    it("adds no error for a cancelled row with an unreadable date (errors stop reconcile)", () => {
+      expect(parse(row("650", "TBA", "CANCELLED"))).toMatchObject({ events: [], cancelledRuns: [], parseErrors: [] });
+    });
+
+    it("does not report a run the other table still lists as on", () => {
+      const { events, cancelledRuns } = parse(
+        row("650", "Sunday, 10 Jan, 2027", "Craig Hill"), row("650", "Sunday, 10 Jan, 2027", "CANCELLED"),
+      );
+      expect(events).toHaveLength(1);
+      expect(cancelledRuns).toEqual([]);
+    });
+  });
+
   it("records a parse error for a numbered row with a bad date", () => {
     const html = LIVE_FIXTURE.replace("Sunday, 1 Nov, 2026", "Sometime soon");
     const { parseErrors } = parseJamaicaHareline(html);
@@ -130,6 +166,14 @@ describe("JamaicaHashAdapter.fetch", () => {
     const result = await new JamaicaHashAdapter().fetch(source, { days: 90 });
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => e.runNumber)).toEqual([647, 646, 645, 644]);
+  });
+
+  it("reports a cancelled run that was the only upcoming one", async () => {
+    vi.mocked(browserRender).mockResolvedValue(FORWARD_ROW_FIXTURE.replace("Craig Hill, above Gordon Town, St Andrew", "CANCELLED"));
+    const result = await new JamaicaHashAdapter().fetch(source, { days: 90 });
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.runNumber)).not.toContain(647);
+    expect(result.cancelledRuns).toContainEqual({ date: "2026-11-15", kennelTags: ["jah3"], runNumber: 647 });
   });
 
   it("treats an empty forward table as a normal result", async () => {
