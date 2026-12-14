@@ -276,6 +276,24 @@ export function parseHarelineTable(
 }
 
 /**
+ * Why a hare-line page with no readable row isn't simply empty, or null when it
+ * is. The kennel numbers its next trails ahead and leaves the date blank until
+ * one is set, so rows without a date are normal.
+ *
+ * Deliberately looser than parseHarelineTable, which reads the second cell as
+ * M/D: going by the column heading and any digit, this still sees the dates when
+ * a new column shifts them or they are written another way ("Dec 19").
+ */
+function unreadableHarelineReason($: CheerioAPI): string | null {
+  const [header = [], ...rows] = $("table").first().find("tr").toArray()
+    .map((tr) => $(tr).find("th, td").toArray().map((cell) => $(cell).text().trim()));
+  const dateColumn = header.findIndex((cell) => /^date/i.test(cell));
+  if (dateColumn < 0) return "no table with a Date column found";
+  const dated = rows.filter((cells) => /\d/.test(cells[dateColumn] ?? "")).length;
+  return dated > 0 ? `could not read any of its ${dated} dated row(s)` : null;
+}
+
+/**
  * Cape Fear H3 WordPress.com Blog Scraper
  *
  * Fetches trail announcements from the WordPress.com public REST API.
@@ -355,7 +373,7 @@ export class CapeFearH3Adapter implements SourceAdapter {
       });
     }
 
-    const harelineCount = await this.fetchHarelineUpcoming(events, errors);
+    const harelineCount = await this.fetchHarelineUpcoming(events, errors, errorDetails);
     const fetchDurationMs = Date.now() - fetchStart;
     const pagination: PaginationOutcome = { kennelPageFetchErrors: 0, kennelPagesStopReason: stopReason };
 
@@ -376,25 +394,45 @@ export class CapeFearH3Adapter implements SourceAdapter {
     };
   }
 
-  /** Fetch upcoming events from the hare-line page, adding only dates not already covered by blog posts. */
-  private async fetchHarelineUpcoming(events: RawEventData[], errors: string[]): Promise<number> {
+  /**
+   * Fetch upcoming events from the hare-line page, adding only dates not already covered by blog posts.
+   * The posts keep the scrape non-empty, so nothing else would notice a page that can't be fetched or
+   * read (#3134). The returned count is no test for that: it leaves out dates the blog covers.
+   */
+  private async fetchHarelineUpcoming(
+    events: RawEventData[],
+    errors: string[],
+    errorDetails: ErrorDetails,
+  ): Promise<number> {
+    const url =
+      "https://public-api.wordpress.com/rest/v1.1/sites/capefearh3.com/posts/339" +
+      "?fields=content";
+    const pageUrl = "https://capefearh3.com/hare-line/";
+    const reportFetch = (message: string, status?: number) => {
+      errors.push(message);
+      (errorDetails.fetch ??= []).push({ url, status, message });
+    };
     const blogDates = new Set(events.map(e => e.date));
     let count = 0;
     try {
-      const url =
-        "https://public-api.wordpress.com/rest/v1.1/sites/capefearh3.com/posts/339" +
-        "?fields=content";
       const response = await safeFetch(url, {
         headers: { Accept: "application/json" },
       });
-      if (!response.ok) return 0;
+      if (!response.ok) {
+        reportFetch(`Hare-line fetch failed: HTTP ${response.status}`, response.status);
+        return 0;
+      }
 
       const data = (await response.json()) as { content?: string };
-      if (!data.content) return 0;
-
-      const $ = cheerio.load(data.content);
+      const $ = cheerio.load(data.content ?? "");
       const currentYear = new Date().getUTCFullYear();
-      const harelineEvents = parseHarelineTable($, currentYear, "https://capefearh3.com/hare-line/");
+      const harelineEvents = parseHarelineTable($, currentYear, pageUrl);
+      const reason = harelineEvents.length === 0 ? unreadableHarelineReason($) : null;
+      if (reason) {
+        const message = `Hare-line page: ${reason} (${pageUrl})`;
+        errors.push(message);
+        (errorDetails.parse ??= []).push({ row: 0, section: "hareline", error: message });
+      }
       for (const evt of harelineEvents) {
         if (!blogDates.has(evt.date)) {
           events.push(evt);
@@ -402,7 +440,7 @@ export class CapeFearH3Adapter implements SourceAdapter {
         }
       }
     } catch (err) {
-      errors.push(`Hare-line fetch failed: ${err}`);
+      reportFetch(`Hare-line fetch failed: ${err}`);
     }
     return count;
   }

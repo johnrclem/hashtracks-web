@@ -319,7 +319,7 @@ describe("CapeFearH3Adapter.fetch — post paging", () => {
     const urls: string[] = [];
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
       urls.push(url);
-      if (!url.includes("public-api.wordpress.com")) return new Response("<table></table>") as never;
+      if (url.includes("/posts/339")) return new Response(JSON.stringify({ content: "<table></table>" })) as never;
       const page = Number(/[?&]page=(\d+)/.exec(url)?.[1]);
       const n = postsPerPage(page);
       return new Response(JSON.stringify({ posts: Array.from({ length: n }, (_, i) => post(page * 1000 + i)) })) as never;
@@ -341,5 +341,74 @@ describe("CapeFearH3Adapter.fetch — post paging", () => {
     const { result } = await run(() => 100);
     expect(result.pagination?.kennelPagesStopReason).toMatch(/post cap reached/);
     expect(result.diagnosticContext).toMatchObject({ kennelPagesStopReason: expect.stringMatching(/post cap/) });
+  });
+});
+
+// The blog posts keep the scrape non-empty, so a hare-line page that stopped
+// parsing has to be reported or nothing notices (#3134).
+describe("CapeFearH3Adapter.fetch — hare-line page with no rows", () => {
+  const HEADER = "<tr><th>Trail Number</th><th>Date</th><th>Hares</th></tr>";
+  const table = (...rows: string[]) => JSON.stringify({ content: `<table>${HEADER}${rows.join("")}</table>` });
+  const row = (num: string, date: string, hares = "") => `<tr><td>${num}</td><td>${date}</td><td>${hares}</td></tr>`;
+
+  async function scrape(hareline: () => Response) {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-01T12:00:00Z"));
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (url.includes("/posts/339")) return hareline() as never;
+      return new Response(JSON.stringify({
+        posts: [{ ID: 1, date: "2026-02-28T12:00:00+00:00", title: "Photo's", URL: "https://capefearh3.com/1", content: POST_HTML_PHOTO }],
+      })) as never;
+    });
+    try {
+      return await new CapeFearH3Adapter().fetch({ id: "t" } as never, { days: 180 });
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([
+    ["numbered rows with no dates filled in", table(row("543", ""), row("544", ""))],
+    ["a hare with a number in their name but no date yet", table(row("543", "", "10 Seconds"))],
+    ["a table with only its header", table()],
+    ["rows whose dates the blog already covers", table(row("514", "3-7", "Photo Spread"))],
+  ])("accepts %s", async (_name, body) => {
+    const result = await scrape(() => new Response(body));
+    expect(result.errors).toEqual([]);
+    expect(result.errorDetails).toBeUndefined();
+    expect(result.events.map((e) => e.date)).toEqual(["2026-03-07"]);
+  });
+
+  it.each([
+    ["dated rows it can't read", table(row("514", "March 7", "Photo Spread"), row("515", "March 21"))],
+    ["a column added in front of the dates", table(row("514", "3-7")).replace("<th>Date", "<th>Day</th><th>Date").replace("<td>3-7", "<td>Sat</td><td>3-7")],
+    ["a table without a Date column", table(row("514", "Sat", "3-7")).replace("<th>Date", "<th>When")],
+    ["a page without a table", JSON.stringify({ content: "<p>514: 3-7, Photo Spread</p>" })],
+    ["empty content", JSON.stringify({ content: "" })],
+    ["no content field", JSON.stringify({ ID: 339 })],
+  ])("reports %s, and still returns the blog trails", async (_name, body) => {
+    const result = await scrape(() => new Response(body));
+    expect(result.errors).toEqual([expect.stringContaining("Hare-line page")]);
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "hareline", error: result.errors[0] },
+    ]);
+    expect(result.events.map((e) => e.date)).toEqual(["2026-03-07"]);
+  });
+
+  it("reports a failed request with its status", async () => {
+    const result = await scrape(() => new Response("gone", { status: 404 }));
+    expect(result.errors).toEqual(["Hare-line fetch failed: HTTP 404"]);
+    expect(result.errorDetails?.fetch).toEqual([
+      { url: expect.stringContaining("/posts/339"), status: 404, message: result.errors[0] },
+    ]);
+    expect(result.events).toHaveLength(1);
+  });
+
+  it("reports a request that throws", async () => {
+    const result = await scrape(() => { throw new Error("socket hang up"); });
+    expect(result.errors).toEqual(["Hare-line fetch failed: Error: socket hang up"]);
+    expect(result.errorDetails?.fetch).toHaveLength(1);
   });
 });

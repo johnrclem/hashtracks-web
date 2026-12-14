@@ -50,7 +50,8 @@ back to the labels used today (below).
   finding, putting the question on the body's first line. The submit endpoint rejects any other
   label (400).
 - **Incident issues carry `kennel:*` labels** for each kennel the alerting source feeds, so the
-  fixer's incident skip finds them.
+  fixer's incident skip finds them. An `UPCOMING_RUNS_UNLISTED` issue labels only the kennels its
+  alert names.
 - The fixer takes only `lane:defect`, and skips kennels that have an open `lane:incident`.
 - The mirror syncs issues labelled `audit` or any `lane:*`, and records the lane in
   `AuditIssue.lane`. A lane-only issue mirrors as stream `UNKNOWN` with `hasAuditLabel = false`,

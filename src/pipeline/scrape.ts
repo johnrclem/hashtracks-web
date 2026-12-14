@@ -5,6 +5,7 @@ import { hasAnyErrors } from "@/adapters/types";
 import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { reconcileStaleEvents } from "./reconcile";
+import { releaseBrokenSeries } from "./series-release";
 import { resolveKennelTags } from "./kennel-resolver";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { computeFillRates } from "./fill-rates";
@@ -547,6 +548,8 @@ export async function scrapeSource(
     let reconcileContext: Record<string, unknown> | undefined;
     let reconcileEvaluated = false;
     let reconcileSuppressedKennels: string[] = [];
+    let keptUpcomingKennels: string[] | undefined;
+    let upcomingListedKennels: string[] | undefined;
     let massCancelBlocked: { wouldCancel: number; candidatesExamined: number } | undefined;
     let reconcileCandidatesExamined: number | undefined;
     const heldEvents = scrapeResult.heldEvents ?? [];
@@ -583,6 +586,8 @@ export async function scrapeSource(
       massCancelBlocked = reconciled.massCancelBlocked;
       reconcileEvaluated = fullReconcile;
       reconcileCandidatesExamined = reconciled.candidatesExamined;
+      keptUpcomingKennels = reconciled.keptUpcomingKennels;
+      upcomingListedKennels = reconciled.upcomingListedKennels;
       if (massCancelBlocked) {
         console.warn(
           `[scrape] Mass-cancel circuit breaker tripped for source "${source.name}" (${sourceId}): ` +
@@ -613,6 +618,21 @@ export async function scrapeSource(
       }
     }
 
+    // A cancellation above can leave a live run under a cancelled series parent,
+    // where no listing shows it. Runs even when reconcile was skipped: merge can
+    // re-list a day whose parent an earlier scrape cancelled. Non-blocking.
+    let brokenSeriesReleased = 0;
+    try {
+      brokenSeriesReleased = await releaseBrokenSeries(prisma, {
+        kennel: { sources: { some: { sourceId } } },
+      });
+    } catch (err) {
+      console.error(
+        `[scrape] series release failed for ${sourceId}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+
     const allErrors = [...scrapeResult.errors, ...mergeResult.eventErrorMessages];
     const { combined: combinedErrorDetails, hasErrors: hasErrorDetails } =
       buildCombinedErrorDetails(scrapeResult.errorDetails, mergeResult.mergeErrorDetails);
@@ -621,6 +641,7 @@ export async function scrapeSource(
     if (reconcileContext) diagnosticContext.reconciliation = reconcileContext;
     if (slugMapScopeMismatch) diagnosticContext.slugMapScopeMismatch = true;
     if (mergeResult.restored > 0) diagnosticContext.eventsRestored = mergeResult.restored;
+    if (brokenSeriesReleased > 0) diagnosticContext.brokenSeriesReleased = brokenSeriesReleased;
     if (silentSkip.skipped > 0) diagnosticContext.silentlySkipped = silentSkip;
     if ((mergeResult.archiveCutoffDropped ?? 0) + (mergeResult.archiveCorrectionSkipped ?? 0) > 0) {
       // Rows dropped by a kennel's archive cutoff (design 6.5), for the digest.
@@ -655,6 +676,8 @@ export async function scrapeSource(
       massCancelBlocked,
       reconcileEvaluated,
       reconcileSuppressedKennels,
+      keptUpcomingKennels,
+      upcomingListedKennels,
       // Adapter-declared expected-empty scrape (e.g. seasonal STATIC_SCHEDULE
       // off-season window) — suppresses the zero-event anomaly alert (#2557).
       expectedZero: scrapeResult.diagnosticContext?.expectedZero === true,
@@ -701,7 +724,7 @@ export async function scrapeSource(
     // safeRevalidateTag handles the E263 "outside request scope" case for CLI
     // callers; the outer try/catch keeps the rest of the call best-effort so
     // an unexpected revalidation failure can't roll back a successful scrape.
-    if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored > 0) {
+    if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored + brokenSeriesReleased > 0) {
       try {
         safeRevalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
       } catch (err) {
