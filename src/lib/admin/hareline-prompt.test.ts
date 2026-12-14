@@ -44,7 +44,7 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   // Live suppressions endpoint + rule registry pointer.
   ["suppressions endpoint + audit-checks rule registry links", ["https://hashtracks.xyz/api/audit/suppressions", "src/pipeline/audit-checks.ts"]],
   // Same schema-gap framing as deep-dive — keeps both chrome streams consistent on routing schema-shaped findings to PRD instead of adapter.
-  ["schema-gap field list with #503/#504 cross-references", ["`endTime`", "#504", "`cost`", "#503", "`schema-gap`"]],
+  ["shown event fields and schema-gap list", ["end time", "Hash Cash", "Trail Type", "On-after", "`beer meister`", "`schema-gap`", "belong in `description`"]],
   // Dedup-against-existing-issues block — agents must check open + recent closed audit issues before filing anything.
   ["dedup-against-existing-issues block", ["label%3Aaudit+is%3Aopen", "same kennel + same field"]],
   // Verbatim-source contract on filing bodies.

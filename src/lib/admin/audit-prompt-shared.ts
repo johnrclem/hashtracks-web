@@ -2,9 +2,8 @@
  * Shared markdown fragments for audit prompts.
  *
  * Centralized so the deep-dive (chrome-kennel) and hareline (chrome-event)
- * prompts can't drift apart on suppression/schema-gap guidance, and the
- * cross-reference issue numbers (#503, #504) update in one place when the
- * schema work lands.
+ * prompts can't drift apart on suppression and schema-gap guidance, or on
+ * which event fields HashTracks shows.
  */
 
 import { getCanonicalSiteUrl } from "@/lib/site-url";
@@ -112,20 +111,20 @@ This is a **first-party internal QA task** for HashTracks, created by the site's
 }
 
 /**
- * Markdown bullet list of fields that have no schema column on the Event
- * model today. Tag findings against these as `schema-gap`, not as extraction
- * bugs, so they route to a PRD decision instead of an adapter PR.
- *
- * `cost` and `endTime` aren't yet on the Event schema — the user-visible
- * field lists in both prompts ("title, date, start time, hares, location,
- * description, run number") deliberately omit them so the prompts don't
- * contradict themselves. Once #503/#504 land, drop the corresponding bullet
- * here and add the field to the user-visible list.
+ * Event fields HashTracks shows today, by their UI labels. A row renders only
+ * when it has a value, so an auditor can't learn the list from a sparse event.
+ * A source value missing from one of these is an extraction bug.
+ */
+export const VISIBLE_EVENT_FIELDS =
+  "title, date, start and end time, hares, location, description, run number, Hash Cash, Trail Type, Trail Length, Shiggy Level, Dog Friendly, Pre-lube, On-after";
+
+/**
+ * Markdown bullet list of fields with no column on the Event model. When one
+ * gets a column, move it to {@link VISIBLE_EVENT_FIELDS}.
  */
 export const SCHEMA_GAP_FIELDS_MD = [
-  "- `endTime` — schema work tracked in #504",
-  "- `cost` — schema work tracked in #503",
-  "- `trailType`, `shiggy level`, `beer meister`, `on-after venue`, `what to bring` — no schema decision yet; flag with rule `schema-gap` and the PRD owner can group them",
+  "- `beer meister`: no schema decision yet. Flag it with rule `schema-gap`.",
+  "- `what to bring`, `directions`, `gather / hares-away time`: these belong in `description`, so they are not schema gaps. Flag only when the source has the text and the HashTracks description lacks it.",
 ].join("\n");
 
 /**
