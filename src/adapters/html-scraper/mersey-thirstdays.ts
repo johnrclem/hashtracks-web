@@ -574,7 +574,10 @@ function extractTrashFlashUrls(
  * later run that really changes date is still moved, not duplicated.
  *
  * `readRuns` is every run on both pages, before the date-window filter, so the
- * URL holds once the earlier run has moved to the past-runs page.
+ * URL holds once the earlier run has moved to the past-runs page. If neither page
+ * gives the earlier run (past-runs failed to load, say), the later one gets the
+ * plain URL for that scrape. Merge matches a same-day event first, so nothing
+ * moves as long as an earlier scrape already created the later run's event.
  */
 function separateRepeatedNumbers(
   events: RawEventData[],
