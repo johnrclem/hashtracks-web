@@ -10,7 +10,11 @@ Create a new HTML scraper adapter for the source at URL: $ARGUMENTS
      - **Distance / trail length** (e.g. "Length: 3-5 Miles", "Distance: 2.69 mi", "13 km") → `trailLengthText` + parsed `trailLengthMinMiles` / `trailLengthMaxMiles`
      - **Shiggy Scale / difficulty** (typically 1–5; sometimes "🌶️🌶️🌶️" or "easy/medium/hard") → `difficulty` (validated 1–5; reject anything else with explicit `null`)
      - **Cost / hash cash** (e.g. "Cost: $5", "$10 cash / $15 card") → `cost`
-     - **Free-form description** (theme, on-after venue, what to bring, station info) → `description`
+     - **On-after venue / time** (e.g. "On-After:", "On On:", "On-Inn:", "Bash") → `onAfter` (omit when the source never carries it; explicit `null` for an empty label)
+     - **Pre-lube** (pre-event meetup) → `prelube`
+     - **Trail type** (e.g. "A to A", "A to B", "Live Hare") → `trailType`
+     - **Dog friendly** → `dogFriendly`
+     - **Free-form description** (theme, what to bring, directions, gather / hares-away time, station info) → `description`
      - **Full street address** (vs. just venue name) → `locationStreet`
      - **End time** → `endTime`
    - These all surface on the event card or detail panel (see `EventCard.tsx` / `EventDetailPanel.tsx` / `[eventId]/page.tsx`). Capturing them at adapter time is much cheaper than re-scraping later.
