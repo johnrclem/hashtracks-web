@@ -606,6 +606,19 @@ describe("ICalAdapter", () => {
       ]);
     });
 
+    it("does not report a live series whose later date is cancelled", async () => {
+      // With the exception first, node-ical puts its STATUS on the series' own entry.
+      const entry = (...lines: string[]) =>
+        ["BEGIN:VEVENT", "UID:weekly@example.org", "DTSTAMP:20260201T000000Z", "SUMMARY:Agnews", ...lines, "END:VEVENT"];
+      const result = await fetchFeed([
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//EN",
+        ...entry("RECURRENCE-ID:20260319T183000Z", "DTSTART:20260319T183000Z", "STATUS:CANCELLED"),
+        ...entry("DTSTART:20260312T183000Z", "RRULE:FREQ=WEEKLY"),
+        "END:VCALENDAR",
+      ].join("\r\n"));
+      expect(result.cancelledRuns).toEqual([]);
+    });
+
     it("leaves out a URL every run in the feed shares", async () => {
       const result = await fetchFeed(feed(), { sourceUrlOverride: "https://www.example.org/runs" });
       expect(result.cancelledRuns).toHaveLength(1);

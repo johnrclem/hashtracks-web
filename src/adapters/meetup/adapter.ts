@@ -168,6 +168,8 @@ export function isNumericId(id: string): boolean {
  * Deduplicates events that share the same date, preferring customized occurrences
  * (numeric ID) over templates (alphanumeric token ID).
  * When multiple customized occurrences share a date, all are kept.
+ * A cancelled one-off post doesn't replace the template: the series' own run is
+ * still on. A cancelled occurrence of the series (it keeps `series`) does.
  */
 export function dedupByDate(events: ApolloEvent[]): ApolloEvent[] {
   const byDate = new Map<string, ApolloEvent[]>();
@@ -190,7 +192,8 @@ export function dedupByDate(events: ApolloEvent[]): ApolloEvent[] {
   const result: ApolloEvent[] = [];
   for (const group of byDate.values()) {
     const numeric = group.filter((ev) => isNumericId(ev.id));
-    result.push(...(numeric.length > 0 ? numeric : group));
+    const replacesTemplate = numeric.some((ev) => ev.status !== "CANCELLED" || ev.series != null);
+    result.push(...(replacesTemplate ? numeric : group));
   }
 
   return [...result, ...noDates];
@@ -1156,7 +1159,6 @@ export function apolloEventsToRawEvents(
   const titleRunNumberPatterns = compilePatterns(config.titleRunNumberPatterns ?? [], "i");
   const skipTitleRes = compilePatterns(config.skipTitlePatterns ?? [], "i");
   let foreignKennelSkipped = 0;
-  let cancelledSkipped = 0;
   const cancelledRuns: CancelledRun[] = [];
   let adminNoticeSkipped = 0;
   let boilerplateDescriptionsDropped = 0;
@@ -1200,7 +1202,6 @@ export function apolloEventsToRawEvents(
       // run even when it was the only one listed. An occurrence of a series
       // changes its URL when Meetup gives it a numeric id, so it goes without.
       if (ev.status === "CANCELLED") {
-        cancelledSkipped++;
         cancelledRuns.push(toCancelledRun(rawEvent, { ownPage: ev.series == null }));
         continue;
       }
@@ -1218,6 +1219,8 @@ export function apolloEventsToRawEvents(
       }
       posts.push({ id: ev.id, inSeries: ev.series != null, text: `${ev.title}\n${cleanedBefore ?? ""}`, raw: rawEvent });
     } catch (err) {
+      // An error makes reconcile skip the source; a cancelled post isn't worth that.
+      if (ev.status === "CANCELLED") continue;
       const msg = `Failed to parse event "${ev.id}": ${err instanceof Error ? err.message : String(err)}`;
       errors.push(msg);
       parseErrors.push({ row: i, error: msg });
@@ -1230,7 +1233,7 @@ export function apolloEventsToRawEvents(
     events,
     errors,
     parseErrors,
-    cancelledSkipped,
+    cancelledSkipped: cancelledRuns.length,
     cancelledRuns,
     seriesCopiesDropped: copiesDropped,
     seriesCopiesCleared: copiesCleared,

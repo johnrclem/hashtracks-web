@@ -581,7 +581,7 @@ export async function scrapeSource(
         { allowMassCancel: options?.allowMassCancel === true, cancelledRuns },
       );
       massCancelBlocked = reconciled.massCancelBlocked;
-      reconcileEvaluated = fullReconcile || massCancelBlocked !== undefined;
+      reconcileEvaluated = fullReconcile;
       reconcileCandidatesExamined = reconciled.candidatesExamined;
       if (massCancelBlocked) {
         console.warn(

@@ -396,12 +396,11 @@ function bucketScrapedRows(
   };
 }
 
-/** Resolve each cancelled run's primary kennel tag, as for a scraped row. Null when it has none or it matches no kennel. */
+/** Resolve each cancelled run's primary kennel tag, as for a scraped row. */
 async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: string) {
   return Promise.all(runs.map(async (run) => {
-    const tag = run.kennelTags.at(0);
-    const resolved = tag ? await resolveKennelTag(tag, sourceId) : undefined;
-    return { ...run, kennelId: resolved?.matched ? resolved.kennelId : null };
+    const { kennelId } = await resolveKennelTag(run.kennelTags.at(0) ?? "", sourceId);
+    return { ...run, kennelId };
   }));
 }
 
@@ -600,7 +599,11 @@ export async function reconcileStaleEvents(
         slotCandidates.find((c) => !claimed.has(c.id) && predicate(c));
       let match: (typeof slotCandidates)[number] | undefined;
       if (scraped.sourceUrl) {
-        match = pick((c) => c.sourceUrl === scraped.sourceUrl);
+        // Runs can share a page (a hareline), so try the ones that agree on more first.
+        const onPage = (c: (typeof slotCandidates)[number]) => c.sourceUrl === scraped.sourceUrl;
+        match = pick((c) => onPage(c) && c.runNumber !== null && c.runNumber === scraped.runNumber)
+          ?? pick((c) => onPage(c) && c.startTime === scraped.startTime)
+          ?? pick(onPage);
       }
       if (!match && scraped.startTime) {
         match = pick((c) => c.startTime === scraped.startTime);

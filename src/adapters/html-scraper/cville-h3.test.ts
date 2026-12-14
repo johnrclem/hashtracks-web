@@ -533,7 +533,7 @@ describe("CvilleH3Adapter.fetch", () => {
     const result = await new CvilleH3Adapter().fetch(source, { days: 1095 });
     expect(result.events.map((e) => e.date)).toEqual(["2026-12-20"]);
     expect(result.errors).toEqual([]);
-    expect(result.cancelledRuns).toEqual([{ date: "2026-12-22", kennelTags: result.events[0].kennelTags, runNumber: 722 }]);
+    expect(result.cancelledRuns).toEqual([{ date: "2026-12-22", kennelTags: result.events[0].kennelTags, runNumber: 722, title: "Boozy Lights Walk" }]);
   });
 
   it("keeps the posts and reports the error when the home page fails", async () => {

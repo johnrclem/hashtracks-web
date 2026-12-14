@@ -31,8 +31,9 @@ function contradicts<T>(a: T | null | undefined, b: T | null | undefined): boole
  * day. In order:
  * 1. the run's own page, in any kennel: a calendar entry retitled "Cancelled"
  *    no longer matches its kennel pattern;
- * 2. run number, then start time, then title, in the same kennel, as long as
- *    no more specific field disagrees.
+ * 2. its run number in the same kennel, even under another page: the stored
+ *    page can be another source's;
+ * 3. start time, then title, as long as no more specific field disagrees.
  */
 function findStoredRun(
   run: ResolvedCancelledRun,
@@ -44,21 +45,19 @@ function findStoredRun(
 
   const peers = sameDay.filter((e) =>
     e.kennelId === run.kennelId
-    && !contradicts(e.sourceUrl, run.sourceUrl)
     && !contradicts(e.runNumber, run.runNumber));
+  const samePage = peers.filter((e) => !contradicts(e.sourceUrl, run.sourceUrl));
   const tiers = [
     peers.filter((e) => agrees(e.runNumber, run.runNumber)),
-    peers.filter((e) => agrees(e.startTime, run.startTime)),
-    peers.filter((e) => agrees(e.title, run.title) && !contradicts(e.startTime, run.startTime)),
+    samePage.filter((e) => agrees(e.startTime, run.startTime)),
+    samePage.filter((e) => agrees(e.title, run.title) && !contradicts(e.startTime, run.startTime)),
   ];
   return tiers.find((hits) => hits.length === 1)?.[0];
 }
 
 /**
  * IDs of the `missing` events (stored, but not in this scrape's rows) that the
- * source itself marks cancelled. That is evidence of removal for those runs
- * alone, so reconcile may cancel them when the scrape lists no other upcoming
- * run, or no run at all.
+ * source itself marks cancelled.
  *
  * Pass only missing events: a run listed again under a new page or time is
  * live, whatever the old entry says.

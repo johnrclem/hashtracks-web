@@ -1606,32 +1606,7 @@ describe("runs the source marks cancelled", () => {
     vi.setSystemTime(NOW);
   });
 
-  it("cancels the kennel's only upcoming run, though the scrape lists no other", async () => {
-    mockEventFindMany.mockResolvedValueOnce([past, run10] as never);
-
-    const result = await reconcileStaleEvents("src_1", history, 90, undefined, true, {
-      cancelledRuns: [cancelled10],
-    });
-
-    expect(result.cancelledEventIds).toEqual(["run_10"]);
-    expect(result.keptNoUpcomingRow).toBe(0);
-  });
-
-  it("cancels nothing else when the scrape listed no runs at all", async () => {
-    mockEventFindMany.mockResolvedValueOnce([past, run10, run11] as never);
-
-    const result = await reconcileStaleEvents("src_1", [], 90, undefined, false, {
-      cancelledRuns: [cancelled10],
-    });
-
-    expect(result.cancelledEventIds).toEqual(["run_10"]);
-    expect(mockEventUpdateMany).toHaveBeenCalledWith({
-      where: { id: { in: ["run_10"] } },
-      data: { status: "CANCELLED" },
-    });
-  });
-
-  it("still keeps the runs the source says nothing about", async () => {
+  it("cancels that run though the scrape lists no upcoming one, and keeps the rest", async () => {
     mockEventFindMany.mockResolvedValueOnce([past, run10, run11] as never);
 
     const result = await reconcileStaleEvents("src_1", history, 90, undefined, true, {
@@ -1643,17 +1618,21 @@ describe("runs the source marks cancelled", () => {
     expect(result.markedCancelled).toBe(1);
   });
 
-  it("leaves a second run the same day on", async () => {
-    const evening = mockEvent("evening", "kennel_1", "2026-11-14", {
-      sourceUrl: page(12), startTime: "18:00", runNumber: 12,
-    });
-    mockEventFindMany.mockResolvedValueOnce([run10, evening] as never);
+  it.each([
+    ["run number", { runNumber: 10 }],
+    ["start time", { startTime: "10:00" }],
+  ])("cancels the right one of two runs that share a page, by %s", async (_, live) => {
+    const shared = "https://example.org/hareline";
+    const morning = mockEvent("morning", "kennel_1", "2026-11-14", { sourceUrl: shared, startTime: "10:00", runNumber: 10 });
+    const evening = mockEvent("evening", "kennel_1", "2026-11-14", { sourceUrl: shared, startTime: "18:00", runNumber: 11 });
+    mockEventFindMany.mockResolvedValueOnce([evening, morning] as never);
 
-    const result = await reconcileStaleEvents("src_1", [], 90, undefined, true, {
-      cancelledRuns: [cancelled10],
-    });
+    const result = await reconcileStaleEvents(
+      "src_1", [buildRawEvent({ date: "2026-11-14", kennelTags: ["BoBBH3"], sourceUrl: shared, startTime: undefined, title: undefined, runNumber: undefined, ...live })], 90, undefined, true,
+      { cancelledRuns: [{ date: "2026-11-14", kennelTags: ["BoBBH3"], startTime: "18:00", runNumber: 11 }] },
+    );
 
-    expect(result.cancelledEventIds).toEqual(["run_10"]);
+    expect(result.cancelledEventIds).toEqual(["evening"]);
   });
 
   it("keeps a run the source cancelled and posted again", async () => {
@@ -1718,7 +1697,7 @@ describe("runs the source marks cancelled", () => {
     expect(result.pastOutsideCoverage).toBe(1);
   });
 
-  it("does not let runs an empty scrape can't judge trip the breaker", async () => {
+  it("looks at nothing else on an empty scrape, not even to trip the breaker", async () => {
     mockEventFindMany.mockResolvedValueOnce([run10, ...weeklyCandidates(12, "2026-11-21")] as never);
 
     const result = await reconcileStaleEvents("src_1", [], 90, undefined, true, {
@@ -1727,6 +1706,10 @@ describe("runs the source marks cancelled", () => {
 
     expect(result.cancelledEventIds).toEqual(["run_10"]);
     expect(result.massCancelBlocked).toBeUndefined();
+    expect(mockEventUpdateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["run_10"] } },
+      data: { status: "CANCELLED" },
+    });
   });
 
   it("still blocks a whole season marked cancelled at once, and allowMassCancel applies it", async () => {

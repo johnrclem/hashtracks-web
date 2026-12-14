@@ -1,7 +1,6 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
-import { toCancelledRun } from "../cancelled-run";
 import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
@@ -1800,7 +1799,7 @@ export function buildRawEventFromGCalItem(
   // its kennel and run number, but its link still names the run.
   if (isCancellationNotice(summary, rawDescription)) {
     const kennelTags = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns)?.kennelTags ?? [];
-    cancelledRuns?.push(toCancelledRun({ date: dateISO, kennelTags, startTime, sourceUrl: item.htmlLink }, { ownPage: true }));
+    cancelledRuns?.push({ date: dateISO, kennelTags, startTime, sourceUrl: item.htmlLink });
     return null;
   }
   let hares = rawDescription ? extractHares(rawDescription, compiledHarePatterns) : undefined;

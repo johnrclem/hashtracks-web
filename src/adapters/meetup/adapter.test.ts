@@ -431,7 +431,7 @@ describe("MeetupAdapter", () => {
     expect(result.events).toEqual([]);
     expect(result.errors).toEqual([]);
     expect(result.cancelledRuns).toEqual([{
-      date: isoDaysFromNow(DEFAULT_EVENT_DAYS, "18:00").slice(0, 10),
+      date: dateDaysFromNow(DEFAULT_EVENT_DAYS),
       kennelTags: ["NYCH3"],
       startTime: "18:00",
       runNumber: 42,
@@ -1510,6 +1510,16 @@ describe("dedupByDate", () => {
     const result = dedupByDate([customized, template] as never[]);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("313480174");
+  });
+
+  it("keeps a live template beside a cancelled one-off post, but not beside its own cancelled occurrence", () => {
+    const series = { __ref: "EventSeries:1" };
+    const template = { __typename: "Event", id: "fpchvtyjcfbsb", dateTime: "2026-03-14T11:00:00-04:00", series, status: "ACTIVE" };
+    const cancelled = { __typename: "Event", id: "313480174", dateTime: "2026-03-14T18:00:00-04:00", series: null, status: "CANCELLED" };
+
+    const ids = (second: object) => dedupByDate([template, second] as never[]).map((ev) => ev.id);
+    expect(ids(cancelled)).toEqual(["fpchvtyjcfbsb", "313480174"]);
+    expect(ids({ ...cancelled, series })).toEqual(["313480174"]);
   });
 
   it("keeps both customized occurrences when they share a date", () => {

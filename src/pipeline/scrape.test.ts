@@ -226,16 +226,12 @@ describe("scrapeSource", () => {
       }),
     } as never);
     const massCancelBlocked = { wouldCancel: 12, candidatesExamined: 12 };
-    mockReconcile.mockResolvedValueOnce({
-      cancelled: 0, cancelledEventIds: [], candidatesExamined: 12, multiSourcePreserved: 0,
-      pastOutsideCoverage: 0, keptNoUpcomingRow: 0, kennelsInScope: 1, totalLinkedKennels: 1,
-      kennelsSuppressedForBadDate: [], massCancelBlocked,
-    });
+    mockReconcile.mockResolvedValueOnce({ cancelled: 0, cancelledEventIds: [], candidatesExamined: 12, kennelsSuppressedForBadDate: [], massCancelBlocked } as never);
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await scrapeSource("src_1");
 
-    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: true, massCancelBlocked });
+    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false, massCancelBlocked });
   });
 
   it("leaves a cancelled run alone when the scrape had errors", async () => {

@@ -52,6 +52,11 @@ describe("findCancelledRuns", () => {
     expect(find(cancelled({ title: "Santa Run" }), event)).toEqual(["a"]);
   });
 
+  it("goes by the run number when the stored page came from another source", () => {
+    const event = stored("a", { sourceUrl: page(99), runNumber: 10 });
+    expect(find(cancelled({ sourceUrl: page(10), runNumber: 10 }), event)).toEqual(["a"]);
+  });
+
   it("uses the title to tell two runs at one time apart", () => {
     const a = stored("a", { startTime: "14:00", title: "Trail A" });
     const b = stored("b", { startTime: "14:00", title: "Trail B" });

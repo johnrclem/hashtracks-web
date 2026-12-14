@@ -483,7 +483,10 @@ export class CvilleH3Adapter implements SourceAdapter {
         events,
         errors,
         // No URL: the stored run may link to its widget row or to an earlier post.
-        cancelledRuns: Array.from(cancelled, ([date, runNumber]) => ({ date, kennelTags: [KENNEL_TAG], runNumber })),
+        // A run stored from the widget has a title and no number.
+        cancelledRuns: Array.from(cancelled, ([date, runNumber]) => ({
+          date, kennelTags: [KENNEL_TAG], runNumber, title: widget.events.find((row) => row.date === date)?.title,
+        })),
         errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
         structureHash: home.ok ? home.structureHash : undefined,
         pagination,

@@ -246,7 +246,11 @@ export function parseFacebookHostedEventsWithStats(
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
-      if (outcome.cancelledRun) cancelledRuns.push(outcome.cancelledRun);
+      if (outcome.reason === "cancelled") {
+        // Read the bag as if the run were on, so its values match the stored event.
+        const on = projectBag({ ...bag, rich: { ...bag.rich!, is_canceled: false } }, resolveKennelTags, tz, titleStripRes);
+        if (on.kind === "event") cancelledRuns.push(toCancelledRun(on.event, { ownPage: true }));
+      }
     }
   }
   return { events, filtered, cancelledRuns };
@@ -577,14 +581,7 @@ function projectBag(
   titleStripRes: RegExp[] = [],
 ): BagOutcome {
   if (!bag.time || !bag.rich) return { kind: "rejected", reason: "missing-half" };
-  if (bag.rich.is_canceled === true) {
-    const on = projectBag({ ...bag, rich: { ...bag.rich, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
-    return {
-      kind: "rejected",
-      reason: "cancelled",
-      ...(on.kind === "event" && { cancelledRun: toCancelledRun(on.event, { ownPage: true }) }),
-    };
-  }
+  if (bag.rich.is_canceled === true) return { kind: "rejected", reason: "cancelled" };
   // Inner `.trim()` is needed before the regex so the anchored `\s*$` strip
   // sees a delimiter at the end; the regex itself absorbs surrounding spaces.
   const rawTitle = bag.rich.name?.trim().replace(TITLE_TRAILING_DELIMITER_RE, "") || undefined;

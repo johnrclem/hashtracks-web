@@ -1193,7 +1193,9 @@ export class ICalAdapter implements SourceAdapter {
         const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip);
         if (!event) continue;
         if (vevent.status === "CANCELLED") {
-          cancelledRuns.push(toCancelledRun(event, { ownPage: !config?.sourceUrlOverride }));
+          // Not a repeating entry: node-ical can leave one cancelled occurrence's
+          // STATUS on the whole series, whose own date may well be on.
+          if (!vevent.rrule) cancelledRuns.push(toCancelledRun(event, { ownPage: !config?.sourceUrlOverride }));
         } else {
           events.push(event);
         }
