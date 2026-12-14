@@ -10,7 +10,7 @@
  *    Each <li> has date/time text and an <a> link with "Title (Kennel Name)".
  *
  * Config-driven multi-kennel support via kennelCodeMap (hareline CSS classes)
- * and kennelNameMap (history parenthetical names).
+ * and kennelNameMap (history parenthetical names, and joint runs on the hareline).
  */
 
 import * as cheerio from "cheerio";
@@ -40,7 +40,7 @@ import { generateStructureHash } from "@/pipeline/structure-hash";
 interface SDH3Config {
   /** Hareline CSS class -> kennelTag, e.g. {"SDH3": "SDH3", "IRH3": "IRH3"} */
   kennelCodeMap: Record<string, string>;
-  /** History parenthetical -> kennelTag, e.g. {"San Diego": "SDH3", "Iron Rule": "IRH3"} */
+  /** History parenthetical or joint-run heading part -> kennelTag, e.g. {"San Diego": "SDH3", "Iron Rule": "IRH3"} */
   kennelNameMap: Record<string, string>;
   /** When true, also scrape the history page */
   includeHistory?: boolean;
@@ -330,11 +330,26 @@ function extractMapLink($container: cheerio.Cheerio<AnyNode>, $: cheerio.Cheerio
   }).first().attr("href") || undefined;
 }
 
+/**
+ * Tags of the kennels we map in a hareline heading, e.g. both kennels of
+ * "San Diego and Iron Rule Hash". Each part has to be a key of `kennelNameMap`,
+ * so "San Diego Family Hash" gives none. A kennel we don't map doesn't hide the
+ * run from the ones we do ("Leap Year Hash / North County Hash").
+ */
+function kennelTagsFromName(name: string, nameMap: Record<string, string>): string[] {
+  const tags = name
+    .split(/[/&]|\band\b/i)
+    .map((part) => part.trim().replace(/ Hash$/i, ""))
+    .filter((part) => Object.hasOwn(nameMap, part))
+    .map((part) => nameMap[part]);
+  return [...new Set(tags)];
+}
+
 interface Hareline {
   events: RawEventData[];
-  /** Kennel class of each mapped run that should have given an event but didn't. */
+  /** Each run of a mapped kennel that should have given an event but didn't. */
   unreadRuns: string[];
-  /** "class: kennel name" of each run skipped because its class isn't in `kennelCodeMap`. */
+  /** "class: kennel name" of each run skipped because neither gives a kennel we map. */
   unmappedRuns: string[];
 }
 
@@ -361,20 +376,23 @@ function readHareline(
     const classes = ($dt.attr("class") ?? "").split(/\s+/).filter((c) => c && c !== "hashEvent");
     const kennelCode = classes.find((c) => Object.hasOwn(config.kennelCodeMap, c));
 
-    // Kennels we don't map (sdh3.com files several under "Other") are skipped on purpose.
-    // The kennel name is informational: the kennelTag from the CSS class is canonical.
-    if (!kennelCode) {
-      const kennelName = $dt.find("> strong").first().text().trim();
-      unmappedRuns.push(`${classes.join(" ") || "no class"}: ${kennelName}`);
+    // The class decides the kennel. Joint runs have no class of their own: sdh3.com files
+    // them under "Other", along with kennels we don't map, so there the heading decides.
+    const kennelName = $dt.find("> strong").first().text().trim();
+    const kennelTags = kennelCode
+      ? [config.kennelCodeMap[kennelCode]]
+      : kennelTagsFromName(kennelName, config.kennelNameMap);
+    const runLabel = kennelCode ?? `${classes.join(" ") || "no class"}: ${kennelName}`;
+    if (kennelTags.length === 0) {
+      unmappedRuns.push(runLabel);
       return;
     }
-    const kennelTag = config.kennelCodeMap[kennelCode];
 
     // Extract date/time from <span style="white-space:nowrap">
     const dateSpan = $dt.find("> strong").nextAll("span").first();
     const parsed = parseHarelineDate(decodeEntities(dateSpan.text()));
     if (!parsed) {
-      unreadRuns.push(kennelCode);
+      unreadRuns.push(runLabel);
       return;
     }
 
@@ -411,7 +429,7 @@ function readHareline(
 
     events.push({
       date: parsed.date,
-      kennelTags: [kennelTag],
+      kennelTags,
       startTime: parsed.startTime,
       title,
       hares,
@@ -442,9 +460,8 @@ export function parseHarelineEvents(
 /**
  * Why the runs read from the hareline aren't all it lists for our kennels, or
  * null when they are. The page always prints `<dl id="events">`, and each run in
- * it links to its `/e/event-…` page. A list holding only kennels missing from
- * `kennelCodeMap` counts as unreadable too: it looks the same as a renamed
- * kennel class.
+ * it links to its `/e/event-…` page. A list holding only kennels we don't map
+ * counts as unreadable too: it looks the same as renamed kennels.
  */
 function unreadableHarelineReason(
   $: cheerio.CheerioAPI,
