@@ -7909,16 +7909,17 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
     allDay("f", "Hash #2272", "2027-01-31"),
     allDay("g", "Hash #2273 - Claim this date", "2027-02-14"),
     allDay("h", "Hash #2274 TBD", "2027-02-21"),
+    allDay("i", "Hash #2276 - Hare TBA", "2027-02-28"),
     {
       id: "t", summary: "Hash #2272: Timed", status: "confirmed",
       start: { dateTime: "2027-01-31T14:00:00-05:00" }, end: { dateTime: "2027-01-31T16:00:00-05:00" },
     },
   ];
 
-  async function fetchWith(config: Record<string, unknown>) {
+  async function fetchWith(config: Record<string, unknown>, calendar: object[] = items) {
     let result!: Awaited<ReturnType<typeof adapter.fetch>>;
     await withApiKey(async () => {
-      const fetchSpy = mockTwoCalls({ items }, { items: [] });
+      const fetchSpy = mockTwoCalls({ items: calendar }, { items: [] });
       try {
         result = await adapter.fetch(makeSource({ defaultKennelTag: "ah3", ...config }), { days: 90 });
       } finally {
@@ -7932,7 +7933,7 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
     const result = await fetchWith({});
 
     expect(result.events.map((e) => e.runNumber)).toEqual([2272]);
-    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 8, allDayRunsSkipped: 1 });
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 9, allDayRunsSkipped: 1 });
     expect(result.skippedAllDayRuns).toEqual([
       { date: "2027-01-17", title: "Hash #2270: Cosmo", runNumber: 2270, kennelTag: "ah3" },
     ]);
@@ -7942,8 +7943,24 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
     const result = await fetchWith({ includeNumberedAllDayEvents: true });
 
     expect(result.events.map((e) => e.runNumber).sort()).toEqual([2270, 2272]);
-    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 7, allDayRunsSkipped: 0 });
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 8, allDayRunsSkipped: 0 });
     expect(result.skippedAllDayRuns).toEqual([]);
+  });
+
+  it.each(["#2320 Green Dress, venue TBD", "Hash #40 The Pub Re-Open", "Hash #41 US Open"])(
+    "counts '%s' as a posted run, not an open slot",
+    async (summary) => {
+      const result = await fetchWith({}, [allDay("x", summary, "2027-01-17")]);
+      expect(result.skippedAllDayRuns).toHaveLength(1);
+    },
+  );
+
+  it("reads the title number with the source's own patterns", async () => {
+    const result = await fetchWith(
+      { summaryRunNumberPatterns: [String.raw`^SH3 (\d+)`] },
+      [allDay("x", "SH3 871", "2027-01-17")],
+    );
+    expect(result.skippedAllDayRuns).toMatchObject([{ runNumber: 871 }]);
   });
 
   it("reports zero for a source that reads all-day entries", async () => {

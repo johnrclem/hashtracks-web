@@ -2744,24 +2744,38 @@ export function dedupGCalEvents(
   return { events: result, compositeDedupedCount, allDayCollapsedCount, runDescriptorMergedCount };
 }
 
-/** Words a kennel puts in the title of a date nobody has claimed yet. */
-const OPEN_SLOT_WORD_RE = /\b(?:vacant|tbd|tba|hare\s+needed|claim\s+this\s+date)\b/i;
-/** "Open" only where it stands for the whole slot ("#12 - Open"), not "US Open". */
-const OPEN_SLOT_TRAILING_RE = /(?:^|[-–—:|]|#\s*\d+)\s*open(?:\s+(?:date|slot|trail))?[\s!?.]*$/i; // NOSONAR — anchored at the end, no nested quantifiers
+/** Words that mark a date nobody has claimed, wherever they stand in the title. */
+const OPEN_SLOT_WORD_RE = /\b(?:vacant|hare\s+needed|claim\s+this\s+date)\b/i;
+/**
+ * "Open" / "TBD" only where it stands for the whole slot ("#12 - Open",
+ * "Hare TBD"), not "US Open", "Re-Open" or "venue TBD".
+ */
+const OPEN_SLOT_TRAILING_RE = /(?:^|\s[-–—]|[:|]|#\s*\d+\s*[-–—]?|\bhares?\b)\s*(?:open|tbd|tba)(?:\s+(?:date|slot|trail))?[\s!?.]*$/i; // NOSONAR — anchored at the end, no nested quantifiers
 
 function isOpenSlotTitle(summary: string): boolean {
   return [OPEN_SLOT_WORD_RE, OPEN_SLOT_TRAILING_RE, ...CTA_EMBEDDED_PATTERNS].some((re) => re.test(summary));
 }
 
 /**
- * Whether a skipped all-day entry is a posted run: its title carries a run
- * number, it isn't an open slot, and it isn't a repeating entry with neither a
- * venue nor a hare (a placeholder nobody posted).
+ * The title's run number when a skipped all-day entry is a posted run: not an
+ * open slot, and not a repeating entry with neither a venue nor a hare (a
+ * placeholder nobody posted). Undefined otherwise.
  */
-function isPostedRun(summary: string, event: RawEventData): boolean {
-  if (typeof extractRunNumber(summary) !== "number") return false;
-  if (isOpenSlotTitle(summary)) return false;
-  return !(event.recurringSeriesId && !event.location && !event.hares);
+function postedRunNumber(
+  summary: string,
+  event: RawEventData,
+  summaryPatterns?: RegExp[],
+): number | undefined {
+  const runNumber = extractRunNumber(summary, undefined, undefined, summaryPatterns);
+  if (typeof runNumber !== "number" || isOpenSlotTitle(summary)) return undefined;
+  if (event.recurringSeriesId && !event.location && !event.hares) return undefined;
+  return runNumber;
+}
+
+interface PostedAllDayRun {
+  event: RawEventData;
+  summary: string;
+  runNumber: number;
 }
 
 /** An all-day item the source's config leaves out. */
@@ -2781,12 +2795,12 @@ function readSkippedAllDayRuns(
   events: RawEventData[],
   sourceConfig: CalendarSourceConfig | null,
   options: BuildRawEventFromGCalItemOptions & { allDayEventSet: WeakSet<RawEventData> },
-): { event: RawEventData; summary: string }[] {
+): PostedAllDayRun[] {
   const optedIn: CalendarSourceConfig = { ...sourceConfig, includeAllDayEvents: true };
   const timed = new Set(
     events.filter((e) => !options.allDayEventSet.has(e)).map((e) => `${e.kennelTags[0]}|${e.date}`),
   );
-  const postedRuns: { event: RawEventData; summary: string }[] = [];
+  const postedRuns: PostedAllDayRun[] = [];
   for (const { item, orphanOverride } of skipped) {
     let event: RawEventData | null;
     try {
@@ -2796,9 +2810,11 @@ function readSkippedAllDayRuns(
       continue;
     }
     const summary = decodeEntities(item.summary ?? "").trim();
-    if (!event || !isPostedRun(summary, event) || timed.has(`${event.kennelTags[0]}|${event.date}`)) continue;
+    if (!event || timed.has(`${event.kennelTags[0]}|${event.date}`)) continue;
+    const runNumber = postedRunNumber(summary, event, options.compiledSummaryRunNumberPatterns);
+    if (runNumber === undefined) continue;
     if (orphanOverride) event.recurringSeriesId = "";
-    postedRuns.push({ event, summary });
+    postedRuns.push({ event, summary, runNumber });
   }
   return postedRuns;
 }
@@ -2930,10 +2946,10 @@ export class GoogleCalendarAdapter implements SourceAdapter {
     const admitNumbered = sourceConfig?.includeNumberedAllDayEvents === true;
     if (admitNumbered) events.push(...postedAllDayRuns.map((run) => run.event));
     const allDaySkipped = skippedAllDay.size - (admitNumbered ? postedAllDayRuns.length : 0);
-    const skippedAllDayRuns: SkippedAllDayRun[] = (admitNumbered ? [] : postedAllDayRuns).map(({ event, summary }) => ({
+    const skippedAllDayRuns: SkippedAllDayRun[] = (admitNumbered ? [] : postedAllDayRuns).map(({ event, summary, runNumber }) => ({
       date: event.date,
       title: summary,
-      runNumber: event.runNumber as number,
+      runNumber,
       kennelTag: event.kennelTags[0],
     }));
 

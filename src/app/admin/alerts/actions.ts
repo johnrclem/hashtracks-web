@@ -457,7 +457,7 @@ export async function createIssueFromAlert(alertId: string) {
         contextSection = `### Blocked Tags\n${(ctx.tags as string[]).map((t) => `- \`${t}\``).join("\n")}\n\nThese tags resolved to valid kennels but those kennels are not linked to this source via SourceKennel.`;
         break;
       case "ALL_DAY_RUNS_SKIPPED":
-        contextSection = `### Skipped Runs (${ctx.count})\n${((ctx.runs as { date: string; title: string }[]) ?? []).map((r) => `- ${r.date} ${r.title}`).join("\n")}`;
+        contextSection = `### Skipped Runs (${ctx.count})\n${((ctx.runs as { date: string; title: string }[]) ?? []).map((r) => `- ${r.date} \`${r.title.replaceAll("`", "'")}\``).join("\n")}`;
         break;
     }
   }
