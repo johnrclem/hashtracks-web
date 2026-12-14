@@ -12,7 +12,7 @@ const mockedSafeFetch = vi.mocked(safeFetch);
 // Real <run> blocks copied verbatim (2026-11-05) from quornh3.org.uk:
 // runlog2026.xml #1144-#1146 (#1145 has "tba" venue + boilerplate <info>), and
 // a mixed-era file: runlog2014.xml #819 (unpadded date/month, "_" info) plus
-// runlog2025.xml's "0000" ***CANCELLED*** placeholder.
+// runlog2025.xml's two "0000" cancelled runs.
 const XML_2026 = readFileSync(path.join(__dirname, "fixtures/quorn-runlog-2026-11-05.xml.fixture"), "utf8");
 const XML_MIXED = readFileSync(
   path.join(__dirname, "fixtures/quorn-runlog-mixed-eras-2026-11-05.xml.fixture"),
@@ -126,11 +126,38 @@ describe("QuornH3Adapter.fetch", () => {
     expect(result.cancelledRuns).toEqual([]);
   });
 
-  it("reads a file whose only run is cancelled without calling it schema drift", async () => {
+  it("reports a run whose notes give the reason it is cancelled", async () => {
+    const result = await scrape(edit1145((run) => run.replace(/<info>[\s\S]*<\/info>/, "<info>CANCELLED due to ill hare</info>")));
+    expect(result.cancelledRuns).toMatchObject([{ date: "2026-12-06", runNumber: 1145 }]);
+  });
+
+  it("goes by next year's file when it cancels a run this year's file still lists", async () => {
+    const january = XML_2026.match(RUN_1145)![0]
+      .replace("1145", "1147").replace(/<date>.*<\/date>/, "<date>03</date>")
+      .replace(/<month>.*<\/month>/, "<month>01</month>").replace(/<year>.*<\/year>/, "<year>2027</year>");
+    const files: Record<string, string> = {
+      "runlog2026.xml": XML_2026.replace("</runlog>", `${january}</runlog>`),
+      "runlog2027.xml": `<runlog>${january.replace("1147", "0000").replace(/<place>.*<\/place>/, "<place>***CANCELLED***</place>")}</runlog>`,
+    };
+    mockedSafeFetch.mockImplementation(async (url) => xmlResponse(files[String(url).split("/").pop()!]));
+    const result = await new QuornH3Adapter().fetch(makeSource(), { days: 365 });
+    expect(result.events.map((e) => e.runNumber)).toEqual([1144, 1145, 1146]);
+    expect(result.cancelledRuns).toMatchObject([{ date: "2027-01-03" }]);
+  });
+
+  it("still reports schema drift when only a cancelled run can be read", async () => {
+    const result = await scrape(XML_MIXED.replace("<number>819</number>", "<runno>819</runno>"));
+    expect(result.errors[0]).toMatch(/0 runs parsed/);
+  });
+
+  it("reads a file whose runs are all cancelled without calling it schema drift", async () => {
     const result = await scrape(XML_MIXED.replace(/<run>\s*<number>819[\s\S]*?<\/run>/, ""));
     expect(result.errors).toEqual([]);
     expect(result.events).toEqual([]);
-    expect(result.cancelledRuns).toMatchObject([{ date: "2025-10-05" }]);
+    expect(result.cancelledRuns).toMatchObject([
+      { date: "2025-10-05", startTime: "11:00" },
+      { date: "2025-10-19", startTime: "11:00" }, // only its notes say "****CANCELLED****"
+    ]);
   });
 
   it("falls back to last year's file when the current year 404s", async () => {

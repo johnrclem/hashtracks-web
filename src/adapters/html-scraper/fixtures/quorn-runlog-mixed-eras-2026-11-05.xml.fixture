@@ -24,4 +24,16 @@
 	<postcod>DE7 6EX</postcod>
 <info>Due to injury to the hare less than 24 hours before the event this trail has been cancelled</info>
 </run>
+<run>
+	<number>0000</number>
+	<hares>NO HARE</hares>
+	<pubname>tbA</pubname>
+	<place>TBA</place>
+	 <date>19</date>
+	 <month>10</month>
+	 <year>2025</year>
+	 <time>11:00</time>
+	<postcod> </postcod>
+<info>****CANCELLED****</info>
+</run>
 </runlog>

@@ -1,15 +1,16 @@
 import type { CancelledRun } from "./types";
 
 const OPENS_CANCELLED_RE = /^\W*cancell?ed\b/i;
-const ONLY_CANCELLED_RE = /^\W*cancell?ed\W*$/i;
+const CANCELLED_NOTE_RE = /^\W*cancell?ed(?:\W*$|\W+(?:due|owing|because)\b)/i;
 
 /**
  * A hareline row with "CANCELLED" typed over one of its cells. The word must
- * open one of the `values` (run, hare, venue), or be the whole of one of the
- * `notes`: prose there can mention something else that was cancelled.
+ * open one of the `values` (run, hare, venue). In `notes` it must stand alone or
+ * give its reason ("CANCELLED due to snow"): prose there can mention something
+ * else that was cancelled.
  */
 export function isMarkedCancelled(values: readonly string[], notes: readonly string[]): boolean {
-  return values.some((v) => OPENS_CANCELLED_RE.test(v)) || notes.some((n) => ONLY_CANCELLED_RE.test(n));
+  return values.some((v) => OPENS_CANCELLED_RE.test(v)) || notes.some((n) => CANCELLED_NOTE_RE.test(n));
 }
 
 /**

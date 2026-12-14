@@ -307,6 +307,9 @@ describe("HertsHashAdapter.fetch", () => {
 
     it.each([
       ["under the run number", "</sup>2230</b></p>", "</sup>2230</b></p><p><b>CANCELLED!</b></p>"],
+      ["on the run number's line", "</sup>2230</b></p>", "</sup>2230 - CANCELLED</b></p>"],
+      ["after a weekend's run range", "</sup>2230</b></p>", "</sup>2230-32 CANCELLED</b></p>"],
+      ["with a reason in the notes", "186-192 Darkes Lane, Potter's Bar", "186-192 Darkes Lane, Potter's Bar<br>CANCELLED DUE TO SNOW"],
       ["over the venue", "The Admiral Byng", "CANCELLED DUE TO SNOW"],
       ["over the hare", "My Lil'", "** CANCELED **"],
       ["on a line of its own in the notes", "186-192 Darkes Lane, Potter's Bar", "186-192 Darkes Lane, Potter's Bar<br>CANCELLED"],
@@ -320,8 +323,8 @@ describe("HertsHashAdapter.fetch", () => {
       ]);
     });
 
-    it("keeps a run whose notes only mention a cancellation", async () => {
-      const result = await scrape(REAL_FIXTURE.replace("186-192 Darkes Lane, Potter's Bar", "186-192 Darkes Lane, Potter's Bar<br>Cancelled trains, so drive"));
+    it.each(["186-192 Darkes Lane, Potter's Bar", "The Admiral Byng"])("keeps a run whose notes under %j only mention a cancellation", async (line) => {
+      const result = await scrape(REAL_FIXTURE.replace(line, `${line}<br>Cancelled trains, so drive`));
       expect(numbers(result.events)).toEqual([2229, 2230, 2231, 2233]);
       expect(result.cancelledRuns).toEqual([]);
     });

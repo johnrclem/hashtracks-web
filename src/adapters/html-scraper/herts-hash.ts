@@ -132,10 +132,24 @@ function fixRunTypo(runNumber: number, prev: HertsPrevRow | undefined): number {
   return runNumber;
 }
 
+/** The run cell's text after "Herts H 3 <run>" and any run range. */
+function afterRunNumber(cell: string, runMatch: RegExpExecArray): string {
+  const afterRun = cell.slice(runMatch.index + runMatch[0].length);
+  return afterRun.slice(runRangeLength(afterRun));
+}
+
+/** "CANCELLED" typed into a Herts row. The venue cell's later lines, the address and the postcode cells hold notes. */
+function isCancelledRow(cells: string[]): boolean {
+  const [run = "", date = "", time = "", hares = "", venue = "", ...notes] = cells;
+  const runMatch = RUN_RE.exec(run);
+  const [venueName, ...venueNotes] = venue.split("\n");
+  const values = [run, runMatch ? afterRunNumber(run, runMatch) : "", date, time, hares].flatMap((cell) => cell.split("\n"));
+  return isMarkedCancelled([...values, venueName], [...venueNotes, ...notes.flatMap((cell) => cell.split("\n"))]);
+}
+
 /** The run name after "Herts H 3 <run>" in the run cell ("LASCAUX CAVEMAN TRAIL!"), if any (#2988). */
 function runCellTitle(cell: string, runMatch: RegExpExecArray): string | undefined {
-  const afterRun = cell.slice(runMatch.index + runMatch[0].length);
-  const rest = afterRun.slice(runRangeLength(afterRun))
+  const rest = afterRunNumber(cell, runMatch)
     .split("\n")
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter((line) => line && !STATUS_NOTE_RE.test(line))
@@ -247,8 +261,7 @@ export class HertsHashAdapter implements SourceAdapter {
         if (!event) return;
         herts++;
         prev = { date: event.date, runNumber: event.runNumber ?? prev?.runNumber ?? 0 };
-        const lines = cells.map((cell) => cell.split("\n"));
-        if (isMarkedCancelled(lines.slice(0, 5).flat(), lines.slice(5).flat())) {
+        if (isCancelledRow(cells)) {
           cancelledRuns.push(toCancelledRun(event, { ownPage: false }));
           return;
         }

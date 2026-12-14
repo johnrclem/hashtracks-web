@@ -31,7 +31,7 @@ function value(text: string | undefined): string | undefined {
   const t = text?.replace(/\s+/g, " ").trim();
   if (!t || t === "_" || t === "-") return undefined;
   const lower = t.toLowerCase();
-  if (lower === "tba" || lower === "tbc") return undefined;
+  if (lower === "tba" || lower === "tbc" || lower.includes("cancelled")) return undefined;
   return t;
 }
 
@@ -40,15 +40,20 @@ export function runlogUrl(sourceUrl: string, year: number): string {
   return new URL(`/runlog${year}.xml`, sourceUrl).toString();
 }
 
+interface QuornRunlog {
+  events: RawEventData[];
+  cancelledRuns: CancelledRun[];
+  /** Every <run> in the file, read or not. */
+  rowCount: number;
+}
+
 /** Parse a runlog XML document (placeholder/invalid runs skipped). */
-export function parseQuornRunlog(
-  xml: string,
-  sourceUrl: string,
-): { events: RawEventData[]; cancelledRuns: CancelledRun[] } {
+export function parseQuornRunlog(xml: string, sourceUrl: string): QuornRunlog {
   const $ = cheerio.load(xml, { xml: true });
   const events: RawEventData[] = [];
   const cancelledRuns: CancelledRun[] = [];
-  $("run").each((_i, el) => {
+  const rows = $("run");
+  rows.each((_i, el) => {
     const field = (tag: string) => $(el).children(tag).first().text();
     const parsedNumber = Number.parseInt(field("number").trim(), 10);
     const runNumber = parsedNumber > 0 ? parsedNumber : undefined;
@@ -89,7 +94,21 @@ export function parseQuornRunlog(
       sourceUrl,
     });
   });
-  return { events, cancelledRuns };
+  return { events, cancelledRuns, rowCount: rows.length };
+}
+
+/**
+ * The live runs of both files, one per run number; this year's file wins. It can
+ * still list a January run that the new year's file cancels: that run is dropped.
+ */
+function mergeRunlogs(current: QuornRunlog, next: QuornRunlog | undefined): RawEventData[] {
+  const calledOff = (e: RawEventData) => next?.cancelledRuns.some((off) =>
+    off.date === e.date && (off.runNumber ?? e.runNumber) === e.runNumber);
+  const byRun = new Map(current.events.filter((e) => !calledOff(e)).map((e) => [e.runNumber, e]));
+  for (const e of next?.events ?? []) {
+    if (!byRun.has(e.runNumber)) byRun.set(e.runNumber, e);
+  }
+  return [...byRun.values()];
 }
 
 export class QuornH3Adapter implements SourceAdapter {
@@ -110,26 +129,18 @@ export class QuornH3Adapter implements SourceAdapter {
     if (!current.ok) return current.result;
     const { structureHash, fetchDurationMs } = current;
 
-    const byRun = new Map<number, RawEventData>();
     const currentLog = parseQuornRunlog(current.html, currentUrl);
-    const cancelledRuns = [...currentLog.cancelledRuns];
-    for (const e of currentLog.events) byRun.set(e.runNumber!, e);
 
     // Next year's file 404s until published — expected, not an error.
     const nextUrl = runlogUrl(base, year + 1);
     const next = await fetchHTMLPage(nextUrl);
-    let nextYearRuns = 0;
-    if (next.ok) {
-      const nextLog = parseQuornRunlog(next.html, nextUrl);
-      cancelledRuns.push(...nextLog.cancelledRuns);
-      for (const e of nextLog.events) {
-        nextYearRuns++;
-        if (!byRun.has(e.runNumber!)) byRun.set(e.runNumber!, e);
-      }
-    }
+    const nextLog = next.ok ? parseQuornRunlog(next.html, nextUrl) : undefined;
 
-    const parsed = [...byRun.values()];
-    if (parsed.length === 0 && cancelledRuns.length === 0) {
+    const parsed = mergeRunlogs(currentLog, nextLog);
+    const cancelledRuns = [...currentLog.cancelledRuns, ...(nextLog?.cancelledRuns ?? [])];
+    const rowCount = currentLog.rowCount + (nextLog?.rowCount ?? 0);
+    // No live run is fine only when every row in the files is a cancelled one.
+    if (parsed.length === 0 && (rowCount === 0 || cancelledRuns.length < rowCount)) {
       return {
         events: [],
         errors: [`Quorn H3: 0 runs parsed from ${currentUrl} — schema drift`],
@@ -151,7 +162,7 @@ export class QuornH3Adapter implements SourceAdapter {
       structureHash,
       diagnosticContext: {
         runsParsed: parsed.length,
-        nextYearFile: next.ok ? `found (${nextYearRuns} runs)` : "not published",
+        nextYearFile: nextLog ? `found (${nextLog.events.length} runs)` : "not published",
         eventsInWindow: events.length,
         fetchDurationMs,
       },
