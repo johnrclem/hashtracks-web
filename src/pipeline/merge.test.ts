@@ -3141,6 +3141,63 @@ describe("time/cost field clearing on update (#530)", () => {
     expect(createCall.data.endTime).toBe("11:00");
   });
 
+  // endDate guessed from the weekdays in the description (venue-weekend.ts)
+  describe("endDate guess", () => {
+    const CAMPOUT = {
+      date: "2026-05-29", // a Friday
+      title: "Token Run Campout",
+      description: "Friday: set up your tent. Saturday: games. Sunday: pack up.",
+    };
+    /** What merge writes for one row, with `stored` already in the DB or nothing there. */
+    async function mergeRow(row: Partial<RawEventData>, stored?: { trustLevel: number; description: string }) {
+      mockRawEventFind.mockResolvedValueOnce(null);
+      mockEventFindMany.mockResolvedValueOnce(
+        (stored ? [{ id: "evt_1", endDate: null, ...stored }] : []) as never,
+      );
+      mockEventCreate.mockResolvedValue({ id: "evt_1", kennelId: "kennel_1" } as never);
+      mockEventUpdate.mockResolvedValue({} as never);
+      await processRawEvents("src_1", [buildRawEvent(row)]);
+      const write = stored ? mockEventUpdate : mockEventCreate;
+      return (write.mock.calls[0]?.[0] as { data: Record<string, unknown> } | undefined)?.data ?? {};
+    }
+    const SUNDAY = new Date("2026-05-31T12:00:00Z");
+
+    it("fills a row that says nothing about its end", async () => {
+      expect((await mergeRow(CAMPOUT)).endDate).toEqual(SUNDAY);
+    });
+
+    it('leaves a row alone that says it ends the same day (endDate: "")', async () => {
+      expect((await mergeRow({ ...CAMPOUT, endDate: "" })).endDate).toBeNull();
+      expect(mockRawEventCreate.mock.calls[0][0]).toMatchObject({ data: { rawData: { endDate: "" } } });
+    });
+
+    it.each([
+      ["same-trust", 5],
+      ["higher-trust", 9],
+    ])("reads a %s event's stored description when the row has none", async (_label, trustLevel) => {
+      const row = { date: CAMPOUT.date, title: CAMPOUT.title, description: undefined };
+      const data = await mergeRow(row, { trustLevel, description: CAMPOUT.description });
+      expect(data.endDate).toEqual(SUNDAY);
+    });
+
+    it.each([
+      ["same-trust", 5],
+      ["higher-trust", 9],
+    ])('doesn\'t guess for a %s event when the row says endDate: ""', async (_label, trustLevel) => {
+      const row = { date: CAMPOUT.date, title: CAMPOUT.title, description: undefined, endDate: "", cost: "$5" };
+      const data = await mergeRow(row, { trustLevel, description: CAMPOUT.description });
+      expect(data.endDate ?? null).toBeNull();
+    });
+
+    it("never puts back a cleared date that came from a rego deadline", async () => {
+      const description = "Weekend regos close on Wednesday, 5/13/26. Saturday, May 16: pub crawl";
+      const row = { date: "2026-05-16", title: "Pub Crawl", description };
+      const data = await mergeRow(row, { trustLevel: 5, description });
+      expect(data).toHaveProperty("description", description);
+      expect(data).not.toHaveProperty("endDate");
+    });
+  });
+
   // cost
   it("preserves existing cost when new source has undefined cost", async () => {
     mockRawEventFind.mockResolvedValueOnce(null);

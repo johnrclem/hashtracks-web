@@ -91,6 +91,9 @@ export interface RawEventData {
    *  - single-row date-range events with no children (one-registration weekend
    *    campouts — MadisonH3 case)
    * Omit for single-day events. Stored as `Event.endDate` on the canonical row.
+   * When omitted, merge may guess it from the description (venue-weekend.ts).
+   * Send "" when the source says the event ends the day it starts: that stops
+   * the guess, and a full update clears the stored end date.
    */
   endDate?: string;
   /**
