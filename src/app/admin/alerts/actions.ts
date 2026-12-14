@@ -458,7 +458,7 @@ export async function createIssueFromAlert(alertId: string) {
         contextSection = `### Blocked Tags\n${(ctx.tags as string[]).map((t) => `- \`${t}\``).join("\n")}\n\nThese tags resolved to valid kennels but those kennels are not linked to this source via SourceKennel.`;
         break;
       case "UPCOMING_RUNS_UNLISTED":
-        contextSection = `### Kennels\n${(ctx.kennels as string[]).map((k) => `- ${k}`).join("\n")}\n\nThe source stopped listing upcoming runs for these kennels while HashTracks still had some. Reconcile kept the runs instead of cancelling them.`;
+        contextSection = `### Kennels\n${((ctx.kennels as string[]) ?? []).map((k) => `- ${k}`).join("\n")}\n\nThe source stopped listing upcoming runs for these kennels while HashTracks still had some. Reconcile kept the runs instead of cancelling them.`;
         break;
     }
   }

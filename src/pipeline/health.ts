@@ -633,7 +633,8 @@ function checkSourceKennelMismatches(
 
 /**
  * Analyze scrape health using rolling-window comparison against recent scrape history.
- * Returns a health status and any alerts to create.
+ * Returns a health status and any alerts to create. Writes nothing itself, except
+ * the kennels on a snoozed UPCOMING_RUNS_UNLISTED alert (see checkUpcomingRunsUnlisted).
  */
 export async function analyzeHealth(
   sourceId: string,
