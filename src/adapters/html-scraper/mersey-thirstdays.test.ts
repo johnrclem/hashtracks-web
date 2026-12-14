@@ -120,6 +120,11 @@ describe("MerseyThirstdaysAdapter", () => {
       });
     });
 
+    it("trims the date and the decoration off the stated start", () => {
+      const run = parseMerseyNextRunBlock("18th June ** Note 6pm start! **\nRun 603");
+      expect(run?.description).toBe("Note 6pm start");
+    });
+
     it("meets at the on-inn, and gives no on-after, when no meeting point is stated", () => {
       const run = parseMerseyNextRunBlock(
         "28th January\nRun 617\nOn Inn: Lion Tavern, 67 Moorfields, Liverpool L2 2BP\nMeet: TBC",

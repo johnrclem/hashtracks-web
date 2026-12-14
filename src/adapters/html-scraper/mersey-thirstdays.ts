@@ -110,7 +110,12 @@ function findStartTime(lines: string[], dateLine: string): { line: string; time:
 /** "17th December 6pm for 6:30pm start!" → "6pm for 6:30pm start" */
 function startNote(line: string): string {
   const note = isRunDateHeading(line) ? line.replace(/^\S+\s+[a-z]+/i, "") : line;
-  return note.replace(/^[\s*]+/, "").replace(/[\s*!.]+$/, "");
+  // A loop, because a regex anchored to the end backtracks on long runs of "*".
+  let from = 0;
+  let to = note.length;
+  while (from < to && " *".includes(note[from])) from++;
+  while (to > from && " *!.".includes(note[to - 1])) to--;
+  return note.slice(from, to);
 }
 
 /** Lines a venue can't run on into. */
