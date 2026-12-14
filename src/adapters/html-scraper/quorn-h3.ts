@@ -6,8 +6,9 @@
  *   http://www.quornh3.org.uk/runlog<YYYY>.xml
  * One <run> element per run with child tags number, hares, pubname, place,
  * date, month, year, time, postcod, info. Month/day are not reliably
- * zero-padded across years. Placeholder values are "tba" (any case) and
- * "***CANCELLED***"; run number "0000"/blank marks a non-run placeholder.
+ * zero-padded across years. The placeholder value is "tba" (any case); run
+ * number "0000"/blank marks a non-run placeholder. The club calls a run off by
+ * typing "***CANCELLED***" over its fields, usually resetting its number to 0000.
  *
  * The adapter fetches the current year's file plus next year's (a 404 there is
  * the normal state until the club publishes it) and dedups by run number, as a
@@ -16,7 +17,8 @@
 
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, CancelledRun } from "../types";
+import { isMarkedCancelled, toCancelledRun } from "../cancelled-run";
 import { fetchHTMLPage, buildDateWindow } from "../utils";
 
 const KENNEL_TAG = "quorn-h3";
@@ -38,14 +40,25 @@ export function runlogUrl(sourceUrl: string, year: number): string {
   return new URL(`/runlog${year}.xml`, sourceUrl).toString();
 }
 
-/** Parse a runlog XML document into RawEventData (placeholder/invalid runs skipped). */
-export function parseQuornRunlog(xml: string, sourceUrl: string): RawEventData[] {
+interface QuornRunlog {
+  events: RawEventData[];
+  cancelledRuns: CancelledRun[];
+  /** Every <run> in the file, read or not. */
+  rowCount: number;
+}
+
+/** Parse a runlog XML document (placeholder/invalid runs skipped). */
+export function parseQuornRunlog(xml: string, sourceUrl: string): QuornRunlog {
   const $ = cheerio.load(xml, { xml: true });
   const events: RawEventData[] = [];
-  $("run").each((_i, el) => {
+  const cancelledRuns: CancelledRun[] = [];
+  const rows = $("run");
+  rows.each((_i, el) => {
     const field = (tag: string) => $(el).children(tag).first().text();
-    const runNumber = Number.parseInt(field("number").trim(), 10);
-    if (!Number.isFinite(runNumber) || runNumber <= 0) return;
+    const parsedNumber = Number.parseInt(field("number").trim(), 10);
+    const runNumber = parsedNumber > 0 ? parsedNumber : undefined;
+    const cancelled = isMarkedCancelled([field("hares"), field("pubname"), field("place")], [field("info")]);
+    if (!runNumber && !cancelled) return;
 
     const year = Number.parseInt(field("year"), 10);
     const month = Number.parseInt(field("month"), 10);
@@ -55,6 +68,17 @@ export function parseQuornRunlog(xml: string, sourceUrl: string): RawEventData[]
     const date = d.toISOString().slice(0, 10);
 
     const time = TIME_RE.exec(field("time").trim());
+    const run = {
+      date,
+      kennelTags: [KENNEL_TAG],
+      runNumber,
+      startTime: time ? `${time[1].padStart(2, "0")}:${time[2]}` : undefined,
+    };
+    if (cancelled) {
+      cancelledRuns.push(toCancelledRun(run, { ownPage: false }));
+      return;
+    }
+
     const pub = value(field("pubname"));
     const place = value(field("place"));
     const postcode = value(field("postcod"));
@@ -62,10 +86,7 @@ export function parseQuornRunlog(xml: string, sourceUrl: string): RawEventData[]
     const info = value(field("info"));
 
     events.push({
-      date,
-      kennelTags: [KENNEL_TAG],
-      runNumber,
-      startTime: time ? `${time[1].padStart(2, "0")}:${time[2]}` : undefined,
+      ...run,
       hares: value(field("hares")),
       location: pub ?? (street || undefined),
       locationStreet: pub && street ? street : undefined,
@@ -73,7 +94,21 @@ export function parseQuornRunlog(xml: string, sourceUrl: string): RawEventData[]
       sourceUrl,
     });
   });
-  return events;
+  return { events, cancelledRuns, rowCount: rows.length };
+}
+
+/**
+ * The live runs of both files, one per run number; this year's file wins. It can
+ * still list a January run that the new year's file cancels: that run is dropped.
+ */
+function mergeRunlogs(current: QuornRunlog, next: QuornRunlog | undefined): RawEventData[] {
+  const calledOff = (e: RawEventData) => next?.cancelledRuns.some((off) =>
+    off.date === e.date && (off.runNumber ?? e.runNumber) === e.runNumber);
+  const byRun = new Map(current.events.filter((e) => !calledOff(e)).map((e) => [e.runNumber, e]));
+  for (const e of next?.events ?? []) {
+    if (!byRun.has(e.runNumber)) byRun.set(e.runNumber, e);
+  }
+  return [...byRun.values()];
 }
 
 export class QuornH3Adapter implements SourceAdapter {
@@ -94,22 +129,18 @@ export class QuornH3Adapter implements SourceAdapter {
     if (!current.ok) return current.result;
     const { structureHash, fetchDurationMs } = current;
 
-    const byRun = new Map<number, RawEventData>();
-    for (const e of parseQuornRunlog(current.html, currentUrl)) byRun.set(e.runNumber!, e);
+    const currentLog = parseQuornRunlog(current.html, currentUrl);
 
     // Next year's file 404s until published — expected, not an error.
     const nextUrl = runlogUrl(base, year + 1);
     const next = await fetchHTMLPage(nextUrl);
-    let nextYearRuns = 0;
-    if (next.ok) {
-      for (const e of parseQuornRunlog(next.html, nextUrl)) {
-        nextYearRuns++;
-        if (!byRun.has(e.runNumber!)) byRun.set(e.runNumber!, e);
-      }
-    }
+    const nextLog = next.ok ? parseQuornRunlog(next.html, nextUrl) : undefined;
 
-    const parsed = [...byRun.values()];
-    if (parsed.length === 0) {
+    const parsed = mergeRunlogs(currentLog, nextLog);
+    const cancelledRuns = [...currentLog.cancelledRuns, ...(nextLog?.cancelledRuns ?? [])];
+    const rowCount = currentLog.rowCount + (nextLog?.rowCount ?? 0);
+    // No live run is fine only when every row in the files is a cancelled one.
+    if (parsed.length === 0 && (rowCount === 0 || cancelledRuns.length < rowCount)) {
       return {
         events: [],
         errors: [`Quorn H3: 0 runs parsed from ${currentUrl} — schema drift`],
@@ -126,11 +157,12 @@ export class QuornH3Adapter implements SourceAdapter {
 
     return {
       events,
+      cancelledRuns,
       errors: [],
       structureHash,
       diagnosticContext: {
         runsParsed: parsed.length,
-        nextYearFile: next.ok ? `found (${nextYearRuns} runs)` : "not published",
+        nextYearFile: nextLog ? `found (${nextLog.events.length} runs)` : "not published",
         eventsInWindow: events.length,
         fetchDurationMs,
       },

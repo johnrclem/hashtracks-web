@@ -15,6 +15,8 @@
  * notes, a second venue or a "Volunteer Scribe Please!" banner (#2812). Cells keep
  * those line breaks as "\n"; the first real line is the value, and any leftover
  * notes go to the description.
+ *
+ * A row marked "CANCELLED" is reported in `cancelledRuns`, not `events`.
  */
 
 import type { Source } from "@/generated/prisma/client";
@@ -23,8 +25,10 @@ import type {
   RawEventData,
   ScrapeResult,
   ErrorDetails,
+  CancelledRun,
 } from "../types";
 import { hasAnyErrors } from "../types";
+import { isMarkedCancelled, toCancelledRun } from "../cancelled-run";
 import { fetchHTMLPage, buildDateWindow } from "../utils";
 import { parseHrsTime, isPlaceholderCell } from "./legacy-frontpage-utils";
 
@@ -128,10 +132,24 @@ function fixRunTypo(runNumber: number, prev: HertsPrevRow | undefined): number {
   return runNumber;
 }
 
+/** The run cell's text after "Herts H 3 <run>" and any run range. */
+function afterRunNumber(cell: string, runMatch: RegExpExecArray): string {
+  const afterRun = cell.slice(runMatch.index + runMatch[0].length);
+  return afterRun.slice(runRangeLength(afterRun));
+}
+
+/** "CANCELLED" typed into a Herts row. The venue cell's later lines, the address and the postcode cells hold notes. */
+function isCancelledRow(cells: string[]): boolean {
+  const [run = "", date = "", time = "", hares = "", venue = "", ...notes] = cells;
+  const runMatch = RUN_RE.exec(run);
+  const [venueName, ...venueNotes] = venue.split("\n");
+  const values = [run, runMatch ? afterRunNumber(run, runMatch) : "", date, time, hares].flatMap((cell) => cell.split("\n"));
+  return isMarkedCancelled([...values, venueName], [...venueNotes, ...notes.flatMap((cell) => cell.split("\n"))]);
+}
+
 /** The run name after "Herts H 3 <run>" in the run cell ("LASCAUX CAVEMAN TRAIL!"), if any (#2988). */
 function runCellTitle(cell: string, runMatch: RegExpExecArray): string | undefined {
-  const afterRun = cell.slice(runMatch.index + runMatch[0].length);
-  const rest = afterRun.slice(runRangeLength(afterRun))
+  const rest = afterRunNumber(cell, runMatch)
     .split("\n")
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter((line) => line && !STATUS_NOTE_RE.test(line))
@@ -213,6 +231,7 @@ export class HertsHashAdapter implements SourceAdapter {
     const { $, structureHash, fetchDurationMs } = page;
 
     const events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     const { minDate, maxDate } = buildDateWindow(options?.days);
@@ -242,6 +261,10 @@ export class HertsHashAdapter implements SourceAdapter {
         if (!event) return;
         herts++;
         prev = { date: event.date, runNumber: event.runNumber ?? prev?.runNumber ?? 0 };
+        if (isCancelledRow(cells)) {
+          cancelledRuns.push(toCancelledRun(event, { ownPage: false }));
+          return;
+        }
         const eventDate = new Date(event.date + "T12:00:00Z");
         if (eventDate < minDate || eventDate > maxDate) return;
         events.push(event);
@@ -265,6 +288,7 @@ export class HertsHashAdapter implements SourceAdapter {
 
     return {
       events,
+      cancelledRuns,
       errors,
       structureHash,
       errorDetails: hasErrors ? errorDetails : undefined,
