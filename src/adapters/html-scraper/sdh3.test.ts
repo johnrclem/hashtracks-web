@@ -792,7 +792,7 @@ describe("parseDogFriendly", () => {
 
 // The history rows keep the scrape non-empty, so a hareline that stopped
 // parsing has to be reported or nothing notices (#3134).
-describe("SDH3Adapter — hareline with no rows", () => {
+describe("SDH3Adapter — hareline it can't fully read", () => {
   const source = makeSource({
     config: {
       kennelCodeMap: { SDH3: "sdh3", IRH3: "irh3-sd" },
@@ -846,5 +846,121 @@ describe("SDH3Adapter — hareline with no rows", () => {
   ])("reports %s", async (_name, html) => {
     const result = await scrape(html);
     expect(result.errors).toEqual([expect.stringContaining("Hareline page")]);
+  });
+
+  // One readable run used to be enough to pass, so reconcile could cancel the runs
+  // behind the rows that were lost.
+  it("reports a mapped kennel's run it can't read, and still returns the others", async () => {
+    const result = await scrape(
+      `<dl id="events">${HARELINE_HTML.replace("Saturday, March 21, 2026", "Date TBD")}</dl>`,
+    );
+    expect(result.errors).toEqual([
+      expect.stringContaining("Hareline page: could not read 1 of 2 runs listed (IRH3)"),
+    ]);
+    // Exactly these keys: a rawText would send it to AI recovery, which clears the error.
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "hareline", error: result.errors[0] },
+    ]);
+    expect(result.events).toContainEqual(expect.objectContaining({ date: "2026-03-20", kennelTags: ["sdh3"] }));
+  });
+
+  it("lists runs of kennels that aren't mapped as diagnostics, not errors", async () => {
+    const noClass = HARELINE_HTML.replace('class="hashEvent UNKN"', 'class="hashEvent"');
+    const unmapped = await scrape(`<dl id="events">${HARELINE_HTML}</dl>`);
+    expect(unmapped.errors).toEqual([]);
+    expect(unmapped.diagnosticContext?.harelineUnmappedRuns).toEqual(["UNKN: Unknown Kennel"]);
+
+    const unclassed = await scrape(`<dl id="events">${noClass}</dl>`);
+    expect(unclassed.errors).toEqual([]);
+    expect(unclassed.diagnosticContext?.harelineUnmappedRuns).toEqual(["no class: Unknown Kennel"]);
+  });
+
+  it("reads a run whose kennel class isn't the first one", async () => {
+    const result = await scrape(
+      `<dl id="events">${HARELINE_HTML.replace("hashEvent IRH3", "hashEvent featured IRH3")}</dl>`,
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events).toContainEqual(expect.objectContaining({ date: "2026-03-21", kennelTags: ["irh3-sd"] }));
+  });
+});
+
+// sdh3.com files a run two kennels hold together under the class "Other", with
+// both names in the heading.
+describe("SDH3Adapter — joint runs", () => {
+  const config = {
+    kennelCodeMap: { SDH3: "sdh3", IRH3: "irh3-sd", NCH3: "nch3-sd" },
+    kennelNameMap: { "San Diego": "sdh3", "Iron Rule": "irh3-sd", "North County": "nch3-sd" },
+  };
+  const row = (name: string, when = "Friday, January 1, 2027 10:00am") => `
+    <dt class="hashEvent Other">
+      <span style="float:right"><a href="/e/event-20270001100000.shtml">Link</a></span>
+      <strong>${name}</strong>&nbsp;
+      <span style="white-space:nowrap">${when}</span><br />
+      <div style="margin-left:25px"><span>New Year's Day Joint Hash<br />
+        <strong>Hare(s):</strong> May West</span></div>
+    </dt>`;
+
+  async function scrape(rows: string) {
+    mockedSafeFetch.mockReset();
+    mockedSafeFetch.mockResolvedValue(fakeResponse(`<dl id="events">${rows}</dl>`));
+    return new SDH3Adapter().fetch(makeSource({ config }), { days: 36500 });
+  }
+
+  it("files a joint run under every kennel it names", async () => {
+    const result = await scrape(row("San Diego and Iron Rule Hash"));
+    expect(result.errors).toEqual([]);
+    expect(result.events).toEqual([
+      expect.objectContaining({
+        date: "2027-01-01",
+        startTime: "10:00",
+        kennelTags: ["sdh3", "irh3-sd"],
+        title: "New Year's Day Joint Hash",
+        hares: "May West",
+        sourceUrl: "https://sdh3.com/e/event-20270001100000.shtml",
+      }),
+    ]);
+    expect(result.diagnosticContext?.harelineUnmappedRuns).toEqual([]);
+  });
+
+  it.each([
+    ["San Diego / Iron Rule Hash", ["sdh3", "irh3-sd"]],
+    ["Iron Rule &amp; North County Hash", ["irh3-sd", "nch3-sd"]],
+    ["San Diego AND Iron Rule Hash", ["sdh3", "irh3-sd"]],
+    ["San Diego Hash / San Diego Hash", ["sdh3"]],
+    // A kennel we don't map doesn't hide the run from the one we do.
+    ["Leap Year Hash / North County Hash", ["nch3-sd"]],
+  ])("reads the kennels in %s", (name, kennelTags) => {
+    expect(parseHarelineEvents(row(name), config).map((e) => e.kennelTags)).toEqual([kennelTags]);
+  });
+
+  it.each([
+    "North Park Republic Hash",
+    "Tijuana Hash",
+    "San Diego Family Hash",
+    "San Diego Red Dress Hash",
+    "Pub &amp; North Park Republic Hash",
+    "constructor and toString Hash",
+  ])("skips %s and lists it", async (name) => {
+    const result = await scrape(row("San Diego and Iron Rule Hash") + row(name));
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(1);
+    expect(result.diagnosticContext?.harelineUnmappedRuns).toEqual([
+      `Other: ${name.replace("&amp;", "&")}`,
+    ]);
+  });
+
+  it("reports a joint run whose date it can't read", async () => {
+    const result = await scrape(
+      row("San Diego and Iron Rule Hash") + row("North County and Iron Rule Hash", "Date TBD"),
+    );
+    expect(result.errors).toEqual([
+      expect.stringContaining("could not read 1 of 2 runs listed (Other: North County and Iron Rule Hash)"),
+    ]);
+  });
+
+  // The backfill scripts pass a one-kennel map, which would file a joint run under the wrong host.
+  it("leaves joint runs on the history page alone", () => {
+    const html = `<ol><li class="hashEvent Other">Saturday, January 1, 2022 10:00am: <a href="/e/event-20220001100000.shtml">New Year's Recovery Run (North County and Iron Rule)</a></li></ol>`;
+    expect(parseHistoryEvents(html, config)).toEqual([]);
   });
 });
