@@ -532,44 +532,21 @@ describe("scrubDescriptionPii (#2550)", () => {
   });
 });
 
-describe("buildHashrunsPermalink (#2601)", () => {
-  it("builds the kennelUniqueShortName + eventNumber permalink", () => {
-    expect(
-      buildHashrunsPermalink(
-        buildHCEvent({ kennelUniqueShortName: "AH3", eventNumber: 2253 }),
-        {},
-      ),
-    ).toBe("https://www.hashruns.org/AH3/2253");
+describe("buildHashrunsPermalink", () => {
+  const row = { PublicEventId: "e1", KennelSlug: "TH3", ShortCode: "MQLAXN" };
+
+  it("builds the permalink from the run's short code, not its number", () => {
+    expect(buildHashrunsPermalink({ ...row, EventNumber: 2611 })).toBe("https://www.hashruns.org/TH3/MQLAXN");
   });
 
-  it("URL-encodes an unusual kennelUniqueShortName", () => {
-    expect(
-      buildHashrunsPermalink(
-        buildHCEvent({ kennelUniqueShortName: "A/B H3", eventNumber: 5 }),
-        {},
-      ),
-    ).toBe("https://www.hashruns.org/A%2FB%20H3/5");
+  it("URL-encodes an unusual kennel slug", () => {
+    expect(buildHashrunsPermalink({ ...row, KennelSlug: "A/B H3" })).toBe("https://www.hashruns.org/A%2FB%20H3/MQLAXN");
   });
 
-  it("returns undefined for eventNumber 0 (social/drinking-practice sentinel)", () => {
-    expect(
-      buildHashrunsPermalink(buildHCEvent({ eventNumber: 0 }), {}),
-    ).toBeUndefined();
-  });
-
-  it("returns undefined for a missing/negative eventNumber", () => {
-    expect(
-      buildHashrunsPermalink(buildHCEvent({ eventNumber: -1 }), {}),
-    ).toBeUndefined();
-  });
-
-  it("returns undefined when suppressRunNumber is set (#2654 Manchester) — the number isn't a real per-event id", () => {
-    expect(
-      buildHashrunsPermalink(
-        buildHCEvent({ kennelUniqueShortName: "MH3-GB", eventNumber: 289 }),
-        { suppressRunNumber: true },
-      ),
-    ).toBeUndefined();
+  it("returns undefined without a global-runs row, slug or short code", () => {
+    expect(buildHashrunsPermalink(undefined)).toBeUndefined();
+    expect(buildHashrunsPermalink({ ...row, KennelSlug: undefined })).toBeUndefined();
+    expect(buildHashrunsPermalink({ ...row, ShortCode: "" })).toBeUndefined();
   });
 });
 
@@ -755,10 +732,6 @@ describe("HarrierCentralAdapter", () => {
       expect(evt.location).toBe("Yamanote, Tozai lines. Waseda exit");
       expect(evt.latitude).toBeCloseTo(35.713, 2);
       expect(evt.longitude).toBeCloseTo(139.704, 2);
-      // #2601: sourceUrl now links to the current Next.js hashruns.org front
-      // end's per-run page (kennelUniqueShortName + eventNumber), which
-      // replaced the dead Flutter `#/event/...` scheme (#706, #725).
-      expect(evt.sourceUrl).toBe("https://www.hashruns.org/TH3/2577");
     });
 
     it("maps eventNumber to runNumber by default", async () => {
@@ -1552,13 +1525,13 @@ describe("HarrierCentralAdapter", () => {
     });
 
     describe("uncounted runs (#3116 YH3 AGPU weekend)", () => {
-      it("drops the run number, numbered fallback title and permalink of an uncounted run", async () => {
+      it("drops the run number and numbered fallback title of an uncounted run", async () => {
         mockApiResponse([
           buildHCEvent({ kennelUniqueShortName: "YH3", eventNumber: 2195, isCountedRun: 0, eventName: "Yorkshire H3 AGPU weekend" }),
           buildHCEvent({ publicEventId: "e2", kennelUniqueShortName: "YH3", eventNumber: 2196, isCountedRun: 0, eventName: "" }),
         ]);
         const result = await adapter.fetch(makeSource({ defaultKennelTag: "yh3", defaultTitle: "Yorkshire H3" }));
-        expect(result.events[0]).toMatchObject({ runNumber: null, title: "Yorkshire H3 AGPU weekend", sourceUrl: undefined });
+        expect(result.events[0]).toMatchObject({ runNumber: null, title: "Yorkshire H3 AGPU weekend" });
         // No "Yorkshire H3 #2196": merge synthesizes an unnumbered default instead.
         expect(result.events[1]).toMatchObject({ runNumber: null, title: undefined });
       });
@@ -1594,30 +1567,43 @@ describe("HarrierCentralAdapter", () => {
       });
     });
 
-    // #2601 — sourceUrl now links to the live hashruns.org per-run page.
-    describe("sourceUrl (#2601)", () => {
-      it("sets sourceUrl to the hashruns.org permalink", async () => {
-        mockApiResponse([
-          buildHCEvent({ kennelUniqueShortName: "TH3", eventNumber: 2577 }),
-        ]);
-        const result = await adapter.fetch(makeSource({ defaultKennelTag: "tokyo-h3" }));
-        expect(result.events[0].sourceUrl).toBe("https://www.hashruns.org/TH3/2577");
+    describe("sourceUrl: the run's own page", () => {
+      const TOKYO = { defaultKennelTag: "tokyo-h3" };
+      const codeRow = (PublicEventId: string, ShortCode: string) => ({ PublicEventId, KennelSlug: "TH3", ShortCode });
+
+      // A /<kennel>/<runNumber> page is a number slot: inserting a run
+      // renumbers the later ones, so the stored link showed a different run.
+      it("keeps a run's link when the kennel renumbers it", async () => {
+        const urlFor = async (eventNumber: number) => {
+          mockApiResponse([buildHCEvent({ publicEventId: "xmas", eventNumber })]);
+          mockDescriptionsResponse([codeRow("xmas", "CEBLYJ")]);
+          return (await adapter.fetch(makeSource(TOKYO))).events[0].sourceUrl;
+        };
+        const before = await urlFor(2611);
+        expect(before).toBe("https://www.hashruns.org/TH3/CEBLYJ");
+        expect(await urlFor(2612)).toBe(before);
       });
 
-      it("omits sourceUrl for eventNumber 0 (social)", async () => {
-        mockApiResponse([buildHCEvent({ eventNumber: 0 })]);
-        const result = await adapter.fetch(makeSource({ defaultKennelTag: "tokyo-h3" }));
-        expect(result.events[0].sourceUrl).toBeUndefined();
+      it.each([
+        { label: "a social (eventNumber 0)", event: { eventNumber: 0 }, config: TOKYO },
+        { label: "an uncounted run that reuses a number", event: { isCountedRun: 0 }, config: TOKYO },
+        { label: "a suppressRunNumber kennel", event: {}, config: { ...TOKYO, suppressRunNumber: true } },
+      ])("links $label to its own page too", async ({ event, config }) => {
+        mockApiResponse([buildHCEvent({ publicEventId: "e1", ...event })]);
+        mockDescriptionsResponse([codeRow("e1", "ENTTRJ")]);
+        const result = await adapter.fetch(makeSource(config));
+        expect(result.events[0].sourceUrl).toBe("https://www.hashruns.org/TH3/ENTTRJ");
       });
 
-      it("omits sourceUrl when suppressRunNumber is set", async () => {
-        mockApiResponse([
-          buildHCEvent({ kennelUniqueShortName: "MH3-GB", eventNumber: 289 }),
-        ]);
-        const result = await adapter.fetch(
-          makeSource({ defaultKennelTag: "mh3-gb", suppressRunNumber: true }),
-        );
-        expect(result.events[0].sourceUrl).toBeUndefined();
+      // Undefined preserves the stored link; a number URL would replace it.
+      it("emits no sourceUrl when hashruns.org can't be read or doesn't list the run", async () => {
+        mockApiResponse([buildHCEvent({ publicEventId: "e1" })]);
+        mockSafeFetch.mockResolvedValueOnce({ ok: false, status: 500 } as never);
+        expect((await adapter.fetch(makeSource(TOKYO))).events[0].sourceUrl).toBeUndefined();
+
+        mockApiResponse([buildHCEvent({ publicEventId: "e1" })]);
+        mockDescriptionsResponse([codeRow("other", "MQLAXN")]);
+        expect((await adapter.fetch(makeSource(TOKYO))).events[0].sourceUrl).toBeUndefined();
       });
     });
   });
