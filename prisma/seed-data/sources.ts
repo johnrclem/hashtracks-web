@@ -9983,7 +9983,7 @@ export const SOURCES = [
       scrapeFreq: "daily",
       scrapeDays: 365,
       config: {
-        // Fetch drops past runs; reconcile must not cancel them.
+        // The logged-out page lists only recent past runs; reconcile must not cancel older ones.
         upcomingOnly: true,
         groupUrlname: "brum-and-black-country-hash-house-harriers",
         kennelTag: "bbch3",

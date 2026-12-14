@@ -46,4 +46,10 @@ JOIN "Kennel" k ON k."kennelCode" = 'bbch3'
 WHERE s.name = 'Brum and Black Country H3 Meetup' AND s.type = 'MEETUP'::"SourceType"
 ON CONFLICT ("sourceId", "kennelId") DO NOTHING;
 
+-- 4. No Name #792: the occasion in the title was stored as the hare. A scrape can't correct it, because
+--    merge keeps the stored hare when the source sends none. Its details say "Who: Prodigal Son of Dick Cheney".
+UPDATE "Event"
+SET "haresText" = 'Prodigal Son of Dick Cheney', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmn0gfskw003204l53z5klntf' AND "haresText" = 'Squirt''s Analversay Hash!';
+
 COMMIT;
