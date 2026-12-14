@@ -1040,7 +1040,6 @@
    "runNumber": 1351,
    "hares": "Meister & Virgin Banger",
    "location": "Lakeshore Grill",
-   "locationStreet": "221 N. Columbus, Chicago, IL",
    "startTime": "19:00",
    "sourceUrl": "https://chicagohash.org/2004/09/20/ch3-1351/"
   },
@@ -1215,7 +1214,6 @@
    "runNumber": 1372,
    "hares": "Bumper Thumper, It's Too Soft, Red Snapper, & Feeling Lucky",
    "location": "Doug's on 41",
-   "locationStreet": "38905 N US, Chicago, IL",
    "startTime": "14:00",
    "sourceUrl": "https://chicagohash.org/2005/02/13/ch3-1372/"
   },
@@ -1270,7 +1268,6 @@
    "runNumber": 1376,
    "hares": "Meister & Rear Loader",
    "location": "The Keg in Evanston",
-   "locationStreet": "610 W. Grove, Chicago, IL",
    "startTime": "14:00",
    "sourceUrl": "https://chicagohash.org/2005/03/13/ch3-1376/"
   },
@@ -1503,7 +1500,6 @@
    "title": "BBQ Hash",
    "hares": "Cheap Date & It’s Too Soft",
    "location": "Party Central",
-   "locationStreet": "916 W. Fullerton Ave, Chicago, IL",
    "startTime": "19:00",
    "sourceUrl": "https://chicagohash.org/2005/08/15/ch3-1398/"
   },
@@ -2050,7 +2046,6 @@
    "runNumber": 1451,
    "hares": "You Got My Rod",
    "location": "Lakeshore Grill",
-   "locationStreet": "221 N. Columbus, Chicago, IL",
    "startTime": "19:00",
    "sourceUrl": "https://chicagohash.org/2006/08/14/ch3-1451/"
   },
@@ -3417,7 +3412,7 @@
    "title": "Final Monday",
    "hares": "Mt. Schwiiinga & Virtually Hung",
    "location": "Flounders",
-   "locationStreet": "2101 N Clyborn, Chicago, IL",
+   "locationStreet": "2101 N Clybourn, Chicago, IL",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2008/09/29/ch3-1566/"
   },
@@ -3540,7 +3535,7 @@
    "title": "Idiot’s Day",
    "hares": "Specklebird",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "sourceUrl": "https://chicagohash.org/2008/12/07/ch3-1575/"
   },
   {
@@ -4095,7 +4090,7 @@
    "title": "Big Lebowski Hash",
    "hares": "Motor Whore-A & Half Fag",
    "location": "Timber Lanes",
-   "locationStreet": "1851 W Irving, Chicago, IL",
+   "locationStreet": "1851 W Irving Park Rd, Chicago, IL",
    "sourceUrl": "https://chicagohash.org/2009/09/14/ch3-1622/"
   },
   {
@@ -5043,7 +5038,7 @@
    "title": "Calvin B-Day",
    "hares": "Batteries Not Included & Calvin Klein",
    "location": "Joe's",
-   "locationStreet": "940 W. Weed. St, Chicago, IL",
+   "locationStreet": "940 W. Weed St, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2011/01/30/ch3-1706/"
@@ -5241,7 +5236,7 @@
    "runNumber": 1722,
    "hares": "Specklebird & Just Do Me Slowly",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2011/05/23/ch3-1722/"
   },
@@ -5559,7 +5554,7 @@
    "title": "Poultry B-Day",
    "hares": "Poultry F*cker & Soul Taco",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2011/10/23/ch3-1750/"
@@ -6282,7 +6277,7 @@
    "runNumber": 1810,
    "hares": "Chip 'n' Dale & Lifa",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2012/10/14/ch3-1810-2/"
@@ -6336,7 +6331,6 @@
    "title": "Veterans Day",
    "hares": "Chicken Stiffer",
    "location": "Forest Glen Woods",
-   "locationStreet": "5450 N. Forest, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2012/11/11/ch3-1814/"
@@ -7295,7 +7289,7 @@
    "title": "LTA Birthday",
    "hares": "Little Trojan Annie",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2014/01/12/ch3-1887/"
@@ -7855,7 +7849,7 @@
    "runNumber": 1931,
    "hares": "Snotcho Mama",
    "location": "Schiller Woods South",
-   "locationStreet": "8352 W. Irving, Chicago, IL",
+   "locationStreet": "8352 W. Irving Park Rd, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2014/09/27/ch3-1931/"
@@ -7868,7 +7862,7 @@
    "runNumber": 1932,
    "hares": "R2-Do Me & Just Laura",
    "location": "Windy City Inn",
-   "locationStreet": "2257 W. Irving, Chicago, IL",
+   "locationStreet": "2257 W. Irving Park Rd, Chicago, IL",
    "startTime": "19:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2014/09/29/ch3-1932/"
@@ -7931,7 +7925,7 @@
    "runNumber": 1937,
    "hares": "Lifa",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2014/11/02/ch3-1937/"
@@ -8356,7 +8350,7 @@
    "runNumber": 1968,
    "hares": "Snotcho Mama",
    "location": "Independence Tap",
-   "locationStreet": "3932 W. Irving, Chicago, IL",
+   "locationStreet": "3932 W. Irving Park Rd, Chicago, IL",
    "startTime": "19:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2015/05/18/ch3-1968/"
@@ -8854,7 +8848,7 @@
    "title": "Birthday",
    "hares": "False Advertising & Soul Taco",
    "location": "Mahoney's",
-   "locationStreet": "551 N. Odgen, Chicago, IL",
+   "locationStreet": "551 N. Ogden, Chicago, IL",
    "startTime": "14:00",
    "cost": "$8",
    "sourceUrl": "https://chicagohash.org/2015/12/06/ch3-2006/"
