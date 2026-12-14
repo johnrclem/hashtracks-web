@@ -290,7 +290,7 @@ describe("linkSameTitleConsecutiveClusters", () => {
     ["Lune Valley H3", "Lune Valley Hash House Harriers", "Lancaster", "LVH3 #953: Lancaster", "LVH3 #954: Lancaster"],
     ["HOBO H3", "HOBO Hash House Harriers", "Hampton Roads, VA", "HOBO H3 Presents", "HOBO H3 Presents"],
     ["Kowloon H3", "Kowloon Hash House Harriers", "Hong Kong", "Kowloon H3 Weekly Run", "Kowloon H3 Weekly Run"],
-    ["FH3", "Frankfurt Hash House Harriers", "Frankfurt", "Frankfurt Hash House Harriers #2152 - Hashmas trail", "Frankfurt Hash House Harriers #2153"],
+    ["FH3", "Frankfurt Hash House Harriers", "Frankfurt", "Frankfurt Hash House Harriers #2097", "Frankfurt Hash House Harriers #2098"],
     ["BruH3", "Brussels Hash House Harriers", "Brussels", "BruH3 — December 12", "BruH3 — December 13"],
   ])("does not fuse ordinary %s runs", async (shortName, fullName, region, first, second) => {
     mockKennels = [

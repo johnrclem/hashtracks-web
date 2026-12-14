@@ -83,7 +83,11 @@ const FILLER_WORDS = new Set(
     "hare hares needed wanted required found volunteer presents number no " +
     "tba tbc tbd announced confirmed " +
     "monday tuesday wednesday thursday friday saturday sunday " +
-    "january february march april may june july august september october november december"
+    "january february march april may june july august september october november december " +
+    "jan feb mar apr jun jul aug sep sept oct nov dec " +
+    // Words recurring runs are titled with ("Biweekly Run", "Happy Hour").
+    "biweekly regular upcoming upcumming hashy happy hour drinking practice " +
+    "1st 2nd 3rd 4th 5th"
   ).split(" "),
 );
 

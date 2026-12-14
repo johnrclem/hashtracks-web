@@ -1,9 +1,9 @@
--- Takes apart 40 "multi-day events" the same-title linker made out of ordinary
+-- Takes apart 39 "multi-day events" the same-title linker made out of ordinary
 -- consecutive runs ("Glasgow H3 #2216", "Dead Whores", "HOBO H3 Presents"), so
 -- each run gets its own Hareline card again. The linker never unlinks, so a
 -- re-scrape can't. Picked by hand from the 55 linker series live on two days
 -- (2026-12-14); the real event weekends stay linked. No source states any of
--- these series (no RawEvent with a seriesId), and the guards re-check that.
+-- these series (no RawEvent with a seriesId), and the first update re-checks it.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -27,7 +27,6 @@ FROM (
     ('cmv9ysqqk000e04icmbdrikj8', 'cmv9ysqgj000c04icouf8kyw2'), -- Edinburgh H3: 2026-11-01 under 2026-10-31
     ('cmwjow39t000o07jq1jbvyivk', 'cmw9osxaw002c08jn0xry7ah9'), -- Edinburgh H3: 2026-12-01 under 2026-11-29
     ('cmme23bk7004u04la32inb8no', 'cmme23bjo004s04lav28fk70k'), -- El Paso H3: 2026-08-25 under 2026-08-23
-    ('cmwz8bgqb001s08lcy9x0bdsg', 'cmwz8bgo4001q08lcpt44mg9z'), -- FH3: 2026-12-06 under 2026-12-05
     ('cmpbc0guc000704jpux8af963', 'cmp2rdlqj006q04l86iihm07n'), -- Glasgow H3: 2026-05-31 under 2026-05-30
     ('cmpe6wcsq000b04l8waie1s2z', 'cmp2rdlqj006q04l86iihm07n'), -- Glasgow H3: 2026-06-01 under 2026-05-30
     ('cms4uf8eo001404lcs3d3dh95', 'cmqi78n0x001h04js9k7o8422'), -- Glasgow H3: 2026-08-24 under 2026-08-22
@@ -59,7 +58,7 @@ WHERE c.id = v.child_id
   AND c."parentEventId" = v.parent_id
   AND NOT EXISTS (
     SELECT 1 FROM "RawEvent" r
-    WHERE r."eventId" = v.parent_id AND r."rawData" ->> 'seriesId' IS NOT NULL
+    WHERE r."eventId" IN (v.parent_id, v.child_id) AND r."rawData" ->> 'seriesId' IS NOT NULL
   );
 
 -- The first runs are ordinary runs again: no range, no series badge. A run that
@@ -86,7 +85,6 @@ WHERE p."isSeriesParent"
     'cmv9ysqgj000c04icouf8kyw2',
     'cmw9osxaw002c08jn0xry7ah9',
     'cmme23bjo004s04lav28fk70k',
-    'cmwz8bgo4001q08lcpt44mg9z',
     'cmp2rdlqj006q04l86iihm07n',
     'cmqi78n0x001h04js9k7o8422',
     'cmqpcfuz1001904la9ltcntom',
