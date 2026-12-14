@@ -241,6 +241,51 @@ describe("scrapeSource", () => {
     expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: true });
   });
 
+  it("reconciles a zero-event scrape when the source marks a run cancelled", async () => {
+    const cancelledRuns = [{ date: "2026-02-14", kennelTags: ["NYCH3"] }];
+    mockGetAdapter.mockReturnValue({
+      type: "MEETUP",
+      fetch: vi.fn().mockResolvedValue({ events: [], errors: [], cancelledRuns }),
+    } as never);
+
+    await scrapeSource("src_1");
+
+    expect(mockReconcile).toHaveBeenCalledTimes(1);
+    expect(mockReconcile.mock.calls[0][1]).toEqual([]);
+    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: false, cancelledRuns });
+    // That pass judged one run, so it must not clear the source's other alerts.
+    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false });
+  });
+
+  it("still raises the breaker's alert when every cancelled run is blocked", async () => {
+    mockGetAdapter.mockReturnValue({
+      type: "MEETUP",
+      fetch: vi.fn().mockResolvedValue({
+        events: [], errors: [], cancelledRuns: [{ date: "2026-02-14", kennelTags: ["NYCH3"] }],
+      }),
+    } as never);
+    const massCancelBlocked = { wouldCancel: 12, candidatesExamined: 12 };
+    mockReconcile.mockResolvedValueOnce({ cancelled: 0, cancelledEventIds: [], candidatesExamined: 12, kennelsSuppressedForBadDate: [], massCancelBlocked } as never);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await scrapeSource("src_1");
+
+    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false, massCancelBlocked });
+  });
+
+  it("leaves a cancelled run alone when the scrape had errors", async () => {
+    mockGetAdapter.mockReturnValue({
+      type: "MEETUP",
+      fetch: vi.fn().mockResolvedValue({
+        events: [], errors: ["page 2 failed"], cancelledRuns: [{ date: "2026-02-14", kennelTags: ["NYCH3"] }],
+      }),
+    } as never);
+
+    await scrapeSource("src_1");
+
+    expect(mockReconcile).not.toHaveBeenCalled();
+  });
+
   it("forwards a tripped mass-cancel breaker to health analysis", async () => {
     mockReconcile.mockResolvedValueOnce({
       cancelled: 0,

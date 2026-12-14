@@ -686,6 +686,19 @@ describe("EXCESSIVE_CANCELLATIONS — mass-cancel circuit breaker", () => {
     expect(alert?.context).toEqual({ blocked: true, wouldCancel: 89, candidatesExamined: 120 });
   });
 
+  it("raises it for a pass that judged only marked-cancelled runs, without clearing other alerts", async () => {
+    mockScrapeLogFindFirst.mockResolvedValueOnce({ id: "log_old" } as never);
+
+    const result = await analyzeHealth("src_1", "log_1", baseInput({
+      eventsFound: 0,
+      massCancelBlocked: { wouldCancel: 12, candidatesExamined: 12 },
+      reconcileEvaluated: false,
+    }));
+
+    expect(result.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS")?.severity).toBe("CRITICAL");
+    expect(result.checkedTypes).not.toContain("RECONCILE_SUPPRESSED");
+  });
+
   it("does not raise the blocked alert when the breaker did not trip", async () => {
     const result = await analyzeHealth("src_1", "log_1", baseInput({ cancelledCount: 0, reconcileEvaluated: true }));
     expect(result.alerts.find((a) => a.type === "EXCESSIVE_CANCELLATIONS")).toBeUndefined();

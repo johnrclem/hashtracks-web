@@ -1,5 +1,5 @@
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
@@ -1691,6 +1691,8 @@ export interface BuildRawEventFromGCalItemOptions {
    *  rather than the post-pipeline title (which a stray `description` can
    *  override, e.g. summary "Scarlet" + description "Public holiday"). */
   summaryMap?: WeakMap<RawEventData, string>;
+  /** Collects the entries dropped as cancellation notices. */
+  cancelledRuns?: CancelledRun[];
 }
 
 // #1761 placeholder-header promotion: a description header's "#NNN" followed
@@ -1731,6 +1733,7 @@ export function buildRawEventFromGCalItem(
     gcalIdMap,
     allDayEventSet,
     summaryMap,
+    cancelledRuns,
   } = options;
   if (item.status === "cancelled") return null;
   // #1708: drop instances of dormant recurring series the kennel abandoned but
@@ -1791,8 +1794,14 @@ export function buildRawEventFromGCalItem(
   const { rawDescription, description } = normalizeGCalDescription(item.description);
   // A run the kennel called off but left on the calendar ("SCH4 Hash - Cancelled",
   // #3280; a description that is only "Cancelled", #3291) is not a run. Dropping
-  // it lets reconcile cancel the canonical event.
-  if (isCancellationNotice(summary, rawDescription)) return null;
+  // it lets reconcile cancel the canonical event, and reporting it does so even
+  // when it was the kennel's only upcoming run. The retitled entry may have lost
+  // its kennel and run number, but its link still names the run.
+  if (isCancellationNotice(summary, rawDescription)) {
+    const kennelTags = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns)?.kennelTags ?? [];
+    cancelledRuns?.push({ date: dateISO, kennelTags, startTime, sourceUrl: item.htmlLink });
+    return null;
+  }
   let hares = rawDescription ? extractHares(rawDescription, compiledHarePatterns) : undefined;
   // #2122 — fall back to a mid-line "Hare: Name" label that the line-anchored
   // extractHares patterns miss (PPH4 "…with your Hare: NIPS"). Prefer this real
@@ -2767,6 +2776,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
     const timeMax = new Date(now.getTime() + futureDays * 86_400_000).toISOString();
 
     const events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     let totalItemsReturned = 0;
@@ -2792,7 +2802,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
           continue;
         }
         try {
-          const event = buildRawEventFromGCalItem(item, sourceConfig, { ...compiled, gcalIdMap, allDayEventSet, summaryMap });
+          const event = buildRawEventFromGCalItem(item, sourceConfig, { ...compiled, gcalIdMap, allDayEventSet, summaryMap, cancelledRuns });
           // An override the primary call didn't return belongs to a master
           // with no RRULE: an individually posted run, not a repeating-schedule
           // instance. Its id looks like an instance's, so it carries the empty
@@ -2871,6 +2881,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
     return {
       events: compositeDeduped,
       errors,
+      cancelledRuns,
       errorDetails: hasErrorDetails ? errorDetails : undefined,
       diagnosticContext: {
         calendarId: decodeURIComponent(calendarId),

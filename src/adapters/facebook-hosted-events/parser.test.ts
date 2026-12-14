@@ -1003,6 +1003,17 @@ describe("parseFacebookHostedEventsWithStats — counts", () => {
     expect(result.filtered["admin-notice"]).toBe(1);
     expect(result.filtered.placeholder).toBe(1);
     expect(result.filtered.cancelled).toBe(1);
+    expect(result.cancelledRuns.map((r) => r.title)).toEqual(["Real Trail"]);
+  });
+
+  it("counts a cancelled admin notice as cancelled, but reports no run for it", () => {
+    const html = `<script type="application/json">{
+      "rich":{"__typename":"Event","id":"100000000000001","name":"Moving to a new website","is_canceled":true},
+      "time":{"id":"100000000000001","start_timestamp":1778353200}
+    }</script>`;
+    const result = parseFacebookHostedEventsWithStats(html, { kennelTag: "x" });
+    expect(result.filtered).toMatchObject({ cancelled: 1, "admin-notice": 0 });
+    expect(result.cancelledRuns).toEqual([]);
   });
 });
 

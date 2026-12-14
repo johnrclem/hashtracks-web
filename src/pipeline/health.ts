@@ -787,7 +787,8 @@ export async function analyzeHealth(
   // reconcile (errors, partial coverage, zero events) proves nothing about
   // cancellations, so it must not auto-resolve an open alert — in particular an
   // open circuit-breaker alert would otherwise clear on the next failed scrape.
-  if (input.reconcileEvaluated) {
+  // A tripped breaker always counts, also in a pass over marked-cancelled runs only.
+  if (input.reconcileEvaluated || input.massCancelBlocked) {
     checkedTypes.add("EXCESSIVE_CANCELLATIONS");
     const cancellationAlert = checkExcessiveCancellations(input, recentSuccessful);
     if (cancellationAlert) alerts.push(cancellationAlert);

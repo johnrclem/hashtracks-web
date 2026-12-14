@@ -836,6 +836,11 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     expect(result.diagnosticContext).toMatchObject({
       parserFiltered: expect.objectContaining({ cancelled: 1 }),
     });
+    // The Page's only run, so reconcile needs to hear it was called off.
+    expect(result.cancelledRuns).toEqual([{
+      date: "2026-05-09", kennelTags: ["vth3"], title: "Real Trail #42", runNumber: 42, startTime: "15:00",
+      sourceUrl: "https://www.facebook.com/events/123456789012345/",
+    }]);
   });
 
   it("prefers the coverage-gap error over the soft-block error for a known-blocked Page (#2589 ordering)", async () => {

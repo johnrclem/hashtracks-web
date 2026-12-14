@@ -98,8 +98,7 @@ describe("parseSanAntonioEvent", () => {
     expect(parseSanAntonioEvent(row({ mapUrl: "ask the hare" }))?.locationUrl).toBeUndefined();
   });
 
-  it("returns null for a cancelled run and for a row without a real date", () => {
-    expect(parseSanAntonioEvent(row({ title: "CANCELLED - Turkey Trot" }))).toBeNull();
+  it("returns null for a row without a real date", () => {
     expect(parseSanAntonioEvent(row({ date: "2026-02-31" }))).toBeNull();
     expect(parseSanAntonioEvent(row({ date: undefined }))).toBeNull();
   });
@@ -122,11 +121,16 @@ describe("SanAntonioH3Adapter.fetch", () => {
     expect(mockedSafeFetch.mock.calls[0][0]).toBe(API_URL);
   });
 
-  it("drops a cancelled run without reporting an error, so reconcile can cancel it", async () => {
-    respond({ events: [row({ date: day(5) }), row({ date: day(12), title: "Cancelled" })] });
+  it("reports a cancelled run as cancelled, not as an event or an error", async () => {
+    respond({ events: [row({ date: day(-5) }), row({ date: day(12), title: "CANCELLED - Trail #77", time: "14:00" })] });
     const result = await run();
     expect(result.errors).toEqual([]);
-    expect(result.events).toHaveLength(1);
+    expect(result.events.map((e) => e.date)).toEqual([day(-5)]);
+    expect(result.cancelledRuns).toEqual([
+      expect.objectContaining({ date: day(12), kennelTags: result.events[0].kennelTags, runNumber: 77, startTime: "14:00" }),
+    ]);
+    // Every run links to the same page, so it can't tell them apart.
+    expect(result.cancelledRuns![0]).not.toHaveProperty("sourceUrl");
   });
 
   it("reports a row with an unreadable date by its id only", async () => {

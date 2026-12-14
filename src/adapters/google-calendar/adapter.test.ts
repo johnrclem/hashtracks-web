@@ -7369,6 +7369,54 @@ describe("isCancellationNotice (#3280, #3291)", () => {
   });
 });
 
+describe("GoogleCalendarAdapter — cancelled runs", () => {
+  const start = { dateTime: "2026-12-19T14:00:00-08:00" };
+  const link = "https://www.google.com/calendar/event?eid=abc123";
+  const config = {
+    defaultKennelTag: "sh3-wa",
+    kennelPatterns: [["Rain City|RCH3", "rch3-wa"]],
+  };
+  const fetchItems = async (items: object[], sourceConfig: object = config) => {
+    let result: Awaited<ReturnType<typeof RECOVERY_ADAPTER.fetch>> | undefined;
+    await withApiKey(async () => {
+      const spy = mockTwoCalls({ items }, { items: [] });
+      try {
+        result = await RECOVERY_ADAPTER.fetch(makeRecoverySource(sourceConfig), { days: 90 });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    return result!;
+  };
+
+  it("reports an entry retitled as cancelled, the only one listed, without an error", async () => {
+    const result = await fetchItems([
+      { id: "a", status: "confirmed", summary: "RCH3 (CANCELED)", start, htmlLink: link },
+    ]);
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual([]);
+    expect(result.cancelledRuns).toEqual([
+      { date: "2026-12-19", kennelTags: ["rch3-wa"], startTime: "14:00", sourceUrl: link },
+    ]);
+  });
+
+  it("still reports it when the new title no longer names a kennel", async () => {
+    const result = await fetchItems(
+      [{ id: "a", status: "confirmed", summary: "Cancelled", start, htmlLink: link }],
+      { ...config, strictKennelRouting: true },
+    );
+    expect(result.cancelledRuns).toEqual([expect.objectContaining({ kennelTags: [], sourceUrl: link })]);
+  });
+
+  it("doesn't report a deleted entry (Google's status \"cancelled\")", async () => {
+    const result = await fetchItems([
+      { id: "a", status: "cancelled", summary: "RCH3 #500", start, htmlLink: link },
+    ]);
+    expect(result.events).toEqual([]);
+    expect(result.cancelledRuns).toEqual([]);
+  });
+});
+
 describe("extractRunDescriptorTheme — vacant slot (#3297)", () => {
   it.each(["Run #2426 vacant", "Run #2427 - Vacant", "Run #2428 TBD"])("%j has no theme", (summary) => {
     expect(extractRunDescriptorTheme(summary)).toBe("");

@@ -249,6 +249,7 @@ export interface ScrapeResult {
   diagnosticContext?: Record<string, unknown>; // Phase 3B: Per-adapter metadata
   aiRecovery?: AiRecoverySummary; // AI recovery results (populated by scrape pipeline)
   heldEvents?: HeldEvent[]; // Found but not published: identity signals disagree
+  cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events`
   sampleRows?: string[][]; // First 10 raw CSV rows from first tab (Google Sheets only — for AI column detection)
 }
 
@@ -269,6 +270,25 @@ export interface AdapterFetchOptions {
    * page's host display name. Slugs linked to more than one kennel are left out.
    */
   kennelCodesBySlug?: Record<string, string>;
+}
+
+/**
+ * A run the source itself marks cancelled: a status field, or the word typed
+ * over the entry. Reconcile cancels the stored event even when this was the
+ * kennel's only upcoming run, which a missing row alone can't do
+ * (`hasNoUpcomingCoverage` in `pipeline/reconcile.ts`).
+ *
+ * Don't report an entry that is merely gone, or a run that is postponed: only a
+ * stated cancellation. The date alone doesn't identify a run, so fill in what
+ * the entry still says, with the same values an uncancelled row would carry.
+ */
+export interface CancelledRun
+  extends Pick<RawEventData, "date" | "kennelTags" | "startTime" | "runNumber" | "title"> {
+  /**
+   * The run's own page, as stored on its event. Leave it out when other runs
+   * share the URL (a hareline page, a feed) or when the source may change it.
+   */
+  sourceUrl?: string;
 }
 
 /**

@@ -251,6 +251,22 @@ describe("BigHumpAdapter.fetch", () => {
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => e.runNumber)).toEqual([2, 30, 2039, 2040, 2042]);
     expect(result.diagnosticContext).toMatchObject({ documentsRead: 8, eventsEmitted: 5, documentsSkipped: 3 });
+    // The fixture's cancelled run has no date, so there is no run to point at.
+    expect(result.cancelledRuns).toEqual([]);
+  });
+
+  it("reports a cancelled run by its own page", async () => {
+    const body = structuredClone(BIG_HUMP_RUN_QUERY_FIXTURE) as { document?: { fields: Record<string, object> } }[];
+    const doc = body.find((row) => (row.document?.fields.number as { integerValue?: string })?.integerValue === "2042")!;
+    doc.document!.fields.status = { stringValue: "cancelled" };
+    mockSafeFetch.mockResolvedValue(jsonResponse(body));
+
+    const result = await adapter.fetch(source({ includeHistory: true }), { days: 365 * 30 });
+
+    expect(result.events.map((e) => e.runNumber)).toEqual([2, 30, 2039, 2040]);
+    expect(result.cancelledRuns).toEqual([
+      expect.objectContaining({ runNumber: 2042, sourceUrl: expect.stringContaining("hareline.html?h=") }),
+    ]);
   });
 
   it("starts the window at the days bound with history, and near today without", async () => {

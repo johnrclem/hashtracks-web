@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
-import type { RawEventData } from "@/adapters/types";
+import type { CancelledRun, RawEventData } from "@/adapters/types";
+import { findCancelledRuns } from "./cancelled-runs";
 import { resolveKennelTag } from "./kennel-resolver";
 import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
 
@@ -44,6 +45,11 @@ export interface ReconcileResult {
    * {@link findMovedRuns}). Present only when non-zero.
    */
   movedRuns?: number;
+  /**
+   * Number of missing events the source itself marks cancelled (see
+   * {@link findCancelledRuns}). Present only when non-zero.
+   */
+  markedCancelled?: number;
   /** Number of kennels actually in reconciliation scope. */
   kennelsInScope: number;
   /** Total number of kennels linked to this source (for partial-scrape detection). */
@@ -79,6 +85,13 @@ export interface ReconcileOptions {
    * it. Past runs outside the scrape's coverage stay protected.
    */
   allowMassCancel?: boolean;
+  /**
+   * Runs the source itself marks cancelled (`ScrapeResult.cancelledRuns`).
+   * Each is evidence for that one run, so {@link hasNoUpcomingCoverage} doesn't
+   * keep it. When the scrape listed no runs at all, the pass looks at these
+   * runs and nothing else, unless `allowMassCancel` is set.
+   */
+  cancelledRuns?: readonly CancelledRun[];
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -401,6 +414,14 @@ function bucketScrapedRows(
   };
 }
 
+/** Resolve each cancelled run's primary kennel tag, as for a scraped row. */
+async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: string) {
+  return Promise.all(runs.map(async (run) => {
+    const { kennelId } = await resolveKennelTag(run.kennelTags.at(0) ?? "", sourceId);
+    return { ...run, kennelId };
+  }));
+}
+
 /**
  * After a successful scrape, detect canonical Events that are no longer
  * present in the source and mark them as CANCELLED.
@@ -419,7 +440,8 @@ function bucketScrapedRows(
  *   (`isPastOutsideCoverage`); `upcomingOnly` skips the past side entirely
  * - Belong to a kennel the scrape listed an upcoming run for, or are dated on
  *   or before its last listed run (`hasNoUpcomingCoverage`), unless the scrape
- *   lists the run on another date (`findMovedRuns`)
+ *   lists the run on another date (`findMovedRuns`) or the source marks it
+ *   cancelled (`findCancelledRuns`)
  *
  * A pass that would cancel too many events at once is blocked by the
  * mass-cancel circuit breaker (`shouldBlockMassCancel`).
@@ -598,7 +620,11 @@ export async function reconcileStaleEvents(
         slotCandidates.find((c) => !claimed.has(c.id) && predicate(c));
       let match: (typeof slotCandidates)[number] | undefined;
       if (scraped.sourceUrl) {
-        match = pick((c) => c.sourceUrl === scraped.sourceUrl);
+        // Runs can share a page (a hareline), so try the ones that agree on more first.
+        const onPage = (c: (typeof slotCandidates)[number]) => c.sourceUrl === scraped.sourceUrl;
+        match = pick((c) => onPage(c) && c.runNumber !== null && c.runNumber === scraped.runNumber)
+          ?? pick((c) => onPage(c) && c.startTime === scraped.startTime)
+          ?? pick(onPage);
       }
       if (!match && scraped.startTime) {
         match = pick((c) => c.startTime === scraped.startTime);
@@ -618,7 +644,14 @@ export async function reconcileStaleEvents(
   const cancellable = candidates.filter(
     (c) => !isPastOutsideCoverage(c, earliestScrapedByKennel, now),
   );
-  const orphaned = cancellable.filter((c) => !matchedCandidateIds.has(c.id));
+  const missing = cancellable.filter((c) => !matchedCandidateIds.has(c.id));
+  const markedCancelled = findCancelledRuns(
+    await resolveCancelledRuns(options?.cancelledRuns ?? [], sourceId), missing,
+  );
+  // An empty scrape says nothing about a run the source doesn't mark cancelled.
+  const markedOnly =
+    scrapedEvents.length === 0 && !!options?.cancelledRuns?.length && !options.allowMassCancel;
+  const orphaned = markedOnly ? missing.filter((c) => markedCancelled.has(c.id)) : missing;
 
   const baseDiag = {
     candidatesExamined: candidates.length,
@@ -626,6 +659,7 @@ export async function reconcileStaleEvents(
     kennelsInScope: linkedKennelIds.length,
     totalLinkedKennels: allLinkedKennelIds.length,
     kennelsSuppressedForBadDate: suppressedKennels,
+    ...(markedCancelled.size > 0 && { markedCancelled: markedCancelled.size }),
     upcomingListedKennels: emptyResult.upcomingListedKennels,
   };
 
@@ -665,13 +699,14 @@ export async function reconcileStaleEvents(
   );
   const removed = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
 
-  // Keep the runs this scrape gives no evidence about. A moved run is the
-  // exception: its new date is evidence.
+  // Keep the runs this scrape gives no evidence about. A moved run is an
+  // exception (its new date is evidence), and so is one marked cancelled.
   const cancelledEventIds: string[] = [];
   const kept: typeof removed = [];
   for (const event of removed) {
     const noEvidence = !options?.allowMassCancel
       && !moved.has(event.id)
+      && !markedCancelled.has(event.id)
       && hasNoUpcomingCoverage(event, latestScrapedByKennel, now);
     if (noEvidence) kept.push(event);
     else cancelledEventIds.push(event.id);

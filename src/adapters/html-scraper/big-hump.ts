@@ -26,8 +26,9 @@
  */
 
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, isPlaceholder, stripHtmlTags } from "../utils";
 import { formatTimeInZone, formatYmdInTimezone } from "@/lib/timezone";
@@ -269,6 +270,21 @@ export function hashToRawEvent(h: BigHumpHash): RawEventData | null {
   return event;
 }
 
+/**
+ * The run a cancelled document calls off. Read as a "done" run: its details may
+ * have been cleared, and "scheduled" drops those as empty slots. Null when it
+ * can't be read: an error would make reconcile skip the whole source.
+ */
+function readCancelledRun(h: BigHumpHash): CancelledRun | null {
+  if (h.status !== "cancelled") return null;
+  try {
+    const run = hashToRawEvent({ ...h, status: "done" });
+    return run && toCancelledRun(run, { ownPage: true });
+  } catch {
+    return null;
+  }
+}
+
 // ─── Adapter ────────────────────────────────────────────────────────────────
 
 /**
@@ -318,13 +334,17 @@ export class BigHumpAdapter implements SourceAdapter {
     }
 
     const events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
     let skipped = 0;
     docs.forEach((doc, i) => {
       try {
-        const event = hashToRawEvent(decodeHashDocument(doc));
+        const hash = decodeHashDocument(doc);
+        const event = hashToRawEvent(hash);
         if (event) events.push(event);
         else skipped++;
+        const off = readCancelledRun(hash);
+        if (off) cancelledRuns.push(off);
       } catch (err) {
         const msg = `Error mapping hash ${i}: ${err instanceof Error ? err.message : String(err)}`;
         errors.push(msg);
@@ -348,6 +368,7 @@ export class BigHumpAdapter implements SourceAdapter {
     return {
       events,
       errors,
+      cancelledRuns,
       ...(hasAnyErrors(errorDetails) ? { errorDetails } : {}),
       diagnosticContext: {
         documentsRead: docs.length,
