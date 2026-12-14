@@ -1621,9 +1621,13 @@ LOCATION:San Francisco
 URL;VALUE=URI:https://www.sfh3.com/events/999
 END:VEVENT
 END:VCALENDAR`;
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(dupIcs, { status: 200 }),
-    );
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(dupIcs, { status: 200 }))
+      // The run page names the event: that link is what joins the two.
+      .mockResolvedValueOnce(new Response(
+        '<div class="run_event"><a href="/events/999">SFH3 Campout</a></div><div class="run_title">SFH3</div>',
+        { status: 200 },
+      ));
     const source = buildMockSource(); // no enrichSFH3Details
     const result = await adapter.fetch(source, { days: 9999 });
 

@@ -6,7 +6,7 @@ import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescript
 import { stripTrailingCtas } from "../title-cta";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
-import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields } from "../html-scraper/sfh3-detail-enrichment";
+import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields, type SFH3PageCache } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { sync as icalSync } from "node-ical";
 import type { VEvent, ParameterValue, DateWithTimeZone } from "node-ical";
@@ -1230,14 +1230,13 @@ export class ICalAdapter implements SourceAdapter {
       events = coalesceEndpointDuplicates(events);
     }
 
-    // SFH3 publishes multi-day campouts as a /events/{n} umbrella VEVENT plus
-    // per-day /runs/{m} trail VEVENTs. Mark series membership in place
-    // (#1560 — replaces the pre-existing umbrella-suppression hack from
-    // #1421). The umbrella becomes the series parent so its rich description
-    // (theme, registration, lodging) lands on the canonical parent Event;
-    // trails fall under it via parentEventId after merge.
+    // SFH3 publishes events as /events/{n} umbrella VEVENTs beside the /runs/{m}
+    // VEVENTs. The umbrella becomes the series parent (#1560); a run joins it
+    // only when its run page links that event. Not added to `errors`: a failed
+    // page only delays a link, and must not stop reconcile.
     // No-op for feeds without sfh3.com/events URLs, so unconditional is safe.
-    markSFH3SeriesMembership(events);
+    const sfh3Pages: SFH3PageCache = new Map();
+    const seriesPageFailures = (await markSFH3SeriesMembership(events, sfh3Pages)).failures;
 
     // SFH3-specific enrichment: the .ics SUMMARY omits "Run" and has no Comment
     // field. Pull the canonical title + Comment from /runs/{id} so the merge
@@ -1246,7 +1245,7 @@ export class ICalAdapter implements SourceAdapter {
     let enrichmentEnriched: number | undefined;
     let enrichmentFailures: number | undefined;
     if (config?.enrichSFH3Details) {
-      const enrichResult = await enrichSFH3Events(events, { now: new Date(fetchStart) });
+      const enrichResult = await enrichSFH3Events(events, { now: new Date(fetchStart), cache: sfh3Pages });
       enrichmentEnriched = enrichResult.enriched;
       enrichmentFailures = enrichResult.failures.length;
       if (enrichResult.failures.length > 0) {
@@ -1294,6 +1293,7 @@ export class ICalAdapter implements SourceAdapter {
         contentType,
         ...(enrichmentEnriched !== undefined && { enrichmentEnriched }),
         ...(enrichmentFailures !== undefined && { enrichmentFailures }),
+        ...(seriesPageFailures.length > 0 && { seriesPageFailures }),
       },
     };
   }
