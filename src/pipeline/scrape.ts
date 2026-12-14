@@ -6,6 +6,7 @@ import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { reconcileStaleEvents } from "./reconcile";
 import { releaseBrokenSeries } from "./series-release";
+import { rebuildDepartedListings } from "./departed-listings";
 import { resolveKennelTags } from "./kennel-resolver";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { computeFillRates } from "./fill-rates";
@@ -598,7 +599,16 @@ export async function scrapeSource(
       }
       const { cancelledEventIds: _, ...reconDiag } = reconciled;
       cancelledCount = reconciled.cancelled;
-      reconcileContext = reconDiag;
+      // Events reconcile keeps can still show a listing this source dropped.
+      const departedRebuilt = fullReconcile
+        ? await rebuildDepartedListings({
+          sourceId,
+          sourceType: source.type,
+          trustLevel: source.trustLevel,
+          scrapedEvents: scrapeResult.events,
+        })
+        : 0;
+      reconcileContext = departedRebuilt > 0 ? { ...reconDiag, departedRebuilt } : reconDiag;
       if (reconciled.cancelled > 5) {
         console.warn(
           `[scrape] High cancellation count: ${reconciled.cancelled} events cancelled ` +

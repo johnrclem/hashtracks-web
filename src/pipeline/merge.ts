@@ -696,7 +696,7 @@ function startSourceRun(sourceId: string, linked: LinkedKennel[]): Map<string, K
  * using the per-batch cache. Linked kennels are already in it (startSourceRun);
  * any other kennel is read once.
  */
-async function resolveKennelData(kennelId: string, ctx: MergeContext): Promise<KennelCacheEntry> {
+async function resolveKennelData(kennelId: string, ctx: Pick<MergeContext, "kennelCache">): Promise<KennelCacheEntry> {
   let cached = ctx.kennelCache.get(kennelId);
   if (cached === undefined) {
     const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
@@ -1801,7 +1801,7 @@ async function buildNewEventData(
   kennelId: string,
   eventDate: Date,
   kennelData: KennelCacheEntry,
-  ctx: MergeContext,
+  ctx: Pick<MergeContext, "trustLevel" | "sourceType" | "shortUrlCache" | "geocodeCache">,
 ): Promise<EventCreateScalars> {
   const timezone = regionTimezone(kennelData.region);
   // Default to noon if no start time is provided, or composition fails
@@ -1823,6 +1823,39 @@ async function buildNewEventData(
     longitude: coords.longitude,
     locationCity,
   };
+}
+
+/**
+ * Write an existing Event again from one row, as if it were created from it:
+ * a field the row doesn't have is cleared, and the trust level becomes the
+ * row's source's, which may be lower than before. Kennel, date and status stay.
+ * Used when the source that wrote an event no longer lists it on that date
+ * (`departed-listings.ts`). An admin-cancelled event is refused.
+ */
+export async function rebuildEventFromRow(args: {
+  eventId: string;
+  kennelId: string;
+  row: RawEventData;
+  trustLevel: number;
+  sourceType: SourceType;
+}): Promise<void> {
+  const { event } = prepareRowForMerge(args.row);
+  const ctx = {
+    trustLevel: args.trustLevel,
+    sourceType: args.sourceType,
+    kennelCache: new Map<string, KennelCacheEntry>(),
+    shortUrlCache: new Map(),
+    geocodeCache: createGeocodeCache(),
+  };
+  const kennelData = await resolveKennelData(args.kennelId, ctx);
+  applyKennelTitle(event, kennelData);
+  const { kennelId: _kennelId, date: _date, ...fields } = await buildNewEventData(
+    event, args.kennelId, parseUtcNoonDate(event.date), kennelData, ctx,
+  );
+  await prisma.event.update({
+    where: { id: args.eventId, adminCancelledAt: null },
+    data: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? null])),
+  });
 }
 
 /**
