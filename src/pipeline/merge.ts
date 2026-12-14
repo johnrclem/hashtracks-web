@@ -2291,8 +2291,16 @@ async function upsertCanonicalEvent(
     // `existingEvent.date` may not be a Date instance under some test
     // mocks — guard with `instanceof` and fall back to the incoming
     // event.date string. Gemini robustness note.
+    //
+    // A series child never stores an end date: the parent carries the range, and
+    // the child's text describes the whole weekend, so a guess from it is wrong.
+    // Check the stored row: a source that knows no series updates these rows too.
+    // `seriesParent` wins, since that raw is about to become the parent.
+    const isSeriesChild = existingEvent.parentEventId != null && !event.seriesParent;
+    const rawEndDate = isSeriesChild ? null : event.endDate;
     let canonicalFallbackEndDate: string | null = null;
     if (
+      !isSeriesChild &&
       existingEvent.endDate == null &&
       event.endDate === undefined &&
       existingEvent.description
@@ -2464,7 +2472,7 @@ async function upsertCanonicalEvent(
           // When the raw is silent (`undefined`) but the canonical-description
           // fallback inferred a date (PR H.7 — Oregon HHH same-source rescrape),
           // promote that here so the IF branch doesn't leave endDate stale.
-          ...resolveEndDateUpdate(event.endDate, canonicalFallbackEndDate),
+          ...resolveEndDateUpdate(rawEndDate, canonicalFallbackEndDate),
           // Cross-window fuzzy match (#990) physically moves the row from
           // its old `date` bucket to the incoming source's date, so display
           // paths that compose `date + startTime + timezone` render the
@@ -2714,8 +2722,8 @@ async function upsertCanonicalEvent(
       }
       // endDate (#1560) — lower-trust source can promote a single-day canonical
       // to multi-day when the higher-trust source omitted the range entirely.
-      if (existingEvent.endDate == null && event.endDate) {
-        enrichData.endDate = parseUtcNoonDate(event.endDate);
+      if (existingEvent.endDate == null && rawEndDate) {
+        enrichData.endDate = parseUtcNoonDate(rawEndDate);
       }
       // endDate fallback (PR H.7) — see `canonicalFallbackEndDate` computed
       // before the trust branch. Use the precomputed value so both branches
@@ -2859,9 +2867,19 @@ async function upsertCanonicalEvent(
  * canonical-Event resolution in `processRawEvents`. `eventId` is the target
  * canonical Event the raw resolved into. `isExplicitParent` is the
  * `RawEventData.seriesParent` flag — `true` on the SFH3-style umbrella raw
- * that adapters explicitly designate as the series parent (#1560).
+ * that adapters explicitly designate as the series parent (#1560). `endDate`
+ * is the range that parent raw states.
  */
-type SeriesMember = { eventId: string; isExplicitParent: boolean };
+type SeriesMember = { eventId: string; isExplicitParent: boolean; endDate?: string | null };
+
+/** Record that `event` resolved to `eventId` as a day of its series, if it has one. */
+function addSeriesMember(seriesGroups: Map<string, SeriesMember[]>, event: RawEventData, eventId: string): void {
+  if (!event.seriesId) return;
+  const isExplicitParent = event.seriesParent === true;
+  const group = seriesGroups.get(event.seriesId) ?? [];
+  group.push({ eventId, isExplicitParent, endDate: isExplicitParent ? event.endDate : null });
+  seriesGroups.set(event.seriesId, group);
+}
 
 /** Row shape returned from the series-link prefetch. */
 type SeriesLinkRow = {
@@ -2882,6 +2900,7 @@ function dedupeSeriesMembers(members: SeriesMember[]): SeriesMember[] {
     byEventId.set(m.eventId, {
       eventId: m.eventId,
       isExplicitParent: (prior?.isExplicitParent ?? false) || m.isExplicitParent,
+      endDate: prior?.endDate || m.endDate,
     });
   }
   return [...byEventId.values()];
@@ -2907,20 +2926,30 @@ function pickSeriesParentRow(
  * updateMany clears `isSeriesParent` on every demoted row — an Event that
  * was a series parent in a prior scrape and is now being linked as a
  * child must lose the UI's tent-glyph / "+ N trails" treatment (Gemini
- * review #2).
+ * review #2). It clears `endDate` for the same reason: only the parent
+ * carries the range.
  */
 async function writeSeriesLinks(
   parentId: string,
+  parentEndDate: string | null | undefined,
   childIds: string[],
 ): Promise<void> {
   await prisma.event.update({
     where: { id: parentId },
     data: { isSeriesParent: true, parentEventId: null },
   });
+  // A child that becomes the parent again needs its range back, and an unchanged
+  // raw never reaches the upsert. A stored range may come from a higher-trust source.
+  if (parentEndDate) {
+    await prisma.event.updateMany({
+      where: { id: parentId, endDate: null },
+      data: { endDate: parseUtcNoonDate(parentEndDate) },
+    });
+  }
   if (childIds.length > 0) {
     await prisma.event.updateMany({
       where: { id: { in: childIds } },
-      data: { parentEventId: parentId, isSeriesParent: false },
+      data: { parentEventId: parentId, isSeriesParent: false, endDate: null },
     });
   }
 }
@@ -2985,7 +3014,7 @@ async function linkOneSeries(members: SeriesMember[]): Promise<void> {
   if (unique.length === 1) {
     const sole = unique[0];
     if (!sole.isExplicitParent) return;
-    await writeSeriesLinks(sole.eventId, []);
+    await writeSeriesLinks(sole.eventId, sole.endDate, []);
     return;
   }
 
@@ -3013,7 +3042,8 @@ async function linkOneSeries(members: SeriesMember[]): Promise<void> {
 
   const parentRow = pickSeriesParentRow(unique, seriesEvents);
   const childIds = seriesEvents.filter(e => e.id !== parentRow.id).map(e => e.id);
-  await writeSeriesLinks(parentRow.id, childIds);
+  const parentEndDate = unique.find(m => m.eventId === parentRow.id)?.endDate;
+  await writeSeriesLinks(parentRow.id, parentEndDate, childIds);
   await cascadeSeriesCancellation(parentRow, seriesEvents);
 }
 
@@ -4194,22 +4224,14 @@ export async function processRawEvents(
         // Honor seriesParent/seriesId even on duplicate-fingerprint replays so
         // a re-scrape of the same series still gets relinked (idempotent — the
         // explicit-parent merge is "any true → true").
-        if (dupResult && event.seriesId) {
-          const group = seriesGroups.get(event.seriesId) ?? [];
-          group.push({ eventId: dupResult, isExplicitParent: event.seriesParent === true });
-          seriesGroups.set(event.seriesId, group);
-        }
+        if (dupResult) addSeriesMember(seriesGroups, event, dupResult);
         continue;
       }
 
       const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
       if (targetEventId) ctx.eventsWrittenInBatch.add(targetEventId);
 
-      if (targetEventId && event.seriesId) {
-        const group = seriesGroups.get(event.seriesId) ?? [];
-        group.push({ eventId: targetEventId, isExplicitParent: event.seriesParent === true });
-        seriesGroups.set(event.seriesId, group);
-      }
+      if (targetEventId) addSeriesMember(seriesGroups, event, targetEventId);
     } catch (err) {
       recordMergeError(event, err, result, fingerprint);
     }

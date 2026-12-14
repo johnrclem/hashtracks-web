@@ -20,7 +20,8 @@
  *     kennel) need a shared identifier and are PR J (B.1) territory.
  *   - Promotes the EARLIEST event in the cluster to series parent
  *     (`isSeriesParent=true`, `endDate=lastDate`). Sets `parentEventId`
- *     on the others.
+ *     on the others and clears their `endDate`: a day posted on its own may
+ *     have had the venue-weekend guess applied before it was linked.
  *   - All-or-nothing: parent + children writes happen inside a single
  *     `$transaction` so a partial-link state can't be left behind on
  *     a write failure (Codex P1 review on PR #1742). Without that, a
@@ -212,7 +213,7 @@ async function linkOneRun(prisma: PrismaClient, run: ClusterEvent[]): Promise<bo
     }),
     prisma.event.updateMany({
       where: { id: { in: children.map((c) => c.id) } },
-      data: { parentEventId: parent.id, isSeriesParent: false },
+      data: { parentEventId: parent.id, isSeriesParent: false, endDate: null },
     }),
   ]);
   return true;
