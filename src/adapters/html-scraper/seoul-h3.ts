@@ -1,10 +1,10 @@
 import * as cheerio from "cheerio";
-import type { CheerioAPI } from "cheerio";
+import type { Cheerio, CheerioAPI } from "cheerio";
 import type { Element } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { fetchHTMLPage, MONTHS, stripHtmlTags } from "../utils";
-import { scrubHarePii } from "./sh3-pii";
+import { fetchHTMLPage, isoDate, MONTHS, MS_PER_DAY, stripHtmlTags } from "../utils";
+import { containsHarePii, scrubHarePii } from "./sh3-pii";
 
 /**
  * Seoul Hash House Harriers (SH3) — Seoul, South Korea.
@@ -31,11 +31,12 @@ import { scrubHarePii } from "./sh3-pii";
  * `.label` text via a `Map` (`.get()` avoids object-injection sinks) rather than
  * on the rotating-class flattened-text approach used by manila-h3.ts.
  *
- * The featured run's final `.subsection` is the forward "Hareline" schedule
- * (`<p>Hareline</p>` + year-less "<Month> <Day> - <hare>" lines). `fetch` emits
- * those as separate upcoming events (#2239), year-resolved off the featured run;
- * each carries only date + (optional) hares — the authoritative run number,
- * title, and time arrive when it later becomes the featured run.
+ * The last text slot (`.subsection`) normally holds the forward "Hareline"
+ * schedule: year-less dated lines, in wordings that change every few months
+ * (see `readTextSlot`). `fetch` emits those as separate upcoming events (#2239),
+ * year-resolved off the featured run; each carries only date + (optional) hares —
+ * the authoritative run number, title, and time arrive when it later becomes the
+ * featured run.
  *
  * `archive.php` carries deep history in the SAME `.event` markup — the exported
  * `parseSeoulH3Events` is reused by the one-shot historical backfill (which does
@@ -56,15 +57,29 @@ const MEETING_TIME_RE = /^(\d{4})\/(\d{2})\/(\d{2})\s+(\d{1,2}):(\d{2})/;
 // A bare "…/maps/place/" link with no place id/coords → not worth storing.
 const BARE_MAPS_RE = /\/maps\/place\/?$/i;
 
-// Homepage "Hareline" forward schedule (#2239): a `.subsection` whose first
-// paragraph is "Hareline", followed by year-less "<Month> <Day> - <hare>" lines.
-// `\b` (not `$`) tolerates a future "Hareline:" / "Hareline (…)" header variant
-// rather than silently emitting zero forward events.
-const HARELINE_HEADER_RE = /^hareline\b/i;
-const HARELINE_DATE_RE = /^([A-Za-z]+)\s+(\d{1,2})\b/;
-// "Hare needed" / "Hares needed" / "TBD" / "TBA" → no hare assigned yet.
-const HARELINE_NO_HARE_RE = /^(?:hares?\s+needed|tb[ad])$/i;
-const DAY_MS = 24 * 60 * 60 * 1000;
+// The "Hareline" forward schedule (#2239), in every wording found in the Wayback
+// Machine's copies of index.php and in the slots archive.php keeps for past runs:
+// headed "Hareline", "Hare Line", "RECEDING HARELINE:", "==== Hare Line ====" or not
+// at all, with lines like "March 21 - Hymen", "22 Nov - Hymen", "Aug 15- Hymen",
+// "Sept - 5 - Hymen", "Mar 2nd: Hymen", "November 2, Hymen", "MAR 2ND HYMEN" and
+// "7/6 - Hymen".
+const LIST_HEADING_RE = /^\W*(?:receding\s+)?hare\s?line\b/i;
+const LIST_MONTHS: Record<string, number> = { ...MONTHS, sept: 9 };
+// Not seen on the site yet: "Sat, Dec 19 - Hymen".
+const WEEKDAY_PREFIX_RE = /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+/i;
+const MONTH_FIRST_RE = /^([a-z]+)\.?\s+(?:-\s+)?(\d{1,2})(?:st|nd|rd|th)?(?![a-z\d])/i;
+const DAY_FIRST_RE = /^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\.?/i;
+const NUMERIC_DATE_RE = /^(\d{1,2})\/(\d{1,2})(?![\d/])/;
+// What follows the date: a dash or colon marks a list line even without a heading.
+const DASH_RE = /^\s*[-–—:]/;
+const SEPARATOR_RE = /^[\s,:–—-]+/;
+// "June 20 is the GM changeover": a lowercase word after the date makes it prose.
+const SENTENCE_RE = /^,?\s+[a-z]/;
+// "Hare needed (possibly Bloodfish)" / "TBA" → no hare assigned yet.
+const NO_HARE_RE = /^(?:hares?\s+needed|tb[ad])\b/i;
+// The furthest line in archive.php was 23 weeks out. Beyond half a year, a
+// year-less date is one that has passed, not next year's.
+const HARELINE_WINDOW_MS = 183 * MS_PER_DAY;
 
 /** "Meeting Time:" / "Location: " → "meeting time" (lowercased, colon stripped). */
 function labelKey(label: string): string {
@@ -90,18 +105,91 @@ function parseMeetingTime(value: string): { date: string; startTime: string } | 
   };
 }
 
-/** The first non-empty `<p>` text inside a subsection (its header line). */
-function firstSubsectionText($: CheerioAPI, sub: Element): string {
-  for (const p of $(sub).find("p").toArray()) {
-    const text = $(p).text().trim();
-    if (text) return text;
-  }
-  return "";
+/** A line of the Hareline: "March 21 - Hymen". */
+interface HarelineRow {
+  month: number;
+  day: number;
+  /** What follows the date: a hare, "Hare needed" or nothing. */
+  text: string;
+  isDashed: boolean;
+  isNumeric: boolean;
 }
 
-/** A subsection is the forward "Hareline" schedule when its header is "Hareline". */
-function isHarelineSubsection($: CheerioAPI, sub: Element): boolean {
-  return HARELINE_HEADER_RE.test(firstSubsectionText($, sub));
+/** The date a line starts with. `rest` is what follows it. */
+function readLeadingDate(line: string) {
+  const text = line.replace(WEEKDAY_PREFIX_RE, "");
+  const numeric = NUMERIC_DATE_RE.exec(text);
+  if (numeric) {
+    const rest = text.slice(numeric[0].length);
+    return { month: Number(numeric[1]), day: Number(numeric[2]), rest, isNumeric: true };
+  }
+  const monthFirst = MONTH_FIRST_RE.exec(text);
+  const match = monthFirst ?? DAY_FIRST_RE.exec(text);
+  if (!match) return null;
+  const [name, day] = monthFirst ? [match[1], match[2]] : [match[2], match[1]];
+  const month = name.toLowerCase();
+  if (!Object.hasOwn(LIST_MONTHS, month)) return null;
+  return { month: LIST_MONTHS[month], day: Number(day), rest: text.slice(match[0].length), isNumeric: false };
+}
+
+/** Read a Hareline row, or null for any other line, prose that opens with a date included. */
+function readHarelineRow(line: string): HarelineRow | null {
+  const date = readLeadingDate(line);
+  if (!date) return null;
+  const { rest, ...fields } = date;
+  const text = rest.replace(SEPARATOR_RE, "");
+  if (SENTENCE_RE.test(rest) && !NO_HARE_RE.test(text)) return null;
+  return { ...fields, text, isDashed: DASH_RE.test(rest) };
+}
+
+/** One of the page's text slots: its prose, and the Hareline it may hold. */
+interface TextSlot {
+  prose: string;
+  hareline: HarelineRow[];
+  /** Lines under a heading that hold a number, when none of them reads as a row. */
+  unread: string[];
+}
+
+/**
+ * Split a text slot into prose and Hareline. Rows make a list under a heading, or,
+ * in the Hareline's own slot (the last), when one has a dash or there are several.
+ * The other slots need two with a dash.
+ */
+function readTextSlot(html: string, isLast: boolean): TextSlot {
+  const lines = stripHtmlTags(html, "\n").split("\n").filter(Boolean);
+  const heading = lines.findIndex((line) => LIST_HEADING_RE.test(line));
+  const read = lines.map((line, index) => (index > heading ? readHarelineRow(line) : null));
+  const rows = read.filter((row) => row !== null);
+  const dashed = rows.filter((row) => row.isDashed).length;
+  const isList = heading >= 0 || (isLast ? rows.length > 1 || dashed > 0 : dashed > 1);
+
+  // The list runs to the end of the slot, contact line included. Without a heading
+  // in its own slot, the line above it is an intro ("If no one steps up to hare, …").
+  let prose = lines;
+  if (heading >= 0) prose = lines.slice(0, heading);
+  else if (isList) prose = isLast ? [] : lines.slice(0, read.findIndex((row) => row !== null));
+  // The Hareline's slot can also hold just the HonSec's contact line.
+  if (isLast) prose = prose.filter((line) => !containsHarePii(line));
+
+  // "13/11" can only be day first, and then so is the rest of its list ("6/11").
+  const isDayFirst = rows.some((row) => row.month > 12);
+  return {
+    prose: prose.join(" "),
+    hareline: (isList ? rows : []).map((row) =>
+      isDayFirst && row.isNumeric ? { ...row, month: row.day, day: row.month } : row,
+    ),
+    unread:
+      heading >= 0 && rows.length === 0
+        ? lines.slice(heading + 1).filter((line) => /\d/.test(line) && !containsHarePii(line))
+        : [],
+  };
+}
+
+function readTextSlots($: CheerioAPI, $event: Cheerio<Element>): TextSlot[] {
+  return $event
+    .find(".section .subsection")
+    .toArray()
+    .map((slot, index, all) => readTextSlot($(slot).html() ?? "", index === all.length - 1));
 }
 
 /** Parse one `.event` block into a RawEventData, or null on unparseable date. */
@@ -146,13 +234,10 @@ function parseEventBlock($: CheerioAPI, el: Element, sourceUrl: string): RawEven
   const proseParts: string[] = [];
   const apres = labels.get("apres trail");
   if (apres) proseParts.push(`Apres: ${apres}`);
-  $ev.find(".section .subsection").each((_i, sub) => {
-    // The forward "Hareline" schedule is emitted as its own events (#2239),
-    // not folded into this run's description.
-    if (isHarelineSubsection($, sub)) return;
-    const text = $(sub).text().trim().replace(/\s+/g, " ");
-    if (text) proseParts.push(text);
-  });
+  // The Hareline is emitted as its own events (#2239), not folded into this run's description.
+  for (const { prose } of readTextSlots($, $ev)) {
+    if (prose) proseParts.push(prose);
+  }
   const description = proseParts.join("\n\n") || undefined;
 
   return {
@@ -184,64 +269,25 @@ export function parseSeoulH3Events(html: string, sourceUrl: string): RawEventDat
   return events;
 }
 
-/** Resolve a year-less month/day to `YYYY-MM-DD`, choosing the year that keeps
- *  the date on/after the anchor (handles the Dec→Jan wrap). Returns null for an
- *  impossible calendar date (e.g. Feb 30). */
-function resolveForwardFromAnchor(
-  month1: number,
-  day: number,
-  anchorMs: number,
-): string | null {
+/** Resolve a year-less month/day to the `YYYY-MM-DD` that follows the anchor (Dec→Jan
+ *  wraps), or null when there is none within the Hareline's window. */
+function resolveForwardFromAnchor(month: number, day: number, anchorMs: number): string | null {
   const anchorYear = new Date(anchorMs).getUTCFullYear();
-  let ms = Date.UTC(anchorYear, month1 - 1, day, 12, 0, 0);
-  let d = new Date(ms);
-  // Roll to next year when the date is INVALID in the anchor year (e.g. Feb 29
-  // off a non-leap anchor, which Date.UTC silently rolls to Mar 1) OR already
-  // safely in the past — validate-first so a leap day resolves to the next leap
-  // year instead of being dropped (Gemini review).
-  const validInAnchorYear =
-    d.getUTCMonth() === month1 - 1 && d.getUTCDate() === day;
-  if (!validInAnchorYear || ms < anchorMs - DAY_MS) {
-    ms = Date.UTC(anchorYear + 1, month1 - 1, day, 12, 0, 0);
-    d = new Date(ms);
+  for (const year of [anchorYear, anchorYear + 1]) {
+    const date = isoDate(year, month, day);
+    if (!date) continue;
+    const ahead = Date.parse(`${date}T12:00:00Z`) - anchorMs;
+    if (ahead > 0 && ahead <= HARELINE_WINDOW_MS) return date;
   }
-  if (d.getUTCMonth() !== month1 - 1 || d.getUTCDate() !== day) return null;
-  return d.toISOString().slice(0, 10);
-}
-
-/** Parse one "<Month> <Day> - <hare>" hareline line into a RawEventData, or null. */
-function parseHarelineLine(
-  line: string,
-  anchorMs: number,
-  sourceUrl: string,
-): RawEventData | null {
-  const sepIdx = line.indexOf(" - ");
-  const datePart = sepIdx >= 0 ? line.slice(0, sepIdx).trim() : line.trim();
-  const harePart = sepIdx >= 0 ? line.slice(sepIdx + 3).trim() : "";
-  const dm = HARELINE_DATE_RE.exec(datePart);
-  if (!dm) return null;
-  const month1 = MONTHS[dm[1].toLowerCase()]; // 1-indexed; undefined when not a month
-  if (month1 === undefined) return null;
-  const date = resolveForwardFromAnchor(month1, Number.parseInt(dm[2], 10), anchorMs);
-  if (!date) return null;
-  // A real name is scrubbed for PII; a placeholder ("Hare needed" / "TBD")
-  // emits null (explicit clear) — NOT undefined — so a hare previously assigned
-  // to this forward date is wiped rather than preserved by the merge tri-state
-  // when the assignment reverts to "Hare needed" (Codex review, #2239).
-  const hares =
-    harePart && !HARELINE_NO_HARE_RE.test(harePart)
-      ? scrubHarePii(harePart)
-      : null;
-  // title / runNumber / startTime are left undefined: they arrive when the run
-  // becomes the featured run, and the merge pipeline keys on kennel + date.
-  return { date, kennelTags: [KENNEL_TAG], hares, sourceUrl };
+  return null;
 }
 
 /**
- * Parse the homepage "Hareline" forward schedule (index.php) into upcoming
- * RawEvents. The Hareline is a `.subsection` whose first paragraph is "Hareline"
- * followed by year-less "<Month> <Day> - <hare>" lines; the year is resolved
- * forward off `anchorDate` (the featured run's date). Returns [] when absent.
+ * Parse the "Hareline" forward schedule (index.php) into upcoming RawEvents, with
+ * the year resolved forward off `anchorDate` (the featured run's date). Lines for
+ * the featured run itself or earlier ones are skipped, and so is a second line for
+ * the same date: merge would take either for an update of the first. Returns []
+ * when the page has no Hareline.
  */
 export function parseSeoulHareline(
   html: string,
@@ -251,57 +297,37 @@ export function parseSeoulHareline(
   const anchorMs = Date.parse(`${anchorDate}T12:00:00Z`);
   if (Number.isNaN(anchorMs)) return [];
   const $ = cheerio.load(html);
-  const events: RawEventData[] = [];
-  $(".content .event .section .subsection").each((_i, sub) => {
-    if (!isHarelineSubsection($, sub)) return;
-    $(sub)
-      .find("p")
-      .each((_j, p) => {
-        const line = $(p).text().trim();
-        if (!line || HARELINE_HEADER_RE.test(line)) return;
-        const event = parseHarelineLine(line, anchorMs, sourceUrl);
-        if (event) events.push(event);
-      });
-  });
-  return events;
-}
-
-// Looser than the parser on purpose: these spot a list it can't read. The page
-// has used "Hare Line", "22 Nov - …" and "Sept 05 - …" at one time or another.
-const LIST_HEADING_RE = /^hare\s?line\b/i;
-const WEEKDAY_PREFIX_RE = /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+/i;
-const MONTH_FIRST_RE = /^([a-z]+)\.?\s+\d{1,2}(?:st|nd|rd|th)?(?![a-z\d])/i;
-const DAY_FIRST_RE = /^\d{1,2}(?:st|nd|rd|th)?\s+([a-z]+)/i;
-
-/** What follows the date a line starts with, or null when it doesn't start with one. */
-function textAfterLeadingDate(line: string): string | null {
-  const text = line.replace(WEEKDAY_PREFIX_RE, "");
-  const match = MONTH_FIRST_RE.exec(text) ?? DAY_FIRST_RE.exec(text);
-  if (!match) return null;
-  const month = match[1].toLowerCase();
-  return month === "sept" || Object.hasOwn(MONTHS, month) ? text.slice(match[0].length) : null;
+  const events = new Map<string, RawEventData>();
+  const rows = readTextSlots($, $(".content .event")).flatMap((slot) => slot.hareline);
+  for (const row of rows) {
+    const date = resolveForwardFromAnchor(row.month, row.day, anchorMs);
+    if (!date || events.has(date)) continue;
+    // A real name is scrubbed for PII; a placeholder ("Hare needed" / "TBD")
+    // emits null (explicit clear) — NOT undefined — so a hare previously assigned
+    // to this forward date is wiped rather than preserved by the merge tri-state
+    // when the assignment reverts to "Hare needed" (Codex review, #2239).
+    const hares = row.text && !NO_HARE_RE.test(row.text) ? scrubHarePii(row.text) : null;
+    // title / runNumber / startTime are left undefined: they arrive when the run
+    // becomes the featured run, and the merge pipeline keys on kennel + date.
+    events.set(date, { date, kennelTags: [KENNEL_TAG], hares, sourceUrl });
+  }
+  return [...events.values()];
 }
 
 /**
- * Why a page with no readable Hareline row isn't simply a week without one, or
- * null when it is. The page always prints its text slots, and the last one is
- * blank when there is no Hareline. Prose can open with a date too ("June 20 is
- * the GM changeover…"), so a dated line only counts as a list under a heading,
- * before a dash, or next to another one.
+ * Why a page that gave no Hareline events isn't simply a week without one, or null
+ * when it is. The page always prints its text slots, and the last one is blank when
+ * there is no Hareline. A list with only the featured run on it is also fine.
  */
-function unreadableHarelineReason($: CheerioAPI): string | null {
-  const slots = $(".content .event .section .subsection").toArray();
+function unreadableHarelineReason($: CheerioAPI, featuredDate: string): string | null {
+  const slots = readTextSlots($, $(".content .event"));
   if (slots.length === 0) return "no text slots found";
-  for (const slot of slots) {
-    const lines = stripHtmlTags($(slot).html() ?? "", "\n").split("\n");
-    const entries = lines.map(textAfterLeadingDate).filter((rest) => rest !== null);
-    const isList =
-      entries.length > 1 ||
-      (entries.length === 1 &&
-        (/^\s*[-–—:]/.test(entries[0]) || lines.some((line) => LIST_HEADING_RE.test(line))));
-    if (isList) return `could not read any of its ${entries.length} dated line(s)`;
-  }
-  return null;
+  const year = Number(featuredDate.slice(0, 4));
+  const count = slots.flatMap(({ hareline, unread }) => [
+    ...hareline.filter((row) => isoDate(year, row.month, row.day) !== featuredDate),
+    ...unread,
+  ]).length;
+  return count > 0 ? `no upcoming run in its ${count} line(s)` : null;
 }
 
 /**
@@ -340,7 +366,7 @@ export class SeoulH3Adapter implements SourceAdapter {
 
     // The featured run keeps the scrape non-empty, so nothing else would notice
     // a Hareline that stopped parsing (#3134).
-    const reason = hareline.length === 0 ? unreadableHarelineReason(page.$) : null;
+    const reason = hareline.length === 0 ? unreadableHarelineReason(page.$, featured.date) : null;
     const message = reason ? `Seoul H3 Hareline: ${reason} (${url})` : null;
 
     return {
