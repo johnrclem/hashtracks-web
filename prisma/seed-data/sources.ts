@@ -3450,6 +3450,12 @@ export const SOURCES = [
       config: {
         calendarId: "63h32shgrk48ci0li17lmoijeg@group.calendar.google.com",
         defaultKennelTag: "n2h3",
+        // Runs are all-day entries from #793 (8 Oct 2026) on. They keep the 18:45 gathering
+        // time the timed entries had, unless the details name another.
+        includeAllDayEvents: true,
+        defaultStartTime: "18:45",
+        // "(B-day trail!)" and "(Squirt's Analversay Hash!)" name the occasion, not the hare.
+        titleStripPatterns: [String.raw`\s*\([^().]*\b(?:trail|hash)!*\)$`],
       },
       kennelCodes: ["n2h3"],
     },
@@ -5216,6 +5222,8 @@ export const SOURCES = [
       config: {
         calendarId: "7675c3154cb07e0769e722e4d95fd69707353d74941b69be0480fc65c0a97fd1@group.calendar.google.com",
         defaultKennelTag: "osaka-h3",
+        // Some runs (#279, #281) are all-day entries. No defaultStartTime: starts vary, 14:00 to 15:30.
+        includeAllDayEvents: true,
       },
       kennelCodes: ["osaka-h3"],
     },
@@ -9963,6 +9971,23 @@ export const SOURCES = [
         defaultTitle: "Brum & Black Country H3",
         staleTitleAliases: ["Placeholder event for BBCH3"],
         upcomingOnly: true,
+      },
+      kennelCodes: ["bbch3"],
+    },
+    {
+      // Where the kennel posts its runs now: Harrier Central only ever had #1 (6 Sep 2026).
+      name: "Brum and Black Country H3 Meetup",
+      url: "https://www.meetup.com/brum-and-black-country-hash-house-harriers/",
+      type: "MEETUP" as const,
+      trustLevel: 7,
+      scrapeFreq: "daily",
+      scrapeDays: 365,
+      config: {
+        // Fetch drops past runs; reconcile must not cancel them.
+        upcomingOnly: true,
+        groupUrlname: "brum-and-black-country-hash-house-harriers",
+        kennelTag: "bbch3",
+        extractRunNumber: true,
       },
       kennelCodes: ["bbch3"],
     },

@@ -3255,6 +3255,55 @@ describe("buildRawEventFromGCalItem — skipPatterns", () => {
       expect(build(summary)).toBeNull();
     });
   });
+
+  // No Name H3 switched from timed entries to all-day ones at #793, so the kennel went dark.
+  describe("No Name H3 all-day runs", () => {
+    const source = SOURCES.find((s) => s.name === "No Name H3 Calendar");
+    if (!source?.config) throw new Error("No Name H3 Calendar seed config missing");
+    const config = source.config as { defaultKennelTag: string; titleStripPatterns: string[] };
+    const compiledTitleStripPatterns = compilePatterns(config.titleStripPatterns, "i");
+
+    const build = (summary: string, description = "The No Name hash runs every Thursday at 7:00pm. More detrails to cum...") =>
+      buildRawEventFromGCalItem(
+        { summary, description, start: { date: "2026-12-31" }, status: "confirmed" as const },
+        config,
+        { compiledTitleStripPatterns },
+      );
+
+    it("admits a run at the kennel's gathering time", () => {
+      expect(build("N2H3 #806 - Don't Ask & Boner Spurs!")).toMatchObject({
+        date: "2026-12-31",
+        kennelTags: ["n2h3"],
+        runNumber: 806,
+        title: "N2H3 #806 - Don't Ask & Boner Spurs!",
+        startTime: "18:45",
+      });
+    });
+
+    it("keeps the time the details give", () => {
+      expect(build("N2H3 #798 - Too-Hot-to-Trot!", "When: Thursday, Nov 12. The pack gathers at 6:30pm")?.startTime).toBe("18:30");
+    });
+
+    it.each([
+      ["N2H3 #805 - Weiner Retreiver! (B-day trail!)", "N2H3 #805 - Weiner Retreiver!"],
+      ["N2H3 #792 Who: Prodigal Son of Dick Cheney (Squirt's Analversay Hash!)", "N2H3 #792 Who: Prodigal Son of Dick Cheney"],
+    ])("does not read the occasion in %j as the hare", (summary, title) => {
+      const event = build(summary);
+      expect(event?.title).toBe(title);
+      expect(event?.hares).toBeUndefined();
+    });
+
+    it.each([
+      ["N2H3 #804 - Squirts for Dick Chenny (with a little help from Cockjaw)", undefined],
+      ["N2H3 #789 - Darkstar! (Also..Cockjaw's B-Day Trail!)", "Who: Darkstar Porkestra"],
+    ])("keeps the whole title %j", (summary, description) => {
+      expect(build(summary, description)?.title).toBe(summary);
+    });
+
+    it.each(["N2H3 #809 - Hare Needed", "N2H3 #814 - No Name Analversary (Hare needed?)"])("skips %j", (summary) => {
+      expect(build(summary)).toBeNull();
+    });
+  });
 });
 
 // ── extractTitleFromDescription ──

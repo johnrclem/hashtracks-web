@@ -34,7 +34,7 @@ export (all 568 visible kennels with their sources and last scrape) is in the WS
 | Listing-only, batch 1 | 20 | `Kennel.listingOnly`: noindex, out of the sitemap and the Hareline, shown in Travel only under "Other kennels near". Only for kennels with no run ever seen, since the nightly evidence refresh clears the flag once a real run appears |
 | Fix source | 11 | The kennel runs and posts somewhere we already read or nearly read; each has an issue (Ladies H4 is fixed in the WS5 PR) |
 | New source | 17 | The kennel runs, but we have no usable source; each has a `lane:coverage` issue |
-| No action | 29 | The source was checked and holds every run the kennel posted; the kennel just hasn't posted anything newer. Recheck on 15 Jan 2027 |
+| No action | 29 | The source was checked and holds every run the kennel posted; the kennel just hasn't posted anything newer. Recheck on 15 Jan 2027. Three turned out to have runs we missed (13 Dec): `n2h3`, `osaka-h3` and `bbch3` |
 | Hidden | 0 | None of the 98 was created in error |
 
 **Evidence rules.** The kennel's own page wins over Half-Mind. A Half-Mind "Alive and Verified"
@@ -64,6 +64,9 @@ what `stopKennelFor` does (`src/lib/kennel-confirmations.ts`).
 | `snash-eh3` SNASH | **live in prod 9 Dec**: post-deploy scrape (ScrapeLog `cmxgjuxb3000008l4stbm838t`) created SNASH #293 and BASH #881; kennel page shows #293 on 15 Dec | #3405 |
 | `fch3-co` Fort Collins H3 | **live in prod 13 Dec**: post-deploy scrape (ScrapeLog `cmxm9w5we000007kzdwo62u5w`) found 18 events, created 12 and updated 6; kennel page shows the "Mismanagement hash" on 19 Dec | #3591 |
 | `sah3` San Antonio H3 | source live in prod 13 Dec, no coming run yet: post-deploy scrape (ScrapeLog `cmxm9w8t4001207kzq9b8hsum`) created 4 events, the latest on 12 Dec | #3591 |
+| `n2h3` No Name H3 | its calendar lists #803 to #808 every Thursday from 17 Dec to 21 Jan, then #811 and #813, each with a named hare. A scrape on a prod copy restored 18 cancelled runs (#793 on) | PR (all-day entries) |
+| `bbch3` Brum and Black Country H3 | no coming run posted yet. Its Meetup group adds #2 to #4 (to 6 Dec); it posts 10 to 22 days ahead and runs on the first Sunday, so the January run is due any day | PR (Meetup source) |
+| `osaka-h3` Osaka H3 | history only: its calendar adds #279 and #281 (13 Dec); nothing is posted after that | PR (all-day entries) |
 | `bnh3` Brazil Nuts H3 | none: Harrier Central has no future run on 7 Dec; #274–#279 (to 26 Nov) are past | #3241 |
 
 Each one that moves gets a post-deploy scrape showing its events before it counts.
@@ -164,7 +167,7 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `sbh3` | Spring Brooks H3 | Tampa Bay, FL | no source | 2026-04-19 | New source | #3196 | West Central Florida calendar discontinued 'until further notice' (#3196); Facebook group only; last run 19 Apr 2026. |
 | `sph3-fl` | St Pete H3 | Tampa Bay, FL | no source | 2026-04-25 | New source | #3196 | West Central Florida calendar discontinued 'until further notice' (#3196); Facebook group only; last run 25 Apr 2026. |
 | `tth3-fl` | Taco Tuesday H3 | Tampa Bay, FL | no source | 2026-04-29 | New source | #3196 | West Central Florida calendar discontinued 'until further notice' (#3196); Facebook group only; last run 29 Apr 2026. |
-| `bbch3` | BBCH3 | Birmingham | stale source | 2026-09-06 | No action |  | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #1, 6 Sep 2026; HashTracks has every HC run. |
+| `bbch3` | BBCH3 | Birmingham | stale source | 2026-09-06 | No action |  | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #1, 6 Sep 2026; HashTracks has every HC run. 13 Dec: the kennel posts on Meetup instead (#2 to #4, latest 6 Dec). Added as a source; no coming run posted yet. |
 | `pink-taco` | Pink Taco Trotters | Boston, MA | stale source | 2026-08-29 | No action |  | Boston calendar healthy; no run since 29 Aug 2026. |
 | `colombo-harriettes` | Colombo Harriettes | Colombo | stale source | 2026-06-20 | No action |  | Site says the next run 'will announce soon'; last run 20 Jun 2026. |
 | `douliu-h3` | Douliu H3 | Douliu | stale source | 2026-08-01 | No action |  | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #207, 1 Aug 2026; HashTracks has every HC run. |
@@ -173,7 +176,7 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `tkdh3` | TKDH3 | Hampton Roads, VA | stale source | 2026-08-22 | No action |  | Tidewater calendar healthy; no run since 22 Aug 2026. |
 | `fool-moon-h3` | Fool Moon H3 | Honolulu, HI | stale source | 2026-09-28 | No action |  | Aloha calendar healthy; no run since 28 Sep 2026. |
 | `krashh3` | KRASH H3 | Kaiserslautern | stale source | 2026-09-16 | No action |  | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #36, 16 Sep 2026; HashTracks has every HC run. |
-| `osaka-h3` | Osaka H3 | Kansai | stale source | 2026-09-06 | No action |  | Calendar healthy; nothing after 6 Sep 2026. |
+| `osaka-h3` | Osaka H3 | Kansai | stale source | 2026-09-06 | No action |  | Calendar healthy; nothing after 6 Sep 2026. 13 Dec: it also lists #279 (28 Jun) and #281 (13 Dec) as all-day entries, which the adapter skipped. Now read; no coming run posted yet. |
 | `ass-h3` | ASS H3 | Las Vegas, NV | stale source | 2026-03-12 | No action |  | The Las Vegas events list has carried no ASS run since 12 Mar 2026; batch 2 candidate if still silent in March. |
 | `bdh3-uk` | Black Death H3 | London | stale source | 2026-09-27 | No action |  | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #200, 27 Sep 2026; HashTracks has every HC run. |
 | `sgh3` | SGH3 | Long Beach, CA | stale source | 2026-01-31 | No action |  | Calendar healthy; no run since 31 Jan 2026. |
@@ -185,7 +188,7 @@ Sorted by disposition, then region. "Last run" is the last real run on 2 Dec 202
 | `bash-phx` | Crankwankers BASH | Phoenix, AZ | stale source | 2026-03-08 | No action |  | Winter-season monthly kennel; last run 8 Mar 2026. |
 | `rising-phx` | Rising H3 | Phoenix, AZ | stale source | 2026-07-25 | No action |  | Phoenix calendar healthy; no run since 25 Jul 2026. |
 | `da2b` | DA2B | Plymouth | stale source | 2026-10-03 | No action | #2947 | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #217, 3 Oct 2026; HashTracks has every HC run. |
-| `n2h3` | N2H3 | Portland, OR | stale source | 2026-10-01 | No action |  | Calendars healthy; no run since 1 Oct 2026. |
+| `n2h3` | N2H3 | Portland, OR | stale source | 2026-10-01 | No action |  | Calendars healthy; no run since 1 Oct 2026. 13 Dec: that was wrong. From #793 (8 Oct) its calendar lists runs as all-day entries, which the adapter skipped. Now read: weekly runs with named hares to #813 on 25 Feb 2027. |
 | `ph3-cz` | Prague H3 | Prague | stale source | 2026-07-12 | No action |  | Harrier Central (hashruns.org global-runs, 2 Dec 2026) holds no run after #1518, 12 Jul 2026; HashTracks has every HC run. |
 | `262h3` | 26.2H3 | San Francisco, CA | stale source | 2026-09-12 | No action |  | The SFH3 lists carry no 262 run; last run 12 Sep 2026. |
 | `leapyear-h3` | Leap Year | Seattle, WA | stale source | 2024-02-29 | No action |  | Runs only on 29 Feb; next posted run 29 Feb 2028. |
