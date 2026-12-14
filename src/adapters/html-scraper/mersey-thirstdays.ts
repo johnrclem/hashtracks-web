@@ -73,9 +73,12 @@ function htmlToMerseyText(html: string): string {
     .join("\n");
 }
 
+/** "10 th April", as a date split across two tags comes out of htmlToMerseyText. */
+const SPLIT_ORDINAL_RE = /(\d) (?=(?:st|nd|rd|th)\b)/gi;
+
 /** The date on a line, or null when it only holds a time ("6pm start" is not a run today). */
 function parseRunDate(line: string): string | null {
-  return chronoParseDate(line, "en-GB", undefined, { requireCertainDate: true });
+  return chronoParseDate(line.replace(SPLIT_ORDINAL_RE, "$1"), "en-GB", undefined, { requireCertainDate: true });
 }
 
 /**

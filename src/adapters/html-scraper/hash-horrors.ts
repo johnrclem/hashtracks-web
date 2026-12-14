@@ -452,9 +452,11 @@ function mentionsDate(text: string): boolean {
 /**
  * Why an upcoming page with no readable row isn't simply empty, or null when it
  * is: it has to say there is a break, and may not show a date that no row was
- * read from.
+ * read from. The date goes first, because the page also prints BREAK between runs.
  */
-function unreadableUpcomingReason(text: string): string | null {
+function unreadableUpcomingReason(text: string, parsed: ParseHarelineResult): string | null {
+  // A BREAK row counts as read; a dropped line is reported on its own.
+  if (parsed.events.length + parsed.skippedMarkers + parsed.skippedLines > 0) return null;
   if (!text) return "the page is blank";
   if (mentionsDate(text)) return "could not read any of the dates listed";
   return NO_RUNS_NOTICE_RE.test(text) ? null : "no runs found, and no note about a break";
@@ -567,16 +569,12 @@ export class HashHorrorsAdapter implements SourceAdapter {
     // is fragile and silent drops would be indistinguishable from real removals.
     const parseErrors: NonNullable<ErrorDetails["parse"]> = [];
     // The archive keeps the scrape non-empty, so nothing else would notice an
-    // upcoming page that stopped parsing (#3134). A BREAK row counts as read; a
-    // dropped line is reported just below.
-    const upcomingRowsSeen = upcoming.events.length + upcoming.skippedMarkers + upcoming.skippedLines;
-    if (upcomingUrl && upcomingRowsSeen === 0) {
-      const reason = unreadableUpcomingReason(upcomingText);
-      if (reason) {
-        const message = `Hash Horrors upcoming page: ${reason} (${upcomingUrl})`;
-        errors.push(message);
-        parseErrors.push({ row: 0, section: "upcoming", error: message });
-      }
+    // upcoming page that stopped parsing (#3134).
+    const reason = upcomingUrl ? unreadableUpcomingReason(upcomingText, upcoming) : null;
+    if (reason) {
+      const message = `Hash Horrors upcoming page: ${reason} (${upcomingUrl})`;
+      errors.push(message);
+      parseErrors.push({ row: 0, section: "upcoming", error: message });
     }
     if (skippedLines > 0) {
       const message = `Hash Horrors hareline parser dropped ${skippedLines} line(s) — possible format drift`;

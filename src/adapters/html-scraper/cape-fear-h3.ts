@@ -278,8 +278,11 @@ export function parseHarelineTable(
 /**
  * Why a hare-line page with no readable row isn't simply empty, or null when it
  * is. The kennel numbers its next trails ahead and leaves the date blank until
- * one is set, so rows without a date are normal. The Date column is found by its
- * heading, so this still sees the dates when a new column shifts them.
+ * one is set, so rows without a date are normal.
+ *
+ * Deliberately looser than parseHarelineTable, which reads the second cell as
+ * M/D: going by the column heading and any digit, this still sees the dates when
+ * a new column shifts them or they are written another way ("Dec 19").
  */
 function unreadableHarelineReason($: CheerioAPI): string | null {
   const [header = [], ...rows] = $("table").first().find("tr").toArray()

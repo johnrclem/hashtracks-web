@@ -341,7 +341,7 @@ export class SeoulH3Adapter implements SourceAdapter {
     // The featured run keeps the scrape non-empty, so nothing else would notice
     // a Hareline that stopped parsing (#3134).
     const reason = hareline.length === 0 ? unreadableHarelineReason(page.$) : null;
-    const message = reason && `Seoul H3 Hareline: ${reason} (${url})`;
+    const message = reason ? `Seoul H3 Hareline: ${reason} (${url})` : null;
 
     return {
       events: all,

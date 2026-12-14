@@ -589,6 +589,13 @@ describe("MerseyThirstdaysAdapter — next-runs page with no rows", () => {
     expect(result.errors).toEqual([expect.stringContaining("Next-runs page")]);
   });
 
+  // Live markup, January 2025: the site's editor can split a date across two tags.
+  it("reads a date split across two tags", async () => {
+    const result = await scrape(page(["<span>Run 573 10</span><span>th April</span>", "Hare: TBC"]));
+    expect(result.events.find((e) => e.runNumber === 573)?.date).toMatch(/-04-10$/);
+    expect(result.errors).toEqual([]);
+  });
+
   it("accepts a page of special runs without run numbers", async () => {
     const result = await scrape(page(["18th June", "Hilbre Island", "Hare: Compo"]));
     expect(result.errors).toEqual([]);
