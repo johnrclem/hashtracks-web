@@ -1826,19 +1826,18 @@ async function buildNewEventData(
 }
 
 /**
- * Write an existing Event again from one row, as if it were created from it:
- * a field the row doesn't have is cleared, and the trust level becomes the
- * row's source's, which may be lower than before. Kennel, date and status stay.
- * Used when the source that wrote an event no longer lists it on that date
- * (`departed-listings.ts`). An admin-cancelled event is refused.
+ * The content of an existing Event, built again from one row as if the Event
+ * were created from it: a field the row doesn't have comes back null. Stored
+ * coordinates are kept when the venue text is the same. Kennel, date and status
+ * are not part of it. Used by `departed-listings.ts`.
  */
-export async function rebuildEventFromRow(args: {
-  eventId: string;
+export async function rebuiltEventData(args: {
   kennelId: string;
   row: RawEventData;
   trustLevel: number;
   sourceType: SourceType;
-}): Promise<void> {
+  stored: { locationName: string | null; latitude: number | null; longitude: number | null };
+}) {
   const { event } = prepareRowForMerge(args.row);
   const ctx = {
     trustLevel: args.trustLevel,
@@ -1852,10 +1851,13 @@ export async function rebuildEventFromRow(args: {
   const { kennelId: _kennelId, date: _date, ...fields } = await buildNewEventData(
     event, args.kennelId, parseUtcNoonDate(event.date), kennelData, ctx,
   );
-  await prisma.event.update({
-    where: { id: args.eventId, adminCancelledAt: null },
-    data: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? null])),
-  });
+  const sameVenue = args.stored.latitude != null && fields.locationName === args.stored.locationName;
+  const content = sameVenue
+    ? { ...fields, latitude: args.stored.latitude, longitude: args.stored.longitude }
+    : fields;
+  return Object.fromEntries(
+    Object.entries(content).map(([key, value]) => [key, value ?? null]),
+  ) as Prisma.EventUpdateInput;
 }
 
 /**

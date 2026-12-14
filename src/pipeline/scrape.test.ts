@@ -18,6 +18,10 @@ vi.mock("./merge", () => ({
   processRawEvents: vi.fn(),
 }));
 
+vi.mock("./departed-listings", () => ({
+  rebuildDepartedListings: vi.fn(() => Promise.resolve(0)),
+}));
+
 vi.mock("./reconcile", () => ({
   reconcileStaleEvents: vi.fn(() => Promise.resolve({
     cancelled: 0,
@@ -83,6 +87,7 @@ import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { analyzeHealth } from "./health";
 import { reconcileStaleEvents } from "./reconcile";
+import { rebuildDepartedListings } from "./departed-listings";
 import { releaseBrokenSeries } from "./series-release";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { scrapeSource, buildKennelCodesBySlug } from "./scrape";
@@ -271,6 +276,8 @@ describe("scrapeSource", () => {
     await scrapeSource("src_1");
 
     expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false, massCancelBlocked });
+    // A listing the breaker doesn't trust rebuilds nothing either.
+    expect(rebuildDepartedListings).not.toHaveBeenCalled();
   });
 
   it("leaves a cancelled run alone when the scrape had errors", async () => {

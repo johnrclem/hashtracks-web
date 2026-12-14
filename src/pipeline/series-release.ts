@@ -21,7 +21,7 @@ import { parseUtcNoonDate } from "@/lib/date";
 
 type Db = Pick<Prisma.TransactionClient, "event" | "rawEvent">;
 
-const SERIES_DAY_SELECT = {
+export const SERIES_DAY_SELECT = {
   id: true,
   date: true,
   status: true,
@@ -36,7 +36,7 @@ interface Series {
 }
 
 /** The `RawEvent.rawData` keys read here. */
-type SeriesRawData = { seriesParent?: boolean; endDate?: string | null };
+type SeriesRawData = { seriesParent?: boolean; seriesId?: string | null; endDate?: string | null };
 
 const isLive = (event: SeriesRow) => event.status !== "CANCELLED";
 
@@ -107,25 +107,54 @@ export async function releaseBrokenSeries(db: Db, parentWhere: Prisma.EventWhere
   const rawsOf = (event: SeriesRow) => raws.get(event.id) ?? [];
 
   let released = 0;
-  for (const { parent, days } of broken) {
+  for (const series of broken) {
+    const { parent, days } = series;
     // A source's own umbrella is an event in itself, with or without days.
     if (isLive(parent) && rawsOf(parent).some((raw) => raw.seriesParent === true)) continue;
-
-    // Unlinking comes last: if a write fails, the series still reads as broken
-    // and the next call finishes the job.
-    const { count } = await db.event.updateMany({
-      // Another source may have restored or cancelled the parent since the read.
-      where: { id: parent.id, status: parent.status },
-      data: { isSeriesParent: false, endDate: ownEndDate(parent, rawsOf(parent)) },
-    });
-    if (count === 0) continue;
-    for (const day of days) {
-      const endDate = ownEndDate(day, rawsOf(day));
-      if (endDate) await db.event.updateMany({ where: { id: day.id }, data: { endDate } });
-    }
-    await db.event.updateMany({ where: { parentEventId: parent.id }, data: { parentEventId: null } });
+    if (!(await unlinkSeries(db, series, rawsOf))) continue;
     console.info(`[series-release] ${parent.status} parent ${parent.id}: released ${days.map((d) => d.id).join(", ")}`);
     released++;
   }
   return released;
+}
+
+/**
+ * Make a series' parent and days separate runs again, each with its own end date.
+ * Returns false when the parent changed status since it was read.
+ */
+async function unlinkSeries(
+  db: Db,
+  { parent, days }: Series,
+  rawsOf: (event: SeriesRow) => SeriesRawData[],
+): Promise<boolean> {
+  // Unlinking comes last: if a write fails, the series still reads as broken
+  // and the next call finishes the job.
+  const { count } = await db.event.updateMany({
+    // Another source may have restored or cancelled the parent since the read.
+    where: { id: parent.id, status: parent.status },
+    data: { isSeriesParent: false, endDate: ownEndDate(parent, rawsOf(parent)) },
+  });
+  if (count === 0) return false;
+  for (const day of days) {
+    const endDate = ownEndDate(day, rawsOf(day));
+    if (endDate) await db.event.updateMany({ where: { id: day.id }, data: { endDate } });
+  }
+  await db.event.updateMany({ where: { parentEventId: parent.id }, data: { parentEventId: null } });
+  return true;
+}
+
+/**
+ * Take apart the series `parentId` heads, when the same-title linker made it.
+ * A series a source states (`seriesId`) is that source's to keep, so it is left
+ * whole and `false` is returned.
+ */
+export async function releaseLinkedSeries(db: Db, parentId: string): Promise<boolean> {
+  const rows = await db.event.findMany({ where: { parentEventId: parentId }, select: SERIES_DAY_SELECT });
+  const [series] = groupByParent(rows);
+  if (!series) return false;
+  const ids = [series.parent.id, ...series.days.map((day) => day.id)];
+  const raws = await loadLatestRaws(db, ids);
+  const rawsOf = (event: SeriesRow) => raws.get(event.id) ?? [];
+  if ([...raws.values()].flat().some((raw) => raw.seriesId != null)) return false;
+  return unlinkSeries(db, series, rawsOf);
 }

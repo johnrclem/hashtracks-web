@@ -240,6 +240,12 @@ export interface PaginationOutcome {
 }
 
 /** Result of a single adapter scrape run */
+/** An event page and the date the source lists it on. */
+export interface ListedPage {
+  date: string;
+  sourceUrl: string;
+}
+
 export interface ScrapeResult {
   events: RawEventData[];
   errors: string[]; // Legacy flat errors (kept for backwards compat)
@@ -250,6 +256,11 @@ export interface ScrapeResult {
   aiRecovery?: AiRecoverySummary; // AI recovery results (populated by scrape pipeline)
   heldEvents?: HeldEvent[]; // Found but not published: identity signals disagree
   cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events`
+  /**
+   * Event pages the source still lists, but outside the scrape window, so not
+   * in `events`: proof that a page's event moved there (`departed-listings.ts`).
+   */
+  listedOutsideWindow?: ListedPage[];
   sampleRows?: string[][]; // First 10 raw CSV rows from first tab (Google Sheets only — for AI column detection)
 }
 

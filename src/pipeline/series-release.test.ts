@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { linkSameTitleConsecutiveClusters } from "./same-title-cluster";
-import { releaseBrokenSeries } from "./series-release";
+import { releaseBrokenSeries, releaseLinkedSeries } from "./series-release";
 
 interface Row {
   id: string;
@@ -211,5 +211,29 @@ describe("releaseBrokenSeries", () => {
     raw("d", { endDate: "2026-12-20" });
     await releaseBrokenSeries(db, { kennelId: "k1" });
     expect(writes).toEqual(["p: isSeriesParent, endDate", "d: endDate", "d: parentEventId"]);
+  });
+});
+
+describe("releaseLinkedSeries", () => {
+  beforeEach(() => {
+    rows = new Map();
+    raws = [];
+    writes = [];
+  });
+
+  it("unlinks a live weekend the linker made", async () => {
+    row("p", { isSeriesParent: true, endDate: day("2026-12-13") });
+    row("c", { parentEventId: "p", date: day("2026-12-13") });
+    expect(await releaseLinkedSeries(db as never, "p")).toBe(true);
+    expect(rows.get("p")).toMatchObject({ isSeriesParent: false, endDate: null });
+    expect(listed()).toEqual(["p", "c"]);
+  });
+
+  it("leaves a series a source states", async () => {
+    row("p", { isSeriesParent: true });
+    row("c", { parentEventId: "p" });
+    raw("c", { seriesId: "s1" });
+    expect(await releaseLinkedSeries(db as never, "p")).toBe(false);
+    expect(writes).toEqual([]);
   });
 });

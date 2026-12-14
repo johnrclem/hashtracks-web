@@ -599,15 +599,26 @@ export async function scrapeSource(
       }
       const { cancelledEventIds: _, ...reconDiag } = reconciled;
       cancelledCount = reconciled.cancelled;
-      // Events reconcile keeps can still show a listing this source dropped.
-      const departedRebuilt = fullReconcile
-        ? await rebuildDepartedListings({
-          sourceId,
-          sourceType: source.type,
-          trustLevel: source.trustLevel,
-          scrapedEvents: scrapeResult.events,
-        })
-        : 0;
+      // Events reconcile keeps can still show a listing that has moved away. A
+      // tripped breaker means this listing can't be trusted. Non-blocking: merge
+      // and reconcile have already committed.
+      let departedRebuilt = 0;
+      if (fullReconcile && !massCancelBlocked) {
+        try {
+          departedRebuilt = await rebuildDepartedListings({
+            sourceId,
+            sourceType: source.type,
+            trustLevel: source.trustLevel,
+            scrapedEvents: scrapeResult.events,
+            listedOutsideWindow: scrapeResult.listedOutsideWindow,
+          });
+        } catch (err) {
+          console.error(
+            `[scrape] departed-listing rebuild failed for ${sourceId}:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
       reconcileContext = departedRebuilt > 0 ? { ...reconDiag, departedRebuilt } : reconDiag;
       if (reconciled.cancelled > 5) {
         console.warn(

@@ -299,6 +299,9 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
       events: combinedEvents,
       errors: [...windowed.errors, ...enriched.errors],
       cancelledRuns: parseResult.cancelledRuns,
+      listedOutsideWindow: allEvents
+        .filter((e) => !windowed.events.includes(e))
+        .flatMap(({ date, sourceUrl }) => (sourceUrl ? [{ date, sourceUrl }] : [])),
       diagnosticContext: {
         ...windowed.diagnosticContext,
         detailFetchAttempted: enriched.attempted,
