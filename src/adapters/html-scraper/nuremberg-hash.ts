@@ -186,15 +186,17 @@ export function parseHarelineTable(
   return { events, cancelledRuns };
 }
 
-/** Parse the whole rendered page. Exported for tests. */
-export function parseNurembergPage(
-  rendered: string,
-): { events: RawEventData[]; cancelledRuns: CancelledRun[]; tables: number } {
-  const $ = cheerio.load(rendered);
-  const byDate = new Map<string, RawEventData>();
-  const cancelled = new Map<string, CancelledRun>();
+/** Everything the page's tables say, by date, before conflicts are settled. */
+interface PageRows {
+  hareline: Map<string, RawEventData>;
+  cancelled: Map<string, CancelledRun>;
+  details: DetailBlock[];
+}
+
+function readTables($: CheerioAPI, tables: Element[]): PageRows {
+  const events: RawEventData[] = [];
+  const cancelledRuns: CancelledRun[] = [];
   const details: DetailBlock[] = [];
-  const tables = $("table").toArray();
   for (const el of tables) {
     const table = $(el);
     const firstCell = clean(table.find("td, th").first().text()).toLowerCase();
@@ -202,32 +204,46 @@ export function parseNurembergPage(
       const detail = parseDetailTable($, table);
       if (detail) details.push(detail);
     } else if (firstCell === "date") {
-      const hareline = parseHarelineTable($, table);
-      for (const event of hareline.events) if (!byDate.has(event.date)) byDate.set(event.date, event);
-      for (const run of hareline.cancelledRuns) cancelled.set(run.date, run);
+      const rows = parseHarelineTable($, table);
+      events.push(...rows.events);
+      cancelledRuns.push(...rows.cancelledRuns);
     }
   }
+  // Reversed, so the first row listed for a date wins.
+  const hareline = new Map(events.toReversed().map((e) => [e.date, e]));
   // A date the hareline also lists as on isn't cancelled.
-  for (const date of byDate.keys()) cancelled.delete(date);
-  const live = details.filter((d) => !d.calledOff && !cancelled.has(d.event.date)).map((d) => d.event);
-  // A live detail block replaces any hareline row within two days of it (a
-  // "19+20th" weekend row vs. the write-up dated the 20th).
-  for (const event of live) {
-    for (const date of [...byDate.keys()]) {
-      if (Math.abs(Date.parse(date) - Date.parse(event.date)) <= 2 * DAY_MS) byDate.delete(date);
-    }
-  }
-  for (const event of live) byDate.set(event.date, event);
+  const cancelled = new Map(cancelledRuns.filter((r) => !hareline.has(r.date)).map((r) => [r.date, r]));
+  return { hareline, cancelled, details };
+}
+
+function withinTwoDays(a: string, b: string): boolean {
+  return Math.abs(Date.parse(a) - Date.parse(b)) <= 2 * DAY_MS;
+}
+
+/** Parse the whole rendered page. Exported for tests. */
+export function parseNurembergPage(
+  rendered: string,
+): { events: RawEventData[]; cancelledRuns: CancelledRun[]; tables: number } {
+  const $ = cheerio.load(rendered);
+  const tables = $("table").toArray();
+  const { hareline, cancelled, details } = readTables($, tables);
+
+  const live = new Map(details
+    .filter((d) => !d.calledOff && !cancelled.has(d.event.date))
+    .map((d) => [d.event.date, d.event]));
   // A called-off block takes only its own date off. Its run number and time
   // identify the run better than the hareline's bare date.
-  const liveBlocks = new Set(live.map((event) => event.date));
   for (const { event } of details) {
-    if (liveBlocks.has(event.date)) continue;
-    byDate.delete(event.date);
+    if (live.has(event.date)) continue;
+    hareline.delete(event.date);
     cancelled.set(event.date, callOff(event));
   }
+  // A live detail block replaces any hareline row within two days of it (a
+  // "19+20th" weekend row vs. the write-up dated the 20th).
+  const liveDates = [...live.keys()];
+  const rows = [...hareline.values()].filter((row) => !liveDates.some((date) => withinTwoDays(date, row.date)));
   return {
-    events: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    events: [...rows, ...live.values()].sort((a, b) => a.date.localeCompare(b.date)),
     cancelledRuns: [...cancelled.values()],
     tables: tables.length,
   };
