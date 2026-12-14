@@ -99,8 +99,19 @@ function venueOf(lines: string[]): string | undefined {
   return first && !PLACEHOLDERS.has(first.toLowerCase()) ? first : undefined;
 }
 
+interface DetailBlock {
+  event: RawEventData;
+  /** The block itself says the run is cancelled. */
+  calledOff: boolean;
+}
+
+/** "Cancelled" on its own or with a reason; "Cancelled Flights r*n" is a theme. */
+function saysCancelled(...texts: string[]): boolean {
+  return isMarkedCancelled([], texts);
+}
+
 /** A label/value detail table → event. Exported for tests. */
-export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): RawEventData | null {
+export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): DetailBlock | null {
   const fields = new Map<string, Cheerio<Element>>();
   table.find("tr").each((_i, tr) => {
     const cells = $(tr).find("td");
@@ -120,7 +131,11 @@ export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): RawEve
   const time = TIME_RE.exec(text("time"));
   const maps = text("google maps");
   const venueCell = fields.get("venue");
-  return {
+  // "#108 – CANCELLED", "#108 CANCELLED", "#108 – Snow r*n (CANCELLED)".
+  const afterNumber = number.replace(/^.*?#\d+/, "");
+  const calledOff = saysCancelled(afterNumber, text("hare"), text("venue"), text("time"))
+    || /\(cancell?ed\)$/i.test(number);
+  const event: RawEventData = {
     date,
     kennelTags: [KENNEL_TAG],
     runNumber: run ? Number.parseInt(run[1], 10) : undefined,
@@ -132,6 +147,7 @@ export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): RawEve
     description: text("description") || undefined,
     sourceUrl: PAGE_URL,
   };
+  return { event, calledOff };
 }
 
 function callOff(run: CancelledRun): CancelledRun {
@@ -152,7 +168,7 @@ export function parseHarelineTable(
     const hareLines = cellLines($, cells.eq(1));
     const location = clean(cells.eq(2).text());
     if (!date) return;
-    if (isMarkedCancelled([hareLines[0] ?? "", location], [])) {
+    if (saysCancelled(hareLines[0] ?? "", location)) {
       cancelledRuns.push(callOff({ date, kennelTags: [KENNEL_TAG] }));
       return;
     }
@@ -177,37 +193,41 @@ export function parseNurembergPage(
   const $ = cheerio.load(rendered);
   const byDate = new Map<string, RawEventData>();
   const cancelled = new Map<string, CancelledRun>();
-  const details: RawEventData[] = [];
+  const details: DetailBlock[] = [];
   const tables = $("table").toArray();
   for (const el of tables) {
     const table = $(el);
     const firstCell = clean(table.find("td, th").first().text()).toLowerCase();
     if (firstCell.startsWith("number")) {
-      const event = parseDetailTable($, table);
-      if (event) details.push(event);
+      const detail = parseDetailTable($, table);
+      if (detail) details.push(detail);
     } else if (firstCell === "date") {
       const hareline = parseHarelineTable($, table);
       for (const event of hareline.events) if (!byDate.has(event.date)) byDate.set(event.date, event);
       for (const run of hareline.cancelledRuns) cancelled.set(run.date, run);
     }
   }
-  // A detail block replaces any hareline row within two days of it (a "19+20th"
-  // weekend row vs. the write-up dated the 20th).
-  for (const event of details) {
+  // A date the hareline also lists as on isn't cancelled.
+  for (const date of byDate.keys()) cancelled.delete(date);
+  const live = details.filter((d) => !d.calledOff && !cancelled.has(d.event.date)).map((d) => d.event);
+  // A live detail block replaces any hareline row within two days of it (a
+  // "19+20th" weekend row vs. the write-up dated the 20th).
+  for (const event of live) {
     for (const date of [...byDate.keys()]) {
       if (Math.abs(Date.parse(date) - Date.parse(event.date)) <= 2 * DAY_MS) byDate.delete(date);
     }
   }
-  for (const event of details) {
-    const marked = isMarkedCancelled([event.title ?? "", event.hares ?? "", event.location ?? ""], []);
-    // The block's run number and time identify the run better than the bare date.
-    if (marked || cancelled.has(event.date)) cancelled.set(event.date, callOff(event));
-    else byDate.set(event.date, event);
+  for (const event of live) byDate.set(event.date, event);
+  // A called-off block takes only its own date off. Its run number and time
+  // identify the run better than the hareline's bare date.
+  const liveBlocks = new Set(live.map((event) => event.date));
+  for (const { event } of details) {
+    if (liveBlocks.has(event.date)) continue;
+    byDate.delete(event.date);
+    cancelled.set(event.date, callOff(event));
   }
   return {
-    events: [...byDate.values()]
-      .filter((e) => !cancelled.has(e.date))
-      .sort((a, b) => a.date.localeCompare(b.date)),
+    events: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
     cancelledRuns: [...cancelled.values()],
     tables: tables.length,
   };

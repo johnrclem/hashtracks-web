@@ -82,11 +82,12 @@ function isCancelled(cells: string[]): boolean {
 }
 
 /**
- * A meet on either page whose text opens with "Cancelled". Upcoming meets are
- * stored from the diary, which gives only a date.
+ * A meet on either page marked "Cancelled", alone or with a reason ("Cancelled
+ * flights party" is a theme). Upcoming meets are stored from the diary, which
+ * gives only a date.
  */
 function cancelledMeet(date: string, texts: string[], runNumber?: number): CancelledRun[] {
-  if (!isMarkedCancelled(texts, [])) return [];
+  if (!isMarkedCancelled([], texts)) return [];
   return [toCancelledRun({ date, kennelTags: [KENNEL_TAG], runNumber }, { ownPage: false, onlyRunThatDay: true })];
 }
 

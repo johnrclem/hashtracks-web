@@ -85,6 +85,43 @@ describe("parseNurembergPage", () => {
       expect(page.cancelledRuns).toEqual([{ ...off, title: "CANCELLED" }]);
     });
 
+    const row = (day: number, hare: string, place: string) =>
+      `<tr><td>January ${day}th, 2027</td><td>${hare}</td><td>${place}</td></tr>`;
+    const dates = (html: string) => {
+      const page = parseNurembergPage(html);
+      return [page.events.map((e) => e.date), page.cancelledRuns.map((r) => r.date)];
+    };
+
+    it.each(["#108 CANCELLED", "#108 - CANCELLED", "#108 – Snow r*n (CANCELLED)", "#108 – Cancelled due to snow"])(
+      "is cancelled when its number reads %s",
+      (number) => {
+        expect(dates(detail("Saturday 16th January 2027", "x").replace("#108 – x", number))).toEqual([[], ["2027-01-16"]]);
+      },
+    );
+
+    it("stays on when its theme or venue only starts with the word", () => {
+      const block = detail("Saturday 16th January 2027", "Cancelled Flights r*n")
+        .replace("</table>", "<tr><td>Venue:</td><td>Cancelled booking! New venue: Fürth</td></tr></table>");
+      expect(dates(block)).toEqual([["2027-01-16"], []]);
+    });
+
+    it("leaves a run moved to the next day on when the old block is called off", () => {
+      const moved = hareline(row(16, "Cancelled", "Cancelled"), row(17, "MFT", "Fürth"));
+      for (const title of ["Snow r*n", "CANCELLED"]) {
+        expect(dates(detail("Saturday 16th January 2027", title) + moved)).toEqual([["2027-01-17"], ["2027-01-16"]]);
+      }
+    });
+
+    it("stays on when the same date is listed again, as a row or as a block", () => {
+      expect(dates(hareline(row(16, "Cancelled", "Cancelled"), row(16, "MFT", "Fürth")))).toEqual([["2027-01-16"], []]);
+      const page = parseNurembergPage(
+        detail("Saturday 16th January 2027", "CANCELLED")
+        + detail("Saturday 16th January 2027", "New r*n").replace("#108", "#109"),
+      );
+      expect(page.events.map((e) => e.runNumber)).toEqual([109]);
+      expect(page.cancelledRuns).toEqual([]);
+    });
+
     it("stays on when only a neighbouring date is cancelled", () => {
       const page = parseNurembergPage(
         detail("Sunday 17th January 2027", "Snow r*n")

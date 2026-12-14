@@ -156,6 +156,10 @@ describe("cancelled meets", () => {
     expect(result.cancelledRuns).toEqual([off("2027-01-22", 88)]);
   });
 
+  it("doesn't report a theme that starts with the word", () => {
+    expect(parseDiary("<p>January 2027</p><p>22nd January – Cancelled flights party</p>").cancelledRuns).toEqual([]);
+  });
+
   it("doesn't report a meet the hareline lists as held", async () => {
     const page = (html: string) => ({ ok: true, html, structureHash: "h", fetchDurationMs: 1 }) as never;
     vi.mocked(fetchHTMLPage).mockImplementation(async (url) => page(
