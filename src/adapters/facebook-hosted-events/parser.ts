@@ -246,11 +246,7 @@ export function parseFacebookHostedEventsWithStats(
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
-      if (outcome.reason === "cancelled") {
-        // Read the bag as if the run were on, so its values match the stored event.
-        const on = projectBag({ ...bag, rich: { ...bag.rich!, is_canceled: false } }, resolveKennelTags, tz, titleStripRes);
-        if (on.kind === "event") cancelledRuns.push(toCancelledRun(on.event, { ownPage: true }));
-      }
+      if (outcome.reason === "cancelled") cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titleStripRes));
     }
   }
   return { events, filtered, cancelledRuns };
@@ -563,9 +559,20 @@ export function facebookEventToRawEvent(
   );
 }
 
+/** The run a cancelled bag calls off, read as if it were on so its values match the stored event. Empty when it makes no event. */
+function readCancelledBag(
+  bag: EventBag,
+  resolveKennelTags: KennelTagResolver,
+  timezone: string,
+  titleStripRes: RegExp[] = [],
+): CancelledRun[] {
+  const on = projectBag({ ...bag, rich: { ...bag.rich!, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
+  return on.kind === "event" ? [toCancelledRun(on.event, { ownPage: true })] : [];
+}
+
 type BagOutcome =
   | { kind: "event"; event: RawEventData }
-  | { kind: "rejected"; reason: FbBagRejectReason; cancelledRun?: CancelledRun };
+  | { kind: "rejected"; reason: FbBagRejectReason };
 
 // Title trailing-delimiter strip (#1557 Memphis): Page admins frequently
 // leave templated suffixes like " - " in the FB event name when the theme

@@ -34,6 +34,8 @@ function contradicts<T>(a: T | null | undefined, b: T | null | undefined): boole
  * 2. its run number in the same kennel, even under another page: the stored
  *    page can be another source's;
  * 3. start time, then title, as long as no more specific field disagrees.
+ * After the page, two hits at one step go on to the next: a title can tell apart
+ * two runs at the same start time.
  */
 function findStoredRun(
   run: ResolvedCancelledRun,
