@@ -91,6 +91,9 @@ export interface RawEventData {
    *  - single-row date-range events with no children (one-registration weekend
    *    campouts — MadisonH3 case)
    * Omit for single-day events. Stored as `Event.endDate` on the canonical row.
+   * When omitted, merge may guess it from the description (venue-weekend.ts).
+   * Send "" when the source says the event ends the day it starts: that stops
+   * the guess, and a full update clears the stored end date.
    */
   endDate?: string;
   /**
@@ -246,6 +249,7 @@ export interface ScrapeResult {
   diagnosticContext?: Record<string, unknown>; // Phase 3B: Per-adapter metadata
   aiRecovery?: AiRecoverySummary; // AI recovery results (populated by scrape pipeline)
   heldEvents?: HeldEvent[]; // Found but not published: identity signals disagree
+  cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events`
   /** Numbered all-day calendar entries dropped because the source doesn't read them. Unset: not checked. */
   skippedAllDayRuns?: SkippedAllDayRun[];
   sampleRows?: string[][]; // First 10 raw CSV rows from first tab (Google Sheets only — for AI column detection)
@@ -276,6 +280,25 @@ export interface SkippedAllDayRun {
   title: string;
   runNumber: number;
   kennelTag: string;
+}
+
+/**
+ * A run the source itself marks cancelled: a status field, or the word typed
+ * over the entry. Reconcile cancels the stored event even when this was the
+ * kennel's only upcoming run, which a missing row alone can't do
+ * (`hasNoUpcomingCoverage` in `pipeline/reconcile.ts`).
+ *
+ * Don't report an entry that is merely gone, or a run that is postponed: only a
+ * stated cancellation. The date alone doesn't identify a run, so fill in what
+ * the entry still says, with the same values an uncancelled row would carry.
+ */
+export interface CancelledRun
+  extends Pick<RawEventData, "date" | "kennelTags" | "startTime" | "runNumber" | "title"> {
+  /**
+   * The run's own page, as stored on its event. Leave it out when other runs
+   * share the URL (a hareline page, a feed) or when the source may change it.
+   */
+  sourceUrl?: string;
 }
 
 /**

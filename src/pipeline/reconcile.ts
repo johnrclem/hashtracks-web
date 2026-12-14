@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
-import type { RawEventData } from "@/adapters/types";
+import type { CancelledRun, RawEventData } from "@/adapters/types";
+import { findCancelledRuns } from "./cancelled-runs";
 import { resolveKennelTag } from "./kennel-resolver";
 import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
 
@@ -29,10 +30,26 @@ export interface ReconcileResult {
    */
   keptNoUpcomingRow: number;
   /**
+   * Sorted IDs of the kennels with a `keptNoUpcomingRow` event that is still
+   * upcoming. Health alerts on these. A kept run that has gone by is counted
+   * above but not here: it was probably held, so there is nothing to cancel.
+   */
+  keptUpcomingKennels: string[];
+  /**
+   * Sorted IDs of the kennels this scrape listed an upcoming run for: the only
+   * evidence that a kennel's upcoming list works, so what clears that alert.
+   */
+  upcomingListedKennels: string[];
+  /**
    * Number of orphaned events this scrape lists on another date (see
    * {@link findMovedRuns}). Present only when non-zero.
    */
   movedRuns?: number;
+  /**
+   * Number of missing events the source itself marks cancelled (see
+   * {@link findCancelledRuns}). Present only when non-zero.
+   */
+  markedCancelled?: number;
   /** Number of kennels actually in reconciliation scope. */
   kennelsInScope: number;
   /** Total number of kennels linked to this source (for partial-scrape detection). */
@@ -68,6 +85,13 @@ export interface ReconcileOptions {
    * it. Past runs outside the scrape's coverage stay protected.
    */
   allowMassCancel?: boolean;
+  /**
+   * Runs the source itself marks cancelled (`ScrapeResult.cancelledRuns`).
+   * Each is evidence for that one run, so {@link hasNoUpcomingCoverage} doesn't
+   * keep it. When the scrape listed no runs at all, the pass looks at these
+   * runs and nothing else, unless `allowMassCancel` is set.
+   */
+  cancelledRuns?: readonly CancelledRun[];
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -311,8 +335,15 @@ export function hasNoUpcomingCoverage(
 ): boolean {
   const latest = latestScrapedByKennel.get(event.kennelId);
   if (latest === undefined) return true;
-  return parseUtcNoonDate(latest) < now && latest < toIsoDateString(event.date);
+  return !isUpcomingRow(latest, now) && latest < toIsoDateString(event.date);
 }
+
+/** Whether a scraped row dated `dateKey` (YYYY-MM-DD) is upcoming; see {@link hasNoUpcomingCoverage}. */
+function isUpcomingRow(dateKey: string, now: Date): boolean {
+  return parseUtcNoonDate(dateKey) >= now;
+}
+
+const sortedUnique = (ids: string[]) => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 
 /** Scraped rows bucketed for reconcile; see {@link bucketScrapedRows}. */
 interface ScrapedBuckets {
@@ -383,6 +414,14 @@ function bucketScrapedRows(
   };
 }
 
+/** Resolve each cancelled run's primary kennel tag, as for a scraped row. */
+async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: string) {
+  return Promise.all(runs.map(async (run) => {
+    const { kennelId } = await resolveKennelTag(run.kennelTags.at(0) ?? "", sourceId);
+    return { ...run, kennelId };
+  }));
+}
+
 /**
  * After a successful scrape, detect canonical Events that are no longer
  * present in the source and mark them as CANCELLED.
@@ -401,7 +440,8 @@ function bucketScrapedRows(
  *   (`isPastOutsideCoverage`); `upcomingOnly` skips the past side entirely
  * - Belong to a kennel the scrape listed an upcoming run for, or are dated on
  *   or before its last listed run (`hasNoUpcomingCoverage`), unless the scrape
- *   lists the run on another date (`findMovedRuns`)
+ *   lists the run on another date (`findMovedRuns`) or the source marks it
+ *   cancelled (`findCancelledRuns`)
  *
  * A pass that would cancel too many events at once is blocked by the
  * mass-cancel circuit breaker (`shouldBlockMassCancel`).
@@ -415,13 +455,6 @@ export async function reconcileStaleEvents(
   upcomingOnly?: boolean,
   options?: ReconcileOptions,
 ): Promise<ReconcileResult> {
-  const emptyResult: ReconcileResult = {
-    cancelled: 0, cancelledEventIds: [],
-    candidatesExamined: 0, multiSourcePreserved: 0, pastOutsideCoverage: 0,
-    keptNoUpcomingRow: 0, kennelsInScope: 0, totalLinkedKennels: 0,
-    kennelsSuppressedForBadDate: [],
-  };
-
   // Resolve kennelId for every scraped event up front so we can bucket them by
   // (kennelId, date) slot below. Slot membership drives the orphan decision
   // after we query canonical candidates from the DB.
@@ -432,6 +465,17 @@ export async function reconcileStaleEvents(
     scrapedBySlot, earliestScrapedByKennel, latestScrapedByKennel, kennelsWithUnparseableDates,
   } =
     bucketScrapedRows(scrapedEvents, resolutions, sourceId);
+
+  const now = new Date();
+  const emptyResult: ReconcileResult = {
+    cancelled: 0, cancelledEventIds: [],
+    candidatesExamined: 0, multiSourcePreserved: 0, pastOutsideCoverage: 0,
+    keptNoUpcomingRow: 0, kennelsInScope: 0, totalLinkedKennels: 0,
+    kennelsSuppressedForBadDate: [], keptUpcomingKennels: [],
+    upcomingListedKennels: sortedUnique(
+      [...latestScrapedByKennel].filter(([, latest]) => isUpcomingRow(latest, now)).map(([id]) => id),
+    ),
+  };
 
   // Get all kennel IDs linked to this source
   const sourceKennels = await prisma.sourceKennel.findMany({
@@ -481,7 +525,6 @@ export async function reconcileStaleEvents(
 
   // `upcomingOnly` skips the past side entirely; still needed when a fetch
   // keeps one stray old row, which makes the gap after it look covered.
-  const now = new Date();
   const timeMin = upcomingOnly
     ? now
     : new Date(now.getTime() - days * 86_400_000);
@@ -577,7 +620,11 @@ export async function reconcileStaleEvents(
         slotCandidates.find((c) => !claimed.has(c.id) && predicate(c));
       let match: (typeof slotCandidates)[number] | undefined;
       if (scraped.sourceUrl) {
-        match = pick((c) => c.sourceUrl === scraped.sourceUrl);
+        // Runs can share a page (a hareline), so try the ones that agree on more first.
+        const onPage = (c: (typeof slotCandidates)[number]) => c.sourceUrl === scraped.sourceUrl;
+        match = pick((c) => onPage(c) && c.runNumber !== null && c.runNumber === scraped.runNumber)
+          ?? pick((c) => onPage(c) && c.startTime === scraped.startTime)
+          ?? pick(onPage);
       }
       if (!match && scraped.startTime) {
         match = pick((c) => c.startTime === scraped.startTime);
@@ -597,7 +644,14 @@ export async function reconcileStaleEvents(
   const cancellable = candidates.filter(
     (c) => !isPastOutsideCoverage(c, earliestScrapedByKennel, now),
   );
-  const orphaned = cancellable.filter((c) => !matchedCandidateIds.has(c.id));
+  const missing = cancellable.filter((c) => !matchedCandidateIds.has(c.id));
+  const markedCancelled = findCancelledRuns(
+    await resolveCancelledRuns(options?.cancelledRuns ?? [], sourceId), missing,
+  );
+  // An empty scrape says nothing about a run the source doesn't mark cancelled.
+  const markedOnly =
+    scrapedEvents.length === 0 && !!options?.cancelledRuns?.length && !options.allowMassCancel;
+  const orphaned = markedOnly ? missing.filter((c) => markedCancelled.has(c.id)) : missing;
 
   const baseDiag = {
     candidatesExamined: candidates.length,
@@ -605,6 +659,8 @@ export async function reconcileStaleEvents(
     kennelsInScope: linkedKennelIds.length,
     totalLinkedKennels: allLinkedKennelIds.length,
     kennelsSuppressedForBadDate: suppressedKennels,
+    ...(markedCancelled.size > 0 && { markedCancelled: markedCancelled.size }),
+    upcomingListedKennels: emptyResult.upcomingListedKennels,
   };
 
   if (orphaned.length === 0) {
@@ -643,15 +699,24 @@ export async function reconcileStaleEvents(
   );
   const removed = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
 
-  // Keep the runs this scrape gives no evidence about. A moved run is the
-  // exception: its new date is evidence.
-  const cancelledEventIds = removed
-    .filter((event) =>
-      options?.allowMassCancel
-      || moved.has(event.id)
-      || !hasNoUpcomingCoverage(event, latestScrapedByKennel, now))
-    .map((event) => event.id);
-  const keptNoUpcomingRow = removed.length - cancelledEventIds.length;
+  // Keep the runs this scrape gives no evidence about. A moved run is an
+  // exception (its new date is evidence), and so is one marked cancelled.
+  const cancelledEventIds: string[] = [];
+  const kept: typeof removed = [];
+  for (const event of removed) {
+    const noEvidence = !options?.allowMassCancel
+      && !moved.has(event.id)
+      && !markedCancelled.has(event.id)
+      && hasNoUpcomingCoverage(event, latestScrapedByKennel, now);
+    if (noEvidence) kept.push(event);
+    else cancelledEventIds.push(event.id);
+  }
+  const keptDiag = {
+    keptNoUpcomingRow: kept.length,
+    keptUpcomingKennels: sortedUnique(
+      kept.filter((event) => event.date >= now).map((event) => event.kennelId),
+    ),
+  };
 
   // Mass-cancel circuit breaker. The denominator is the candidates THIS source
   // backs (has RawEvents for), not every CONFIRMED event in the linked kennels:
@@ -672,7 +737,7 @@ export async function reconcileStaleEvents(
         cancelled: 0,
         cancelledEventIds: [],
         multiSourcePreserved: eventsWithOtherSources.size,
-        keptNoUpcomingRow,
+        ...keptDiag,
         ...baseDiag,
         ...movedDiag,
         massCancelBlocked: {
@@ -695,7 +760,7 @@ export async function reconcileStaleEvents(
     cancelled: cancelledEventIds.length,
     cancelledEventIds,
     multiSourcePreserved: eventsWithOtherSources.size,
-    keptNoUpcomingRow,
+    ...keptDiag,
     ...baseDiag,
     ...movedDiag,
   };

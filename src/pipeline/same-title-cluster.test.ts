@@ -191,7 +191,9 @@ describe("linkSameTitleConsecutiveClusters", () => {
     // Children update: parentEventId set
     const childrenUpdate = updates.find((u) => "id_in" in u.where);
     expect(childrenUpdate?.where.id_in).toEqual(["isc-2", "isc-3"]);
-    expect(childrenUpdate?.data).toMatchObject({ parentEventId: "isc-1", isSeriesParent: false });
+    // A day posted on its own may have had the weekend guess applied before it
+    // was linked (CH3 Anthrax 2026); the parent carries the range from here on.
+    expect(childrenUpdate?.data).toEqual({ parentEventId: "isc-1", isSeriesParent: false, endDate: null });
   });
 
   it("links BMPH3 per-day-suffix cluster via first-4-token key", async () => {

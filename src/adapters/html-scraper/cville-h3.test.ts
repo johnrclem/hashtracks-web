@@ -374,10 +374,10 @@ describe("parseTrailPost", () => {
   });
 
   it("reports a post whose title calls the trail off as cancelled, with its date (#3420)", () => {
-    expect(parseTrailPost(CANCELLED_686)).toEqual({ kind: "cancelled", date: "2025-09-04" });
+    expect(parseTrailPost(CANCELLED_686)).toEqual({ kind: "cancelled", date: "2025-09-04", runNumber: 686 });
     expect(
       parseTrailPost(post({ title: "CANCELLED!! CHHH Trail #690 Thursday 16 October", date: "2025-10-15T14:30:47-05:00", content: "<p>Date: 16 October 2025</p>" })),
-    ).toEqual({ kind: "cancelled", date: "2025-10-16" });
+    ).toEqual({ kind: "cancelled", date: "2025-10-16", runNumber: 690 });
     expect(parseTrailPost(post({ title: "CHHH Trail #721 not cancelled after all", content: "<p>Date: 3 Dec 2026</p>" })).kind).toBe("event");
   });
 
@@ -533,6 +533,7 @@ describe("CvilleH3Adapter.fetch", () => {
     const result = await new CvilleH3Adapter().fetch(source, { days: 1095 });
     expect(result.events.map((e) => e.date)).toEqual(["2026-12-20"]);
     expect(result.errors).toEqual([]);
+    expect(result.cancelledRuns).toEqual([{ date: "2026-12-22", kennelTags: result.events[0].kennelTags, runNumber: 722, title: "Boozy Lights Walk" }]);
   });
 
   it("keeps the posts and reports the error when the home page fails", async () => {

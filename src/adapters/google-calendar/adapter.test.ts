@@ -3257,6 +3257,46 @@ describe("buildRawEventFromGCalItem — skipPatterns", () => {
   });
 });
 
+// No Name H3 switched from timed entries to all-day ones at #793, so the kennel went dark.
+describe("No Name H3 all-day runs", () => {
+  const build = (summary: string, description = "The No Name hash runs every Thursday at 7:00pm. More detrails to cum...") =>
+    buildWithSeedConfig("No Name H3 Calendar", { summary, description, start: { date: "2026-12-31" }, status: "confirmed" });
+
+  it("admits a run at the kennel's gathering time", () => {
+    expect(build("N2H3 #806 - Don't Ask & Boner Spurs!")).toMatchObject({
+      date: "2026-12-31",
+      kennelTags: ["n2h3"],
+      runNumber: 806,
+      title: "N2H3 #806 - Don't Ask & Boner Spurs!",
+      startTime: "18:45",
+    });
+  });
+
+  it.each([
+    ["N2H3 #805 - Weiner Retreiver! (B-day trail!)", "N2H3 #805 - Weiner Retreiver!"],
+    ["N2H3 #792 Who: Prodigal Son of Dick Cheney (Squirt's Analversay Hash!)", "N2H3 #792 Who: Prodigal Son of Dick Cheney"],
+  ])("does not read the occasion in %j as the hare", (summary, title) => {
+    const event = build(summary);
+    expect(event?.title).toBe(title);
+    expect(event?.hares).toBeUndefined();
+  });
+
+  it("still reads a bracketed hare whose name ends in Trail", () => {
+    expect(build("N2H3 #820 - Spring Fling (Snail Trail)")?.hares).toBe("Snail Trail");
+  });
+
+  it.each([
+    ["N2H3 #804 - Squirts for Dick Chenny (with a little help from Cockjaw)", undefined],
+    ["N2H3 #789 - Darkstar! (Also..Cockjaw's B-Day Trail!)", "Who: Darkstar Porkestra"],
+  ])("keeps the whole title %j", (summary, description) => {
+    expect(build(summary, description)?.title).toBe(summary);
+  });
+
+  it.each(["N2H3 #809 - Hare Needed", "N2H3 #814 - No Name Analversary (Hare needed?)"])("skips %j", (summary) => {
+    expect(build(summary)).toBeNull();
+  });
+});
+
 // ── extractTitleFromDescription ──
 
 describe("extractTitleFromDescription", () => {
@@ -7329,6 +7369,54 @@ describe("isCancellationNotice (#3280, #3291)", () => {
   });
 });
 
+describe("GoogleCalendarAdapter — cancelled runs", () => {
+  const start = { dateTime: "2026-12-19T14:00:00-08:00" };
+  const link = "https://www.google.com/calendar/event?eid=abc123";
+  const config = {
+    defaultKennelTag: "sh3-wa",
+    kennelPatterns: [["Rain City|RCH3", "rch3-wa"]],
+  };
+  const fetchItems = async (items: object[], sourceConfig: object = config) => {
+    let result: Awaited<ReturnType<typeof RECOVERY_ADAPTER.fetch>> | undefined;
+    await withApiKey(async () => {
+      const spy = mockTwoCalls({ items }, { items: [] });
+      try {
+        result = await RECOVERY_ADAPTER.fetch(makeRecoverySource(sourceConfig), { days: 90 });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    return result!;
+  };
+
+  it("reports an entry retitled as cancelled, the only one listed, without an error", async () => {
+    const result = await fetchItems([
+      { id: "a", status: "confirmed", summary: "RCH3 (CANCELED)", start, htmlLink: link },
+    ]);
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual([]);
+    expect(result.cancelledRuns).toEqual([
+      { date: "2026-12-19", kennelTags: ["rch3-wa"], startTime: "14:00", sourceUrl: link },
+    ]);
+  });
+
+  it("still reports it when the new title no longer names a kennel", async () => {
+    const result = await fetchItems(
+      [{ id: "a", status: "confirmed", summary: "Cancelled", start, htmlLink: link }],
+      { ...config, strictKennelRouting: true },
+    );
+    expect(result.cancelledRuns).toEqual([expect.objectContaining({ kennelTags: [], sourceUrl: link })]);
+  });
+
+  it("doesn't report a deleted entry (Google's status \"cancelled\")", async () => {
+    const result = await fetchItems([
+      { id: "a", status: "cancelled", summary: "RCH3 #500", start, htmlLink: link },
+    ]);
+    expect(result.events).toEqual([]);
+    expect(result.cancelledRuns).toEqual([]);
+  });
+});
+
 describe("extractRunDescriptorTheme — vacant slot (#3297)", () => {
   it.each(["Run #2426 vacant", "Run #2427 - Vacant", "Run #2428 TBD"])("%j has no theme", (summary) => {
     expect(extractRunDescriptorTheme(summary)).toBe("");
@@ -7961,6 +8049,13 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
       [allDay("x", "SH3 871", "2027-01-17")],
     );
     expect(result.skippedAllDayRuns).toMatchObject([{ runNumber: 871 }]);
+  });
+
+  it("reports a cancelled numbered entry only when the source admits them", async () => {
+    const calendar = [allDay("x", "Hash #2280 - Cancelled", "2027-01-17")];
+
+    expect((await fetchWith({ includeNumberedAllDayEvents: true }, calendar)).cancelledRuns).toHaveLength(1);
+    expect((await fetchWith({}, calendar)).cancelledRuns).toEqual([]);
   });
 
   it("reports zero for a source that reads all-day entries", async () => {

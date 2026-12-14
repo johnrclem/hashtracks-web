@@ -33,6 +33,8 @@ All adapters implement `SourceAdapter` from `src/adapters/types.ts`. The `fetch(
 
 - **Partial fetches:** a multi-page adapter returns `pagination: { kennelPageFetchErrors, kennelPagesStopReason }` on `ScrapeResult`, and spreads the same object into `diagnosticContext` for ScrapeLog and the admin views. `scrape.ts` skips reconcile on a non-zero count or a non-empty reason, and reads only the typed field. Leave the reason `null` on a clean end. An adapter that fetches one page per kennel can also set `failedKennelSlugs`; if those account for every failure, reconcile narrows to the kennels that were read. Anything in `errors[]` still skips reconcile for the whole source.
 
+- **Cancelled runs:** a row the source marks cancelled (a status field, "CANCELLED" typed over the entry) stays out of `events` and goes into `ScrapeResult.cancelledRuns` through `toCancelledRun(row, { ownPage })` (`src/adapters/cancelled-run.ts`). Dropping it silently leaves the run on when it was the kennel's only upcoming one. Build the row as if the run were on: reconcile matches it to the stored event by its own page, else by run number, start time or title on that date, and never by the date alone. `ownPage: false` when runs share the URL (hareline page, `sourceUrlOverride`) or it can change (a Meetup series occurrence). Not for postponed runs, or rows that are only missing. Never add to `errors[]` for a cancelled row you can't read: that skips reconcile.
+
 ## Shared Utilities — Check Before Writing Similar Logic
 The codebase has accumulated several shared helpers that adapter authors keep reinventing. Before adding regex or parsing logic to a new adapter, search these:
 

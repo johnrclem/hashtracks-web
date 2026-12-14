@@ -300,39 +300,70 @@ export async function enrichFrankfurtDetails(
   return { enriched, errors };
 }
 
+interface JEMEventList {
+  events: RawEventData[];
+  /** Rows of events whose date isn't set yet. */
+  openDateRows: number;
+  /** Positions (from 1) of the rows that should have given an event but didn't. */
+  unreadRows: number[];
+}
+
+const emptyList = (): JEMEventList => ({ events: [], openDateRows: 0, unreadRows: [] });
+
 /**
- * Parse a page of JEM events (both upcoming and archive pages share this structure).
- * Returns an array of RawEventData.
+ * Whether JEM itself says the event has no date yet. Category pages list those
+ * too, with words ("Open date") where the date goes.
  */
+function isOpenDateRow($li: cheerio.Cheerio<AnyNode>): boolean {
+  const shownDate = $li.find(".jem_date-1").first().text().trim();
+  return shownDate !== "" && !/\d/.test(shownDate);
+}
+
+/** Read a page of JEM events (both upcoming and archive pages share this structure). */
+function readJEMEventList(
+  $: cheerio.CheerioAPI,
+  compiledPatterns: [RegExp, string][],
+  defaultKennelTag: string,
+  baseUrl: string,
+): JEMEventList {
+  const list = emptyList();
+
+  $("li.jem-event").each((i, el) => {
+    const $li = $(el);
+    const event = parseJEMEvent($li, $, compiledPatterns, defaultKennelTag, baseUrl);
+    if (event) list.events.push(event);
+    else if (isOpenDateRow($li)) list.openDateRows++;
+    // JEM's optional month headings share the row class.
+    else if ($li.find(".row-month").length === 0) list.unreadRows.push(i + 1);
+  });
+
+  return list;
+}
+
+/** Parse a page of JEM events into an array of RawEventData. */
 export function parseJEMEventList(
   html: string,
   compiledPatterns: [RegExp, string][],
   defaultKennelTag: string,
   baseUrl: string,
 ): RawEventData[] {
-  const $ = cheerio.load(html);
-  const events: RawEventData[] = [];
-
-  $("li.jem-event").each((_i, el) => {
-    const event = parseJEMEvent($(el), $, compiledPatterns, defaultKennelTag, baseUrl);
-    if (event) events.push(event);
-  });
-
-  return events;
+  return readJEMEventList(cheerio.load(html), compiledPatterns, defaultKennelTag, baseUrl).events;
 }
 
 /**
- * Why a page with no readable event isn't simply an empty calendar, or null when
- * it is. JEM prints its empty list in the row markup, as one plain
+ * Why the events read from a page aren't all it lists, or null when they are.
+ * JEM prints its empty list in the row markup, as one plain
  * `<li class="jem-event">Currently, no events are available.</li>` (the Full Moon
  * category, March to May 2026). Told apart by shape, so a change of site
  * language doesn't matter; a digit means it's a run whose markup changed.
  */
-function unreadableListReason($: cheerio.CheerioAPI): string | null {
+function unreadableListReason($: cheerio.CheerioAPI, unreadRows: number[]): string | null {
   const rows = $("li.jem-event");
   if (rows.length === 0) return "no event list found";
   if (rows.length === 1 && rows.find("a, [itemprop]").length === 0 && !/\d/.test(rows.text())) return null;
-  return `could not read any of its ${rows.length} event row(s)`;
+  if (unreadRows.length === 0) return null;
+  const positions = unreadRows.map((n) => `row ${n}`).join(", ");
+  return `could not read ${unreadRows.length} of its ${rows.length} event rows (${positions})`;
 }
 
 // ── Page fetch processing helper ──
@@ -346,7 +377,7 @@ function processPageFetch(
   errors: string[],
   errorDetails: ErrorDetails,
   parseErrors: ParseError[],
-): { events: RawEventData[]; structureHash?: string } {
+): JEMEventList {
   if (!page.ok) {
     errors.push(...page.result.errors);
     if (page.result.errorDetails?.fetch) {
@@ -355,17 +386,16 @@ function processPageFetch(
         ...page.result.errorDetails.fetch,
       ];
     }
-    return { events: [] };
+    return emptyList();
   }
 
   try {
-    const events = parseJEMEventList(page.html, compiledPatterns, defaultTag, baseUrl);
-    return { events, structureHash: page.structureHash };
+    return readJEMEventList(page.$, compiledPatterns, defaultTag, baseUrl);
   } catch (err) {
     const msg = `${section} parse error: ${err instanceof Error ? err.message : String(err)}`;
     errors.push(msg);
     parseErrors.push({ row: 0, section: section.toLowerCase(), error: msg });
-    return { events: [], structureHash: page.structureHash };
+    return emptyList();
   }
 }
 
@@ -416,9 +446,10 @@ export class FrankfurtHashAdapter implements SourceAdapter {
       baseUrl, allErrors, errorDetails, parseErrors,
     );
     // The archive rows keep the scrape non-empty, so nothing else would notice
-    // an upcoming page that stopped parsing (#3134).
-    if (upcomingPage.ok && upcoming.events.length === 0) {
-      const reason = unreadableListReason(upcomingPage.$);
+    // an upcoming page that stopped parsing (#3134). Reconcile would cancel the
+    // runs behind lost rows as soon as one other row still reads.
+    if (upcomingPage.ok) {
+      const reason = unreadableListReason(upcomingPage.$, upcoming.unreadRows);
       if (reason) {
         const msg = `Upcoming page: ${reason} (${source.url})`;
         allErrors.push(msg);
@@ -468,10 +499,11 @@ export class FrankfurtHashAdapter implements SourceAdapter {
     return {
       events: filteredEvents,
       errors: allErrors,
-      structureHash: upcoming.structureHash,
+      structureHash: upcomingPage.ok ? upcomingPage.structureHash : undefined,
       errorDetails: Object.keys(errorDetails).length > 0 ? errorDetails : undefined,
       diagnosticContext: {
         upcomingEventsParsed: upcoming.events.length,
+        upcomingOpenDateRows: upcoming.openDateRows,
         archiveEventsParsed: archive.events.length,
         archiveDeduped: archive.events.length - dedupedArchive.length,
         eventsAfterWindow: filteredEvents.length,

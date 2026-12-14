@@ -71,6 +71,7 @@ const TYPE_LABELS: Record<string, string> = {
   CONSECUTIVE_FAILURES: "Repeated Failures",
   UNMATCHED_TAGS: "New Tags",
   SOURCE_KENNEL_MISMATCH: "Kennel Mismatch",
+  UPCOMING_RUNS_UNLISTED: "No Upcoming Runs",
   ALL_DAY_RUNS_SKIPPED: "All-Day Runs Skipped",
 };
 

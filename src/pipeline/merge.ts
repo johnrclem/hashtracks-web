@@ -8,7 +8,7 @@ import { composeUtcStart } from "@/lib/timezone";
 import { isRecordNotFound, isUniqueConstraintViolation } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
-import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
+import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, isValidCoords, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
 import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
@@ -124,16 +124,17 @@ function sanitizeRawFields(event: RawEventData): void {
   // PR H (#1560 audit follow-up) — venue-weekend campout heuristic.
   // Run here so it generalizes across all adapters, not just Hash Rego.
   // Conditions:
-  //   - The adapter didn't already set endDate (don't override an explicit
+  //   - The adapter said nothing about the end (don't override an explicit
   //     date range from the source — e.g. Hash Rego's parser already runs
   //     this same heuristic, so its RawEventData arrives with endDate set
-  //     and this call is a no-op).
+  //     and this call is a no-op). "" is also an answer: Tidewater sends it
+  //     for an event that ends the day it starts.
   //   - This raw isn't an explicit series parent or child — the series
   //     logic in mergePipeline handles those endDates separately.
   //   - We have both a description and a date string to anchor on.
   // Surfaced 4 non-Hash-Rego A.2 audit findings (#1718): Hollyweird HapPy
   // Hour Brewfish/Tin Fish, RIH3 40th Analversary, KWH3 Anniversary 1993.
-  if (!event.endDate && !event.seriesId && !event.seriesParent && event.description && event.date) {
+  if (event.endDate === undefined && !event.seriesId && !event.seriesParent && event.description && event.date) {
     const detected = detectVenueWeekendEndDate(
       event.description,
       event.title ?? "",
@@ -1035,10 +1036,11 @@ async function resolveAndGuardKennel(
 
 /**
  * Extract lat/lng from a raw event, preferring explicit coords then parsing the locationUrl.
+ * Explicit coords that are no real point (Meetup's 0,0) count as missing.
  * Returns an empty object if no coordinates can be determined.
  */
 function extractRawCoords(event: RawEventData): { latitude?: number; longitude?: number } {
-  if (event.latitude != null && event.longitude != null) {
+  if (event.latitude != null && event.longitude != null && isValidCoords(event.latitude, event.longitude)) {
     return { latitude: event.latitude, longitude: event.longitude };
   }
   if (event.locationUrl) {
@@ -2289,10 +2291,18 @@ async function upsertCanonicalEvent(
     // `existingEvent.date` may not be a Date instance under some test
     // mocks — guard with `instanceof` and fall back to the incoming
     // event.date string. Gemini robustness note.
+    //
+    // A series child never stores an end date: the parent carries the range, and
+    // the child's text describes the whole weekend, so a guess from it is wrong.
+    // Check the stored row: a source that knows no series updates these rows too.
+    // `seriesParent` wins, since that raw is about to become the parent.
+    const isSeriesChild = existingEvent.parentEventId != null && !event.seriesParent;
+    const rawEndDate = isSeriesChild ? null : event.endDate;
     let canonicalFallbackEndDate: string | null = null;
     if (
+      !isSeriesChild &&
       existingEvent.endDate == null &&
-      !event.endDate &&
+      event.endDate === undefined &&
       existingEvent.description
     ) {
       const dateStr = existingEvent.date instanceof Date
@@ -2462,7 +2472,7 @@ async function upsertCanonicalEvent(
           // When the raw is silent (`undefined`) but the canonical-description
           // fallback inferred a date (PR H.7 — Oregon HHH same-source rescrape),
           // promote that here so the IF branch doesn't leave endDate stale.
-          ...resolveEndDateUpdate(event.endDate, canonicalFallbackEndDate),
+          ...resolveEndDateUpdate(rawEndDate, canonicalFallbackEndDate),
           // Cross-window fuzzy match (#990) physically moves the row from
           // its old `date` bucket to the incoming source's date, so display
           // paths that compose `date + startTime + timezone` render the
@@ -2712,8 +2722,8 @@ async function upsertCanonicalEvent(
       }
       // endDate (#1560) — lower-trust source can promote a single-day canonical
       // to multi-day when the higher-trust source omitted the range entirely.
-      if (existingEvent.endDate == null && event.endDate) {
-        enrichData.endDate = parseUtcNoonDate(event.endDate);
+      if (existingEvent.endDate == null && rawEndDate) {
+        enrichData.endDate = parseUtcNoonDate(rawEndDate);
       }
       // endDate fallback (PR H.7) — see `canonicalFallbackEndDate` computed
       // before the trust branch. Use the precomputed value so both branches
@@ -2857,9 +2867,19 @@ async function upsertCanonicalEvent(
  * canonical-Event resolution in `processRawEvents`. `eventId` is the target
  * canonical Event the raw resolved into. `isExplicitParent` is the
  * `RawEventData.seriesParent` flag — `true` on the SFH3-style umbrella raw
- * that adapters explicitly designate as the series parent (#1560).
+ * that adapters explicitly designate as the series parent (#1560). `endDate`
+ * is the range that parent raw states.
  */
-type SeriesMember = { eventId: string; isExplicitParent: boolean };
+type SeriesMember = { eventId: string; isExplicitParent: boolean; endDate?: string | null };
+
+/** Record that `event` resolved to `eventId` as a day of its series, if it has one. */
+function addSeriesMember(seriesGroups: Map<string, SeriesMember[]>, event: RawEventData, eventId: string): void {
+  if (!event.seriesId) return;
+  const isExplicitParent = event.seriesParent === true;
+  const group = seriesGroups.get(event.seriesId) ?? [];
+  group.push({ eventId, isExplicitParent, endDate: isExplicitParent ? event.endDate : null });
+  seriesGroups.set(event.seriesId, group);
+}
 
 /** Row shape returned from the series-link prefetch. */
 type SeriesLinkRow = {
@@ -2880,6 +2900,7 @@ function dedupeSeriesMembers(members: SeriesMember[]): SeriesMember[] {
     byEventId.set(m.eventId, {
       eventId: m.eventId,
       isExplicitParent: (prior?.isExplicitParent ?? false) || m.isExplicitParent,
+      endDate: prior?.endDate || m.endDate,
     });
   }
   return [...byEventId.values()];
@@ -2905,20 +2926,30 @@ function pickSeriesParentRow(
  * updateMany clears `isSeriesParent` on every demoted row — an Event that
  * was a series parent in a prior scrape and is now being linked as a
  * child must lose the UI's tent-glyph / "+ N trails" treatment (Gemini
- * review #2).
+ * review #2). It clears `endDate` for the same reason: only the parent
+ * carries the range.
  */
 async function writeSeriesLinks(
   parentId: string,
+  parentEndDate: string | null | undefined,
   childIds: string[],
 ): Promise<void> {
   await prisma.event.update({
     where: { id: parentId },
     data: { isSeriesParent: true, parentEventId: null },
   });
+  // A child that becomes the parent again needs its range back, and an unchanged
+  // raw never reaches the upsert. A stored range may come from a higher-trust source.
+  if (parentEndDate) {
+    await prisma.event.updateMany({
+      where: { id: parentId, endDate: null },
+      data: { endDate: parseUtcNoonDate(parentEndDate) },
+    });
+  }
   if (childIds.length > 0) {
     await prisma.event.updateMany({
       where: { id: { in: childIds } },
-      data: { parentEventId: parentId, isSeriesParent: false },
+      data: { parentEventId: parentId, isSeriesParent: false, endDate: null },
     });
   }
 }
@@ -2983,11 +3014,11 @@ async function linkOneSeries(members: SeriesMember[]): Promise<void> {
   if (unique.length === 1) {
     const sole = unique[0];
     if (!sole.isExplicitParent) return;
-    await writeSeriesLinks(sole.eventId, []);
+    await writeSeriesLinks(sole.eventId, sole.endDate, []);
     return;
   }
 
-  const seriesEvents = await prisma.event.findMany({
+  const rows = await prisma.event.findMany({
     where: { id: { in: unique.map(m => m.eventId) } },
     // Compound order: dates can tie when an umbrella + a same-day child
     // both fall on the same day (SFH3 Bay 2 Blackout). `id` is
@@ -2998,11 +3029,21 @@ async function linkOneSeries(members: SeriesMember[]): Promise<void> {
     // adminCancelledAt selected so the cascade honors the admin lock.
     select: { id: true, status: true, adminCancelledAt: true },
   });
+
+  // An admin who cancels one event of a series cancels only that one. So its
+  // umbrella takes no days, since a day is listed only through its parent's card,
+  // and its cancelled days don't count towards cancelling the live ones below.
+  const adminCancelled = new Set(
+    rows.filter(e => e.status === "CANCELLED" && e.adminCancelledAt != null).map(e => e.id),
+  );
+  if (unique.some(m => m.isExplicitParent && adminCancelled.has(m.eventId))) return;
+  const seriesEvents = rows.filter(e => !adminCancelled.has(e.id));
   if (seriesEvents.length < 2) return;
 
   const parentRow = pickSeriesParentRow(unique, seriesEvents);
   const childIds = seriesEvents.filter(e => e.id !== parentRow.id).map(e => e.id);
-  await writeSeriesLinks(parentRow.id, childIds);
+  const parentEndDate = unique.find(m => m.eventId === parentRow.id)?.endDate;
+  await writeSeriesLinks(parentRow.id, parentEndDate, childIds);
   await cascadeSeriesCancellation(parentRow, seriesEvents);
 }
 
@@ -4183,22 +4224,14 @@ export async function processRawEvents(
         // Honor seriesParent/seriesId even on duplicate-fingerprint replays so
         // a re-scrape of the same series still gets relinked (idempotent — the
         // explicit-parent merge is "any true → true").
-        if (dupResult && event.seriesId) {
-          const group = seriesGroups.get(event.seriesId) ?? [];
-          group.push({ eventId: dupResult, isExplicitParent: event.seriesParent === true });
-          seriesGroups.set(event.seriesId, group);
-        }
+        if (dupResult) addSeriesMember(seriesGroups, event, dupResult);
         continue;
       }
 
       const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
       if (targetEventId) ctx.eventsWrittenInBatch.add(targetEventId);
 
-      if (targetEventId && event.seriesId) {
-        const group = seriesGroups.get(event.seriesId) ?? [];
-        group.push({ eventId: targetEventId, isExplicitParent: event.seriesParent === true });
-        seriesGroups.set(event.seriesId, group);
-      }
+      if (targetEventId) addSeriesMember(seriesGroups, event, targetEventId);
     } catch (err) {
       recordMergeError(event, err, result, fingerprint);
     }

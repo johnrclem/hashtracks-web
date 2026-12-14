@@ -24,7 +24,8 @@
  * See `parser.test.ts` for behavioral specification.
  */
 
-import type { RawEventData } from "../types";
+import type { CancelledRun, RawEventData } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
 import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
@@ -168,6 +169,8 @@ export interface ParseFacebookResult {
    * diagnosticContext without branching on undefined keys.
    */
   filtered: Record<FbBagRejectReason, number>;
+  /** The bags Facebook marks `is_canceled`, for `ScrapeResult.cancelledRuns`. */
+  cancelledRuns: CancelledRun[];
 }
 
 function emptyFilteredCounts(): Record<FbBagRejectReason, number> {
@@ -235,6 +238,7 @@ export function parseFacebookHostedEventsWithStats(
   }
 
   const events: RawEventData[] = [];
+  const cancelledRuns: CancelledRun[] = [];
   const filtered = emptyFilteredCounts();
   for (const bag of byId.values()) {
     const outcome = projectBag(bag, resolveKennelTags, tz, titleStripRes);
@@ -242,9 +246,10 @@ export function parseFacebookHostedEventsWithStats(
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
+      cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titleStripRes));
     }
   }
-  return { events, filtered };
+  return { events, filtered, cancelledRuns };
 }
 
 interface EventBag {
@@ -552,6 +557,18 @@ export function facebookEventToRawEvent(
     kennelTag,
     timezone,
   );
+}
+
+/** The run a cancelled bag calls off, read as if it were on so its values match the stored event. Empty for any other bag. */
+function readCancelledBag(
+  bag: EventBag,
+  resolveKennelTags: KennelTagResolver,
+  timezone: string,
+  titleStripRes: RegExp[] = [],
+): CancelledRun[] {
+  if (bag.rich?.is_canceled !== true) return [];
+  const on = projectBag({ ...bag, rich: { ...bag.rich, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
+  return on.kind === "event" ? [toCancelledRun(on.event, { ownPage: true })] : [];
 }
 
 type BagOutcome =

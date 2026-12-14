@@ -199,6 +199,66 @@ describe("BaselHashAdapter.fetch", () => {
     const result = await new BaselHashAdapter().fetch(source(), { days: 365 });
     expect(result.errors).toEqual([]);
     expect(result.events.length).toBe(3);
+    expect(result.diagnosticContext?.rssError).toContain("boom");
+  });
+
+  // The list fixture ends at run 396; run 397 has no venue yet, so only the feed has it.
+  describe("RSS items", () => {
+    const item = (title: string, link: string) =>
+      `<item><title>${title}</title><link>${link}</link></item>`;
+    const run = (title: string, n: number) =>
+      item(title, `http://basel.harrier.eu.org/?src=rss&amp;run=${n}`);
+    const NEXT = run("Run #397: December 13th 2026", 397);
+    // The feed carried this next to the run in 2007.
+    const NASH_HASH = item("Swiss Nash Hash 2007", "http://www.harrier.eu.org/snh2007/?src=bsh3-rss");
+
+    async function scrape(items: string) {
+      route({
+        "https://basel.harrier.eu.org/hareline.php": HARELINE,
+        "https://basel.harrier.eu.org/rss.php": `<rss><channel><title>BSH3</title>${items}</channel></rss>`,
+        "https://basel.harrier.eu.org/runs.php?run=394": RUN_396,
+        "https://basel.harrier.eu.org/runs.php?run=395": RUN_396,
+        "https://basel.harrier.eu.org/runs.php?run=396": RUN_396,
+        "https://basel.harrier.eu.org/runs.php?run=397": RUN_397,
+      });
+      return new BaselHashAdapter().fetch(source(), { days: 365 });
+    }
+    const runNumbers = (result: Awaited<ReturnType<typeof scrape>>) =>
+      result.events.map((e) => e.runNumber).sort();
+
+    it.each([
+      // The feed's own format until 2007.
+      ["a run whose date it can't read", run("Run #397: 2026-12-13", 397), "Run #397: 2026-12-13"],
+      ["a run named only by its link, next to an announcement", NASH_HASH + run("Next hash: 13 December", 397), "Next hash: 13 December"],
+      ["a feed that names no run", NASH_HASH, "Swiss Nash Hash 2007"],
+    ])("reports %s, and still returns the listed runs", async (_name, items, title) => {
+      const result = await scrape(items);
+      expect(result.errors).toEqual([expect.stringContaining(`RSS feed: could not read the next run from "${title}"`)]);
+      // Exactly these keys: a rawText would send it to AI recovery, which clears the error.
+      expect(result.errorDetails?.parse).toEqual([{ row: 0, section: "rss", error: result.errors[0] }]);
+      expect(runNumbers(result)).toEqual([394, 395, 396]);
+    });
+
+    it("accepts an announcement next to the run", async () => {
+      const result = await scrape(NASH_HASH + NEXT);
+      expect(result.errors).toEqual([]);
+      expect(result.errorDetails).toBeUndefined();
+      expect(runNumbers(result)).toEqual([394, 395, 396, 397]);
+      expect(result.diagnosticContext?.rssSkipped).toEqual(["Swiss Nash Hash 2007"]);
+    });
+
+    it("accepts an unreadable title for a run the list already has", async () => {
+      const result = await scrape(run("Run #396: 2026-11-15", 396));
+      expect(result.errors).toEqual([]);
+      expect(runNumbers(result)).toEqual([394, 395, 396]);
+      expect(result.diagnosticContext?.rssSkipped).toEqual(["Run #396: 2026-11-15"]);
+    });
+
+    it("records a feed without items, but doesn't report it", async () => {
+      const result = await scrape("");
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext?.rssItems).toBe(0);
+    });
   });
 
   it("fails loud when the list collapses", async () => {

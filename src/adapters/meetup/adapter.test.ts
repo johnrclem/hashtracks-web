@@ -413,6 +413,43 @@ describe("MeetupAdapter", () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0].title).toMatch(/Snow Melt/);
     expect(result.diagnosticContext?.cancelledSkipped).toBe(1);
+    expect(result.cancelledRuns?.map((r) => r.title)).toEqual([expect.stringMatching(/SOUP Cook off/)]);
+  });
+
+  it("reports a cancelled run that was the only one listed, without an error", async () => {
+    const url = "https://www.meetup.com/test-hash/events/313348941/";
+    mockHtmlResponse(buildMeetupHtml({
+      "Event:313348941": buildApolloEvent({ status: "CANCELLED", eventUrl: url }),
+      "Venue:123": VENUE_ENTRY,
+    }));
+
+    const result = await new MeetupAdapter().fetch(
+      makeSource({ groupUrlname: "test-hash", kennelTag: "NYCH3", extractRunNumber: true }),
+      { days: 365 },
+    );
+
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual([]);
+    expect(result.cancelledRuns).toEqual([{
+      date: dateDaysFromNow(DEFAULT_EVENT_DAYS),
+      kennelTags: ["NYCH3"],
+      startTime: "18:00",
+      runNumber: 42,
+      title: "Trail #42 — Central Park",
+      sourceUrl: url,
+    }]);
+  });
+
+  it("leaves the URL out for a cancelled occurrence of a series (its id, and so its URL, can change)", () => {
+    const { events, cancelledRuns } = apolloEventsToRawEvents(
+      [buildApolloEvent({ status: "CANCELLED", series: { description: "Every week" } }) as never],
+      {},
+      { groupUrlname: "test-hash", kennelTag: "NYCH3" },
+    );
+    expect(events).toEqual([]);
+    expect(cancelledRuns).toHaveLength(1);
+    expect(cancelledRuns[0]).toMatchObject({ startTime: "18:00", title: "Trail #42 — Central Park" });
+    expect(cancelledRuns[0]).not.toHaveProperty("sourceUrl");
   });
 
   it("filters out admin-notice posts (#1689 Narwhal H3)", async () => {
@@ -1473,6 +1510,16 @@ describe("dedupByDate", () => {
     const result = dedupByDate([customized, template] as never[]);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("313480174");
+  });
+
+  it("keeps a live template beside a cancelled one-off post, but not beside its own cancelled occurrence", () => {
+    const series = { __ref: "EventSeries:1" };
+    const template = { __typename: "Event", id: "fpchvtyjcfbsb", dateTime: "2026-03-14T11:00:00-04:00", series, status: "ACTIVE" };
+    const cancelled = { __typename: "Event", id: "313480174", dateTime: "2026-03-14T18:00:00-04:00", series: null, status: "CANCELLED" };
+
+    const ids = (second: object) => dedupByDate([template, second] as never[]).map((ev) => ev.id);
+    expect(ids(cancelled)).toEqual(["fpchvtyjcfbsb", "313480174"]);
+    expect(ids({ ...cancelled, series })).toEqual(["313480174"]);
   });
 
   it("keeps both customized occurrences when they share a date", () => {
@@ -2699,6 +2746,37 @@ describe("location from the description when Meetup has no venue (#3272)", () =>
       .toBe("Surf Inn, 3549 N Sharon Amity Rd, Charlotte, NC");
     expect(buildRawEventFromApollo({ ...base, id: "c", description: "Hare: Alice" }, state, "ch3-nc").location)
       .toBeUndefined();
+  });
+});
+
+// Meetup gives an online event a point of its own: Tuvalu for most, Tokyo or the group's
+// city for some. None of them is where a run meets.
+describe("Meetup's point for an online event", () => {
+  const state = {
+    "Venue:online": { __typename: "Venue", name: "Online event", address: "", city: "", state: "", lat: -8.521147, lng: 179.1962 },
+    "Venue:real": { __typename: "Venue", name: "Surf Inn", address: "3549 N Sharon Amity Rd", city: "Charlotte", state: "NC", lat: 35.2125, lng: -80.7617 },
+  };
+  const base = { __typename: "Event", id: "a", title: "Trail #1252", dateTime: "2026-10-31T14:00:00-04:00" };
+
+  it("is not taken as the run's pin", () => {
+    const raw = buildRawEventFromApollo({ ...base, venue: { __ref: "Venue:online" } }, state, "zh3");
+    expect(raw.location).toBe("Online event");
+    expect(raw.latitude).toBeUndefined();
+    expect(raw.longitude).toBeUndefined();
+  });
+
+  it("is not taken as the pin of a place named in the description", () => {
+    const raw = buildRawEventFromApollo(
+      { ...base, description: "Location: Reedy Creek Nature Center", venue: { __ref: "Venue:online" } }, state, "ch3-nc",
+    );
+    expect(raw.location).toBe("Reedy Creek Nature Center");
+    expect(raw.latitude).toBeUndefined();
+    expect(raw.longitude).toBeUndefined();
+  });
+
+  it("does not affect a real venue's point", () => {
+    const raw = buildRawEventFromApollo({ ...base, venue: { __ref: "Venue:real" } }, state, "ch3-nc");
+    expect(raw).toMatchObject({ latitude: 35.2125, longitude: -80.7617 });
   });
 });
 

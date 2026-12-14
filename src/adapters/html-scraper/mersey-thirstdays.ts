@@ -299,22 +299,27 @@ function countRunFields(run: ParsedMerseyRun): number {
   return n;
 }
 
+/** One run is one number on one date. */
+const runKey = (runNumber: number | null | undefined, date: string | undefined) => `${runNumber}|${date}`;
+
 /**
- * Drop duplicate run-number records, keeping the most detailed.
- * A clean sub-split shouldn't produce duplicates, but this guards against the
- * #1709 "duplicate run 602" symptom if the source ever repeats a run header.
+ * Drop repeated records of one run, keeping the most detailed.
+ * A clean sub-split shouldn't produce any, but this guards against the page
+ * listing a run twice. The same number on another date stays: 616 was both
+ * 17 December 2026 and 14 January 2027.
  */
-function dedupByRunNumber(runs: ParsedMerseyRun[]): ParsedMerseyRun[] {
-  const indexByRun = new Map<number, number>();
+function dedupRuns(runs: ParsedMerseyRun[]): ParsedMerseyRun[] {
+  const indexByRun = new Map<string, number>();
   const out: ParsedMerseyRun[] = [];
   for (const run of runs) {
     if (run.runNumber == null) {
       out.push(run);
       continue;
     }
-    const existingIdx = indexByRun.get(run.runNumber);
+    const key = runKey(run.runNumber, run.date);
+    const existingIdx = indexByRun.get(key);
     if (existingIdx === undefined) {
-      indexByRun.set(run.runNumber, out.length);
+      indexByRun.set(key, out.length);
       out.push(run);
     } else if (countRunFields(run) > countRunFields(out[existingIdx])) {
       out[existingIdx] = run;
@@ -341,7 +346,7 @@ export function parseMerseyNextRuns(text: string): ParsedMerseyRun[] {
     }
   }
 
-  return dedupByRunNumber(runs);
+  return dedupRuns(runs);
 }
 
 /** Labels printed under every run, whatever happens to its "Run NNN" header. */
@@ -558,6 +563,38 @@ function extractTrashFlashUrls(
   return result;
 }
 
+/**
+ * Give an upcoming run its own source URL when an earlier run has its number.
+ *
+ * Works around merge's date correction, which takes one number and one source URL
+ * on two dates within 30 days for a run whose date changed, and moves the earlier
+ * event to the later date. The fragment still opens the page. `eventLabel` would
+ * also keep them apart (Mijas 1999a/1999b), but shows as a badge and this site
+ * prints no letter. The fragment counts runs rather than naming the date, so a
+ * later run that really changes date is still moved, not duplicated.
+ *
+ * `readRuns` is every run on both pages, before the date-window filter, so the
+ * URL holds once the earlier run has moved to the past-runs page. If neither page
+ * gives the earlier run (past-runs failed to load, say), the later one gets the
+ * plain URL for that scrape. Merge matches a same-day event first, so nothing
+ * moves as long as an earlier scrape already created the later run's event.
+ */
+function separateRepeatedNumbers(
+  events: RawEventData[],
+  nextRunsUrl: string,
+  readRuns: ParsedMerseyRun[],
+): void {
+  for (const event of events) {
+    if (event.runNumber == null || event.sourceUrl !== nextRunsUrl) continue;
+    const earlierDates = new Set(readRuns
+      .filter((run) => run.runNumber === event.runNumber && run.date && run.date < event.date)
+      .map((run) => run.date));
+    if (earlierDates.size > 0) {
+      event.sourceUrl = `${nextRunsUrl}#run-${event.runNumber}-${earlierDates.size + 1}`;
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Adapter
 // ---------------------------------------------------------------------------
@@ -582,6 +619,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
     let structureHash: string | undefined;
     let nextRunsCount = 0;
     let pastRunsCount = 0;
+    const readRuns: ParsedMerseyRun[] = [];
 
     // --- Fetch and parse next-runs page ---
     const nextPage = await fetchHTMLPage(nextRunsUrl);
@@ -610,6 +648,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
 
         for (const run of runs) {
           if (!run.date) continue;
+          readRuns.push(run);
           const eventDate = new Date(run.date + "T12:00:00Z");
           if (eventDate < minDate || eventDate > maxDate) continue;
 
@@ -656,19 +695,18 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
           const text = htmlToMerseyText(html);
           const yearSections = splitByYearMarkers(text);
 
-          // Track run numbers already seen from next-runs page
-          const seenRunNumbers = new Set(
-            events.filter((e) => e.runNumber).map((e) => e.runNumber),
-          );
+          // Runs already read from the next-runs page
+          const seenRuns = new Set(events.map((e) => runKey(e.runNumber, e.date)));
 
           for (const [year, lines] of yearSections) {
             for (const line of lines) {
               try {
                 const run = parseMerseyPastRunLine(line, year);
                 if (!run || !run.date) continue;
+                readRuns.push(run);
 
                 // Skip if already have this run from next-runs page (richer data)
-                if (run.runNumber && seenRunNumbers.has(run.runNumber)) continue;
+                if (seenRuns.has(runKey(run.runNumber, run.date))) continue;
 
                 const eventDate = new Date(run.date + "T12:00:00Z");
                 if (eventDate < minDate || eventDate > maxDate) continue;
@@ -719,6 +757,8 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
         errors.push(...pastPage.result.errors);
       }
     }
+
+    separateRepeatedNumbers(events, nextRunsUrl, readRuns);
 
     const hasErrors = hasAnyErrors(errorDetails);
     return {

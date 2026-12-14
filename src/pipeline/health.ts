@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import type { SourceHealth, AlertType, AlertSeverity, Prisma } from "@/generated/prisma/client";
 import type { FieldFillRates } from "./fill-rates";
+import type { ReconcileResult } from "./reconcile";
 import { compareStructureHashes } from "./structure-hash";
 import type { HeldEvent, SkippedAllDayRun } from "@/adapters/types";
 import { MS_PER_DAY } from "@/adapters/utils";
@@ -58,6 +59,10 @@ interface AnalyzeInput {
   reconcileEvaluated?: boolean;
   /** Kennel IDs whose stale-event cancellation was suppressed because the adapter emitted unparseable dates. */
   reconcileSuppressedKennels?: string[];
+  /** Kennel IDs whose upcoming runs reconcile kept because the scrape listed no upcoming run for them. */
+  keptUpcomingKennels?: string[];
+  /** Kennel IDs the scrape did list an upcoming run for. */
+  upcomingListedKennels?: string[];
   /** SHA-256 of `Source.config` at scrape time. Used as a regime-boundary key — rolling-window baselines (#1115) only consider scrape rows whose hash matches this one (or is NULL during the migration backfill window). */
   currentConfigHash?: string;
   /** Optional manual baseline boundary (`Source.baselineResetAt`). Health checks ignore scrape rows older than this when computing rolling averages. Use after a code-led adapter improvement that doesn't change `Source.config`. */
@@ -88,6 +93,11 @@ const FAILURE_WINDOW_DAYS = 7;
 /** Failures in the window (counting this one) that raise an alert even when they are not consecutive. */
 const FAILURES_IN_WINDOW_TO_ALERT = 3;
 
+/** A source scheduled less often than daily gets no quick second look, so its checks don't wait for one. */
+function isInfrequent(input: AnalyzeInput): boolean {
+  return (input.scrapeIntervalMs ?? 0) > MS_PER_DAY;
+}
+
 /**
  * Alert if the current scrape failed AND the failure is not a one-off: the
  * previous scrape failed too, or this is the 3rd failure in 7 days. A single
@@ -105,8 +115,7 @@ function checkScrapeFailure(
   if (!input.scrapeFailed) return null;
   const leadingFailures = recentAll.findIndex((l) => l.status !== "FAILED");
   const previousFailed = recentAll.length > 0 && leadingFailures !== 0;
-  const infrequent = (input.scrapeIntervalMs ?? 0) > MS_PER_DAY;
-  if (!previousFailed && !infrequent && priorFailuresInWindow + 1 < FAILURES_IN_WINDOW_TO_ALERT) return null;
+  if (!previousFailed && !isInfrequent(input) && priorFailuresInWindow + 1 < FAILURES_IN_WINDOW_TO_ALERT) return null;
   return {
     type: "SCRAPE_FAILURE",
     severity: "WARNING",
@@ -447,14 +456,11 @@ function checkExcessiveCancellations(
   };
 }
 
-/** Alert when reconciliation suppressed stale-event cancellation due to unparseable dates. */
-async function checkReconcileSuppressed(
-  input: AnalyzeInput,
-): Promise<AlertCandidate | null> {
-  const kennelIds = input.reconcileSuppressedKennels ?? [];
-  if (kennelIds.length === 0) return null;
-
-  // ShortName enrichment is best-effort — a lookup failure must not fail the scrape.
+/**
+ * ShortNames for kennel IDs, in order. Best-effort: a failed lookup must not
+ * fail the scrape, so an ID without a name stands for itself.
+ */
+async function kennelLabels(kennelIds: string[], alertType: AlertType): Promise<string[]> {
   let shortNameById = new Map<string, string>();
   try {
     const kennels = await prisma.kennel.findMany({
@@ -464,10 +470,20 @@ async function checkReconcileSuppressed(
     shortNameById = new Map(kennels.map((k) => [k.id, k.shortName]));
   } catch (err) {
     console.warn(
-      `[health] RECONCILE_SUPPRESSED shortName lookup failed; falling back to raw IDs: ${String(err)}`,
+      `[health] ${alertType} shortName lookup failed; falling back to raw IDs: ${String(err)}`,
     );
   }
-  const labels = kennelIds.map((id) => shortNameById.get(id) ?? id);
+  return kennelIds.map((id) => shortNameById.get(id) ?? id);
+}
+
+/** Alert when reconciliation suppressed stale-event cancellation due to unparseable dates. */
+async function checkReconcileSuppressed(
+  input: AnalyzeInput,
+): Promise<AlertCandidate | null> {
+  const kennelIds = input.reconcileSuppressedKennels ?? [];
+  if (kennelIds.length === 0) return null;
+
+  const labels = await kennelLabels(kennelIds, "RECONCILE_SUPPRESSED");
   const suffix = kennelIds.length === 1 ? "" : "s";
 
   return {
@@ -478,6 +494,94 @@ async function checkReconcileSuppressed(
       `Stale-event cancellation skipped for ${labels.join(", ")} because the adapter emitted unparseable dates. ` +
       "Stale CONFIRMED events in these kennels will remain until the adapter returns valid dates — investigate the source/adapter parse path.",
     context: { kennelsSuppressed: kennelIds },
+  };
+}
+
+/** How many reconciled scrapes to search for the last one that says anything about a kennel. */
+const UNLISTED_LOOKBACK = 7;
+
+/**
+ * Those of `kennelIds` whose runs an earlier scrape also held, with none in
+ * between that listed an upcoming run for them. A scrape can reconcile and still
+ * leave a kennel out (its page failed, its dates didn't parse); that says
+ * nothing about its list, so look past it.
+ */
+async function heldBefore(kennelIds: string[], sourceId: string, scrapeLogId: string): Promise<string[]> {
+  const recent = await prisma.scrapeLog.findMany({
+    where: {
+      sourceId,
+      id: { not: scrapeLogId },
+      // Present on every reconciled scrape, zero included; absent when reconcile
+      // was skipped, which says nothing about any kennel.
+      diagnosticContext: { path: ["reconciliation", "keptNoUpcomingRow"], gte: 0 },
+    },
+    orderBy: { startedAt: "desc" },
+    take: UNLISTED_LOOKBACK,
+    select: { diagnosticContext: true },
+  });
+  const results = recent.map((log) =>
+    (log.diagnosticContext as { reconciliation?: Partial<ReconcileResult> } | null)?.reconciliation);
+  return kennelIds.filter((id) => {
+    const last = results.find(
+      (r) => r?.keptUpcomingKennels?.includes(id) || r?.upcomingListedKennels?.includes(id),
+    );
+    return last?.keptUpcomingKennels?.includes(id) ?? false;
+  });
+}
+
+/**
+ * Alert when the source has stopped listing upcoming runs for a kennel that
+ * still had some, so reconcile kept them (`hasNoUpcomingCoverage`). Either the
+ * upcoming page no longer parses (Amsterdam, #3134) or the runs were called off.
+ *
+ * Waits for two reconciled scrapes in a row to hold runs for the same kennel.
+ * Waiting costs nothing, since the runs stay listed, and a page that is empty
+ * for one scrape clears itself.
+ *
+ * An unresolved alert keeps naming a kennel until the source lists an upcoming
+ * run for it again. No held runs is not an all-clear: the last one may simply
+ * have gone by, or the kennel may have sat this reconcile out.
+ */
+async function checkUpcomingRunsUnlisted(
+  input: AnalyzeInput,
+  sourceId: string,
+  scrapeLogId: string,
+): Promise<AlertCandidate | null> {
+  const unresolved = await prisma.alert.findFirst({
+    where: { sourceId, type: "UPCOMING_RUNS_UNLISTED", status: { not: "RESOLVED" } },
+    select: { id: true, status: true, context: true },
+  });
+  const named = (unresolved?.context as { kennelIds?: string[] } | null | undefined)?.kennelIds ?? [];
+  const listed = new Set(input.upcomingListedKennels);
+
+  let held = input.keptUpcomingKennels ?? [];
+  if (held.length > 0 && !isInfrequent(input)) {
+    held = await heldBefore(held, sourceId, scrapeLogId);
+  }
+
+  const kennelIds = [...new Set([...named.filter((id) => !listed.has(id)), ...held])];
+  const kennels = kennelIds.length > 0 ? await kennelLabels(kennelIds, "UPCOMING_RUNS_UNLISTED") : [];
+  const context = { kennelIds, kennels };
+
+  // persistAlerts and autoResolveCleared leave a snoozed alert alone, so keep
+  // its kennels current here. Otherwise it reopens for one that has recovered,
+  // or without one that went missing during the snooze.
+  if (unresolved?.status === "SNOOZED") {
+    await prisma.alert.update({ where: { id: unresolved.id }, data: { context } });
+  }
+  if (kennelIds.length === 0) return null;
+
+  return {
+    type: "UPCOMING_RUNS_UNLISTED",
+    severity: "WARNING",
+    title: `No upcoming runs listed for ${kennelIds.length} kennel${kennelIds.length === 1 ? "" : "s"}`,
+    details:
+      `This source stopped listing upcoming runs for ${kennels.join(", ")} while HashTracks still had some, ` +
+      "so reconcile kept them instead of cancelling. Check the source's upcoming page. " +
+      "If it lists runs that aren't marked cancelled, the adapter has stopped reading them and needs a fix. " +
+      "If the runs were called off, cancel them at /admin/events and resolve this alert. " +
+      "It clears by itself only when the source lists an upcoming run for each kennel again.",
+    context,
   };
 }
 
@@ -564,7 +668,8 @@ function checkSkippedAllDayRuns(skipped: SkippedAllDayRun[]): AlertCandidate | n
 
 /**
  * Analyze scrape health using rolling-window comparison against recent scrape history.
- * Returns a health status and any alerts to create.
+ * Returns a health status and any alerts to create. Writes nothing itself, except
+ * the kennels on a snoozed UPCOMING_RUNS_UNLISTED alert (see checkUpcomingRunsUnlisted).
  */
 export async function analyzeHealth(
   sourceId: string,
@@ -717,7 +822,8 @@ export async function analyzeHealth(
   // reconcile (errors, partial coverage, zero events) proves nothing about
   // cancellations, so it must not auto-resolve an open alert — in particular an
   // open circuit-breaker alert would otherwise clear on the next failed scrape.
-  if (input.reconcileEvaluated) {
+  // A tripped breaker always counts, also in a pass over marked-cancelled runs only.
+  if (input.reconcileEvaluated || input.massCancelBlocked) {
     checkedTypes.add("EXCESSIVE_CANCELLATIONS");
     const cancellationAlert = checkExcessiveCancellations(input, recentSuccessful);
     if (cancellationAlert) alerts.push(cancellationAlert);
@@ -731,7 +837,15 @@ export async function analyzeHealth(
     if (reconcileAlert) alerts.push(reconcileAlert);
   }
 
-  // 10. Numbered all-day runs the source drops. A failed or partial fetch can't
+  // 10. Upcoming runs the source no longer lists. A tripped breaker raises its
+  // own alert for the same runs, so leave this one as it is.
+  if (input.reconcileEvaluated && !input.massCancelBlocked) {
+    checkedTypes.add("UPCOMING_RUNS_UNLISTED");
+    const unlistedAlert = await checkUpcomingRunsUnlisted(input, sourceId, scrapeLogId);
+    if (unlistedAlert) alerts.push(unlistedAlert);
+  }
+
+  // 11. Numbered all-day runs the source drops. A failed or partial fetch can't
   // show they are gone, so it must not clear an open alert.
   if (!input.scrapeFailed && input.skippedAllDayRuns) {
     checkedTypes.add("ALL_DAY_RUNS_SKIPPED");

@@ -10,8 +10,17 @@ const PINS = [
   // A search link with a numeric query is a pin (iCal resolveLocationUrl / normalizeLocMapUrl).
   "https://www.google.com/maps/search/?api=1&query=40.748,-73.985",
   "https://www.google.com/maps/search/?api=1&query=40.748%2C-73.985",
+  // Directions links: merge reads the destination, a place or plain coordinates.
+  "https://www.google.com/maps/dir//Sublette+Park,+St.+Louis,+MO/@38.5971,-90.4216,12z/data=!4m8!4m7!1m0!1m5!1m1!1s0x1:0x2!2m2!1d-90.2824!2d38.6075",
+  "https://www.google.com/maps/dir//Sublette+Park,+St.+Louis,+MO/data=!4m9!4m8!1m0!1m5!1m1!19sChIJ!2m2!1d-90.2824!2d38.6075!3e0",
+  "https://www.google.com/maps/dir//38.6733962,-90.3562148/@38.6322581,-90.390739,19220m/data=!3m1!1e3",
+  "https://www.google.com/maps/dir//38.6733962,-90.3562148?entry=ttu",
+  "https://www.google.com/maps/dir/Union+Station/38.6386,+-90.2849/data=!3m1!1e3",
+  "https://www.google.com/maps/dir/Sabre+Springs+Park/data=!4m7!4m6!1m5!1m4!1s0x1:0x2!8m2!3d32.9509019!4d-117.0961758",
 ];
 const NOT_PINS = [
+  // A directions link with only a map view names no place.
+  "https://www.google.com/maps/dir//Sublette+Park,+St.+Louis,+MO/@38.5971,-90.4216,12z",
   // Mickleover's sheet adapter (#3015): a search by venue text.
   "https://www.google.com/maps/search/?api=1&query=Chequers%20Inn%2C%20DE73%207JH",
   "https://www.google.com/maps/search/?api=1&query=The%20Furnace%2C%20DE1%203BX",
