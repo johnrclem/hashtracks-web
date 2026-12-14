@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun, SkippedAllDayRun } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
+import { trimEdgeChars, googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
@@ -1047,10 +1047,11 @@ export function extractLooseTimeFromDescription(description: string): string | u
     const rest = text.slice(label[0].length);
     const token = firstTimeToken(rest);
     if (!token) continue;
+    const found = LOOSE_TIME_RANGE_RE.exec(rest);
+    const range = found && found.index <= token.index ? found : undefined;
     // In "closed 6-7pm" the closing word sits before the range, not the token.
-    const range = LOOSE_TIME_RANGE_RE.exec(rest);
-    const timeIndex = range && range.index <= token.index ? range.index : token.index;
-    if (!followsClosingWord(rest.slice(0, timeIndex))) return readUnambiguousTime(rest, token);
+    if (followsClosingWord(rest.slice(0, range?.index ?? token.index))) continue;
+    return range ? readTimeRangeStart(range) : readUnambiguousTime(token);
   }
   for (const noon of description.matchAll(AT_NOON_RE)) {
     if (!followsClosingWord(description.slice(0, noon.index))) return "12:00";
@@ -1064,12 +1065,12 @@ export function extractLooseTimeFromDescription(description: string): string | u
  * alone: "Gather by 6:30pm" is a start.
  */
 function followsClosingWord(before: string): boolean {
-  const words = before.toLowerCase().split(/\s+/);
-  for (let i = words.length - 1; i >= 0; i--) {
-    const word = words[i].replace(/^\(/, "").replace(/:$/, "");
-    if (word && !CLOSING_FILLER_WORDS.has(word)) return CLOSING_WORDS.has(word);
-  }
-  return false;
+  const last = before
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word) => trimEdgeChars(word, "(:"))
+    .findLast((word) => word && !CLOSING_FILLER_WORDS.has(word));
+  return CLOSING_WORDS.has(last ?? "");
 }
 
 /** The first time token in `text` that does not continue a longer number ("Room 112am" has none). */
@@ -1107,9 +1108,7 @@ const CLOSING_FILLER_WORDS = new Set([
  * 13:00–23:59. A bare 1:00–11:59 ("When: Aug 21st 6:30 meet up") could be
  * either half of the day, so it returns undefined rather than guess.
  */
-function readUnambiguousTime(text: string, m: RegExpExecArray): string | undefined {
-  const range = LOOSE_TIME_RANGE_RE.exec(text);
-  if (range && range.index <= m.index) return readTimeRangeStart(range);
+function readUnambiguousTime(m: RegExpExecArray): string | undefined {
   if (m[3]) {
     const hour = Number.parseInt(m[1], 10);
     const min = m[2] ? Number.parseInt(m[2], 10) : 0;
