@@ -6744,6 +6744,52 @@ describe("same-sourceUrl date-correction dedup (#1613 / #1648)", () => {
     expect(phantomUpdate).toBeUndefined();
   });
 
+  describe("when the batch still lists the old date", () => {
+    // RS2H3 2863: 1 January and 7 January under one number and one sheet URL.
+    const URL = "https://example.com/hareline";
+    const OLD = { date: "2027-01-01", kennelTags: ["TestH3"], runNumber: 2863, sourceUrl: URL, hares: "Hopeless" };
+    const NEW = { ...OLD, date: "2027-01-07", hares: "BA" };
+
+    /** Merge the new row beside `others`, with the old date's event in the database. Was it moved? */
+    async function movesOldEvent(others: Partial<RawEventData>[], incoming: Partial<RawEventData> = NEW) {
+      vi.mocked(prisma.event.findFirst).mockImplementation((async (args: {
+        where: { date: { notIn?: Date[] } };
+      }) => {
+        const excluded = (args.where.date.notIn ?? []).map((d) => d.toISOString());
+        const old = buildCorrectionCandidate({ id: "evt_old", date: new Date("2027-01-01T12:00:00.000Z"), runNumber: 2863, sourceUrl: URL });
+        return excluded.includes("2027-01-01T12:00:00.000Z") ? null : old;
+      }) as never);
+      mockEventFindMany.mockResolvedValue([]);
+      mockEventCreate.mockResolvedValue(eventRow("evt_new"));
+      mockEventUpdate.mockResolvedValue(eventRow("evt_old"));
+      // The new date comes first, so the move would happen before the old row is read.
+      await processRawEvents("src_1", [buildRawEvent(incoming), ...others.map((o) => buildRawEvent(o))]);
+      return mockEventUpdate.mock.calls.some(([arg]) => {
+        const { where, data } = arg as { where: { id: string }; data: { date?: Date } };
+        return where.id === "evt_old" && data.date?.toISOString() === "2027-01-07T12:00:00.000Z";
+      });
+    }
+
+    it.each<[string, Partial<RawEventData>[]]>([
+      ["another hare", [OLD]],
+      ["no hare", [{ ...OLD, hares: undefined }]],
+      ["another page, where the run went once it was over", [{ ...OLD, sourceUrl: "https://example.com/past" }]],
+    ])("leaves the old event alone: listed with %s", async (_, others) => {
+      expect(await movesOldEvent(others)).toBe(false);
+    });
+
+    it.each<[string, Partial<RawEventData>[]]>([
+      ["isn't listed any more", []],
+      ["has a different number", [{ ...OLD, runNumber: 2862 }]],
+      ["belongs to another kennel", [{ ...OLD, kennelTags: ["OtherH3"] }]],
+      ["has another sub-run label", [{ ...OLD, eventLabel: "b" }]],
+      // Amsterdam 1486: "We Run Tomorrow" a day before the run, same hares.
+      ["has the same hares, so it is one run listed twice", [{ ...OLD, hares: " ba " }]],
+    ])("moves the old event when the old date %s", async (_, others) => {
+      expect(await movesOldEvent(others)).toBe(true);
+    });
+  });
+
   it("Mijas-shape: distinct eventLabel prevents collapse of two same-run-number sub-runs (#1848)", async () => {
     // 1999a (label "a") and 1999b (label "b") share a fixed hareline sourceUrl
     // and base runNumber 1999 on dates 7d apart. The probe must filter on the
