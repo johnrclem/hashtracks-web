@@ -65,7 +65,8 @@ const WEEKDAY_NAMES_SET: ReadonlySet<string> = new Set([
 
 /**
  * Short forms that are also words: "sun protection", "c'mon", "across the Mon".
- * They count only when capitalised and not right after "the" or an apostrophe.
+ * They count only when capitalised and not right after "the" or an apostrophe, so
+ * "Sun screen provided." still reads as Sunday.
  */
 const AMBIGUOUS_SHORT_FORMS: ReadonlySet<string> = new Set(["sun", "mon", "wed", "sat"]);
 
@@ -216,7 +217,7 @@ function addDays(date: Date, days: number): Date {
 /** Whether an ambiguous short form is written as a word: "the sun", "C'Mon". */
 function isOrdinaryWord(word: string, textBefore: string): boolean {
   if (!AMBIGUOUS_SHORT_FORMS.has(word.toLowerCase())) return false;
-  const isCapitalised = word[0] !== word[0].toLowerCase();
+  const isCapitalised = /^[A-Z]/.test(word);
   const before = textBefore.toLowerCase();
   return !isCapitalised || before === "the " || before.endsWith("'") || before.endsWith("’");
 }
