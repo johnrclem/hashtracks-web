@@ -64,7 +64,7 @@ const BARE_MAPS_RE = /\/maps\/place\/?$/i;
 // "Sept - 5 - Hymen", "Mar 2nd: Hymen", "November 2, Hymen", "MAR 2ND HYMEN" and
 // "7/6 - Hymen".
 const LIST_HEADING_RE = /^\W*(?:receding\s+)?hare\s?line\b/i;
-const LIST_MONTHS: Record<string, number> = { ...MONTHS, sept: 9 };
+const LIST_MONTHS = new Map(Object.entries({ ...MONTHS, sept: 9 }));
 // Not seen on the site yet: "Sat, Dec 19 - Hymen".
 const WEEKDAY_PREFIX_RE = /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?\s+/i;
 const MONTH_FIRST_RE = /^([a-z]+)\.?\s+(?:-\s+)?(\d{1,2})(?:st|nd|rd|th)?(?![a-z\d])/i;
@@ -128,9 +128,9 @@ function readLeadingDate(line: string) {
   const match = monthFirst ?? DAY_FIRST_RE.exec(text);
   if (!match) return null;
   const [name, day] = monthFirst ? [match[1], match[2]] : [match[2], match[1]];
-  const month = name.toLowerCase();
-  if (!Object.hasOwn(LIST_MONTHS, month)) return null;
-  return { month: LIST_MONTHS[month], day: Number(day), rest: text.slice(match[0].length), isNumeric: false };
+  const month = LIST_MONTHS.get(name.toLowerCase());
+  if (month === undefined) return null;
+  return { month, day: Number(day), rest: text.slice(match[0].length), isNumeric: false };
 }
 
 /** Read a Hareline row, or null for any other line, prose that opens with a date included. */
