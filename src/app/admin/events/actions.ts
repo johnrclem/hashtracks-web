@@ -8,6 +8,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
 import { appendAuditLog, type AuditAction, type AuditLogEntry } from "@/lib/misman/audit";
 import { DISPLAY_EVENT_WHERE } from "@/lib/event-filters";
+import { releaseBrokenSeries } from "@/pipeline/series-release";
 import {
   CANCELLATION_REASON_MIN,
   CANCELLATION_REASON_MAX,
@@ -446,6 +447,10 @@ export async function uncancelEvent(eventId: string): Promise<ActionResult<{ ken
  *    recancel for reason changes, which preserves the explicit audit-log
  *    shape and prevents accidental reason overwrite.
  *
+ * Cancelling a series parent does not cancel its days: each stays CONFIRMED and
+ * is listed on its own, and later scrapes won't attach it again while the lock
+ * holds. To call off a whole weekend, cancel each day.
+ *
  * Atomic: read + check + append + update happen inside a single transaction
  * with `SELECT ... FOR UPDATE` so a concurrent admin can't lose the audit
  * entry via read-modify-write race.
@@ -508,6 +513,11 @@ export async function adminCancelEvent(
         adminCancellationReason: trimmed,
         adminAuditLog: appendAuditLog(event.adminAuditLog, auditEntry),
       },
+    });
+
+    // This cancels one event, not the weekend: its days are listed on their own.
+    await releaseBrokenSeries(tx, {
+      id: { in: event.parentEventId ? [eventId, event.parentEventId] : [eventId] },
     });
 
     return {
