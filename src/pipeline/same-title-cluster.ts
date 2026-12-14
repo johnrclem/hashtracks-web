@@ -32,6 +32,12 @@
  *     the earliest event's title verbatim. PR K (title normalization)
  *     will handle synthetic umbrella names, possibly via AI per a user
  *     discussion in PR #1742.
+ *   - The shared words must include an event name. Ordinary consecutive runs
+ *     often share a title made only of the kennel's name, its town, a run
+ *     number and filler ("Glasgow H3 #2216", "Dead Whores", "HOBO H3
+ *     Presents"); those are never linked (`hasEventName`). Run numbers that
+ *     differ between days are NOT a signal: real weekends often number each
+ *     day.
  *   - Idempotent: clusters whose members are ALREADY linked (any member
  *     has `isSeriesParent=true` OR `parentEventId!=null`) skip cleanly.
  *
@@ -69,6 +75,61 @@ export function isNumberedRunOnlyTitle(title: string): boolean {
   return NUMBERED_RUN_ONLY_RE.test(title.trim());
 }
 
+/** Words that say "a hash run is happening" without saying which event. */
+const FILLER_WORDS = new Set(
+  (
+    "a an and at be for in of on or the to with your here " +
+    "h3 h4 hhh hash hashes house harriers run runs trail trails weekly monthly " +
+    "hare hares needed wanted required found volunteer presents number no " +
+    "tba tbc tbd announced confirmed " +
+    "monday tuesday wednesday thursday friday saturday sunday " +
+    "january february march april may june july august september october november december " +
+    "jan feb mar apr jun jul aug sep sept oct nov dec " +
+    // Words recurring runs are titled with ("Biweekly Run", "Happy Hour").
+    "biweekly regular upcoming upcumming hashy happy hour drinking practice " +
+    "1st 2nd 3rd 4th 5th"
+  ).split(" "),
+);
+
+/** Lower-case words of a string, with punctuation, symbols and emoji removed. */
+function words(text: string): string[] {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+export interface KennelNames {
+  shortName: string;
+  fullName: string;
+  kennelCode: string;
+  region: string;
+  aliases: ReadonlyArray<{ alias: string }>;
+}
+
+/** The Prisma `select` that yields a {@link KennelNames}. */
+export const KENNEL_NAMES_SELECT = {
+  shortName: true,
+  fullName: true,
+  kennelCode: true,
+  region: true,
+  aliases: { select: { alias: true } },
+} as const;
+
+/** Every word of a kennel's names and town: none of them names an event. */
+export function kennelNameWords(kennel: KennelNames): Set<string> {
+  const names = [kennel.shortName, kennel.fullName, kennel.kennelCode, kennel.region];
+  return new Set([...names, ...kennel.aliases.map((a) => a.alias)].flatMap(words));
+}
+
+/**
+ * True when the group key holds at least one word that names an event: not
+ * filler, not part of the kennel's name or town, and not a run number
+ * (including a "17xx" placeholder).
+ */
+export function hasEventName(key: string, kennelWords: ReadonlySet<string>): boolean {
+  return words(key).some(
+    (w) => !FILLER_WORDS.has(w) && !kennelWords.has(w) && !/^\d*x*$/.test(w),
+  );
+}
+
 /**
  * Group key for cluster matching = first 4 tokens of the normalized title.
  * Per-day suffixes ("Pub Crawl!", "Hangover Trail!") differ across days but
@@ -86,6 +147,15 @@ export function clusterGroupKey(normalizedTitle: string): string | null {
   // Same threshold the audit uses (PR G).
   if (key.length < 8) return null;
   return key;
+}
+
+/**
+ * The key a title can cluster on, before the kennel-name check
+ * ({@link hasEventName}); `null` when it never can.
+ */
+export function titleClusterKey(title: string): string | null {
+  if (isNumberedRunOnlyTitle(title)) return null;
+  return clusterGroupKey(normalizeTitleForCluster(title));
 }
 
 interface ClusterEvent {
@@ -154,6 +224,12 @@ interface LinkResult {
  * consecutive-day clusters and link them. Idempotent — a cluster whose
  * members are already linked is skipped.
  */
+interface Bucket {
+  kennelId: string;
+  key: string;
+  events: ClusterEvent[];
+}
+
 /**
  * Build the `(kennelId, clusterGroupKey)` → events map from a flat list
  * of upcoming canonical Events. Events with missing titles or
@@ -168,24 +244,42 @@ function bucketByClusterKey(
     isSeriesParent: boolean;
     parentEventId: string | null;
   }>,
-): Map<string, ClusterEvent[]> {
-  const buckets = new Map<string, ClusterEvent[]>();
+): Map<string, Bucket> {
+  const buckets = new Map<string, Bucket>();
   for (const e of events) {
-    if (!e.title || isNumberedRunOnlyTitle(e.title)) continue;
-    const key = clusterGroupKey(normalizeTitleForCluster(e.title));
+    if (!e.title) continue;
+    const key = titleClusterKey(e.title);
     if (!key) continue;
     const bucketKey = `${e.kennelId}::${key}`;
-    const arr = buckets.get(bucketKey) ?? [];
-    arr.push({
+    const bucket = buckets.get(bucketKey) ?? { kennelId: e.kennelId, key, events: [] };
+    bucket.events.push({
       id: e.id,
       date: e.date,
       title: e.title,
       isSeriesParent: e.isSeriesParent,
       parentEventId: e.parentEventId,
     });
-    buckets.set(bucketKey, arr);
+    buckets.set(bucketKey, bucket);
   }
   return buckets;
+}
+
+/**
+ * The buckets of two or more events whose key names an event. Kennel names are
+ * read only when some bucket could link.
+ */
+async function eventNamedBuckets(
+  prisma: PrismaClient,
+  buckets: Map<string, Bucket>,
+): Promise<Bucket[]> {
+  const candidates = [...buckets.values()].filter((b) => b.events.length >= 2);
+  if (candidates.length === 0) return [];
+  const kennels = await prisma.kennel.findMany({
+    where: { id: { in: [...new Set(candidates.map((b) => b.kennelId))] } },
+    select: { id: true, ...KENNEL_NAMES_SELECT },
+  });
+  const words = new Map(kennels.map((k) => [k.id, kennelNameWords(k)]));
+  return candidates.filter((b) => hasEventName(b.key, words.get(b.kennelId) ?? new Set()));
 }
 
 /**
@@ -257,8 +351,7 @@ export async function linkSameTitleConsecutiveClusters(
     orderBy: { date: "asc" },
   });
 
-  for (const bucket of bucketByClusterKey(events).values()) {
-    if (bucket.length < 2) continue;
+  for (const { events: bucket } of await eventNamedBuckets(prisma, bucketByClusterKey(events))) {
     const sorted = [...bucket].sort((a, b) => a.date.getTime() - b.date.getTime());
     // Split into per-weekend runs so an annual recurrence in the same window
     // doesn't disqualify the current weekend (Codex P2 on PR #1743).

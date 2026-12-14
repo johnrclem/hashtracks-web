@@ -75,6 +75,8 @@ const findEvents = vi.fn(async ({ where }: { where: Record<string, unknown> }) =
   return [...rows.values()].filter((r) => r.status !== "CANCELLED").map((r) => ({ ...r }));
 });
 const db = {
+  // The linker reads kennel names; these rows' titles carry an event name anyway.
+  kennel: { findMany: vi.fn(async () => []) },
   event: {
     findMany: findEvents,
     update: vi.fn(async ({ where, data }: { where: Where; data: Partial<Row> }) => apply(where, data)),

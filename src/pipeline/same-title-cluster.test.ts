@@ -7,6 +7,7 @@ import {
   isConsecutiveCluster,
   splitIntoConsecutiveRuns,
   linkSameTitleConsecutiveClusters,
+  type KennelNames,
 } from "./same-title-cluster";
 
 // ──────────────────────────────────────────────────────────────────────
@@ -122,11 +123,14 @@ describe("linkSameTitleConsecutiveClusters", () => {
   let mockEvents: EvShape[];
   let updates: Array<{ where: { id?: string; id_in?: string[] }; data: Record<string, unknown> }>;
   let mockPrisma: never;
+  let mockKennels: Array<KennelNames & { id: string }>;
 
   beforeEach(() => {
     mockEvents = [];
+    mockKennels = [];
     updates = [];
     mockPrisma = {
+      kennel: { findMany: vi.fn(async () => mockKennels) },
       event: {
         findMany: vi.fn(async () => mockEvents),
         // Prisma's batch-API calls (used inside `$transaction([...])`) capture
@@ -272,5 +276,70 @@ describe("linkSameTitleConsecutiveClusters", () => {
     expect(
       parentUpdates.map((u) => (u.where as { id: string }).id).sort((a, b) => a.localeCompare(b)),
     ).toEqual(["y26-1", "y27-1"]);
+  });
+
+  // Ordinary consecutive runs: the titles share only the kennel's name, its
+  // town, a run number or filler. Title shapes seen in prod, Dec 2026.
+  it.each([
+    ["Glasgow H3", "Glasgow Hash House Harriers", "Glasgow", "Glasgow H3 #2216", "Glasgow H3 #2217"],
+    ["Samurai H3", "Samurai Hash House Harriers", "Tokyo", "Samurai H3 #2667", "Samurai H3 #2669"],
+    ["ZH3", "Zurich Hash House Harriers", "Zurich", "ZH3 Hash # 17xx", "ZH3 Hash # 17xx"],
+    ["Surf City H3", "Surf City Hash House Harriers", "Santa Cruz, CA", "Surf City Hash", "Surf City Hash"],
+    ["DWH3", "Dead Whores Hash House Harriers", "Portland, OR", "Dead Whores", "Dead Whores"],
+    ["Blooming Fools H3", "Blooming Fools Hash House Harriers", "Bloomington, IN", "Blooming Fools H3 Trail", "Blooming Fools H3 Trail"],
+    ["Lune Valley H3", "Lune Valley Hash House Harriers", "Lancaster", "LVH3 #953: Lancaster", "LVH3 #954: Lancaster"],
+    ["HOBO H3", "HOBO Hash House Harriers", "Hampton Roads, VA", "HOBO H3 Presents", "HOBO H3 Presents"],
+    ["Kowloon H3", "Kowloon Hash House Harriers", "Hong Kong", "Kowloon H3 Weekly Run", "Kowloon H3 Weekly Run"],
+    ["FH3", "Frankfurt Hash House Harriers", "Frankfurt", "Frankfurt Hash House Harriers #2097", "Frankfurt Hash House Harriers #2098"],
+    ["BruH3", "Brussels Hash House Harriers", "Brussels", "BruH3 — December 12", "BruH3 — December 13"],
+    ["Seattle H3", "Seattle Hash House Harriers", "Seattle, WA", "Seattle H3 Hashy Hour", "Seattle H3 Hashy Hour"],
+  ])("does not fuse ordinary %s runs", async (shortName, fullName, region, first, second) => {
+    mockKennels = [
+      {
+        id: "kennel-1",
+        shortName,
+        fullName,
+        kennelCode: "code",
+        region,
+        aliases: [{ alias: "LVH3 Lancaster" }, { alias: "Zurich H3" }],
+      },
+    ];
+    mockEvents = [
+      ev({ date: new Date("2026-12-12T12:00:00Z"), title: first }),
+      ev({ date: new Date("2026-12-13T12:00:00Z"), title: second }),
+    ];
+    const result = await linkSameTitleConsecutiveClusters(mockPrisma, new Set(["kennel-1"]));
+    expect(result.clustersLinked).toBe(0);
+    expect(updates).toHaveLength(0);
+  });
+
+  // Real weekends must still link, including those with a run number per day.
+  it.each([
+    ["IndyScent H3", "NashHash26 USA Nash Hash – Naughty in Nature 2026 – Thursday Trail", "NashHash26 USA Nash Hash - Naughty in Nature 2026 - Friday Day Trail"],
+    ["Surf City H3", "Surf City Hash 1423 - Wharf to Barf Pre-Lube", "Surf City Hash 1424 - Wharf to Barf Pub Crawl"],
+    ["Memphis H3", "DEAD ELVIS 2026 PRE-LUBE DP!", "DEAD ELVIS 2026 PRE-LUBE BRUNCH!"],
+    ["BurlyH3", "Von Tramp H3 Ragnarök Pre Lube", "Von Tramp H3 Ragnarök"],
+    ["Lisbon H3", "Pan Iberian Hash Weekend", "Pan Iberian Hash Weekend"],
+    ["C2H3", "Run #2864 — Palace Hotel", "Run #2865 — Palace Hotel"],
+    ["Morgantown H3", "Ragnar Invasion: Let's Get Shiggy!", "Ragnar Invasion: Let's Get Shiggy!"],
+    ["Newcastle H3", "Newcastle H3 2000th Hash", "Newcastle H3 2000th Hash"],
+    ["O2H3", "WTFH3 Pre Red Dress Happy Hour", "WTFH3 Pre Red Dress Run Hash"],
+  ])("still links a %s event weekend", async (shortName, first, second) => {
+    mockKennels = [
+      {
+        id: "kennel-1",
+        shortName,
+        fullName: `${shortName} Hash House Harriers`,
+        kennelCode: "code",
+        region: "Santa Cruz, CA",
+        aliases: [],
+      },
+    ];
+    mockEvents = [
+      ev({ date: new Date("2026-12-12T12:00:00Z"), title: first }),
+      ev({ date: new Date("2026-12-13T12:00:00Z"), title: second }),
+    ];
+    const result = await linkSameTitleConsecutiveClusters(mockPrisma, new Set(["kennel-1"]));
+    expect(result.clustersLinked).toBe(1);
   });
 });
