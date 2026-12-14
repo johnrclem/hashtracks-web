@@ -301,6 +301,10 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     );
     expect(result.events).toHaveLength(0);
     expect(result.diagnosticContext?.totalBeforeFilter).toBe(1);
+    // Still reported as listed, so a move past the window is visible.
+    expect(result.listedOutsideWindow).toEqual([
+      { date: expect.stringMatching(/^2026-05-/), sourceUrl: expect.stringContaining("/events/") },
+    ]);
   });
 
   it("retries via the residential proxy on a non-2xx, then errors when the proxy also fails (#1939)", async () => {

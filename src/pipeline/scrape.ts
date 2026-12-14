@@ -6,6 +6,7 @@ import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { reconcileStaleEvents } from "./reconcile";
 import { releaseBrokenSeries } from "./series-release";
+import { rebuildDepartedListings } from "./departed-listings";
 import { resolveKennelTags } from "./kennel-resolver";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { computeFillRates } from "./fill-rates";
@@ -598,7 +599,27 @@ export async function scrapeSource(
       }
       const { cancelledEventIds: _, ...reconDiag } = reconciled;
       cancelledCount = reconciled.cancelled;
-      reconcileContext = reconDiag;
+      // Events reconcile keeps can still show a listing that has moved away. A
+      // tripped breaker means this listing can't be trusted. Non-blocking: merge
+      // and reconcile have already committed.
+      let departedRebuilt = 0;
+      if (fullReconcile && !massCancelBlocked) {
+        try {
+          departedRebuilt = await rebuildDepartedListings({
+            sourceId,
+            sourceType: source.type,
+            trustLevel: source.trustLevel,
+            scrapedEvents: scrapeResult.events,
+            listedOutsideWindow: scrapeResult.listedOutsideWindow,
+          });
+        } catch (err) {
+          console.error(
+            `[scrape] departed-listing rebuild failed for ${sourceId}:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+      reconcileContext = departedRebuilt > 0 ? { ...reconDiag, departedRebuilt } : reconDiag;
       if (reconciled.cancelled > 5) {
         console.warn(
           `[scrape] High cancellation count: ${reconciled.cancelled} events cancelled ` +

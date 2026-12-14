@@ -696,7 +696,7 @@ function startSourceRun(sourceId: string, linked: LinkedKennel[]): Map<string, K
  * using the per-batch cache. Linked kennels are already in it (startSourceRun);
  * any other kennel is read once.
  */
-async function resolveKennelData(kennelId: string, ctx: MergeContext): Promise<KennelCacheEntry> {
+async function resolveKennelData(kennelId: string, ctx: Pick<MergeContext, "kennelCache">): Promise<KennelCacheEntry> {
   let cached = ctx.kennelCache.get(kennelId);
   if (cached === undefined) {
     const kennel = await prisma.kennel.findUnique({ where: { id: kennelId }, select: KENNEL_DATA_SELECT });
@@ -1801,7 +1801,7 @@ async function buildNewEventData(
   kennelId: string,
   eventDate: Date,
   kennelData: KennelCacheEntry,
-  ctx: MergeContext,
+  ctx: Pick<MergeContext, "trustLevel" | "sourceType" | "shortUrlCache" | "geocodeCache">,
 ): Promise<EventCreateScalars> {
   const timezone = regionTimezone(kennelData.region);
   // Default to noon if no start time is provided, or composition fails
@@ -1823,6 +1823,41 @@ async function buildNewEventData(
     longitude: coords.longitude,
     locationCity,
   };
+}
+
+/**
+ * The content of an existing Event, built again from one row as if the Event
+ * were created from it: a field the row doesn't have comes back null. Stored
+ * coordinates are kept when the venue text is the same. Kennel, date and status
+ * are not part of it. Used by `departed-listings.ts`.
+ */
+export async function rebuiltEventData(args: {
+  kennelId: string;
+  row: RawEventData;
+  trustLevel: number;
+  sourceType: SourceType;
+  stored: { locationName: string | null; latitude: number | null; longitude: number | null };
+}) {
+  const { event } = prepareRowForMerge(args.row);
+  const ctx = {
+    trustLevel: args.trustLevel,
+    sourceType: args.sourceType,
+    kennelCache: new Map<string, KennelCacheEntry>(),
+    shortUrlCache: new Map(),
+    geocodeCache: createGeocodeCache(),
+  };
+  const kennelData = await resolveKennelData(args.kennelId, ctx);
+  applyKennelTitle(event, kennelData);
+  const { kennelId: _kennelId, date: _date, ...fields } = await buildNewEventData(
+    event, args.kennelId, parseUtcNoonDate(event.date), kennelData, ctx,
+  );
+  const sameVenue = args.stored.latitude != null && fields.locationName === args.stored.locationName;
+  const content = sameVenue
+    ? { ...fields, latitude: args.stored.latitude, longitude: args.stored.longitude }
+    : fields;
+  return Object.fromEntries(
+    Object.entries(content).map(([key, value]) => [key, value ?? null]),
+  ) as Prisma.EventUpdateInput;
 }
 
 /**

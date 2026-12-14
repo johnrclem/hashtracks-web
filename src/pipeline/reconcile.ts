@@ -367,7 +367,7 @@ interface ScrapedBuckets {
  * original slot-key mismatch this hardening prevents. A later successful
  * scrape will reconcile that kennel cleanly.
  */
-function bucketScrapedRows(
+export function bucketScrapedRows(
   scrapedEvents: RawEventData[],
   resolutions: readonly Awaited<ReturnType<typeof resolveKennelTag>>[],
   sourceId: string,
