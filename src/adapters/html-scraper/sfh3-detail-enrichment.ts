@@ -288,15 +288,20 @@ function applyDetailToEvent(event: EnrichableEvent, detail: SFH3Detail): boolean
   return touched;
 }
 
-/** Fetch one detail page; throws on non-2xx so Promise.allSettled records it as a failure. */
-async function fetchSFH3DetailPage(event: EnrichableEvent): Promise<{ html: string; event: EnrichableEvent }> {
-  const response = await safeFetch(event.sourceUrl, {
+/** Run pages already read this scrape, by URL, so linking and enrichment fetch each once. */
+export type SFH3PageCache = Map<string, SFH3Detail>;
+
+/** Fetch and parse one run page; throws on non-2xx or a page that isn't a run page. */
+async function fetchSFH3DetailPage(url: string): Promise<SFH3Detail> {
+  const response = await safeFetch(url, {
     headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)" },
   });
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status} for ${event.sourceUrl}`);
+    throw new Error(`HTTP ${response.status} for ${url}`);
   }
-  return { html: await response.text(), event };
+  const detail = parseSFH3DetailPage(await response.text());
+  if (!detail.isRunPage) throw new Error("not a run page (no When field or run title)");
+  return detail;
 }
 
 /** Capture `/events/{n}` and yield `sfh3-event-{n}` as a stable seriesId. */
@@ -317,18 +322,15 @@ const SFH3_UMBRELLA_ID_RE = /sfh3\.com\/events\/(\d+)/;
  * that can't be read leaves its run untagged for this scrape (merge never
  * unlinks) and is returned in `failures`.
  */
-type SFH3Umbrella = { event: RawEventData; seriesId: string };
-
 /** Find the `/events/N` umbrellas, mark each as series parent, and key them by N. */
-function collectSFH3Umbrellas(events: RawEventData[]): Map<number, SFH3Umbrella> {
-  const umbrellas = new Map<number, SFH3Umbrella>();
+function collectSFH3Umbrellas(events: RawEventData[]): Map<number, RawEventData> {
+  const umbrellas = new Map<number, RawEventData>();
   for (const event of events) {
     const m = event.sourceUrl ? SFH3_UMBRELLA_ID_RE.exec(event.sourceUrl) : null;
     if (!m) continue;
-    const seriesId = `sfh3-event-${m[1]}`;
-    event.seriesId = seriesId;
+    event.seriesId = `sfh3-event-${m[1]}`;
     event.seriesParent = true;
-    umbrellas.set(Number.parseInt(m[1], 10), { event, seriesId });
+    umbrellas.set(Number.parseInt(m[1], 10), event);
   }
   return umbrellas;
 }
@@ -339,23 +341,24 @@ function shiftIsoDate(date: string, days: number): string {
 }
 
 /** Whether a run dated `date` could belong to this umbrella, so its page is worth reading. */
-function isNearShortUmbrella({ event }: SFH3Umbrella, date: string): boolean {
-  const end = event.endDate ?? event.date;
-  return end < shiftIsoDate(event.date, MAX_SERIES_DAYS)
-    && date >= shiftIsoDate(event.date, -SERIES_PAD_DAYS)
+function isNearShortUmbrella(umbrella: RawEventData, date: string): boolean {
+  const end = umbrella.endDate ?? umbrella.date;
+  return end < shiftIsoDate(umbrella.date, MAX_SERIES_DAYS)
+    && date >= shiftIsoDate(umbrella.date, -SERIES_PAD_DAYS)
     && date <= shiftIsoDate(end, SERIES_PAD_DAYS);
 }
 
 export async function markSFH3SeriesMembership(
   events: RawEventData[],
+  cache?: SFH3PageCache,
 ): Promise<{ failures: SFH3EnrichFailure[] }> {
   const umbrellas = collectSFH3Umbrellas(events);
   const candidates = events
     .filter((e): e is EnrichableEvent => isSFH3RunUrl(e.sourceUrl))
     .filter((e) => [...umbrellas.values()].some((u) => isNearShortUmbrella(u, e.date)));
 
-  const { pages, failures } = await fetchSFH3RunPages(candidates);
-  const lastRunDate = new Map<SFH3Umbrella, string>();
+  const { pages, failures } = await fetchSFH3RunPages(candidates, cache);
+  const lastRunDate = new Map<RawEventData, string>();
   for (const { event, detail } of pages) {
     const umbrella = detail.eventNum === undefined ? undefined : umbrellas.get(detail.eventNum);
     if (!umbrella) continue;
@@ -364,18 +367,18 @@ export async function markSFH3SeriesMembership(
   }
 
   // A one-day entry for a whole weekend ends on its last run. Skipped when a
-  // nearby page failed: that run could be the last one.
-  const failedUrls = new Set(failures.map((f) => f.url));
-  const failedDates = candidates.filter((e) => failedUrls.has(e.sourceUrl)).map((e) => e.date);
+  // nearby page wasn't read: that run could be the last one.
+  const read = new Set<RawEventData>(pages.map((p) => p.event));
+  const unread = candidates.filter((e) => !read.has(e));
   for (const [umbrella, date] of lastRunDate) {
-    if (failedDates.some((d) => isNearShortUmbrella(umbrella, d))) continue;
-    if (date > (umbrella.event.endDate ?? umbrella.event.date)) umbrella.event.endDate = date;
+    if (unread.some((e) => isNearShortUmbrella(umbrella, e.date))) continue;
+    if (date > (umbrella.endDate ?? umbrella.date)) umbrella.endDate = date;
   }
   return { failures };
 }
 
-/** Read and parse run pages in batches; a page that isn't a run page is a failure. */
-async function fetchSFH3RunPages(events: EnrichableEvent[]): Promise<{
+/** Read run pages in batches, reusing and filling `cache`. */
+async function fetchSFH3RunPages(events: EnrichableEvent[], cache: SFH3PageCache = new Map()): Promise<{
   pages: { event: EnrichableEvent; detail: SFH3Detail }[];
   failures: SFH3EnrichFailure[];
 }> {
@@ -383,18 +386,19 @@ async function fetchSFH3RunPages(events: EnrichableEvent[]): Promise<{
   const failures: SFH3EnrichFailure[] = [];
   for (let b = 0; b < events.length; b += BATCH_SIZE) {
     const batch = events.slice(b, b + BATCH_SIZE);
-    const results = await Promise.allSettled(batch.map(fetchSFH3DetailPage));
+    const results = await Promise.allSettled(
+      batch.map(async (e) => cache.get(e.sourceUrl) ?? fetchSFH3DetailPage(e.sourceUrl)),
+    );
 
-    // Pair rejected promises with their originating event URL for structured error reporting
+    // Pair each result with its originating event URL for structured error reporting
     for (const [i, result] of results.entries()) {
+      const event = batch[i];
       if (result.status === "rejected") {
-        failures.push({ url: batch[i].sourceUrl, message: String(result.reason) });
+        failures.push({ url: event.sourceUrl, message: String(result.reason) });
         continue;
       }
-      const { html, event } = result.value;
-      const detail = parseSFH3DetailPage(html);
-      if (detail.isRunPage) pages.push({ event, detail });
-      else failures.push({ url: event.sourceUrl, message: "not a run page (no When field or run title)" });
+      cache.set(event.sourceUrl, result.value);
+      pages.push({ event, detail: result.value });
     }
   }
   return { pages, failures };
@@ -417,7 +421,7 @@ async function fetchSFH3RunPages(events: EnrichableEvent[]): Promise<{
  */
 export async function enrichSFH3Events(
   events: RawEventData[],
-  options: { now?: Date } = {},
+  options: { now?: Date; cache?: SFH3PageCache } = {},
 ): Promise<{ enriched: number; failures: SFH3EnrichFailure[] }> {
   const referenceTime = options.now?.getTime() ?? Date.now();
   const isoDaysAgo = (days: number) => new Date(referenceTime - days * 86_400_000).toISOString().split("T")[0];
@@ -434,7 +438,7 @@ export async function enrichSFH3Events(
     .slice(0, MAX_ENRICH_PER_SCRAPE);
   if (toEnrich.length === 0) return { enriched: 0, failures: [] };
 
-  const { pages, failures } = await fetchSFH3RunPages(toEnrich);
+  const { pages, failures } = await fetchSFH3RunPages(toEnrich, options.cache);
   const enriched = pages.filter(({ event, detail }) => applyDetailToEvent(event, detail)).length;
 
   return { enriched, failures };

@@ -1137,11 +1137,10 @@ function buildUmbrella(overrides: Partial<RawEventData> = {}): RawEventData {
  * `.run_event` link above its title. Its Cost field can link the same event.
  */
 function seriesRunPage(eventNum?: number): string {
-  const event = eventNum ? `<div class="run_event">\n<a href="/events/${eventNum}">Some Event</a>\n</div>` : "";
-  return `<html><body>${event}<div class="run_title "><a href="/runs?kennel=1">SFH3</a> B2B</div>
-<table><tr><th><label for="run_day_date">When</label></th><td>Friday</td></tr>
-<tr><th><label for="run_cost">Cost</label></th><td>(see <a href="/events/134">Bay 2 Blackout 2026</a>)</td></tr></table>
-</body></html>`;
+  return runPage({
+    header: headerRow("run_cost", "Cost", '(see <a href="/events/134">Bay 2 Blackout 2026</a>)'),
+    body: eventNum ? `<div class="run_event">\n<a href="/events/${eventNum}">Some Event</a>\n</div>` : "",
+  });
 }
 
 /** Serve each run page by URL: the event it links, `null` for none; unlisted runs 500. */
@@ -1222,6 +1221,15 @@ describe("markSFH3SeriesMembership (#1560)", () => {
     expect(events[1].seriesId).toBe("sfh3-event-134");
     expect(events[2].seriesId).toBeUndefined();
     expect(umbrella.endDate).toBeUndefined();
+  });
+
+  it("reads each run page once for linking and enrichment", async () => {
+    const fetchSpy = serveRunPages({ 6485: 134 });
+    const events = [buildUmbrella(), trail(6485, "2026-05-15")];
+    const cache = new Map();
+    await markSFH3SeriesMembership(events, cache);
+    await enrichSFH3Events(events, { now: new Date("2026-05-14T12:00:00Z"), cache });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("fetches nothing without an sfh3.com umbrella", async () => {
