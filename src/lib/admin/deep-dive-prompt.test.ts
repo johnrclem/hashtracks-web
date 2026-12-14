@@ -56,8 +56,6 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   ["historical backfill by source type", ["Historical events", "`GOOGLE_CALENDAR`", "`ICAL_FEED`", "`MEETUP`", "`HARRIER_CENTRAL`", "`HASHREGO`", "`HTML_SCRAPER`", "`GOOGLE_SHEETS`", "wider scrape window is **unsafe**", "one-shot DB insert", "auth-protected"]],
   // Source gaps use fixed rule slugs so the promoter can label them onboarding-candidate.
   ["fixed slugs for source and history gaps", ["ruleSlug `source-coverage-gap`", "ruleSlug `historical-events-gap`", "an adapter bug, not a history gap", "kennel-onboarding automation"]],
-  // Schema-gap framing — fields with no visible event-card slot get tagged as schema-gap, not extraction bugs.
-  ["schema-gap framing anchored on event-card visibility", ["schema gap", "visible home on a HashTracks event page", "Shiggy Level"]],
   // Verbatim-source contract on filing bodies. Earlier audits synthesized expected values the adapter couldn't emit.
   ["verbatim-source contract for Expected/Current values", ["verbatim text from the source", "not** a synthesized cleanup", "exact text from the HashTracks page, verbatim"]],
   // Completion is now a non-publishing submit (kind:"completion"), not an admin-UI click.
@@ -69,7 +67,7 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   // Root-cause bundling — same artifact across N events → ONE issue.
   ["root-cause bundling across N events", ["Root-cause bundle rule", "sample event link", "not N issues"]],
   // Shown fields are extraction bugs; only column-less fields may be schema gaps.
-  ["shown event fields and schema-gap list", ["end time", "Hash Cash", "Trail Type", "On-after", "`beer meister`", "`schema-gap`", "belong in `description`"]],
+  ["shown event fields and schema-gap list", ["schema gap", "a HashTracks event page shows these fields", "Shiggy Level", "end time", "Hash Cash", "Trail Type", "On-after", "`beer meister`", "`schema-gap`", "belong in `description`"]],
   // Half-Mind cross-check: status, schedule, website and genealogy against its verified listing; browser-only site.
   ["Half-Mind directory cross-check", ["Half-Mind directory cross-check", "https://half-mind.com/regionalwebsite/", "HTTP 406", "Cite the listing number", "kennel's own website wins"]],
   // Completion-recorded response advances the rotation server-side; no UI visit needed.

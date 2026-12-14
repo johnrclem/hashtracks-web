@@ -153,7 +153,7 @@ These require visual/semantic judgment that the script cannot do:
 4. **Cross-kennel duplicates:** Same physical event appearing under two different kennels.
 5. **Missing data:** Source has hares/location/description but HashTracks doesn't — the adapter is not extracting available fields.
 6. **Duplicate values across fields (source data entry, not adapter bug):** If the same text appears in both \`hares\` and \`location\` (or in any two semantically-distinct fields), that's almost always a kennel data-entry mistake — the user pasted the same value into two form slots on the source. **Check the source event/page directly** before hypothesizing adapter fallback logic (if the source is form-backed, verify which raw fields were populated). File the issue, but frame it as "source data entry" rather than "adapter extraction" so it isn't routed to an adapter fix.
-7. **Schema gap vs extraction gap:** Only flag fields that have a visible home on a HashTracks event page. These are shown today, each only when it has a value: ${VISIBLE_EVENT_FIELDS}. A source value missing from one of them is an extraction bug. The fields below do **not** have a column on the Event model:
+7. **Schema gap vs extraction gap:** A HashTracks event page shows these fields, each only when it has a value: ${VISIBLE_EVENT_FIELDS}. A source value missing from one of them is an extraction bug. The fields below do **not** have a column on the Event model:
 ${SCHEMA_GAP_FIELDS_MD}
 
 ## Active Suppressions
