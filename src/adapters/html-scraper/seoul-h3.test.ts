@@ -408,6 +408,7 @@ describe("featured run's description next to a Hareline", () => {
   it.each([
     ["a heading", [THEME, DIRECTIONS, ["Hare Line", ...LIST, CONTACT]]],
     ["an intro", [THEME, DIRECTIONS, [INTRO, ...LIST, CONTACT]]],
+    ["a list without a heading in its own slot, whatever stands above it", [THEME, DIRECTIONS, ["Man up and hare a trail.", INTRO, ...LIST]]],
     ["a list at the end of the directions", [THEME, [...DIRECTIONS, "Hare Line", ...LIST, CONTACT], ["&nbsp;"]]],
     ["a list there without a heading", [THEME, [...DIRECTIONS, ...LIST, CONTACT], ["&nbsp;"]]],
     ["only the contact line (21 February 2025)", [THEME, DIRECTIONS, [CONTACT]]],

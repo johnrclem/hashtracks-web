@@ -74,6 +74,7 @@ const NUMERIC_DATE_RE = /^(\d{1,2})\/(\d{1,2})(?![\d/])/;
 const DASH_RE = /^\s*[-–—:]/;
 const SEPARATOR_RE = /^[\s,:–—-]+/;
 // "June 20 is the GM changeover": a lowercase word after the date makes it prose.
+// Case-sensitive on purpose: every hare in the archive starts with a capital.
 const SENTENCE_RE = /^,?\s+[a-z]/;
 // "Hare needed (possibly Bloodfish)" / "TBA" → no hare assigned yet.
 const NO_HARE_RE = /^(?:hares?\s+needed|tb[ad])\b/i;
