@@ -792,7 +792,7 @@ describe("parseDogFriendly", () => {
 
 // The history rows keep the scrape non-empty, so a hareline that stopped
 // parsing has to be reported or nothing notices (#3134).
-describe("SDH3Adapter — hareline with no rows", () => {
+describe("SDH3Adapter — hareline it can't fully read", () => {
   const source = makeSource({
     config: {
       kennelCodeMap: { SDH3: "sdh3", IRH3: "irh3-sd" },
@@ -846,5 +846,40 @@ describe("SDH3Adapter — hareline with no rows", () => {
   ])("reports %s", async (_name, html) => {
     const result = await scrape(html);
     expect(result.errors).toEqual([expect.stringContaining("Hareline page")]);
+  });
+
+  // One readable run used to be enough to pass, so reconcile could cancel the runs
+  // behind the rows that were lost.
+  it("reports a mapped kennel's run it can't read, and still returns the others", async () => {
+    const result = await scrape(
+      `<dl id="events">${HARELINE_HTML.replace("Saturday, March 21, 2026", "Date TBD")}</dl>`,
+    );
+    expect(result.errors).toEqual([
+      expect.stringContaining("Hareline page: could not read 1 of 2 runs listed (IRH3)"),
+    ]);
+    // Exactly these keys: a rawText would send it to AI recovery, which clears the error.
+    expect(result.errorDetails?.parse).toEqual([
+      { row: 0, section: "hareline", error: result.errors[0] },
+    ]);
+    expect(result.events).toContainEqual(expect.objectContaining({ date: "2026-03-20", kennelTags: ["sdh3"] }));
+  });
+
+  it("lists runs of kennels that aren't mapped as diagnostics, not errors", async () => {
+    const noClass = HARELINE_HTML.replace('class="hashEvent UNKN"', 'class="hashEvent"');
+    const unmapped = await scrape(`<dl id="events">${HARELINE_HTML}</dl>`);
+    expect(unmapped.errors).toEqual([]);
+    expect(unmapped.diagnosticContext?.harelineUnmappedRuns).toEqual(["UNKN: Unknown Kennel"]);
+
+    const unclassed = await scrape(`<dl id="events">${noClass}</dl>`);
+    expect(unclassed.errors).toEqual([]);
+    expect(unclassed.diagnosticContext?.harelineUnmappedRuns).toEqual(["no class: Unknown Kennel"]);
+  });
+
+  it("reads a run whose kennel class isn't the first one", async () => {
+    const result = await scrape(
+      `<dl id="events">${HARELINE_HTML.replace("hashEvent IRH3", "hashEvent featured IRH3")}</dl>`,
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events).toContainEqual(expect.objectContaining({ date: "2026-03-21", kennelTags: ["irh3-sd"] }));
   });
 });

@@ -330,43 +330,53 @@ function extractMapLink($container: cheerio.Cheerio<AnyNode>, $: cheerio.Cheerio
   }).first().attr("href") || undefined;
 }
 
+interface Hareline {
+  events: RawEventData[];
+  /** Kennel class of each mapped run that should have given an event but didn't. */
+  unreadRuns: string[];
+  /** "class: kennel name" of each run skipped because its class isn't in `kennelCodeMap`. */
+  unmappedRuns: string[];
+}
+
 /**
- * Parse hareline page HTML into RawEventData[].
+ * Read the runs on the hareline page.
  *
  * Events are in <dt class="hashEvent [KENNEL_CODE]"> elements.
  * Kennel code is extracted from the CSS class list (excluding "hashEvent").
  * Structured fields are in <div> children with <strong>Label:</strong> Value pattern.
  */
-export function parseHarelineEvents(
-  html: string,
+function readHareline(
+  $: cheerio.CheerioAPI,
   config: SDH3Config,
-  baseUrl = "https://sdh3.com",
-): RawEventData[] {
-  const $ = cheerio.load(html);
+  baseUrl: string,
+): Hareline {
   const events: RawEventData[] = [];
+  const unreadRuns: string[] = [];
+  const unmappedRuns: string[] = [];
 
   $("dt.hashEvent").each((_i, el) => {
     const $dt = $(el);
 
     // Extract kennel code from CSS classes (e.g., "hashEvent SDH3" -> "SDH3")
-    const classes = ($dt.attr("class") ?? "").split(/\s+/);
-    const kennelCode = classes.find((c) => c !== "hashEvent" && c.length > 0);
-    if (!kennelCode) return;
+    const classes = ($dt.attr("class") ?? "").split(/\s+/).filter((c) => c && c !== "hashEvent");
+    const kennelCode = classes.find((c) => Object.hasOwn(config.kennelCodeMap, c));
 
-    // Map kennel code to tag via config; skip unknown kennels
+    // Kennels we don't map (sdh3.com files several under "Other") are skipped on purpose.
+    // The kennel name is informational: the kennelTag from the CSS class is canonical.
+    if (!kennelCode) {
+      const kennelName = $dt.find("> strong").first().text().trim();
+      unmappedRuns.push(`${classes.join(" ") || "no class"}: ${kennelName}`);
+      return;
+    }
     const kennelTag = config.kennelCodeMap[kennelCode];
-    if (!kennelTag) return;
-
-    // Extract kennel name from first <strong>
-    // (informational, not used for resolution — kennelTag from CSS class is canonical)
 
     // Extract date/time from <span style="white-space:nowrap">
     const dateSpan = $dt.find("> strong").nextAll("span").first();
-    const dateText = decodeEntities(dateSpan.text()).trim();
-    if (!dateText) return;
-
-    const parsed = parseHarelineDate(dateText);
-    if (!parsed) return;
+    const parsed = parseHarelineDate(decodeEntities(dateSpan.text()));
+    if (!parsed) {
+      unreadRuns.push(kennelCode);
+      return;
+    }
 
     // Extract structured fields from the <div> inside the <dt>
     const fieldsDiv = $dt.find("div").first();
@@ -417,16 +427,34 @@ export function parseHarelineEvents(
     });
   });
 
-  return events;
+  return { events, unreadRuns, unmappedRuns };
+}
+
+/** Parse hareline page HTML into RawEventData[]. */
+export function parseHarelineEvents(
+  html: string,
+  config: SDH3Config,
+  baseUrl = "https://sdh3.com",
+): RawEventData[] {
+  return readHareline(cheerio.load(html), config, baseUrl).events;
 }
 
 /**
- * Why a hareline with no readable run isn't simply empty, or null when it is.
- * The page always prints `<dl id="events">`, and each run in it links to its
- * `/e/event-…` page. A list holding only kennels missing from `kennelCodeMap`
- * counts as unreadable too: it looks the same as a renamed kennel class.
+ * Why the runs read from the hareline aren't all it lists for our kennels, or
+ * null when they are. The page always prints `<dl id="events">`, and each run in
+ * it links to its `/e/event-…` page. A list holding only kennels missing from
+ * `kennelCodeMap` counts as unreadable too: it looks the same as a renamed
+ * kennel class.
  */
-function unreadableHarelineReason($: cheerio.CheerioAPI): string | null {
+function unreadableHarelineReason(
+  $: cheerio.CheerioAPI,
+  { events, unreadRuns }: Hareline,
+): string | null {
+  if (unreadRuns.length > 0) {
+    const total = events.length + unreadRuns.length;
+    return `could not read ${unreadRuns.length} of ${total} runs listed (${unreadRuns.join(", ")})`;
+  }
+  if (events.length > 0) return null;
   const list = $("dl#events");
   if (list.length === 0) return "no events list found";
   const hasRuns = list.find('dt.hashEvent, a[href*="/e/event-"]').length > 0;
@@ -610,16 +638,17 @@ export class SDH3Adapter implements SourceAdapter {
       config.includeHistory ? fetchSDH3Page(historyUrl) : null,
     ]);
 
-    let harelineEvents: RawEventData[] = [];
+    let hareline: Hareline = { events: [], unreadRuns: [], unmappedRuns: [] };
     let structureHash: string | undefined;
 
     if (harelinePage.ok) {
       structureHash = harelinePage.structureHash;
       try {
-        harelineEvents = parseHarelineEvents(harelinePage.html, config, baseUrl);
+        hareline = readHareline(harelinePage.$, config, baseUrl);
         // The history rows keep the scrape non-empty, so nothing else would
-        // notice a hareline that stopped parsing (#3134).
-        const reason = harelineEvents.length === 0 ? unreadableHarelineReason(harelinePage.$) : null;
+        // notice a hareline that stopped parsing (#3134). Reconcile would cancel
+        // the lost runs as soon as one other run still reads.
+        const reason = unreadableHarelineReason(harelinePage.$, hareline);
         if (reason) {
           const msg = `Hareline page: ${reason} (${harelineUrl})`;
           allErrors.push(msg);
@@ -639,6 +668,8 @@ export class SDH3Adapter implements SourceAdapter {
         ];
       }
     }
+
+    const harelineEvents = hareline.events;
 
     // ── Step 2: Process history results ──
     let historyEvents: RawEventData[] = [];
@@ -714,6 +745,7 @@ export class SDH3Adapter implements SourceAdapter {
       errorDetails: Object.keys(errorDetails).length > 0 ? errorDetails : undefined,
       diagnosticContext: {
         harelineEventsParsed: harelineEvents.length,
+        harelineUnmappedRuns: hareline.unmappedRuns,
         historyEventsParsed: historyEvents.length,
         historyEnriched,
         historyDeduped: historyEvents.length - dedupedHistory.length,

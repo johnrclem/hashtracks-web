@@ -29,6 +29,8 @@ const LOOKBACK_CAP_DAYS = 90;
 // The trailing venue/hares text is trimmed by splitTrailingParen (no `\s*(.*)$`, Sonar S8786).
 const ROW_RE = /^Run #(\d{1,5}):\s*(\d{2})\/(\d{2})\/(\d{4})(.*)/;
 const COORD_RE = /var lat\s*=\s*(-?\d+(?:\.\d+)?);\s*var lng\s*=\s*(-?\d+(?:\.\d+)?);/;
+// The run an RSS item is about, from its title or its link ("…?src=rss&amp;run=397").
+const RSS_RUN_RE = /(?:Run #|[?&;]run=)(\d{1,5})/i;
 const RSS_TITLE_RE = /Run #(\d{1,5}):\s*([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\d{4})/;
 const TIME_RE = /^(\d{1,2}):(\d{2})$/;
 const URL_RE = /https?:\/\/\S+/g;
@@ -215,10 +217,54 @@ export function parseRssNextRun(xml: string): { runNumber: number; date: string 
   return { runNumber: Number.parseInt(m[1], 10), date: dt.toISOString().slice(0, 10) };
 }
 
+/**
+ * Sort the feed's items. `runs` are the ones the list doesn't have yet, `unread` the titles
+ * of runs that would be lost. `skipped` lose nothing: a run the list already has, or an
+ * announcement next to the run ("Swiss Nash Hash 2007"). The feed has always named a run,
+ * so in one that names none, an unreadable title counts as unread.
+ */
+function readRssItems(xml: string, lastListedRun: number) {
+  const items = xml.match(/<item>[\s\S]*?<\/item>/g) ?? [];
+  const runNumberOf = (item: string) => Number(RSS_RUN_RE.exec(item)?.[1] ?? 0);
+  const namesARun = items.some((item) => runNumberOf(item) > 0);
+  const runs: BaselRow[] = [];
+  const unread: string[] = [];
+  const skipped: string[] = [];
+  for (const item of items) {
+    const run = parseRssNextRun(item);
+    const title = /<title>([\s\S]*?)<\/title>/.exec(item)?.[1].trim() ?? "";
+    if (namesARun && runNumberOf(item) <= lastListedRun) skipped.push(title);
+    else if (run) runs.push(run);
+    else unread.push(title);
+  }
+  return { itemCount: items.length, runs, unread, skipped };
+}
+
 async function fetchWithRetry(url: string) {
   const first = await fetchHTMLPage(url);
   if (first.ok) return first;
   return fetchHTMLPage(url); // the site occasionally resets HTTP/2 streams
+}
+
+/**
+ * The next run, which only the RSS feed has until a venue is posted. A failed request is
+ * recorded but isn't an error (the site resets connections now and then); a run the feed
+ * announces and we can't read is.
+ */
+async function fetchNextRuns(
+  lastListedRun: number,
+): Promise<{ runs: BaselRow[]; errors: string[]; context: Record<string, unknown> }> {
+  const rss = await fetchWithRetry(RSS_URL);
+  if (!rss.ok) return { runs: [], errors: [], context: { rssError: rss.result.errors.join("; ") } };
+
+  const { itemCount, runs, unread, skipped } = readRssItems(rss.html, lastListedRun);
+  const today = new Date().toISOString().slice(0, 10);
+  const nextRuns = runs.filter((r) => r.date >= today);
+  return {
+    runs: nextRuns,
+    errors: unread.map((title) => `RSS feed: could not read the next run from "${title}" (${RSS_URL})`),
+    context: { nextRun: nextRuns.at(-1)?.runNumber, rssItems: itemCount, rssSkipped: skipped },
+  };
 }
 
 export class BaselHashAdapter implements SourceAdapter {
@@ -254,42 +300,24 @@ export class BaselHashAdapter implements SourceAdapter {
       return d >= minDate && d <= maxDate;
     });
 
-    const events: RawEventData[] = [];
-    const errors: string[] = [];
-    for (const row of inWindow) {
-      const detailPage = await fetchWithRetry(`${BASE_URL}runs.php?run=${row.runNumber}`);
-      if (detailPage.ok) {
-        events.push(buildBaselEvent(row, parseDetailPage(detailPage.html, detailPage.$)));
-      } else {
-        // The list row alone is still a valid event; a missing detail page only loses time/notes.
-        events.push(buildBaselEvent(row));
-      }
-    }
+    const next = await fetchNextRuns(Math.max(...rows.map((r) => r.runNumber)));
 
-    // Next-run placeholder: only on the RSS feed until a venue is posted. A bonus, never an error.
-    const maxRow = Math.max(...rows.map((r) => r.runNumber));
-    let nextRun: number | undefined;
-    try {
-      const rss = await fetchWithRetry(RSS_URL);
-      if (rss.ok) {
-        const next = parseRssNextRun(rss.html);
-        const today = new Date().toISOString().slice(0, 10);
-        if (next && next.runNumber > maxRow && next.date >= today) {
-          const detailPage = await fetchWithRetry(`${BASE_URL}runs.php?run=${next.runNumber}`);
-          const detail = detailPage.ok ? parseDetailPage(detailPage.html, detailPage.$) : undefined;
-          events.push(buildBaselEvent({ runNumber: next.runNumber, date: next.date }, detail));
-          nextRun = next.runNumber;
-        }
-      }
-    } catch {
-      // ignore — RSS is optional
+    const events: RawEventData[] = [];
+    for (const row of [...inWindow, ...next.runs]) {
+      const detailPage = await fetchWithRetry(`${BASE_URL}runs.php?run=${row.runNumber}`);
+      // Without its detail page the row is still a valid event; it only loses time/notes.
+      const detail = detailPage.ok ? parseDetailPage(detailPage.html, detailPage.$) : undefined;
+      events.push(buildBaselEvent(row, detail));
     }
 
     return {
       events,
-      errors,
+      errors: next.errors,
       structureHash,
-      diagnosticContext: { rowCount: rows.length, emitted: events.length, nextRun, fetchDurationMs },
+      errorDetails: next.errors.length > 0
+        ? { parse: next.errors.map((error) => ({ row: 0, section: "rss", error })) }
+        : undefined,
+      diagnosticContext: { rowCount: rows.length, emitted: events.length, ...next.context, fetchDurationMs },
     };
   }
 }
