@@ -652,13 +652,14 @@ function checkSkippedAllDayRuns(skipped: SkippedAllDayRun[]): AlertCandidate | n
   const sample = runs.slice(0, SKIPPED_ALL_DAY_SAMPLE);
   const more = runs.length > sample.length ? `; and ${runs.length - sample.length} more` : "";
   const suffix = runs.length === 1 ? "" : "s";
+  const listed = sample.map((r) => `${r.date} ${r.title}`).join("; ");
   return {
     type: "ALL_DAY_RUNS_SKIPPED",
     severity: "WARNING",
     title: `${runs.length} numbered all-day run${suffix} skipped`,
     details:
       "These calendar entries have a run number and no timed entry that day, but this source skips all-day entries: " +
-      `${sample.map((r) => `${r.date} ${r.title}`).join("; ")}${more}. ` +
+      `${listed}${more}. ` +
       "If they are real runs, set includeAllDayEvents on the source, or includeNumberedAllDayEvents when the calendar's other all-day entries aren't runs.",
     context: { count: runs.length, runs: sample },
   };

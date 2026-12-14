@@ -460,9 +460,15 @@ export async function createIssueFromAlert(alertId: string) {
       case "UPCOMING_RUNS_UNLISTED":
         contextSection = `### Kennels\n${((ctx.kennels as string[]) ?? []).map((k) => `- ${k}`).join("\n")}\n\nThe source stopped listing upcoming runs for these kennels while HashTracks still had some. Reconcile kept the runs instead of cancelling them.`;
         break;
-      case "ALL_DAY_RUNS_SKIPPED":
-        contextSection = `### Skipped Runs (${ctx.count})\n${((ctx.runs as { date: string; title: string }[]) ?? []).map((r) => `- ${r.date} \`${r.title.replaceAll("`", "'")}\``).join("\n")}`;
+      case "ALL_DAY_RUNS_SKIPPED": {
+        // Backticks keep an "@name" in a calendar title from notifying anyone.
+        const rows = ((ctx.runs as { date: string; title: string }[]) ?? []).map((r) => {
+          const title = r.title.replaceAll("`", "'");
+          return `- ${r.date} \`${title}\``;
+        });
+        contextSection = `### Skipped Runs (${ctx.count})\n${rows.join("\n")}`;
         break;
+      }
     }
   }
 
@@ -592,8 +598,7 @@ function getRelevantFiles(alertType: string, sourceType: string): string[] {
       files.push("src/adapters/registry.ts");
       break;
     case "ALL_DAY_RUNS_SKIPPED":
-      files.push("src/adapters/google-calendar/adapter.ts");
-      files.push("prisma/seed-data/sources.ts");
+      files.push("src/adapters/google-calendar/adapter.ts", "prisma/seed-data/sources.ts");
       break;
   }
 

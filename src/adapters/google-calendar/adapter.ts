@@ -599,7 +599,7 @@ const TRAILING_COORD_PAREN_RE = /\s*\(\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*\
 const MAPS_URL_RE = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|google\.\w+\/maps)\//i;
 
 // Pre-compiled regex for extractTimeFromDescription
-const TIME_LABEL_RE = /(?:^|\n)\s*(?:Pack\s*Meet|Circle|Time|(?:Run\s*)?Start|When|Chalk\s*Talk)\s*:?\s*.*?(\d{1,2}:\d{2}\s*[ap]m)/im;
+const TIME_LABEL_RE = /(?:^|\n)\s*(?:Pack\s*Meet|Circle|Time|(?:Run\s*)?Start|When|Chalk\s*Talk)\s*:?\s*.*?(\d{1,2}:\d{2}\s*[ap]m)/im; // NOSONAR — a flat list of labels, anchored to a line start
 // "go" time (#1775): NOH3 (and other kennels) publish "6pm show, 6:30pm go" in
 // the description body — the "go" time is the actual start. Capture the time
 // immediately preceding the literal "go" so it wins over the "show" time and
@@ -2833,6 +2833,50 @@ function readSkippedAllDayRuns(
   return postedRuns;
 }
 
+/** Remember an all-day entry the source's config dropped. */
+function noteSkippedAllDay(
+  skipped: Map<string, SkippedAllDayItem>,
+  item: GCalEvent,
+  sourceConfig: CalendarSourceConfig | null,
+  orphanOverride: boolean,
+): void {
+  if (sourceConfig?.includeAllDayEvents || !isAllDayItem(item) || item.status === "cancelled") return;
+  const key = item.id ?? `${item.start?.date}|${item.summary}`;
+  if (!skipped.has(key)) skipped.set(key, { item, orphanOverride });
+}
+
+/**
+ * Add the posted runs among the skipped entries to `events` when the source
+ * admits them (`includeNumberedAllDayEvents`), and report them when it doesn't.
+ * Only a source that admits these entries reports the ones it marks cancelled.
+ */
+function settleSkippedAllDayRuns(
+  skipped: Map<string, SkippedAllDayItem>,
+  events: RawEventData[],
+  cancelledRuns: CancelledRun[],
+  sourceConfig: CalendarSourceConfig | null,
+  options: BuildRawEventFromGCalItemOptions & { allDayEventSet: WeakSet<RawEventData> },
+): { allDaySkipped: number; skippedAllDayRuns: SkippedAllDayRun[] } {
+  const admit = sourceConfig?.includeNumberedAllDayEvents === true;
+  const posted = readSkippedAllDayRuns(
+    skipped.values(), events, sourceConfig,
+    { ...options, ...(admit && { cancelledRuns }) },
+  );
+  if (admit) {
+    events.push(...posted.map((run) => run.event));
+    return { allDaySkipped: skipped.size - posted.length, skippedAllDayRuns: [] };
+  }
+  return {
+    allDaySkipped: skipped.size,
+    skippedAllDayRuns: posted.map(({ event, summary, runNumber }) => ({
+      date: event.date,
+      title: summary,
+      runNumber,
+      kennelTag: event.kennelTags[0],
+    })),
+  };
+}
+
 /** Google Calendar API v3 adapter. Fetches events from a public calendar and extracts kennel tags via configurable patterns. */
 export class GoogleCalendarAdapter implements SourceAdapter {
   type = "GOOGLE_CALENDAR" as const;
@@ -2898,10 +2942,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
           // "not repeating" marker rather than none (see RawEventData).
           if (event && orphanOverrides) event.recurringSeriesId = "";
           if (event) events.push(event);
-          else if (!sourceConfig?.includeAllDayEvents && isAllDayItem(item) && item.status !== "cancelled") {
-            const key = item.id ?? `${item.start?.date}|${item.summary}`;
-            if (!skippedAllDay.has(key)) skippedAllDay.set(key, { item, orphanOverride: orphanOverrides });
-          }
+          else noteSkippedAllDay(skippedAllDay, item, sourceConfig, orphanOverrides);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           errors.push(`Event parse error (${item.summary ?? "unknown"}): ${message}`);
@@ -2955,21 +2996,10 @@ export class GoogleCalendarAdapter implements SourceAdapter {
       errorDetails.fetch = [...(errorDetails.fetch ?? []), { status: 0, message: `Exception-recovery call failed: ${message}` }];
     }
 
-    const admit = sourceConfig?.includeNumberedAllDayEvents === true;
-    // Only a source that admits these entries reports the ones it marks cancelled.
-    const postedAllDayRuns = readSkippedAllDayRuns(
-      skippedAllDay.values(), events, sourceConfig,
-      { ...compiled, gcalIdMap, allDayEventSet, summaryMap, ...(admit && { cancelledRuns }) },
+    const { allDaySkipped, skippedAllDayRuns } = settleSkippedAllDayRuns(
+      skippedAllDay, events, cancelledRuns, sourceConfig,
+      { ...compiled, gcalIdMap, allDayEventSet, summaryMap },
     );
-    const admitted = admit ? postedAllDayRuns : [];
-    events.push(...admitted.map((run) => run.event));
-    const allDaySkipped = skippedAllDay.size - admitted.length;
-    const skippedAllDayRuns: SkippedAllDayRun[] = (admit ? [] : postedAllDayRuns).map(({ event, summary, runNumber }) => ({
-      date: event.date,
-      title: summary,
-      runNumber,
-      kennelTag: event.kennelTags[0],
-    }));
 
     // Some calendars (e.g. Chicagoland's 4X2H4 routing) only populate the
     // soonest-upcoming event's description; its hareline block carries the
