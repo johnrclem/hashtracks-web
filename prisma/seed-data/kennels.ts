@@ -7308,7 +7308,7 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "bbch3", shortName: "BBCH3", fullName: "Brum and Black Country Hash House Harriers",
       region: "Birmingham", country: "UK",
       logoUrl: "/kennel-logos/bbch3.avif", // self-hosted from HC blob; magic bytes confirmed AVIF
-      // schedule unset — cadence not established (1 run on HC).
+      // schedule unset: Meetup says the first Sunday afternoon of every month (4 runs so far, one on a 2nd Sunday).
       hashCash: "£5", foundedYear: 2026,
       walkersWelcome: true,
       description:
