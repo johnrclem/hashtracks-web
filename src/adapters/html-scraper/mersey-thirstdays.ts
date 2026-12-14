@@ -299,7 +299,7 @@ function countRunFields(run: ParsedMerseyRun): number {
   return n;
 }
 
-/** One run is one number on one date: the site sometimes gives two dates the same number. */
+/** One run is one number on one date. */
 const runKey = (runNumber: number | null | undefined, date: string | undefined) => `${runNumber}|${date}`;
 
 /**
@@ -566,23 +566,29 @@ function extractTrashFlashUrls(
 /**
  * Give an upcoming run its own source URL when an earlier run has its number.
  *
- * Merge takes one number and one source URL on two dates within 30 days for a run
- * whose date changed, and moves the earlier event to the later date. The fragment
- * keeps them apart and still opens the page. It counts runs rather than naming the
- * date, so a later run that really changes date is still moved, not duplicated.
- * The dates come from both pages and from before the date-window filter, so the
- * URL doesn't change once the earlier run is over.
+ * Works around merge's date correction, which takes one number and one source URL
+ * on two dates within 30 days for a run whose date changed, and moves the earlier
+ * event to the later date. The fragment still opens the page. `eventLabel` would
+ * also keep them apart (Mijas 1999a/1999b), but shows as a badge and this site
+ * prints no letter. The fragment counts runs rather than naming the date, so a
+ * later run that really changes date is still moved, not duplicated.
+ *
+ * `readRuns` is every run on both pages, before the date-window filter, so the
+ * URL holds once the earlier run has moved to the past-runs page.
  */
 function separateRepeatedNumbers(
   events: RawEventData[],
   nextRunsUrl: string,
-  datesByNumber: Map<number, Set<string>>,
+  readRuns: ParsedMerseyRun[],
 ): void {
   for (const event of events) {
     if (event.runNumber == null || event.sourceUrl !== nextRunsUrl) continue;
-    const dates = datesByNumber.get(event.runNumber) ?? [];
-    const earlier = [...dates].filter((date) => date < event.date).length;
-    if (earlier > 0) event.sourceUrl = `${nextRunsUrl}#run-${event.runNumber}-${earlier + 1}`;
+    const earlierDates = new Set(readRuns
+      .filter((run) => run.runNumber === event.runNumber && run.date && run.date < event.date)
+      .map((run) => run.date));
+    if (earlierDates.size > 0) {
+      event.sourceUrl = `${nextRunsUrl}#run-${event.runNumber}-${earlierDates.size + 1}`;
+    }
   }
 }
 
@@ -610,11 +616,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
     let structureHash: string | undefined;
     let nextRunsCount = 0;
     let pastRunsCount = 0;
-    const datesByNumber = new Map<number, Set<string>>();
-    const recordDate = ({ runNumber, date }: ParsedMerseyRun) => {
-      if (runNumber == null || !date) return;
-      datesByNumber.set(runNumber, (datesByNumber.get(runNumber) ?? new Set()).add(date));
-    };
+    const readRuns: ParsedMerseyRun[] = [];
 
     // --- Fetch and parse next-runs page ---
     const nextPage = await fetchHTMLPage(nextRunsUrl);
@@ -643,7 +645,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
 
         for (const run of runs) {
           if (!run.date) continue;
-          recordDate(run);
+          readRuns.push(run);
           const eventDate = new Date(run.date + "T12:00:00Z");
           if (eventDate < minDate || eventDate > maxDate) continue;
 
@@ -698,7 +700,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
               try {
                 const run = parseMerseyPastRunLine(line, year);
                 if (!run || !run.date) continue;
-                recordDate(run);
+                readRuns.push(run);
 
                 // Skip if already have this run from next-runs page (richer data)
                 if (seenRuns.has(runKey(run.runNumber, run.date))) continue;
@@ -753,7 +755,7 @@ export class MerseyThirstdaysAdapter implements SourceAdapter {
       }
     }
 
-    separateRepeatedNumbers(events, nextRunsUrl, datesByNumber);
+    separateRepeatedNumbers(events, nextRunsUrl, readRuns);
 
     const hasErrors = hasAnyErrors(errorDetails);
     return {

@@ -149,6 +149,29 @@ describe("MerseyThirstdaysAdapter", () => {
       expect(parseMerseyNextRuns("Just some random text")).toEqual([]);
     });
 
+    // Live layout, 13 December 2026: the Christmas party and the first run of the year are both 616.
+    it("keeps both runs when the site gives two dates the same number", () => {
+      const text = [
+        "16th April 6pm for 6:30pm start!",
+        "Run 600 & Spring Party!",
+        "Hare: Sticky Rice",
+        "Nearest station: West Kirby",
+        "-------------------------------------------------",
+        "30th April",
+        "No run",
+        "-------------------------------------------------",
+        "14th May",
+        "Run 600",
+        "Hare: ET",
+        "On Inn: TBC",
+      ].join("\n");
+
+      expect(parseMerseyNextRuns(text).map((r) => [r.runNumber, r.date, r.hares])).toEqual([
+        [600, "2026-04-16", "Sticky Rice"],
+        [600, "2026-05-14", "ET"],
+      ]);
+    });
+
     // #1709 — defensive hardening against a missing/short dash separator that
     // merges two runs into one block (the documented duplicate-602 + backward
     // hare-bleed mechanism).
@@ -221,29 +244,6 @@ describe("MerseyThirstdaysAdapter", () => {
         const runs = parseMerseyNextRuns(text);
         expect(runs.filter((r) => r.runNumber === 602).length).toBe(1);
         expect(runs.find((r) => r.runNumber === 602)!.hares).toBe("FCUK");
-      });
-
-      // Live layout, 13 December 2026: the Christmas party and the first run of the year are both 616.
-      it("keeps both runs when the site gives two dates the same number", () => {
-        const text = [
-          "16th April 6pm for 6:30pm start!",
-          "Run 600 & Spring Party!",
-          "Hare: Sticky Rice",
-          "Nearest station: West Kirby",
-          "-------------------------------------------------",
-          "30th April",
-          "No run",
-          "-------------------------------------------------",
-          "14th May",
-          "Run 600",
-          "Hare: ET",
-          "On Inn: TBC",
-        ].join("\n");
-
-        expect(parseMerseyNextRuns(text).map((r) => [r.runNumber, r.date, r.hares])).toEqual([
-          [600, "2026-04-16", "Sticky Rice"],
-          [600, "2026-05-14", "ET"],
-        ]);
       });
 
       it("does not treat a detail line (e.g. 'Meet 7pm') as a date boundary", () => {
@@ -551,30 +551,31 @@ describe("MerseyThirstdaysAdapter", () => {
   });
 });
 
+const NEXT_URL = "https://www.merseythirstdayshash.com/next-run-s/";
+const PAST_URL = "https://www.merseythirstdayshash.com/past-runs/";
+const page = (lines: string[]) =>
+  `<html><body><nav><a>Next Run (s)</a><a>Past Runs</a></nav>
+   <div class="n module-type-text diyfeLiveArea">${lines.map((l) => `<div>${l}</div>`).join("")}</div></body></html>`;
+
+/** Scrape both pages. `days` defaults to the seeded window. */
+async function scrape(
+  nextHtml: string,
+  days = 7300,
+  past = ["597 19th February Hare 10 Seconds. Ring O' Bells, West Kirby", "▲  2026  ▲"],
+) {
+  const source = { id: "test", url: NEXT_URL, config: { pastRunsUrl: PAST_URL } } as unknown as Source;
+  vi.stubGlobal("fetch", vi.fn(async (url: string | URL) =>
+    new Response(String(url) === PAST_URL ? page(past) : nextHtml)));
+  try {
+    return await new MerseyThirstdaysAdapter().fetch(source, { days });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
 // The past-runs page keeps the scrape non-empty, so a next-runs page that
 // stopped parsing has to be reported or nothing notices (#3134).
 describe("MerseyThirstdaysAdapter — next-runs page with no rows", () => {
-  const source = {
-    id: "test",
-    url: "https://www.merseythirstdayshash.com/next-run-s/",
-    config: { pastRunsUrl: "https://www.merseythirstdayshash.com/past-runs/" },
-  } as unknown as Source;
-  const PAST = `<div class="n module-type-text diyfeLiveArea">
-    <div>597 19th February Hare 10 Seconds. Ring O' Bells, West Kirby</div><div>▲  2026  ▲</div></div>`;
-  const page = (lines: string[]) =>
-    `<html><body><nav><a>Next Run (s)</a><a>Past Runs</a></nav>
-     <div class="n module-type-text diyfeLiveArea">${lines.map((l) => `<div>${l}</div>`).join("")}</div></body></html>`;
-
-  async function scrape(nextHtml: string, days = 7300) {
-    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) =>
-      new Response(String(url).includes("past-runs") ? PAST : nextHtml)));
-    try {
-      return await new MerseyThirstdaysAdapter().fetch(source, { days });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  }
-
   it.each([
     ["a plain notice", ["There are no runs scheduled at the moment."]],
     ["a skipped date", ["----------------", "31st December", "No run"]],
@@ -635,28 +636,18 @@ describe("MerseyThirstdaysAdapter — next-runs page with no rows", () => {
 // merge takes the same number and source URL within 30 days for one run whose
 // date changed, and moves the first event to the second date.
 describe("MerseyThirstdaysAdapter — one number on two dates", () => {
-  const NEXT_URL = "https://www.merseythirstdayshash.com/next-run-s/";
-  const PAST_URL = "https://www.merseythirstdayshash.com/past-runs/";
   const PARTY = ["16th April", "Run 600 & Spring Party!", "Hare: Sticky Rice", "----------------"];
   const LATER = ["14th May", "Run 600", "Hare: ET", "----------------", "28th May", "Run 601", "Hare: TBC"];
-  const PAST = ["395a 21 Feb Hare: Victim", "395 14 Feb Hare: ET", "▲  2020  ▲"];
 
-  async function scrape(next: string[], past: string[], days = 7300) {
-    const page = (lines: string[]) => new Response(
-      `<div class="n module-type-text diyfeLiveArea">${lines.map((l) => `<div>${l}</div>`).join("")}</div>`);
-    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => page(String(url) === PAST_URL ? past : next)));
-    try {
-      const source = { id: "test", url: NEXT_URL, config: { pastRunsUrl: PAST_URL } } as unknown as Source;
-      const { events, errors } = await new MerseyThirstdaysAdapter().fetch(source, { days });
-      expect(errors).toEqual([]);
-      return events.map((e) => [e.date, e.runNumber, e.sourceUrl]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  async function scrapeRows(next: string[], past: string[], days?: number) {
+    const { events, errors } = await scrape(page(next), days, past);
+    expect(errors).toEqual([]);
+    return events.map((e) => [e.date, e.runNumber, e.sourceUrl]);
   }
 
   it("gives the later run its own source URL, and leaves every other run's alone", async () => {
-    expect(await scrape([...PARTY, ...LATER], PAST)).toEqual([
+    const past = ["395a 21 Feb Hare: Victim", "395 14 Feb Hare: ET", "▲  2020  ▲"];
+    expect(await scrapeRows([...PARTY, ...LATER], past)).toEqual([
       ["2026-04-16", 600, NEXT_URL],
       ["2026-05-14", 600, `${NEXT_URL}#run-600-2`],
       ["2026-05-28", 601, NEXT_URL],
@@ -666,7 +657,8 @@ describe("MerseyThirstdaysAdapter — one number on two dates", () => {
   });
 
   it("still returns both once the first has moved to the past-runs page", async () => {
-    expect(await scrape(LATER, ["600 16th April Hare Sticky Rice. Black Lodge, West Kirby", "▲  2026  ▲"])).toEqual([
+    const past = ["600 16th April Hare Sticky Rice. Black Lodge, West Kirby", "▲  2026  ▲"];
+    expect(await scrapeRows(LATER, past)).toEqual([
       ["2026-05-14", 600, `${NEXT_URL}#run-600-2`],
       ["2026-05-28", 601, NEXT_URL],
       ["2026-04-16", 600, PAST_URL],
@@ -676,10 +668,6 @@ describe("MerseyThirstdaysAdapter — one number on two dates", () => {
   it("gives the later run that URL even when the first is outside the date window", async () => {
     // 80 days around 1 March 2026: 11 December to 20 May.
     const past = ["600 4th December Hare Sticky Rice. Black Lodge, West Kirby", "▲  2025  ▲"];
-    expect(await scrape(LATER, past, 80)).toEqual([["2026-05-14", 600, `${NEXT_URL}#run-600-2`]]);
-  });
-
-  it("keeps the page's URL for a run whose date changed, so merge can move it", async () => {
-    expect(await scrape(LATER, PAST)).toContainEqual(["2026-05-14", 600, NEXT_URL]);
+    expect(await scrapeRows(LATER, past, 80)).toEqual([["2026-05-14", 600, `${NEXT_URL}#run-600-2`]]);
   });
 });
