@@ -29,7 +29,12 @@ jobs:
 
       # --no-audit: with our ~90 advisories, npm's audit fetched registry metadata for the flagged
       # packages and took most of a 4-minute install. It only printed a report; it never failed CI.
-      - run: npm ci --no-audit
+      # --ignore-scripts: no dependency runs code at install. The one script we need is our own
+      # postinstall (Prisma client), run in the next step.
+      - run: npm ci --ignore-scripts --no-audit
+
+      - name: Generate Prisma client
+        run: ./node_modules/.bin/prisma generate
 
       # New migrations must be wrapped in BEGIN/COMMIT with SET LOCAL lock_timeout, and existing
       # ones are immutable. See docs/ops/system.md#migrations.
