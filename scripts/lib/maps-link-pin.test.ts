@@ -21,6 +21,8 @@ const PINS = [
   "https://www.google.com/maps/place/37.456571+126.990082",
   "https://www.google.com/maps/place/40%C2%B050'14.7%22N+3%C2%B032'26.8%22W",
   "https://www.google.com/maps/place/ 37.542526+127.016940",
+  "https://www.google.com/maps/place/24.735667, 46.331389",
+  "https://www.google.com/maps/place/+40%C2%B050'14.7%22N+3%C2%B032'26.8%22W",
   "https://www.google.com/maps/search/-33.873530,+151.229978?entry=tts",
   "https://www.google.com/maps/search/32.910452%2C-117.082769",
 ];

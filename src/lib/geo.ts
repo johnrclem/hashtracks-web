@@ -50,8 +50,7 @@ function pointInName(url: string): { lat: number; lng: number } | null {
   } catch {
     return null; // a stray "%" in a venue name
   }
-  const decimal = /^(-?\d+\.\d+)[, ] *(-?\d+\.\d+)$/.exec(text);
-  return decimal ? validPoint(decimal[1], decimal[2]) : parseDMSFromLocation(text);
+  return parseDecimalCoordPair(text.replace(/[, ] */, ",")) ?? parseDMSFromLocation(text);
 }
 
 /** Extract lat/lng from a Google Maps URL. Returns null if not parseable. */
