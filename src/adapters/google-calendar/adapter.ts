@@ -1734,12 +1734,13 @@ function resolveKennelTags(
   summary: string,
   description: string | undefined,
   sourceConfig: CalendarSourceConfig | null,
-  compiledKennelPatterns?: CompiledKennelPattern[],
+  { compiledKennelPatterns, compiledDescriptionKennelPatterns }: BuildRawEventFromGCalItemOptions,
 ): ReturnType<typeof resolveKennelTagFromSummary> {
   const resolved = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns);
   if (!resolved?.matchedPattern || resolved.kennelTags.length !== 1 || !description) return resolved;
-  const patterns = sourceConfig?.descriptionKennelPatterns?.[resolved.kennelTags[0]];
-  const named = patterns ? matchKennelPatterns(description, patterns) : [];
+  const [tag] = resolved.kennelTags;
+  const patterns = sourceConfig?.descriptionKennelPatterns?.[tag];
+  const named = patterns ? matchConfigPatterns(description, patterns, compiledDescriptionKennelPatterns?.get(tag)) : [];
   return named.length > 0 ? { ...resolved, kennelTags: named } : resolved;
 }
 
@@ -1767,6 +1768,7 @@ export interface BuildRawEventFromGCalItemOptions {
   /** Pre-compiled kennelPatterns. Production fetch path passes this so
    *  we don't re-compile every event; tests can omit. */
   compiledKennelPatterns?: CompiledKennelPattern[];
+  compiledDescriptionKennelPatterns?: Map<string, CompiledKennelPattern[]>;
   /** Lowercased iCalUID suppress list (#1708), precompiled once per fetch so
    *  the per-event check is an O(1) Set lookup instead of re-lowercasing the
    *  config array for every item. Tests can omit (falls back to sourceConfig). */
@@ -1859,7 +1861,7 @@ export function buildRawEventFromGCalItem(
     // still drop here.
     const admitRunDescriptor =
       sourceConfig?.mergeAllDayRunDescriptor === true &&
-      typeof extractRunNumber(decodeEntities(item.summary)) === "number";
+      typeof extractKennelRunNumber(decodeEntities(item.summary), undefined, options) === "number";
     if (!admitRunDescriptor) return null;
   }
 
@@ -1891,7 +1893,7 @@ export function buildRawEventFromGCalItem(
   // when it was the kennel's only upcoming run. The retitled entry may have lost
   // its kennel and run number, but its link still names the run.
   if (isCancellationNotice(summary, rawDescription)) {
-    const kennelTags = resolveKennelTags(summary, rawDescription, sourceConfig, compiledKennelPatterns)?.kennelTags ?? [];
+    const kennelTags = resolveKennelTags(summary, rawDescription, sourceConfig, options)?.kennelTags ?? [];
     cancelledRuns?.push({ date: dateISO, kennelTags, startTime, sourceUrl: item.htmlLink });
     return null;
   }
@@ -1948,7 +1950,7 @@ export function buildRawEventFromGCalItem(
   if (!hares && rawDescription && compiledProseHarePatterns?.length) {
     hares = extractHares(rawDescription, compiledProseHarePatterns) ?? hares;
   }
-  const resolved = resolveKennelTags(summary, rawDescription, sourceConfig, compiledKennelPatterns);
+  const resolved = resolveKennelTags(summary, rawDescription, sourceConfig, options);
   if (!resolved) return null;
   const { kennelTags, useFullTitle, matchedPattern } = resolved;
   // The first resolved tag is the primary kennel for routing/title fallback
@@ -2667,6 +2669,9 @@ export function compileSourceConfigPatterns(sourceConfig: CalendarSourceConfig |
     compiledTitleLocationPatterns: compileMaybeArray(sourceConfig?.titleLocationPattern, "i"),
     compiledTitleStripPatterns: sourceConfig?.titleStripPatterns?.length
       ? compilePatterns(sourceConfig.titleStripPatterns, "i")
+      : undefined,
+    compiledDescriptionKennelPatterns: sourceConfig?.descriptionKennelPatterns
+      ? new Map(Object.entries(sourceConfig.descriptionKennelPatterns).map(([tag, patterns]) => [tag, compileKennelPatterns(patterns)]))
       : undefined,
     compiledKennelPatterns: sourceConfig?.kennelPatterns?.length
       ? compileKennelPatterns(sourceConfig.kennelPatterns)

@@ -8167,6 +8167,11 @@ describe("GoogleCalendarAdapter — description fields four kennels lost", () =>
 });
 
 describe("GoogleCalendarAdapter — notRunNumberPatterns (#3618 DIM)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
   const config = {
     defaultKennelTag: "dim-h3",
     notRunNumberPatterns: [String.raw`Girth\s+(?:Trail\s+)?#\s*\d+`, String.raw`#\s*\d+\s*-?\s*1/2`],
@@ -8201,10 +8206,14 @@ describe("GoogleCalendarAdapter — notRunNumberPatterns (#3618 DIM)", () => {
       { id: "s", url: "cal", config: { ...config, includeNumberedAllDayEvents: true } } as never,
       { days: 365 },
     );
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
 
     expect(result.events).toEqual([]);
+  });
+
+  it("applies to the number that admits a run descriptor", () => {
+    const item = { summary: "Iron Girth #2", start: { date: "2027-01-18" }, end: { date: "2027-01-19" } };
+    const descriptorConfig = { ...config, mergeAllDayRunDescriptor: true };
+    expect(buildRawEventFromGCalItem(item as never, descriptorConfig, compileSourceConfigPatterns(descriptorConfig))).toBeNull();
   });
 });
 
