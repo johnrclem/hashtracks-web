@@ -46,8 +46,14 @@ export function isCancellationNotice(summary: string, rawDescription?: string): 
 const RUN_WORD_RE = /^(?:hash|run|trail|event|hhh|\w*h[3-7])$/i;
 const CANCEL_WORD_RE = new RegExp(`^${CANCEL_WORD}$`, "i");
 const REASON_RE = /^(?:due|because|owing)$/i;
-const STILL_ON_RE =
-  /postponed|reschedul|\bmake-?up\b|\bmoved\b|\bnew\s+date\b|\bas\s+planned\b|\b(?:back|still)\s+on\b|\bnow\b|\binstead\b/i;
+const MOVED_RE = /postponed|reschedul|\bmake-?up\b|\bmoved\b|\bnew date\b/i;
+const STILL_ON_RE = /\b(?:back|still) on\b|\bas planned\b|\bnow\b|\binstead\b/i;
+const WEEKDAY_RE = /(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi;
+
+/** "CANCELLED - moved to Friday", "Friday - CANCELLED, Saturday - on". */
+function mayBeOn(title: string): boolean {
+  return MOVED_RE.test(title) || STILL_ON_RE.test(title) || (title.match(WEEKDAY_RE) ?? []).length > 1;
+}
 
 /**
  * "CANCELLED", "#1294 cancelled due to weather". The phrase that `opens` the title
@@ -68,11 +74,11 @@ function saysRunIsOff(phrase: string, opens: boolean): boolean {
  * True when a run's title calls the whole run off. Reconcile cancels the run on
  * this, so when in doubt it says no, and the run stays published under that title.
  * A phrase of the title has to say it of the run ("COGS - CANCELLED - see home
- * page"), not of the camping or the shuttle, and nothing may say that the run has
- * moved or is still on.
+ * page"), not of the camping, the shuttle or one day of a weekend, and nothing may
+ * say that the run has moved or is still on.
  */
 export function isCalledOff(title: string): boolean {
-  if (STILL_ON_RE.test(title)) return false;
+  if (mayBeOn(title)) return false;
   return title
     .split(/[^\p{L}\p{N}#'’&/?\s-]+|\s-+|-+\s/u)
     .filter((phrase) => phrase.trim())

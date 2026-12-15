@@ -373,9 +373,14 @@ export function parseHogtownEvents(
   return out;
 }
 
-/** "HOGTOWN #2072" and its date: the same run on either page, whatever its name says. */
-function runKey({ title, date }: RawEventData): string {
-  return `${title?.split(" - ", 1)[0]}|${date}`;
+/**
+ * True when `cancelled` is the same run as `live`, with "CANCELLED" added to its
+ * name: "HOGTOWN #2072 - Hot Ones" and "HOGTOWN #2072 - Hot Ones - CANCELLED -
+ * see update". A replacement run under that number has another name.
+ */
+function isSameRunCancelled(live: RawEventData, cancelled: RawEventData): boolean {
+  const name = cancelled.title?.split(" - ") ?? [];
+  return cancelled.date === live.date && !!live.title?.split(" - ").every((part) => name.includes(part));
 }
 
 export class HogtownAdapter implements SourceAdapter {
@@ -397,8 +402,6 @@ export class HogtownAdapter implements SourceAdapter {
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
     const all: RawEventData[] = [];
-    const calledOff = new Set<string>();
-    const replaced = new Set<string>();
 
     // #1932: campout entries carry their venue on the Special Events page, not
     // the run list. Fetch it first so the per-entry parse can adopt the venue.
@@ -430,16 +433,8 @@ export class HogtownAdapter implements SourceAdapter {
         errorDetails.fetch = [...(errorDetails.fetch ?? []), { url, message }];
         continue;
       }
-      const events = parseHogtownEvents(result.html, url, specialLocations).map(flagCalledOff);
+      const events = parseHogtownEvents(result.html, url, specialLocations);
       all.push(...events);
-
-      // A cancelled run keeps its entry, with "- CANCELLED -" in the name, while
-      // the other page can still list it as on. That copy is dropped below,
-      // unless one page lists both: then the run was replaced by another.
-      const on = new Set(events.filter((ev) => !ev.calledOff).map(runKey));
-      for (const key of events.filter((ev) => ev.calledOff).map(runKey)) {
-        (on.has(key) ? replaced : calledOff).add(key);
-      }
     }
 
     // Dedup by (runNumber + title + date) — the home page typically
@@ -461,10 +456,14 @@ export class HogtownAdapter implements SourceAdapter {
     // on the past side — the source itself is upcoming-only.
     const days = options?.days ?? source.scrapeDays ?? 120;
     const { maxDate } = buildDateWindow(days);
-    const filtered = deduped.filter((ev) => new Date(ev.date) <= maxDate);
+    const filtered = deduped.filter((ev) => new Date(ev.date) <= maxDate).map(flagCalledOff);
+
+    // A cancelled run keeps its entry, with "- CANCELLED -" in the name, while
+    // the other page can still list it as on. Drop that copy.
+    const calledOff = filtered.filter((ev) => ev.calledOff);
 
     return {
-      events: filtered.filter((ev) => ev.calledOff || !calledOff.has(runKey(ev)) || replaced.has(runKey(ev))),
+      events: filtered.filter((ev) => ev.calledOff || !calledOff.some((run) => isSameRunCancelled(ev, run))),
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
     };

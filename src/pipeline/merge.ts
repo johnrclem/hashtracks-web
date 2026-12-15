@@ -542,7 +542,7 @@ interface EventBatchState {
   pendingEventLinks: Map<string, { eventId: string; url: string; label: string; sourceId: string }>;
   /** How many of the batch's rows carry each `sourceUrl` (`detectSourceUrlMove`). */
   sourceUrlCounts: Map<string, number>;
-  /** The batch's numbered rows by `runKey` (`otherListedDates`, `callsOffAnotherRun`). */
+  /** The batch's numbered rows by `runKey` (`otherListedDates`, `callsOffAnotherRun`, `isMovedRunsOldEntry`). */
   rowsByRun: Map<string, RawEventData[]>;
 }
 
@@ -1938,6 +1938,18 @@ function otherListedDates(event: RawEventData, ctx: MergeContext): Date[] {
 }
 
 /**
+ * True when a called-off row is the entry a moved run left behind: the batch has
+ * the run on, on another date. Sources often leave the old entry up as cancelled,
+ * and it would pull the run back to its old date, where reconcile cancels it.
+ */
+function isMovedRunsOldEntry(event: RawEventData, ctx: MergeContext): boolean {
+  if (!event.calledOff) return false;
+  const rows = ctx.eventBatch.rowsByRun.get(runKey(event) ?? "") ?? [];
+  return rows.some((row) =>
+    !row.calledOff && row.date !== event.date && row.kennelTags.includes(event.kennelTags[0]));
+}
+
+/**
  * The read-only half of `upsertCanonicalEvent`: decide whether an incoming row
  * matches an existing canonical Event (and how), without writing anything.
  * Reads go through the per-batch caches, plus the date-correction query and the
@@ -2139,15 +2151,12 @@ async function findCanonicalMatch(
   // operates on the matched row's bucket, and recanonicalizes the abandoned
   // bucket at the row's original date after the update moves it.
   //
-  // A row that calls its run off never moves an event, here or in the date
-  // correction below. A source that moves a run often leaves the old entry up
-  // as cancelled, and that entry would pull the run back to its old date, where
-  // reconcile cancels it. (Backfill mode still has to see the match to refuse it.)
-  const mayMoveEvent = ctx.createOnly || !event.calledOff;
+  // Not for a row that calls its run off: this source never listed the matched
+  // event, so it can't move it. (Backfill mode has to see the match to refuse it.)
   let crossWindow = false;
   if (
     !existingEvent
-    && mayMoveEvent
+    && (ctx.createOnly || !event.calledOff)
     && sameDayEvents.length === 0
     && process.env.MERGE_FUZZY_DEDUP === "true"
     && !event.seriesId
@@ -2185,7 +2194,7 @@ async function findCanonicalMatch(
   // create a phantom; preferable to silently shifting a trusted canonical).
   if (
     !existingEvent
-    && mayMoveEvent
+    && (ctx.createOnly || !isMovedRunsOldEntry(event, ctx))
     && event.sourceUrl
     && !event.seriesId
     && event.runNumber != null

@@ -60,7 +60,8 @@ describe("isCalledOff", () => {
     "Shuttle cancelled, trail still on",
     "Bus cancelled - meet at the trailhead",
     "Campout (Sunday trail cancelled)",
-    "Analversary Weekend - Friday hash cancelled, Saturday on",
+    "Friday hash cancelled, Saturday hash is on",
+    "Weekend Campout: Friday - CANCELLED, Saturday - ON",
     "Hash #900 - short trail cancelled, long trail only",
     "Joint trail with SWH3 (SWH3 cancelled)",
     // The run is on, or may be.

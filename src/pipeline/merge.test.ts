@@ -6626,21 +6626,35 @@ describe("same-sourceUrl date-correction dedup (#1613 / #1648)", () => {
     expect(probeWhere.date.lte.getTime()).toBe(expectedHi);
   });
 
-  it("never moves an event for a row that calls its run off (the old entry of a moved run)", async () => {
-    mockRawEventFind.mockResolvedValueOnce(null);
-    mockEventFindMany.mockResolvedValueOnce([]);
-    mockEventCreate.mockResolvedValueOnce(eventRow("evt_old_date"));
+  describe("for a row that calls its run off", () => {
+    const marin = { kennelTags: ["marinh3"], sourceUrl: "https://www.sfh3.com/runs/6443", runNumber: 291 };
+    const calledOff = (date: string) => buildRawEvent({ ...marin, date, title: "Marin H3 Run #291 - CANCELLED", calledOff: true });
 
-    const result = await processRawEvents("src_sfh3_html", [
-      buildRawEvent({
-        date: "2026-05-23", kennelTags: ["marinh3"], sourceUrl: "https://www.sfh3.com/runs/6443",
-        runNumber: 291, title: "Marin H3 Run #291 - CANCELLED", calledOff: true,
-      }),
-    ]);
+    it("leaves the run where it moved to when the old entry stays up", async () => {
+      const moved = { ...buildCorrectionCandidate(), date: new Date("2026-05-09T12:00:00Z") };
+      mockEventFindMany.mockResolvedValueOnce([moved] as never);
+      mockEventCreate.mockResolvedValueOnce(eventRow("evt_old_date"));
+      mockFingerprint.mockReturnValueOnce("fp_on").mockReturnValueOnce("fp_off");
 
-    expect(vi.mocked(prisma.event.findFirst)).not.toHaveBeenCalled();
-    expect(result.created).toBe(1);
-    expect(result.calledOffRuns).toEqual(new Map([["evt_old_date", "2026-05-23"]]));
+      const result = await processRawEvents("src_sfh3_html", [
+        buildRawEvent({ ...marin, date: "2026-05-09", title: "Marin H3 Run #291" }), calledOff("2026-05-23"),
+      ]);
+
+      expect(result.eventErrors).toBe(0);
+      expect(vi.mocked(prisma.event.findFirst)).not.toHaveBeenCalled();
+      expect(result.createdEventIds).toEqual(["evt_old_date"]);
+      expect(result.calledOffRuns).toEqual(new Map([["evt_old_date", "2026-05-23"]]));
+    });
+
+    it("moves the run when it got the new date as it was called off", async () => {
+      vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(buildCorrectionCandidate());
+      mockEventUpdate.mockResolvedValueOnce(eventRow("evt_phantom"));
+
+      const result = await processRawEvents("src_sfh3_html", [calledOff("2026-05-09")]);
+
+      expect(result.created).toBe(0);
+      expect(result.calledOffRuns).toEqual(new Map([["evt_phantom", "2026-05-09"]]));
+    });
   });
 
   it("does NOT run probe when incoming event has no runNumber (protects shared-URL adapters)", async () => {

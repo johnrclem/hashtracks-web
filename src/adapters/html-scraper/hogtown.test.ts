@@ -257,9 +257,12 @@ describe("HogtownAdapter — cancelled runs", () => {
     ]);
   });
 
-  it("keeps a run that one page lists beside the cancelled one, under the same number and date", async () => {
+  it.each(["same page", "home page"])("keeps a replacement run under the same number and date (%s)", async (where) => {
     const replacement = "HOGTOWN #2072 - High Park Trail";
-    const result = await scrape(entry(CANCELLED, DATE) + entry(replacement, DATE), entry(CANCELLED, DATE));
+    const beside = entry(CANCELLED, DATE) + entry(replacement, DATE);
+    const result = where === "same page"
+      ? await scrape(beside, entry(CANCELLED, DATE))
+      : await scrape(entry(CANCELLED, DATE), entry(replacement, DATE));
     expect(result.events.map((e) => [e.title, e.calledOff])).toEqual([[CANCELLED, true], [replacement, undefined]]);
   });
 
