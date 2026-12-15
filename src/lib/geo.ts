@@ -396,7 +396,11 @@ type GeocodeOptions = {
   bounds?: { swLat: number; swLng: number; neLat: number; neLng: number };
 };
 
-/** A forward lookup's outcome; see `geocodeQuery`. */
+/**
+ * A forward lookup's outcome. `noMatch` is true only when Google has no point for the
+ * query: another query may still work. Key, quota and network failures leave it false so
+ * callers stop instead of retrying.
+ */
 type QueryOutcome = { result: GeocodeResult | null; noMatch: boolean };
 
 /**
@@ -405,7 +409,7 @@ type QueryOutcome = { result: GeocodeResult | null; noMatch: boolean };
  * failures: the next event retries those.
  */
 export interface GeocodeCache {
-  /** Forward lookups by query, region bias and bounds, or by place id. */
+  /** Forward lookups by request query: an address with its region bias and bounds, or a place id. */
   readonly forward: Map<string, QueryOutcome>;
   /** Reverse lookups by exact lat/lng: a repeated venue repeats its point exactly. */
   readonly reverse: Map<string, string | null>;
@@ -415,39 +419,21 @@ export function createGeocodeCache(): GeocodeCache {
   return { forward: new Map(), reverse: new Map() };
 }
 
-/**
- * One forward geocode, answered from `cache` when this query was already
- * asked with the same region and bounds. `noMatch` is true only when Google
- * found nothing (ZERO_RESULTS): another query may still work. Key, quota and
- * network failures leave it false so callers stop instead of retrying.
- */
+/** Forward-geocode a text address. */
 async function geocodeQuery(
   address: string,
   options?: GeocodeOptions,
   cache?: GeocodeCache,
 ): Promise<QueryOutcome> {
-  const key = JSON.stringify([address, options?.regionBias, options?.bounds]);
-  return cachedOutcome(key, () => requestGeocode(address, options), cache);
-}
-
-/** An answer already in `cache`, or a fresh one, kept only when Google answered. */
-async function cachedOutcome(
-  key: string,
-  request: () => Promise<QueryOutcome>,
-  cache?: GeocodeCache,
-): Promise<QueryOutcome> {
-  const cached = cache?.forward.get(key);
-  if (cached) return cached;
-  const outcome = await request();
-  if (outcome.result || outcome.noMatch) cache?.forward.set(key, outcome);
-  return outcome;
-}
-
-async function requestGeocode(address: string, options?: GeocodeOptions): Promise<QueryOutcome> {
   if (!address.trim()) return { result: null, noMatch: false };
   if (isGeocodePlaceholder(address.trim())) return { result: null, noMatch: true };
 
-  let query = `address=${encodeURIComponent(address)}`;
+  let query: string;
+  try {
+    query = `address=${encodeURIComponent(address)}`;
+  } catch {
+    return { result: null, noMatch: false }; // text cut in the middle of an emoji
+  }
   if (options?.regionBias) {
     query += `&region=${encodeURIComponent(options.regionBias)}`;
   }
@@ -455,10 +441,21 @@ async function requestGeocode(address: string, options?: GeocodeOptions): Promis
     const b = options.bounds;
     query += `&bounds=${b.swLat},${b.swLng}|${b.neLat},${b.neLng}`;
   }
-  return requestFirstResult(query, address);
+  return firstResult(query, address, cache);
 }
 
-/** Send one Geocoding API query and read its first result. `label` names the query in the log. */
+/**
+ * The first result of one Geocoding API query, answered from `cache` when the same query
+ * was already asked. Only Google's answers are cached. `label` names the query in the log.
+ */
+async function firstResult(query: string, label: string, cache?: GeocodeCache): Promise<QueryOutcome> {
+  const cached = cache?.forward.get(query);
+  if (cached) return cached;
+  const outcome = await requestFirstResult(query, label);
+  if (outcome.result || outcome.noMatch) cache?.forward.set(query, outcome);
+  return outcome;
+}
+
 async function requestFirstResult(query: string, label: string): Promise<QueryOutcome> {
   const miss = { result: null, noMatch: false };
   const apiKey = process.env.GOOGLE_CALENDAR_API_KEY;
@@ -470,11 +467,11 @@ async function requestFirstResult(query: string, label: string): Promise<QueryOu
 
     const first = data.results?.[0];
     if (data.status !== "OK" || !first) {
-      // ZERO_RESULTS is expected for vague venue names ("Chez Crunchy") and NOT_FOUND
-      // for a place Google has dropped, so warn. Anything else (REQUEST_DENIED,
-      // OVER_QUERY_LIMIT, INVALID_REQUEST) points at the API key or quota and stays an
-      // error so it surfaces in alerts.
-      const noMatch = data.status === "ZERO_RESULTS" || data.status === "NOT_FOUND";
+      // ZERO_RESULTS is expected for vague venue names ("Chez Crunchy") and for a place
+      // id Google has retired, so warn. Anything else (REQUEST_DENIED, OVER_QUERY_LIMIT,
+      // INVALID_REQUEST) points at the API key or quota and stays an error so it
+      // surfaces in alerts.
+      const noMatch = data.status === "ZERO_RESULTS";
       (noMatch ? console.warn : console.error)(`Geocode failed for "${label}": ${data.status} ${data.error_message ?? ""}`);
       return { result: null, noMatch };
     }
@@ -870,6 +867,12 @@ export async function resolveShortMapsUrl(
   }
 }
 
+/** A hex number of up to 16 digits as 8 little-endian bytes. */
+function littleEndian64(hex: string): number[] {
+  const digits = hex.padStart(16, "0");
+  return Array.from({ length: 8 }, (_, i) => Number.parseInt(digits.slice(14 - 2 * i, 16 - 2 * i), 16));
+}
+
 /**
  * The place_id of the place a Maps link opens, or null when it names none. A link shared
  * from a place's page often has no coordinates, only Google's id for it as two 64-bit
@@ -881,15 +884,9 @@ export function mapsPlaceId(url: string): string | null {
   if (url.includes("/maps/dir/")) return null;
   // A link can also carry the place viewed before this one, which comes first.
   const id = [...url.matchAll(/(?:!1s|[?&]ftid=)0x([\da-f]{1,16})(?::|%3A)0x([\da-f]{1,16})(?![\da-f])/gi)].at(-1);
-  if (!id) return null;
-  const place = BigInt(`0x${id[2]}`);
-  if (place === BigInt(0)) return null; // a dropped pin
-  const bytes = new Uint8Array(20);
-  const view = new DataView(bytes.buffer);
-  bytes.set([0x0a, 0x12, 0x09]); // field 1, 18 bytes long; its field 1, fixed64
-  view.setBigUint64(3, BigInt(`0x${id[1]}`), true);
-  bytes[11] = 0x11; // its field 2, fixed64
-  view.setBigUint64(12, place, true);
+  if (!id || /^0+$/.test(id[2])) return null; // no place, or a dropped pin
+  // Field 1, 18 bytes long, holding its own fields 1 and 2, both fixed64.
+  const bytes = [0x0a, 0x12, 0x09, ...littleEndian64(id[1]), 0x11, ...littleEndian64(id[2])];
   return btoa(String.fromCodePoint(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
@@ -911,7 +908,7 @@ export async function lookupMapsPlace(
   const placeId = mapsPlaceId(url);
   if (!placeId) return null;
   const query = `place_id=${placeId}`;
-  const { result } = await cachedOutcome(query, () => requestFirstResult(query, query), cache);
+  const { result } = await firstResult(query, query, cache);
   if (!result) return null;
   const types = result.types ?? [];
   if (types.some((t) => AREA_PLACE_TYPES.has(t))) return null;

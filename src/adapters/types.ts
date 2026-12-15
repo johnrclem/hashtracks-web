@@ -126,6 +126,12 @@ export interface RawEventData {
    * since the adapter has no `locationUrl` to differ on (#957).
    */
   dropCachedCoords?: boolean;
+  /**
+   * `locationUrl` opens somewhere other than `location`, such as the bus pick-up for a
+   * trail out of town (Hanoi H3). The link is still shown, but merge takes the pin from
+   * the venue text, not from where a short link leads.
+   */
+  locationUrlIsNotVenue?: boolean;
 }
 
 /**

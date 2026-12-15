@@ -1558,7 +1558,7 @@ async function resolveCoords(
   }
 
   // Try resolving short Maps URLs (maps.app.goo.gl) to full URLs with coordinates
-  if (event.locationUrl) {
+  if (event.locationUrl && !event.locationUrlIsNotVenue) {
     let resolvedUrl = caches.shortUrlCache.get(event.locationUrl);
     if (resolvedUrl === undefined) {
       resolvedUrl = await resolveShortMapsUrl(event.locationUrl);

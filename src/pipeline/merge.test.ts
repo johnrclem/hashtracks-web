@@ -2454,6 +2454,27 @@ describe("short map link that opens a place by name only", () => {
     expect(geo.geocodeVenue).not.toHaveBeenCalled();
   });
 
+  it("shares one cache across the scrape, so a repeated link is looked up once", async () => {
+    const geo = await import("@/lib/geo");
+    vi.mocked(geo.lookupMapsPlace).mockClear();
+    vi.mocked(geo.resolveShortMapsUrl).mockResolvedValue(FULL);
+    vi.mocked(generateFingerprint).mockReturnValueOnce("fp_first").mockReturnValueOnce("fp_second");
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    await processRawEvents("src_1", ["2026-03-01", "2026-03-08"].map((date) => buildRawEvent({ date, location: "The Owl Farm", locationUrl: SHORT })));
+    const caches = vi.mocked(geo.lookupMapsPlace).mock.calls.map((call) => call[1]);
+    expect(caches).toHaveLength(2);
+    expect(caches[0]).toBeDefined();
+    expect(caches[0]).toBe(caches[1]);
+  });
+
+  it("geocodes the venue text when the source says the link opens another place", async () => {
+    const { geocodeVenue, lookupMapsPlace } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce({ lat: 21.004, lng: 105.512 });
+    vi.mocked(lookupMapsPlace).mockResolvedValue({ lat: 21.02, lng: 105.85 });
+    const { data } = await mergeOne({ locationUrlIsNotVenue: true });
+    expect(data).toMatchObject({ latitude: 21.004, longitude: 105.512, locationAddress: SHORT });
+  });
+
   it("geocodes the venue text when Google doesn't know the place", async () => {
     const { geocodeVenue } = await import("@/lib/geo");
     vi.mocked(geocodeVenue).mockResolvedValueOnce({ lat: 1, lng: 2 });
