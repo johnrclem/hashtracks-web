@@ -2,6 +2,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { hasAnyErrors } from "../types";
 import { fetchBloggerPosts } from "../blogger-api";
+import { namedOnAfterVenue } from "../on-after-text";
 import {
   applyDateWindow,
   chronoParseDate,
@@ -43,10 +44,14 @@ const DEFAULT_START_TIME = "15:00"; // 3rd Saturday monthly, 3:00 PM start per C
  * maxResults to 100 buffers for run reports and non-run posts that
  * intersperse the announcements. */
 const BLOGGER_MAX_RESULTS = 100;
-/** Matches CRH3 run posts — requires at least one digit to avoid matching run reports. */
-const RUN_TITLE_RE = /CRH3\s*#?\s*\d+/i;
-/** Extracts the run number if present. */
-const RUN_NUMBER_RE = /CRH3\s*#?\s*(\d+)/i;
+/** The club's name as its titles spell it: "CRH3#225", "CRH#223", "CRH# #221",
+ * "CR H3 #211", "Chiang Rai Hash House Harriers Meet #214" (#3680). */
+const CLUB_RE = /\b(?:CRH3?|CR\s?H3|Chiang Rai (?:H3|Hash House Harriers))/i;
+/** Run number in a title: "#225", or the bare "CRH3 218". */
+const RUN_NUMBER_RE = /#\s?(\d+)/;
+const BARE_RUN_NUMBER_RE = /CRH3\s?(\d+)\b/i;
+/** The body's "Next Run #218", for a title without a number ("CRH3 Saturday 17 January"). */
+const BODY_RUN_NUMBER_RE = /Next\s+Run\s+#\s?(\d+)/i;
 /** Recap/report titles share the run number with the announcement but
  * have no future-event metadata. Skip them to avoid duplicate parse
  * errors against `seenRuns`-deduped events.
@@ -57,12 +62,13 @@ const RUN_NUMBER_RE = /CRH3\s*#?\s*(\d+)/i;
  * prefix the run number ("CRH3 #186 Memories of Karl"). */
 const REPORT_TITLE_RE = /\b(?:(?:Memories|Memory) of|Photos? (?:of|from)|Report (?:of|on)|Write\s*-?\s*Up of|Recap of)\b/i;
 
-type LabelField = "hares" | "location" | "time" | "date" | "cost" | "other";
+type LabelField = "hares" | "location" | "map" | "time" | "date" | "cost" | "onAfter" | "other";
 
 /** Single source of truth for body field labels, shared by parseCrh3Body,
  * urlAfterLabelLine and extractDescription so they can't drift. Keys are the
  * label's letters in lower case without spaces ("Grand Master" → "grandmaster").
- * "other" labels fill no field but still end the value before them. */
+ * "other" labels fill no field but still end the value before them; their lines
+ * stay in the description. */
 const LABEL_FIELDS = new Map<string, LabelField>([
   ["hare", "hares"], ["hares", "hares"], ["gm", "hares"], ["grandmaster", "hares"],
   ["startinglocation", "location"], ["startingpoint", "location"], ["location", "location"],
@@ -70,7 +76,9 @@ const LABEL_FIELDS = new Map<string, LabelField>([
   ["earlytime", "time"], ["start", "time"], ["starttime", "time"], ["time", "time"],
   ["date", "date"],
   ["price", "cost"], ["cost", "cost"], ["hashcash", "cost"],
-  ["parking", "other"], ["tips", "other"], ["onafter", "other"], ["circle", "other"], ["ononon", "other"],
+  ["googlelink", "map"], ["googlemaps", "map"],
+  ["onafter", "onAfter"], ["ononon", "onAfter"], ["finishinglocation", "onAfter"],
+  ["parking", "other"], ["tips", "other"], ["circle", "other"], ["lifts", "other"], ["hotels", "other"],
 ]);
 
 /** One to three words, then a delimiter: ":", "=", "-" or an en/em dash
@@ -79,10 +87,30 @@ const LABEL_FIELDS = new Map<string, LabelField>([
  * ("…&isShowMobileAppPrice=false") from counting as a label (#2906). */
 const LABEL_TOKEN_RE = /(?<![\w&?/.])([A-Za-z]+(?:[ \t]+[A-Za-z]+){0,2})[ \t]*[:=\-–—]/g;
 
+/** Labels written without a delimiter (#3682, #3683): alone on their line
+ * ("Starting Location", value below), or opening a sentence before a name or an
+ * amount ("Cost 100b. Location Oh My Cup Restaurant."). */
+const LONE_LABEL_RE = /^[ \t]*(Starting Location|Starting Point|Location|On After)[ \t]*$/gim;
+const SENTENCE_LABEL_RE = /(?:^|\. )(Location(?= [A-Z])|Cost(?= \d))/gm;
+
+/** A keycap digit: the digit, an optional variation selector, then U+20E3. */
+const KEYCAP_DIGIT_RE = /(\d)\uFE0F?\u20E3/g;
+
 const WORD_RE = /[A-Za-z]+/g;
 
 /** A line that is just one URL. */
 const BARE_URL_RE = /^https?:\/\/\S+$/;
+const URL_RE = /https?:\/\/[^\s\])]+/;
+const MAPS_URL_RE = /https?:\/\/(?:maps\.app\.goo\.gl|www\.google\.com\/maps)\/[^\s\])]+/g;
+
+/** Price lines under "Price - As per normal": "Non Drinkers - 100 Baht" (#3683). */
+const PRICE_LINE_RE = /^(?:non[ -]?drinkers|drinkers|children)\b.*\d/i;
+
+const PROSE_TIME_RE = /\bat \d{1,2}(?:[.:]\d{2})? ?(?:am|pm)\b/i;
+
+/** "6.5km trail" → "6.5km". */
+const TRAIL_KM_RE = /\b(\d{1,2}(?:\.\d)?) ?km trail\b/i;
+const MILES_PER_KM = 0.621371;
 
 /** A label in the body: the field it fills, where the label starts, and where
  * its value starts (just after the delimiter). */
@@ -108,13 +136,80 @@ function findLabels(text: string): LabelHit[] {
       }
     }
   }
-  return hits;
+  for (const re of [LONE_LABEL_RE, SENTENCE_LABEL_RE]) {
+    for (const m of text.matchAll(re)) {
+      const field = LABEL_FIELDS.get(m[1].replaceAll(/\s/g, "").toLowerCase());
+      const start = m.index + m[0].indexOf(m[1]);
+      if (field) hits.push({ field, start, valueStart: start + m[1].length });
+    }
+  }
+  return hits.sort((a, b) => a.start - b.start);
 }
 
-/** The field a trimmed line is labelled with ("Location - …"), if any. */
-function lineLabelField(line: string): LabelField | undefined {
-  const first = findLabels(line)[0];
-  return first?.start === 0 ? first.field : undefined;
+/** A label's value and the stretch of text it covers, label included. */
+interface LabelValue {
+  value: string;
+  start: number;
+  end: number;
+}
+
+/** Every non-empty value of a field, in order. A value runs to the newline, the
+ * end of the text, or the next label; when nothing follows the label on its own
+ * line, it is the next line. */
+function labelValues(text: string, labels: LabelHit[], field: LabelField): LabelValue[] {
+  const values: LabelValue[] = [];
+  for (const hit of labels) {
+    if (hit.field !== field) continue;
+    const offset = text.slice(hit.valueStart).search(/\S/);
+    if (offset < 0) continue;
+    const from = hit.valueStart + offset;
+    const next = labels.find((l) => l.start >= from);
+    if (next?.start === from) continue; // an empty label, then another label
+    const newline = text.indexOf("\n", from);
+    const end = Math.min(next?.start ?? text.length, newline === -1 ? text.length : newline);
+    values.push({ value: text.slice(from, end).trim().replaceAll(/\s+/g, " "), start: hit.start, end });
+  }
+  return values;
+}
+
+/** The line after `end`, when it is a bare URL. */
+function urlOnNextLine(text: string, end: number): string | undefined {
+  const next = text.slice(end).split("\n").slice(1).find((l) => l.trim())?.trim();
+  return next && BARE_URL_RE.test(next) ? next : undefined;
+}
+
+/**
+ * Start site and its map link. The link is the location value itself, the line
+ * right after it, or a "Google Link -" label. Later links are usually the
+ * on-after's (#2907), so a link elsewhere counts only when it is the post's only
+ * one and the post names no on-after.
+ */
+function findLocation(text: string, labels: LabelHit[]): { location?: LabelValue; locationUrl?: string } {
+  const values = labelValues(text, labels, "location");
+  const location = values.find((v) => !BARE_URL_RE.test(v.value));
+  const url =
+    (location && urlOnNextLine(text, location.end)) ??
+    values.find((v) => BARE_URL_RE.test(v.value))?.value ??
+    URL_RE.exec(labelValues(text, labels, "map")[0]?.value ?? "")?.[0];
+  if (url) return { location, locationUrl: url };
+  const links = text.match(MAPS_URL_RE) ?? [];
+  const hasOnAfter = labels.some((l) => l.field === "onAfter");
+  return { location, locationUrl: links.length === 1 && !hasOnAfter ? links[0] : undefined };
+}
+
+/** Hash cash, with the price list when the label only says "As per normal". */
+function findCost(text: string, labels: LabelHit[]): LabelValue | undefined {
+  const cost = labelValues(text, labels, "cost")[0];
+  if (!cost || !/^as per normal/i.test(cost.value)) return cost;
+  const prices: string[] = [];
+  let end = cost.end;
+  for (const line of text.slice(cost.end + 1).split("\n")) {
+    if (line.trim() && !PRICE_LINE_RE.test(line.trim())) break;
+    if (line.trim()) prices.push(line.trim());
+    end += line.length + 1;
+  }
+  if (prices.length === 0) return cost;
+  return { value: `${cost.value}: ${prices.join(", ")}`, start: cost.start, end: Math.min(end, text.length) };
 }
 
 /**
@@ -126,11 +221,11 @@ export function parseCrh3Title(title: string, publishDateIso: string): {
   date?: string;
 } {
   const decoded = decodeEntities(title);
-  const runMatch = RUN_NUMBER_RE.exec(decoded);
+  const runMatch = RUN_NUMBER_RE.exec(decoded) ?? BARE_RUN_NUMBER_RE.exec(decoded);
   const runNumber = runMatch ? Number.parseInt(runMatch[1], 10) : undefined;
 
   // Strip "CRH3#NNN" or "CRH3" prefix and try to parse remaining text as a date
-  const stripped = decoded.replace(/CRH3\s*#?\s*\d*\s*/i, "").trim();
+  const stripped = decoded.replace(CLUB_RE, "").replace(/[\s#]*\d*\s*/, "").trim();
   const refDate = parsePublishDate(publishDateIso);
   const date = chronoParseDate(stripped, "en-GB", refDate, { forwardDate: true })
     ?? chronoParseDate(decoded, "en-GB", refDate, { forwardDate: true });
@@ -149,47 +244,37 @@ export function parseCrh3Body(bodyHtml: string, publishDateIso: string): {
   locationUrl?: string;
   startTime?: string;
   cost?: string;
+  onAfter?: string | null;
+  trailKm?: number;
+  runNumber?: number;
   description?: string;
 } {
-  const text = decodeEntities(stripHtmlTags(bodyHtml, "\n")).replaceAll(EMOJI_RE, " ");
+  const text = decodeEntities(stripHtmlTags(bodyHtml, "\n"))
+    .replaceAll(KEYCAP_DIGIT_RE, "$1") // before the emoji go, or "250" becomes "2 5 0" (#3683)
+    .replaceAll(EMOJI_RE, " ");
 
-  // A value runs from its label's delimiter to the newline, the end of the
-  // text, or the next label. Labels need a delimiter (`:`, `=`, `-`, en/em
-  // dash) so prose words inside a value (e.g. "at your own cost", "Circle
-  // and ON ON ON") don't truncate it mid-sentence.
+  // Labels need a delimiter (`:`, `=`, `-`, en/em dash), bar the few forms in
+  // LONE_LABEL_RE and SENTENCE_LABEL_RE, so prose words inside a value (e.g. "at
+  // your own cost", "Circle and ON ON ON") don't truncate it mid-sentence.
   const labels = findLabels(text);
-  const grab = (field: LabelField): string | undefined => {
-    for (const hit of labels) {
-      if (hit.field !== field) continue;
-      const offset = text.slice(hit.valueStart).search(/\S/);
-      if (offset < 0) continue;
-      const from = hit.valueStart + offset;
-      const newline = text.indexOf("\n", from);
-      const nextLabel = labels.find((l) => l.start > from)?.start ?? text.length;
-      const end = Math.min(nextLabel, newline === -1 ? text.length : newline);
-      // `from` is a non-space character before `end`, so the value is never empty.
-      return text.slice(from, end).trim().replaceAll(/\s+/g, " ");
-    }
-    return undefined;
-  };
+  const haresValue = labelValues(text, labels, "hares")[0];
+  const dateValue = labelValues(text, labels, "date")[0];
+  const costValue = findCost(text, labels);
 
-  const hares = grab("hares");
-  const rawLocation = firstSentence(grab("location"));
-  const cost = grab("cost");
+  const { location: locationValue, locationUrl } = findLocation(text, labels);
+  const location = firstSentence(locationValue?.value);
 
-  // Route bare URLs to `locationUrl` so the merge pipeline's
-  // sanitizeLocation() doesn't drop the value (it filters bare URLs)
-  // and resolveCoords() can pick up Maps short-link coordinates.
-  const isUrlOnly = rawLocation && BARE_URL_RE.test(rawLocation);
-  const location = isUrlOnly ? undefined : rawLocation;
-  // A map link on the line right after the label ("STARTING POINT: …" then the
-  // link on its own line) is the start site; later links (ON AFTER) are not (#2907).
-  const locationUrl = isUrlOnly ? rawLocation : urlAfterLabelLine(text);
+  const onAfterValue = labelValues(text, labels, "onAfter").find((v) => !BARE_URL_RE.test(v.value));
+  // No label: leave the stored value alone. A label with no venue clears it.
+  const onAfter = labels.some((l) => l.field === "onAfter")
+    ? namedOnAfterVenue(firstSentence(onAfterValue?.value))
+    : undefined;
 
   // EARLY TIME line: "3 for 3:30 pm start" — pull the LATER (run-start)
   // time when both are present, since hashers stagger arrival vs start.
-  const earlyLine = grab("time");
-  const startTime = parseStartTime(earlyLine);
+  // A post without that line may still say it in prose: "on Sunday September 7th at 4PM".
+  const startTime =
+    parseStartTime(labelValues(text, labels, "time")[0]?.value) ?? parseTitleTime(PROSE_TIME_RE.exec(text)?.[0] ?? "");
 
   // Isolate the run-date line before chrono. The body's date sits on either a
   // labelled "🗓 Date -" line (#2161) or a bare weekday-prefixed line
@@ -203,7 +288,7 @@ export function parseCrh3Body(bodyHtml: string, publishDateIso: string): {
   // mis-parses as dates (verified live: #216 `g_ep=EgoyMDI1MTExMi4w` decoded
   // to "20251112" and chrono picked Nov 16 instead of the title's Nov 22).
   const refDate = parsePublishDate(publishDateIso);
-  const dateLine = grab("date") ?? findWeekdayDateLine(text);
+  const dateLine = dateValue?.value ?? findWeekdayDateLine(text);
   // Drop the trailing parenthetical aside ("(next Saturday)") — date tokens
   // never contain "(", so truncating at the first "(" is safe and avoids a
   // backtracking-prone regex (Sonar S5852).
@@ -216,9 +301,33 @@ export function parseCrh3Body(bodyHtml: string, publishDateIso: string): {
     chronoParseDate(stripUrls(text), "en-GB", refDate, { forwardDate: true }) ??
     undefined;
 
-  const description = extractDescription(text);
+  // Cut out what a field now holds in full. A truncated directions line or an
+  // on-after that names no venue stays readable in the description.
+  const stored = [
+    haresValue,
+    dateValue,
+    costValue,
+    location === locationValue?.value ? locationValue : undefined,
+    onAfter === onAfterValue?.value ? onAfterValue : undefined,
+    // A link-only "Starting Location - https://…" leaves a bare label behind.
+    ...labelValues(text, labels, "location").filter((v) => BARE_URL_RE.test(v.value)),
+    ...labelValues(text, labels, "map"),
+  ].filter((v) => v !== undefined);
 
-  return { date, hares, location, locationUrl, startTime, cost, description };
+  const km = TRAIL_KM_RE.exec(text)?.[1];
+  const bodyRun = BODY_RUN_NUMBER_RE.exec(text)?.[1];
+  return {
+    date,
+    hares: haresValue?.value,
+    location,
+    locationUrl,
+    startTime,
+    cost: costValue?.value,
+    onAfter,
+    trailKm: km ? Number.parseFloat(km) : undefined,
+    runNumber: bodyRun ? Number.parseInt(bodyRun, 10) : undefined,
+    description: extractDescription(text, stored),
+  };
 }
 
 /** Keep a long free-text location to its first sentence ("Wat Huay Pla Kang. We will…"). */
@@ -227,14 +336,6 @@ function firstSentence(value: string | undefined): string | undefined {
   // Not after a common address abbreviation ("Nang Lae Rd. Mueang…").
   const m = /^(.{10,}?[a-z)])(?<!\b(?:Rd|St|Ave|Soi|Moo|Mt|Dr|No))\.(?=\s+[A-Z])/.exec(value);
   return m ? `${m[1]}.` : value;
-}
-
-/** The bare URL on the line immediately after a labelled location line, if any. */
-function urlAfterLabelLine(text: string): string | undefined {
-  const lines = text.split("\n").map((l) => l.trim());
-  const i = lines.findIndex((l) => lineLabelField(l) === "location");
-  const next = i >= 0 ? lines[i + 1] : undefined;
-  return next && BARE_URL_RE.test(next) ? next : undefined;
 }
 
 /** Parse "3 for 3:30 pm start" → "15:30". Picks the run-start time
@@ -279,26 +380,45 @@ export function parseStartTime(value: string | undefined): string | undefined {
   return `${hour.toString().padStart(2, "0")}:${minute.toString().padStart(2, "0")}`;
 }
 
-/** Pull freeform description line(s) — anywhere in the body that isn't
- * a header line, date line, labelled line, URL line, or short noise.
- *
- * The labelled-line filter requires a delimiter (`:`, `=`, `-`) after
- * the label name so prose lines starting with a label-shaped word
- * (e.g. "Time for a beer!", "Parking note: keep right") aren't
- * misclassified as labelled fields and dropped from the description. */
-function extractDescription(text: string): string | undefined {
-  const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const headerLike = /^Next\s*Run|^Saturday\b|^(?:https?:|www\.)/i;
-  const desc: string[] = [];
-  for (const line of lines) {
-    if (headerLike.test(line)) continue;
-    if (lineLabelField(line)) continue;
-    if (line.length < 8) continue;
-    desc.push(line);
+/**
+ * Start time in a title: "3PM", "at 4.30PM", "3.30 for 4.00" (#3684). Takes the
+ * last one, the run start. A time without am/pm counts as afternoon: the club
+ * never announces a morning run that way.
+ */
+export function parseTitleTime(title: string): string | undefined {
+  const last = [...title.matchAll(/\b(\d{1,2})(?:[.:]([0-5]\d))? ?(am|pm)?\b/gi)]
+    .filter((m) => m[2] || m[3])
+    .at(-1);
+  if (!last) return undefined;
+  const hour = Number.parseInt(last[1], 10);
+  if (hour < 1 || hour > 12) return undefined;
+  return formatAmPmTime(hour, Number.parseInt(last[2] ?? "0", 10), last[3]?.toLowerCase() ?? "pm");
+}
+
+/** A guard against a pasted essay, not a summary length. */
+const MAX_DESCRIPTION_LENGTH = 2000;
+
+/** Run header, date line or link: shown elsewhere on the event. */
+const HEADER_LINE_RE = /^(?:Next\s*Run|Saturday\b|Date\b|https?:|www\.)/i;
+
+/** The body text that no other field holds: prose, and labelled lines such as
+ * TIPS, Parking and EARLY TIME (which carries the gather time), one per line
+ * (#3686). `stored` are the label values already saved in a field. */
+function extractDescription(text: string, stored: LabelValue[]): string | undefined {
+  let rest = text;
+  // Back to front, so earlier offsets stay valid.
+  for (const v of [...stored].sort((a, b) => b.start - a.start)) {
+    rest = `${rest.slice(0, v.start)}\n${rest.slice(v.end)}`;
   }
-  if (desc.length === 0) return undefined;
-  const joined = desc.join(" ");
-  return joined.length > 240 ? `${joined.slice(0, 239)}…` : joined;
+  const lines = rest
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => !HEADER_LINE_RE.test(l))
+    .map((l) => stripUrls(l).replaceAll(/\s+/g, " ").trim())
+    .filter((l) => l.length >= 8);
+  if (lines.length === 0) return undefined;
+  const joined = lines.join("\n");
+  return joined.length > MAX_DESCRIPTION_LENGTH ? `${joined.slice(0, MAX_DESCRIPTION_LENGTH - 1)}…` : joined;
 }
 
 /** Lowercased weekday names + 3-letter abbreviations. CRH3 bodies put the run
@@ -338,18 +458,26 @@ export type ParseCrh3PostResult =
   | { ok: true; event: RawEventData }
   | { ok: false; reason: "not-run-post" | "no-date"; title: string };
 
+/** Trail length fields for a distance the post states in kilometres. */
+function trailLength(km: number | undefined): Partial<RawEventData> {
+  if (km === undefined) return {};
+  const miles = Math.round(km * MILES_PER_KM * 100) / 100;
+  return { trailLengthText: `${km}km`, trailLengthMinMiles: miles, trailLengthMaxMiles: miles };
+}
+
 /**
  * Parse a single CRH3 Blogger post into RawEventData.
  * Exported for unit testing.
  */
 export function parseCrh3Post(post: Crh3PostInput): ParseCrh3PostResult {
   const rawTitle = post.title;
-  if (!RUN_TITLE_RE.test(rawTitle) || REPORT_TITLE_RE.test(rawTitle)) {
-    return { ok: false, reason: "not-run-post", title: rawTitle };
-  }
+  const notRunPost = { ok: false, reason: "not-run-post", title: rawTitle } as const;
+  if (!CLUB_RE.test(rawTitle) || REPORT_TITLE_RE.test(rawTitle)) return notRunPost;
 
   const titleFields = parseCrh3Title(rawTitle, post.published);
   const body = parseCrh3Body(post.content, post.published);
+  const runNumber = titleFields.runNumber ?? body.runNumber;
+  if (runNumber === undefined) return notRunPost;
 
   // Body date is canonical (matches CRH3's Saturday cadence). Title date
   // is fallback for posts where the body date didn't parse.
@@ -363,12 +491,14 @@ export function parseCrh3Post(post: Crh3PostInput): ParseCrh3PostResult {
       kennelTags: [KENNEL_TAG],
       title: decodeEntities(rawTitle).trim(),
       description: body.description,
-      runNumber: titleFields.runNumber,
+      runNumber,
       hares: normalizeHaresField(body.hares),
       location: body.location,
       locationUrl: body.locationUrl,
-      startTime: body.startTime ?? DEFAULT_START_TIME,
+      startTime: body.startTime ?? parseTitleTime(rawTitle) ?? DEFAULT_START_TIME,
       cost: body.cost,
+      onAfter: body.onAfter,
+      ...trailLength(body.trailKm),
       sourceUrl: post.url,
     },
   };
