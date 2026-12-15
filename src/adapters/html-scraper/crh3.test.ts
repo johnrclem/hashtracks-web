@@ -1,4 +1,4 @@
-import { parseCrh3Title, parseCrh3Body, parseCrh3Post, parseStartTime } from "./crh3";
+import { parseCrh3Title, parseCrh3Body, parseCrh3Post, parseStartTime, parseTitleTime } from "./crh3";
 
 describe("parseCrh3Title", () => {
   it("parses run number and date from title with date", () => {
@@ -97,7 +97,9 @@ A to A flat trail - no hazards.
     expect(result.locationUrl).toBe("https://www.google.com/...");
     expect(result.startTime).toBe("15:30");
     expect(result.cost).toBe("All attendees 100 Baht.");
-    expect(result.description).toBe("A to A flat trail - no hazards.");
+    expect(result.description).toBe(
+      "A to A flat trail - no hazards.\nParking - Plenty at Tawanwa Restaurant.\nEARLY TIME - 3 for 3:30 pm start.",
+    );
   });
 
   it("keeps human-readable location strings in the location field", () => {
@@ -247,7 +249,7 @@ A to A flat trail - no hazards.
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.event.title).toBe("CRH3#220 Saturday 26 March");
-      expect(result.event.description).toBe("A to A flat trail - no hazards.");
+      expect(result.event.description).toBe("A to A flat trail - no hazards.\nEARLY TIME - 3 for 3:30 pm start.");
       expect(result.event.startTime).toBe("15:30");
       expect(result.event.cost).toBe("All attendees 100 Baht.");
       expect(result.event.hares).toBe("Pussy Rainbow");
@@ -356,5 +358,116 @@ Saturday 28th Mar 26 (This coming Saturday)
     });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe("no-date");
+  });
+});
+
+describe("live posts, December 2026 audit", () => {
+  const event = (title: string, content: string, published = "2026-09-15T20:32:00+07:00") => {
+    const result = parseCrh3Post({ title, content, url: "https://chiangraihhh.blogspot.com/x.html", published });
+    if (!result.ok) throw new Error(result.reason);
+    return result.event;
+  };
+
+  it.each([
+    ["CRH#223 Saturday 18 July", "", "2026-06-30", 223, "2026-07-18"],
+    ["CRH# #221 Saturday 23rd May", "", "2026-05-17", 221, "2026-05-23"],
+    ["CRH3 Saturday 17 January", "🏃‍♂️Next Run #218🏃‍♀️\nSaturday 17th January 2026", "2026-01-11", 218, "2026-01-17"],
+    ["Chiang Rai Hash House Harriers Meet #214 next Saturday 13th September at 4.30PM.", "", "2025-09-08", 214, "2025-09-13"],
+    ["CR H3 #211 Saturday 12 July", "", "2025-07-04", 211, "2025-07-12"],
+  ])("reads the run in %j (#3680)", (title, body, published, runNumber, date) => {
+    expect(event(title, body, `${published}T10:00:00+07:00`)).toMatchObject({ runNumber, date });
+  });
+
+  it.each(["CRH3 Sponsor Shirts can be ordered by Sunday June 7", "HASH SPLASH CRH3 Sunday 30 March", "Lanna Bush Hash #44 Saturday 2nd April"])(
+    "still skips %j",
+    (title) => {
+      const result = parseCrh3Post({ title, content: "Saturday 7 June 2026", url: "u", published: "2026-06-03T12:38:00+07:00" });
+      expect(result).toMatchObject({ ok: false, reason: "not-run-post" });
+    },
+  );
+
+  it("reads #225: labels alone on their line, on-after, tips and gather time", () => {
+    const e = event(
+      "CRH3#225 Saturday 26 September",
+      `Next Run #225🏃‍♀️
+🗓 Date - Saturday 26 Sep 26
+▶️Hare: Trojan Whore
+📍Location
+ลาบปลาลุงทองดี. สาขา 1Restaraunt
+https://maps.app.goo.gl/Z6hGpSi2FEfg63XH9?g_st=ac
+🚗🛵 Parking - Front if restaraunt
+🕞EARLY TIME – 1430 for 1500 start.
+💲Price – 100 Baht
+‼️On After –
+ลาบปลาลุงทองดี. สาขา 1 restaraunt
+🕵️‍♀️TIPS - It's been raining, so wear closed-in shoes.
+ON ON`,
+    );
+    expect(e).toMatchObject({
+      hares: "Trojan Whore",
+      location: "ลาบปลาลุงทองดี. สาขา 1Restaraunt",
+      locationUrl: "https://maps.app.goo.gl/Z6hGpSi2FEfg63XH9?g_st=ac",
+      onAfter: "ลาบปลาลุงทองดี. สาขา 1 restaraunt",
+      startTime: "15:00",
+      cost: "100 Baht",
+      description:
+        "Parking - Front if restaraunt\nEARLY TIME – 1430 for 1500 start.\nTIPS - It's been raining, so wear closed-in shoes.",
+    });
+  });
+
+  it("never takes the on-after link as the start (#3682)", () => {
+    const e = event("CRH3#224 Saturday 22 August", "Starting Location\n(Mai Ya Subdistrict Viewpoint)\nOn After – Oh My Cup Cafe\nhttps://maps.app.goo.gl/Y5z8QbnTXV9U5EH47");
+    expect(e.location).toBe("(Mai Ya Subdistrict Viewpoint)");
+    expect(e.locationUrl).toBeUndefined();
+    expect(e.onAfter).toBe("Oh My Cup Cafe");
+  });
+
+  it("reads #216: no delimiters, and a time only in the title", () => {
+    const e = event(
+      "CRH3 # 216 is on Saturday 22nd November 3.30 for 4.00. ",
+      "Cost 100b. Location Oh My Cup Restaurant. Their on-site beers are 80b. Steak, pizza, burgers, meat pies and Thai on menu. https://www.google.com/maps/place/Oh+My+Cup/@19.8293511,100.0090015,17z/data=!4m6",
+      "2025-11-17T08:50:00+07:00",
+    );
+    expect(e).toMatchObject({
+      date: "2025-11-22",
+      startTime: "16:00",
+      cost: "100b.",
+      location: "Oh My Cup Restaurant.",
+      locationUrl: "https://www.google.com/maps/place/Oh+My+Cup/@19.8293511,100.0090015,17z/data=!4m6",
+    });
+  });
+
+  it("keeps keycap digits together and lists the prices under 'As per normal' (#3683)", () => {
+    expect(parseCrh3Body("💲Price - All attendees 2️⃣5️⃣0️⃣ Baht.", "2026-06-10T14:43:00+07:00").cost).toBe("All attendees 250 Baht.");
+    const body = parseCrh3Body(
+      "💲Price - As per normal\nDrinkers - 250 Baht\nNon Drinkers - 100 Baht\nChildren - 50 Baht\n🚗🛵 Parking - under the bridge",
+      "2025-09-26T11:00:00+07:00",
+    );
+    expect(body.cost).toBe("As per normal: Drinkers - 250 Baht, Non Drinkers - 100 Baht, Children - 50 Baht");
+    expect(body.description).toBe("Parking - under the bridge");
+  });
+
+  it("reads a trail length in km, and the first sentence of a long on-after (#3685)", () => {
+    const e = event(
+      "PHAYAO OUT STATION CRH3 #226 DATE Saturday 14 November",
+      "EARLY TIME – 1430 for 1500 start. 6.5km trail, 90% rural.\nON AFTER – The restaurant will be Saengchan Restaurant on the lakefront a 7 minute drive back from the A site. There is a large car park beside it.",
+      "2026-11-03T20:35:00+07:00",
+    );
+    expect(e).toMatchObject({ trailLengthText: "6.5km", trailLengthMinMiles: 4.04, trailLengthMaxMiles: 4.04 });
+    expect(e.onAfter).toBe("The restaurant will be Saengchan Restaurant on the lakefront a 7 minute drive back from the A site.");
+    expect(e.description).toContain("There is a large car park beside it.");
+  });
+
+  it("does not take the next label as an empty label's value", () => {
+    const e = event("CRH3 #230 Saturday 26 September", "On After -\nTIPS - bring water and a torch");
+    expect(e.onAfter).toBeNull();
+    expect(e.description).toContain("TIPS - bring water and a torch");
+  });
+
+  it("parses title and prose times", () => {
+    expect(parseTitleTime("CRH3 # 227 Christmas Hash 3PM Saturday 19 December")).toBe("15:00");
+    expect(parseTitleTime("CRH3 #215 Oktoberfest City Run 5.30PM Saturday 4 October")).toBe("17:30");
+    expect(parseTitleTime("CRH3 #222 Saturday 20 June")).toBeUndefined();
+    expect(parseCrh3Body("Outstation on Sunday September 7th at 4PM", "2025-09-02T20:39:00+07:00").startTime).toBe("16:00");
   });
 });
