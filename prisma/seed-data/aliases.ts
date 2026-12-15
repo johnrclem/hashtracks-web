@@ -136,7 +136,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     // San Francisco Bay Area
     "sfh3": ["SF Hash", "San Francisco Hash", "San Francisco H3", "SF H3"],
     "gph3": ["Gypsies", "Gypsies H3", "Gypsies in the Palace", "GIP H3", "Gypsies Hash"],
-    "ebh3": ["East Bay", "East Bay Hash", "East Bay H3", "EB Hash"],
+    "ebh3": ["East Bay", "East Bay Hash", "East Bay H3", "EB Hash", "East Bay Devil H3"],
     "svh3": ["Silicone Valley", "Silicone Valley H3", "Silicon Valley Hash", "SV Hash"],
     "fhac-u": ["FHACU", "FHAC-U H3", "FHAgnews"],
     "agnews": ["Agnews H3", "Agnews State H3", "Agnews Hash"],
@@ -385,7 +385,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "krashh3": ["KRASH H3", "KRASH", "KRASHH3", "K.R.A.S.H.", "Kaiserslautern Ramstein Altenglan Sembach Hash"],
     // Stuttgart
     "sh3-de": ["Stuttgart Hash", "Stuttgart H3", "SH3 Stuttgart"],
-    "dst-h3": ["DST Hash", "DST H3", "Stuttgart Tuesday Hash"],
+    "dst-h3": ["DST Hash", "DST H3", "Stuttgart Tuesday Hash", "Dienstag Schnitzeljagd Truppe", "Stuttgart Daylights Savings Time"],
     "fm-stgt": ["Stuttgart Full Moon Hash", "Stuttgart Full Moon"],
     "super-h3": ["SUPER Hash", "SUPER H3"],
     // Munich
