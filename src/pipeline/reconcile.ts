@@ -174,47 +174,55 @@ function shieldsNothing(
 
 /**
  * The event IDs a scrape's reconcile pass found marked cancelled, read from
- * its log's `diagnosticContext.reconciliation.markedCancelledEventIds`. Empty
- * when the pass didn't run (failed, forced or empty scrape) or found none.
+ * its log's `diagnosticContext.reconciliation`. Empty when the pass didn't run
+ * (failed, forced or empty scrape), found none, or was blocked by the
+ * mass-cancel breaker: a blocked scrape looked broken, so its marks can't
+ * count against another source's runs either.
  */
 export function markedCancelledIn(diagnosticContext: unknown): string[] {
-  const ids = (diagnosticContext as { reconciliation?: { markedCancelledEventIds?: unknown } } | null)
-    ?.reconciliation?.markedCancelledEventIds;
+  const reconciliation = (diagnosticContext as { reconciliation?: Record<string, unknown> } | null)
+    ?.reconciliation;
+  if (!reconciliation || reconciliation.massCancelBlocked) return [];
+  const ids = reconciliation.markedCancelledEventIds;
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
 /**
- * For each event in `backing`, the other sources whose latest finished scrape
+ * For each event in `shielded`, the other sources whose latest finished scrape
  * marked it cancelled too. Each source reconciles alone, so when two sources
  * list a run and both cancel it, each one's RawEvent would keep it on for the
  * other. A source that marks the run cancelled no longer vouches for it.
  *
+ * Only runs `sourceId` reported itself: a partial source must not cancel a run
+ * it never listed on another source's word, nor on a paused source's last one.
+ *
  * Only the latest finished log counts, reconciled or not (unlike the health
  * checks, which skip back to the last reconciled one): a source that has
  * listed the run as on since, or whose last scrape failed or skipped
- * reconcile, still shields it. One failed scrape delays the cancellation by a
- * pass; it never cancels a run a source still lists. A running
- * scrape doesn't count yet, so when both sources scrape at once the run is
- * cancelled on the next pass. If a source lists the run again while another
- * cancels it, merge restores the event on that source's next scrape
- * (`handleDuplicateFingerprint`).
+ * reconcile, still shields it. A running scrape doesn't count, so when both
+ * sources scrape at once the run is cancelled on the next pass. If that
+ * running scrape lists the run again, merge restores the event on the
+ * source's next scrape (`handleDuplicateFingerprint`).
  */
 async function sourcesThatCancelledToo(
   sourceId: string,
+  shielded: ReadonlySet<string>,
   backing: readonly EventBacking[],
 ): Promise<Map<string, Set<string>>> {
-  const others = [...new Set(backing.filter((b) => b.sourceId !== sourceId).map((b) => b.sourceId))];
-  const logs = await Promise.all(others.map((id) => prisma.scrapeLog.findFirst({
+  const own = new Set(backing.filter((b) => b.sourceId === sourceId).map((b) => b.eventId));
+  const others = backing.filter((b) =>
+    b.sourceId !== sourceId && b.eventId !== null && shielded.has(b.eventId) && own.has(b.eventId));
+  const sources = [...new Set(others.map((b) => b.sourceId))];
+  const logs = await Promise.all(sources.map((id) => prisma.scrapeLog.findFirst({
     where: { sourceId: id, status: { not: "RUNNING" } },
     orderBy: { startedAt: "desc" },
     select: { diagnosticContext: true },
   })));
+  const marked = new Map(sources.map((id, i) => [id, new Set(markedCancelledIn(logs[i]?.diagnosticContext))]));
   const cancelledBy = new Map<string, Set<string>>();
-  others.forEach((otherId, i) => {
-    for (const eventId of markedCancelledIn(logs[i]?.diagnosticContext)) {
-      addTo(cancelledBy, eventId, otherId);
-    }
-  });
+  for (const { eventId, sourceId: other } of others) {
+    if (eventId !== null && marked.get(other)?.has(eventId)) addTo(cancelledBy, eventId, other);
+  }
   return cancelledBy;
 }
 
@@ -767,9 +775,7 @@ export async function reconcileStaleEvents(
   // this pass marks too, and one this source just stopped listing.
   let cancelledElsewhereDiag = {};
   if (eventsWithOtherSources.size > 0) {
-    const cancelledToo = await sourcesThatCancelledToo(
-      sourceId, backing.filter((b) => b.eventId && eventsWithOtherSources.has(b.eventId)),
-    );
+    const cancelledToo = await sourcesThatCancelledToo(sourceId, eventsWithOtherSources, backing);
     if (cancelledToo.size > 0) {
       const released = new Map<string, Set<string>>();
       for (const [eventId, sources] of [...followedMove, ...cancelledToo]) {
