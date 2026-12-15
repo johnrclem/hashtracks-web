@@ -128,9 +128,8 @@ For each PR:
 3. Merge: `gh pr merge <n> --squash`.
 4. Wait for the production deploy of the merge commit (poll
    `gh api "repos/johnrclem/hashtracks-web/deployments?sha=<sha>&environment=Production"` and its
-   `statuses`, at most 15 minutes). If it fails with a Google Fonts error (`next/font/google queries
-   have exactly one entry`), report "deploy failed on the font flake: owner to click Redeploy" and
-   stop Phase A.
+   `statuses`, at most 15 minutes). If it fails, report the failure and stop Phase A. (Fonts are
+   self-hosted since #3716, so there is no Google Fonts flake to retry.)
 5. Verify read-only that the migration landed (the new `Kennel` and `Source` rows exist), then run
    one prod scrape per new source and read the result:
    `curl -X POST https://www.hashtracks.xyz/api/cron/scrape/<sourceId> -H "Authorization: Bearer $CRON_SECRET"`

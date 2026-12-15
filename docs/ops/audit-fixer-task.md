@@ -204,8 +204,7 @@ For each PR:
 4. Wait for the production deploy of the merge commit (poll
    `gh api "repos/johnrclem/hashtracks-web/deployments?sha=<sha>&environment=Production"` and its
    `statuses`, at most 15 minutes). A failed deploy means a failed migration or build: report it and
-   stop Phase A. If it failed on the Google Fonts flake (`next/font/google queries have exactly one
-   entry`), report "owner to click Redeploy".
+   stop Phase A. (Fonts are self-hosted since #3716, so a failure is never a Google Fonts flake.)
 5. Comment on **each** issue the PR fixes (every `Refs #<N>` line in its body): "Fix merged in #<n>.
    The audit fixer will check the public page after the next scheduled scrape." Leave
    `in-progress` on it.
