@@ -177,7 +177,7 @@ export default async function EventDetailPage({
     }
   }
 
-  const [confirmedCount, goingCount, stravaResult, mismanResult, adminUser] = await Promise.all([
+  const [confirmedCount, goingCount, stravaResult, mismanResult, adminUser, allChildDays] = await Promise.all([
     prisma.attendance.count({ where: { eventId, status: "CONFIRMED" } }),
     prisma.attendance.count({ where: { eventId, status: "INTENDING" } }),
     user ? getStravaConnection() : Promise.resolve(null),
@@ -188,6 +188,11 @@ export default async function EventDetailPage({
     // necessarily the event's primary kennel.
     user ? getMismanUserForEvent(event.id) : Promise.resolve(null),
     event.status === "CANCELLED" ? getAdminUser() : Promise.resolve(null),
+    // Every day of the series, hidden or cancelled ones too: an umbrella whose own-date day is
+    // cancelled is still an umbrella, not a run.
+    event.isSeriesParent
+      ? prisma.event.findMany({ where: { parentEventId: event.id }, select: { date: true } })
+      : Promise.resolve([]),
   ]);
 
   const stravaConnected = stravaResult?.success ? stravaResult.connected : false;
@@ -208,7 +213,7 @@ export default async function EventDetailPage({
   );
   // A series parent that is the first day of its series is a run of its own; only an umbrella
   // (a parent with another day on its date) has no roster, check-in, details or map.
-  const isUmbrella = isSeriesUmbrella(event, event.childEvents);
+  const isUmbrella = isSeriesUmbrella(event, allChildDays);
   const showRoster = event.date.getTime() < todayNoonMs && !isUmbrella;
 
   // Only opted-in (PUBLIC) hashers are listed; hares are always shown.
