@@ -15,7 +15,7 @@ import {
   MONTHS,
   stripPlaceholder,
 } from "../utils";
-import { splitCalledOff } from "../cancelled-run";
+import { flagCalledOff } from "../cancelled-run";
 
 /**
  * Hogtown H3 (Toronto) — Google Sites SPA at hogtownh3.com. Resolves
@@ -374,7 +374,7 @@ export function parseHogtownEvents(
 }
 
 /** "HOGTOWN #2072" and its date: the same run on either page, whatever its name says. */
-function runKey({ title, date }: Pick<RawEventData, "title" | "date">): string {
+function runKey({ title, date }: RawEventData): string {
   return `${title?.split(" - ", 1)[0]}|${date}`;
 }
 
@@ -451,16 +451,14 @@ export class HogtownAdapter implements SourceAdapter {
     // on the past side — the source itself is upcoming-only.
     const days = options?.days ?? source.scrapeDays ?? 120;
     const { maxDate } = buildDateWindow(days);
-    const filtered = deduped.filter((ev) => new Date(ev.date) <= maxDate);
+    const filtered = deduped.filter((ev) => new Date(ev.date) <= maxDate).map(flagCalledOff);
 
     // A cancelled run keeps its entry, with "- CANCELLED -" in the name. One
     // page can still list it as on, so a run either page cancels is off.
-    const { events, cancelledRuns } = splitCalledOff(filtered, { ownPage: false });
-    const calledOff = new Set(cancelledRuns.map(runKey));
+    const off = new Set(filtered.filter((ev) => ev.calledOff).map(runKey));
 
     return {
-      events: events.filter((ev) => !calledOff.has(runKey(ev))),
-      cancelledRuns,
+      events: filtered.filter((ev) => ev.calledOff || !off.has(runKey(ev))),
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
     };

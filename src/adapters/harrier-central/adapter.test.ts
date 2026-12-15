@@ -875,31 +875,22 @@ describe("HarrierCentralAdapter", () => {
       ["its name", { eventName: "Cancelled - Day of the Dead Hash" }, ""],
       ["its description", {}, "Cancelled due to COVID-19 restrictions"],
       ["its description's first line", {}, "Cancelled\nStation: Nakameguro"],
-    ])("reports a run called off in %s instead of publishing it", async (_where, overrides, note) => {
+    ])("flags a run called off in %s", async (_where, overrides, note) => {
       const off = buildHCEvent({ publicEventId: "off", eventNumber: 1259, ...overrides });
       mockApiResponse([off, buildHCEvent({ publicEventId: "on", eventStartDatetime: "2026-05-04T19:15:00" })]);
-      mockDescriptionsResponse([
-        { PublicEventId: "off", EventDescription: note, KennelSlug: "TH3", ShortCode: "abc12" },
-      ]);
+      mockDescriptionsResponse([{ PublicEventId: "off", EventDescription: note }]);
       const result = await adapter.fetch(makeSource({ defaultKennelTag: "tokyo-h3" }));
       expect(result.errors).toEqual([]);
-      expect(result.events.map((e) => e.date)).toEqual(["2026-05-04"]);
-      expect(result.cancelledRuns).toEqual([
-        expect.objectContaining({
-          date: "2026-04-27", kennelTags: ["tokyo-h3"], runNumber: 1259, startTime: "19:15",
-          sourceUrl: "https://www.hashruns.org/TH3/abc12",
-          asListed: expect.objectContaining({ hares: "Khuming Rouge" }),
-        }),
-      ]);
+      expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-04-27", true], ["2026-05-04", undefined]]);
     });
 
-    it("publishes a run whose description only mentions a cancellation", async () => {
+    it("doesn't flag a run whose description only mentions a cancellation", async () => {
       const hc = buildHCEvent();
       mockApiResponse([hc]);
       mockDescriptionsResponse([{ PublicEventId: hc.publicEventId, EventDescription: "The pub cancelled, so bring beer." }]);
       const result = await adapter.fetch(makeSource({ defaultKennelTag: "tokyo-h3" }));
       expect(result.events).toHaveLength(1);
-      expect(result.cancelledRuns).toEqual([]);
+      expect(result.events[0]).not.toHaveProperty("calledOff");
     });
 
     it("skips events with TBA hares and location", async () => {

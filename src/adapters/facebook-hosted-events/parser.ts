@@ -25,7 +25,7 @@
  */
 
 import type { CancelledRun, RawEventData } from "../types";
-import { isCalledOff, toCalledOffRun, toCancelledRun } from "../cancelled-run";
+import { isCalledOff, toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
 import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
@@ -170,7 +170,7 @@ export interface ParseFacebookResult {
    * diagnosticContext without branching on undefined keys.
    */
   filtered: Record<FbBagRejectReason, number>;
-  /** The bags Facebook marks `is_canceled`, or whose name calls the run off, for `ScrapeResult.cancelledRuns`. */
+  /** The bags Facebook marks `is_canceled`, for `ScrapeResult.cancelledRuns`. */
   cancelledRuns: CancelledRun[];
 }
 
@@ -245,12 +245,8 @@ export function parseFacebookHostedEventsWithStats(
     const outcome = projectBag(bag, resolveKennelTags, tz, titleStripRes);
     if (outcome.kind === "event") {
       // Some Pages rename the event instead of cancelling it (Grand Strand H3).
-      if (isCalledOff(bag.rich?.name ?? "")) {
-        filtered.cancelled += 1;
-        cancelledRuns.push(toCalledOffRun(outcome.event, { ownPage: true }));
-      } else {
-        events.push(outcome.event);
-      }
+      if (isCalledOff(bag.rich?.name ?? "")) outcome.event.calledOff = true;
+      events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
       cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titleStripRes));

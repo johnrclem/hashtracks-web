@@ -126,6 +126,14 @@ export interface RawEventData {
    * since the adapter has no `locationUrl` to differ on (#957).
    */
   dropCachedCoords?: boolean;
+  /**
+   * The source calls this run off in the row itself ("Red Dress Run - CANCELLED").
+   * Merge stores the row as the source shows it, so a run that has to stay on
+   * says it's off, but doesn't turn a cancelled event back on for it. Reconcile
+   * then cancels the run unless something else keeps it on. Not fingerprinted:
+   * the words that set it are.
+   */
+  calledOff?: true;
 }
 
 /**
@@ -255,7 +263,7 @@ export interface ScrapeResult {
   diagnosticContext?: Record<string, unknown>; // Phase 3B: Per-adapter metadata
   aiRecovery?: AiRecoverySummary; // AI recovery results (populated by scrape pipeline)
   heldEvents?: HeldEvent[]; // Found but not published: identity signals disagree
-  cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events`
+  cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events` (see RawEventData.calledOff)
   /**
    * Event pages the source still lists, but outside the scrape window, so not
    * in `events`: proof that a page's event moved there (`departed-listings.ts`).
@@ -316,12 +324,6 @@ export interface CancelledRun
    * exactly one stored run that day. Set it only when both are true of the source.
    */
   onlyRunThatDay?: true;
-  /**
-   * The row as the source shows it, for a source that cancels a run by typing it
-   * into the name. If the run has to stay on (another source still lists it),
-   * the row is published, so the name says so (`showCalledOffRows`).
-   */
-  asListed?: RawEventData;
 }
 
 /**
@@ -346,6 +348,12 @@ export interface HeldEvent {
   date?: string;
 }
 
+/** A stored event whose row calls it off, and the date that row gives. */
+export interface CalledOffRun {
+  eventId: string;
+  date: string;
+}
+
 /** Result of the merge pipeline processing */
 export interface MergeResult {
   created: number;
@@ -357,6 +365,8 @@ export interface MergeResult {
   blocked: number; // events skipped due to source-kennel mismatch
   blockedTags: string[]; // kennel tags that resolved but weren't linked to source
   restored: number; // events auto-restored from CANCELLED back to CONFIRMED
+  /** The event and date of each {@link RawEventData.calledOff} row, unless a row that is on has the same event. */
+  calledOffRuns?: CalledOffRun[];
   eventErrors: number; // count of individual events that failed to process
   eventErrorMessages: string[]; // error messages (capped at 50)
   mergeErrorDetails?: Array<{ fingerprint?: string; reason: string }>; // Phase 2A: Structured merge errors

@@ -1124,7 +1124,7 @@ describe("a cancelled run", () => {
     <h5><em>Time:</em> 7:00 PM</h5><h5><em>Hares:</em> Nothing yet</h5>`;
   const GRID = `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>${CELL(12, "Frozen Trail")}${CELL(26, "CANCELLED")}</tr></table>`;
 
-  it("is reported with its event page's run number and time, not published", async () => {
+  it("is flagged, with its event page's run number and time", async () => {
     const mockModule = await import("../safe-fetch");
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) =>
       (isMonthUrl(url)
@@ -1134,14 +1134,13 @@ describe("a cancelled run", () => {
     vi.restoreAllMocks();
 
     expect(result.errors).toEqual([]);
-    expect(new Set(result.events.map((e) => e.title))).toEqual(new Set(["Frozen Trail"]));
-    expect(result.cancelledRuns?.length).toBeGreaterThan(0);
-    for (const run of result.cancelledRuns ?? []) {
-      expect(run).toEqual({
-        date: expect.stringMatching(/-26$/), kennelTags: ["noduhhh"], title: "CANCELLED", runNumber: 336, startTime: "19:00",
-        asListed: expect.objectContaining({ title: "CANCELLED", runNumber: 336 }),
-      });
+    const off = result.events.filter((e) => e.calledOff);
+    expect(new Set(off.map((e) => e.title))).toEqual(new Set(["CANCELLED"]));
+    for (const run of off) {
+      expect(run).toMatchObject({ kennelTags: ["noduhhh"], runNumber: 336, startTime: "19:00" });
     }
+    expect(result.events.filter((e) => !e.calledOff).every((e) => e.title === "Frozen Trail")).toBe(true);
+    expect(result.events.length).toBe(2 * off.length);
   });
 });
 

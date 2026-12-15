@@ -248,20 +248,17 @@ describe("HogtownAdapter — cancelled runs", () => {
     ["only the run list has it", entry(CANCELLED, DATE) + NEXT, ""],
     ["the home page still lists it as on", entry(CANCELLED, DATE) + NEXT, entry(ON, DATE)],
     ["only the home page cancels it", entry(ON, DATE) + NEXT, entry(CANCELLED, DATE)],
-  ])("reports the run and publishes the others: %s", async (_name, upcoming, home) => {
+  ])("flags the run once, and no other: %s", async (_name, upcoming, home) => {
     const result = await scrape(upcoming, home);
     expect(result.errors).toEqual([]);
-    expect(result.events.map((e) => e.title)).toEqual(["TWAT #583 - Next Trail"]);
-    expect(result.cancelledRuns).toEqual([
-      {
-        date: "2026-06-06", kennelTags: ["hogtownh3"], runNumber: 2072, title: CANCELLED, startTime: "17:00",
-        asListed: expect.objectContaining({ title: CANCELLED, hares: "Half Wit" }),
-      },
+    const byDate = [...result.events].sort((a, b) => a.date.localeCompare(b.date));
+    expect(byDate.map((e) => [e.title, e.calledOff])).toEqual([
+      [CANCELLED, true], ["TWAT #583 - Next Trail", undefined],
     ]);
   });
 
   it("keeps the same run number on another date", async () => {
     const result = await scrape(entry(CANCELLED, DATE) + entry(ON, "Saturday, June 20, 2026, 5pm"), "");
-    expect(result.events.map((e) => e.date)).toEqual(["2026-06-20"]);
+    expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-06-06", true], ["2026-06-20", undefined]]);
   });
 });

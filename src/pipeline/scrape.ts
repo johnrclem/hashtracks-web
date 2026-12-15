@@ -5,7 +5,6 @@ import { hasAnyErrors } from "@/adapters/types";
 import { getAdapter } from "@/adapters/registry";
 import { processRawEvents } from "./merge";
 import { reconcileStaleEvents } from "./reconcile";
-import { showCalledOffRows } from "./called-off-rows";
 import { releaseBrokenSeries } from "./series-release";
 import { rebuildDepartedListings } from "./departed-listings";
 import { resolveKennelTags } from "./kennel-resolver";
@@ -583,7 +582,10 @@ export async function scrapeSource(
         days,
         reconcileScope.kennelIds,
         upcomingOnly,
-        { allowMassCancel: options?.allowMassCancel === true, cancelledRuns },
+        {
+          allowMassCancel: options?.allowMassCancel === true, cancelledRuns,
+          calledOffRuns: mergeResult.calledOffRuns,
+        },
       );
       massCancelBlocked = reconciled.massCancelBlocked;
       reconcileEvaluated = fullReconcile;
@@ -640,18 +642,6 @@ export async function scrapeSource(
       }
     }
 
-    // A run the source calls off in its name, but reconcile couldn't cancel, must
-    // still say so. Runs even when reconcile was skipped. Non-blocking.
-    let calledOffShown: MergeResult | null = null;
-    try {
-      calledOffShown = await showCalledOffRows(sourceId, cancelledRuns ?? [], scrapeResult.events);
-    } catch (err) {
-      console.error(
-        `[scrape] called-off rows failed for ${sourceId}:`,
-        err instanceof Error ? err.message : err,
-      );
-    }
-
     // A cancellation above can leave a live run under a cancelled series parent,
     // where no listing shows it. Runs even when reconcile was skipped: merge can
     // re-list a day whose parent an earlier scrape cancelled. Non-blocking.
@@ -667,9 +657,7 @@ export async function scrapeSource(
       );
     }
 
-    const allErrors = [
-      ...scrapeResult.errors, ...mergeResult.eventErrorMessages, ...(calledOffShown?.eventErrorMessages ?? []),
-    ];
+    const allErrors = [...scrapeResult.errors, ...mergeResult.eventErrorMessages];
     const { combined: combinedErrorDetails, hasErrors: hasErrorDetails } =
       buildCombinedErrorDetails(scrapeResult.errorDetails, mergeResult.mergeErrorDetails);
     const diagnosticContext = buildDiagnosticContext(scrapeResult.diagnosticContext, aiRecovery);
@@ -678,8 +666,6 @@ export async function scrapeSource(
     if (slugMapScopeMismatch) diagnosticContext.slugMapScopeMismatch = true;
     if (mergeResult.restored > 0) diagnosticContext.eventsRestored = mergeResult.restored;
     if (brokenSeriesReleased > 0) diagnosticContext.brokenSeriesReleased = brokenSeriesReleased;
-    const calledOffUpdated = (calledOffShown?.created ?? 0) + (calledOffShown?.updated ?? 0);
-    if (calledOffUpdated > 0) diagnosticContext.calledOffShown = calledOffUpdated;
     if (silentSkip.skipped > 0) diagnosticContext.silentlySkipped = silentSkip;
     if ((mergeResult.archiveCutoffDropped ?? 0) + (mergeResult.archiveCorrectionSkipped ?? 0) > 0) {
       // Rows dropped by a kennel's archive cutoff (design 6.5), for the digest.
@@ -719,9 +705,7 @@ export async function scrapeSource(
       upcomingListedKennels,
       // Adapter-declared expected-empty scrape (e.g. seasonal STATIC_SCHEDULE
       // off-season window) — suppresses the zero-event anomaly alert (#2557).
-      // So is one whose every listed run was called off.
-      expectedZero: scrapeResult.diagnosticContext?.expectedZero === true
-        || (scrapeResult.events.length === 0 && !!cancelledRuns?.length),
+      expectedZero: scrapeResult.diagnosticContext?.expectedZero === true,
       ...regimeContext,
     });
 
@@ -765,7 +749,7 @@ export async function scrapeSource(
     // safeRevalidateTag handles the E263 "outside request scope" case for CLI
     // callers; the outer try/catch keeps the rest of the call best-effort so
     // an unexpected revalidation failure can't roll back a successful scrape.
-    if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored + brokenSeriesReleased + calledOffUpdated > 0) {
+    if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored + brokenSeriesReleased > 0) {
       try {
         safeRevalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
       } catch (err) {

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
-import type { CancelledRun, RawEventData } from "@/adapters/types";
+import type { CalledOffRun, CancelledRun, RawEventData } from "@/adapters/types";
 import { findCancelledRuns } from "./cancelled-runs";
 import { resolveKennelTag } from "./kennel-resolver";
 import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
@@ -103,6 +103,12 @@ export interface ReconcileOptions {
    * runs and nothing else, unless `allowMassCancel` is set.
    */
   cancelledRuns?: readonly CancelledRun[];
+  /**
+   * The events merge stored this scrape's `calledOff` rows on. Like
+   * `cancelledRuns`, but the rows are in `scrapedEvents`, where they count as
+   * coverage and don't keep a run on.
+   */
+  calledOffRuns?: readonly CalledOffRun[];
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -417,7 +423,7 @@ const sortedUnique = (ids: string[]) => [...new Set(ids)].sort((a, b) => a.local
 
 /** Scraped rows bucketed for reconcile; see {@link bucketScrapedRows}. */
 interface ScrapedBuckets {
-  /** `kennelId:YYYY-MM-DD` → scraped rows for that slot. */
+  /** `kennelId:YYYY-MM-DD` → scraped rows for that slot, without the ones that call their run off. */
   scrapedBySlot: Map<string, RawEventData[]>;
   /** kennelId → earliest scraped YYYY-MM-DD (the kennel's past coverage). */
   earliestScrapedByKennel: Map<string, string>;
@@ -471,6 +477,7 @@ export function bucketScrapedRows(
     if (latest === undefined || dateKey > latest) {
       latestScrapedByKennel.set(kennelId, dateKey);
     }
+    if (event.calledOff) continue;
     const key = `${kennelId}:${dateKey}`;
     let list = scrapedBySlot.get(key);
     if (!list) {
@@ -506,13 +513,13 @@ async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: str
  *   followed a moved run to its new date no longer protects the old one, and
  *   a source whose latest scrape marked the run cancelled protects nothing
  *   (`protectedByOtherSources`, `findMovedRuns`, `sourcesThatCancelledToo`)
- * - Were not returned in the current scrape results
+ * - Were not returned in the current scrape results, or only by a row that calls them off
  * - If past-dated, fall within the scrape's past coverage for their kennel
  *   (`isPastOutsideCoverage`); `upcomingOnly` skips the past side entirely
  * - Belong to a kennel the scrape listed an upcoming run for, or are dated on
  *   or before its last listed run (`hasNoUpcomingCoverage`), unless the scrape
  *   lists the run on another date (`findMovedRuns`) or the source marks it
- *   cancelled (`findCancelledRuns`)
+ *   cancelled (`findCancelledRuns`, `options.calledOffRuns`)
  *
  * A pass that would cancel too many events at once is blocked by the
  * mass-cancel circuit breaker (`shouldBlockMassCancel`).
@@ -640,8 +647,13 @@ export async function reconcileStaleEvents(
   // Multi-candidate slots are genuine double-headers and must disambiguate
   // using the same cascade the merge pipeline uses to pick an update target
   // (sourceUrl → startTime → title — see src/pipeline/merge.ts upsertCanonicalEvent).
+  // A run its own row calls off is left out, so a row for another run that day can't keep it.
+  const calledOffOn = new Map(options?.calledOffRuns?.map((run) => [run.eventId, run.date]));
+  const isCalledOff = (event: (typeof candidates)[number]) =>
+    calledOffOn.get(event.id) === toIsoDateString(event.date);
   const candidatesByKey = new Map<string, typeof candidates>();
   for (const event of candidates) {
+    if (isCalledOff(event)) continue;
     const key = `${event.kennelId}:${toIsoDateString(event.date)}`;
     let list = candidatesByKey.get(key);
     if (!list) {
@@ -719,6 +731,7 @@ export async function reconcileStaleEvents(
   const markedCancelled = findCancelledRuns(
     await resolveCancelledRuns(options?.cancelledRuns ?? [], sourceId), missing, candidates,
   );
+  for (const event of missing) if (isCalledOff(event)) markedCancelled.add(event.id);
   // An empty scrape says nothing about a run the source doesn't mark cancelled.
   const markedOnly =
     scrapedEvents.length === 0 && !!options?.cancelledRuns?.length && !options.allowMassCancel;

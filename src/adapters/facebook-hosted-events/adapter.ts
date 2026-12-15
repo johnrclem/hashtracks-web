@@ -27,7 +27,7 @@
  */
 
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, ScrapeResult, RawEventData, CancelledRun } from "../types";
+import type { SourceAdapter, ScrapeResult, RawEventData } from "../types";
 import { validateSourceConfig, applyDateWindow } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, formatYmdInTimezone } from "@/lib/timezone";
@@ -288,7 +288,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     const past =
       config.includePastEvents && enriched.events.length > 0
         ? await fetchPastEvents(config, usedProxy)
-        : { events: [], cancelledRuns: [], diagnostic: undefined };
+        : { events: [], diagnostic: undefined };
 
     // Merge upcoming + past, deduping by FB event id so an event appearing on
     // both tabs (e.g. "today") keeps its enriched upcoming copy.
@@ -298,7 +298,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
       ...windowed,
       events: combinedEvents,
       errors: [...windowed.errors, ...enriched.errors],
-      cancelledRuns: [...parseResult.cancelledRuns, ...past.cancelledRuns],
+      cancelledRuns: parseResult.cancelledRuns,
       listedOutsideWindow: allEvents
         .filter((e) => !windowed.events.includes(e))
         .flatMap(({ date, sourceUrl }) => (sourceUrl ? [{ date, sourceUrl }] : [])),
@@ -661,7 +661,6 @@ async function fetchFbListing(url: string, opts: { forceProxy: boolean }): Promi
 
 interface PastEventsResult {
   events: RawEventData[];
-  cancelledRuns: CancelledRun[];
   diagnostic?: Record<string, unknown>;
 }
 
@@ -708,12 +707,9 @@ async function fetchPastEvents(
       new Date(Date.now() - pastWindowDays * 24 * 60 * 60 * 1000),
       config.timezone,
     );
-    const inWindow = (e: { date: string }) => e.date >= earliest && e.date < today;
-    const pastOnly = parsed.events.filter(inWindow);
+    const pastOnly = parsed.events.filter((e) => e.date >= earliest && e.date < today);
     return {
       events: pastOnly,
-      // Renamed "(CANCELLED)" after its last listing on the upcoming tab.
-      cancelledRuns: parsed.cancelledRuns.filter((run) => run.asListed && inWindow(run)),
       diagnostic: {
         url,
         usedResidentialProxy: usedProxy,
@@ -726,7 +722,6 @@ async function fetchPastEvents(
   } catch (err) {
     return {
       events: [],
-      cancelledRuns: [],
       diagnostic: { url, error: err instanceof Error ? err.message : String(err) },
     };
   }

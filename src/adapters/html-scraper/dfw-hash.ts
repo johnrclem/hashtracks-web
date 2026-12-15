@@ -28,7 +28,7 @@ import type {
 import { hasAnyErrors } from "../types";
 import { describeFetchError, isTransientNetworkError, safeFetch } from "../safe-fetch";
 import { MONTHS_ZERO, parse12HourTime, stripHtmlTags } from "../utils";
-import { splitCalledOff } from "../cancelled-run";
+import { flagCalledOff } from "../cancelled-run";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
 import type { CheerioAPI, Cheerio } from "cheerio";
@@ -1038,13 +1038,9 @@ export class DFWHashAdapter implements SourceAdapter {
       await agent.destroy();
     }
 
-    // A cell that calls its run off says so where the name goes ("CANCELLED").
-    // The event page never replaces that text, and still gives the run number
-    // and time. Every run of a month shares its page.
-    const { events: allEvents, cancelledRuns } = splitCalledOff(
-      walk.events.filter((e) => !walk.leftOut.has(e)).map((e) => e.event),
-      { ownPage: false },
-    );
+    // A cell that calls its run off says so where the name goes ("CANCELLED"),
+    // and the event page never replaces that text.
+    const allEvents = walk.events.filter((e) => !walk.leftOut.has(e)).map((e) => flagCalledOff(e.event));
     const stopReason = walk.detailPagesSkipped > 0
       ? `time budget reached: ${walk.detailPagesSkipped} event pages not read`
       : null;
@@ -1058,7 +1054,6 @@ export class DFWHashAdapter implements SourceAdapter {
 
     return {
       events: allEvents,
-      cancelledRuns,
       errors: walk.errors,
       structureHash: walk.structureHash,
       errorDetails: hasAnyErrors(walk.errorDetails) ? walk.errorDetails : undefined,

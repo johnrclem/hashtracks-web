@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isCalledOff, isCancellationNotice, splitCalledOff } from "./cancelled-run";
-import type { RawEventData } from "./types";
+import { flagCalledOff, isCalledOff, isCancellationNotice } from "./cancelled-run";
 
 describe("isCancellationNotice (#3280, #3291)", () => {
   it.each([
@@ -34,44 +33,57 @@ describe("isCancellationNotice (#3280, #3291)", () => {
 });
 
 describe("isCalledOff", () => {
-  // Every wording these sources have used, from their stored rows.
   it.each([
+    // Every wording these sources have used, from their stored rows.
+    "CANCELLED",
     "*CANCELLED* – COGS – Calgary Only Goes Sometimes Bike Hash",
     "Canceled. Get Well Soon, Martha",
     "HOGTOWN #2072 - Half Wit's Hot Ones, Summer Edition - CANCELLED - see update on home page",
     "Cancelled - Day of the Dead Hash",
     "Trail #186: [CANCELLED]",
     "Trail #190: Tap that RMIS (CANCELLED)",
+    "HASH CANCELLED",
+    "Canceled due to the rain and low turn out",
+    "Hash 737 cancelled due to weather",
+    // Likely ones.
+    "Red Dress Run CANCELLED",
+    "GSH3 #203 CANCELLED",
+    "❌ Trail is cancelled! ❌",
   ])("reads %j as called off", (title) => {
     expect(isCalledOff(title)).toBe(true);
   });
 
   it.each([
-    "Ballbuster H4: Wiki and mmm mmm Cum - CANCELLED/POSTPONED",
-    "rabies and cancer trail",
+    // Only part of the event is off.
+    "PCH3 #90 Red Dress Run (camping cancelled)",
+    "Trail #12 - prelube cancelled",
+    "Shuttle cancelled, trail still on",
+    "Bus cancelled - meet at the trailhead",
+    // The run is on, or may be.
+    "CANCELLED - now back on",
+    "#1070 - Mac N Cheese Festival - CANCELED - Now it is Taste our Balls",
     "BACK ON! (was cancelled)",
+    "Hash will not be cancelled!",
+    "Never been cancelled!",
+    "Hash can't be cancelled",
+    "Cancelled?",
     "Beach Run (cancelled if it storms)",
     "Trail #5 - cancelled unless 5 RSVP",
+    "Ballbuster H4: Wiki and mmm mmm Cum - CANCELLED/POSTPONED",
+    "CANCELLED - postponed to Friday",
+    // Not about this run.
+    "Replaces cancelled #2070",
+    "Cancelled Celebrity Costume Hash",
+    "rabies and cancer trail",
+    "",
   ])("leaves %j on", (title) => {
     expect(isCalledOff(title)).toBe(false);
   });
-});
 
-describe("splitCalledOff", () => {
-  const row = (title: string | undefined): RawEventData => ({
-    date: "2026-06-06", kennelTags: ["hogtownh3"], runNumber: 2072, title, startTime: "17:00",
-    hares: "Half Wit", sourceUrl: "https://example.org/2072",
-  });
-
-  it("reports a called-off row with the row itself, and keeps the rest", () => {
-    const on = [row("Hot Ones"), row(undefined)];
-    const off = row("CANCELLED");
-    expect(splitCalledOff([...on, off], { ownPage: true })).toEqual({
-      events: on,
-      cancelledRuns: [{
-        date: "2026-06-06", kennelTags: ["hogtownh3"], runNumber: 2072, title: "CANCELLED", startTime: "17:00",
-        sourceUrl: "https://example.org/2072", asListed: off,
-      }],
-    });
+  it("flags the row and changes nothing else", () => {
+    const on = { date: "2026-06-06", kennelTags: ["hogtownh3"], title: "Hot Ones" };
+    expect(flagCalledOff(on)).toBe(on);
+    expect(flagCalledOff({ ...on, title: undefined })).not.toHaveProperty("calledOff");
+    expect(flagCalledOff({ ...on, title: "CANCELLED" })).toEqual({ ...on, title: "CANCELLED", calledOff: true });
   });
 });

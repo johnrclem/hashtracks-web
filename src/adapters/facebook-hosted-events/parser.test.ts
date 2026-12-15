@@ -1006,19 +1006,14 @@ describe("parseFacebookHostedEventsWithStats — counts", () => {
     expect(result.cancelledRuns.map((r) => r.title)).toEqual(["Real Trail"]);
   });
 
-  it("reports a run renamed (CANCELLED) with its row, and counts it as cancelled (Grand Strand H3)", () => {
+  it("flags a run renamed (CANCELLED), which Facebook itself still has as on (Grand Strand H3)", () => {
     const html = `<script type="application/json">{
       "rich":{"__typename":"Event","id":"100000000000190","name":"Trail #190: Tap that RMIS (CANCELLED)","is_canceled":false},
       "time":{"id":"100000000000190","start_timestamp":1778353200}
     }</script>`;
     const result = parseFacebookHostedEventsWithStats(html, { kennelTag: "gsh3" });
-    expect(result.events).toEqual([]);
-    // Counted, so the page doesn't read as an empty or blocked listing.
-    expect(result.filtered.cancelled).toBe(1);
-    expect(result.cancelledRuns).toEqual([expect.objectContaining({
-      kennelTags: ["gsh3"], runNumber: 190, sourceUrl: "https://www.facebook.com/events/100000000000190/",
-      asListed: expect.objectContaining({ title: "Trail #190: Tap that RMIS (CANCELLED)" }),
-    })]);
+    expect(result.events).toEqual([expect.objectContaining({ runNumber: 190, calledOff: true })]);
+    expect(result.cancelledRuns).toEqual([]);
   });
 
   it("counts a cancelled admin notice as cancelled, but reports no run for it", () => {

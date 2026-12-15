@@ -25,7 +25,7 @@ import type { CheerioAPI } from "cheerio";
 import type { Element } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ParseError, CancelledRun } from "../types";
-import { isCalledOff, toCancelledRun } from "../cancelled-run";
+import { isCancellationNotice, toCancelledRun } from "../cancelled-run";
 import { filterEventsByWindow } from "../utils";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import { browserRender } from "@/lib/browser-render";
@@ -109,7 +109,7 @@ export function parseHarelineRow(cells: string[], baseUrl: string): RawEventData
  * ("643c") has no number to match it by, so it isn't reported.
  */
 function parseCancelledRow(cells: string[], baseUrl: string): CancelledRun | null {
-  if (cells.length < 4 || !isCalledOff(cells[2])) return null;
+  if (cells.length < 4 || !isCancellationNotice(cells[2]) || /postponed/i.test(cells[2])) return null;
   if (!parseJamaicaDate(cells[1])) return null;
   const run = parseHarelineRow([cells[0], cells[1], "", cells[3]], baseUrl);
   return run?.runNumber ? toCancelledRun(run, { ownPage: false }) : null;

@@ -1962,6 +1962,44 @@ describe("double-header support", () => {
     );
   });
 
+  const cancelledEvent = {
+    id: "evt_off", trustLevel: 5, status: "CANCELLED", adminCancelledAt: null, date: new Date("2026-03-08T12:00:00Z"),
+    sourceUrl: "https://source-a.com/event", startTime: "19:00", title: "Trail", runNumber: 42, dateUtc: null, timezone: null,
+  };
+  const calledOffRow = () => buildRawEvent({
+    date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42,
+    title: "Trail (CANCELLED)", calledOff: true,
+  });
+
+  it.each([
+    ["a new row", null, 5],
+    ["a new row from a lower-trust source", null, 9],
+    ["a row it already stored", { id: "raw_existing", processed: true, eventId: "evt_off" }, 5],
+  ])("doesn't restore a CANCELLED event for %s that calls the run off", async (_, stored, trustLevel) => {
+    mockRawEventFind.mockResolvedValueOnce(stored as never);
+    if (stored) vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({ ...cancelledEvent, trustLevel } as never);
+    else mockEventFindMany.mockResolvedValueOnce([{ ...cancelledEvent, trustLevel }] as never);
+
+    const result = await processRawEvents("src_1", [calledOffRow()]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.restored).toBe(0);
+    for (const [args] of mockEventUpdate.mock.calls) expect(args.data).not.toHaveProperty("status");
+    expect(result.calledOffRuns).toEqual([{ eventId: "evt_off", date: "2026-03-08" }]);
+  });
+
+  it("doesn't report a run as called off when another row has it on", async () => {
+    const on = buildRawEvent({
+      date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42, title: "Trail",
+    });
+    mockEventFindMany.mockResolvedValueOnce([{ ...cancelledEvent, status: "CONFIRMED" }] as never);
+
+    const result = await processRawEvents("src_1", [calledOffRow(), on]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.calledOffRuns).toEqual([]);
+  });
+
   it("restores a CANCELLED row via refreshExistingEvent even when scraped row has no startTime (#874)", async () => {
     // Dublin Nash Hash regression: the hareline row "3–5 July 2026" has no
     // time, so composeUtcStart returns null. Without this fix, the early

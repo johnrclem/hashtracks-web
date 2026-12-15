@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import type { EventStatus, SourceType } from "@/generated/prisma/client";
-import type { RawEventData, MergeResult } from "@/adapters/types";
+import type { CalledOffRun, RawEventData, MergeResult } from "@/adapters/types";
 import { parseUtcNoonDate } from "@/lib/date";
 import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from "@/lib/format";
 import { composeUtcStart } from "@/lib/timezone";
@@ -878,9 +878,10 @@ async function refreshExistingEvent(
   // processed=true duplicates for rows without startTime stay CANCELLED forever
   // because upsertCanonicalEvent's restore path is unreachable here. (#874)
   // Admin-locked events are exempt from auto-restore: an admin explicitly
-  // cancelled the event and the lock survives any source re-emission.
+  // cancelled the event and the lock survives any source re-emission. So is an
+  // event whose row calls it off.
   const shouldRestore =
-    existingEvent?.status === "CANCELLED" && !isAdminLocked(existingEvent);
+    existingEvent?.status === "CANCELLED" && !isAdminLocked(existingEvent) && !event.calledOff;
   const isHigherOrEqualTrust = !existingEvent || ctx.trustLevel >= existingEvent.trustLevel;
   const isAlreadyCurrent =
     !!composedUtc &&
@@ -2320,9 +2321,9 @@ async function upsertCanonicalEvent(
 
     // Auto-restore: if any source actively returns this event, it's not stale.
     // Admin-locked events are exempt — an admin explicitly cancelled the event
-    // and the lock survives any source re-emission.
+    // and the lock survives any source re-emission. So is a row that calls the run off.
     const shouldRestore =
-      existingEvent.status === "CANCELLED" && !isAdminLocked(existingEvent);
+      existingEvent.status === "CANCELLED" && !isAdminLocked(existingEvent) && !event.calledOff;
     if (shouldRestore && ctx.trustLevel < existingEvent.trustLevel) {
       // Lower-trust source can't update fields, but can still restore status
       await prisma.event.update({
@@ -4282,6 +4283,12 @@ export async function processRawEvents(
   });
 
   const seriesGroups = new Map<string, SeriesMember[]>();
+  const runsOff: CalledOffRun[] = [];
+  const eventsOn = new Set<string>();
+  const noteStatus = (eventId: string, { calledOff, date }: RawEventData) => {
+    if (calledOff) runsOff.push({ eventId, date });
+    else eventsOn.add(eventId);
+  };
 
   for (const event of events) {
     // Events that failed the fingerprint precompute were already recorded as
@@ -4304,18 +4311,25 @@ export async function processRawEvents(
         // Honor seriesParent/seriesId even on duplicate-fingerprint replays so
         // a re-scrape of the same series still gets relinked (idempotent — the
         // explicit-parent merge is "any true → true").
-        if (dupResult) addSeriesMember(seriesGroups, event, dupResult);
+        if (dupResult) {
+          addSeriesMember(seriesGroups, event, dupResult);
+          noteStatus(dupResult, event);
+        }
         continue;
       }
 
       const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
       if (targetEventId) ctx.eventsWrittenInBatch.add(targetEventId);
 
-      if (targetEventId) addSeriesMember(seriesGroups, event, targetEventId);
+      if (targetEventId) {
+        addSeriesMember(seriesGroups, event, targetEventId);
+        noteStatus(targetEventId, event);
+      }
     } catch (err) {
       recordMergeError(event, err, result, fingerprint);
     }
   }
+  if (runsOff.length > 0) result.calledOffRuns = runsOff.filter((run) => !eventsOn.has(run.eventId));
 
   await linkMultiDaySeries(seriesGroups);
 

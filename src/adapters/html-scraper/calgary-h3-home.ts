@@ -27,7 +27,7 @@ import {
   buildDateWindow,
   CTA_EMBEDDED_PATTERNS,
 } from "../utils";
-import { splitCalledOff } from "../cancelled-run";
+import { flagCalledOff } from "../cancelled-run";
 
 const DEFAULT_START_TIME = "19:00";
 const OPEN_HARE_SLOT_RE = /\bcould hare\b/i;
@@ -101,7 +101,7 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
     const days = options?.days ?? source.scrapeDays ?? 90;
     const { minDate, maxDate } = buildDateWindow(days);
 
-    const rows: RawEventData[] = [];
+    const events: RawEventData[] = [];
     const errors: string[] = [];
 
     const eventItems = $(".em-event.em-item");
@@ -144,7 +144,8 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
         // icon, then "<div>Pyro</div>").
         const hares = parseCalgaryHares($el.find(".em-icon-attendees").first().parent().text());
 
-        rows.push({
+        // Calgary calls a run off in its title: "*CANCELLED* – COGS – …".
+        events.push(flagCalledOff({
           date: dateStr,
           kennelTags: [KENNEL_TAG],
           runNumber,
@@ -153,17 +154,14 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
           startTime,
           hares,
           sourceUrl,
-        });
+        }));
       } catch (err) {
         errors.push(`Parse error: ${err}`);
       }
     });
 
-    // Calgary calls a run off in its title: "*CANCELLED* – COGS – …".
-    const { events, cancelledRuns } = splitCalledOff(rows, { ownPage: true });
     return {
       events,
-      cancelledRuns,
       errors,
       structureHash,
       diagnosticContext: {

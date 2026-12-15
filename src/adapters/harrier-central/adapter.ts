@@ -1,11 +1,11 @@
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
 import { generateAccessToken, PUBLIC_HASHER_ID } from "./token";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, eqTrimLc, compilePatterns } from "../utils";
 import { HARE_PII_RES } from "../hare-pii";
-import { isCalledOff, isMarkedCancelled, toCalledOffRun } from "../cancelled-run";
+import { isCalledOff, isMarkedCancelled } from "../cancelled-run";
 
 const API_URL = "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi/";
 
@@ -529,36 +529,30 @@ export class HarrierCentralAdapter implements SourceAdapter {
     // Convert HC events to RawEventData
     const ctx = { maxDate, compiledPatterns, globalRunsById };
     const seenIds = new Set<string>();
-    const cancelledRuns: CancelledRun[] = [];
-    const addRun = (hcEvent: HCEvent): void => {
-      const raw = hcEventToRawEvent(hcEvent, config, ctx);
-      if (!raw) return;
-      if (hcSaysCancelled(hcEvent.eventName, raw.description)) {
-        cancelledRuns.push(toCalledOffRun(raw, { ownPage: true }));
-      } else {
-        events.push(raw);
-      }
-    };
     for (const hcEvent of hcEvents) {
       seenIds.add(hcEvent.publicEventId);
-      addRun(hcEvent);
+      const raw = hcEventToRawEvent(hcEvent, config, ctx);
+      if (raw) events.push(raw);
     }
 
     // #2590/#2591: getEvents silently omits some kennels' upcoming runs that
     // hashruns.org still lists (Newcastle H3: [] vs 34). Add those rows for
     // this source's own kennel, mapped through the same rules.
     const today = new Date().toISOString().slice(0, 10);
-    const fromApi = events.length;
+    let globalRunsAdded = 0;
     for (const run of globalRuns) {
       if (seenIds.has(run.PublicEventId) || !globalRunMatchesSource(run, config)) continue;
       if (!run.EventStartDatetime || run.EventStartDatetime.slice(0, 10) < today) continue;
       seenIds.add(run.PublicEventId);
-      addRun(globalRunToHcEvent(run));
+      const raw = hcEventToRawEvent(globalRunToHcEvent(run), config, ctx);
+      if (raw) {
+        events.push(raw);
+        globalRunsAdded++;
+      }
     }
 
     return {
       events,
-      cancelledRuns,
       errors,
       ...(hasAnyErrors(errorDetails) ? { errorDetails } : {}),
       diagnosticContext: {
@@ -566,20 +560,11 @@ export class HarrierCentralAdapter implements SourceAdapter {
         apiEventsReturned: hcEvents.length,
         eventsEmitted: events.length,
         descriptionsIndexed: globalRunsById.size,
-        globalRunsAdded: events.length - fromApi,
+        globalRunsAdded,
         ...(descriptionFetchError ? { descriptionFetchError } : {}),
       },
     };
   }
-}
-
-/**
- * Harrier Central has no cancelled status: kennels type it into the run's name
- * ("Cancelled - Day of the Dead Hash") or make it the first line of its
- * description.
- */
-export function hcSaysCancelled(name: string | undefined, description: string | null | undefined): boolean {
-  return isCalledOff(name ?? "") || isMarkedCancelled([], [(description ?? "").trimStart().split("\n", 1)[0]]);
 }
 
 /**
@@ -713,8 +698,18 @@ export function hcEventToRawEvent(
     // circuit keys on (locationUrl unchanged + stored coords present).
     // See #957 codex review.
     ...(dropApiCoords ? { dropCachedCoords: true } : {}),
+    ...(saysCalledOff(hcEvent.eventName, description) ? { calledOff: true } : {}),
   };
 
+}
+
+/**
+ * Harrier Central has no cancelled status: kennels type it into the run's name
+ * ("Cancelled - Day of the Dead Hash") or make it the first line of its
+ * description.
+ */
+function saysCalledOff(name: string | undefined, description: string | null | undefined): boolean {
+  return isCalledOff(name ?? "") || isMarkedCancelled([], [(description ?? "").trimStart().split("\n", 1)[0]]);
 }
 
 /**

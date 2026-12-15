@@ -18,10 +18,6 @@ vi.mock("./merge", () => ({
   processRawEvents: vi.fn(),
 }));
 
-vi.mock("./called-off-rows", () => ({
-  showCalledOffRows: vi.fn(() => Promise.resolve(null)),
-}));
-
 vi.mock("./departed-listings", () => ({
   rebuildDepartedListings: vi.fn(() => Promise.resolve(0)),
 }));
@@ -92,7 +88,6 @@ import { processRawEvents } from "./merge";
 import { analyzeHealth } from "./health";
 import { reconcileStaleEvents } from "./reconcile";
 import { rebuildDepartedListings } from "./departed-listings";
-import { showCalledOffRows } from "./called-off-rows";
 import { releaseBrokenSeries } from "./series-release";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { scrapeSource, buildKennelCodesBySlug } from "./scrape";
@@ -262,10 +257,9 @@ describe("scrapeSource", () => {
 
     expect(mockReconcile).toHaveBeenCalledTimes(1);
     expect(mockReconcile.mock.calls[0][1]).toEqual([]);
-    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: false, cancelledRuns });
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ allowMassCancel: false, cancelledRuns });
     // That pass judged one run, so it must not clear the source's other alerts.
-    // Nor is a scrape whose only run was called off a broken one.
-    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false, expectedZero: true });
+    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false });
   });
 
   it("still raises the breaker's alert when every cancelled run is blocked", async () => {
@@ -286,27 +280,13 @@ describe("scrapeSource", () => {
     expect(rebuildDepartedListings).not.toHaveBeenCalled();
   });
 
-  it("shows the runs still on as called off once reconcile is done, and counts them", async () => {
-    const cancelledRuns = [{ date: "2026-02-14", kennelTags: ["NYCH3"] }];
-    const events = [{ date: "2026-02-21", kennelTags: ["NYCH3"] }];
-    mockGetAdapter.mockReturnValue({
-      type: "MEETUP", fetch: vi.fn().mockResolvedValue({ events, errors: [], cancelledRuns }),
-    } as never);
-    vi.mocked(showCalledOffRows).mockResolvedValueOnce({ ...fakeMergeResult, created: 0, updated: 1, eventErrorMessages: ["bad row"] });
+  it("tells reconcile which events the scrape's rows call off", async () => {
+    const calledOffRuns = [{ eventId: "evt_1", date: "2026-02-14" }];
+    mockProcessRaw.mockResolvedValueOnce({ ...fakeMergeResult, calledOffRuns });
 
     await scrapeSource("src_1");
 
-    expect(showCalledOffRows).toHaveBeenCalledWith("src_1", cancelledRuns, events);
-    expect(vi.mocked(showCalledOffRows).mock.invocationCallOrder[0])
-      .toBeGreaterThan(mockReconcile.mock.invocationCallOrder[0]);
-    expect(mockLogUpdate.mock.calls[0][0].data.diagnosticContext).toMatchObject({ calledOffShown: 1 });
-    expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ errors: ["bad row"], expectedZero: false });
-  });
-
-  it("completes the scrape when showing called-off runs fails", async () => {
-    vi.mocked(showCalledOffRows).mockRejectedValueOnce(new Error("db down"));
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    expect((await scrapeSource("src_1")).success).toBe(true);
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ calledOffRuns });
   });
 
   it("leaves a cancelled run alone when the scrape had errors", async () => {
@@ -320,8 +300,6 @@ describe("scrapeSource", () => {
     await scrapeSource("src_1");
 
     expect(mockReconcile).not.toHaveBeenCalled();
-    // It stays on until a clean scrape, so it has to say it's called off.
-    expect(showCalledOffRows).toHaveBeenCalledTimes(1);
   });
 
   it("forwards a tripped mass-cancel breaker to health analysis", async () => {

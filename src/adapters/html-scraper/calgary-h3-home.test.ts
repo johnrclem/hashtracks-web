@@ -194,7 +194,7 @@ describe("CalgaryH3HomeAdapter", () => {
     expect(result.events.map((e) => e.hares)).toEqual(["Pyro", null]);
   });
 
-  it("reports an event titled CANCELLED instead of publishing it", async () => {
+  it("flags an event titled CANCELLED as called off", async () => {
     const item = (slug: string, title: string, date: string) => `
       <div class="em-event em-item">
         <div class="em-item-title"><a href="https://home.onon.org/events/${slug}/">${title}</a></div>
@@ -214,13 +214,7 @@ describe("CalgaryH3HomeAdapter", () => {
 
     const result = await adapter.fetch(mockSource);
     expect(result.errors).toEqual([]);
-    expect(result.events.map((e) => e.runNumber)).toEqual([2499]);
-    expect(result.cancelledRuns).toEqual([
-      expect.objectContaining({
-        date: "2026-04-12", kennelTags: ["ch3-ab"], startTime: "12:00",
-        sourceUrl: "https://home.onon.org/events/cogs/",
-      }),
-    ]);
+    expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-04-12", true], ["2026-04-13", undefined]]);
   });
 
   it("returns error when browser render fails", async () => {
