@@ -585,6 +585,7 @@ export async function scrapeSource(
         {
           allowMassCancel: options?.allowMassCancel === true, cancelledRuns,
           calledOffRuns: mergeResult.calledOffRuns,
+          relistedRuns: mergeResult.relistedRuns,
         },
       );
       massCancelBlocked = reconciled.massCancelBlocked;

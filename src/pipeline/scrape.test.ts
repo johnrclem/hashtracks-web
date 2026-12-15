@@ -282,11 +282,12 @@ describe("scrapeSource", () => {
 
   it("tells reconcile which events the scrape's rows call off", async () => {
     const calledOffRuns = new Map([["evt_1", "2026-02-14"]]);
-    mockProcessRaw.mockResolvedValueOnce({ ...fakeMergeResult, calledOffRuns });
+    const relistedRuns = new Map([["evt_2", "2026-02-21"]]);
+    mockProcessRaw.mockResolvedValueOnce({ ...fakeMergeResult, calledOffRuns, relistedRuns });
 
     await scrapeSource("src_1");
 
-    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ calledOffRuns });
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ calledOffRuns, relistedRuns });
   });
 
   it("leaves a cancelled run alone when the scrape had errors", async () => {

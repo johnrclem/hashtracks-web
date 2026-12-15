@@ -1839,6 +1839,26 @@ describe("a listed row that calls its run off", () => {
     expect(result.cancelledEventIds).toEqual(["off"]);
   });
 
+  it.each([
+    ["keeps", "2026-11-14", []],
+    ["still drops, when the new post is for another day,", "2026-11-15", ["run"]],
+  ])("%s a run posted again beside its cancelled entry", async (_label, relistedOn, cancelled) => {
+    // The event shows the cancelled entry's page and time, and the kennel has a party that day.
+    const day = "2026-11-14";
+    const old = { sourceUrl: "https://example.org/old", startTime: "14:30", title: "Trail (CANCELLED)" };
+    const party = { sourceUrl: "https://example.org/party", startTime: "21:00", title: "Pub crawl" };
+    vi.setSystemTime(new Date("2026-11-07T04:00:00Z"));
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("run", "kennel_1", day, old), mockEvent("party", "kennel_1", day, party),
+    ] as never);
+
+    const result = await reconcileStaleEvents("src_1", [
+      row(day, { sourceUrl: "https://example.org/new", startTime: "12:00", title: "Harvest trail" }),
+      row(day, { ...old, calledOff: true }), row(day, party),
+    ], 90, undefined, true, { relistedRuns: new Map([["run", relistedOn]]) });
+    expect(result.cancelledEventIds).toEqual(cancelled);
+  });
+
   it("leaves a run that has moved off the row's date alone", async () => {
     const result = await pass(
       [stored("moved", "2026-11-21", "14:00", 10)],

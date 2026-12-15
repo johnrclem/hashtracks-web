@@ -109,6 +109,8 @@ export interface ReconcileOptions {
    * coverage and don't keep a run on.
    */
   calledOffRuns?: MergeResult["calledOffRuns"];
+  /** The ones a row that is on landed on too. They count as listed. */
+  relistedRuns?: MergeResult["relistedRuns"];
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -648,8 +650,9 @@ export async function reconcileStaleEvents(
   // using the same cascade the merge pipeline uses to pick an update target
   // (sourceUrl → startTime → title — see src/pipeline/merge.ts upsertCanonicalEvent).
   // A run its own row calls off is left out, so a row for another run that day can't keep it.
-  const ownRowCallsOff = (event: (typeof candidates)[number]) =>
-    options?.calledOffRuns?.get(event.id) === toIsoDateString(event.date);
+  const hasRowIn = (runs: ReadonlyMap<string, string> | undefined, event: (typeof candidates)[number]) =>
+    runs?.get(event.id) === toIsoDateString(event.date);
+  const ownRowCallsOff = (event: (typeof candidates)[number]) => hasRowIn(options?.calledOffRuns, event);
   const candidatesByKey = new Map<string, typeof candidates>();
   for (const event of candidates) {
     if (ownRowCallsOff(event)) continue;
@@ -664,7 +667,9 @@ export async function reconcileStaleEvents(
 
   // For each scraped event, mark which canonical Event (if any) it would
   // bind to under merge semantics. Unmatched candidates are orphaned.
-  const matchedCandidateIds = new Set<string>();
+  const matchedCandidateIds = new Set<string>(
+    candidates.filter((c) => hasRowIn(options?.relistedRuns, c)).map((c) => c.id),
+  );
   for (const [key, slotCandidates] of candidatesByKey) {
     const scrapedForSlot = scrapedBySlot.get(key);
     if (!scrapedForSlot || scrapedForSlot.length === 0) continue;

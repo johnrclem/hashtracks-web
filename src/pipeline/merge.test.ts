@@ -1999,6 +1999,7 @@ describe("double-header support", () => {
 
     expect(result.eventErrors).toBe(0);
     expect(result.calledOffRuns).toBeUndefined();
+    expect(result.relistedRuns).toEqual(new Map([["evt_off", "2026-03-08"]]));
   });
 
   // The day's only event is run 77; the source calls off run 42.

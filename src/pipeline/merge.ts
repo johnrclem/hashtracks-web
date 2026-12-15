@@ -4454,10 +4454,9 @@ export async function processRawEvents(
 
   const seriesGroups = new Map<string, SeriesMember[]>();
   const calledOffRuns = new Map<string, string>();
-  const eventsOn = new Set<string>();
+  const runsOn = new Map<string, string>();
   const noteStatus = (eventId: string, { calledOff, date }: RawEventData) => {
-    if (calledOff) calledOffRuns.set(eventId, date);
-    else eventsOn.add(eventId);
+    (calledOff ? calledOffRuns : runsOn).set(eventId, date);
   };
 
   for (const event of events) {
@@ -4498,8 +4497,12 @@ export async function processRawEvents(
       recordMergeError(event, err, result, fingerprint);
     }
   }
-  for (const eventId of eventsOn) calledOffRuns.delete(eventId);
+  const relistedRuns = new Map<string, string>();
+  for (const [eventId, date] of runsOn) {
+    if (calledOffRuns.delete(eventId)) relistedRuns.set(eventId, date);
+  }
   if (calledOffRuns.size > 0) result.calledOffRuns = calledOffRuns;
+  if (relistedRuns.size > 0) result.relistedRuns = relistedRuns;
 
   await linkMultiDaySeries(seriesGroups);
 

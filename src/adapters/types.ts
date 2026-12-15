@@ -364,6 +364,12 @@ export interface MergeResult {
    * landed on. Left out when a row that is on landed on the same event.
    */
   calledOffRuns?: ReadonlyMap<string, string>;
+  /**
+   * Those left-out events, each with the date of the row that is on: a run whose
+   * cancelled entry is still up beside a new one. Reconcile may not see that the
+   * new row is for this event, which still shows the old entry's page and time.
+   */
+  relistedRuns?: ReadonlyMap<string, string>;
   eventErrors: number; // count of individual events that failed to process
   eventErrorMessages: string[]; // error messages (capped at 50)
   mergeErrorDetails?: Array<{ fingerprint?: string; reason: string }>; // Phase 2A: Structured merge errors
