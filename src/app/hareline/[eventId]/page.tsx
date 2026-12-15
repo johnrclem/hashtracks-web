@@ -26,6 +26,7 @@ import { getRegionColor } from "@/lib/region";
 import { EventTimeDisplay } from "@/components/hareline/EventTimeDisplay";
 import { SourcesDropdown } from "@/components/hareline/SourcesDropdown";
 import { getEventDayWeather } from "@/lib/weather";
+import { isSeriesUmbrella } from "./series-umbrella";
 import { REGION_CENTROIDS } from "@/lib/geo";
 import { InfoPopover } from "@/components/ui/info-popover";
 import { RestoreEventButton } from "@/components/admin/RestoreEventButton";
@@ -176,7 +177,7 @@ export default async function EventDetailPage({
     }
   }
 
-  const [confirmedCount, goingCount, stravaResult, mismanResult, adminUser] = await Promise.all([
+  const [confirmedCount, goingCount, stravaResult, mismanResult, adminUser, allChildDays] = await Promise.all([
     prisma.attendance.count({ where: { eventId, status: "CONFIRMED" } }),
     prisma.attendance.count({ where: { eventId, status: "INTENDING" } }),
     user ? getStravaConnection() : Promise.resolve(null),
@@ -187,6 +188,11 @@ export default async function EventDetailPage({
     // necessarily the event's primary kennel.
     user ? getMismanUserForEvent(event.id) : Promise.resolve(null),
     event.status === "CANCELLED" ? getAdminUser() : Promise.resolve(null),
+    // Every day of the series, hidden or cancelled ones too: an umbrella whose own-date day is
+    // cancelled is still an umbrella, not a run.
+    event.isSeriesParent
+      ? prisma.event.findMany({ where: { parentEventId: event.id }, select: { date: true } })
+      : Promise.resolve([]),
   ]);
 
   const stravaConnected = stravaResult?.success ? stravaResult.connected : false;
@@ -205,7 +211,10 @@ export default async function EventDetailPage({
     0,
     0,
   );
-  const showRoster = event.date.getTime() < todayNoonMs && !event.isSeriesParent;
+  // A series parent that is the first day of its series is a run of its own; only an umbrella
+  // (a parent with another day on its date) has no roster, check-in, details or map.
+  const isUmbrella = isSeriesUmbrella(event, allChildDays);
+  const showRoster = event.date.getTime() < todayNoonMs && !isUmbrella;
 
   // Only opted-in (PUBLIC) hashers are listed; hares are always shown.
   // Two attribution sources, both gated on the user's own PUBLIC visibility:
@@ -527,13 +536,11 @@ export default async function EventDetailPage({
         />
       )}
 
-      {/* Check-in. #1560 PR E.6 — suppressed on series-parent umbrellas
-          (Codex review). An umbrella event isn't a real trail; users who
-          want to RSVP / check in pick a specific child from the timeline
-          above. Allowing attendance on the parent record fragments per-day
-          counts and produces misleading "N going" badges on a non-runnable
-          row. */}
-      {!isSeriesParent && (
+      {/* Check-in. #1560 PR E.6 — suppressed on umbrellas (Codex review). An
+          umbrella event isn't a real trail; users who want to RSVP / check in
+          pick a specific child from the timeline above. A series parent that
+          is the series' first day is that day's run, so it keeps check-in. */}
+      {!isUmbrella && (
         <div>
           <div className="flex items-center gap-3">
             <CheckInButton
@@ -572,17 +579,18 @@ export default async function EventDetailPage({
       {showRoster && <PastEventRoster entries={rosterEntries} />}
 
       {/* Side-by-side: detail fields + description (left) | map (right).
-          #1560 PR E.6 — on a series-parent page we drop the entire <dl>
+          #1560 PR E.6 — on an umbrella page we drop the entire <dl>
           (run number / start time / hares / trail length / Shiggy / hash
           cash / trail type / dog-friendly / pre-lube / location), the
           weather card, AND the right-column map — none of those fields
-          apply to an umbrella event (children carry them per-day). The
+          apply to an umbrella event (children carry them per-day). A series
+          parent that is the series' first day shows them for that day. The
           description blob below still renders because that's where the
           umbrella's registration / lodging / theme prose lives. */}
-      <div className={`grid grid-cols-1 gap-0 ${!isSeriesParent && hasLocation ? "md:grid-cols-[3fr_2fr] rounded-xl border overflow-hidden" : ""}`}>
+      <div className={`grid grid-cols-1 gap-0 ${!isUmbrella && hasLocation ? "md:grid-cols-[3fr_2fr] rounded-xl border overflow-hidden" : ""}`}>
             {/* Left column: detail fields + description */}
-            <div className={`space-y-4 ${!isSeriesParent && hasLocation ? "p-5 md:p-6" : ""}`}>
-              {!isSeriesParent && (
+            <div className={`space-y-4 ${!isUmbrella && hasLocation ? "p-5 md:p-6" : ""}`}>
+              {!isUmbrella && (
               <dl className="grid gap-4 sm:grid-cols-2">
                 {event.runNumber && (
                   <DetailItem label="Run Number" value={`#${event.runNumber}`} />
@@ -709,9 +717,9 @@ export default async function EventDetailPage({
               )}
             </div>
 
-            {/* Right column: map. #1560 PR E.6 — suppressed on series parents
-                (the umbrella has no specific venue). */}
-            {!isSeriesParent && hasLocation && (
+            {/* Right column: map. #1560 PR E.6 — suppressed on umbrellas
+                (an umbrella has no specific venue). */}
+            {!isUmbrella && hasLocation && (
               <EventLocationMap
                 lat={event.latitude ?? undefined}
                 lng={event.longitude ?? undefined}
