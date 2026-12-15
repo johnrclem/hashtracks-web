@@ -19,32 +19,27 @@ export function isMarkedCancelled(values: readonly string[], notes: readonly str
 // "*CANCELLED* BAH3 #2012", "CANCLED: Third Saturday Hash". A cancel word inside
 // a sentence ("Daily Wire Is Canceled because…", "the cancelled one") is kept.
 // `cance?l+e?d` also covers the "CANCLED" typo.
-const CANCEL_WORD = "cance?l+e?d";
-const CANCEL_DELIM = String.raw`[-–—:|()[\]*!#/,]`;
-const CANCEL_MARKER_RE = new RegExp(
-  String.raw`(?:^|${CANCEL_DELIM})\s*${CANCEL_WORD}\b|\b${CANCEL_WORD}\s*(?:$|${CANCEL_DELIM})`,
-  "i",
-);
+const CANCEL_MARKER_RE =
+  /(?:^|[-–—:|()[\]*!#/,])\s*cance?l+e?d\b|\bcance?l+e?d\s*(?:$|[-–—:|()[\]*!#/,])/i;
 /** A description that says nothing but "Cancelled" (#3291 Cherry City). */
-const CANCEL_ONLY_DESCRIPTION_RE = new RegExp(String.raw`^[\W_]*${CANCEL_WORD}[\W_]*$`, "i");
+const CANCEL_ONLY_DESCRIPTION_RE = /^[\W_]*cance?l+e?d[\W_]*$/i;
 
 // "never cancelled!", "not canceled", "no longer cancelled", "(rescheduled,
 // previously cancelled)", "UN-CANCELLED": the run is on.
-const NEGATED_CANCEL_RE = new RegExp(
-  String.raw`\b(?:(?:not|never|no\s+longer|isn'?t|wasn'?t|previously|formerly|originally)\s+|un-)${CANCEL_WORD}\b`,
-  "i",
-);
+const NEGATED_CANCEL_RE =
+  /\b(?:not|never|no\s+longer|isn'?t|wasn'?t|previously|formerly|originally)\s+cance?l+e?d\b/i;
+const UNCANCELLED_RE = /\bun-cance?l+e?d\b/i;
 
 /** True when a calendar entry or post is a notice that the run is cancelled. */
 export function isCancellationNotice(summary: string, rawDescription?: string): boolean {
-  if (NEGATED_CANCEL_RE.test(summary)) return false;
+  if (NEGATED_CANCEL_RE.test(summary) || UNCANCELLED_RE.test(summary)) return false;
   if (CANCEL_MARKER_RE.test(summary)) return true;
   return !!rawDescription && CANCEL_ONLY_DESCRIPTION_RE.test(rawDescription.trim());
 }
 
 /** Words that can name the run right before "cancelled": "Red Dress Run CANCELLED", "GSH3 CANCELLED". */
 const RUN_WORD_RE = /^(?:hash|run|trail|event|hhh|\w*h[3-7])$/i;
-const CANCEL_WORD_RE = new RegExp(`^${CANCEL_WORD}$`, "i");
+const CANCEL_WORD_RE = /^cance?l+e?d$/i;
 const REASON_RE = /^(?:due|because|owing)$/i;
 const MOVED_RE = /postponed|reschedul|\bmake-?up\b|\bmoved\b|\bnew date\b/i;
 const STILL_ON_RE = /\b(?:back|still) on\b|\bas planned\b|\bnow\b|\binstead\b/i;
