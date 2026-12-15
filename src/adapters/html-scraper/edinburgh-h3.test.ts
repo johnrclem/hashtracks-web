@@ -155,6 +155,21 @@ Time 9:30`;
       expect(run!.startTime).toBe("09:30");
     });
 
+    it.each([
+      ["11:00am", "11:00"],
+      ["12:30pm", "12:30"],
+      ["1:30pm", "13:30"],
+      ["1.30 PM", "13:30"],
+      ["2pm", "14:00"],
+      ["12:15am", "00:15"],
+      ["18:30pm", "18:30"],
+      ["11:00, lunch 1:30pm", "11:00"],
+      ["11", undefined],
+      ["25:00", undefined],
+    ])("reads Time %j", (text, startTime) => {
+      expect(parseRunBlock(`Run No. 2345\nDate 17th January 2027\nTime ${text}`)!.startTime).toBe(startTime);
+    });
+
     it("handles ON INN without colon", () => {
       const block = `Run No. 2308
 Date 3rd May 2026

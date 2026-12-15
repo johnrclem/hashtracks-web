@@ -4,6 +4,7 @@ import * as chrono from "chrono-node";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { safeFetch } from "../safe-fetch";
+import { namedOnAfterVenue } from "../on-after-text";
 import { decodeEntities, stripHtmlTags, stripPlaceholder, parse12HourTime, buildDateWindow } from "../utils";
 
 /**
@@ -118,6 +119,45 @@ function extractMapUrl(text: string): string | undefined {
   return m ? m[0] : undefined;
 }
 
+/** A link, with or without brackets around it. */
+const MAP_LINK_RE = /\(? ?https?:\/\/[^\s)]+\)?/i;
+
+/** Split "Hilltop Pub, 8220 – 106 Ave NW, https://maps…" into the place, the link and what follows it. */
+function splitMapLink(text: string): { place: string; rest: string } {
+  const m = MAP_LINK_RE.exec(text);
+  if (!m) return { place: text.trim(), rest: "" };
+  return {
+    // The dash or comma that led to the link goes with it.
+    place: text.slice(0, m.index).trim().replace(/[ ,–—-]+$/, ""),
+    rest: text.slice(m.index + m[0].length).trim(),
+  };
+}
+
+/** "On On:", "ONON:" (BASH/SNASH), "On-On:" (RASH), "ON IN:". */
+const ON_ON_RE = /^(?:On[ -]?On|On In) ?:(.*)$/i;
+
+/**
+ * The venue goes to `onAfter`. `notes` keeps for the description what the venue leaves out: its
+ * map link, text after the link, or the whole line when it is more than a venue (#1882 opens with
+ * "Ritchie Hall." and goes on about the party).
+ */
+function parseOnOn(text: string): { onAfter: string | null; notes: string[] } {
+  const { place, rest } = splitMapLink(text);
+  const venue = namedOnAfterVenue(place);
+  if (venue) {
+    const mapUrl = extractMapUrl(text);
+    return {
+      onAfter: venue,
+      notes: [...(mapUrl ? [`On On map: ${mapUrl}`] : []), ...(rest ? [`On On: ${rest}`] : [])],
+    };
+  }
+  const whole = stripPlaceholder(text);
+  const firstSentence = place.slice(0, Math.max(0, place.search(/[.!] /)));
+  // One word is an abbreviation ("St. Albert …"), not a sentence.
+  const opening = firstSentence.includes(" ") ? firstSentence : undefined;
+  return { onAfter: namedOnAfterVenue(opening), notes: whole ? [`On On: ${whole}`] : [] };
+}
+
 interface ParsedEh3Event {
   runNumber?: number;
   title?: string;
@@ -126,8 +166,10 @@ interface ParsedEh3Event {
   location?: string;
   locationUrl?: string;
   startTime?: string;
-  description?: string;
-  onOn?: string;
+  /** `null`, not undefined: a run stored with "On On: …" here must lose that text. */
+  description: string | null;
+  /** `null` when the "On On" label is there but names no venue yet. */
+  onAfter?: string | null;
 }
 
 /**
@@ -238,7 +280,7 @@ export function parseEh3EventBlock(
   let location: string | undefined;
   let locationUrl: string | undefined;
   let startTime = headerTime;
-  let onOn: string | undefined;
+  let onOn: ReturnType<typeof parseOnOn> | undefined;
   const descParts: string[] = [];
 
   for (let i = 1; i < lines.length; i++) {
@@ -288,19 +330,14 @@ export function parseEh3EventBlock(
       // First value wins: a later line may come from a following paragraph.
       if (location === undefined) {
         locationUrl = extractMapUrl(line);
-        // Strip trailing "(<map url>)" or stray "(" left after the URL was extracted
-        // (e.g. "Gold Bar … NW (https://maps.app.goo.gl/…)" → "Gold Bar … NW")
-        location = loc
-          .replace(/\s*\(\s*https?:\/\/\S+\)?\s*$/i, "")
-          .replace(/\s*\(\s*$/, "")
-          .trim();
+        const { place, rest } = splitMapLink(loc);
+        location = [place, rest].filter(Boolean).join(" ") || undefined;
       }
       continue;
     }
 
-    // "On on", "ONON" (BASH/SNASH), "On-On" (RASH), "ON IN".
-    const oo = extractField(line, String.raw`On[\s-]*On`, "ON IN");
-    if (oo) { onOn ??= oo; continue; }
+    const onOnText = ON_ON_RE.exec(line)?.[1];
+    if (onOnText !== undefined) { onOn ??= parseOnOn(onOnText); continue; }
 
     const hc = extractField(line, "Hash Cash");
     if (hc) { continue; } // noted but not stored in RawEventData
@@ -323,8 +360,8 @@ export function parseEh3EventBlock(
   }
 
   // Build description
-  if (onOn) descParts.unshift(`On On: ${onOn}`);
-  const description = descParts.length > 0 ? descParts.join(" | ") : undefined;
+  if (onOn) descParts.unshift(...onOn.notes);
+  const description = descParts.length > 0 ? descParts.join(" | ") : null;
 
   // EH3-specific: derive start time from day of week if Monday/Saturday in header
   if (kennelTag === "eh3-ab" && !startTime) {
@@ -351,7 +388,7 @@ export function parseEh3EventBlock(
     locationUrl,
     startTime: startTime || defaultStartTime,
     description,
-    onOn,
+    onAfter: onOn?.onAfter,
   };
 }
 
@@ -510,6 +547,7 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
               locationUrl: parsed.locationUrl,
               startTime: parsed.startTime,
               description: parsed.description,
+              onAfter: parsed.onAfter,
               sourceUrl: `https://www.eh3.org/?page_id=${pageId}`,
             };
 

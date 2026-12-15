@@ -124,7 +124,8 @@ describe("parseEh3EventBlock", () => {
       expect(result!.hares).toBe("Spring Loaded and Soggy Bottom");
       expect(result!.location).toBe("Gold Bar Elementary School 10524 46 St NW");
       expect(result!.startTime).toBe("18:30"); // Monday = summer
-      expect(result!.description).toContain("On On: Bud's Lounge");
+      expect(result!.onAfter).toBe("Bud's Lounge 5804 Terrace Rd NW");
+      expect(result!.description).not.toContain("Bud's Lounge");
       expect(result!.description).toContain("Hash Hold: Cherry Poppins");
     });
 
@@ -142,7 +143,7 @@ describe("parseEh3EventBlock", () => {
       // Scribe is not a hare and not a typed column — it folds into description.
       expect(result!.hares).toBe("Free Woody, Gobble Me and PissUp");
       expect(result!.description).toContain("Scribe: Rearendee");
-      expect(result!.description).toContain("On On: Rosario's");
+      expect(result!.onAfter).toBe("Rosario's 11715 108Ave Nw");
     });
 
     it("emits 'EH3 Run #NNNN' title for untitled numbered runs (#1044)", () => {
@@ -207,6 +208,44 @@ describe("parseEh3EventBlock", () => {
       const result = parseEh3EventBlock(lines, "eh3-ab", "18:30");
       expect(result!.location).toBe("Gold Bar Elementary School 10524 46 St NW");
       expect(result!.locationUrl).toBe("https://maps.app.goo.gl/75xjKmVABnt42zin6");
+    });
+  });
+
+  describe("links and the on-after venue", () => {
+    const HEADER = "EH3 Run #1882 Saturday Dec 19 at 2pm – Christmas Hash";
+    const parse = (...lines: string[]) => parseEh3EventBlock([HEADER, ...lines], "eh3-ab", "18:30")!;
+    const MAP = "https://maps.app.goo.gl/L33wav6eoE3Chtjo8?g_st=ic";
+
+    it.each([
+      [`Ritchie Community Hall, 7727 98 st ${MAP}`, "Ritchie Community Hall, 7727 98 st"],
+      [`Gold Bar School (${MAP})`, "Gold Bar School"],
+      [`Gold Bar School (${MAP}) south lot`, "Gold Bar School south lot"],
+      [MAP, undefined],
+    ])("takes the link out of the location %j", (text, location) => {
+      const run = parse(`Location: ${text}`);
+      expect(run.location).toBe(location);
+      expect(run.locationUrl).toBe(MAP);
+    });
+
+    it.each([
+      ["Budd’s, 5804 Terrace Road.", "Budd’s, 5804 Terrace Road.", null],
+      [`AC Pub, 1919 – 105 St NW, ${MAP}`, "AC Pub, 1919 – 105 St NW", `On On map: ${MAP}`],
+      [`AC Pub 1919 105 Street NW – (${MAP})`, "AC Pub 1919 105 Street NW", `On On map: ${MAP}`],
+      [`JR Pub & Grill 4003 106 St (${MAP}) all food 10% off`, "JR Pub & Grill 4003 106 St", `On On map: ${MAP} | On On: all food 10% off`],
+      ["TBD", null, null],
+      ["", null, null],
+    ])("reads the On On line %j", (text, onAfter, description) => {
+      expect(parse(`On On: ${text}`)).toMatchObject({ onAfter, description });
+    });
+
+    it("takes the venue from the first sentence of a long On On note and keeps the note (#1882)", () => {
+      const note = "Ritchie Hall. This is a BYOB and BYO SNACKS so bring your own drinks of whatever description and perhaps a snack if you want. The HASHMAS party will follow right after, so come for both!";
+      expect(parse(`On On: ${note}`)).toMatchObject({ onAfter: "Ritchie Hall", description: `On On: ${note}` });
+      expect(parse(`On On: St. Albert ${"and more ".repeat(20)}`).onAfter).toBeNull();
+    });
+
+    it("leaves the on-after alone when the page has no On On line", () => {
+      expect(parse("Hares: Big Rubber").onAfter).toBeUndefined();
     });
   });
 
@@ -600,14 +639,16 @@ describe("Eh3EdmontonAdapter: BASH, SNASH and RASH pages (#3242)", () => {
       title: "East Whitemud Park",
       location: "East Whitemud Park near Snow Valley Ski Hill – first parking lot on left side of Rainbow Valley Rd",
       startTime: "18:30",
-      description: "On On: The Bend 14743-40 Ave | Bring Lights, Snowshoes, Ice Cleats, Hiking Boots, Poles",
+      onAfter: "The Bend 14743-40 Ave",
+      description: "Bring Lights, Snowshoes, Ice Cleats, Hiking Boots, Poles",
     });
     expect(byTag["bash-eh3"]).toMatchObject({
       date: "2026-10-13",
       runNumber: 881,
       title: "Millwoods Trails",
       location: "35Ave & 36 St",
-      description: "On On: O2’s 6550 – 28 Ave | No Helmet, No Ride, BRING LIGHTS",
+      onAfter: "O2’s 6550 – 28 Ave",
+      description: "No Helmet, No Ride, BRING LIGHTS",
     });
     expect(byTag["rash-eh3"]).toMatchObject({
       date: "2025-05-04",
@@ -616,7 +657,7 @@ describe("Eh3EdmontonAdapter: BASH, SNASH and RASH pages (#3242)", () => {
       location: "Strathcona Olympiette Center – 52029 Range Rd 224, Strathcona County",
       startTime: "11:00",
     });
-    expect(byTag["rash-eh3"].description).toMatch(/^On On: 70 Acre Brew Co/);
+    expect(byTag["rash-eh3"].onAfter).toMatch(/^70 Acre Brew Co/);
   });
 
   it("drops runs outside the date window", async () => {

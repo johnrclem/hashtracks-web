@@ -188,6 +188,19 @@ function isOnlyMetroLine(metro: string): boolean {
   return metro.toLowerCase().split(/[ /,&]+/).every((word) => METRO_LINE_WORDS.has(word));
 }
 
+/**
+ * Stations whose name alone the map puts somewhere else: "Eisenhower (Yellow)" landed in
+ * northern DC, 20 km from the station, and "King Street" a mile up the street. The other
+ * stations EWH3 uses are found by name.
+ */
+const STATION_PINS: Array<[RegExp, { latitude: number; longitude: number }]> = [
+  [/\beisenhower\b/i, { latitude: 38.80034, longitude: -77.07113 }],
+  [/\bking st(?:reet)?\b/i, { latitude: 38.80653, longitude: -77.06105 }],
+  [/\bpotomac ave(?:nue)?\b/i, { latitude: 38.8813, longitude: -76.9852 }],
+  [/\bpetworth\b/i, { latitude: 38.93694, longitude: -77.02417 }],
+  [/\bgreenbelt\b/i, { latitude: 39.01117, longitude: -76.91046 }],
+];
+
 const DEFAULT_START_TIME = "18:45";
 
 /**
@@ -206,8 +219,11 @@ function processPost(
   const body = parseEwh3Body(bodyText);
 
   let location = body.where;
+  let pin: { latitude: number; longitude: number } | undefined;
   if (parsed.metro && !isOnlyMetroLine(parsed.metro)) {
-    location = parsed.metroLines ? `${parsed.metro} (${parsed.metroLines})` : parsed.metro;
+    const { metro } = parsed;
+    location = parsed.metroLines ? `${metro} (${parsed.metroLines})` : metro;
+    pin = STATION_PINS.find(([name]) => name.test(metro))?.[1];
   }
 
   const descParts: string[] = [];
@@ -223,6 +239,7 @@ function processPost(
     title: parsed.trailName,
     hares: body.hares,
     location,
+    ...pin,
     startTime: body.startTime ?? DEFAULT_START_TIME,
     cost: body.cost,
     prelube: body.prelube,
