@@ -126,9 +126,11 @@ const MAP_LINK_RE = /\(? ?https?:\/\/[^\s)]+\)?/i;
 function splitMapLink(text: string): { place: string; rest: string } {
   const m = MAP_LINK_RE.exec(text);
   if (!m) return { place: text.trim(), rest: "" };
+  // The dash or comma that led to the link goes with it.
+  let end = m.index;
+  while (end > 0 && " ,–—-".includes(text[end - 1])) end--;
   return {
-    // The dash or comma that led to the link goes with it.
-    place: text.slice(0, m.index).trim().replace(/[ ,–—-]+$/, ""),
+    place: text.slice(0, end).trim(),
     rest: text.slice(m.index + m[0].length).trim(),
   };
 }
