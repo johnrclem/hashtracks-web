@@ -107,10 +107,36 @@ describe("parseHanoiH3Page", () => {
     expect(event?.description).toContain("hashing day");
   });
 
-  it("marks the pick-up link as not the venue only when the run block names a venue", () => {
-    expect(parseHanoiH3Page(FIXTURE_1820, SOURCE_URL).event?.locationUrlIsNotVenue).toBe(true);
-    // Placeholder venue: the pick-up is the location, so its link is the right one.
-    expect(parseHanoiH3Page(FIXTURE_1840, SOURCE_URL).event?.locationUrlIsNotVenue).toBeUndefined();
+  it.each([
+    ["Yen Xuan, Ha Noi.", true],
+    ["Thach That town outside of Hanoi city.", true],
+    ["Banana island inside of Hanoi city.", true],
+    // No place named: these would pin the city centre, so the pick-up stays the better pin.
+    ["…… outside of Hanoi city.", undefined],
+    ["……… town outside of Hanoi city.", undefined],
+    ["…….. Ha Noi.", undefined],
+    ["…….. Hà Nội.", undefined],
+    ["…… outside Hanoi city.", undefined],
+    ["…… village outside of Hà Nội.", undefined],
+    ["…… Ha Noi, Vietnam", undefined],
+    ["TBA", undefined],
+    ["Outside of Hanoi city, Soc Son.", true],
+  ])("says the pick-up is not the venue only when a place is named: %s", (location, expected) => {
+    const html = FIXTURE_1840.replace("&#8230;&#8230;.. Ha Noi.", location);
+    expect(html).toContain(`location: ${location}`);
+    const { event } = parseHanoiH3Page(html, SOURCE_URL);
+    expect(event?.pickupIsNotVenue).toBe(expected);
+    // The pick-up is still listed either way.
+    expect(event?.locationStreet).toBe("8 Hai Bà Trưng Street, Hoàn Kiếm District");
+  });
+
+  it("flags a pick-up street that has no map link", () => {
+    const html = FIXTURE_1840
+      .replace("&#8230;&#8230;.. Ha Noi.", "Yen Xuan, Ha Noi.")
+      .replace(/<a href="https:\/\/maps[^>]*>[^<]*<\/a>/, "");
+    const { event } = parseHanoiH3Page(html, SOURCE_URL);
+    expect(event?.locationUrl).toBeUndefined();
+    expect(event?.pickupIsNotVenue).toBe(true);
   });
 
   it("falls back to the section-header season time when the pickup line has no time (#2614)", () => {
@@ -121,6 +147,7 @@ describe("parseHanoiH3Page", () => {
   it("strips a leading ellipsis but keeps a real venue (#2466)", () => {
     expect(cleanHanoiLocation("…… outside of Hanoi city.")).toBe("outside of Hanoi city.");
     expect(cleanHanoiLocation("…….. Ha Noi.")).toBeUndefined();
+    expect(cleanHanoiLocation("…….. Hà Nội.")).toBeUndefined();
     expect(cleanHanoiLocation("Soc Son outside of Hanoi city.")).toBe("Soc Son outside of Hanoi city.");
   });
 

@@ -1576,7 +1576,7 @@ async function resolveCoords(
   }
 
   // Try resolving short Maps URLs (maps.app.goo.gl) to full URLs with coordinates
-  if (event.locationUrl && !event.locationUrlIsNotVenue) {
+  if (event.locationUrl && !event.pickupIsNotVenue) {
     let resolvedUrl = caches.shortUrlCache.get(event.locationUrl);
     if (resolvedUrl === undefined) {
       resolvedUrl = await resolveShortMapsUrl(event.locationUrl);
@@ -1611,7 +1611,7 @@ async function resolveCoords(
     // venueGeocodeRejection). countryOverride trips have no bias point, so
     // distance never rejects them — e.g. NTKH4's annual Taoyuan run.
     const geocoded = await geocodeVenue(
-      { location: event.location, street: event.locationStreet, regionBias, biasCenter },
+      { location: event.location, street: event.pickupIsNotVenue ? undefined : event.locationStreet, regionBias, biasCenter },
       caches.geocodeCache,
     );
     if (geocoded) {
