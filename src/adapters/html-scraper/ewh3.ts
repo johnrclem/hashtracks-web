@@ -19,9 +19,9 @@ const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
 /** Dates as EWH3 titles write them. A title's year is sometimes typed twice
  * ("August 27, 2026, 2026", "02Jul26, 2026"), so the repeat belongs to the date. */
 const TITLE_DATE_RES = [
+  `\\b\\d{1,2} ?${MONTH} ?\\d{2}\\b`, // "02Jul26", "2 OCT 25"; first, or "OCT 25, 2025" would win
   `\\b${MONTH}\\.? \\d{1,2}(?:st|nd|rd|th)?,? \\d{4}`, // "December 3rd, 2026"
   `\\b\\d{1,2} ${MONTH},? \\d{4}`, // "30 July, 2026"
-  `\\b\\d{1,2}${MONTH}\\d{2}\\b`, // "02Jul26"
   `\\b\\d{1,2}/\\d{1,2}/\\d{4}`, // "7/16/2026"
 ].map((date) => new RegExp(`(${date})(?:, ?\\d{4}\\b)?`, "i")); // NOSONAR
 
@@ -29,7 +29,7 @@ const WEEKDAY_TAIL_RE = /,? (?:\d{1,2}(?::\d{2})? ?[ap]m )?(?:mon|tues|wednes|th
 
 /** "02Jul26" as chrono can read it. */
 function spaceOutDate(text: string): string {
-  return text.replace(/^(\d{1,2})([a-z]+)(\d{2})$/i, "$1 $2 20$3");
+  return text.replace(/^(\d{1,2}) ?([a-z]+) ?(\d{2})$/i, "$1 $2 20$3");
 }
 
 /**
@@ -45,7 +45,7 @@ export function parseEwh3Title(title: string): {
   metroLines?: string;
 } | null {
   const text = title.replaceAll("*", "").replaceAll(/\s+/g, " ").replace(/ [–—-] EWH3$/i, "").trim();
-  const head = /^EWH3 ?(?:#([\d.]+) ?:?)? ?/i.exec(text);
+  const head = /^EWH3 ?(?:#([\d.]+) ?[:–—-]?)? ?/i.exec(text);
   if (!head || /^EWH3 Trash\b/i.test(text)) return null; // "Trash" is the write-up of a past run
   const rest = text.slice(head[0].length);
 
@@ -83,8 +83,10 @@ function venue(value: string | undefined): string | null | undefined {
   return /^none\b/i.test(name) ? null : namedOnAfterVenue(name);
 }
 
-/** The first time in the line is the check-in; the next is when the pack leaves. */
+/** The first time in the line is the check-in; the next is when the pack leaves.
+ * #1482 gave only the second. */
 function parseWhenTime(when: string | undefined): string | undefined {
+  if (/^pack /i.test(when ?? "")) return undefined;
   const m = /\b(\d{1,2})(?::(\d{2}))? ?([ap])\.?m\b/i.exec(when ?? "");
   if (!m) return undefined;
   return formatAmPmTime(Number.parseInt(m[1], 10), Number.parseInt(m[2] ?? "0", 10), `${m[3].toLowerCase()}m`);

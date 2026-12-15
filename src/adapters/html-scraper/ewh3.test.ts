@@ -149,6 +149,8 @@ describe("live posts, December 2026 audit", () => {
     ["EWH3 #1499 New Year, Newd Me!, January 1, 2025, Waterfront Metro (Green Line)", 1499, "New Year, Newd Me!", "2025-01-01", "Waterfront Metro"],
     ["EWH3 #1504: The O’LimpDicks ‘26 Trialz Trail, February 5th, 2026,Foggy Bottom (*Blue/Orange/Silver*)", 1504, "The O’LimpDicks ‘26 Trialz Trail", "2026-02-05", "Foggy Bottom"],
     ["EWH3 #1495: *(Wild) Turkey Day Trail*, November 27, 2025, Huntington Avenue (Yellow)", 1495, "(Wild) Turkey Day Trail", "2025-11-27", "Huntington Avenue"],
+    ["EWH3 #1488: Life of A Showgirl (plus an Art Walk), 2 OCT 25, 2025, NoMa Gallaudet (Red Line)", 1488, "Life of A Showgirl (plus an Art Walk)", "2025-10-02", "NoMa Gallaudet"],
+    ["EWH3 #1482 – The Kilted Hash/English Invasion of Scotland, August 21st 2025, Huntington Metro (Yellow)", 1482, "The Kilted Hash/English Invasion of Scotland", "2025-08-21", "Huntington Metro"],
   ])("reads the title %j (#3692)", (title, runNumber, trailName, date, metro) => {
     expect(parseEwh3Title(title)).toMatchObject({ runNumber, trailName, date, metro });
   });
@@ -171,6 +173,7 @@ describe("live posts, December 2026 audit", () => {
     ["When: 11:00 a.m. Thursday, 26 November 2026. NOTE THE EARLY START TIME, YA JACKWAGON!", "11:00"],
     ["When: Special Start Time of 11AM, Thursday, December 25, 2025. Pack will be away right at 11:15 AM-ish", "11:00"],
     ["When: 6:45 PM Thursday, December 10, 2026. Pack will be away promptly at 7:15 PM", "18:45"],
+    ["When: Pack away at 7:15pm, August 21st, 2025", undefined],
     ["Hares: Mongo", undefined],
   ])("reads the start time from %j (#3691)", (text, startTime) => {
     expect(parseEwh3Body(text).startTime).toBe(startTime);
