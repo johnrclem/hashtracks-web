@@ -1,5 +1,5 @@
 -- Correct past rows whose source no longer lists them, so the fixed adapters can't reach them.
--- Refs #3649 #3651 #3652 (Edinburgh H3), #3487 #3488 #3490 (EFMH3), #3675 (F3H3), #3694 (EWH3).
+-- Refs #3649 #3651 #3652 (Edinburgh H3), #3487 #3488 #3490 (EFMH3), #3675 (F3H3), #3692 #3694 (EWH3).
 --
 -- DATA-ONLY. Every statement is guarded on the values it replaces, so a re-run changes nothing.
 -- The Edinburgh and EFMH3 events have no attendance or hare links (checked 2026-12-15).
@@ -124,5 +124,14 @@ UPDATE "Event" e
 SET "haresText" = 'Ha-Cum-On My Tatas, Pussy has Defects (PhD), and Close Encounters of the Turd Kind',
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE e.id = 'cmlrh0eoy000k04jxlbidvcsr' AND e."haresText" = 'Yellow';
+
+-- 12. EWH3, 30 July 2026: the blog post is numbered #1355 by mistake, so the scraper ignores it. Hash
+--     Rego lists "EWH3 #1529", between #1528 (23 July) and #1530 (6 August). Expected: 1 row.
+UPDATE "Event" e
+SET "runNumber" = 1529, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE e.id = 'cmlrh0fvf004a04jxnhdp7glw'
+  AND e.date = TIMESTAMP '2026-07-30 12:00:00'
+  AND e."runNumber" IS NULL
+  AND e."adminAuditLog" IS NULL;
 
 COMMIT;
