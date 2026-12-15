@@ -1,6 +1,30 @@
 import { describe, it, expect } from "vitest";
 import * as cheerio from "cheerio";
 import { parseRunBlock, parseEdinburghRuns, extractWeeblyBlockText, EdinburghH3Adapter } from "./edinburgh-h3";
+import { fetchHTMLPage } from "../utils";
+import type { Source } from "@/generated/prisma/client";
+
+vi.mock("../utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils")>()),
+  fetchHTMLPage: vi.fn(),
+}));
+
+/** Both run blocks of the live hareline on 15 Dec 2026 (padding and some direction lines cut). */
+const LIVE_HARELINE = `<h2 class="wsite-content-title"><strong>Run No. 2340 - The Christmas Crapper (SCRAN)<br />Date: 13</strong>th December 2026 <strong> &nbsp; <br />Hares: </strong>Glaury Hole &amp; Split Sausage<br /><strong>Venue: </strong><a href="https://maps.app.goo.gl/3o1qnAuLZ2hPFVvX8" target="_blank">Babbity Bowster</a><strong>,&nbsp;</strong>16-18 Blackfriars St, Glasgow G1 1PE<br /><strong>Time <font color="#fc0606">12:30pm</font></strong><br /><strong>Location (w3w): </strong><span style="color:rgb(15, 23, 42); font-weight:400"><a href="https://w3w.co/month.puzzle.basic" target="_blank">https://w3w.co/month.puzzle.basic</a></span><br /><strong>Directions:</strong><br />&nbsp;- Get the 11am train from Edinburgh Waverley to Glasgow Queen Street<br />&nbsp;- It is a 10 min walk from the station:<br />&nbsp;-&nbsp;<span><span>Head toward </span></span><span><span>N Hanover St</span></span><br />&nbsp;- Babbity Bowster's will be on the left<br /><span>&#8203;</span><strong>ON INN: </strong><a href="https://maps.app.goo.gl/3o1qnAuLZ2hPFVvX8" target="_blank">Babbity Bowster</a><strong>, </strong>16-18 Blackfriars St, Glasgow G1 1PE</h2>
+<h2 class="wsite-content-title"><strong>Run No. 2341<br />Date: </strong>17th December 2026&nbsp;<strong> &nbsp; <br />Hares: </strong>Blind Doug &amp; Ring Mattress<br /><strong>Venue: </strong><a href="https://goo.gl/maps/TYCTBzQaVcbgBLvN7" target="_blank">Bavelaw Road Car Park</a>, Balerno.<br /><strong>Time <font color="#2a2a2a">11:00am</font></strong><br /><strong>Location (w3w): </strong><span style="color:rgb(15, 23, 42); font-weight:400"><a href="https://w3w.co/regret.amends.broached" target="_blank">https://w3w.co/regret.amends.broached&#8203;</a></span><br /><strong>Directions: TBC</strong><br /><span>&#8203;</span><strong>ON INN: TBC</strong></h2>`;
+
+/** Run the adapter over `html` as it stood on 10 Dec 2026. */
+async function scrape(html: string) {
+  const $ = cheerio.load(html);
+  vi.mocked(fetchHTMLPage).mockResolvedValue({ ok: true, $, html, structureHash: "h", fetchDurationMs: 1 } as never);
+  vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
+  try {
+    const source = { url: "https://www.edinburghh3.com/eh3-hareline.html", scrapeDays: 90 } as Source;
+    return await new EdinburghH3Adapter().fetch(source, { days: 90 });
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 describe("EdinburghH3Adapter", () => {
   describe("parseRunBlock", () => {
@@ -285,6 +309,64 @@ Venue Some Place`;
       expect(runs[0]!.hares).toBe("Captain Slog");
       expect(runs[0]!.location).toBe("Arthur's Seat Car Park");
       expect(runs[0]!.startTime).toBe("10:30");
+    });
+  });
+
+  describe("live hareline markup", () => {
+    it("keeps the day when the bold ends between the number and its suffix (#3649)", async () => {
+      const { events, errors } = await scrape(LIVE_HARELINE);
+      expect(errors).toEqual([]);
+      expect(events.map((e) => [e.runNumber, e.date])).toEqual([
+        [2340, "2026-12-13"],
+        [2341, "2026-12-17"],
+      ]);
+    });
+
+    it("uses the name after the run number as the title (#3652)", async () => {
+      const { events } = await scrape(LIVE_HARELINE);
+      expect(events.map((e) => e.title)).toEqual(["The Christmas Crapper (SCRAN)", "Edinburgh H3 #2341"]);
+    });
+
+    it("reads ON INN behind a zero-width space, and drops TBC (#3651)", async () => {
+      const { events } = await scrape(LIVE_HARELINE);
+      expect(events[0].onAfter).toBe("Babbity Bowster, 16-18 Blackfriars St, Glasgow G1 1PE");
+      expect(events[0].description).toMatch(/^Directions: - Get the 11am train .*will be on the left$/);
+      expect(events[1].onAfter).toBeNull();
+      expect(events[1].description).toBeNull();
+      expect(events[1].locationUrl).toBe("https://w3w.co/regret.amends.broached");
+    });
+
+    it("reports a run whose day it cannot read instead of filing it on the 1st", async () => {
+      const { events, errors } = await scrape(LIVE_HARELINE.replace("13</strong>th December", "</strong>December"));
+      expect(events.map((e) => e.runNumber)).toEqual([2341]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("Run No. 2340");
+    });
+
+    it("says nothing about a run whose date is still TBC", async () => {
+      const html = LIVE_HARELINE.replace("17th December 2026", "TBC");
+      const { events, errors } = await scrape(html);
+      expect(events.map((e) => e.runNumber)).toEqual([2340]);
+      expect(errors).toEqual([]);
+    });
+  });
+
+  describe("ON INN venue", () => {
+    const block = (onInn: string) => `Run No. 2308\nDate 3rd May 2026\n${onInn}`;
+
+    it("takes the first line as the venue and keeps the booking notes", () => {
+      const run = parseRunBlock(block("ON INN: The Bruce Arms\nSeptic has booked 16 spaces at 13:30."));
+      expect(run?.onAfter).toBe("The Bruce Arms");
+      expect(run?.onInn).toBe("The Bruce Arms Septic has booked 16 spaces at 13:30.");
+    });
+
+    it("takes the venue from the next line when the label stands alone", () => {
+      expect(parseRunBlock(block("ON INN:\nThe Forresters, Pathhead"))?.onAfter).toBe("The Forresters, Pathhead");
+    });
+
+    it("clears it for an empty label and leaves it alone without one", () => {
+      expect(parseRunBlock(block("ON INN:"))?.onAfter).toBeNull();
+      expect(parseRunBlock(block("Hares Toad"))?.onAfter).toBeUndefined();
     });
   });
 
