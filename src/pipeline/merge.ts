@@ -369,6 +369,12 @@ function queueEventLinks(
   }
 }
 
+/** Queue an EventLink for the row's page when it isn't the event's main link. */
+function queueSourceLink(existing: EventRow, event: RawEventData, ctx: MergeContext): void {
+  if (!event.sourceUrl || !existing.sourceUrl || event.sourceUrl === existing.sourceUrl) return;
+  queueEventLinks(existing.id, [{ url: event.sourceUrl, label: getLabelForUrl(event.sourceUrl) }], ctx);
+}
+
 // ── Helper types for internal decomposition ──
 
 /** Cached kennel data shape used by the per-batch cache and resolveKennelData. */
@@ -533,7 +539,11 @@ interface EventBatchState {
   sourceUrlCounts: Map<string, number>;
   /** The batch's numbered rows by `runKey` (`otherListedDates`). */
   rowsByRun: Map<string, RawEventData[]>;
+  /** The batch's rows with a page of their own, and their fingerprints, by `entryDayKey` (`otherRunsOn`). */
+  entriesByDay: EntriesByDay;
 }
+
+type EntriesByDay = Map<string, Map<RawEventData, string>>;
 
 /** `select` for the dedup prefetch — kept as a hoisted const so the value type
  *  derived from it (`ExistingRawEventEntry`) stays in lock-step with the query. */
@@ -1764,6 +1774,82 @@ export function hasConflictingRunNumber(
   return existing.runNumber != null && incoming.runNumber != null && existing.runNumber !== incoming.runNumber;
 }
 
+/** The details that tell two runs of one day apart. */
+type RunDetails = Pick<RawEventData, "runNumber" | "title" | "hares" | "location" | "startTime">;
+
+/** Whether a row says anything about a run: a number, a hare or a venue. A bare repeating entry doesn't. */
+function namesRun(event: RunDetails): boolean {
+  return event.runNumber != null || !!sanitizeHares(event.hares) || !!sanitizeLocation(event.location);
+}
+
+/**
+ * Whether two entries a source lists for one kennel on one day are two runs,
+ * not one run listed twice. Two run numbers settle it. Otherwise unsure means
+ * no, because a second card for one run is worse than an entry folded into the
+ * day's event: a run re-posted with a corrected time keeps its title, hares or
+ * venue, and an entry with no time is often a note about the timed run ("Pink
+ * Dress Run" beside its pub crawl) unless the two name different venues.
+ */
+function areSeparateRuns(a: RunDetails, b: RunDetails, kennelData: TitleKennelData): boolean {
+  if (a.runNumber != null && b.runNumber != null) return a.runNumber !== b.runNumber;
+  if (!namesRun(a) || !namesRun(b)) return false;
+  if (a.startTime && a.startTime === b.startTime) return false;
+
+  const [themeA, themeB] = [a, b].map(({ title }) =>
+    isReplaceableDefaultTitle(title ?? null, kennelData) ? "" : normalizeThemeTitle(title ?? null, kennelData));
+  if (themeA === themeB) return false;
+  const haresA = sanitizeHares(a.hares);
+  if (haresA && haresA === sanitizeHares(b.hares)) return false;
+  const [venueA, venueB] = [a, b].map(({ location }) => addrKey(sanitizeLocation(location)));
+  const bothVenues = !!venueA && !!venueB;
+  if (bothVenues && (venueA.includes(venueB) || venueB.includes(venueA))) return false;
+
+  return bothVenues || (!!a.startTime && !!b.startTime);
+}
+
+function storedRun({ runNumber, title, haresText, locationName, startTime }: EventRow): RunDetails {
+  return {
+    runNumber, title: title ?? undefined, hares: haresText ?? undefined,
+    location: locationName ?? undefined, startTime: startTime ?? undefined,
+  };
+}
+
+/** A source's entries for one kennel on one day. Tags, not kennel ids: one source spells a kennel one way. */
+function entryDayKey(row: RawEventData): string {
+  return `${row.kennelTags[0]}|${row.date}`;
+}
+
+/**
+ * The other runs this scrape lists that day that `existing` already belongs
+ * to: an unchanged row linked to it, or the entry its `sourceUrl` points at.
+ * Merge skips unchanged rows, so they never reach `batchMatchedEvents`.
+ *
+ * Only rows with a page of their own count, on both sides. Rows that share a
+ * hareline or sheet URL can't be told apart from one run listed twice.
+ */
+function otherRunsOn(existing: EventRow, event: RawEventData, ctx: MergeContext): RawEventData[] {
+  const entries = ctx.eventBatch.entriesByDay.get(entryDayKey(event));
+  if (!entries?.has(event)) return [];
+  return [...entries]
+    .filter(([row, fingerprint]) =>
+      row !== event
+      && namesRun(row)
+      && (row.sourceUrl === existing.sourceUrl
+        || ctx.existingByFingerprint.get(fingerprint)?.eventId === existing.id))
+    .map(([row]) => row);
+}
+
+/**
+ * Whether `existing` already carries this entry from an earlier scrape. An
+ * edited entry then updates its event in place: split off, it would leave its
+ * old details behind as a second card.
+ */
+async function holdsEntry(existing: EventRow, event: RawEventData, ctx: MergeContext): Promise<boolean> {
+  if (!event.sourceUrl || event.sourceUrl === existing.sourceUrl) return true;
+  const { ownUrls } = await loadSourceUrls(existing.id, ctx.sourceId);
+  return ownUrls.has(event.sourceUrl);
+}
+
 /**
  * How the matcher tied an incoming row to an existing canonical Event. Every
  * path is a MATCH; the backfill mode refuses all of them (design 9.1).
@@ -1789,6 +1875,8 @@ interface CanonicalMatch {
   /** The kennel's events on the incoming date (a fresh array the caller may mutate). */
   sameDayEvents: EventRow[];
   kennelData: KennelCacheEntry;
+  /** The row names no run while another entry on the event does: link it, write nothing. */
+  linkOnly: boolean;
 }
 
 /**
@@ -1945,7 +2033,8 @@ async function findCanonicalMatch(
 
   // Match strategy:
   // 1. Zero existing → create new
-  // 2. Exactly one → match unless already matched in this batch (double-header)
+  // 2. Exactly one → match unless already matched in this batch, or the source
+  //    still lists another run it belongs to (double-header)
   // 3. Multiple → disambiguate by sourceUrl, runNumber, startTime, title
   // 4. No disambiguation match → create new
   //
@@ -1959,6 +2048,9 @@ async function findCanonicalMatch(
   const batchKey = `${kennelId}:${eventDate.toISOString()}`;
   let existingEvent: (typeof sameDayEvents)[number] | null = null;
   let path: MatchPath | null = null;
+  let linkOnly = false;
+  /** The day's only event when it belongs to another run this source lists. */
+  let otherRunsEvent: EventRow | null = null;
   if (sameDayEvents.length === 1) {
     const sole = sameDayEvents[0];
     const alreadyMatchedInBatch = ctx.batchMatchedEvents.get(batchKey)?.has(sole.id) ?? false;
@@ -1977,7 +2069,17 @@ async function findCanonicalMatch(
           (event.runNumber != null && sole.runNumber === event.runNumber));
       existingEvent = looksLikeSameEvent ? sole : null;
     } else {
-      existingEvent = sole; // Cross-source or first match — backward-compatible
+      const otherRuns = otherRunsOn(sole, event, ctx);
+      // The event itself counts too: another source may have made it from this very run.
+      const isSeparate = otherRuns.length > 0
+        && [storedRun(sole), ...otherRuns].every((other) => areSeparateRuns(other, event, kennelData))
+        && !(await holdsEntry(sole, event, ctx));
+      if (isSeparate) {
+        otherRunsEvent = sole;
+      } else {
+        existingEvent = sole; // Cross-source or first match — backward-compatible
+        linkOnly = otherRuns.length > 0 && !namesRun(event);
+      }
     }
     if (existingEvent) path = "same-day";
   } else if (sameDayEvents.length > 1) {
@@ -2050,9 +2152,9 @@ async function findCanonicalMatch(
   // sources), which is exactly the cross-source duplicate class this targets.
   // Series events are skipped (they're matched by seriesId, like the fuzzy probe).
   const batchMatched = ctx.batchMatchedEvents.get(batchKey);
-  const crossSourceSiblings = batchMatched
-    ? sameDayEvents.filter((e) => !batchMatched.has(e.id))
-    : sameDayEvents;
+  const crossSourceSiblings = sameDayEvents.filter(
+    (e) => e !== otherRunsEvent && !batchMatched?.has(e.id),
+  );
   if (!existingEvent && !event.seriesId && crossSourceSiblings.length > 0) {
     // A same-themed sibling that carries a CONFLICTING runNumber or startTime is
     // a distinct event, not a duplicate — e.g. a recurring "Red Dress Run" where
@@ -2213,7 +2315,28 @@ async function findCanonicalMatch(
     }
   }
 
-  return { existing: existingEvent, path, crossWindow, sameDayEvents, kennelData };
+  return { existing: existingEvent, path, crossWindow, sameDayEvents, kennelData, linkOnly };
+}
+
+/**
+ * The page URLs earlier scrapes put on an event, split into this source's and
+ * other sources'. Rows from the current batch aren't linked to their event
+ * until the post-loop flush, so they don't show up here.
+ */
+async function loadSourceUrls(
+  eventId: string,
+  sourceId: string,
+): Promise<{ ownUrls: Set<string>; otherUrls: Set<string> }> {
+  const rows = await prisma.$queryRaw<Array<{ sourceId: string; url: string | null }>>`
+    SELECT DISTINCT "sourceId", "rawData"->>'sourceUrl' AS url
+    FROM "RawEvent"
+    WHERE "eventId" = ${eventId}`;
+  const ownUrls = new Set<string>();
+  const otherUrls = new Set<string>();
+  for (const row of rows) {
+    if (row.url) (row.sourceId === sourceId ? ownUrls : otherUrls).add(row.url);
+  }
+  return { ownUrls, otherUrls };
 }
 
 /**
@@ -2229,8 +2352,6 @@ async function findCanonicalMatch(
  *   a second post or an adapter alternating upcoming/past/detail URLs;
  * - this source emitted the old URL for this event before, no other source
  *   did, and no row of this batch carries it any more.
- * Rows from the same batch aren't linked to their event until the post-loop
- * flush, so the lookup only sees earlier scrapes.
  */
 async function detectSourceUrlMove(
   existingEvent: EventRow,
@@ -2243,15 +2364,7 @@ async function detectSourceUrlMove(
   const batchCounts = ctx.eventBatch.sourceUrlCounts;
   if (batchCounts.get(incoming) !== 1) return null;
 
-  const rows = await prisma.$queryRaw<Array<{ sourceId: string; url: string | null }>>`
-    SELECT DISTINCT "sourceId", "rawData"->>'sourceUrl' AS url
-    FROM "RawEvent"
-    WHERE "eventId" = ${existingEvent.id}`;
-  const ownUrls = new Set<string>();
-  const otherUrls = new Set<string>();
-  for (const row of rows) {
-    if (row.url) (row.sourceId === ctx.sourceId ? ownUrls : otherUrls).add(row.url);
-  }
+  const { ownUrls, otherUrls } = await loadSourceUrls(existingEvent.id, ctx.sourceId);
   if (ownUrls.has(incoming)) return null;
 
   const retired = (url: string) => ownUrls.has(url) && !otherUrls.has(url) && !batchCounts.has(url);
@@ -2298,6 +2411,13 @@ async function upsertCanonicalEvent(
   const match = await findCanonicalMatch(event, kennelId, eventDate, ctx);
   const { sameDayEvents, kennelData } = match;
   const existingEvent = match.existing;
+  if (match.linkOnly && existingEvent) {
+    // Not recorded as this batch's match: the event still belongs to the other entry.
+    queueSourceLink(existingEvent, event, ctx);
+    ctx.eventBatch.processedRawEvents.set(rawEventId, existingEvent.id);
+    ctx.result.updated++;
+    return existingEvent.id;
+  }
   const crossWindowMatch = match.crossWindow;
   const crossWindowOldDate: Date | null = crossWindowMatch && existingEvent ? existingEvent.date : null;
   if (crossWindowMatch && existingEvent) sameDayEvents.push(existingEvent);
@@ -2819,12 +2939,8 @@ async function upsertCanonicalEvent(
           `${replacesSourceUrl ? "sourceUrl" : "link"} from=${movedFrom} to=${event.sourceUrl}`,
       );
       if (!replacesSourceUrl) await repointSourceLink(existingEvent.id, ctx.sourceId, movedFrom, event.sourceUrl!);
-    } else if (event.sourceUrl && existingEvent.sourceUrl && event.sourceUrl !== existingEvent.sourceUrl) {
-      queueEventLinks(
-        existingEvent.id,
-        [{ url: event.sourceUrl, label: getLabelForUrl(event.sourceUrl) }],
-        ctx,
-      );
+    } else {
+      queueSourceLink(existingEvent, event, ctx);
     }
 
     // Queue the RawEvent link-to-Event write for the post-loop bulk flush
@@ -4040,6 +4156,7 @@ async function processBackfillBatch(
     // Backfill mode never updates a matched event, so it never reads these.
     sourceUrlCounts: new Map(),
     rowsByRun: new Map(),
+    entriesByDay: new Map(),
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
@@ -4136,6 +4253,22 @@ function groupRowsByRun(events: RawEventData[]): Map<string, RawEventData[]> {
   return byRun;
 }
 
+/** The batch's fingerprinted rows whose `sourceUrl` no other row carries: each is one calendar entry or post. */
+function groupEntriesByDay(
+  fingerprintByEvent: Map<RawEventData, string>,
+  sourceUrlCounts: Map<string, number>,
+): EntriesByDay {
+  const byDay: EntriesByDay = new Map();
+  for (const [row, fingerprint] of fingerprintByEvent) {
+    if (!row.sourceUrl || sourceUrlCounts.get(row.sourceUrl) !== 1) continue;
+    const key = entryDayKey(row);
+    const entries = byDay.get(key);
+    if (entries) entries.set(row, fingerprint);
+    else byDay.set(key, new Map([[row, fingerprint]]));
+  }
+  return byDay;
+}
+
 function createMergeContext(args: {
   sourceId: string;
   trustLevel: number;
@@ -4145,6 +4278,7 @@ function createMergeContext(args: {
   batchDates: Date[];
   sourceUrlCounts: Map<string, number>;
   rowsByRun: Map<string, RawEventData[]>;
+  entriesByDay: EntriesByDay;
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
@@ -4171,6 +4305,7 @@ function createMergeContext(args: {
       pendingEventLinks: new Map(),
       sourceUrlCounts: args.sourceUrlCounts,
       rowsByRun: args.rowsByRun,
+      entriesByDay: args.entriesByDay,
     },
     archive: args.archive,
     createOnly: args.createOnly,
@@ -4266,6 +4401,7 @@ export async function processRawEvents(
 
   // Skip events whose fingerprint precompute failed (their dates may be unparseable).
   const batchDates = collectBatchDates(events.filter((e) => fingerprintByEvent.has(e)));
+  const sourceUrlCounts = countSourceUrls(events);
   const ctx = createMergeContext({
     sourceId,
     trustLevel,
@@ -4273,8 +4409,9 @@ export async function processRawEvents(
     linkedKennelIds,
     prefetched: prefetchedRawEvents,
     batchDates,
-    sourceUrlCounts: countSourceUrls(events),
+    sourceUrlCounts,
     rowsByRun: groupRowsByRun(events.filter((e) => fingerprintByEvent.has(e))),
+    entriesByDay: groupEntriesByDay(fingerprintByEvent, sourceUrlCounts),
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,
