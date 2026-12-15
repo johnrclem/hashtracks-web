@@ -67,6 +67,7 @@ describe("isCalledOff", () => {
     "Joint trail with SWH3 (SWH3 cancelled)",
     // The run is on, or may be.
     "CANCELLED - now back on",
+    "CANCELLED - see update now",
     "#1070 - Mac N Cheese Festival - CANCELED - Now it is Taste our Balls",
     "BACK ON! (was cancelled)",
     "Hash will not be cancelled!",

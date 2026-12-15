@@ -4456,6 +4456,7 @@ export async function processRawEvents(
   const seriesGroups = new Map<string, SeriesMember[]>();
   const calledOffRuns = new Map<string, string>();
   const runsOn = new Map<string, string>();
+  // The last row wins. If its date isn't the event's, reconcile leaves the run on.
   const noteStatus = (eventId: string, { calledOff, date }: RawEventData) => {
     (calledOff ? calledOffRuns : runsOn).set(eventId, date);
   };
