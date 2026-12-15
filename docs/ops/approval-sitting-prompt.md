@@ -38,8 +38,8 @@ with write class and gate status. Also list:
   label). The gate fails it until the owner re-adds the label.
 - **Owner-branch PRs** that pass the gate without a label and only wait for the owner's merge.
 
-**Skip any PR whose `write-gate` already passes without the label** (the agent data-only and
-owner-authored paths in [`system.md#write-gate`](system.md#write-gate)). One call reads the gate
+**Skip any PR whose `write-gate` already passes without the label** (the agent data-only, small
+adapter fix and owner-authored paths in [`system.md#write-gate`](system.md#write-gate)). One call reads the gate
 for every open PR:
 
 ```bash

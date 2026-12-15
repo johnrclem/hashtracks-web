@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getAdapter } from "@/adapters/registry";
 import { ownerGithubLogin } from "@/lib/backfill/approval-stamp";
+import { SOURCES } from "@/../prisma/seed-data/sources";
 import {
   AGENT_BRANCH_PREFIXES,
   approvalAfterOwnStamp,
@@ -9,10 +11,12 @@ import {
   DEFAULT_AGENT_BOT_LOGIN,
   evaluateGate,
   isOnboardingData,
+  isOneSiteAdapterFix,
   isStampNotVisibleReason,
   OWN_STAMP_REREAD_DELAYS_MS,
   parsePusher,
   PUSHER_CONTEXT,
+  SHARED_SITE_ADAPTERS,
   type ApprovalResult,
   type ChangedFile,
   type GateInput,
@@ -33,6 +37,7 @@ function gate(overrides: Partial<GateInput>) {
     author: OWNER,
     headPusher: OWNER,
     headRef: "claude/some-feature",
+    labels: [],
     sameRepo: true,
     files: [file("src/lib/x.ts")],
     approval: WAITING,
@@ -90,6 +95,38 @@ describe("isOnboardingData", () => {
     ["CLAUDE.md", false],
   ])("%s → %s", (p, expected) => {
     expect(isOnboardingData(p)).toBe(expected);
+  });
+});
+
+const SITE = "src/adapters/html-scraper";
+
+describe("isOneSiteAdapterFix", () => {
+  const adapter = file(`${SITE}/bfm.ts`);
+  const test = file(`${SITE}/bfm.test.ts`);
+
+  it("is one site adapter and its own test, in either order", () => {
+    expect(isOneSiteAdapterFix([adapter, test])).toBe(true);
+    expect(isOneSiteAdapterFix([test, adapter])).toBe(true);
+    expect(isOneSiteAdapterFix([adapter, file(`${SITE}/bfm.test.ts`, "added")])).toBe(true);
+  });
+
+  it.each<[string, ChangedFile[]]>([
+    ["the adapter without its test", [adapter]],
+    ["the test alone", [test]],
+    ["another adapter's test", [adapter, file(`${SITE}/och3.test.ts`)]],
+    ["two adapters", [adapter, file(`${SITE}/och3.ts`)]],
+    ["a third file", [adapter, test, file("src/adapters/utils.ts")]],
+    ["a new adapter", [file(`${SITE}/bfm.ts`, "added"), test]],
+    ["a removed test", [adapter, file(`${SITE}/bfm.test.ts`, "removed")]],
+    ["a rename", [{ filename: `${SITE}/bfm.ts`, status: "renamed", previous_filename: `${SITE}/old.ts` }, test]],
+    ["a shared site adapter", [file(`${SITE}/generic.ts`), file(`${SITE}/generic.test.ts`)]],
+    ["a platform adapter", [file("src/adapters/google-sheets/adapter.ts"), file("src/adapters/google-sheets/adapter.test.ts")]],
+    ["a shared helper", [file("src/adapters/utils.ts"), file("src/adapters/utils.test.ts")]],
+    ["the registry", [file("src/adapters/registry.ts"), file("src/adapters/registry.test.ts")]],
+    ["a migration beside the adapter", [adapter, file("prisma/migrations/1_x/migration.sql", "added")]],
+    ["nothing", []],
+  ])("isn't %s", (_, files) => {
+    expect(isOneSiteAdapterFix(files)).toBe(false);
   });
 });
 
@@ -152,6 +189,46 @@ describe("evaluateGate", () => {
     it("doesn't pass the same files from another bot or the owner on an agent branch", () => {
       expect(gate({ author: { login: "dependabot[bot]", type: "Bot" }, files: handoff }).path).toBeNull();
       expect(gate({ author: OWNER, headRef: "onboarding/handoff-x", files: handoff }).path).toBeNull();
+    });
+  });
+
+  describe("the audit fixer's small adapter fix (F1)", () => {
+    const fix = {
+      author: BOT,
+      headPusher: BOT,
+      headRef: "audit-fix/bfm-year-20261212",
+      labels: ["audit-fix"],
+      files: [file(`${SITE}/bfm.ts`), file(`${SITE}/bfm.test.ts`)],
+    };
+
+    it("passes without the owner, under its own class", () => {
+      expect(gate(fix)).toMatchObject({ state: "success", path: "adapter-fix", writeClass: "write:adapter-fix" });
+    });
+
+    it("still passes after the owner merges main into it", () => {
+      expect(gate({ ...fix, headPusher: OWNER }).path).toBe("adapter-fix");
+    });
+
+    it.each<[string, Partial<GateInput>]>([
+      ["needs-human is on it", { labels: ["audit-fix", "needs-human"] }],
+      ["another task's branch", { headRef: "onboard/bfm-20261212" }],
+      ["an interactive session's branch", { headRef: "claude/bfm" }],
+      ["another bot opened it", { author: { login: "claude[bot]", type: "Bot" } }],
+      ["the owner opened it on the fixer's branch", { author: OWNER }],
+      ["another bot pushed its head", { headPusher: { login: "claude[bot]", type: "Bot" } }],
+      ["nobody recorded who pushed its head", { headPusher: null }],
+      ["it changes anything else", { files: [...fix.files, file("prisma/seed-data/sources.ts")] }],
+    ])("needs the owner's label when %s", (_, change) => {
+      expect(gate({ ...fix, ...change })).toMatchObject({ state: "pending", path: null, writeClass: "write:code" });
+    });
+
+    it("never passes a migration or a workflow change this way", () => {
+      expect(gate({ ...fix, files: [...fix.files, file("prisma/migrations/1_x/migration.sql", "added")] })).toMatchObject({ state: "pending", writeClass: "write:migration" });
+      expect(gate({ ...fix, files: [...fix.files, file(".github/workflows/ci.yml")] }).state).toBe("failure");
+    });
+
+    it("never passes from a fork", () => {
+      expect(gate({ ...fix, sameRepo: false })).toMatchObject({ state: "failure", path: null, writeClass: "write:code" });
     });
   });
 
@@ -253,6 +330,45 @@ describe("kept in step with the rest of the repo", () => {
     const a3 = [...source.matchAll(/ApprovalError\("(A3: [^"]+)"\)/g)].map((m) => m[1]);
     expect(a3.filter(isStampNotVisibleReason).sort()).toEqual(["A3: no stamp yet", "A3: waiting for the stamp of the latest label"]);
     expect(a3.filter((r) => !isStampNotVisibleReason(r))).toEqual(["A3: the newest stamp predates the owner's label"]);
+  });
+
+  it("the shared site adapters are the ones the code and the seeded sources share", () => {
+    const sourceFiles = readdirSync(path.join(ROOT, "src"), { recursive: true, encoding: "utf8" })
+      .map((f) => path.posix.join("src", f.split(path.sep).join("/")))
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith("src/generated/"));
+    const siteFile = (specifier: string, from: string): string | undefined => {
+      const target = specifier.startsWith("@/")
+        ? `src/${specifier.slice(2)}`
+        : specifier.startsWith(".") && path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
+      return target ? /^src\/adapters\/html-scraper\/([a-z0-9-]+)$/.exec(target)?.[1] : undefined;
+    };
+    const importsOf = (from: string) =>
+      [...read(from).matchAll(/(?:from|import\()\s*"([^"]+)"/g)].flatMap((m) => siteFile(m[1], from) ?? []);
+
+    const shared = new Set(sourceFiles.filter((f) => f !== "src/adapters/registry.ts").flatMap(importsOf));
+
+    // An adapter whose seeded sources sit on more than one host.
+    const fileByClass = new Map<string, string>();
+    for (const m of read("src/adapters/registry.ts").matchAll(/import\s*\{([^}]+)\}\s*from\s*"([^"]+)"/g)) {
+      const name = siteFile(m[2], "src/adapters/registry.ts");
+      if (name) for (const cls of m[1].split(",")) fileByClass.set(cls.trim(), name);
+    }
+    const hosts = new Map<string, Set<string>>();
+    for (const source of SOURCES) {
+      if (source.type !== "HTML_SCRAPER") continue;
+      const config = "config" in source ? (source.config as Record<string, unknown>) : null;
+      const name = fileByClass.get(getAdapter(source.type, source.url, config).constructor.name);
+      if (!name) continue;
+      hosts.set(name, (hosts.get(name) ?? new Set()).add(new URL(source.url).host.replace(/^www\./, "")));
+    }
+    for (const [name, seen] of hosts) if (seen.size > 1) shared.add(name);
+
+    expect(hosts.size).toBeGreaterThan(100);
+    expect([...SHARED_SITE_ADAPTERS].sort()).toEqual([...shared].sort());
+  });
+
+  it("the labels the gate shares with the app come from a module with no imports", () => {
+    expect(read("src/lib/agent-pr-labels.ts")).not.toMatch(/^import /m);
   });
 
   it("the agent branch prefixes are system.md's", () => {
