@@ -257,7 +257,7 @@ describe("scrapeSource", () => {
 
     expect(mockReconcile).toHaveBeenCalledTimes(1);
     expect(mockReconcile.mock.calls[0][1]).toEqual([]);
-    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ allowMassCancel: false, cancelledRuns });
+    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: false, cancelledRuns });
     // That pass judged one run, so it must not clear the source's other alerts.
     expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false });
   });

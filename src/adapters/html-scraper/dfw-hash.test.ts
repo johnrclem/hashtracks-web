@@ -1122,25 +1122,28 @@ describe("a cancelled run", () => {
   </table></td>`;
   const PAGE = `<h1>NODUH Hash</h1><h3>Hash Run No 336</h3><h6>CANCELLED</h6>
     <h5><em>Time:</em> 7:00 PM</h5><h5><em>Hares:</em> Nothing yet</h5>`;
-  const GRID = `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>${CELL(12, "Frozen Trail")}${CELL(26, "CANCELLED")}</tr></table>`;
+  const GRID = (cells = "") => `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>${cells}</tr></table>`;
+  const JANUARY = GRID(CELL(12, "Frozen Trail") + CELL(26, "CANCELLED"));
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("is flagged, with its event page's run number and time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-20T12:00:00Z") });
     const mockModule = await import("../safe-fetch");
-    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) =>
-      (isMonthUrl(url)
-        ? new Response(GRID)
-        : new Response(PAGE)) as never);
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (url.endsWith("$01-2026.php")) return new Response(JANUARY) as never;
+      return new Response(isMonthUrl(url) ? GRID() : PAGE) as never;
+    });
     const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
-    vi.restoreAllMocks();
 
     expect(result.errors).toEqual([]);
-    const off = result.events.filter((e) => e.calledOff);
-    expect(new Set(off.map((e) => e.title))).toEqual(new Set(["CANCELLED"]));
-    for (const run of off) {
-      expect(run).toMatchObject({ kennelTags: ["noduhhh"], runNumber: 336, startTime: "19:00" });
-    }
-    expect(result.events.filter((e) => !e.calledOff).every((e) => e.title === "Frozen Trail")).toBe(true);
-    expect(result.events.length).toBe(2 * off.length);
+    expect(result.events.map((e) => [e.date, e.title, e.calledOff])).toEqual([
+      ["2026-01-12", "Frozen Trail", undefined], ["2026-01-26", "CANCELLED", true],
+    ]);
+    expect(result.events[1]).toMatchObject({ kennelTags: ["noduhhh"], runNumber: 336, startTime: "19:00" });
   });
 });
 
