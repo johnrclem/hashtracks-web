@@ -1,4 +1,8 @@
+import type { Source } from "@/generated/prisma/client";
+import { safeFetch } from "../safe-fetch";
 import { parseDCFMH3Schedule, detectHostKennel, DCFMH3Adapter } from "./dcfmh3";
+
+vi.mock("../safe-fetch");
 
 // Fixture mirrors the live Google Sites markup: each schedule entry is a
 // <p><span>…</span></p> line. Includes a <script> JSON island (must be ignored),
@@ -105,5 +109,46 @@ describe("parseDCFMH3Schedule (#1399)", () => {
 describe("DCFMH3Adapter", () => {
   it("has correct type", () => {
     expect(new DCFMH3Adapter().type).toBe("HTML_SCRAPER");
+  });
+
+  describe("fetch (#3331)", () => {
+    const source = {
+      url: "https://sites.google.com/site/dcfmh3/home/dc-kennel-calendar",
+      config: {
+        kennelTag: "dcfmh3",
+        startTime: "18:30",
+        defaultLocation: "Washington, DC",
+        defaultDescription: "Monthly full-moon hash.",
+      },
+    } as unknown as Source;
+
+    const fetchRow = async (titleStart: string) => {
+      vi.mocked(safeFetch).mockResolvedValue(new Response(SAMPLE_HTML, { status: 200 }));
+      // A wide window, so the fixture's 2026 rows stay inside it.
+      const result = await new DCFMH3Adapter().fetch(source, { days: 365 * 50 });
+      expect(result.errors).toEqual([]);
+      return result.events.find((e) => e.title?.startsWith(titleStart));
+    };
+
+    it("files a hosted run under the host kennel, without DCFMH3's time, place or blurb", async () => {
+      expect(await fetchRow("Full Harvest Moon")).toEqual({
+        date: "2026-09-26",
+        title: "Full Harvest Moon - Charm City",
+        kennelTags: ["cch3", "dcfmh3"],
+        sourceUrl: source.url,
+      });
+    });
+
+    it("keeps a run whose host isn't seeded under DCFMH3 with its defaults", async () => {
+      expect(await fetchRow("Full Pink Moon")).toEqual({
+        date: "2026-04-03",
+        title: "Full Pink Moon - White House H3",
+        kennelTags: ["dcfmh3"],
+        startTime: "18:30",
+        location: "Washington, DC",
+        description: "Monthly full-moon hash.",
+        sourceUrl: source.url,
+      });
+    });
   });
 });

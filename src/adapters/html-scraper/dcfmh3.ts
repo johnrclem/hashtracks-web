@@ -28,10 +28,11 @@ import { applyDateWindow, chronoParseDate, fetchHTMLPage, stripHtmlTags } from "
  * the published dates (#1399). Parsing the published schedule fixes both the
  * titles and the dates, and surfaces the host kennel:
  *   - #1399: title = the verbatim source text (moon name + host).
- *   - #1400: when the host matches a seeded kennel, it is emitted as a secondary
- *     co-host tag → merge writes an EventKennel co-host (#1023). Unseeded hosts
- *     (Smutty Crab, White House, etc.) stay in the title only — no sourceless
- *     kennel rows are created.
+ *   - #1400, #3331: when the host matches a seeded kennel, the run is filed under
+ *     the host with DCFMH3 as the co-host, so it joins the run the host's own
+ *     calendar lists that day instead of adding a second card. The page gives no
+ *     time or place, so a hosted row carries none of DCFMH3's defaults. Unseeded
+ *     hosts (Smutty Crab, White House, etc.) stay in the title only, under DCFMH3.
  */
 
 interface DCFMH3Config {
@@ -68,7 +69,7 @@ const SCHEDULE_LINE_RE =
 
 /**
  * Host kennel detection (#1400). Only seeded DC-area kennels are listed; the
- * matched kennelCode becomes a secondary co-host tag. Keep in sync with the
+ * matched kennelCode becomes the row's primary tag. Keep in sync with the
  * DCFMH3 source's `kennelCodes` in prisma/seed-data/sources.ts (the merge
  * source-kennel guard blocks tags the source isn't linked to). `\b…\b` boundaries
  * keep DCH3 from matching DCH4 / DCFMH3.
@@ -182,13 +183,16 @@ export class DCFMH3Adapter implements SourceAdapter {
     const events: RawEventData[] = entries.map((e) => ({
       date: e.date,
       ...(e.endDate ? { endDate: e.endDate } : {}),
-      // #1400: host kennel (when seeded) rides as a secondary co-host tag.
-      kennelTags: e.hostKennelCode ? [kennelTag, e.hostKennelCode] : [kennelTag],
       title: e.title,
-      startTime,
-      location: config.defaultLocation,
-      description: config.defaultDescription,
       sourceUrl: url,
+      ...(e.hostKennelCode
+        ? { kennelTags: [e.hostKennelCode, kennelTag] }
+        : {
+            kennelTags: [kennelTag],
+            startTime,
+            location: config.defaultLocation,
+            description: config.defaultDescription,
+          }),
     }));
 
     if (events.length === 0) {
