@@ -115,6 +115,12 @@ describe("parseHanoiH3Page", () => {
     ["…… outside of Hanoi city.", undefined],
     ["……… town outside of Hanoi city.", undefined],
     ["…….. Ha Noi.", undefined],
+    ["…….. Hà Nội.", undefined],
+    ["…… outside Hanoi city.", undefined],
+    ["…… village outside of Hà Nội.", undefined],
+    ["…… Ha Noi, Vietnam", undefined],
+    ["TBA", undefined],
+    ["Outside of Hanoi city, Soc Son.", true],
   ])("says the pick-up is not the venue only when a place is named: %s", (location, expected) => {
     const html = FIXTURE_1840.replace("&#8230;&#8230;.. Ha Noi.", location);
     expect(html).toContain(`location: ${location}`);
@@ -141,6 +147,7 @@ describe("parseHanoiH3Page", () => {
   it("strips a leading ellipsis but keeps a real venue (#2466)", () => {
     expect(cleanHanoiLocation("…… outside of Hanoi city.")).toBe("outside of Hanoi city.");
     expect(cleanHanoiLocation("…….. Ha Noi.")).toBeUndefined();
+    expect(cleanHanoiLocation("…….. Hà Nội.")).toBeUndefined();
     expect(cleanHanoiLocation("Soc Son outside of Hanoi city.")).toBe("Soc Son outside of Hanoi city.");
   });
 

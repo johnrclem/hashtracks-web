@@ -68,6 +68,8 @@ const MAPS_URL_RE = /https?:\/\/maps\.app\.goo\.gl\/[A-Za-z0-9]+/;
 const RUN_TYPE_BLOCKLIST = new Set(["a-b run", "a to b run", "a-a run", "a to a run", "city run", "bus run"]);
 // Hare placeholders → undefined (no hare assigned yet).
 const HARE_PLACEHOLDER_RE = /^(?:hares?\s*needed|tba|tbc|n\/a|none)$/i;
+// Location words that name no particular place, matched on `plainText`.
+const NO_PLACE_WORDS_RE = /\b(?:ha\s*noi|vietnam|city|town|village|outside|inside|in|of|the|tb[acd])\b/g;
 // Lines after the heading that still belong to the run block (the hares <p> sits
 // ~13 lines below the heading; 30 comfortably covers it without reaching unrelated content).
 const BLOCK_WINDOW = 30;
@@ -141,6 +143,11 @@ export function parseClockTime(text: string | undefined): string | undefined {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
+/** Lowercase without accents, so "Hà Nội" reads as "ha noi". */
+function plainText(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 /**
  * Location value with the committee's "……" / "…….. Ha Noi." placeholder
  * stripped (#2466). Leading ellipses / dots are dropped; a value that is then
@@ -151,13 +158,13 @@ export function cleanHanoiLocation(raw: string | undefined): string | undefined 
   if (!raw) return undefined;
   const stripped = raw.replace(/^[\s.\u2026]+/, "").trim();
   const bare = stripped.replace(/[.\s]+$/, "");
-  if (!bare || /^(?:ha\s*noi|hanoi)(?:\s+city)?$/i.test(bare)) return undefined;
+  if (!bare || /^ha\s*noi(?:\s+city)?$/.test(plainText(bare))) return undefined;
   return stripped;
 }
 
-/** False for a venue that names no place ("outside of Hanoi city."): it would pin the city centre. */
+/** False for a venue that names no place ("town outside of Hanoi city."): it would pin the city centre. */
 function namesPlace(venue: string): boolean {
-  return !/^(?:town\s+)?(?:outside|inside)\s+of\s+(?:ha\s*noi|hanoi)\b/i.test(venue);
+  return /[a-z]/.test(plainText(venue).replace(NO_PLACE_WORDS_RE, ""));
 }
 
 /**
@@ -319,7 +326,7 @@ export function parseHanoiH3Page(
       locationStreet: pickup,
       locationUrl,
       // The street and link are the pick-up's, often 20+ km from the trail.
-      ...(venue && namesPlace(venue) && (pickup || locationUrl) ? { pickupIsNotVenue: true } : {}),
+      ...(venue && namesPlace(venue) ? { pickupIsNotVenue: true } : {}),
       trailLengthText: trailLengthFromBlock(block),
       sourceUrl,
     },
