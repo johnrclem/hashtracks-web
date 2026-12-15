@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
-import type { CancelledRun, MergeResult, RawEventData } from "@/adapters/types";
+import type { CancelledRun, RawEventData } from "@/adapters/types";
 import { findCancelledRuns } from "./cancelled-runs";
 import { resolveKennelTag } from "./kennel-resolver";
 import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
@@ -104,13 +104,13 @@ export interface ReconcileOptions {
    */
   cancelledRuns?: readonly CancelledRun[];
   /**
-   * The events merge stored this scrape's `calledOff` rows on. Like
-   * `cancelledRuns`, but the rows are in `scrapedEvents`, where they count as
-   * coverage and don't keep a run on.
+   * `MergeResult.calledOffRuns`: the events merge stored this scrape's `calledOff`
+   * rows on, with the row's date. Like `cancelledRuns`, but the rows are in
+   * `scrapedEvents`, where they count as coverage and don't keep a run on.
    */
-  calledOffRuns?: MergeResult["calledOffRuns"];
-  /** The ones a row that is on landed on too. They count as listed. */
-  relistedRuns?: MergeResult["relistedRuns"];
+  calledOffRuns?: ReadonlyMap<string, string>;
+  /** `MergeResult.relistedRuns`: the ones a row that is on landed on too. They count as listed. */
+  relistedRuns?: ReadonlyMap<string, string>;
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -481,12 +481,9 @@ export function bucketScrapedRows(
     }
     if (event.calledOff) continue;
     const key = `${kennelId}:${dateKey}`;
-    let list = scrapedBySlot.get(key);
-    if (!list) {
-      list = [];
-      scrapedBySlot.set(key, list);
-    }
+    const list = scrapedBySlot.get(key) ?? [];
     list.push(event);
+    scrapedBySlot.set(key, list);
   }
   return {
     scrapedBySlot, earliestScrapedByKennel, latestScrapedByKennel, kennelsWithUnparseableDates,

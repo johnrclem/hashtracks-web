@@ -40,6 +40,7 @@ describe("isCalledOff", () => {
     "Canceled. Get Well Soon, Martha",
     "HOGTOWN #2072 - Half Wit's Hot Ones, Summer Edition - CANCELLED - see update on home page",
     "Cancelled - Day of the Dead Hash",
+    "Day of the Dead Hash--CANCELLED--see home page",
     "Trail #186: [CANCELLED]",
     "Trail #190: Tap that RMIS (CANCELLED)",
     "HASH CANCELLED",

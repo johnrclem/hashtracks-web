@@ -67,7 +67,7 @@ function saysRunIsOff(phrase: string, opens: boolean): boolean {
   const before = words.slice(0, at);
   if (/^is$/i.test(before.at(-1) ?? "")) before.pop();
   if (/^#?\d+$/.test(before.at(-1) ?? "")) before.pop();
-  return before.length === 0 || (opens && RUN_WORD_RE.test(before[before.length - 1]));
+  return before.length === 0 || (opens && RUN_WORD_RE.test(before.at(-1) ?? ""));
 }
 
 /**
@@ -80,7 +80,8 @@ function saysRunIsOff(phrase: string, opens: boolean): boolean {
 export function isCalledOff(title: string): boolean {
   if (mayBeOn(title)) return false;
   return title
-    .split(/[^\p{L}\p{N}#'’&/?\s-]+|\s-+|-+\s/u)
+    .replaceAll(/-{2,}/g, " - ")
+    .split(/[^\p{L}\p{N}#'’&/?\s-]+|\s-|-\s/u)
     .filter((phrase) => phrase.trim())
     .some((phrase, i) => saysRunIsOff(phrase, i === 0));
 }
