@@ -371,11 +371,12 @@ export interface MergeResult {
    */
   calledOffRuns?: ReadonlyMap<string, string>;
   /**
-   * Those left-out events, each with the date of the row that is on: a run whose
-   * cancelled entry is still up beside a new one. Reconcile may not see that the
-   * new row is for this event, which still shows the old entry's page and time.
+   * Event id → row dates, for each event a row that is on landed on, as merge
+   * decided it (reconcile would otherwise pair rows and events again by URL,
+   * start time and title, and can disagree). An event counts as listed when one
+   * of its dates is the event's own date.
    */
-  relistedRuns?: ReadonlyMap<string, string>;
+  listedRuns?: ReadonlyMap<string, readonly string[]>;
   eventErrors: number; // count of individual events that failed to process
   eventErrorMessages: string[]; // error messages (capped at 50)
   mergeErrorDetails?: Array<{ fingerprint?: string; reason: string }>; // Phase 2A: Structured merge errors

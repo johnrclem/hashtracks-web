@@ -1855,8 +1855,41 @@ describe("a listed row that calls its run off", () => {
     const result = await reconcileStaleEvents("src_1", [
       row(day, { sourceUrl: "https://example.org/new", startTime: "12:00", title: "Harvest trail" }),
       row(day, { ...old, calledOff: true }), row(day, party),
-    ], 90, undefined, true, { relistedRuns: new Map([["run", relistedOn]]) });
+    ], 90, undefined, true, { listedRuns: new Map([["run", [relistedOn]]]) });
     expect(result.cancelledEventIds).toEqual(cancelled);
+  });
+
+  it("keeps the run merge stored a row on, when that row looks like the day's other run", async () => {
+    // Source B still lists the 10:00 run as on. Its row has the 18:00 run's page and time,
+    // so the cascade pairs it with the 18:00 run; merge filed it on the 10:00 one.
+    const day = "2026-11-14";
+    const morning = { sourceUrl: "https://example.org/morning", startTime: "10:00", title: "Morning trail" };
+    const evening = { sourceUrl: "https://example.org/evening", startTime: "18:00", title: "Evening trail" };
+    vi.setSystemTime(new Date("2026-11-07T04:00:00Z"));
+    const events = () => [mockEvent("morning", "kennel_1", day, morning), mockEvent("evening", "kennel_1", day, evening)];
+    const rows = [row(day, evening)];
+
+    mockEventFindMany.mockResolvedValueOnce(events() as never);
+    const guessed = await reconcileStaleEvents("src_1", rows, 90, undefined, true);
+    expect(guessed.cancelledEventIds).toEqual(["morning"]);
+
+    mockEventFindMany.mockResolvedValueOnce(events() as never);
+    const bound = await reconcileStaleEvents("src_1", rows, 90, undefined, true, {
+      listedRuns: new Map([["morning", [day]]]),
+    });
+    expect(bound.cancelledEventIds).toEqual([]);
+  });
+
+  it("doesn't count a listed row for another date of the event", async () => {
+    const day = "2026-11-14";
+    vi.setSystemTime(new Date("2026-11-07T04:00:00Z"));
+    mockEventFindMany.mockResolvedValueOnce([
+      mockEvent("a", "kennel_1", day, { startTime: "10:00" }), mockEvent("b", "kennel_1", day, { startTime: "18:00" }),
+    ] as never);
+    const result = await reconcileStaleEvents("src_1", [row(day, { startTime: "18:00" })], 90, undefined, true, {
+      listedRuns: new Map([["a", ["2026-11-21"]]]),
+    });
+    expect(result.cancelledEventIds).toEqual(["a"]);
   });
 
   it("leaves a run that has moved off the row's date alone", async () => {

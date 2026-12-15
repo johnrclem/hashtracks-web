@@ -109,8 +109,12 @@ export interface ReconcileOptions {
    * `scrapedEvents`, where they count as coverage and don't keep a run on.
    */
   calledOffRuns?: ReadonlyMap<string, string>;
-  /** `MergeResult.relistedRuns`: the ones a row that is on landed on too. They count as listed. */
-  relistedRuns?: ReadonlyMap<string, string>;
+  /**
+   * `MergeResult.listedRuns`: the events merge stored this scrape's rows that are
+   * on. Merge's choice, not the URL / start time / title cascade below, decides
+   * which event a row belongs to; an event with a row on its own date is listed.
+   */
+  listedRuns?: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -647,9 +651,10 @@ export async function reconcileStaleEvents(
   // using the same cascade the merge pipeline uses to pick an update target
   // (sourceUrl → startTime → title — see src/pipeline/merge.ts upsertCanonicalEvent).
   // A run its own row calls off is left out, so a row for another run that day can't keep it.
-  const hasRowIn = (runs: ReadonlyMap<string, string> | undefined, event: (typeof candidates)[number]) =>
-    runs?.get(event.id) === toIsoDateString(event.date);
-  const ownRowCallsOff = (event: (typeof candidates)[number]) => hasRowIn(options?.calledOffRuns, event);
+  const ownRowCallsOff = (event: (typeof candidates)[number]) =>
+    options?.calledOffRuns?.get(event.id) === toIsoDateString(event.date);
+  const hasListedRow = (event: (typeof candidates)[number]) =>
+    options?.listedRuns?.get(event.id)?.includes(toIsoDateString(event.date)) ?? false;
   const candidatesByKey = new Map<string, typeof candidates>();
   for (const event of candidates) {
     if (ownRowCallsOff(event)) continue;
@@ -665,7 +670,7 @@ export async function reconcileStaleEvents(
   // For each scraped event, mark which canonical Event (if any) it would
   // bind to under merge semantics. Unmatched candidates are orphaned.
   const matchedCandidateIds = new Set<string>(
-    candidates.filter((c) => hasRowIn(options?.relistedRuns, c)).map((c) => c.id),
+    candidates.filter(hasListedRow).map((c) => c.id),
   );
   for (const [key, slotCandidates] of candidatesByKey) {
     const scrapedForSlot = scrapedBySlot.get(key);
