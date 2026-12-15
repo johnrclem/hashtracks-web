@@ -3347,3 +3347,24 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 ## Deciding which source has the right run number (2026-12-13, ch3-dk)
 - When two sources disagree on a number for the same date, compare each with the runs before and after it. For `ch3-dk` the website fit its neighbours on all 25 conflicting dates and the calendar on none.
 - Don't raise a source's trust just to fix numbers. At a higher trust level it owns the whole event, and later venue or time changes from the other source stop applying. A fill-only source plus a small keyed migration keeps both.
+
+## A kennel's run-history sheet: rebuilt rows, formula columns, and the posts behind it (2026-12-14, ch3 — verified with curl)
+- When a WordPress site embeds a history sheet, also page through `/wp-json/wp/v2/posts`. chicagohash.org has a `CH3 #N` post for most runs since 2001, with start times and addresses the sheet lacks.
+- **A matching post isn't always a second source.** 272 of those posts are copies of the sheet row (`Hash Run # N / Mon 6/20/2005 7PM / Venue / Hares`), and the post's own date is set by hand. Only a free-text announcement or recap confirms a date.
+- Join on the run number in the post **body**, not the title. The post titled `CH3 #1429` holds run #1427.
+- Select history rows by run number, not date. Year typos (`5/19/0203`, `7/1/1024`, `2/8/2016` for 2026) push rows in or out of a date filter.
+- A tidy time column may be a formula. Signs: it depends only on the weekday, and blank rows show `FALSE`. Check it against a few real announcements before using it for `startTime`.
+- Count `???` as empty when measuring fill. Rows with nothing but a number and a date may be a filled-in weekly sequence, so hold them out.
+- A sheet's venue can be where the run ended (often a hasher's home), while the announcement names the bar where it started. Leave home addresses out of the data.
+
+## Wayback newsletters on a kennel's former domain (2026-12-15, lh4-hk — verified with curl)
+- When the current site has little history, look for an older domain. A guess at the obvious name (`hkladieshash.com`) found seven years of newsletters that the audit issue missed.
+- Query the CDX index with `url=<host>*&filter=statuscode:200&to=<year>` and no `collapse`, then fetch `web/<ts>id_/<url>`. Small home-page captures may be redirects: read the `<meta http-equiv="refresh">` target and look for that path in the index.
+- Each newsletter capture can hold months of write-ups, so a handful of captures covers long stretches. Later captures repeat earlier write-ups, and sometimes date a run the first one didn't.
+- Old Word-exported pages are cp1252, and their line breaks fall mid-sentence. Collapse whitespace before turning block tags into newlines.
+- Test run numbers against weeks between dated runs. Where both match, undated write-ups can be placed safely. Where they don't, expect renumbering or lettered runs (`1959A`), and don't fill across the gap.
+- Newsletter headers have date typos. Check the weekday and the neighbours before trusting one.
+- These pages carry phone numbers, emails and surnames. Take run facts only, never the prose.
+
+## `hashtracks.xyz/sitemap.xml` is now an index (2026-12-15 — verified with curl)
+- It lists four child sitemaps and no kennels, so the Step 2 dedupe command returns 0 slugs. Use `https://www.hashtracks.xyz/sitemap-kennels.xml` (533 kennel slugs on this date).

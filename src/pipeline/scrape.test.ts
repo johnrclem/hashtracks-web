@@ -369,6 +369,8 @@ describe("scrapeSource", () => {
       kennelsSuppressedForBadDate: [],
       keptUpcomingKennels: ["k_ams"],
       upcomingListedKennels: ["k_sel"],
+      markedCancelled: 1,
+      markedCancelledEventIds: ["evt_cancelled"],
     });
 
     await scrapeSource("src_1");
@@ -382,7 +384,8 @@ describe("scrapeSource", () => {
         upcomingListedKennels: ["k_sel"],
       }),
     );
-    // Later health checks read all three back from this row.
+    // Later health checks read the first three back from this row, and other
+    // sources' reconcile passes read the marked-cancelled IDs (markedCancelledIn).
     expect(mockLogUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -391,6 +394,7 @@ describe("scrapeSource", () => {
               keptNoUpcomingRow: 5,
               keptUpcomingKennels: ["k_ams"],
               upcomingListedKennels: ["k_sel"],
+              markedCancelledEventIds: ["evt_cancelled"],
             }),
           }),
         }),
