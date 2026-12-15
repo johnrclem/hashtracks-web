@@ -22,7 +22,6 @@ import {
   stripGluedDescriptionEcho,
   looksLikeHareName,
   compileSourceConfigPatterns,
-  isCancellationNotice,
 } from "./adapter";
 import { compilePatterns, isThemelessPlaceholderTitle } from "../utils";
 import { compileKennelPatterns } from "../kennel-patterns";
@@ -7330,36 +7329,7 @@ describe("ABQ H3 Google Calendar — template fields (#3126)", () => {
 
 // ── December 2026 GCal defect batch ──
 
-describe("isCancellationNotice (#3280, #3291)", () => {
-  it.each([
-    "CANCLED: Third Saturday Hash (go to Festivus!)",
-    "CANCELED - SCH4 Trail",
-    "RCH3 (CANCELED)",
-    "Taint H3 # cancelled",
-    "SH3 #CANCELLED",
-    "Cancelled",
-  ])("reads %j as a cancellation", (summary) => {
-    expect(isCancellationNotice(summary)).toBe(true);
-  });
-
-  it.each([
-    "Cancellation Hash",
-    "Uncancelled Trail #12",
-    "C2H3 Cherry City",
-    "Polar Bear Hash - rain or shine, never cancelled!",
-    "Trail #40 (not cancelled)",
-    "Trail #5 (rescheduled, previously cancelled)",
-    "Hash - formerly cancelled, now back on",
-    "UN-CANCELLED: Trail #41",
-  ])("leaves %j alone", (summary) => {
-    expect(isCancellationNotice(summary)).toBe(false);
-  });
-
-  it("reads a description that says only CANCELLED", () => {
-    expect(isCancellationNotice("C2H3 Cherry City", "*** CANCELLED ***")).toBe(true);
-    expect(isCancellationNotice("C2H3 Cherry City", "Not cancelled: see you at noon")).toBe(false);
-  });
-
+describe("a cancelled calendar entry (#3280, #3291)", () => {
   it("drops the event at build time", () => {
     const event = buildRawEventFromGCalItem(
       { summary: "C2H3 Cherry City", description: "CANCELLED", start: { date: "2026-08-15" }, status: "confirmed" },

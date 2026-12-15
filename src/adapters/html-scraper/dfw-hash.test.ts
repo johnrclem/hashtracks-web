@@ -1112,6 +1112,36 @@ describe("multi-event days (#3440)", () => {
   });
 });
 
+describe("a cancelled run", () => {
+  // The cell of NODUH #336, Mon 26 Jan 2026 (captured 2026-12-14), beside a run that is on.
+  const CELL = (no: number, text: string) => `<td class="day"><table class="inner">
+    <tr><td class="dom">${no}</td></tr>
+    <tr><td class="event"><a href="event.php?month=1&day=${no}&year=2026&no=1"><img src="NoDHHH2.png" width="130px" /></a><br />${text}</td></tr>
+  </table></td>`;
+  const PAGE = `<h1>NODUH Hash</h1><h3>Hash Run No 336</h3><h6>CANCELLED</h6>
+    <h5><em>Time:</em> 7:00 PM</h5><h5><em>Hares:</em> Nothing yet</h5>`;
+  const GRID = `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>${CELL(12, "Frozen Trail")}${CELL(26, "CANCELLED")}</tr></table>`;
+
+  it("is reported with its event page's run number and time, not published", async () => {
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) =>
+      (/\$\d{2}-\d{4}\.php$/.test(url)
+        ? new Response(GRID)
+        : new Response(PAGE)) as never);
+    const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+    vi.restoreAllMocks();
+
+    expect(result.errors).toEqual([]);
+    expect(new Set(result.events.map((e) => e.title))).toEqual(new Set(["Frozen Trail"]));
+    expect(result.cancelledRuns?.length).toBeGreaterThan(0);
+    for (const run of result.cancelledRuns ?? []) {
+      expect(run).toEqual({
+        date: expect.stringMatching(/-26$/), kennelTags: ["noduhhh"], title: "CANCELLED", runNumber: 336, startTime: "19:00",
+      });
+    }
+  });
+});
+
 describe("hash cash payment links (#3442)", () => {
   it("drops the payment buttons and the 'Pay Online:' lead-in", () => {
     const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: <A HREF="https://paypal.me/DallasH3DFW/10">Paypal $10</A> <a href="pay_ben.png">QR Code</a></h5>`;

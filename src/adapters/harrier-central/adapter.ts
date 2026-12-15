@@ -1,10 +1,11 @@
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { generateAccessToken, PUBLIC_HASHER_ID } from "./token";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, eqTrimLc, compilePatterns } from "../utils";
 import { HARE_PII_RES } from "../hare-pii";
+import { isCalledOff, isMarkedCancelled, toCancelledRun } from "../cancelled-run";
 
 const API_URL = "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi/";
 
@@ -528,10 +529,22 @@ export class HarrierCentralAdapter implements SourceAdapter {
     // Convert HC events to RawEventData
     const ctx = { maxDate, compiledPatterns, globalRunsById };
     const seenIds = new Set<string>();
+    const cancelledRuns: CancelledRun[] = [];
+    /** Publish the run, or report it cancelled. True when published. */
+    const addRun = (hcEvent: HCEvent): boolean => {
+      const raw = hcEventToRawEvent(hcEvent, config, ctx);
+      if (!raw) return false;
+      if (hcSaysCancelled(hcEvent.eventName, raw.description)) {
+        // The page is a run-number slot that later runs can take over.
+        cancelledRuns.push(toCancelledRun(raw, { ownPage: false }));
+        return false;
+      }
+      events.push(raw);
+      return true;
+    };
     for (const hcEvent of hcEvents) {
       seenIds.add(hcEvent.publicEventId);
-      const raw = hcEventToRawEvent(hcEvent, config, ctx);
-      if (raw) events.push(raw);
+      addRun(hcEvent);
     }
 
     // #2590/#2591: getEvents silently omits some kennels' upcoming runs that
@@ -543,15 +556,12 @@ export class HarrierCentralAdapter implements SourceAdapter {
       if (seenIds.has(run.PublicEventId) || !globalRunMatchesSource(run, config)) continue;
       if (!run.EventStartDatetime || run.EventStartDatetime.slice(0, 10) < today) continue;
       seenIds.add(run.PublicEventId);
-      const raw = hcEventToRawEvent(globalRunToHcEvent(run), config, ctx);
-      if (raw) {
-        events.push(raw);
-        globalRunsAdded++;
-      }
+      if (addRun(globalRunToHcEvent(run))) globalRunsAdded++;
     }
 
     return {
       events,
+      cancelledRuns,
       errors,
       ...(hasAnyErrors(errorDetails) ? { errorDetails } : {}),
       diagnosticContext: {
@@ -564,6 +574,14 @@ export class HarrierCentralAdapter implements SourceAdapter {
       },
     };
   }
+}
+
+/**
+ * Harrier Central has no cancelled status: kennels type it as the run's name
+ * ("Cancelled - Day of the Dead Hash") or open its description with it.
+ */
+function hcSaysCancelled(name: string | undefined, description: string | null | undefined): boolean {
+  return isCalledOff(name ?? "") || isMarkedCancelled([], [description ?? ""]);
 }
 
 /**
