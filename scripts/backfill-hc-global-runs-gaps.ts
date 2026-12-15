@@ -32,6 +32,7 @@ import {
   globalRunMatchesSource,
   globalRunToHcEvent,
   hcEventToRawEvent,
+  hcSaysCancelled,
   indexGlobalRuns,
   normalizeGlobalRun,
   type HCGlobalRun,
@@ -134,7 +135,9 @@ async function main(): Promise<void> {
         continue;
       }
       const raw = hcEventToRawEvent(globalRunToHcEvent(r), source.config, { globalRunsById });
-      if (!raw || raw.date >= today || existingDates.has(raw.date) || seen.has(raw.date)) continue;
+      // The daily scrape never stores a run that was already called off.
+      if (!raw || hcSaysCancelled(r.EventName, raw.description)) continue;
+      if (raw.date >= today || existingDates.has(raw.date) || seen.has(raw.date)) continue;
       if (raw.runNumber != null && existingRuns.has(raw.runNumber)) {
         runNumberSkips++;
         continue;

@@ -7329,17 +7329,15 @@ describe("ABQ H3 Google Calendar — template fields (#3126)", () => {
 
 // ── December 2026 GCal defect batch ──
 
-describe("a cancelled calendar entry (#3280, #3291)", () => {
-  it("drops the event at build time", () => {
+describe("GoogleCalendarAdapter — cancelled runs", () => {
+  it("drops a cancelled entry at build time (#3280, #3291)", () => {
     const event = buildRawEventFromGCalItem(
       { summary: "C2H3 Cherry City", description: "CANCELLED", start: { date: "2026-08-15" }, status: "confirmed" },
       { defaultKennelTag: "cch3-or", includeAllDayEvents: true },
     );
     expect(event).toBeNull();
   });
-});
 
-describe("GoogleCalendarAdapter — cancelled runs", () => {
   const start = { dateTime: "2026-12-19T14:00:00-08:00" };
   const link = "https://www.google.com/calendar/event?eid=abc123";
   const config = {

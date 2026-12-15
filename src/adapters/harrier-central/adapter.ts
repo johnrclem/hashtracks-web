@@ -5,7 +5,7 @@ import { generateAccessToken, PUBLIC_HASHER_ID } from "./token";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, eqTrimLc, compilePatterns } from "../utils";
 import { HARE_PII_RES } from "../hare-pii";
-import { isCalledOff, isMarkedCancelled, toCancelledRun } from "../cancelled-run";
+import { isCalledOff, isMarkedCancelled, toCalledOffRun } from "../cancelled-run";
 
 const API_URL = "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi/";
 
@@ -530,17 +530,14 @@ export class HarrierCentralAdapter implements SourceAdapter {
     const ctx = { maxDate, compiledPatterns, globalRunsById };
     const seenIds = new Set<string>();
     const cancelledRuns: CancelledRun[] = [];
-    /** Publish the run, or report it cancelled. True when published. */
-    const addRun = (hcEvent: HCEvent): boolean => {
+    const addRun = (hcEvent: HCEvent): void => {
       const raw = hcEventToRawEvent(hcEvent, config, ctx);
-      if (!raw) return false;
+      if (!raw) return;
       if (hcSaysCancelled(hcEvent.eventName, raw.description)) {
-        // The page is a run-number slot that later runs can take over.
-        cancelledRuns.push(toCancelledRun(raw, { ownPage: false }));
-        return false;
+        cancelledRuns.push(toCalledOffRun(raw, { ownPage: true }));
+      } else {
+        events.push(raw);
       }
-      events.push(raw);
-      return true;
     };
     for (const hcEvent of hcEvents) {
       seenIds.add(hcEvent.publicEventId);
@@ -551,12 +548,12 @@ export class HarrierCentralAdapter implements SourceAdapter {
     // hashruns.org still lists (Newcastle H3: [] vs 34). Add those rows for
     // this source's own kennel, mapped through the same rules.
     const today = new Date().toISOString().slice(0, 10);
-    let globalRunsAdded = 0;
+    const fromApi = events.length;
     for (const run of globalRuns) {
       if (seenIds.has(run.PublicEventId) || !globalRunMatchesSource(run, config)) continue;
       if (!run.EventStartDatetime || run.EventStartDatetime.slice(0, 10) < today) continue;
       seenIds.add(run.PublicEventId);
-      if (addRun(globalRunToHcEvent(run))) globalRunsAdded++;
+      addRun(globalRunToHcEvent(run));
     }
 
     return {
@@ -569,7 +566,7 @@ export class HarrierCentralAdapter implements SourceAdapter {
         apiEventsReturned: hcEvents.length,
         eventsEmitted: events.length,
         descriptionsIndexed: globalRunsById.size,
-        globalRunsAdded,
+        globalRunsAdded: events.length - fromApi,
         ...(descriptionFetchError ? { descriptionFetchError } : {}),
       },
     };
@@ -577,11 +574,12 @@ export class HarrierCentralAdapter implements SourceAdapter {
 }
 
 /**
- * Harrier Central has no cancelled status: kennels type it as the run's name
- * ("Cancelled - Day of the Dead Hash") or open its description with it.
+ * Harrier Central has no cancelled status: kennels type it into the run's name
+ * ("Cancelled - Day of the Dead Hash") or make it the first line of its
+ * description.
  */
-function hcSaysCancelled(name: string | undefined, description: string | null | undefined): boolean {
-  return isCalledOff(name ?? "") || isMarkedCancelled([], [description ?? ""]);
+export function hcSaysCancelled(name: string | undefined, description: string | null | undefined): boolean {
+  return isCalledOff(name ?? "") || isMarkedCancelled([], [(description ?? "").trimStart().split("\n", 1)[0]]);
 }
 
 /**

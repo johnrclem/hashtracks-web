@@ -42,9 +42,12 @@ export function isCancellationNotice(summary: string, rawDescription?: string): 
   return !!rawDescription && CANCEL_ONLY_DESCRIPTION_RE.test(rawDescription.trim());
 }
 
-/** A title that calls the run off. "CANCELLED/POSTPONED" is a postponed run, so it doesn't. */
+// "CANCELLED/POSTPONED", "was cancelled, now back on", "cancelled if it storms".
+const NOT_CALLED_OFF_RE = new RegExp(String.raw`postponed|\bwas\s+${CANCEL_WORD}|${CANCEL_WORD}\s+(?:if|unless)\b`, "i");
+
+/** True when a run's title calls it off: not a postponed run, one that is back on, or one that may be cancelled. */
 export function isCalledOff(title: string): boolean {
-  return isCancellationNotice(title) && !/postponed/i.test(title);
+  return isCancellationNotice(title) && !NOT_CALLED_OFF_RE.test(title);
 }
 
 /**
@@ -66,8 +69,16 @@ export function toCancelledRun(
 }
 
 /**
- * Take the rows whose title calls the run off out of `rows`, all read as if
- * every run were on. For `ownPage`, see {@link CancelledRun.sourceUrl}.
+ * Report a row whose name calls the run off. Unlike {@link toCancelledRun}, it
+ * keeps the row, so that a run that has to stay on still says it's cancelled.
+ */
+export function toCalledOffRun(row: RawEventData, opts: { ownPage: boolean }): CancelledRun {
+  return { ...toCancelledRun(row, opts), asListed: row };
+}
+
+/**
+ * Split `rows` into runs that are on and runs whose title calls them off. For
+ * `ownPage`, see {@link CancelledRun.sourceUrl}.
  */
 export function splitCalledOff(
   rows: readonly RawEventData[],
@@ -76,7 +87,7 @@ export function splitCalledOff(
   const events: RawEventData[] = [];
   const cancelledRuns: CancelledRun[] = [];
   for (const row of rows) {
-    if (row.title && isCalledOff(row.title)) cancelledRuns.push(toCancelledRun(row, { ownPage }));
+    if (row.title && isCalledOff(row.title)) cancelledRuns.push(toCalledOffRun(row, { ownPage }));
     else events.push(row);
   }
   return { events, cancelledRuns };

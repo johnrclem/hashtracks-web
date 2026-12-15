@@ -1045,6 +1045,24 @@ describe("FacebookHostedEventsAdapter — past events (#1940)", () => {
     expect(mockedFetch).toHaveBeenCalledTimes(3);
   });
 
+  it("reports a past run renamed (CANCELLED) instead of publishing it", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML))
+      .mockResolvedValueOnce(htmlResponse("<html></html>"))
+      .mockResolvedValueOnce(htmlResponse(fbListing("220000000000099", "Past Trail #99 (CANCELLED)", PAST_TS)));
+    const result = await new FacebookHostedEventsAdapter().fetch(
+      makeSource({
+        kennelTag: "gsh3", pageHandle: "GrandStrandHashing", timezone: "America/New_York",
+        upcomingOnly: true, includePastEvents: true,
+      }),
+      { days: 365 },
+    );
+    expect(result.events.map((e) => e.date)).not.toContain("2026-04-01");
+    expect(result.cancelledRuns).toEqual([expect.objectContaining({
+      date: "2026-04-01", runNumber: 99, asListed: expect.objectContaining({ title: "Past Trail #99 (CANCELLED)" }),
+    })]);
+  });
+
   it("isolates a past-tab failure: no top-level error, upcoming events preserved", async () => {
     mockedFetch
       .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML)) // upcoming listing

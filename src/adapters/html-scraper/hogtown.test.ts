@@ -253,7 +253,10 @@ describe("HogtownAdapter — cancelled runs", () => {
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => e.title)).toEqual(["TWAT #583 - Next Trail"]);
     expect(result.cancelledRuns).toEqual([
-      { date: "2026-06-06", kennelTags: ["hogtownh3"], runNumber: 2072, title: CANCELLED, startTime: "17:00" },
+      {
+        date: "2026-06-06", kennelTags: ["hogtownh3"], runNumber: 2072, title: CANCELLED, startTime: "17:00",
+        asListed: expect.objectContaining({ title: CANCELLED, hares: "Half Wit" }),
+      },
     ]);
   });
 

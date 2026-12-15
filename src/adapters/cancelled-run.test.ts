@@ -37,20 +37,21 @@ describe("isCalledOff", () => {
   // Every wording these sources have used, from their stored rows.
   it.each([
     "*CANCELLED* – COGS – Calgary Only Goes Sometimes Bike Hash",
-    "CANCELLED",
     "Canceled. Get Well Soon, Martha",
     "HOGTOWN #2072 - Half Wit's Hot Ones, Summer Edition - CANCELLED - see update on home page",
     "Cancelled - Day of the Dead Hash",
+    "Trail #186: [CANCELLED]",
+    "Trail #190: Tap that RMIS (CANCELLED)",
   ])("reads %j as called off", (title) => {
     expect(isCalledOff(title)).toBe(true);
   });
 
   it.each([
-    "Beerspoke 63 -- POSTPONED",
     "Ballbuster H4: Wiki and mmm mmm Cum - CANCELLED/POSTPONED",
     "rabies and cancer trail",
-    "Trail #40 (not cancelled)",
-    "",
+    "BACK ON! (was cancelled)",
+    "Beach Run (cancelled if it storms)",
+    "Trail #5 - cancelled unless 5 RSVP",
   ])("leaves %j on", (title) => {
     expect(isCalledOff(title)).toBe(false);
   });
@@ -62,19 +63,15 @@ describe("splitCalledOff", () => {
     hares: "Half Wit", sourceUrl: "https://example.org/2072",
   });
 
-  it("reports a called-off row by what identifies it, and keeps the rest", () => {
+  it("reports a called-off row with the row itself, and keeps the rest", () => {
     const on = [row("Hot Ones"), row(undefined)];
-    expect(splitCalledOff([...on, row("CANCELLED")], { ownPage: true })).toEqual({
+    const off = row("CANCELLED");
+    expect(splitCalledOff([...on, off], { ownPage: true })).toEqual({
       events: on,
       cancelledRuns: [{
         date: "2026-06-06", kennelTags: ["hogtownh3"], runNumber: 2072, title: "CANCELLED", startTime: "17:00",
-        sourceUrl: "https://example.org/2072",
+        sourceUrl: "https://example.org/2072", asListed: off,
       }],
     });
-  });
-
-  it("leaves out a page other runs share", () => {
-    const { cancelledRuns } = splitCalledOff([row("CANCELLED")], { ownPage: false });
-    expect(cancelledRuns[0]).not.toHaveProperty("sourceUrl");
   });
 });

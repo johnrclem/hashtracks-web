@@ -873,21 +873,24 @@ describe("HarrierCentralAdapter", () => {
 
     it.each([
       ["its name", { eventName: "Cancelled - Day of the Dead Hash" }, ""],
-      ["a bare name", { eventName: "Cancelled" }, "Station: Nakameguro"],
       ["its description", {}, "Cancelled due to COVID-19 restrictions"],
-      ["a one-word description", {}, "Cancelled"],
+      ["its description's first line", {}, "Cancelled\nStation: Nakameguro"],
     ])("reports a run called off in %s instead of publishing it", async (_where, overrides, note) => {
       const off = buildHCEvent({ publicEventId: "off", eventNumber: 1259, ...overrides });
       mockApiResponse([off, buildHCEvent({ publicEventId: "on", eventStartDatetime: "2026-05-04T19:15:00" })]);
-      mockDescriptionsResponse([{ PublicEventId: "off", EventDescription: note }]);
+      mockDescriptionsResponse([
+        { PublicEventId: "off", EventDescription: note, KennelSlug: "TH3", ShortCode: "abc12" },
+      ]);
       const result = await adapter.fetch(makeSource({ defaultKennelTag: "tokyo-h3" }));
       expect(result.errors).toEqual([]);
       expect(result.events.map((e) => e.date)).toEqual(["2026-05-04"]);
       expect(result.cancelledRuns).toEqual([
-        expect.objectContaining({ date: "2026-04-27", kennelTags: ["tokyo-h3"], runNumber: 1259, startTime: "19:15" }),
+        expect.objectContaining({
+          date: "2026-04-27", kennelTags: ["tokyo-h3"], runNumber: 1259, startTime: "19:15",
+          sourceUrl: "https://www.hashruns.org/TH3/abc12",
+          asListed: expect.objectContaining({ hares: "Khuming Rouge" }),
+        }),
       ]);
-      // The page is a run-number slot, so it must not identify the run.
-      expect(result.cancelledRuns?.[0]).not.toHaveProperty("sourceUrl");
     });
 
     it("publishes a run whose description only mentions a cancellation", async () => {

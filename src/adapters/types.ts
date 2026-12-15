@@ -316,6 +316,12 @@ export interface CancelledRun
    * exactly one stored run that day. Set it only when both are true of the source.
    */
   onlyRunThatDay?: true;
+  /**
+   * The row as the source shows it, for a source that cancels a run by typing it
+   * into the name. If the run has to stay on (another source still lists it),
+   * the row is published, so the name says so (`showCalledOffRows`).
+   */
+  asListed?: RawEventData;
 }
 
 /**

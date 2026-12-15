@@ -13,6 +13,8 @@ import {
   DFWHashAdapter,
 } from "./dfw-hash";
 
+const isMonthUrl = (url: string) => /\$\d{2}-\d{4}\.php$/.test(url);
+
 describe("buildDFWMonthUrl", () => {
   it("builds URL for January 2026", () => {
     expect(buildDFWMonthUrl(2026, 0)).toBe(
@@ -1125,7 +1127,7 @@ describe("a cancelled run", () => {
   it("is reported with its event page's run number and time, not published", async () => {
     const mockModule = await import("../safe-fetch");
     vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) =>
-      (/\$\d{2}-\d{4}\.php$/.test(url)
+      (isMonthUrl(url)
         ? new Response(GRID)
         : new Response(PAGE)) as never);
     const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
@@ -1137,6 +1139,7 @@ describe("a cancelled run", () => {
     for (const run of result.cancelledRuns ?? []) {
       expect(run).toEqual({
         date: expect.stringMatching(/-26$/), kennelTags: ["noduhhh"], title: "CANCELLED", runNumber: 336, startTime: "19:00",
+        asListed: expect.objectContaining({ title: "CANCELLED", runNumber: 336 }),
       });
     }
   });
@@ -1191,7 +1194,6 @@ describe("event-week day cells (#3440)", () => {
 });
 
 describe("slow-server fetching (Dec 2026 outage)", () => {
-  const isMonthUrl = (url: string) => /\$\d{2}-\d{4}\.php$/.test(url);
   const DETAIL = "<h3>Hash Run No 1239</h3><h5><em>Time:</em> 12:00 PM</h5>";
   const connectTimeout = () =>
     new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
