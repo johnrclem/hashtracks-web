@@ -1,42 +1,21 @@
 -- Self-hosted logos for seven kennels, the last open items of their profile-bundle issues. The
--- files are in public/kennel-logos/ and the same paths are in prisma/seed-data/kennels.ts. Each
--- update runs only while the kennel has no logo.
+-- files are in public/kennel-logos/ and the same paths are in prisma/seed-data/kennels.ts. A
+-- kennel that already has a logo is left alone.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- #3489 EFMH3: first image on eh3.org/efmh3.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/efmh3.gif', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'efmh3' AND "logoUrl" IS NULL;
-
--- #3509 CLH3: sdh3.com hareline.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/clh3-sd.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'clh3-sd' AND "logoUrl" IS NULL;
-
--- #3565 CVH3: Hash Rego kennel page.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/cvh3.jpg', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'cvh3' AND "logoUrl" IS NULL;
-
--- #3585 ColH3: Half-Mind #415.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/colh3.jpg', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'colh3' AND "logoUrl" IS NULL;
-
--- #3603 San Antonio H3: gotothehash.net Texas page.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/sah3.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'sah3' AND "logoUrl" IS NULL;
-
--- #3631 CTrH3: event image on ctrh3.com.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/ctrh3.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'ctrh3' AND "logoUrl" IS NULL;
-
--- #3665 Okinawa H3: site header patch.
-UPDATE "Kennel"
-SET "logoUrl" = '/kennel-logos/okinawa-h3.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'okinawa-h3' AND "logoUrl" IS NULL;
+UPDATE "Kennel" k
+SET "logoUrl" = '/kennel-logos/' || v.file, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM (VALUES
+    ('efmh3', 'efmh3.gif'),           -- #3489: first image on eh3.org/efmh3
+    ('clh3-sd', 'clh3-sd.png'),       -- #3509: sdh3.com hareline
+    ('cvh3', 'cvh3.jpg'),             -- #3565: Hash Rego kennel page
+    ('colh3', 'colh3.jpg'),           -- #3585: Half-Mind #415
+    ('sah3', 'sah3.png'),             -- #3603: gotothehash.net Texas page
+    ('ctrh3', 'ctrh3.png'),           -- #3631: event image on ctrh3.com
+    ('okinawa-h3', 'okinawa-h3.png')  -- #3665: site header patch
+  ) AS v(kennel_code, file)
+WHERE k."kennelCode" = v.kennel_code
+  AND k."logoUrl" IS NULL;
 
 COMMIT;
