@@ -573,7 +573,8 @@ export const SOURCES = [
           ["C2B3H4|C2B3", "c2b3h4"],
           ["CH3|Chicago Hash|Chicago H3", "ch3"],
           ["TH3|Thirstday|Thursday Hash", "th3"],
-          ["CFMH3|Chicago Full Moon|Full Moon Hash|Full Moon H3|Moon Hash", "cfmh3"],
+          // "Full Moon" alone is a whole title (#3569).
+          ["CFMH3|Chicago Full Moon|Full Moon Hash|Full Moon H3|Moon Hash|^Full Moon$", "cfmh3"],
           ["FCMH3|First Crack", "fcmh3"],
           ["BDH3|Big Dogs", "bdh3"],
           ["BMH3|Bushman", "bmh3"],
@@ -595,8 +596,20 @@ export const SOURCES = [
         // (#3307), "What: Chicago Full Moon Hash #454", "What: WWH3 No. 142".
         // One pattern for all of them, instead of one per kennel; checked against
         // the calendar's full archive (no number changed or lost).
+        // #3574: "What: Chicago Full Moon Hash 456" leaves the sign out.
         runNumberPatterns: [
           String.raw`What:\s*[^\n]{0,60}?(?:\bNo\b\.?|#)\s*(\d+)`,
+          String.raw`What:\s*Chicago Full Moon Hash\s+(\d+)`,
+        ],
+        // #3573: First Crack of the Moon runs are sometimes titled "Full Moon H3" or
+        // "Moon Hash"; their description names the kennel.
+        descriptionKennelPatterns: { cfmh3: [["First Crack", "fcmh3"]] },
+        // #3571: the moon kennels name the hare in a sentence that opens the
+        // description: "Lower hares again", "Bert and Meat hare a moon", "Horne says
+        // the day and will hare". "The moonies will hare" and "Cum meet the hare"
+        // name nobody.
+        proseHarePatterns: [
+          String.raw`^(?!(?:The|Our|Your|My|These|Those|All|Any|No|Need|Want|Contact|Ask|Meet|Thank|Join|Who|More|Virgin|Moonies)\b|[^\n]{0,40}\b(?:our|the|virgin) hares?\b)([A-Z][\w'’ -]{0,30}?)(?: sa(?:ve|y)s the day and)?(?: is| are)?(?: [Ww]ill)?(?: be)?(?: set)?(?: to)? har(?:es?|ing)\b`,
         ],
         // Only the soonest-upcoming 4X2H4 event has a populated description; it
         // carries an inline hareline block listing future dates → hares.
@@ -1673,6 +1686,9 @@ export const SOURCES = [
         calendarId: "elpasohash@gmail.com",
         harePatterns: [String.raw`(?:^|\n)\s*WHO ARE THE HARES:\s*(.+)`],
         defaultKennelTag: "EPH4",
+        // #3549: most 2024 runs, and every campout, are all-day entries. The calendar
+        // holds nothing but the kennel's own runs.
+        includeAllDayEvents: true,
       },
       kennelCodes: ["eph3"],
     },
@@ -3411,7 +3427,9 @@ export const SOURCES = [
           // Stumptown ("SH3 #407") and Salem ("SH3 1st Analversary") both use it.
           ["^[^A-Za-z0-9]*(?:EH3|EH2)\\b|Eugene (?:H3|Hash|Tutu)", "eh3-or"],
           ["^[^A-Za-z0-9]*(?:Stumptown|Stumptowm|StumpH3)\\b", "stumph3"],
-          ["Dead Whores|^[^A-Za-z0-9]*DWH(?:3|ash)?\\b", "dwh3"],
+          // Also "DeadWhores H3", "Dead Whore 20th", "The DWH turns 21" (#3560) and the
+          // typo "Dead shores with Log Jammer".
+          [String.raw`Dead\s*[SW]hores?\b|^[^A-Za-z0-9]*(?:The )?DWH(?:3|ash)?\b`, "dwh3"],
           ["Central Oregon|^[^A-Za-z0-9]*COH3\\b", "coh3"],
           ["^[^A-Za-z0-9]*SWH3\\b", "swh3-or"],
           ["^[^A-Za-z0-9]*(?:OKH3|Oregon Kahuna|Kahuna|Ka3na|Katuna|Kah-Two-Na|Ka-Three-Na)\\b", "okh3"],
@@ -3529,18 +3547,35 @@ export const SOURCES = [
       config: {
         calendarId: "e435782c94f98136bde0957e4f791bdd3a0ac0d13970bbfe1ff34f5ddc676990@group.calendar.google.com",
         defaultKennelTag: "dwh3",
+        // #3558: the calendar is shared with personal entries, so an entry has to name
+        // the kennel.
+        kennelPatterns: [[String.raw`Dead\s*Whores?\b|\bDWH(?:3|ash)?\b`, "dwh3"]],
+        strictKennelRouting: true,
+        // #3559: a few runs are all-day entries. The yearly Adopt-A-Family one is a stub
+        // ("Details cumming!!!!") that would replace the full post on the Oregon calendar.
+        includeAllDayEvents: true,
+        skipPatterns: [String.raw`^Adopt[- ]A[- ]Family\b`],
         // #1091 DWH3 (Portland) titles encode the hare(s) inline with the
         // kennel name. Variants:
         //   "Dead Whores H3/Tripod. And I'm Gonna Cum"
-        //   "Dead Whores hash-Hare-Log Jammer"
-        //   "Dead Whores Hash-Hare-Crack Up"
-        //   "Dead Whores hash Hares-Ditch Bitch, Mamma Ditch"
+        //   "Dead Whores hash-Log Jammer and Ditch Bitch"
+        //   "Dead Whores Hash-hare Mouthful"
+        //   "Dead Whores-Tripod and Shitty Kitty hare"
+        //   "Dead Whores Hare-Goo Swallow"
         //   "Dead Whores-Haré-Kerstan"
         //   "Dead Whores H3- CommandHo & Drool Sargent"
         //   "DWH- Jaba the Slut & Stop, Drop, and Puke"
-        // Capture hares after the prefix, optional Hare/Hares/Haré label
-        // and `/` or `-` separator, stopping before any `- cancelled` suffix.
-        titleHarePattern: String.raw`^(?:Dead\s+Whores(?:\s+H3|\s+hash)?|DWH)\s*[-/\s]\s*(?:Har(?:es?|é)\s*[-/]\s*)?(.+?)(?:\s*[-/]\s*cancelled\s*)?$`,
+        // The hares follow a "-" or "/", with an optional Hare/Hares/Haré label. A space
+        // alone is no separator (#3557): it made hares of "H3" and of the theme in
+        // "Dead Whores Analversary-Open to all!".
+        titleHarePattern: [
+          String.raw`^(?:Dead\s+Whores(?: H3| hash)?|DWH)\s*[-/]\s*(?:har(?:es|e|é)[-/ ])?(.+?)(?: hares| hare)?\s*$`,
+          String.raw`^Dead\s+Whores hares?\s*[-/]\s*(.+)$`,
+        ],
+        // The label left once the hares are out: "Dead Whores-hares".
+        titleStripPatterns: [String.raw`\s*[-/ ]har(?:es|e|é)$`],
+        // #3557: "Cherry Come Lately hares this lovely lady prelube".
+        proseHarePatterns: [String.raw`^(?!(?:The|Our|Your|My|These|Those|All|Any|No|Need|Want|Contact|Ask|Meet|Thank|Join|Who|More|Virgin)\b)([A-Z][\w'’ -]{0,30}?) hares\b`],
       },
       kennelCodes: ["dwh3"],
     },
@@ -3982,6 +4017,20 @@ export const SOURCES = [
         harePatterns: [
           String.raw`(?:^|\n)[^\n\w]{0,8}Hares?\s*:\s*(.+)`,
           String.raw`\bour\s+(?:great\s+|fearless\s+)?hares?\s+([A-Z][\w'’-]*(?:\s+(?:&|and)\s+[A-Z][\w'’-]*)?)\s+will\b`,
+        ],
+        // #3620: "An awesome trail laid by GTA and just Penny Lane.", "the next epic
+        // trail in the DIM half-series with your hares Saran Crap and Trail Face."
+        proseHarePatterns: [
+          String.raw`\btrail laid by ([A-Z][^.\n]{0,60})\.`,
+          String.raw`\bwith your hares ([A-Z][^.\n]{0,60})\.`,
+        ],
+        // #3619: "DIM #406/pre-DOM" opens the description of a run titled "DIM:  Pre-DOM".
+        runNumberPatterns: [String.raw`^\s*DIM\s*#\s*(\d+)`],
+        // #3618: "Iron Girth #2" is the trail's place in the week's Iron Girth series,
+        // and "DIM #398 1/2" is a half run beside #398.
+        notRunNumberPatterns: [
+          String.raw`\bGirth\s+(?:trail )?#\s*\d+`,
+          String.raw`#\s*\d+\s*-?\s*1/2`,
         ],
       },
       kennelCodes: ["pph4", "kimchi-h3", "dim-h3"],
