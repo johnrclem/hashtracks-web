@@ -8133,3 +8133,141 @@ describe("GoogleCalendarAdapter — 'Run start' label and punctuated theme paren
     expect(result!.hares).toBe("Happy Trail!");
   });
 });
+
+describe("GoogleCalendarAdapter — description fields four kennels lost", () => {
+  it("reads a venue whose name starts with 'Click' (#3551 EPH3)", () => {
+    const build = (location: string) =>
+      buildRawEventFromGCalItem(testGCalEvent({ summary: "Hash #2700", location }), { defaultKennelTag: "EPH4" });
+
+    expect(build("Clicks Billiards, 1201 Airway Blvd, El Paso, TX 79925, USA")!.location)
+      .toBe("Clicks Billiards, 1201 Airway Blvd, El Paso, TX 79925, USA");
+    expect(build("Click the link for the address")!.location).toBeUndefined();
+  });
+
+  it("reads the cost under a 'WHATIS THE COST' label (#3552 EPH3)", () => {
+    expect(extractCostFromDescription("WHO ARE THE HARES: Dickie Doo\nWHATIS THE COST: $7")).toBe("$7");
+  });
+
+  describe("a 'Where:' label in the middle of a line (#3564 DWH3)", () => {
+    it("reads the venue after a finished sentence, to the end of the line", () => {
+      expect(extractLocationFromDescription("Hares A and B. Where: 100 Example St, Portland\nBring a chair"))
+        .toBe("100 Example St, Portland");
+    });
+
+    it("prefers a label that opens its own line", () => {
+      expect(extractLocationFromDescription("See you there! Where: the usual spot\nWhere: Example Park"))
+        .toBe("Example Park");
+    });
+
+    it("needs the sentence to have ended", () => {
+      expect(extractLocationFromDescription("Nobody knows where: ask the hare")).toBeUndefined();
+      expect(extractLocationFromDescription("When and Where: to be announced by email")).toBeUndefined();
+    });
+  });
+});
+
+describe("GoogleCalendarAdapter — notRunNumberPatterns (#3618 DIM)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  const config = {
+    defaultKennelTag: "dim-h3",
+    notRunNumberPatterns: [String.raw`Girth\s+(?:Trail\s+)?#\s*\d+`, String.raw`#\s*\d+\s*-?\s*1/2`],
+  };
+  const runNumber = (summary: string, description?: string, sourceConfig: object = config) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary, description }), sourceConfig, compileSourceConfigPatterns(sourceConfig))!.runNumber;
+
+  it("clears a number that counts something else", () => {
+    expect(runNumber("DIM  Iron Girth #2")).toBeNull();
+    expect(runNumber("DIM #398 1/2 - Houston Invasion")).toBeNull();
+  });
+
+  it("keeps the kennel's own number beside it", () => {
+    expect(runNumber("DIM #233 - Iron Girth #2")).toBe(233);
+    expect(runNumber("DIM #395")).toBe(395);
+  });
+
+  it("leaves the title as it was", () => {
+    const event = buildRawEventFromGCalItem(testGCalEvent({ summary: "DIM Iron Girth #2" }), config, compileSourceConfigPatterns(config));
+    expect(event!.title).toBe("DIM Iron Girth #2");
+  });
+
+  it("changes nothing without the option", () => {
+    expect(runNumber("DIM  Iron Girth #2", undefined, { defaultKennelTag: "dim-h3" })).toBe(2);
+  });
+
+  it("applies to the number that admits an all-day entry", async () => {
+    const item = { id: "x", summary: "DIM Iron Girth #2", location: "Example Park", status: "confirmed", start: { date: "2027-01-18" }, end: { date: "2027-01-19" } };
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test");
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ items: [item] }) })));
+    const result = await new GoogleCalendarAdapter().fetch(
+      { id: "s", url: "cal", config: { ...config, includeNumberedAllDayEvents: true } } as never,
+      { days: 365 },
+    );
+
+    expect(result.events).toEqual([]);
+  });
+
+  it("applies to the number that admits a run descriptor", () => {
+    const item = { summary: "Iron Girth #2", start: { date: "2027-01-18" }, end: { date: "2027-01-19" } };
+    const descriptorConfig = { ...config, mergeAllDayRunDescriptor: true };
+    expect(buildRawEventFromGCalItem(item as never, descriptorConfig, compileSourceConfigPatterns(descriptorConfig))).toBeNull();
+  });
+});
+
+describe("GoogleCalendarAdapter — proseHarePatterns (#3571 CFMH3)", () => {
+  const config = {
+    defaultKennelTag: "cfmh3",
+    proseHarePatterns: [String.raw`^(?!The\b)([A-Z][\w'-]*(?: [\w'-]+){0,3}?) hares?\b`],
+  };
+  const hares = (description: string, summary = "Full Moon H3", sourceConfig: object = config) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary, description }), sourceConfig, compileSourceConfigPatterns(sourceConfig))!.hares;
+
+  it("reads a name from a sentence no label pattern matches", () => {
+    expect(hares("Lower hares the moon")).toBe("Lower");
+    expect(hares("Bert and Meat hare a moon")).toBe("Bert and Meat");
+    expect(hares("Lower hares the moon", "Full Moon H3", { defaultKennelTag: "cfmh3" })).toBeUndefined();
+  });
+
+  it("is case-sensitive, so a sentence about the hares names nobody", () => {
+    expect(hares("Moon Hash Dates subject to change based on Hares availability")).toBeUndefined();
+    expect(hares("bring beer, the hares are thirsty")).toBeUndefined();
+  });
+
+  it("keeps the built-in label patterns and a hare named in the title ahead of it", () => {
+    expect(hares("Lower hares again\nHares: Horne")).toBe("Horne");
+    expect(hares("Lower hares again", "Full Moon H3 - Horne", { ...config, titleHarePattern: "- (.+)$" })).toBe("Horne");
+  });
+});
+
+describe("GoogleCalendarAdapter — descriptionKennelPatterns (#3573 FCMH3)", () => {
+  const config = {
+    kennelPatterns: [["Full Moon H3", "cfmh3"], ["FCMH3", "fcmh3"]] as [string, string][],
+    defaultKennelTag: "ch3",
+    descriptionKennelPatterns: { cfmh3: [["First Crack", "fcmh3"]] as [string, string][] },
+  };
+  const tags = (summary: string, description?: string) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary, description }), config)!.kennelTags;
+
+  it("moves a run whose description names the sister kennel", () => {
+    expect(tags("Full Moon H3", "What: First Crack of the Moon Hash #338")).toEqual(["fcmh3"]);
+  });
+
+  it("leaves other runs where the title puts them", () => {
+    expect(tags("Full Moon H3", "What: Chicago Full Moon Hash #437")).toEqual(["cfmh3"]);
+    expect(tags("Full Moon H3")).toEqual(["cfmh3"]);
+    expect(tags("Memorial Day Pre-lube", "First Crack regulars welcome")).toEqual(["ch3"]);
+  });
+
+  it("reports a cancelled run under the same kennel", () => {
+    const cancelledRuns: { kennelTags: string[] }[] = [];
+    buildRawEventFromGCalItem(
+      testGCalEvent({ summary: "Full Moon H3 - CANCELLED", description: "First Crack of the Moon Hash #338" }),
+      config,
+      { cancelledRuns: cancelledRuns as never },
+    );
+    expect(cancelledRuns.map((r) => r.kennelTags)).toEqual([["fcmh3"]]);
+  });
+});
