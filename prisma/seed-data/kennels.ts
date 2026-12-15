@@ -2316,7 +2316,7 @@ export const KENNELS: KennelSeed[] = [
       founder: "Little John",
       scheduleRules: [
         { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=3,4,5,6,7,8,9,10", startTime: "15:00", label: "Summer", validFrom: "03-01", validUntil: "10-31", displayOrder: 0 },
-        { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=11,12,1,2", startTime: "14:00", label: "Winter", validFrom: "11-01", validUntil: "02-28", displayOrder: 1 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=11,12,1,2", startTime: "14:00", label: "Winter", validFrom: "11-01", validUntil: "02-29", displayOrder: 1 },
       ],
       description: "El Paso's weekly Sunday hash, on-on since 1987.",
       latitude: 31.76, longitude: -106.49,

@@ -326,7 +326,7 @@ CREATE TEMP TABLE r2c_rules (
 
 INSERT INTO r2c_rules VALUES
     ('mig_r2c_eph3_0', 'eph3', 'FREQ=WEEKLY;BYDAY=SU;BYMONTH=3,4,5,6,7,8,9,10', '15:00', 'Summer', '03-01', '10-31', 0),
-    ('mig_r2c_eph3_1', 'eph3', 'FREQ=WEEKLY;BYDAY=SU;BYMONTH=11,12,1,2', '14:00', 'Winter', '11-01', '02-28', 1),
+    ('mig_r2c_eph3_1', 'eph3', 'FREQ=WEEKLY;BYDAY=SU;BYMONTH=11,12,1,2', '14:00', 'Winter', '11-01', '02-29', 1),
     ('mig_r2c_dwh3_0', 'dwh3', 'FREQ=MONTHLY;BYDAY=3SU', '13:00', NULL, NULL, NULL, 0),
     ('mig_r2c_dch4_0', 'dch4', 'FREQ=WEEKLY;BYDAY=SA;BYMONTH=4,5,6,7,8,9', '15:00', 'Summer', '04-01', '09-30', 0),
     ('mig_r2c_dch4_1', 'dch4', 'FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3', '14:00', 'Winter', '10-01', '03-31', 1);
