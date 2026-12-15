@@ -13,6 +13,7 @@
  *      adapter's test, and nothing else (owner decision F1, 15 Dec 2026).
  * A workflow change passes only the first way.
  */
+import { SHARED_SITE_ADAPTERS } from "@/adapters/shared-site-adapters";
 import { ADAPTER_FIX_LABEL, AUDIT_FIX_BRANCH_PREFIX, NEEDS_HUMAN_LABEL } from "@/lib/agent-pr-labels";
 import { MIGRATION_DIR_PREFIX } from "@/lib/migration-sql/paths";
 
@@ -65,32 +66,6 @@ export function isOnboardingData(path: string): boolean {
 
 const SITE_ADAPTER_DIR = "src/adapters/html-scraper/";
 const SITE_ADAPTER_RE = /^src\/adapters\/html-scraper\/([a-z0-9-]+)\.ts$/;
-
-/**
- * Files in the site adapters' folder that more than one website depends on: imported by another
- * module, or routed sources on several hosts. A change to one can break kennels its PR never
- * mentions, so it needs the owner's label, like the platform adapters outside the folder (Google
- * Calendar, Sheets, iCal, …). write-gate.test.ts works the list out from the code and the seeded
- * sources, and fails when this one is out of date.
- */
-export const SHARED_SITE_ADAPTERS: ReadonlySet<string> = new Set([
-  "atlanta-hash-board",
-  "berlin-h3-detail-enrichment",
-  "bucharest-hash",
-  "chicago-shared",
-  "examples",
-  "generic",
-  "generic-types",
-  "gohash",
-  "hashnyc",
-  "legacy-frontpage-utils",
-  "sfh3-detail-enrichment",
-  "sh3-pii",
-  "sporty-co-nz",
-  "squarespace-events",
-  "tribe-events-adapter",
-  "wix-table-master",
-]);
 
 /**
  * Exactly one existing site adapter and its own test: `x.ts` modified, `x.test.ts` modified or added.

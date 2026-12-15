@@ -316,7 +316,7 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
      - **Small adapter fix:** the agent bot's PR on an `audit-fix/` branch, whose head the bot or the
        owner pushed, that changes exactly two files: one existing website adapter,
        `src/adapters/html-scraper/<name>.ts`, and its `<name>.test.ts`. Files that several websites
-       share (`SHARED_SITE_ADAPTERS` in `write-gate.ts`, which a test keeps equal to what the code and
+       share (`src/adapters/shared-site-adapters.ts`, which a test keeps equal to what the code and
        the seeded sources share), the platform adapters (Google Calendar, Sheets, iCal, Meetup, …) and
        the shared helpers never qualify. `needs-human` on the PR turns this path off; the owner can add
        it to hold one back. The gate sees files, not behaviour: the fixer's manual says when a small

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAdapter } from "@/adapters/registry";
+import { SHARED_SITE_ADAPTERS } from "@/adapters/shared-site-adapters";
 import { ownerGithubLogin } from "@/lib/backfill/approval-stamp";
 import { SOURCES } from "@/../prisma/seed-data/sources";
 import {
@@ -16,7 +17,6 @@ import {
   OWN_STAMP_REREAD_DELAYS_MS,
   parsePusher,
   PUSHER_CONTEXT,
-  SHARED_SITE_ADAPTERS,
   type ApprovalResult,
   type ChangedFile,
   type GateInput,
@@ -364,11 +364,13 @@ describe("kept in step with the rest of the repo", () => {
     for (const [name, seen] of hosts) if (seen.size > 1) shared.add(name);
 
     expect(hosts.size).toBeGreaterThan(100);
-    expect([...SHARED_SITE_ADAPTERS].sort()).toEqual([...shared].sort());
+    const update = "update src/adapters/shared-site-adapters.ts";
+    expect([...shared].filter((name) => !SHARED_SITE_ADAPTERS.has(name)), `now shared, ${update}`).toEqual([]);
+    expect([...SHARED_SITE_ADAPTERS].filter((name) => !shared.has(name)), `no longer shared, ${update}`).toEqual([]);
   });
 
-  it("the labels the gate shares with the app come from a module with no imports", () => {
-    expect(read("src/lib/agent-pr-labels.ts")).not.toMatch(/^import /m);
+  it.each(["src/lib/agent-pr-labels.ts", "src/adapters/shared-site-adapters.ts"])("%s, which the gate reads, has no imports", (module) => {
+    expect(read(module)).not.toMatch(/^import /m);
   });
 
   it("the agent branch prefixes are system.md's", () => {

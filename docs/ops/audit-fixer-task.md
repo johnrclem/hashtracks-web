@@ -237,11 +237,12 @@ Sessions fix defects too, and their issues stay open when the PR body didn't clo
 defects that a PR merged in the last 21 days names, with the PRs that name them:
 
 ```bash
-gh issue list --state open --label <lane> --limit 400 --search '-label:needs-human -label:backlog -label:in-progress' --json number --jq '.[].number' | LC_ALL=C sort > "$TMPDIR/open.txt"
+gh issue list --state open --label <lane> --limit 400 --search '-label:needs-human -label:backlog' --json number --jq '.[].number' | LC_ALL=C sort > "$TMPDIR/open.txt"
 gh pr list --state merged --limit 300 --search "merged:>=$(date -v-21d +%Y-%m-%d)" --json number,mergedAt,title,body --jq '.[] | . as $p | [(.title + " " + (.body // "")) | scan("#([0-9]+)") | .[0]] | unique | .[] | "\(.) PR #\($p.number) merged \($p.mergedAt)"' | LC_ALL=C sort > "$TMPDIR/named.txt"
 LC_ALL=C join "$TMPDIR/open.txt" "$TMPDIR/named.txt"
 ```
 
+It includes issues a session claimed (`in-progress`); skip only those the section above handled.
 A PR can name an issue without fixing it, so the list only says where to look. For each issue whose
 PR merged at least 26 hours ago, check the sample on the public page **and** on the live source, as
 in step 1 above. Fixed on both: close it as in step 2. Not fixed, or you can't tell: leave it alone,
@@ -250,9 +251,15 @@ with no comment.
 ### Issues that fixed themselves
 
 The audits often catch a passing state: fields fill in as kennels post details, and the next scrape
-corrects them. Work through the oldest open defects the same way (the list in
-[Pick the root cause](#pick-the-root-cause), oldest first): if the problem is gone from both the
-public page and the live source, comment the evidence and close the issue as completed.
+corrects them. Each run checks a different tenth of the open defects, so every one is looked at about
+every five days:
+
+```bash
+gh issue list --state open --label <lane> --limit 400 --search 'sort:created-asc -label:needs-human -label:backlog -label:in-progress' --json number,title --jq ".[] | select(.number % 10 == $(( $(date +%s) / 43200 % 10 ))) | \"#\(.number) \(.title)\""
+```
+
+If the problem is gone from both the public page and the live source, comment the evidence and close
+the issue as completed.
 
 Close at most **10** issues a run from these two lists together, and check at most **20**.
 
