@@ -1031,6 +1031,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Monday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       // #3509: sdh3.com/clh3 and its intro page; year, founder and parent: Half-Mind #103.
       website: "https://sdh3.com/clh3/",
+      logoUrl: "/kennel-logos/clh3-sd.png", // #3509: sdh3.com hareline
       foundedYear: 1980,
       contactEmail: "clh3@sdh3.com",
       founder: "Mark 'Gnog Gnog' Carass (co-founder Bob 'Dogfish' Fenner)",
@@ -2133,6 +2134,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$7", foundedYear: 1984,
       // #3631: ctrh3.com; founders and parent: Half-Mind #322.
       website: "https://www.ctrh3.com",
+      logoUrl: "/kennel-logos/ctrh3.png", // #3631: event image on ctrh3.com
       founder: "Byron 'Hoot' Hooten & Terry 'Bush Whacker' Brady",
       parentKennelCode: "lrh3",
       description: "Weekly Sunday runs in the Fayetteville area since 1984. The kennel calls itself \"the shiggiest, most rowdy kennel on the Eastern Seaboard\".",
@@ -2291,6 +2293,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "sah3", shortName: "San Antonio H3", fullName: "San Antonio Hash House Harriers", region: "San Antonio, TX",
       website: "https://sanantonioh3.com/",
+      logoUrl: "/kennel-logos/sah3.png", // #3603: gotothehash.net Texas page
       facebookUrl: "https://www.facebook.com/groups/355324508352374",
       scheduleFrequency: "Weekly",
       scheduleNotes: "Seasonal: Fridays 6:30 PM (summer) / Sundays 3:30 PM (winter). $5 trail fee.",
@@ -2830,6 +2833,7 @@ export const KENNELS: KennelSeed[] = [
     // --- Columbus ---
     {
       kennelCode: "cvh3", shortName: "CVH3", fullName: "Chattahoochee Valley Hash House Harriers", region: "Columbus, GA",
+      logoUrl: "/kennel-logos/cvh3.jpg", // #3565: Hash Rego kennel page
       foundedYear: 2000,
       scheduleDayOfWeek: "Saturday", scheduleTime: "11:00 AM", scheduleFrequency: "Biweekly",
       // #3565: founder: Half-Mind #15; email: Hash Rego kennel page. Parent hash Yong-San H3 is not in HashTracks.
@@ -2907,6 +2911,7 @@ export const KENNELS: KennelSeed[] = [
       ],
       // #3585: the kennel's Google site and pedigree document; parent: Half-Mind #415.
       website: "https://sites.google.com/site/columbianhhh/",
+      logoUrl: "/kennel-logos/colh3.jpg", // #3585: Half-Mind #415
       contactEmail: "ch3hashflash@gmail.com",
       founder: "Debra 'Hash Harlot' Stakes & Clay 'Slippery Seaman' Kelley",
       parentKennelCode: "samurai-h3",
@@ -4724,6 +4729,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "efmh3", shortName: "EFMH3", fullName: "Edmonton Full Moon Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       website: "https://www.eh3.org/efmh3/",
+      logoUrl: "/kennel-logos/efmh3.gif", // #3489: first image on eh3.org/efmh3
       scheduleDayOfWeek: "Friday", scheduleFrequency: "Monthly",
       scheduleNotes: "Friday closest to full moon",
       foundedYear: 1993,
@@ -7357,6 +7363,7 @@ export const KENNELS: KennelSeed[] = [
       // Not "OH3", the kennel's own abbreviation: Oregon, Oslo and Ottawa already share it.
       region: "Okinawa", country: "Japan",
       website: "https://okinawah3.wixsite.com/okih3",
+      logoUrl: "/kennel-logos/okinawa-h3.png", // #3665: site header patch
       facebookUrl: "https://www.facebook.com/OkinawaH3",
       instagramHandle: "okinawah3",
       foundedYear: 1980, // okinawah3.wixsite.com/okih3/history: February 1980
