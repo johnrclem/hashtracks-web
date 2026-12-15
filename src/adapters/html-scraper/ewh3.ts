@@ -44,7 +44,7 @@ export function parseEwh3Title(title: string): {
   metro?: string;
   metroLines?: string;
 } | null {
-  const text = title.replaceAll(/\s+/g, " ").replace(/ [–—-] EWH3$/i, "").trim();
+  const text = title.replaceAll("*", "").replaceAll(/\s+/g, " ").replace(/ [–—-] EWH3$/i, "").trim();
   const head = /^EWH3 ?(?:#([\d.]+) ?:?)? ?/i.exec(text);
   if (!head || /^EWH3 Trash\b/i.test(text)) return null; // "Trash" is the write-up of a past run
   const rest = text.slice(head[0].length);
@@ -55,7 +55,7 @@ export function parseEwh3Title(title: string): {
   const trailName = rest.slice(0, found.index).replace(/[, ]+$/, "").replace(WEEKDAY_TAIL_RE, "").trim();
   if (!date || !trailName) return null;
 
-  const metroRaw = rest.slice(found.index + found[0].length).replace(/^[, ]+/, "").replaceAll("*", "");
+  const metroRaw = rest.slice(found.index + found[0].length).replace(/^[, ]+/, "");
   const metroMatch = /^([^(]+)\(([^)]+)\)$/.exec(metroRaw);
   const runNumber = head[1] ? Number.parseFloat(head[1]) : undefined;
   return {

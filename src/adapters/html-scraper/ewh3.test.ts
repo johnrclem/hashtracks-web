@@ -148,6 +148,7 @@ describe("live posts, December 2026 audit", () => {
     ["EWH3 #1355: Friendship Slip n Slide!, 30 July, 2026, Rosslyn Metro (Orange/Silver/Blue Line)", 1355, "Friendship Slip n Slide!", "2026-07-30", "Rosslyn Metro"],
     ["EWH3 #1499 New Year, Newd Me!, January 1, 2025, Waterfront Metro (Green Line)", 1499, "New Year, Newd Me!", "2025-01-01", "Waterfront Metro"],
     ["EWH3 #1504: The O’LimpDicks ‘26 Trialz Trail, February 5th, 2026,Foggy Bottom (*Blue/Orange/Silver*)", 1504, "The O’LimpDicks ‘26 Trialz Trail", "2026-02-05", "Foggy Bottom"],
+    ["EWH3 #1495: *(Wild) Turkey Day Trail*, November 27, 2025, Huntington Avenue (Yellow)", 1495, "(Wild) Turkey Day Trail", "2025-11-27", "Huntington Avenue"],
   ])("reads the title %j (#3692)", (title, runNumber, trailName, date, metro) => {
     expect(parseEwh3Title(title)).toMatchObject({ runNumber, trailName, date, metro });
   });
