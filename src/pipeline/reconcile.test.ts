@@ -1880,14 +1880,14 @@ describe("a listed row that calls its run off", () => {
     expect(bound.cancelledEventIds).toEqual([]);
   });
 
-  it("doesn't count a listed row for another date of the event", async () => {
+  it("doesn't count listed rows that are all for other dates than the event's", async () => {
     const day = "2026-11-14";
     vi.setSystemTime(new Date("2026-11-07T04:00:00Z"));
     mockEventFindMany.mockResolvedValueOnce([
       mockEvent("a", "kennel_1", day, { startTime: "10:00" }), mockEvent("b", "kennel_1", day, { startTime: "18:00" }),
     ] as never);
     const result = await reconcileStaleEvents("src_1", [row(day, { startTime: "18:00" })], 90, undefined, true, {
-      listedRuns: new Map([["a", ["2026-11-21"]]]),
+      listedRuns: new Map([["a", ["2026-11-21", "2026-11-28"]]]),
     });
     expect(result.cancelledEventIds).toEqual(["a"]);
   });
