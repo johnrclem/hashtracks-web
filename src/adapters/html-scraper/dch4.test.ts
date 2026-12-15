@@ -103,7 +103,7 @@ describe("parseDch4Body", () => {
 
   it("extracts hash cash", () => {
     const text = "Cost: $7\nHare: Someone";
-    expect(parseDch4Body(text).hashCash).toBe("$7");
+    expect(parseDch4Body(text).cost).toBe("$7");
   });
 
   it("extracts on-after", () => {
@@ -113,14 +113,16 @@ describe("parseDch4Body", () => {
 
   it("extracts runner and walker distances", () => {
     const text = "Runners less than 5mi first half\nWalkers about 3mi total";
-    expect(parseDch4Body(text).runnerDistance).toBe("5 mi");
-    expect(parseDch4Body(text).walkerDistance).toBe("3 mi");
+    expect(parseDch4Body(text).trailLength).toEqual({
+      trailLengthText: "Runners 5 miles, Walkers 3 miles",
+      trailLengthMinMiles: 3,
+      trailLengthMaxMiles: 5,
+    });
   });
 
   it("extracts approximate distances with tilde", () => {
     const text = "Runners ~4mi trail\nWalkers ~2.5mi trail";
-    expect(parseDch4Body(text).runnerDistance).toBe("4 mi");
-    expect(parseDch4Body(text).walkerDistance).toBe("2.5 mi");
+    expect(parseDch4Body(text).trailLength?.trailLengthText).toBe("Runners 4 miles, Walkers 2.5 miles");
   });
 
   // #1072: newer DCH4 posts use emoji-prefixed labels with `Hare(s):` form.
@@ -135,8 +137,93 @@ describe("parseDch4Body", () => {
     const parsed = parseDch4Body(text);
     expect(parsed.hares).toBe("No Child Left Behind and Princess Jizzmine");
     expect(parsed.location).toBe("Saints Row Brewing");
-    expect(parsed.hashCash).toBe("$7");
+    expect(parsed.cost).toBe("$7");
     expect(parsed.onAfter).toBe("Mayan Monkey");
+  });
+});
+
+describe("live posts, December 2026 audit", () => {
+  it("reads a title with the theme first, the date last and no time (#3541)", () => {
+    expect(
+      parseDch4Title("DCH4 Trail# 2309 – A trail with a tube job – DCH4 double header 5/23", new Date("2026-05-20T12:00:00Z")),
+    ).toEqual({
+      runNumber: 2309,
+      date: "2026-05-23",
+      startTime: undefined,
+      theme: "A trail with a tube job – DCH4 double header",
+    });
+  });
+
+  it.each(["NO DCH4 TRAIL 1/3/26", "No DCH4 Trail this week 6/27", "DCH4 trail cancelled this week 7/18", "DCH4 Drinking Practice 5/16 @ 1pm"])(
+    "still skips %j",
+    (title) => expect(parseDch4Title(title, new Date("2026-06-01T12:00:00Z"))).toBeNull(),
+  );
+
+  it("takes #2309's pack-away time and its start address over the area under Where", () => {
+    const body = parseDch4Body(
+      "Where:\nBare Bottom, WV\nWhen: sign in at 2:30, pack away at 3:00 pm\nCosts:\n$10 hash cash gets you beverages\nThe trail start location\n(1648 Patriots Way\nHarper’s Ferry WV)\nis about 30 minutes South",
+    );
+    expect(body).toMatchObject({
+      startTime: "15:00",
+      location: "1648 Patriots Way, Harper’s Ferry WV",
+      cost: "$10 hash cash gets you beverages",
+    });
+  });
+
+  it.each([
+    ["Start Location Details\nMDRF Grounds\n1821 Crownsville Road, Annapolis, MD 21401\nFor more info", "MDRF Grounds, 1821 Crownsville Road, Annapolis, MD 21401"],
+    ["Hare: Amazon\nMeet under 395 at M8 brewery\n1399 South Sharp Street, Baltimore City, MD 21230", "under 395 at M8 brewery, 1399 South Sharp Street, Baltimore City, MD 21230"],
+    ["📍 Start: Hollywood Playground, College Park\n4815 Hollywood Rd, College Park MD\n🕐 Meet: 1:45 PM", "Hollywood Playground, College Park, 4815 Hollywood Rd, College Park MD"],
+    ["📍 Start: Huntington Metro Station\n2501 Huntington Ave Alexandria VA\n⏰ Time: 2:30 gather", "Huntington Metro Station, 2501 Huntington Ave Alexandria VA"],
+    ["📍 location: piney orchard elementary parking lot.\n2641 Strawberry Lake Way, Odenton, MD 21113", "piney orchard elementary parking lot, 2641 Strawberry Lake Way, Odenton, MD 21113"],
+    ["Start: Crown beer and wine (303 Copley Pl, Gaithersburg, MD)\nA stroll in the park", "Crown beer and wine (303 Copley Pl, Gaithersburg, MD)"],
+  ])("joins the address on the next line: %j (#3542)", (text, location) => {
+    expect(parseDch4Body(text).location).toBe(location);
+  });
+
+  it("uses the post's own map link, inline or on the next line", () => {
+    expect(parseDch4Body("Start: 5318 Inverchapel Road, Springfield VA. https://maps.app.goo.gl/YFNp?g_st=ic")).toMatchObject({
+      location: "5318 Inverchapel Road, Springfield VA.",
+      mapUrl: "https://maps.app.goo.gl/YFNp?g_st=ic",
+    });
+    expect(parseDch4Body("Where: Elementary School\nhttps://maps.app.goo.gl/RvQ58").mapUrl).toBe("https://maps.app.goo.gl/RvQ58");
+  });
+
+  it("drops a doubled hare label and joins hares listed one per line (#3547)", () => {
+    expect(parseDch4Body("Hares: Hares: Princess Jizzmine, PITA").hares).toBe("Princess Jizzmine, PITA");
+    expect(parseDch4Body("Hares:\nFire Master Bumspringa\nChef CAT\nTrail: A-A.").hares).toBe("Fire Master Bumspringa, Chef CAT");
+  });
+
+  it("reads on-after with its address, and clears one still open", () => {
+    expect(parseDch4Body("🍺 on after: Mayan Monkey\n227 E Diamond Ave, Gaithersburg, MD 20877").onAfter).toBe(
+      "Mayan Monkey, 227 E Diamond Ave, Gaithersburg, MD 20877",
+    );
+    expect(parseDch4Body("On After: TBD").onAfter).toBeNull();
+    expect(parseDch4Body("Cost: $7").onAfter).toBeUndefined();
+  });
+
+  it.each([
+    ["🌿 Shiggy Level (out of 10): 1/5 both", 1, []],
+    ["Shiggy level: 5", 5, []],
+    ["🍃 shiggy, 2.69, minimal", 3, []],
+    ["Shiggy level: 3.69/10", null, ["Shiggy: 3.69/10"]],
+    ["🌿 Shiggy Level (out of 10): 7 for runners, 0 for walkers", null, ["Shiggy: 7 for runners, 0 for walkers"]],
+    ["🍃 Shiggy: TBA", null, []],
+    ["Cost: $7", undefined, []],
+  ])("reads shiggy from %j", (text, difficulty, notes) => {
+    expect(parseDch4Body(text)).toMatchObject({ notes });
+    expect(parseDch4Body(text).difficulty).toBe(difficulty);
+  });
+
+  it.each([
+    ["🏃 Runners — 3–4 miles, low shiggy.\n🚶 Walkers — 1–2 miles", "Runners 3–4 miles, Walkers 1–2 miles", 1, 4],
+    ["Runners – 3.69 miles, mostly pavement\nWalkers – 1.69, pavement", "Runners 3.69 miles, Walkers 1.69 miles", 1.69, 3.69],
+    ["🏃‍♀️ Distance (Runner/Walkers): 2 miles walkers // 4 miles runners", "2 miles walkers // 4 miles runners", 2, 4],
+    ["Distance: Walkers 2.5 Silly Miles\nRunners 4.69 Silly Miles", "Walkers 2.5 Silly Miles, Runners 4.69 Silly Miles", 2.5, 4.69],
+    ["Distance (Runner/Walkers): 1.8/2.6 mi runners, 1.5/1.0 mi walkers", "1.8/2.6 mi runners, 1.5/1.0 mi walkers", null, null],
+    ["👟 Distance: TBA", null, null, null],
+  ])("reads trail length from %j", (text, trailLengthText, trailLengthMinMiles, trailLengthMaxMiles) => {
+    expect(parseDch4Body(text).trailLength).toEqual({ trailLengthText, trailLengthMinMiles, trailLengthMaxMiles });
   });
 });
 

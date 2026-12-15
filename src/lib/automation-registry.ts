@@ -268,7 +268,7 @@ export const BLOCKED_LOOKBACK_HOURS = SKIPPY_MAX_AGE;
 const HANDOFF_MAX_OPEN_HOURS = 24;
 const WEEK_MS = 7 * 24 * HOUR_MS;
 /** The fixer and implementer are blocked, not down, once this many of their PRs wait on the owner. */
-const FIXER_BLOCKED_AT = 2;
+const FIXER_BLOCKED_AT = 4;
 const IMPLEMENTER_BLOCKED_AT = 2;
 /** Comments the server posts itself (the filer's recurrence note, the watchdog's own); not the fixer's work. */
 const SERVER_COMMENT_PREFIXES = [RECUR_COMMENT_PREFIX, OPS_MARKER_PREFIX];
@@ -331,7 +331,7 @@ const desktopSpecs: AutomationSpec[] = [
     id: "audit-fixer",
     label: "Audit fixer",
     host: "mac-mini",
-    cadence: "daily 10:30 (Mac mini, local time)",
+    cadence: "daily 10:30 and 19:30 (Mac mini, local time)",
     check: async (ctx) => {
       const github = requireGithub(ctx);
       const since = new Date(ctx.now.getTime() - 7 * 24 * HOUR_MS);

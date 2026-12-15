@@ -10,6 +10,7 @@
  * {@link GithubUnavailableError}: callers treat that as "couldn't check", never as "nothing there".
  * Every issue and comment it posts passes through `scrubSecrets` first: the repo is public.
  */
+import { ADAPTER_FIX_LABEL, AUDIT_FIX_BRANCH_PREFIX } from "@/lib/agent-pr-labels";
 import { scrubSecrets } from "@/lib/audit-redact";
 import { hasServerGithubCredential, requireServerGithubToken } from "@/lib/github-app";
 import { getValidatedRepo, GITHUB_API_ORIGIN, githubHeaders } from "@/lib/github-repo";
@@ -387,8 +388,6 @@ export function agentBotLogin(): string {
   return process.env.AGENT_BOT_LOGIN?.trim() || "hashtracks-agent[bot]";
 }
 
-/** The audit fixer's branch prefix. */
-export const AUDIT_FIX_BRANCH_PREFIX = "audit-fix/";
 /** Agent branches whose PRs carry the owner's `owner-approved` label (scorecard O11 latency). */
 export const OWNER_LABELLED_BRANCH_PREFIXES = [AUDIT_FIX_BRANCH_PREFIX, "onboarding/", "onboard/"];
 /** Branches the agents and interactive workstream sessions push from (write-gate's list plus `claude/`). */
@@ -420,13 +419,15 @@ export function numberList(rows: Array<{ number: number }>): string {
 const OWNER_APPROVED_LABEL = "owner-approved";
 /** Docs-only handoff PRs the research task merges itself. */
 const SELF_MERGED_LABEL = "onboarding-handoff";
+/** PRs an agent merges without the owner. */
+const AGENT_MERGED_LABELS: readonly string[] = [SELF_MERGED_LABEL, ADAPTER_FIX_LABEL];
 
 /**
- * An open pull request only the owner can move: not a draft, not yet approved, and not one the
- * research task merges itself. In this repo that covers agent PRs and every PR with a migration.
+ * An open pull request only the owner can move: not a draft, not yet approved, and not one an
+ * agent merges itself. In this repo that covers agent PRs and every PR with a migration.
  */
 export function isWaitingOnOwner(pr: GhPull): boolean {
-  return !pr.draft && !pr.labels.includes(OWNER_APPROVED_LABEL) && !pr.labels.includes(SELF_MERGED_LABEL);
+  return !pr.draft && !pr.labels.includes(OWNER_APPROVED_LABEL) && !AGENT_MERGED_LABELS.some((label) => pr.labels.includes(label));
 }
 
 /** A PR whose history backfill the owner applies by hand after it merges (docs/ops/system.md). */

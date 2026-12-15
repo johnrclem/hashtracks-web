@@ -253,13 +253,19 @@ describe("registry", () => {
       expect(blockedOnOwner).toBeUndefined();
     });
 
-    it("is blocked on the owner once 2 audit-fix PRs wait for approval", async () => {
+    it("is blocked on the owner once 4 audit-fix PRs wait for approval", async () => {
       const gh = github({});
-      const pulls = [pull(1, ["audit-fix"]), pull(4, ["audit-fix", "owner-approved"]), pull(5, ["audit-fix"], true)];
+      const pulls = [
+        ...[1, 2, 3].map((n) => pull(n, ["audit-fix"])),
+        pull(4, ["audit-fix", "owner-approved"]),
+        pull(5, ["audit-fix"], true),
+        // The gate passed this one without the owner: the fixer merges it.
+        pull(7, ["audit-fix", "write:adapter-fix"]),
+      ];
       expect((await spec("audit-fixer").check(ctx({ github: gh, pulls }))).blockedOnOwner).toBeUndefined();
       pulls.push(pull(6, ["audit-fix"]));
       expect((await spec("audit-fixer").check(ctx({ github: gh, pulls }))).blockedOnOwner).toBe(
-        "2 `audit-fix` PRs wait on the owner (#1, #6)",
+        "4 `audit-fix` PRs wait on the owner (#1, #2, #3, #6)",
       );
     });
 

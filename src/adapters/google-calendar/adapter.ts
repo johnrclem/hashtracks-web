@@ -128,6 +128,24 @@ export function extractRunNumber(
     : undefined;
 }
 
+/** {@link extractRunNumber} with the source's `notRunNumberPatterns` text left out. */
+function extractKennelRunNumber(
+  summary: string,
+  description: string | undefined,
+  { compiledRunNumberPatterns, compiledSummaryRunNumberPatterns, compiledNotRunNumberPatterns }: BuildRawEventFromGCalItemOptions,
+): number | null | undefined {
+  const withoutOtherNumbers = (text: string) =>
+    (compiledNotRunNumberPatterns ?? []).reduce((kept, re) => kept.replace(re, " "), text);
+  const ownSummary = withoutOtherNumbers(summary);
+  const runNumber = extractRunNumber(
+    ownSummary,
+    description && withoutOtherNumbers(description),
+    compiledRunNumberPatterns,
+    compiledSummaryRunNumberPatterns,
+  );
+  return runNumber === undefined && ownSummary !== summary ? null : runNumber;
+}
+
 /**
  * Unambiguous "the run is off this week" phrasing. Whole-word, and the set is
  * deliberately tight — "no run"/"no trail" were dropped because they over-match
@@ -513,6 +531,8 @@ const LOCATION_BARE_LABEL_RE = /(?:^|\n)[ \t]*(?:WHERE|LOCATION)[ \t]*:?[ \t]*\n
 // too often directions prose ("If you are coming to the run:"). Each
 // `(?:[ \t]*\n)` repetition must consume a `\n`, so the pattern stays linear.
 const LOCATION_BLOCK_RE = /(?:^|\n)[ \t]*(?:WHERE|LOCATION)[ \t]*:?[ \t]*\n(?:[ \t]*\n)*[ \t]*(\S.*)/im; // NOSONAR
+// #3564 DWH3: the label follows a finished sentence on the same line.
+const LOCATION_MIDLINE_LABEL_RE = /[.!?][ \t]+where[ \t]*:[ \t]*(\S[^\n]*)/i;
 // The label typed twice ("Where:\n\nWhere: Burger King").
 const REPEATED_LOCATION_LABEL_RE = /^(?:where|location)\s*:\s*/i;
 // #3401 "Starting at Denny park, 100 Dexter Ave N and making our way through a
@@ -884,7 +904,11 @@ export function extractLocationFromDescription(
   if (match && !match[1]?.trim()) match = null;
   if (!match?.[1]) match = LOCATION_BARE_LABEL_RE.exec(description);
   if (!match?.[1] && venueBelowBlankLines) match = LOCATION_BLOCK_RE.exec(description);
-  if (!match?.[1]) match = LOCATION_START_RE.exec(description) ?? LOCATION_START_BELOW_RE.exec(description);
+  if (!match?.[1]) {
+    match = LOCATION_START_RE.exec(description)
+      ?? LOCATION_START_BELOW_RE.exec(description)
+      ?? LOCATION_MIDLINE_LABEL_RE.exec(description);
+  }
   if (!match?.[1]) return undefined;
 
   let location = match[1].trim();
@@ -1157,6 +1181,7 @@ const COST_LABELS = new Set([
   "how much",
   "hash cash",
   "what is the cost",
+  "whatis the cost", // #3552 EPH3's template typo
   "cost",
   "price",
 ]);
@@ -1246,7 +1271,7 @@ export function extractInlineHareFromDescription(description: string): string | 
 const mapsUrl = googleMapsSearchUrl;
 
 /** Instruction phrases that indicate a GCal location field is direction text. */
-const NON_ADDRESS_INSTRUCTION_RE = /^(?:use the|check the|see the|see description|click|follow the|refer to|details in)/i;
+const NON_ADDRESS_INSTRUCTION_RE = /^(?:use the|check the|see the|see description|click\b|follow the|refer to|details in)/i;
 /** Single-word sibling labels — leak when `WHERE:` is left blank in a template
  *  (#1329 Flour City: `Where:\nWhen: 5:69` would otherwise capture "When: 5:69").
  *  `hare(?:s|\(s\))?` catches the plural / parenthesized variants
@@ -1306,9 +1331,27 @@ interface CalendarSourceConfig {
    * `defaultKennelTag` directly and never enter the pattern-matching branch.
    */
   strictKennelRouting?: boolean;
+  /**
+   * #3573 FCMH3: patterns read against the description once the title has named one
+   * kennel, keyed by that kennel. A run titled "Full Moon H3" whose description says
+   * "First Crack of the Moon Hash #338" is the sister kennel's.
+   */
+  descriptionKennelPatterns?: Record<string, KennelPattern[]>;
   skipPatterns?: string[];              // regex strings — skip events whose summary matches
   harePatterns?: string[];              // regex strings to extract hares from descriptions
+  /**
+   * Regexes for a sentence that names the hares with no label ("Bert and Meat hare a
+   * moon", #3571). `harePatterns` replaces the built-in label patterns; these are added
+   * after them and after the title's hare. Case-sensitive, so that `[A-Z]` can require a name.
+   */
+  proseHarePatterns?: string[];
   runNumberPatterns?: string[];         // regex strings to extract run numbers from descriptions
+  /**
+   * #3618 DIM: text whose number counts something other than the kennel's runs ("Iron
+   * Girth #2", "#398 1/2"). It is ignored when reading the run number, and a title left
+   * without one clears the stored number.
+   */
+  notRunNumberPatterns?: string[];
   /** #3522 LBH3: every description carries "Run: #2298", while a "#2" in the title
    *  counts something else ("Furry Run #2"). When true, a `runNumberPatterns` match in
    *  the description wins over the title's number. */
@@ -1658,6 +1701,21 @@ function resolveKennelTagFromSummary(
   return { kennelTags: [summary], useFullTitle: true, matchedPattern: false };
 }
 
+/** The title's kennel, or the sister kennel the description names (`descriptionKennelPatterns`). */
+function resolveKennelTags(
+  summary: string,
+  description: string | undefined,
+  sourceConfig: CalendarSourceConfig | null,
+  { compiledKennelPatterns, compiledDescriptionKennelPatterns }: BuildRawEventFromGCalItemOptions,
+): ReturnType<typeof resolveKennelTagFromSummary> {
+  const resolved = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns);
+  if (!resolved?.matchedPattern || resolved.kennelTags.length !== 1 || !description) return resolved;
+  const [tag] = resolved.kennelTags;
+  const patterns = sourceConfig?.descriptionKennelPatterns?.[tag];
+  const named = patterns ? matchConfigPatterns(description, patterns, compiledDescriptionKennelPatterns?.get(tag)) : [];
+  return named.length > 0 ? { ...resolved, kennelTags: named } : resolved;
+}
+
 /** Parse source.config into CalendarSourceConfig or null. */
 function parseCalendarSourceConfig(config: unknown): CalendarSourceConfig | null {
   return (config && typeof config === "object" && !Array.isArray(config))
@@ -1673,6 +1731,8 @@ export interface BuildRawEventFromGCalItemOptions {
   compiledHarePatterns?: RegExp[];
   compiledRunNumberPatterns?: RegExp[];
   compiledSummaryRunNumberPatterns?: RegExp[];
+  compiledNotRunNumberPatterns?: RegExp[];
+  compiledProseHarePatterns?: RegExp[];
   compiledSkipPatterns?: RegExp[];
   compiledTitleHarePatterns?: RegExp[];
   compiledTitleLocationPatterns?: RegExp[];
@@ -1680,6 +1740,7 @@ export interface BuildRawEventFromGCalItemOptions {
   /** Pre-compiled kennelPatterns. Production fetch path passes this so
    *  we don't re-compile every event; tests can omit. */
   compiledKennelPatterns?: CompiledKennelPattern[];
+  compiledDescriptionKennelPatterns?: Map<string, CompiledKennelPattern[]>;
   /** Lowercased iCalUID suppress list (#1708), precompiled once per fetch so
    *  the per-event check is an O(1) Set lookup instead of re-lowercasing the
    *  config array for every item. Tests can omit (falls back to sourceConfig). */
@@ -1729,7 +1790,7 @@ export function buildRawEventFromGCalItem(
   const {
     compiledHarePatterns,
     compiledRunNumberPatterns,
-    compiledSummaryRunNumberPatterns,
+    compiledProseHarePatterns,
     compiledSkipPatterns,
     compiledTitleHarePatterns,
     compiledTitleLocationPatterns,
@@ -1772,7 +1833,7 @@ export function buildRawEventFromGCalItem(
     // still drop here.
     const admitRunDescriptor =
       sourceConfig?.mergeAllDayRunDescriptor === true &&
-      typeof extractRunNumber(decodeEntities(item.summary)) === "number";
+      typeof extractKennelRunNumber(decodeEntities(item.summary), undefined, options) === "number";
     if (!admitRunDescriptor) return null;
   }
 
@@ -1804,7 +1865,7 @@ export function buildRawEventFromGCalItem(
   // when it was the kennel's only upcoming run. The retitled entry may have lost
   // its kennel and run number, but its link still names the run.
   if (isCancellationNotice(summary, rawDescription)) {
-    const kennelTags = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns)?.kennelTags ?? [];
+    const kennelTags = resolveKennelTags(summary, rawDescription, sourceConfig, options)?.kennelTags ?? [];
     cancelledRuns?.push({ date: dateISO, kennelTags, startTime, sourceUrl: item.htmlLink });
     return null;
   }
@@ -1858,7 +1919,10 @@ export function buildRawEventFromGCalItem(
     const answer = extractHares(rawDescription.replace(QUESTION_HARE_LABEL_RE, "$1: "), compiledHarePatterns);
     if (answer && looksLikeHareName(answer) && isNameList(answer)) hares = answer;
   }
-  const resolved = resolveKennelTagFromSummary(summary, sourceConfig, compiledKennelPatterns);
+  if (!hares && rawDescription && compiledProseHarePatterns?.length) {
+    hares = extractHares(rawDescription, compiledProseHarePatterns) ?? hares;
+  }
+  const resolved = resolveKennelTags(summary, rawDescription, sourceConfig, options);
   if (!resolved) return null;
   const { kennelTags, useFullTitle, matchedPattern } = resolved;
   // The first resolved tag is the primary kennel for routing/title fallback
@@ -2376,7 +2440,7 @@ export function buildRawEventFromGCalItem(
     : undefined;
   const runNumber = promotedRunNumber
     ?? labelledRunNumber
-    ?? extractRunNumber(summary, rawDescription, compiledRunNumberPatterns, compiledSummaryRunNumberPatterns);
+    ?? extractKennelRunNumber(summary, rawDescription, options);
 
   // #1426 — sport-domain title (e.g. "Lansing Crisis Rugby Game") with no
   // hash-confirming signal. Three signals override: runNumber, hares, or
@@ -2564,6 +2628,12 @@ export function compileSourceConfigPatterns(sourceConfig: CalendarSourceConfig |
     compiledSummaryRunNumberPatterns: sourceConfig?.summaryRunNumberPatterns?.length
       ? compilePatterns(sourceConfig.summaryRunNumberPatterns, "i")
       : undefined,
+    compiledNotRunNumberPatterns: sourceConfig?.notRunNumberPatterns?.length
+      ? compilePatterns(sourceConfig.notRunNumberPatterns, "gi")
+      : undefined,
+    compiledProseHarePatterns: sourceConfig?.proseHarePatterns?.length
+      ? compilePatterns(sourceConfig.proseHarePatterns, "m")
+      : undefined,
     compiledSkipPatterns: sourceConfig?.skipPatterns?.length
       ? compilePatterns(sourceConfig.skipPatterns, "i")
       : undefined,
@@ -2571,6 +2641,9 @@ export function compileSourceConfigPatterns(sourceConfig: CalendarSourceConfig |
     compiledTitleLocationPatterns: compileMaybeArray(sourceConfig?.titleLocationPattern, "i"),
     compiledTitleStripPatterns: sourceConfig?.titleStripPatterns?.length
       ? compilePatterns(sourceConfig.titleStripPatterns, "i")
+      : undefined,
+    compiledDescriptionKennelPatterns: sourceConfig?.descriptionKennelPatterns
+      ? new Map(Object.entries(sourceConfig.descriptionKennelPatterns).map(([tag, patterns]) => [tag, compileKennelPatterns(patterns)]))
       : undefined,
     compiledKennelPatterns: sourceConfig?.kennelPatterns?.length
       ? compileKennelPatterns(sourceConfig.kennelPatterns)
@@ -2769,8 +2842,8 @@ function isOpenSlotTitle(summary: string): boolean {
  * The title's run number, unless the title marks a date nobody has claimed.
  * Undefined means the entry is not a posted run, whatever else it holds.
  */
-function postedRunNumber(summary: string, summaryPatterns?: RegExp[]): number | undefined {
-  const runNumber = extractRunNumber(summary, undefined, undefined, summaryPatterns);
+function postedRunNumber(summary: string, options: BuildRawEventFromGCalItemOptions): number | undefined {
+  const runNumber = extractKennelRunNumber(summary, undefined, options);
   return typeof runNumber === "number" && !isOpenSlotTitle(summary) ? runNumber : undefined;
 }
 
@@ -2814,7 +2887,7 @@ function readSkippedAllDayRuns(
   for (const { item, orphanOverride } of skipped) {
     // The title rules out most entries before the cost of building one.
     const summary = decodeEntities(item.summary ?? "").trim();
-    const runNumber = postedRunNumber(summary, options.compiledSummaryRunNumberPatterns);
+    const runNumber = postedRunNumber(summary, options);
     if (runNumber === undefined) continue;
     let event: RawEventData | null;
     try {

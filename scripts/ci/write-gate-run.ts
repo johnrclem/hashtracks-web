@@ -227,6 +227,7 @@ async function main(): Promise<void> {
     author: pr.user,
     headPusher: parsePusher(pusher?.description),
     headRef: pr.head.ref,
+    labels: pr.labels.map((l) => l.name),
     sameRepo: pr.head.repo?.full_name === APPROVAL_REPO,
     files,
     approval,

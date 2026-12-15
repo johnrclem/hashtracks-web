@@ -333,6 +333,12 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Full Moon",
       instagramHandle: "bostonh3",
       twitterHandle: "bostonhash",
+      // #3504: year and founder: Half-Mind #283; time and fee: the 2026 calendar entries.
+      website: "https://www.bostonhash.com/about/kennels",
+      foundedYear: 2002,
+      founder: "theJizzMoppa",
+      hashCash: "$5",
+      scheduleTime: "6:30 PM",
       description: "Boston Moon (BMH3) runs once a month on or around the full moon — or some other time of the month. Wear a cranium cover to avoid moon burn!",
     },
     {
@@ -545,7 +551,10 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "H3HornEH3@aol.com",
       hashCash: "$5",
       scheduleFrequency: "Monthly", scheduleNotes: "Evenings near the full moon",
-      description: "Monthly hash near the full moon (est. 1987). Day of week varies with the lunar cycle.",
+      // #3576: Half-Mind #251.
+      founder: "Cable 'Downwind' Spence (co-founders E 'Horn-E' Foertsch, Vince 'Cosmo' Orazatti)",
+      parentKennelCode: "ch3",
+      description: "Monthly hash near the full moon (est. 1987). Day of week varies with the lunar cycle. Prelaid A-to-A trails of about 4–5 miles from local pubs, with a small mixed pack; visitors welcome.",
     },
     {
       kennelCode: "fcmh3", shortName: "FCMH3", fullName: "First Crack of the Moon Hash House Harriers", region: "Chicago, IL",
@@ -626,6 +635,14 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "https://www.ewh3.com/wp-content/uploads/2018/01/EWH3_logo-No-Background.png",
       scheduleDayOfWeek: "Thursday", scheduleTime: "6:45 PM", scheduleFrequency: "Weekly",
       discordUrl: "https://tinyurl.com/ewh3discord",
+      // #3695: ewh3.com/join-us, its footer and trail posts; founder and parent: Half-Mind #169.
+      contactEmail: "ewh3info@gmail.com",
+      mailingListUrl: "https://groups.google.com/g/everydayiswednesday",
+      hashCash: "$10",
+      founder: "JAGQueen (co-founder Transparent D)",
+      parentKennelCode: "wh4",
+      signatureEvent: "WIE Weekend (spring)",
+      walkersWelcome: true,
       description: "Weekly Thursday evening hash in DC. One of the largest and most active DC kennels (est. 1999).",
     },
     {
@@ -659,12 +676,20 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "dch4", shortName: "DCH4", fullName: "DC Harriettes and Harriers Hash House", region: "Washington, DC",
-      website: "https://dch4.org", foundedYear: 1978,
+      website: "http://www.dch4.org", foundedYear: 1978, // NOSONAR — HTTPS fails certificate verification; HTTP is the reachable surface (#3545)
       logoUrl: "/kennel-logos/dch4.png",
       facebookUrl: "https://www.facebook.com/groups/dch4hashhouse",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "2:00 PM daylight, 3:00 PM standard time",
-      description: "Weekly Saturday afternoon hash. First co-ed kennel in DC (est. 1978). 2299+ trails.",
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=4,5,6,7,8,9", startTime: "15:00", label: "Summer", validFrom: "04-01", validUntil: "09-30", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3", startTime: "14:00", label: "Winter", validFrom: "10-01", validUntil: "03-31", displayOrder: 1 },
+      ],
+      scheduleNotes: "About 3:00 PM April to September, 2:00 PM in winter",
+      // #3545, #3543: dch4.org posts and history page; email: Hash Rego event page. https://dch4.org serves a certificate for another host.
+      contactEmail: "dch4hashhouse@gmail.com",
+      hashCash: "$7",
+      founder: "Naoe Hiruta",
+      description: "Weekly Saturday afternoon hash in the Washington, DC area. Founded in 1978 as a female-only kennel; co-ed since the early 1980s.",
     },
     {
       kennelCode: "wh4", shortName: "White House H3", fullName: "White House Hash House Harriers", region: "Washington, DC",
@@ -805,6 +830,9 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU", anchorDate: "2026-06-07", startTime: "13:00" }],
       hashCash: "$6",
       foundedYear: 1979,
+      // #3466: Half-Mind #105 (verified 2026-10-17).
+      founder: "Dave Davis (co-founder Bob 'Old English' English)",
+      parentKennelCode: "motherh3",
       description: "One of the longest-running active hashes in the U.S., founded in 1979 (originally as the Alamo H3). Biweekly Sunday afternoon runs through East Bay open-space and parks, usually live trails, with circle and on-on-on at a nearby pub afterwards.",
     },
     {
@@ -1001,7 +1029,13 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "clh3-sd", shortName: "CLH3", fullName: "California Larrikins Hash House Harriers", region: "San Diego, CA",
       scheduleDayOfWeek: "Monday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
-      hashCash: "$5", description: "San Diego weekly Monday evening hash.",
+      // #3509: sdh3.com/clh3 and its intro page; year, founder and parent: Half-Mind #103.
+      website: "https://sdh3.com/clh3/",
+      foundedYear: 1980,
+      contactEmail: "clh3@sdh3.com",
+      founder: "Mark 'Gnog Gnog' Carass (co-founder Bob 'Dogfish' Fenner)",
+      parentKennelCode: "sdh3",
+      hashCash: "$5", description: "San Diego's weekly Monday evening hash, with starts all over the city. Meet at 6:15 PM, hares off at 6:30. Trails run 2–5 miles, usually with Turkey and Eagle options and a beer check about halfway, and normally end at a bar.",
       latitude: 32.72, longitude: -117.16,
     },
     {
@@ -1225,6 +1259,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Monday", scheduleTime: "19:30", scheduleFrequency: "Biweekly",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", anchorDate: "2026-11-09", startTime: "19:30" }],
       foundedYear: 1986, hashCash: "€2",
+      // #3473: Half-Mind #1023. Parent hash Athlone H3 is not in HashTracks.
+      founder: "Tom Balzer (co-founder Kevin 'OGM' Lynch)",
       description: "Ireland's longest-running hash, founded in 1986. Runs every other Monday at 19:30 from a pub in the Dublin area; the Mondays in between belong to its sister series, I ♥ Monday.",
       latitude: 53.3498, longitude: -6.2603,
     },
@@ -1261,9 +1297,11 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.edinburghh3.com",
       logoUrl: "https://www.edinburghh3.com/uploads/9/2/5/2/9252544/6294829_orig.jpg",
       facebookUrl: "https://www.facebook.com/groups/1343234319067769/",
-      contactEmail: "EH3Brewer@aol.com",
       foundedYear: 1981,
       scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM", scheduleFrequency: "Weekly",
+      // #3653: the club's founders page; parent: Half-Mind #1131. The old address was a former On Sec's.
+      founder: "Willie Coupar (co-founders Alan Thomson, Susan Thomson, Sara Vye, Ken McGukin)",
+      parentKennelCode: "surrey-h3",
       description: "Non-competitive fun-running club of around 100 members. Different location every Sunday at 11am within roughly a 40-mile radius of Edinburgh; runs are usually around 8km and followed by a pub lunch. Founded February 1981 by Willie Coupar (Surrey H3); hosted the Commonwealth Hash in 1986 and UK Nash Hashes in 1989 and 2009.",
       latitude: 55.95, longitude: -3.19,
     },
@@ -1593,7 +1631,12 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "dst-h3", shortName: "DST", fullName: "DST Hash House Harriers", region: "Stuttgart", country: "Germany",
       website: "https://www.stuttgarthash.de",
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
-      description: "Stuttgart weekly Tuesday evening hash.",
+      // #3516: stuttgarthash.de/history.html; fee: dsth3.gotothehash.net; the mailing list serves all Stuttgart kennels.
+      foundedYear: 2009,
+      founder: "Ed 'Hazukashii' Howell",
+      hashCash: "Free (bring your own drinks and snacks)",
+      mailingListUrl: "https://groups.io/g/stuttgarthash",
+      description: "Stuttgart's weekly Tuesday evening hash: free and no-frills, so bring your own drinks and snacks. Founded in 2009 to run on Wednesdays, it moved to Tuesdays by popular demand.",
       latitude: 48.78, longitude: 9.18,
     },
     {
@@ -2088,7 +2131,11 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/carolinatrashH3/",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly", scheduleTime: "1:00 PM",
       hashCash: "$7", foundedYear: 1984,
-      description: "Weekly Sunday runs in the Fayetteville area since 1984.",
+      // #3631: ctrh3.com; founders and parent: Half-Mind #322.
+      website: "https://www.ctrh3.com",
+      founder: "Byron 'Hoot' Hooten & Terry 'Bush Whacker' Brady",
+      parentKennelCode: "lrh3",
+      description: "Weekly Sunday runs in the Fayetteville area since 1984. The kennel calls itself \"the shiggiest, most rowdy kennel on the Eastern Seaboard\".",
       latitude: 35.05, longitude: -78.88,
     },
     // ===== TEXAS =====
@@ -2248,6 +2295,10 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Weekly",
       scheduleNotes: "Seasonal: Fridays 6:30 PM (summer) / Sundays 3:30 PM (winter). $5 trail fee.",
       hashCash: "$5",
+      // #3603: Half-Mind #455; gotothehash.net agrees on 1987.
+      foundedYear: 1987,
+      founder: "Robert 'Captain Naked' Holden (co-founders John 'Puke' Smith II, Barry 'Dr. Pocket Rocket' Jarvis)",
+      parentKennelCode: "h4-tx",
       description: "Weekly runs in San Antonio. Schedule switches seasonally between Friday evenings and Sunday afternoons.",
       latitude: 29.42, longitude: -98.49,
     },
@@ -2257,8 +2308,16 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.elpasohash.com/",
       logoUrl: "https://storage.googleapis.com/wzukusers/user-32922669/images/5acbc8ff2ded2cWgAgB9/STAR_d200.jpg",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly",
-      scheduleNotes: "Every Sunday and on other special occasions. The hareline should be checked for start times and locations as they may change.",
+      scheduleNotes: "Sundays at 3:00 PM in summer and 2:00 PM in winter. Full moon runs usually start at 7:00 PM on the day of the full moon. Check the hareline, as times and places may change.",
       foundedYear: 1987,
+      // #3556: elpasohash.com home page; start times: the 2026 calendar entries.
+      contactEmail: "elpasohash@gmail.com",
+      hashCash: "$7 (first-timers free)",
+      founder: "Little John",
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=3,4,5,6,7,8,9,10", startTime: "15:00", label: "Summer", validFrom: "03-01", validUntil: "10-31", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=11,12,1,2", startTime: "14:00", label: "Winter", validFrom: "11-01", validUntil: "02-29", displayOrder: 1 },
+      ],
       description: "El Paso's weekly Sunday hash, on-on since 1987.",
       latitude: 31.76, longitude: -106.49,
     },
@@ -2773,6 +2832,9 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "cvh3", shortName: "CVH3", fullName: "Chattahoochee Valley Hash House Harriers", region: "Columbus, GA",
       foundedYear: 2000,
       scheduleDayOfWeek: "Saturday", scheduleTime: "11:00 AM", scheduleFrequency: "Biweekly",
+      // #3565: founder: Half-Mind #15; email: Hash Rego kennel page. Parent hash Yong-San H3 is not in HashTracks.
+      contactEmail: "ChattValleyHash@yahoo.com",
+      founder: "Gwen 'Seaman Shower' Pedigo (co-founders Bloody Mary, Astroglide)",
       description: "Alternate Saturday morning runs in the Columbus/Chattahoochee Valley area.",
     },
     // --- Rome ---
@@ -2843,7 +2905,12 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=MONTHLY;BYDAY=1SU;BYMONTH=1,2,3,10,11,12", startTime: "15:00", label: "Winter (Oct–Mar)", validFrom: "10-01", validUntil: "03-31", displayOrder: 2 },
         { rrule: "FREQ=MONTHLY;BYDAY=3SU;BYMONTH=1,2,3,10,11,12", startTime: "15:00", label: "Winter (Oct–Mar)", validFrom: "10-01", validUntil: "03-31", displayOrder: 3 },
       ],
-      description: "Oldest kennel in South Carolina (1986). 1st & 3rd Sunday runs in Columbia. 21+ only.",
+      // #3585: the kennel's Google site and pedigree document; parent: Half-Mind #415.
+      website: "https://sites.google.com/site/columbianhhh/",
+      contactEmail: "ch3hashflash@gmail.com",
+      founder: "Debra 'Hash Harlot' Stakes & Clay 'Slippery Seaman' Kelley",
+      parentKennelCode: "samurai-h3",
+      description: "Oldest kennel in South Carolina (1986). 1st & 3rd Sunday runs in Columbia. Under-21s need to bring a parent or legal guardian.",
     },
     {
       kennelCode: "sech3", shortName: "SecH3", fullName: "Secession Hash House Harriers", region: "Columbia, SC",
@@ -2948,8 +3015,12 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "https://static.wixstatic.com/media/41b903_88e1a6c8e948448aabd92264ef3add56~mv2.jpg",
       facebookUrl: "https://www.facebook.com/share/g/MQZCtzzVQChFkXSY/",
       instagramHandle: "dwh3_pnw",
-      scheduleDayOfWeek: "Sunday", scheduleTime: "12:00 PM", scheduleFrequency: "Monthly",
+      scheduleDayOfWeek: "Sunday", scheduleTime: "1:00 PM", scheduleFrequency: "Monthly",
       foundedYear: 2001,
+      // #3563: the kennel calendar (2026 and 2027 entries).
+      hashCash: "$5–$10",
+      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=3SU", startTime: "13:00" }],
+      scheduleNotes: "Meet from about noon, hares off around 1:00 PM.",
       description: "Portland's monthly Sunday afternoon hash. Founded 2001 in Lake Oswego. Female-oriented kennel, wankers welcome on analversaries.",
       latitude: 45.52, longitude: -122.68,
     },
@@ -3289,6 +3360,10 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1999,
       scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Every other Monday during DST; hibernates in winter.",
+      // #3621: fee: calendar entries and Half-Mind #154; founders: Half-Mind #154.
+      hashCash: "Free (BYOB)",
+      founder: "Crack Climber (co-founder Pee Wee)",
+      parentKennelCode: "pph4",
       description: "Damn It's Monday — a Colorado Springs hash created in 1999 by P2H4's Crack Climber as a summertime offshoot of Pikes Peak H4. Hibernates each winter and returns annually during Daylight Savings Time, hashing every other Monday at 6:00 PM. Trails tend toward the longer and more challenging end of the P2H4 family.",
       latitude: 38.83, longitude: -104.82,
     },
@@ -3907,6 +3982,10 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Friday", scheduleTime: "7:30 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "2nd and 4th Fridays",
       hashCash: "¥1,000", foundedYear: 2004,
+      // #3678: f3h3.net (founder, GM); gotothehash.net (founder, parent).
+      founder: "John 'Old Sock' Antweiler",
+      gm: "Grand Canyon",
+      parentKennelCode: "tokyo-h3",
       description: "Tokyo biweekly Friday evening hash running on the 2nd and 4th Fridays. A-to-A trails, 7-8 km, starting near central Tokyo train stations.",
       latitude: 35.68, longitude: 139.77,
     },
@@ -4443,9 +4522,14 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/500981696677688/",
       instagramHandle: "copenhagenh3",
       scheduleFrequency: "Monthly",
-      scheduleNotes: "Full moon Fridays",
+      scheduleNotes: "Friday closest to the full moon",
       foundedYear: 1995,
-      description: "Copenhagen's full-moon Friday night hash.",
+      // #3499: ch4.dk and ch4.dk/wtf; founder and parent: Half-Mind #989.
+      contactEmail: "codpiece@ch4.dk",
+      founder: "Morten 'Pretty Boy' Bromose",
+      parentKennelCode: "ch3-dk",
+      scheduleTime: "8:00 PM",
+      description: "Copenhagen's full-moon hash: Friday evening pub crawls in the Copenhagen area.",
       latitude: 55.68, longitude: 12.57,
     },
     {
@@ -4643,7 +4727,13 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Friday", scheduleFrequency: "Monthly",
       scheduleNotes: "Friday closest to full moon",
       foundedYear: 1993,
-      description: "Edmonton's monthly full-moon hash. Friday closest to the full moon at 7pm. Also runs eclipse events.",
+      // #3489: founder, parent and fee: Half-Mind #1233; time, sporadic runs, hare contact: eh3.org/efmh3.
+      founder: "Bruce 'Meatless' Thomas (co-founder John 'Splash & Dash' Cosco)",
+      parentKennelCode: "eh3-ab",
+      hashCash: "Free (pay as you go)",
+      hareRaiser: "Dr. Diddle",
+      scheduleTime: "7:00 PM",
+      description: "Edmonton's full-moon hash, on the Friday closest to the full moon at 7pm. Runs are sporadic: one only happens when a hare steps up. Also runs during eclipses.",
       latitude: 53.55, longitude: -113.49,
     },
     {
@@ -5608,9 +5698,13 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "crh3", shortName: "Chiang Rai H3", fullName: "Chiang Rai Hash House Harriers",
       region: "Chiang Rai", country: "Thailand",
       website: "https://chiangraihhh.blogspot.com",
-      hashCash: "200 baht (drinkers) / 100 baht (non)",
+      hashCash: "Usually 100 baht; 250 baht when food and drinks are included",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly",
       scheduleNotes: "Monthly 3rd Saturday runs. Trail announcements on chiangraihhh.blogspot.com with run number and details.",
+      // #3687: the blog: /p/our-history.html, the "When and Where" box, and the 2026 run posts.
+      facebookUrl: "https://www.facebook.com/ChiangRaiHHH/",
+      foundedYear: 2003,
+      founder: "Brain Health",
       description: "Chiang Rai's monthly hash in northern Thailand. Blog posts chronicle each run with emojis, freeform details, and run number in titles like 'CRH3#220'.",
       latitude: 19.91, longitude: 99.83,
     },
@@ -7268,9 +7362,11 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1980, // okinawah3.wixsite.com/okih3/history: February 1980
       founder: "Dal \"Jock\" Trader", // same history page
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Saturdays at 1pm (2pm in summer), with extra trails on other days posted as they come.",
+      scheduleNotes: "Saturdays at 1pm (2pm in summer), 18 and over. Also a monthly Family Trail at noon and a monthly Full Moon Trail at 7pm on the Friday nearest the full moon.",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "13:00" }],
       walkersWelcome: true,
+      // #3665: site footer (email) and /calendar-and-events.
+      contactEmail: "okinawah3.webmaster@gmail.com",
       description:
         "Okinawa Hash House Harriers has been laying trail on Okinawa Island, Japan, since February 1980. " +
         "The main hash runs every Saturday afternoon, with trails of 2–5 miles for runners and walkers. First trail free.",
