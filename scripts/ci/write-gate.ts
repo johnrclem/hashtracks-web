@@ -37,7 +37,7 @@ export const DEFAULT_AGENT_BOT_LOGIN = "hashtracks-agent[bot]";
  * Branch prefixes the scheduled tasks push under (docs/ops/system.md#branch-prefixes; a test
  * keeps them equal). A branch under one of these is an agent's, whoever pushed it.
  */
-export const AGENT_BRANCH_PREFIXES = ["audit-fix/", "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"] as const;
+export const AGENT_BRANCH_PREFIXES = [AUDIT_FIX_BRANCH_PREFIX, "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"] as const;
 
 /** Files the onboarding research task may change without the owner (the bot's data-only path). */
 const ONBOARDING_DATA_DIR = "docs/kennel-onboarding/";
@@ -64,19 +64,19 @@ export function isOnboardingData(path: string): boolean {
   return path.startsWith(`${ONBOARDING_DATA_DIR}handoffs/`) || ONBOARDING_DATA_FILES.has(path);
 }
 
-const SITE_ADAPTER_DIR = "src/adapters/html-scraper/";
 const SITE_ADAPTER_RE = /^src\/adapters\/html-scraper\/([a-z0-9-]+)\.ts$/;
 
 /**
- * Exactly one existing site adapter and its own test: `x.ts` modified, `x.test.ts` modified or added.
+ * Exactly one existing site adapter that no other site shares, and its own test: `x.ts` modified,
+ * `x.test.ts` modified or added.
  */
 export function isOneSiteAdapterFix(files: readonly ChangedFile[]): boolean {
   if (files.length !== 2) return false;
-  const name = files.map((f) => SITE_ADAPTER_RE.exec(f.filename)?.[1]).find((n) => n !== undefined);
-  if (name === undefined || SHARED_SITE_ADAPTERS.has(name)) return false;
-  const statusOf = (filename: string) => files.find((f) => f.filename === filename)?.status;
-  const testStatus = statusOf(`${SITE_ADAPTER_DIR}${name}.test.ts`);
-  return statusOf(`${SITE_ADAPTER_DIR}${name}.ts`) === "modified" && (testStatus === "modified" || testStatus === "added");
+  const adapter = files.find((f) => SITE_ADAPTER_RE.test(f.filename));
+  if (adapter?.status !== "modified") return false;
+  const name = SITE_ADAPTER_RE.exec(adapter.filename)?.[1] ?? "";
+  const test = files.find((f) => f.filename === adapter.filename.replace(/\.ts$/, ".test.ts"));
+  return !SHARED_SITE_ADAPTERS.has(name) && (test?.status === "modified" || test?.status === "added");
 }
 
 /** Workflow definitions, and the local actions they can run. */

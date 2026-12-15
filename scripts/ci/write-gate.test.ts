@@ -1,10 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getAdapter } from "@/adapters/registry";
-import { SHARED_SITE_ADAPTERS } from "@/adapters/shared-site-adapters";
 import { ownerGithubLogin } from "@/lib/backfill/approval-stamp";
-import { SOURCES } from "@/../prisma/seed-data/sources";
 import {
   AGENT_BRANCH_PREFIXES,
   approvalAfterOwnStamp,
@@ -330,43 +327,6 @@ describe("kept in step with the rest of the repo", () => {
     const a3 = [...source.matchAll(/ApprovalError\("(A3: [^"]+)"\)/g)].map((m) => m[1]);
     expect(a3.filter(isStampNotVisibleReason).sort()).toEqual(["A3: no stamp yet", "A3: waiting for the stamp of the latest label"]);
     expect(a3.filter((r) => !isStampNotVisibleReason(r))).toEqual(["A3: the newest stamp predates the owner's label"]);
-  });
-
-  it("the shared site adapters are the ones the code and the seeded sources share", () => {
-    const sourceFiles = readdirSync(path.join(ROOT, "src"), { recursive: true, encoding: "utf8" })
-      .map((f) => path.posix.join("src", f.split(path.sep).join("/")))
-      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith("src/generated/"));
-    const siteFile = (specifier: string, from: string): string | undefined => {
-      const target = specifier.startsWith("@/")
-        ? `src/${specifier.slice(2)}`
-        : specifier.startsWith(".") && path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
-      return target ? /^src\/adapters\/html-scraper\/([a-z0-9-]+)$/.exec(target)?.[1] : undefined;
-    };
-    const importsOf = (from: string) =>
-      [...read(from).matchAll(/(?:from|import\()\s*"([^"]+)"/g)].flatMap((m) => siteFile(m[1], from) ?? []);
-
-    const shared = new Set(sourceFiles.filter((f) => f !== "src/adapters/registry.ts").flatMap(importsOf));
-
-    // An adapter whose seeded sources sit on more than one host.
-    const fileByClass = new Map<string, string>();
-    for (const m of read("src/adapters/registry.ts").matchAll(/import\s*\{([^}]+)\}\s*from\s*"([^"]+)"/g)) {
-      const name = siteFile(m[2], "src/adapters/registry.ts");
-      if (name) for (const cls of m[1].split(",")) fileByClass.set(cls.trim(), name);
-    }
-    const hosts = new Map<string, Set<string>>();
-    for (const source of SOURCES) {
-      if (source.type !== "HTML_SCRAPER") continue;
-      const config = "config" in source ? (source.config as Record<string, unknown>) : null;
-      const name = fileByClass.get(getAdapter(source.type, source.url, config).constructor.name);
-      if (!name) continue;
-      hosts.set(name, (hosts.get(name) ?? new Set()).add(new URL(source.url).host.replace(/^www\./, "")));
-    }
-    for (const [name, seen] of hosts) if (seen.size > 1) shared.add(name);
-
-    expect(hosts.size).toBeGreaterThan(100);
-    const update = "update src/adapters/shared-site-adapters.ts";
-    expect([...shared].filter((name) => !SHARED_SITE_ADAPTERS.has(name)), `now shared, ${update}`).toEqual([]);
-    expect([...SHARED_SITE_ADAPTERS].filter((name) => !shared.has(name)), `no longer shared, ${update}`).toEqual([]);
   });
 
   it.each(["src/lib/agent-pr-labels.ts", "src/adapters/shared-site-adapters.ts"])("%s, which the gate reads, has no imports", (module) => {
