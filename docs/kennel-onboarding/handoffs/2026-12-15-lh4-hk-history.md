@@ -8,8 +8,10 @@
 > 4. `eval "$(fnm env)" && fnm use 24 && npx tsc --noEmit && npm run lint && npm test`.
 > 5. Dry-run the loader. Expect `Total parsed: 121`, range 2002-05-28 → 2024-07-30, 0 skipped.
 > 6. Query prod read-only for `lh4-hk` events before 2026-12-01. Expect none. **DO NOT apply or seed.**
-> 7. Open the PR with the dry-run output and the apply command (`BACKFILL_APPLY=1`), label `backfill-pending`.
-> 8. **After the owner applies:** check `created` is about 121 and `blocked=0`, then spot-check https://www.hashtracks.xyz/kennels/hong-kong-ladies-h4. The oldest run should be #1620 on 2002-05-28.
+> 7. **Check geocoding before asking the owner to apply.** Locations are free text. Geocode them the way merge does and confirm they land in Hong Kong. The riskiest are "Disneyland", "Prince Edward", "Aberdeen Boat Club", "Aberdeen Country Park", "Happy Valley", "Discovery Bay" and "Gold Coast shopping complex". Add ", Hong Kong" to any that don't.
+> 8. ⚠️ **Check titles.** The live adapter writes "Ladies H4 Run #N", and the lettered rows copy that. Numbered rows leave `title` undefined, so merge writes its own default. If the two look different on the page, set "Ladies H4 Run #N" on the untitled numbered rows.
+> 9. Open the PR with the dry-run output and the apply command (`BACKFILL_APPLY=1`), label `backfill-pending`.
+> 10. **After the owner applies:** check `created` is about 121 and `blocked=0`, then spot-check https://www.hashtracks.xyz/kennels/hong-kong-ladies-h4. The oldest run should be #1620 on 2002-05-28.
 >
 > **Smaller options, if the owner prefers.** Say in the PR which one you shipped, and change the row count in the loader.
 > - Tiers A + B only (84 rows): drop the rows marked C in the table below.
@@ -31,7 +33,7 @@
   - `/nextrun`: one flyer **image**, read by eye: `Tsim Sha Tsui East`, `30 Jul 24`, `#2773`, `Hare: Frankie`, `Middle Rd Children's Playground`, `Time: Wimps 18.45 / Rambo's 19.00`.
   - `/hareline`: forward runs only, #2897 to #2912 on 2026-12-15. No archive.
 - **Former site** `hkladieshash.com`, now NXDOMAIN. The Wayback CDX index lists 109 HTML captures from 2002 to mid-2012. I fetched all but one (`GMs Page.htm`, 404) as raw bytes with `https://web.archive.org/web/<ts>id_/<url>`.
-  - **It is the same kennel.** Its title is "LADIES OF THE HONG KONG HASH HOUSE HARRIERS" and it uses the same LH4 name and Tuesday runs. Names on the current site's GM Hall of Fame (Mabel Stratton, Ruth Hunt) run through the newsletters.
+  - **It is the same kennel.** Its title is "LADIES OF THE HONG KONG HASH HOUSE HARRIERS", and it uses the same LH4 name and Tuesday runs. The numbering carries on too: #1985 on 23 Jun 2009 (old domain) to #2563 on 14 Jul 2020 (current site) is 578 numbers in 577 weeks.
   - Header lines, verbatim: `RUN 1628 - 9 July 2002`, `Run No. 1758` / `4Jan2005`, `Run 1893 7 Aug. 2007 Hares: Chas & Linda`, `RUN No. 1961 20 Jan 09 HARES : Maggie & May`.
   - The 2002–2006 home pages are only redirects (`<meta http-equiv="refresh" … pages/854608/index.htm>`). The content is in the `/page8546xx.htm` and `/pages/8546xx/` captures.
 - Captures from 2010 to 2012 hold no run text. By 2019 the domain served an unrelated Chinese directory page.
@@ -39,19 +41,18 @@
 | Field | n filled / 121 | Notes |
 |---|---|---|
 | `runNumber` | 114 | 7 runs had letters or unclear numbers (below) |
-| `hares` | 81 | tiers A and B only. Surnames dropped ("Mike Brown" → "Mike") |
-| `location` | 75 | start area from the header, announcement or write-up; short place names |
+| `hares` | 81 | tiers A and B only. Surnames dropped |
+| `location` | 73 | start area from the header, announcement or write-up; short place names |
 | `title` | 16 | only where the newsletter names the run; the rest stay undefined |
-| `startTime` | 15 | **only where a newsletter or flyer states one** |
+| `startTime` | 14 | **only where a newsletter or flyer states one** |
 | coords / `locationUrl` / `cost` / `endTime` / `description` | 0 | not loaded |
 
 - **Don't fill `startTime` with the adapter's 18:45 default.** Issue #3321 is still open on whether this kennel starts at 18:45 or 19:00. For #2773 the row uses 18:45, the walkers' start.
-- **Locations are free text** ("Mui Wo", "Deepwater Bay car park"). Check that a few geocode inside Hong Kong.
 
 ## Tiering (how dates were decided)
 - **A, dated (60):** a write-up, photo album or flyer with its own date, or a dated announcement captured on or after the run day. An announcement shows the run was scheduled, not that it happened; these are marked in the table.
 - **B, undated write-up (24):** the write-up proves the run happened but its header has no date. The date is the weekly Tuesday slot, and dated runs on both sides agree with it exactly.
-- **C, planned (37):** only a hareline or an advance announcement. Loaded because the weekly count lands exactly on the next dated run. **Planned hares and venues are left out.** The weakest are #1634–#1645: the next dated run is 10 months later.
+- **C, planned (37):** only a hareline or an advance announcement. Loaded because the weekly count lands exactly on the next dated run. The exceptions are #1621 and #1622, which follow dated #1620 by one and two weeks; the numbering jumped soon after. **Planned hares and venues are left out.** The weakest are #1634–#1645: the next dated run is almost a year later.
 
 All 121 dates are different Tuesdays and the run numbers only go up. No run was added just because it fits the sequence: every row appears in a capture.
 
@@ -59,7 +60,7 @@ Between consecutive numbered rows, weeks and numbers match everywhere except:
 
 | From | To | Weeks | Numbers | Why |
 |---|---|---|---|---|
-| #1622 (11 Jun 2002) | #1626 (25 Jun 2002) | 2 | 4 | the club's numbering jumped in June 2002 |
+| #1622 (11 Jun 2002) | #1626 (25 Jun 2002) | 2 | 4 | the hareline goes from #1623 (18 Jun) to #1626 (25 Jun) |
 | #1941 (8 Jul 2008) | #1959 (18 Nov 2008) | 19 | 18 | one week missing; no captures in between |
 | #1959 (18 Nov 2008) | #1960 (13 Jan 2009) | 8 | 1 | the seven lettered runs |
 | #1963 (3 Feb 2009) | #1983 (9 Jun 2009) | 18 | 20 | numbering jumped; no captures in between |
@@ -78,7 +79,7 @@ Between consecutive numbered rows, weeks and numbers match everywhere except:
 | `#2020 ~ #2025`, `August 2023` (photo album) | numbering typo, and no date for each run |
 | `08Feb ~ Peng Chau ~ 19.00` (nextrun, captured 2022-05-26) | no run number or year; flyer image not archived |
 | `RUN 1693 14 October 2003` | that date is #1694's slot, so the number or the date is wrong |
-| #1623 (18 Jun 2002) | doesn't fit between #1622 and #1626 |
+| #1623 (18 Jun 2002) | planned only, right where the numbering jumps: #1626 is a week later, so either number could be wrong |
 | #1926 `26 March 08` | a Wednesday; the weekly slot was 25 March |
 | #1942–#1948 (15 Jul to 26 Aug 2008) | planned only; the next dated run is off the weekly count |
 | #1964–#1968 (10 Feb to 10 Mar 2009) | planned only; same reason |
@@ -87,7 +88,7 @@ Between consecutive numbered rows, weeks and numbers match everywhere except:
 | Macau farewell weekend, 7–9 Sep 2007 | away weekend, unnumbered |
 | 2000th run celebrations, 23–26 Oct 2009 (gallery index) | multi-day event, unnumbered |
 
-Runs #1990–#2562, #2564–#2718 and #2774–#2894 were not found in any page checked.
+No dated entry was found for #1990–#2562, #2564–#2718, #2721–#2726, #2728–#2772 or #2774–#2894, or for the shorter gaps between the rows below.
 
 ## Privacy
 The old newsletters carry members' phone numbers, emails, surnames and jokes about named people. The JSON has only run facts. A scan of every text field for `@` and 8-digit numbers finds none. **Don't copy newsletter text into `description`.**
@@ -132,8 +133,8 @@ Hares, venue and time are in the JSON. Full capture links are in each row's `sou
 | Run | Date | Tier | Capture | Note |
 |---|---|---|---|---|
 | 1620 | 2002-05-28 | A | 20020602085305 |  |
-| 1621 | 2002-06-04 | C | 20020602195316 | announced; weekly run-on reaches #1622 |
-| 1622 | 2002-06-11 | C | 20020602195225 | plan; listed #1627 (2 July) leads to #1628 on 9 July |
+| 1621 | 2002-06-04 | C | 20020602195316 | announced; one week after dated #1620 |
+| 1622 | 2002-06-11 | C | 20020602195225 | plan; two weeks after dated #1620 |
 | 1626 | 2002-06-25 | C | 20020602195225 | plan; leads to #1628 on 9 July |
 | 1627 | 2002-07-02 | C | 20020602195225 | plan; leads to #1628 on 9 July |
 | 1628 | 2002-07-09 | A | 20020718103143 | header "Judith and Roger" |
@@ -204,7 +205,7 @@ Hares, venue and time are in the JSON. Full capture links are in each row's `sou
 | 1906 | 2007-11-06 | B | 20071225075130 |  |
 | 1907 | 2007-11-13 | B | 20071225075130 | header "XGMs Roisin & Grace" |
 | 1908 | 2007-11-20 | B | 20071225075130 |  |
-| 1910 | 2007-12-04 | B | 20071225075130 | text spells it "Hang Tau" |
+| 1910 | 2007-12-04 | B | 20071225075130 |  |
 | 1911 | 2007-12-11 | B | 20071225075130 |  |
 | 1912 | 2007-12-18 | B | 20071225075130 | LH4's Christmas Run 2007 - The Colliseum to Wanchai |
 | 1913 | 2007-12-25 | A | 20080228223809 | Christmas Day Run; start and place from the 20071225075130 announcement |
@@ -223,7 +224,7 @@ Hares, venue and time are in the JSON. Full capture links are in each row's `sou
 | 1927 | 2008-04-01 | A | 20080510144159 |  |
 | 1928 | 2008-04-08 | A | 20080510144159 | "April 8th" in text, year from neighbours |
 | 1929 | 2008-04-15 | B | 20080510144159 |  |
-| 1931 | 2008-04-29 | B | 20080510144159 | junk trip; the 18:30 is the stated meeting time |
+| 1931 | 2008-04-29 | B | 20080510144159 | junk trip; 6:30 pm was the boat time |
 | 1932 | 2008-05-06 | A | 20080510144159 | announcement |
 | 1933 | 2008-05-13 | C | 20080510144159 | plan; weekly run-on reaches #1940 on 1 July |
 | 1934 | 2008-05-20 | C | 20080510144159 | plan; weekly run-on reaches #1940 on 1 July |
