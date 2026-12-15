@@ -24,16 +24,29 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { chronoParseDate, fetchHTMLPage, buildDateWindow, stripPlaceholder, decodeEntities } from "../utils";
+import {
+  chronoParseDate,
+  fetchHTMLPage,
+  buildDateWindow,
+  stripPlaceholder,
+  stripZeroWidth,
+  decodeEntities,
+} from "../utils";
+import { namedOnAfterVenue } from "../on-after-text";
 
 /** Parsed fields from a single run block. */
 export interface ParsedRun {
   runNumber?: number;
+  /** Name after the run number: "Run No. 2340 - The Christmas Crapper (SCRAN)". */
+  trailName?: string;
   date?: string; // YYYY-MM-DD
   hares?: string;
   location?: string;
   startTime?: string; // HH:MM
+  /** The whole ON INN section, booking notes included. */
   onInn?: string;
+  /** First line of the ON INN section when it names a venue; `null` when the label is there but doesn't. */
+  onAfter?: string | null;
   locationW3W?: string;
   directions?: string;
 }
@@ -43,6 +56,12 @@ export interface ParsedRun {
  *  alternation captures the full label. */
 const LABEL_RE =
   /^(Run\s+No\.?|Date|Hares?|Venue|Time|Location\s*\(w3w\)|Directions?|ON\s+INN)\s*:?\s*(.*)$/i; // NOSONAR — anchored ^...$, alternation of literal labels, bounded \s* between literals
+
+/** Trail name after the run number. */
+const TRAIL_NAME_RE = /^\d+\s*[-–—:]\s*(\S.*)$/;
+
+/** "13 th December": Weebly markup can end the bold between the day and its suffix (#3649). */
+const SPLIT_ORDINAL_RE = /(\d) (st|nd|rd|th)\b/i;
 
 type LabelKey = "run" | "date" | "hares" | "venue" | "time" | "w3w" | "directions" | "onInn";
 
@@ -78,7 +97,7 @@ export function parseRunBlock(block: string): ParsedRun | null {
   if (lines.length === 0) return null;
 
   // Pass 1: identify label-start lines and their first-line values.
-  const segments: Array<{ idx: number; key: LabelKey; value: string }> = [];
+  const segments: Array<{ idx: number; key: LabelKey; value: string; firstLine?: string }> = [];
   for (let i = 0; i < lines.length; i++) {
     const m = LABEL_RE.exec(lines[i]);
     if (!m) continue;
@@ -92,6 +111,7 @@ export function parseRunBlock(block: string): ParsedRun | null {
   for (let s = 0; s < segments.length; s++) {
     const start = segments[s].idx + 1;
     const end = s + 1 < segments.length ? segments[s + 1].idx : lines.length;
+    segments[s].firstLine = segments[s].value || lines.slice(start, end)[0];
     if (end > start) {
       const tail = lines.slice(start, end).join(" ").trim();
       segments[s].value = (segments[s].value + " " + tail).trim();
@@ -100,12 +120,16 @@ export function parseRunBlock(block: string): ParsedRun | null {
 
   const result: ParsedRun = {};
   for (const seg of segments) {
-    if (!seg.value && seg.key !== "run") continue;
+    if (!seg.value && seg.key !== "run" && seg.key !== "onInn") continue;
     if (seg.key === "run") {
       const num = Number.parseInt(seg.value, 10);
       if (!Number.isNaN(num)) result.runNumber = num;
+      result.trailName = stripPlaceholder(TRAIL_NAME_RE.exec(seg.value)?.[1]);
     } else if (seg.key === "date") {
-      const parsed = chronoParseDate(seg.value, "en-GB");
+      // chrono answers "the 1st" when it finds a month but no day.
+      const parsed = chronoParseDate(seg.value.replace(SPLIT_ORDINAL_RE, "$1$2"), "en-GB", undefined, {
+        requireCertainDate: true,
+      });
       if (parsed) result.date = parsed;
     } else if (seg.key === "hares") {
       // First hare match wins (#659): an "ON INN" body that says "Hare will
@@ -128,10 +152,12 @@ export function parseRunBlock(block: string): ParsedRun | null {
     } else if (seg.key === "w3w") {
       result.locationW3W = seg.value;
     } else if (seg.key === "directions") {
-      result.directions = seg.value;
+      const directions = stripPlaceholder(seg.value);
+      if (directions) result.directions = directions;
     } else if (seg.key === "onInn") {
       const onInn = stripPlaceholder(seg.value);
       if (onInn) result.onInn = onInn;
+      result.onAfter = namedOnAfterVenue(seg.firstLine);
     }
   }
 
@@ -163,17 +189,22 @@ export function parseEdinburghRuns(text: string): ParsedRun[] {
  * Extract text from a Weebly h2 element's innerHTML, converting `<br>` to `\n`.
  * Collapses all whitespace first (so only `<br>` produces line breaks), inserts
  * spaces after inline closing tags, strips HTML, and cleans punctuation artifacts.
+ * Zero-width characters go too: Weebly puts one before "ON INN", and `trim()`
+ * keeps it, so the line no longer starts with its label (#3651).
  */
 export function extractWeeblyBlockText(innerHtml: string): string {
   let html = innerHtml.replaceAll(/\s+/g, " ");
   html = html.replaceAll(/<\/(span|strong|font|a|em|b|i|p|div)>/gi, "</$1> ");
   html = html.replaceAll(/<br\s*\/?>/gi, "\n");
   html = html.replaceAll(/<[^>]+>/g, "");
-  return decodeEntities(html)
+  return stripZeroWidth(decodeEntities(html))
     .split("\n")
     .map((line) => line.replaceAll(/\s{2,}/g, " ").replace(/\s+([,.;:!?])/g, "$1").trim())
     .join("\n");
 }
+
+/** A Date line with digits in it, so not "TBC": a run whose day we failed to read. */
+const UNREADABLE_DATE_RE = /^Date\b.*\d/im;
 
 export class EdinburghH3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
@@ -200,11 +231,18 @@ export class EdinburghH3Adapter implements SourceAdapter {
       // extractWeeblyBlockText() converts innerHTML to parseable per-line text.
       const h2s = $("h2.wsite-content-title");
       const runs: ParsedRun[] = [];
-      h2s.each((_, el) => {
+      h2s.each((i, el) => {
         const innerHtml = $(el).html() ?? "";
         const blockText = extractWeeblyBlockText(innerHtml);
         const parsed = parseRunBlock(blockText);
-        if (parsed) runs.push(parsed);
+        if (parsed) {
+          runs.push(parsed);
+        } else if (UNREADABLE_DATE_RE.test(blockText)) {
+          // Report it: a run dropped in silence looks withdrawn to reconcile, which would cancel it.
+          const message = `Run skipped, its date could not be read: ${blockText.slice(0, 120)}`;
+          errors.push(message);
+          (errorDetails.parse ??= []).push({ row: i, section: "hareline", error: message, rawText: blockText.slice(0, 2000) });
+        }
       });
 
       for (const run of runs) {
@@ -214,26 +252,28 @@ export class EdinburghH3Adapter implements SourceAdapter {
         const eventDate = new Date(run.date + "T12:00:00Z");
         if (eventDate < minDate || eventDate > maxDate) continue;
 
-        // Build description from ON INN + directions
+        // The venue goes to `onAfter`; the description keeps the ON INN text only
+        // when there is more to it (booking notes, a pre-order link).
         const descParts: string[] = [];
-        if (run.onInn) descParts.push(`ON INN: ${run.onInn}`);
+        if (run.onInn && run.onInn !== run.onAfter) descParts.push(`ON INN: ${run.onInn}`);
         if (run.directions) descParts.push(`Directions: ${run.directions}`);
-        const description = descParts.length > 0 ? descParts.join("\n") : undefined;
+        // `null`, not undefined: a run stored with "Directions: TBC" must lose that text.
+        const description = descParts.length > 0 ? descParts.join("\n") : null;
 
-        // Build title
-        const title = run.runNumber ? `Edinburgh H3 #${run.runNumber}` : "Edinburgh H3";
+        const defaultTitle = run.runNumber ? `Edinburgh H3 #${run.runNumber}` : "Edinburgh H3";
 
         events.push({
           date: run.date,
           kennelTags: ["Edinburgh H3"],
           runNumber: run.runNumber,
-          title,
+          title: run.trailName ?? defaultTitle,
           hares: run.hares,
           location: run.location,
           locationUrl: run.locationW3W,
           startTime: run.startTime,
           sourceUrl,
           description,
+          onAfter: run.onAfter,
         });
       }
     } catch (err) {

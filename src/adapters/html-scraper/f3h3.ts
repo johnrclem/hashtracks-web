@@ -28,6 +28,23 @@ import {
  *  into next year when scraping shortly after the event. */
 const RECENT_EVENT_TOLERANCE_DAYS = 7;
 
+/** The non-empty lines of a cell; `<br>` reaches us as a newline. */
+function cellLines(cell: string | undefined): string[] {
+  return (cell ?? "")
+    .split("\n")
+    .map((line) => line.replaceAll(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+const HASH_CASH_RE = /hash cash:? ?([¥￥]?\d[\d,]*(?: ?(?:円|yen))?)/i;
+
+/** Hash cash when the notes state it. Most rows don't, and those keep the kennel's usual price. */
+function parseCost(notes: string): string | undefined {
+  const amount = HASH_CASH_RE.exec(notes)?.[1];
+  if (amount) return amount;
+  return /\brun is free\b/i.test(notes) ? "Free" : undefined;
+}
+
 /**
  * Parse a single hareline row into RawEventData.
  * Exported for unit testing.
@@ -54,30 +71,25 @@ export function parseHarelineRow(
   const date = chronoParseDate(dateText, "en-US", ref, { forwardDate: true });
   if (!date) return null;
 
-  // --- Run Number ---
-  const runNum = Number.parseInt(rawRun?.trim() ?? "", 10);
-  const runNumber = !Number.isNaN(runNum) ? runNum : undefined;
+  // --- Run Number, or a name for an unnumbered run ("Sake H3") ---
+  const runLabel = cellLines(rawRun).join(" ");
+  const runNum = Number.parseInt(runLabel, 10);
+  const runNumber = Number.isNaN(runNum) ? undefined : runNum;
+  const runName = runNumber ? undefined : stripPlaceholder(runLabel);
 
-  // --- Station (used as location) ---
-  const station = stripPlaceholder(rawStation);
+  // Station and venue carry the Japanese name on a second line.
+  const station = stripPlaceholder(cellLines(rawStation).join(" "));
+  const venue = stripPlaceholder(cellLines(rawVenue).join(" "));
 
-  // --- Venue ---
-  const venue = stripPlaceholder(rawVenue);
+  // One hare per line.
+  const hares = stripPlaceholder(cellLines(rawHares).join(", "));
 
-  // --- Hares ---
-  const hares = stripPlaceholder(rawHares);
+  const notes = cellLines(rawNotes).join("\n");
 
-  // --- Notes (used as description) ---
-  const notesText = rawNotes?.trim().replaceAll(/\s+/g, " ") || undefined;
-  const notes = notesText && notesText !== "\u00a0" ? notesText : undefined;
+  // Skip off-week rows (no run label AND no station/hares/notes)
+  if (!runNumber && !runName && !station && !hares && !notes) return null;
 
-  // Skip off-week rows (no run number AND no station/hares/notes)
-  if (!runNumber && !station && !hares && !notes) return null;
-
-  // Build title
-  const title = runNumber
-    ? `F3H3 #${runNumber}`
-    : "F3H3 Friday Trail";
+  const title = runNumber ? `F3H3 #${runNumber}` : (runName ?? "F3H3 Friday Trail");
 
   // Location: prefer venue, fallback to station
   const location = venue || station;
@@ -98,6 +110,7 @@ export function parseHarelineRow(
     startTime: "19:30", // Default per site: "pack starts running at 19:30"
     sourceUrl,
     description,
+    cost: parseCost(notes),
   };
 }
 
@@ -131,6 +144,7 @@ export class F3H3Adapter implements SourceAdapter {
       if (i === 0 || tds.length < 6) return;
 
       try {
+        $row.find("br").replaceWith("\n");
         const cells = tds.map((_, td) => $(td).text().trim()).get();
 
         const event = parseHarelineRow(cells, url, scrapeDate);
