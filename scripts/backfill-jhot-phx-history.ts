@@ -32,7 +32,7 @@ const EXPECTED_ROWS = 35;
 runBackfillScript({
   sourceName: "Phoenix H3 Big Ass Calendar",
   kennelTimezone: "America/Phoenix",
-  label: "Loading frozen JHOT (jhot-phx) runs, 2023-02-14 → 2025-03-11",
+  label: "Loading frozen JHOT (jhot-phx) runs",
   fetchEvents: async () => {
     const events = history as RawEventData[];
     if (events.length !== EXPECTED_ROWS) {
