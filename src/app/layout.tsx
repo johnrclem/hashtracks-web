@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Outfit, Sora, JetBrains_Mono } from "next/font/google";
+import "./fonts";
 import { ClerkProvider } from "@clerk/nextjs";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
@@ -17,22 +17,6 @@ import { TimePreferenceProvider } from "@/components/providers/time-preference-p
 import { UnitsPreferenceProvider } from "@/components/providers/units-preference-provider";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import "./globals.css";
-
-const outfit = Outfit({
-  variable: "--font-outfit",
-  subsets: ["latin"],
-});
-
-const sora = Sora({
-  variable: "--font-sora",
-  subsets: ["latin"],
-  weight: ["700", "800"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-});
 
 export const viewport: Viewport = {
   viewportFit: "cover",
@@ -86,7 +70,7 @@ export default async function RootLayout({
           />
         </head>
         <body
-          className={`${outfit.variable} ${sora.variable} ${jetbrainsMono.variable} antialiased`}
+          className="antialiased"
         >
           <a
             href="#main-content"

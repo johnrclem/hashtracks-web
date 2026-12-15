@@ -134,6 +134,12 @@ export interface RawEventData {
    * the words that set it are.
    */
   calledOff?: true;
+  /**
+   * `locationUrl` opens somewhere other than `location`, such as the bus pick-up for a
+   * trail out of town (Hanoi H3). The link is still shown, but merge takes the pin from
+   * the venue text, not from where a short link leads.
+   */
+  locationUrlIsNotVenue?: boolean;
 }
 
 /**

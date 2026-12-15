@@ -396,7 +396,11 @@ type GeocodeOptions = {
   bounds?: { swLat: number; swLng: number; neLat: number; neLng: number };
 };
 
-/** A forward lookup's outcome; see `geocodeQuery`. */
+/**
+ * A forward lookup's outcome. `noMatch` is true only when Google has no point for the
+ * query: another query may still work. Key, quota and network failures leave it false so
+ * callers stop instead of retrying.
+ */
 type QueryOutcome = { result: GeocodeResult | null; noMatch: boolean };
 
 /**
@@ -405,7 +409,7 @@ type QueryOutcome = { result: GeocodeResult | null; noMatch: boolean };
  * failures: the next event retries those.
  */
 export interface GeocodeCache {
-  /** Forward lookups by query, region bias and bounds. */
+  /** Forward lookups by request query: an address with its region bias and bounds, or a place id. */
   readonly forward: Map<string, QueryOutcome>;
   /** Reverse lookups by exact lat/lng: a repeated venue repeats its point exactly. */
   readonly reverse: Map<string, string | null>;
@@ -415,51 +419,60 @@ export function createGeocodeCache(): GeocodeCache {
   return { forward: new Map(), reverse: new Map() };
 }
 
-/**
- * One forward geocode, answered from `cache` when this query was already
- * asked with the same region and bounds. `noMatch` is true only when Google
- * found nothing (ZERO_RESULTS): another query may still work. Key, quota and
- * network failures leave it false so callers stop instead of retrying.
- */
+/** Forward-geocode a text address. */
 async function geocodeQuery(
   address: string,
   options?: GeocodeOptions,
   cache?: GeocodeCache,
 ): Promise<QueryOutcome> {
-  if (!cache) return requestGeocode(address, options);
-  const key = JSON.stringify([address, options?.regionBias, options?.bounds]);
-  const cached = cache.forward.get(key);
+  if (!address.trim()) return { result: null, noMatch: false };
+  if (isGeocodePlaceholder(address.trim())) return { result: null, noMatch: true };
+
+  let query: string;
+  try {
+    query = `address=${encodeURIComponent(address)}`;
+  } catch {
+    return { result: null, noMatch: false }; // text cut in the middle of an emoji
+  }
+  if (options?.regionBias) {
+    query += `&region=${encodeURIComponent(options.regionBias)}`;
+  }
+  if (options?.bounds) {
+    const b = options.bounds;
+    query += `&bounds=${b.swLat},${b.swLng}|${b.neLat},${b.neLng}`;
+  }
+  return firstResult(query, address, cache);
+}
+
+/**
+ * The first result of one Geocoding API query, answered from `cache` when the same query
+ * was already asked. Only Google's answers are cached. `label` names the query in the log.
+ */
+async function firstResult(query: string, label: string, cache?: GeocodeCache): Promise<QueryOutcome> {
+  const cached = cache?.forward.get(query);
   if (cached) return cached;
-  const outcome = await requestGeocode(address, options);
-  if (outcome.result || outcome.noMatch) cache.forward.set(key, outcome);
+  const outcome = await requestFirstResult(query, label);
+  if (outcome.result || outcome.noMatch) cache?.forward.set(query, outcome);
   return outcome;
 }
 
-async function requestGeocode(address: string, options?: GeocodeOptions): Promise<QueryOutcome> {
+async function requestFirstResult(query: string, label: string): Promise<QueryOutcome> {
   const miss = { result: null, noMatch: false };
   const apiKey = process.env.GOOGLE_CALENDAR_API_KEY;
-  if (!apiKey || !address.trim()) return miss;
-  if (isGeocodePlaceholder(address.trim())) return { result: null, noMatch: true };
+  if (!apiKey) return miss;
 
   try {
-    let url = `${GOOGLE_GEOCODE_BASE}?address=${encodeURIComponent(address)}&language=en&key=${apiKey}`;
-    if (options?.regionBias) {
-      url += `&region=${encodeURIComponent(options.regionBias)}`;
-    }
-    if (options?.bounds) {
-      const b = options.bounds;
-      url += `&bounds=${b.swLat},${b.swLng}|${b.neLat},${b.neLng}`;
-    }
-    const data = await fetchGeocodeJson(url);
+    const data = await fetchGeocodeJson(`${GOOGLE_GEOCODE_BASE}?${query}&language=en&key=${apiKey}`);
     if (!data) return miss;
 
     const first = data.results?.[0];
     if (data.status !== "OK" || !first) {
-      // ZERO_RESULTS is expected for vague venue names ("Chez Crunchy") — warn.
-      // Anything else (REQUEST_DENIED, OVER_QUERY_LIMIT, INVALID_REQUEST) points
-      // at the API key or quota and stays an error so it surfaces in alerts.
+      // ZERO_RESULTS is expected for vague venue names ("Chez Crunchy") and for a place
+      // id Google has retired, so warn. Anything else (REQUEST_DENIED, OVER_QUERY_LIMIT,
+      // INVALID_REQUEST) points at the API key or quota and stays an error so it
+      // surfaces in alerts.
       const noMatch = data.status === "ZERO_RESULTS";
-      (noMatch ? console.warn : console.error)(`Geocode failed for "${address}": ${data.status} ${data.error_message ?? ""}`);
+      (noMatch ? console.warn : console.error)(`Geocode failed for "${label}": ${data.status} ${data.error_message ?? ""}`);
       return { result: null, noMatch };
     }
 
@@ -852,4 +865,53 @@ export async function resolveShortMapsUrl(
   } catch {
     return null;
   }
+}
+
+/** A hex number of up to 16 digits as 8 little-endian bytes. */
+function littleEndian64(hex: string): number[] {
+  const digits = hex.padStart(16, "0");
+  return Array.from({ length: 8 }, (_, i) => Number.parseInt(digits.slice(14 - 2 * i, 16 - 2 * i), 16));
+}
+
+/**
+ * The place_id of the place a Maps link opens, or null when it names none. A link shared
+ * from a place's page often has no coordinates, only Google's id for it as two 64-bit
+ * numbers (`ftid=0x89c2…:0xa01c…`, or `!1s0x89c2…:0xa01c…` in the data part). A place_id
+ * is those numbers packed as a protobuf message and written in base64url.
+ */
+export function mapsPlaceId(url: string): string | null {
+  // A directions link has an id for each stop, the start included.
+  if (url.includes("/maps/dir/")) return null;
+  // A link can also carry the place viewed before this one, which comes first.
+  const id = [...url.matchAll(/(?:!1s|[?&]ftid=)0x([\da-f]{1,16})(?::|%3A)0x([\da-f]{1,16})(?![\da-f])/gi)].at(-1);
+  if (!id || /^0+$/.test(id[2])) return null; // no place, or a dropped pin
+  // Field 1, 18 bytes long, holding its own fields 1 and 2, both fixed64.
+  const bytes = [0x0a, 0x12, 0x09, ...littleEndian64(id[1]), 0x11, ...littleEndian64(id[2])];
+  return btoa(String.fromCodePoint(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+/** Place types that cover an area, for a link that opens a town or a neighbourhood. */
+const AREA_PLACE_TYPES = new Set(["political", "neighborhood", "postal_code"]);
+
+/** A linked road spanning more than this has its middle, not the spot to meet, as its point. */
+const LINKED_ROAD_KM = 2;
+
+/**
+ * The point of the place a Maps link names but gives no coordinates for, looked up by
+ * Google's own id, so a same-named place elsewhere can't match. Null when the link has no
+ * id, opens an area or a long road, or Google no longer knows the place.
+ */
+export async function lookupMapsPlace(
+  url: string,
+  cache?: GeocodeCache,
+): Promise<{ lat: number; lng: number } | null> {
+  const placeId = mapsPlaceId(url);
+  if (!placeId) return null;
+  const query = `place_id=${placeId}`;
+  const { result } = await firstResult(query, query, cache);
+  if (!result) return null;
+  const types = result.types ?? [];
+  if (types.some((t) => AREA_PLACE_TYPES.has(t))) return null;
+  if (types.includes("route") && (result.viewportKm ?? 0) > LINKED_ROAD_KM) return null;
+  return { lat: result.lat, lng: result.lng };
 }
