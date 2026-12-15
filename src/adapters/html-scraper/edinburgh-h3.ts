@@ -63,6 +63,21 @@ const TRAIL_NAME_RE = /^\d+\s*[-–—:]\s*(\S.*)$/;
 /** "13 th December": Weebly markup can end the bold between the day and its suffix (#3649). */
 const SPLIT_ORDINAL_RE = /(\d) (st|nd|rd|th)\b/i;
 
+/** "11:00", "12:30pm", "1.30 pm" or "2pm". A bare "11" is not read as a time. */
+const TIME_RE = /^(\d{1,2})(?:[:.](\d{2}))? ?(am|pm)?\b/i;
+
+function parseStartTime(value: string): string | undefined {
+  const m = TIME_RE.exec(value);
+  if (!m || (!m[2] && !m[3])) return undefined;
+  let hour = Number(m[1]);
+  const minute = Number(m[2] ?? "0");
+  const half = m[3]?.toLowerCase();
+  if (half === "pm" && hour < 12) hour += 12;
+  if (half === "am" && hour === 12) hour = 0;
+  if (hour > 23 || minute > 59) return undefined;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
 type LabelKey = "run" | "date" | "hares" | "venue" | "time" | "w3w" | "directions" | "onInn";
 
 function classifyLabel(label: string): LabelKey | null {
@@ -142,13 +157,7 @@ export function parseRunBlock(block: string): ParsedRun | null {
       const venue = stripPlaceholder(seg.value);
       if (venue) result.location = venue;
     } else if (seg.key === "time") {
-      const tm = /^(\d{1,2}):(\d{2})/.exec(seg.value);
-      if (tm) {
-        const h = Number(tm[1]); const mn = Number(tm[2]);
-        if (h >= 0 && h <= 23 && mn >= 0 && mn <= 59) {
-          result.startTime = `${h.toString().padStart(2, "0")}:${mn.toString().padStart(2, "0")}`;
-        }
-      }
+      result.startTime = parseStartTime(seg.value);
     } else if (seg.key === "w3w") {
       result.locationW3W = seg.value;
     } else if (seg.key === "directions") {

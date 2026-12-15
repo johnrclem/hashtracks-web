@@ -335,6 +335,20 @@ describe("EWH3Adapter (WordPress API path)", () => {
     return (await adapter.fetch({ id: "t", url: "https://www.ewh3.com/" } as never, { days: 365 })).events;
   };
 
+  it.each([
+    ["Eisenhower (Yellow)", 38.80034, -77.07113],
+    ["King Street (Blue/Yellow)", 38.80653, -77.06105],
+    ["Potomac Ave (Blue/Orange/Silver Line)", 38.8813, -76.9852],
+    ["Potomac Yard Metro (Blue/Yellow)", undefined, undefined],
+    ["Foggy Bottom (Blue)", undefined, undefined],
+  ])("pins %s only when the map misplaces that name", async (metro, latitude, longitude) => {
+    const [event] = await fetchPosts(
+      post(`EWH3 #1552: Trick or Treat Trail, Thursday, October 29th, 2026, ${metro}`, "", "2026-10-26T12:00:00"),
+    );
+    expect(event.location).toBe(metro);
+    expect([event.latitude, event.longitude]).toEqual([latitude, longitude]);
+  });
+
   it("never uses a bare metro line as the venue (#3697)", async () => {
     const [event] = await fetchPosts(
       post(
