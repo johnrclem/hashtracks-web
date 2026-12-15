@@ -66,6 +66,27 @@ const SAMPLE_HTML = `
 </body></html>
 `;
 
+/** Rows of the live hareline on 15 Dec 2026. */
+const LIVE_ROWS_HTML = `
+<table id="hareline" class="full">
+  <tr><td>Date</td><td>Run</td><td>Station</td><td>Venue</td><td>Hare(s)</td><td>Notes</td></tr>
+  <tr style="background-color: #ffffcc">
+    <td>December 18th</td><td>Sake H3</td><td>Kyodo<br />経堂</td><td>Ishibotoke Park<br />石仏公園</td><td>Vagina Monitor</td>
+    <td style="text-align: left;">Start 7:30pm! Hash Cash 1000円! Bring your wallet on trail for a great sake stop!<br />Odakyu Odawara Line (North Exit)</td>
+  </tr>
+  <tr>
+    <td>December 25th</td><td>1075</td><td>Shinagawa<br />品川</td><td>&nbsp;</td><td>Xie Xie Poo Poo</td>
+    <td style="text-align: left;">Bonenkai Run! Short run and party. Run is free. Details coming soon!<br />JR Tokaido, Yamanote, Yokosuka, Keihin-Tohoku, Joban, and Keikyu Main Lines</td>
+  </tr>
+  <tr style="background-color: #ffffcc">
+    <td>January 1st</td><td>&nbsp;</td><td></td><td>&nbsp;</td><td>&nbsp;</td><td style="text-align: left;">&nbsp;<br />&nbsp;</td>
+  </tr>
+  <tr>
+    <td>January 22nd</td><td>1077</td><td>TBA</td><td>&nbsp;</td><td>Wet Muscle<br />Shit on my Face</td>
+    <td style="text-align: left;">Joint with NinjaH3!<br />&nbsp;</td>
+  </tr>
+</table>`;
+
 describe("F3H3Adapter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -205,6 +226,35 @@ describe("F3H3Adapter", () => {
       expect(result.events[1].runNumber).toBe(1059);
       expect(result.events[1].hares).toBe("Nada Johnny Tonight");
       expect(result.errors).toEqual([]);
+    });
+
+    it("separates cell lines, names unnumbered runs and reads hash cash (#3675, #3676, #3679)", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-15T12:00:00Z") });
+      try {
+        mockFetchResponse(LIVE_ROWS_HTML);
+        const { events, errors } = await new F3H3Adapter().fetch(makeSource());
+
+        expect(errors).toEqual([]);
+        expect(events).toHaveLength(3);
+        expect(events[0]).toMatchObject({
+          date: "2026-12-18",
+          title: "Sake H3",
+          location: "Ishibotoke Park 石仏公園",
+          cost: "1000円",
+          description:
+            "Station: Kyodo 経堂\nStart 7:30pm! Hash Cash 1000円! Bring your wallet on trail for a great sake stop!\nOdakyu Odawara Line (North Exit)",
+        });
+        expect(events[0].runNumber).toBeUndefined();
+        expect(events[1]).toMatchObject({ title: "F3H3 #1075", location: "Shinagawa 品川", cost: "Free" });
+        expect(events[2]).toMatchObject({
+          date: "2027-01-22",
+          hares: "Wet Muscle, Shit on my Face",
+          description: "Joint with NinjaH3!",
+        });
+        expect(events[2].cost).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("returns fetch error on HTTP failure", async () => {
