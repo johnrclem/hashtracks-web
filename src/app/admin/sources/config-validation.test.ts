@@ -341,6 +341,36 @@ describe("validateSourceConfig", () => {
   });
 
   // ---------------------------------------------------------------------------
+  // proseHarePatterns / notRunNumberPatterns / descriptionKennelPatterns
+  // ---------------------------------------------------------------------------
+
+  describe.each(["proseHarePatterns", "notRunNumberPatterns"])("%s validation", (field) => {
+    it("accepts regex strings and rejects unsafe ones", () => {
+      expect(validateSourceConfig("GOOGLE_CALENDAR", { [field]: [String.raw`Girth\s*#\s*\d+`] })).toEqual([]);
+      expect(validateSourceConfig("GOOGLE_CALENDAR", { [field]: ["(x+x+)+y"] })[0]).toContain("catastrophic backtracking");
+      expect(validateSourceConfig("GOOGLE_CALENDAR", { [field]: "Girth" })[0]).toContain("must be an array");
+    });
+  });
+
+  describe("descriptionKennelPatterns validation", () => {
+    const validate = (descriptionKennelPatterns: unknown) =>
+      validateSourceConfig("GOOGLE_CALENDAR", { descriptionKennelPatterns });
+
+    it("accepts [regex, tag] pairs per kennel", () => {
+      expect(validate({ cfmh3: [["First Crack", "fcmh3"]] })).toEqual([]);
+    });
+
+    it.each([
+      [[["First Crack", "fcmh3"]], "must be an object"],
+      [{ cfmh3: "First Crack" }, "descriptionKennelPatterns.cfmh3 must be an array"],
+      [{ cfmh3: [["First Crack", ""]] }, "kennel tag cannot be empty"],
+      [{ cfmh3: [["(x+x+)+y", "fcmh3"]] }, "catastrophic backtracking"],
+    ])("rejects %j", (value, expected) => {
+      expect(validate(value)[0]).toContain(expected);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // runNumberPatterns validation
   // ---------------------------------------------------------------------------
 

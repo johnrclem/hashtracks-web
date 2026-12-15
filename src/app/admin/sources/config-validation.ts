@@ -63,7 +63,7 @@ const TYPES_SUPPORTING_MULTI_KENNEL_PATTERNS = new Set([
  *  threshold. Returns true when the value is well-formed enough to fall
  *  through to regex validation; false on hard rejection. */
 function validateKennelPatternTagValue(
-  i: number,
+  label: string,
   tagValue: unknown,
   type: string,
   errors: string[],
@@ -71,52 +71,65 @@ function validateKennelPatternTagValue(
   const allowMultiKennel = TYPES_SUPPORTING_MULTI_KENNEL_PATTERNS.has(type);
   if (typeof tagValue === "string") {
     if (!tagValue.trim()) {
-      errors.push(`kennelPatterns[${i}]: kennel tag cannot be empty`);
+      errors.push(`${label}: kennel tag cannot be empty`);
     }
     return true;
   }
   if (Array.isArray(tagValue)) {
     if (!allowMultiKennel) {
       errors.push(
-        `kennelPatterns[${i}]: multi-kennel array tags are not supported for source type ${type} ` +
+        `${label}: multi-kennel array tags are not supported for source type ${type} ` +
           `— migrate the adapter to matchKennelPatterns first (#1023). Allowed: ${[...TYPES_SUPPORTING_MULTI_KENNEL_PATTERNS].join(", ")}.`,
       );
       return false;
     }
     if (tagValue.length === 0) {
-      errors.push(`kennelPatterns[${i}]: multi-kennel tag array cannot be empty`);
+      errors.push(`${label}: multi-kennel tag array cannot be empty`);
     }
     for (const [j, tag] of tagValue.entries()) {
       if (typeof tag !== "string" || !tag.trim()) {
-        errors.push(`kennelPatterns[${i}][${j}]: each multi-kennel tag must be a non-empty string`);
+        errors.push(`${label}[${j}]: each multi-kennel tag must be a non-empty string`);
       }
     }
     return true;
   }
-  errors.push(`kennelPatterns[${i}]: tag must be a string${allowMultiKennel ? " or string[]" : ""}`);
+  errors.push(`${label}: tag must be a string${allowMultiKennel ? " or string[]" : ""}`);
   return false;
 }
 
 /** Validate kennelPatterns: each entry is [regex, tag] or [regex, tag[]] (#1023 step 4). */
-function validateKennelPatterns(type: string, obj: Record<string, unknown>, errors: string[]): void {
-  if (!("kennelPatterns" in obj) || obj.kennelPatterns === undefined) return;
+function validateKennelPatterns(type: string, patterns: unknown, fieldName: string, errors: string[]): void {
+  if (patterns === undefined) return;
 
-  if (!Array.isArray(obj.kennelPatterns)) {
-    errors.push("kennelPatterns must be an array of [regex, tag] pairs");
+  if (!Array.isArray(patterns)) {
+    errors.push(`${fieldName} must be an array of [regex, tag] pairs`);
     return;
   }
-  for (const [i, pair] of obj.kennelPatterns.entries()) {
+  for (const [i, pair] of patterns.entries()) {
+    const label = `${fieldName}[${i}]`;
     if (!Array.isArray(pair) || pair.length !== 2) {
-      errors.push(`kennelPatterns[${i}]: must be a [regex, tag] pair`);
+      errors.push(`${label}: must be a [regex, tag] pair`);
       continue;
     }
     const [pattern, tagValue] = pair;
     if (typeof pattern !== "string") {
-      errors.push(`kennelPatterns[${i}]: regex must be a string`);
+      errors.push(`${label}: regex must be a string`);
       continue;
     }
-    if (!validateKennelPatternTagValue(i, tagValue, type, errors)) continue;
-    validateRegex(pattern, `kennelPatterns[${i}]`, errors);
+    if (!validateKennelPatternTagValue(label, tagValue, type, errors)) continue;
+    validateRegex(pattern, label, errors);
+  }
+}
+
+/** Validate descriptionKennelPatterns: a kennelPatterns list per kennel the title named. */
+function validateDescriptionKennelPatterns(type: string, value: unknown, errors: string[]): void {
+  if (value === undefined) return;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    errors.push("descriptionKennelPatterns must be an object of kennel tag → [regex, tag] pairs");
+    return;
+  }
+  for (const [tag, patterns] of Object.entries(value)) {
+    validateKennelPatterns(type, patterns, `descriptionKennelPatterns.${tag}`, errors);
   }
 }
 
@@ -584,11 +597,14 @@ export function validateSourceConfig(
   const obj = config as Record<string, unknown>;
 
   // Common pattern validation
-  validateKennelPatterns(type, obj, errors);
+  validateKennelPatterns(type, obj.kennelPatterns, "kennelPatterns", errors);
+  validateDescriptionKennelPatterns(type, obj.descriptionKennelPatterns, errors);
   validatePatternArray(obj, "skipPatterns", errors);
   validatePatternArray(obj, "harePatterns", errors);
+  validatePatternArray(obj, "proseHarePatterns", errors);
   validatePatternArray(obj, "runNumberPatterns", errors);
   validatePatternArray(obj, "summaryRunNumberPatterns", errors);
+  validatePatternArray(obj, "notRunNumberPatterns", errors);
   validatePatternArray(obj, "titleRunNumberPatterns", errors);
   validatePatternArray(obj, "locationPatterns", errors);
   validatePatternArray(obj, "costPatterns", errors);
