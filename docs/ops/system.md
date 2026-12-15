@@ -105,12 +105,13 @@ the hourly finding promoter.
 | `hashtracks-kennel-deep-dive` | 5 times a day | its prompt, plus the agent API's | findings via `/api/audit/agent/*` |
 | `hashtracks-hareline-audit` | daily 08:30 | its prompt, plus the agent API's | findings via `/api/audit/agent/*` |
 | `hashtracks-ops-digest` | daily 07:15 | [`daily-digest-task.md`](daily-digest-task.md) | `~/Developer/hashtracks-ops-digests/<date>.md`, phone push when something needs the owner |
-| `hashtracks-audit-fixer` | daily 10:30 | [`audit-fixer-task.md`](audit-fixer-task.md) | `audit-fix` PRs |
+| `hashtracks-audit-fixer` | daily 10:30 and 19:30 | [`audit-fixer-task.md`](audit-fixer-task.md) | `audit-fix` PRs |
 | `hashtracks-kennel-onboarding` | daily 03:00 | [`daily-onboarding-prompt.md`](../kennel-onboarding/daily-onboarding-prompt.md) | handoff PRs (docs only) |
 | `hashtracks-kennel-implement` | daily 05:00 | [`implement-handoff-prompt.md`](../kennel-onboarding/implement-handoff-prompt.md) | `onboarding-impl` PRs and retros |
 
-The audit fixer stays at one run a day until owner review latency (below) is under 24 hours.
-Before then, more runs only lengthen the review queue. The owner reviews agent PRs in **approval
+The audit fixer runs twice a day and may have 4 PRs waiting (owner decision F2, 15 Dec 2026; it was
+one run and 2 PRs until then). Its small fixes merge without the owner ([Write gate](#write-gate)), so
+more runs no longer only lengthen the review queue. The owner reviews agent PRs in **approval
 sittings**, two or three a week, run by any session from
 [`approval-sitting-prompt.md`](approval-sitting-prompt.md): every waiting PR made ready first, shown
 with its packet on its final head, and labelled in one pass, with no push after a PR is shown.
@@ -139,8 +140,9 @@ the task runs (productive runs per task) covers what the watchdog can't.
   daily `audit-fix` PR, issue comment or close from the fixer; PRs or commits from the implementer
   and research; run rows from each cron; a `ScrapeLog` every hour. No `PENDING` draft may be older
   than 2 hours.
-- **Blocked on the owner is not down.** When the fixer or the implementer has 2 PRs waiting on the
-  owner (`FIXER_BLOCKED_AT`, `IMPLEMENTER_BLOCKED_AT`), or an open `onboarding-blocked` issue holds
+- **Blocked on the owner is not down.** When the fixer has 4 PRs waiting on the owner or the
+  implementer has 2 (`FIXER_BLOCKED_AT`, `IMPLEMENTER_BLOCKED_AT`; a PR labelled `write:adapter-fix`
+  doesn't wait on the owner), or an open `onboarding-blocked` issue holds
   research, the automation shows as `BLOCKED_ON_OWNER` in the digest and raises no alarm. When the
   spell ends, its output gap counts from the moment it ended, so the task gets a full cadence to run
   before it can be overdue (the same rule as a Mac mini coming back).
@@ -262,7 +264,10 @@ What holds today (the [write gate](#write-gate) below enforces the approval rule
   `migrate deploy` on the production build, or through owner-run scripts.
 - **The owner approves every agent PR that writes data:** the `owner-approved` label on an
   `audit-fix` or `onboarding-impl` PR. Agents never add that label, and a label older than the
-  PR's latest commit doesn't count (a merge of `main` is the one exception).
+  PR's latest commit doesn't count (a merge of `main` is the one exception). Two kinds of PR write
+  nothing to prod themselves and merge without it: the fixer's small adapter fixes, and code-only PRs
+  from the round's interactive sessions, which merge their own once CI is green (owner decisions F1
+  and F6, 15 Dec 2026). A PR with a migration always needs the label.
 - **Every prod write is dry-run first, with counts shown to the owner:** migrations with the
   dry-run tool below; backfills and cleanups with their own dry-run mode
   (`.claude/rules/prod-data-ops.md`).
@@ -291,10 +296,11 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
      "Approved by the owner for PR #N". The label from anyone else, the agent App included, is
      ignored, and the gate comments that it ignored it. The stamp's format and the A2–A4 checks live
      in `src/lib/backfill/approval-stamp.ts`, which the gate and the backfill server share.
-  2. **Classifies** the PR as `write:docs`, `write:code` or `write:migration` and labels it so.
+  2. **Classifies** the PR as `write:docs`, `write:code`, `write:migration` or `write:adapter-fix`
+     (the small fix below) and labels it so.
      Migration paths come from `scripts/ci/migration-changes.ts`, the module CI's migration check
      uses. `write:insert-auto` waits for the S5 auto-tier checks.
-  3. **Evaluates** and sets the `write-gate` status on the head. The PR passes in one of three ways:
+  3. **Evaluates** and sets the `write-gate` status on the head. The PR passes in one of four ways:
      - **A valid approval:** `owner-approved` is on the PR now, the newest label event was the
        owner's, a stamp was made after it, and the head is the stamped head apart from merges of
        `main` (A2–A4). A push after the label fails it; removing the label revokes it.
@@ -307,6 +313,14 @@ goes on last, after the Apps exist and every task runs as the bot ([Identity](#i
        `run-log.md`, `target-queue.md` or `source-platform-notes.md` there. Never a `*-prompt.md`,
        `docs/ops/**`, `.claude/**` or `CLAUDE.md`. `scripts/onboarding-merge-handoff-pr.sh` allows
        the same list (`write-gate.test.ts` keeps them equal).
+     - **Small adapter fix:** the agent bot's PR on an `audit-fix/` branch, whose head the bot or the
+       owner pushed, that changes exactly two files: one existing website adapter,
+       `src/adapters/html-scraper/<name>.ts`, and its `<name>.test.ts`. Files that several websites
+       share (`src/adapters/shared-site-adapters.ts`, which a test keeps equal to what the code and
+       the seeded sources share), the platform adapters (Google Calendar, Sheets, iCal, Meetup, …) and
+       the shared helpers never qualify. `needs-human` on the PR turns this path off; the owner can add
+       it to hold one back. The gate sees files, not behaviour: the fixer's manual says when a small
+       fix must carry `needs-human` (a run could disappear, or a source wasn't checked live).
   4. **Fails** a workflow change without a valid approval, and any fork PR. A PR that is only
      waiting for the owner stays `pending`.
 
@@ -390,7 +404,7 @@ gh api -X POST repos/johnrclem/hashtracks-web/rulesets --input infra/github-rule
 After applying it, change the line below to `Main ruleset: REQUIRED` in a docs PR; from then on
 the digest flags every day the ruleset is off.
 
-Main ruleset: PENDING
+Main ruleset: REQUIRED
 
 Before applying it, give every open PR a `write-gate` status (a PR opened before the gate landed
 has none and would wait forever): push to it, or add and remove any label. A PR whose CI ran

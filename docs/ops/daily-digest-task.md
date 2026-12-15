@@ -72,7 +72,7 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
 3. **GitHub** (`gh`, read-only, repo johnrclem/hashtracks-web):
    - **Approvals waiting:** PRs waiting for the owner's `owner-approved` label:
      ```bash
-     gh pr list --state open --search 'label:audit-fix,onboarding-impl -label:owner-approved' --json number,title,createdAt,labels,statusCheckRollup,body
+     gh pr list --state open --search 'label:audit-fix,onboarding-impl -label:owner-approved -label:"write:adapter-fix"' --json number,title,createdAt,labels,statusCheckRollup,body
      ```
      For each: number, title, age, whether its checks pass, and the migration dry-run counts and
      `Migration kind:` line if its body gives them. Join it with Gather 1's `approvalsWaiting.prs` for
@@ -120,6 +120,13 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
      ```
      List each with its branch. One on an agent prefix (`audit-fix/`, `onboarding/`, `onboard/`, …)
      means an agent acted as the owner.
+   - **Small fixes merged without you:** the fixer's PRs the write gate passed on its small-fix path:
+     ```bash
+     gh pr list --state merged --search "merged:>=$(date -v-1d +%Y-%m-%d) label:\"write:adapter-fix\" -label:owner-approved" --json number,title,mergedAt
+     gh pr list --state open --search 'label:"write:adapter-fix" -label:owner-approved' --json number,title,createdAt
+     ```
+     List each merged one with its title. An open one more than 36 hours old is stuck: say on what
+     (a failing check, a review finding, a conflict).
 
 ## Judge
 

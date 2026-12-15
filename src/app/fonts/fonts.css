@@ -1,0 +1,42 @@
+/*
+ * Companion to ./index.ts (read its header first).
+ *
+ * The fallback faces make text set in Arial before a font loads occupy the same
+ * space as the real font, which avoids layout shift. The values are the ones
+ * `next/font/google` generated for these three families.
+ *
+ * The variables sit on `body`, as they did when they came from the generated
+ * `.variable` classes on <body>. Moving them to `:root` would change which font
+ * the site's default text resolves to (`--default-font-family` reads
+ * `--font-outfit` on <html>, where it is undefined today), which is a separate
+ * decision from self-hosting.
+ */
+@font-face {
+  font-family: "Outfit Fallback";
+  src: local(Arial);
+  ascent-override: 100.18%;
+  descent-override: 26.05%;
+  line-gap-override: 0%;
+  size-adjust: 99.82%;
+}
+@font-face {
+  font-family: "Sora Fallback";
+  src: local(Arial);
+  ascent-override: 85.29%;
+  descent-override: 25.5%;
+  line-gap-override: 0%;
+  size-adjust: 113.73%;
+}
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local(Arial);
+  ascent-override: 75.79%;
+  descent-override: 22.29%;
+  line-gap-override: 0%;
+  size-adjust: 134.59%;
+}
+body {
+  --font-outfit: "Outfit", "Outfit Fallback";
+  --font-sora: "Sora", "Sora Fallback";
+  --font-jetbrains-mono: "JetBrains Mono", "JetBrains Mono Fallback";
+}

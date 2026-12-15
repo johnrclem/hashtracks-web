@@ -4,13 +4,17 @@
  * `scripts/ci/**`, which G15 protects, and `pull_request_target` always runs main's copy, so a PR
  * can't change what judges it.
  *
- * A PR passes in one of three ways:
+ * A PR passes in one of four ways:
  *   1. a valid owner approval (A2–A4, `src/lib/backfill/approval-stamp.ts`);
  *   2. owner-authored and low-risk: the owner opened it and pushed its head, from a branch outside
  *      the agent prefixes, with no migration change and no workflow change;
- *   3. bot-authored and data-only: every path in the onboarding data allow-list.
+ *   3. bot-authored and data-only: every path in the onboarding data allow-list;
+ *   4. a small adapter fix: the audit fixer's own PR that changes one website's adapter and that
+ *      adapter's test, and nothing else (owner decision F1, 15 Dec 2026).
  * A workflow change passes only the first way.
  */
+import { SHARED_SITE_ADAPTERS } from "@/adapters/shared-site-adapters";
+import { ADAPTER_FIX_LABEL, AUDIT_FIX_BRANCH_PREFIX, NEEDS_HUMAN_LABEL } from "@/lib/agent-pr-labels";
 import { MIGRATION_DIR_PREFIX } from "@/lib/migration-sql/paths";
 
 /** The commit status the gate sets on the PR head, and the ruleset requires. */
@@ -33,14 +37,14 @@ export const DEFAULT_AGENT_BOT_LOGIN = "hashtracks-agent[bot]";
  * Branch prefixes the scheduled tasks push under (docs/ops/system.md#branch-prefixes; a test
  * keeps them equal). A branch under one of these is an agent's, whoever pushed it.
  */
-export const AGENT_BRANCH_PREFIXES = ["audit-fix/", "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"] as const;
+export const AGENT_BRANCH_PREFIXES = [AUDIT_FIX_BRANCH_PREFIX, "onboarding/", "onboard/", "deep-dive/", "hareline-audit/", "ops-digest/"] as const;
 
 /** Files the onboarding research task may change without the owner (the bot's data-only path). */
 const ONBOARDING_DATA_DIR = "docs/kennel-onboarding/";
 const ONBOARDING_DATA_FILES = new Set(["run-log.md", "target-queue.md", "source-platform-notes.md"].map((f) => ONBOARDING_DATA_DIR + f));
 
-export type WriteClass = "write:docs" | "write:code" | "write:migration" | "write:insert-auto";
-export const WRITE_CLASSES: readonly WriteClass[] = ["write:docs", "write:code", "write:migration", "write:insert-auto"];
+export type WriteClass = "write:docs" | "write:code" | "write:migration" | "write:insert-auto" | typeof ADAPTER_FIX_LABEL;
+export const WRITE_CLASSES: readonly WriteClass[] = ["write:docs", "write:code", "write:migration", "write:insert-auto", ADAPTER_FIX_LABEL];
 
 export interface ChangedFile {
   filename: string;
@@ -58,6 +62,21 @@ function paths(files: readonly ChangedFile[]): string[] {
 export function isOnboardingData(path: string): boolean {
   if (path.endsWith("-prompt.md")) return false;
   return path.startsWith(`${ONBOARDING_DATA_DIR}handoffs/`) || ONBOARDING_DATA_FILES.has(path);
+}
+
+const SITE_ADAPTER_RE = /^src\/adapters\/html-scraper\/([a-z0-9-]+)\.ts$/;
+
+/**
+ * Exactly one existing site adapter that no other site shares, and its own test: `x.ts` modified,
+ * `x.test.ts` modified or added.
+ */
+export function isOneSiteAdapterFix(files: readonly ChangedFile[]): boolean {
+  if (files.length !== 2) return false;
+  const adapter = files.find((f) => SITE_ADAPTER_RE.test(f.filename));
+  if (adapter?.status !== "modified") return false;
+  const name = SITE_ADAPTER_RE.exec(adapter.filename)?.[1] ?? "";
+  const test = files.find((f) => f.filename === adapter.filename.replace(/\.ts$/, ".test.ts"));
+  return !SHARED_SITE_ADAPTERS.has(name) && (test?.status === "modified" || test?.status === "added");
 }
 
 /** Workflow definitions, and the local actions they can run. */
@@ -134,6 +153,8 @@ export interface GateInput {
   /** Who pushed the current head ({@link PUSHER_CONTEXT}), or null when it wasn't recorded. */
   headPusher: { login: string; type: string } | null;
   headRef: string;
+  /** The PR's labels. `needs-human` sends a small adapter fix back to the owner. */
+  labels: readonly string[];
   /** The head is in this repository, not a fork. */
   sameRepo: boolean;
   files: readonly ChangedFile[];
@@ -142,7 +163,7 @@ export interface GateInput {
   agentBotLogin: string;
 }
 
-type GatePath = "approval" | "owner-authored" | "agent-data-only" | null;
+type GatePath = "approval" | "owner-authored" | "agent-data-only" | "adapter-fix" | null;
 
 export interface GateVerdict {
   state: "success" | "pending" | "failure";
@@ -161,16 +182,25 @@ const verdict = (state: GateVerdict["state"], description: string, path: GatePat
 
 export function evaluateGate(input: GateInput): GateVerdict {
   const { author, files, approval } = input;
-  const writeClass = classify(files);
   const all = paths(files);
+  if (!input.sameRepo) return verdict("failure", "A pull request from a fork never passes the gate.", null, classify(files));
 
-  if (!input.sameRepo) return verdict("failure", "A pull request from a fork never passes the gate.", null, writeClass);
+  const isOwner = (who: { login: string; type: string } | null) => who?.login === input.ownerLogin && who.type === "User";
+  const isAgent = (who: { login: string; type: string } | null) => who?.login === input.agentBotLogin && who.type === "Bot";
+  // The fixer opened it, and nobody but the fixer or the owner pushed its head.
+  const adapterFix =
+    isAgent(author) &&
+    (isAgent(input.headPusher) || isOwner(input.headPusher)) &&
+    input.headRef.startsWith(AUDIT_FIX_BRANCH_PREFIX) &&
+    !input.labels.includes(NEEDS_HUMAN_LABEL) &&
+    isOneSiteAdapterFix(files);
+  const writeClass = adapterFix ? ADAPTER_FIX_LABEL : classify(files);
+
   if (approval.kind === "approved") {
     return verdict("success", `Approved by the owner at ${approval.stampedSha.slice(0, 7)}.`, "approval", writeClass);
   }
 
   const touchesWorkflows = all.some(isWorkflowPath);
-  const isOwner = (who: { login: string; type: string } | null) => who?.login === input.ownerLogin && who.type === "User";
   // The owner opened it AND pushed its head: a bot push onto an owner's branch needs the label.
   const ownerAuthored = isOwner(author) && isOwner(input.headPusher);
   if (ownerAuthored && !touchesWorkflows && writeClass !== "write:migration" && !isAgentBranch(input.headRef)) {
@@ -178,10 +208,10 @@ export function evaluateGate(input: GateInput): GateVerdict {
   }
   // Unlike the owner path, this one needs no branch or pusher check: nothing in the allow-list
   // runs, so the bot's authorship and the file list are enough.
-  const agentAuthored = author.login === input.agentBotLogin && author.type === "Bot";
-  if (agentAuthored && all.length > 0 && all.every(isOnboardingData)) {
+  if (isAgent(author) && all.length > 0 && all.every(isOnboardingData)) {
     return verdict("success", "Agent data-only change (onboarding handoffs and logs).", "agent-data-only", writeClass);
   }
+  if (adapterFix) return verdict("success", "Audit fixer's small fix: one site's adapter and its test.", "adapter-fix", writeClass);
 
   const why = approval.kind === "refused" ? `Approval refused: ${approval.reason}` : `Needs the owner's approval: ${approval.reason}`;
   // A workflow change without approval is refused outright, not left waiting.

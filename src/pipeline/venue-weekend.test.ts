@@ -189,3 +189,35 @@ describe("detectVenueWeekendEndDate — longer weekends the text spells out", ()
     expect(detectVenueWeekendEndDate(desc, "Campout", "2022-05-27")).toBe("2022-05-29");
   });
 });
+
+// EWH3 ends a one-evening post with a list of other kennels' events (#3693).
+describe("detectVenueWeekendEndDate — other events announced at the end", () => {
+  const trail = "**When:** Thursday, September 24th, 7 PM. **On After:** Stan's, 1029 Vermont Ave, NW";
+  const others =
+    "- Don't forget to rego for BLT if you want to party the whole weekend!\n\n" +
+    "- DC Full Moon with Charm City is Saturday, 9/26 starting at 7pm";
+
+  it.each([
+    "**Upcoming Events and Announcements!**",
+    "Upcoming Events",
+    "## Announcements",
+    "__UPCUMMING TRAILS:__",
+    "- Other upcoming hashes",
+    "Future events:",
+  ])("doesn't read the days listed under %s", (heading) => {
+    expect(detectVenueWeekendEndDate(`${trail}\n\n${heading}\n${others}`, "EWH3 #1547", "2026-09-24")).toBeNull();
+  });
+
+  it("still reads the event's own days above the heading", () => {
+    const desc = `Campout! Friday: check-in. Saturday: trail. Sunday: brunch.\n\n**Upcoming Events**\n- Labor Day is Monday, 9/7`;
+    expect(detectVenueWeekendEndDate(desc, "Campout", "2026-09-04")).toBe("2026-09-06");
+  });
+
+  it.each([
+    ["a heading the whole text sits under", "Upcoming Events\nCampout. Friday: check-in. Saturday: trail. Sunday: brunch."],
+    ["a sentence that mentions announcements", "Campout. Friday: check-in.\nAnnouncements are made at circle on Saturday. Brunch Sunday."],
+    ["a sentence that mentions upcoming events", "Campout. Friday: check-in.\nUpcoming events aside, we run Saturday and eat Sunday."],
+  ])("keeps reading past %s", (_label, desc) => {
+    expect(detectVenueWeekendEndDate(desc, "Campout", "2026-09-04")).toBe("2026-09-06");
+  });
+});

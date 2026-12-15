@@ -187,11 +187,12 @@ describe("createOpsGithub scrubbing", () => {
 
 describe("isWaitingOnOwner", () => {
   const pr = (labels: string[], draft = false) => ({ labels, draft }) as GhPull;
-  it("is an open, non-draft PR not yet approved and not a self-merged handoff", () => {
+  it("is an open, non-draft PR not yet approved and not one an agent merges itself", () => {
     expect(isWaitingOnOwner(pr([]))).toBe(true);
     expect(isWaitingOnOwner(pr(["audit-fix"]))).toBe(true);
     expect(isWaitingOnOwner(pr(["audit-fix", "owner-approved"]))).toBe(false);
     expect(isWaitingOnOwner(pr(["onboarding-handoff"]))).toBe(false);
+    expect(isWaitingOnOwner(pr(["audit-fix", "write:adapter-fix"]))).toBe(false);
     expect(isWaitingOnOwner(pr([], true))).toBe(false);
   });
 });
