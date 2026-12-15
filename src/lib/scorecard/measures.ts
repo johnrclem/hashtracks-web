@@ -11,7 +11,6 @@ import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import { LANE_LABELS } from "@/lib/audit-labels";
 import {
   agentBotLogin,
-  AUDIT_FIX_BRANCH_PREFIX,
   BACKFILL_APPLIED_LABEL,
   isAgentOrWorkstreamPr,
   isWaitingOnOwner,
@@ -24,6 +23,7 @@ import {
   type OpsGithub,
 } from "@/lib/ops-github";
 import { OPS_MARKER_PREFIX } from "@/lib/automation-registry";
+import { AUDIT_FIX_BRANCH_PREFIX } from "@/lib/agent-pr-labels";
 import { APPROVAL_LABEL, ownerGithubLogin } from "@/lib/backfill/approval-stamp";
 import { median as medianOf } from "@/lib/backfill/canonical";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
