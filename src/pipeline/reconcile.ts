@@ -178,9 +178,8 @@ function shieldsNothing(
  * when the pass didn't run (failed, forced or empty scrape) or found none.
  */
 export function markedCancelledIn(diagnosticContext: unknown): string[] {
-  const reconciliation = (diagnosticContext as { reconciliation?: unknown } | null)?.reconciliation;
-  const ids = (reconciliation as { markedCancelledEventIds?: unknown } | null | undefined)
-    ?.markedCancelledEventIds;
+  const ids = (diagnosticContext as { reconciliation?: { markedCancelledEventIds?: unknown } } | null)
+    ?.reconciliation?.markedCancelledEventIds;
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
@@ -190,8 +189,11 @@ export function markedCancelledIn(diagnosticContext: unknown): string[] {
  * list a run and both cancel it, each one's RawEvent would keep it on for the
  * other. A source that marks the run cancelled no longer vouches for it.
  *
- * Only the latest finished log counts: a source that has listed the run as on
- * since, or whose last scrape didn't reconcile, still shields it. A running
+ * Only the latest finished log counts, reconciled or not (unlike the health
+ * checks, which skip back to the last reconciled one): a source that has
+ * listed the run as on since, or whose last scrape failed or skipped
+ * reconcile, still shields it. One failed scrape delays the cancellation by a
+ * pass; it never cancels a run a source still lists. A running
  * scrape doesn't count yet, so when both sources scrape at once the run is
  * cancelled on the next pass. If a source lists the run again while another
  * cancels it, merge restores the event on that source's next scrape
@@ -331,10 +333,7 @@ export function sourcesThatFollowedMove(
       const firstNew = firstSeen.get(`${newId}|${sourceId}`);
       return firstNew !== undefined && firstNew - lastOld > ONE_SCRAPE_MS;
     });
-    if (!reportedOnlyNew) continue;
-    const sources = followed.get(eventId);
-    if (sources) sources.add(sourceId);
-    else followed.set(eventId, new Set([sourceId]));
+    if (reportedOnlyNew) addTo(followed, eventId, sourceId);
   }
   return followed;
 }
@@ -772,9 +771,9 @@ export async function reconcileStaleEvents(
       sourceId, backing.filter((b) => b.eventId && eventsWithOtherSources.has(b.eventId)),
     );
     if (cancelledToo.size > 0) {
-      const released = new Map(followedMove);
-      for (const [eventId, sources] of cancelledToo) {
-        released.set(eventId, new Set([...(released.get(eventId) ?? []), ...sources]));
+      const released = new Map<string, Set<string>>();
+      for (const [eventId, sources] of [...followedMove, ...cancelledToo]) {
+        for (const source of sources) addTo(released, eventId, source);
       }
       const stillShielded = protectedByOtherSources(sourceId, backing, upcomingInCoverage, released);
       const freed = eventsWithOtherSources.size - stillShielded.size;
