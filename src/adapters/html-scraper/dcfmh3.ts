@@ -31,8 +31,10 @@ import { applyDateWindow, chronoParseDate, fetchHTMLPage, stripHtmlTags } from "
  *   - #1400, #3331: when the host matches a seeded kennel, the run is filed under
  *     the host with DCFMH3 as the co-host, so it joins the run the host's own
  *     calendar lists that day instead of adding a second card. The page gives no
- *     time or place, so a hosted row carries none of DCFMH3's defaults. Unseeded
- *     hosts (Smutty Crab, White House, etc.) stay in the title only, under DCFMH3.
+ *     time or place, so a hosted row carries none of DCFMH3's defaults. Any other
+ *     host stays in the title only, under DCFMH3. That includes kennels we hide
+ *     (Smutty Crab, Hillbilly, DC Red Tent, Over the Hump): a run filed under one
+ *     of those would show nowhere.
  */
 
 interface DCFMH3Config {
@@ -68,7 +70,7 @@ const SCHEDULE_LINE_RE =
   /^([A-Z]+)\s+(\d{1,2})(?:-(\d{1,2}))?(?:,\s*(\d{4}))?\s*[-:](.+)$/i;
 
 /**
- * Host kennel detection (#1400). Only seeded DC-area kennels are listed; the
+ * Host kennel detection (#1400). Only DC-area kennels with a public page are listed; the
  * matched kennelCode becomes the row's primary tag. Keep in sync with the
  * DCFMH3 source's `kennelCodes` in prisma/seed-data/sources.ts (the merge
  * source-kennel guard blocks tags the source isn't linked to). `\b…\b` boundaries
@@ -82,6 +84,7 @@ const HOST_KENNEL_PATTERNS: readonly [RegExp, string][] = [
   [/\bMount Vernon\b/i, "mvh3"],
   [/\bFredericksburg Urban\b/i, "fuh3"],
   [/\bHangover\b/i, "h4"],
+  [/\bWhite House\b/i, "wh4"],
 ];
 
 /** Resolve a seeded host kennelCode from the event title, or undefined. */
