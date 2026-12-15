@@ -2533,12 +2533,20 @@ describe("short map link that opens a place by name only", () => {
     expect(caches[0]).toBe(caches[1]);
   });
 
-  it("geocodes the venue text when the source says the link opens another place", async () => {
+  it("pins the venue text alone when the street and link are the pick-up's", async () => {
     const { geocodeVenue, lookupMapsPlace } = await import("@/lib/geo");
     vi.mocked(geocodeVenue).mockResolvedValueOnce({ lat: 21.004, lng: 105.512 });
     vi.mocked(lookupMapsPlace).mockResolvedValue({ lat: 21.02, lng: 105.85 });
-    const { data } = await mergeOne({ locationUrlIsNotVenue: true });
-    expect(data).toMatchObject({ latitude: 21.004, longitude: 105.512, locationAddress: SHORT });
+    const { data } = await mergeOne({ locationStreet: "8 Pick-up Street", pickupIsNotVenue: true });
+    // Passing the street would pin the pick-up: Google matches the street, not the village.
+    expect(vi.mocked(geocodeVenue).mock.calls.at(-1)![0]).toMatchObject({ location: "The Owl Farm", street: undefined });
+    expect(data).toMatchObject({ latitude: 21.004, longitude: 105.512, locationStreet: "8 Pick-up Street", locationAddress: SHORT });
+  });
+
+  it("still geocodes with the street when it is the venue's own", async () => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    await mergeOne({ locationStreet: "12 Farm Road" });
+    expect(vi.mocked(geocodeVenue).mock.calls.at(-1)![0]).toMatchObject({ location: "The Owl Farm", street: "12 Farm Road" });
   });
 
   it("geocodes the venue text when Google doesn't know the place", async () => {

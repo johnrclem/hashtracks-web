@@ -155,6 +155,11 @@ export function cleanHanoiLocation(raw: string | undefined): string | undefined 
   return stripped;
 }
 
+/** False for a venue that names no place ("outside of Hanoi city."): it would pin the city centre. */
+function namesPlace(venue: string): boolean {
+  return !/^(?:town\s+)?(?:outside|inside)\s+of\s+(?:ha\s*noi|hanoi)\b/i.test(venue);
+}
+
 /**
  * Pick the real run heading among "No.<run#>" candidates. The column can also
  * hold an away-weekend agenda ("No. 1843 Sat, 28, November 2026: Main trail…")
@@ -313,8 +318,8 @@ export function parseHanoiH3Page(
       location: venue ?? pickup,
       locationStreet: pickup,
       locationUrl,
-      // The link is the pick-up's, often 20+ km from the trail.
-      ...(venue && locationUrl ? { locationUrlIsNotVenue: true } : {}),
+      // The street and link are the pick-up's, often 20+ km from the trail.
+      ...(venue && namesPlace(venue) && (pickup || locationUrl) ? { pickupIsNotVenue: true } : {}),
       trailLengthText: trailLengthFromBlock(block),
       sourceUrl,
     },
