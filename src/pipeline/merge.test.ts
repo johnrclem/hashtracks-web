@@ -7404,6 +7404,203 @@ describe("same-date multi-run matcher (#2157)", () => {
   });
 });
 
+// ── One source posts two entries for a kennel on one day, and they reach us on
+// different days. The entry already stored is an unchanged row, which merge skips,
+// so the new one used to take over its event (#3274, #3302, #3359, #3360).
+describe("a second entry beside one the source still lists", () => {
+  const DAY = "2026-09-26";
+  const STORED = "https://calendar/stored";
+  const ADDED = "https://calendar/added";
+
+  type Entry = Partial<RawEventData>;
+
+  const posted = (entry: Entry): RawEventData => ({ date: DAY, kennelTags: ["c2h3"], ...entry });
+
+  /** The event `stored` made, and how merge sees both rows: `unchanged` ones are already in the database. */
+  function stage(stored: RawEventData, { unchanged = true, eventUrl = stored.sourceUrl } = {}) {
+    linkKennel1({ shortName: "C2H3", fullName: "Corpus Christi Hash House Harriers" }, { trustLevel: 7, type: "GOOGLE_CALENDAR" });
+    mockFingerprint.mockImplementation((e) => `fp_${e.sourceUrl}_${e.title}`);
+    if (unchanged) {
+      vi.mocked(prisma.rawEvent.findMany).mockResolvedValue([
+        { id: "raw_stored", fingerprint: `fp_${stored.sourceUrl}_${stored.title}`, processed: true, eventId: "evt_stored" },
+      ] as never);
+    }
+    mockEventFindMany.mockImplementation((async () => [{
+      id: "evt_stored", kennelId: "kennel_1", date: new Date(`${stored.date}T12:00:00Z`), trustLevel: 7,
+      title: stored.title, startTime: stored.startTime ?? null, runNumber: stored.runNumber ?? null,
+      haresText: stored.hares ?? null, locationName: stored.location ?? null, sourceUrl: eventUrl,
+      status: "CONFIRMED", isCanonical: true, parentEventId: null, isSeriesParent: false, createdAt: new Date("2026-01-01"),
+    }]) as never);
+    mockEventCreate.mockImplementation((async (args: { data: object }) => eventRow("evt_new", args.data as never)) as never);
+    mockEventUpdate.mockImplementation((async (args: { where: { id: string }; data: object }) => eventRow(args.where.id, args.data as never)) as never);
+  }
+
+  /** Updates that write a row's content, not the dateUtc refresh an unchanged row gets. */
+  const updatesTo = (id: string) => mockEventUpdate.mock.calls
+    .map(([args]) => args as unknown as { where: { id: string }; data: Record<string, unknown> })
+    .filter((args) => args.where.id === id && "title" in args.data);
+
+  const wedding = posted({ title: "Wedding dress trail", location: "Galveston, TX", sourceUrl: STORED });
+  const fullMoon = posted({ title: "Full moon", hares: "Rotten Cherry", location: "Rossiter Street", startTime: "19:00", sourceUrl: ADDED });
+  const bikini = posted({ title: "Bikini Trail", hares: "Bum Fluffer", location: "Doc's Seafood", startTime: "13:00", sourceUrl: STORED });
+  const bare = posted({ title: "C2H3", startTime: "14:00", sourceUrl: ADDED });
+
+  it.each<[string, Entry, Entry]>([
+    ["a morning trail and an evening social (#3274)",
+      { title: "Yellow Dress Invasion!", location: "McPherson Park", startTime: "11:00" },
+      { title: "DJ Squeaky @ Digital Noir", location: "The Milestone", startTime: "21:00" }],
+    ["the AGM party and that day's run (#3302)",
+      { title: "CH3 AGM & Christmas Party", location: "Strandvænget 55", startTime: "18:30" },
+      { title: "CH3 2762", runNumber: 2762, hares: "Old Bailey", location: "Svanemøllen St.", startTime: "13:00" }],
+    ["two trails at different places, one with no time (#3359)", wedding, fullMoon],
+    ["two run numbers at one start time (#2656)",
+      { title: "Walkers", runNumber: 39, startTime: "09:30" },
+      { title: "Runners", runNumber: 40, startTime: "09:30" }],
+  ])("gives the new entry its own event: %s", async (_label, stored, added) => {
+    const rows = [posted({ ...stored, sourceUrl: STORED }), posted({ ...added, sourceUrl: ADDED })];
+    for (const batch of [rows, rows.toReversed()]) {
+      vi.clearAllMocks();
+      stage(rows[0]);
+      const result = await processRawEvents("src_cal", structuredClone(batch));
+      expect(result.created).toBe(1);
+      expect(updatesTo("evt_stored")).toEqual([]);
+    }
+  });
+
+  it("keeps the stored event for its own entry when both rows changed", async () => {
+    stage(wedding, { unchanged: false });
+    const result = await processRawEvents("src_cal", [{ ...fullMoon }, { ...wedding, location: "Galveston Beach" }]);
+    expect(result.created).toBe(1);
+    expect(updatesTo("evt_stored")).toHaveLength(1);
+    expect(updatesTo("evt_stored")[0].data.title).toBe("Wedding dress trail");
+  });
+
+  it("gives the new entry its own event when the stored event took its title from a placeholder", async () => {
+    stage({ ...wedding, title: "C2H3 Trail" });
+    const result = await processRawEvents("src_cal", [{ ...wedding, title: "C2H3 Trail" }, { ...fullMoon }]);
+    expect(result.created).toBe(1);
+    expect(updatesTo("evt_stored")).toEqual([]);
+  });
+
+  it("doesn't let a bare entry write over the run it sits beside (#3360)", async () => {
+    stage(bikini);
+    const result = await processRawEvents("src_cal", [{ ...bikini }, { ...bare }]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored")).toEqual([]);
+    // The entry is still linked to the event.
+    expect(vi.mocked(prisma.$executeRaw)).toHaveBeenCalled();
+  });
+
+  it("doesn't let a bare entry write over the run at the same start time", async () => {
+    stage(bikini);
+    const result = await processRawEvents("src_cal", [{ ...bikini }, { ...bare, startTime: "13:00" }]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored")).toEqual([]);
+  });
+
+  it("splits off a second run that arrives with a bare entry", async () => {
+    stage(bikini);
+    const evening = posted({ title: "Pub crawl", location: "Executive Surf Club", startTime: "19:00", sourceUrl: "https://calendar/evening" });
+    const result = await processRawEvents("src_cal", [{ ...bikini }, { ...bare }, evening]);
+    expect(result.created).toBe(1);
+    expect(updatesTo("evt_stored")).toEqual([]);
+  });
+
+  it("updates in place an entry the stored event already holds, when its time changes", async () => {
+    stage(wedding);
+    mockRawEventSourceUrls([{ sourceId: "src_cal", url: STORED }, { sourceId: "src_cal", url: ADDED }]);
+    const result = await processRawEvents("src_cal", [{ ...wedding }, { ...fullMoon, startTime: "20:00" }]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored").map((u) => u.data.startTime)).toEqual(["20:00"]);
+  });
+
+  it("splits off an entry whose page only another source put on the stored event", async () => {
+    stage(wedding);
+    mockRawEventSourceUrls([{ sourceId: "src_cal", url: STORED }, { sourceId: "src_other", url: ADDED }]);
+    const result = await processRawEvents("src_cal", [{ ...wedding }, { ...fullMoon }]);
+    expect(result.created).toBe(1);
+  });
+
+  it("joins the stored event when another source already made it from this run", async () => {
+    // The hareline's run #2590; the calendar's party was folded into it earlier.
+    const party = posted({ title: "X-mas Party", location: "Gather Houston", startTime: "18:00", sourceUrl: ADDED });
+    const run = posted({ title: "GREED - Cocktails!", runNumber: 2590, location: "Cherryhurst Park", startTime: "12:00", sourceUrl: STORED });
+    stage(run, { unchanged: false, eventUrl: "https://hareline" });
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValue([
+      { id: "raw_party", fingerprint: `fp_${ADDED}_${party.title}`, processed: true, eventId: "evt_stored" },
+    ] as never);
+    const result = await processRawEvents("src_cal", [party, { ...run, location: "29.736049, -95.396896" }]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored")).toHaveLength(1);
+  });
+
+  it("ignores another kennel's entry at the stored event's page", async () => {
+    stage(bikini, { unchanged: false, eventUrl: "https://calendar/brass-monkey" });
+    const other = posted({ kennelTags: ["bmh3-tx"], title: "Brass Monkey #440", runNumber: 440, startTime: "16:00", sourceUrl: "https://calendar/brass-monkey" });
+    mockResolve.mockImplementation((async (tag: string) => ({ kennelId: tag === "c2h3" ? "kennel_1" : "kennel_2", matched: true })) as never);
+    await processRawEvents("src_cal", [{ ...bikini, hares: "Captain Stinky" }, other]);
+    expect(updatesTo("evt_stored").map((u) => u.data.title)).toEqual(["Bikini Trail"]);
+  });
+
+  it("lets the run take over the event a bare entry made", async () => {
+    stage({ ...bare, sourceUrl: STORED });
+    const result = await processRawEvents("src_cal", [{ ...bare, sourceUrl: STORED }, { ...bikini, sourceUrl: ADDED }]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored").map((u) => u.data.title)).toEqual(["Bikini Trail"]);
+  });
+
+  it("keeps one event when a bare entry and the run both changed", async () => {
+    stage(bikini, { unchanged: false });
+    const result = await processRawEvents("src_cal", [{ ...bare }, { ...bikini, hares: "Captain Stinky" }]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored").map((u) => u.data.title)).toEqual(["Bikini Trail"]);
+  });
+
+  it.each<[string, Entry, Entry]>([
+    ["the same run number at a corrected time",
+      { title: "SLOSH #111", runNumber: 111, location: "Canyon Rim Park", startTime: "10:00" },
+      { title: "SLOSH #111 - Sagittarius Trail", runNumber: 111, location: "Salt Lake City", startTime: "11:00" }],
+    ["the same start time",
+      { title: "Ghostbusters", hares: "Noodle", location: "Ziggy's Lounge", startTime: "19:00" },
+      { title: "Ghostbusters Full Moon", location: "5528 N Springboro Pike", startTime: "19:00" }],
+    ["the same name at a corrected time",
+      { title: "C2H3 Pride Run", location: "Woodlawn Dr", startTime: "16:30" },
+      { title: "Pride Run", location: "Woodlawn Park", startTime: "17:00" }],
+    ["an untitled run re-posted at a corrected time",
+      { title: "C2H3 Trail", location: "Cole Park", startTime: "14:00" },
+      { title: "C2H3", location: "Cole Park Pier", hares: "Noodle", startTime: "15:00" }],
+    ["the same venue at a corrected time, renamed",
+      { title: "Birthday trail", location: "Doc's Seafood, 13309 S Padre Island Dr", startTime: "14:00" },
+      { title: "Noodle turns 40", location: "Doc's Seafood", startTime: "15:00" }],
+    ["the same hares at a corrected time, renamed",
+      { title: "Birthday trail", hares: "Noodle", startTime: "14:00" },
+      { title: "Noodle turns 40", hares: "Noodle", location: "Doc's Seafood", startTime: "15:00" }],
+    ["an all-day note about the run",
+      { title: "RDR Pub Crawl", runNumber: 1754, location: "New Bohemia", startTime: "19:00" },
+      { title: "Red dress run", hares: "Granny" }],
+    ["an all-day entry at the same venue",
+      { title: "Pub crawl", location: "LynLake Brewery, 2934 Lyndale Ave", startTime: "19:00" },
+      { title: "5th Anal Pink Dress Run", location: "LynLake Brewery" }],
+  ])("keeps one event for the same run listed twice: %s", async (_label, stored, added) => {
+    const rows = [posted({ ...stored, sourceUrl: STORED }), posted({ ...added, sourceUrl: ADDED })];
+    stage(rows[0]);
+    const result = await processRawEvents("src_cal", rows);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored")).toHaveLength(1);
+  });
+
+  it.each<[string, RawEventData[]]>([
+    ["the old entry is gone", [fullMoon]],
+    ["the old entry moved to another day", [{ ...wedding, date: "2026-10-03" }, fullMoon]],
+    ["both entries share one page", [wedding, { ...fullMoon, sourceUrl: STORED }]],
+    ["the new entry's page lists other runs", [wedding, fullMoon, { ...fullMoon, date: "2026-10-10" }]],
+  ])("updates the stored event in place when %s", async (_label, batch) => {
+    stage(wedding);
+    await processRawEvents("src_cal", structuredClone(batch));
+    expect(updatesTo("evt_stored").map((u) => u.data.title)).toContain("Full moon");
+  });
+});
+
 describe("hasConflictingRunNumber (#2656)", () => {
   it("conflicts only when both run numbers are present and differ", () => {
     expect(hasConflictingRunNumber({ runNumber: 39 }, { runNumber: 40 })).toBe(true);
