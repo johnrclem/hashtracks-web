@@ -19,8 +19,8 @@ export function isMarkedCancelled(values: readonly string[], notes: readonly str
 // "*CANCELLED* BAH3 #2012", "CANCLED: Third Saturday Hash". A cancel word inside
 // a sentence ("Daily Wire Is Canceled because…", "the cancelled one") is kept.
 // `cance?l+e?d` also covers the "CANCLED" typo.
-const CANCEL_MARKER_RE =
-  /(?:^|[-–—:|()[\]*!#/,])\s*cance?l+e?d\b|\bcance?l+e?d\s*(?:$|[-–—:|()[\]*!#/,])/i;
+const OPENING_MARKER_RE = /(?:^|[-–—:|()[\]*!#/,])\s*cance?l+e?d\b/i;
+const CLOSING_MARKER_RE = /\bcance?l+e?d\s*(?:$|[-–—:|()[\]*!#/,])/i;
 /** A description that says nothing but "Cancelled" (#3291 Cherry City). */
 const CANCEL_ONLY_DESCRIPTION_RE = /^[\W_]*cance?l+e?d[\W_]*$/i;
 
@@ -33,7 +33,7 @@ const UNCANCELLED_RE = /\bun-cance?l+e?d\b/i;
 /** True when a calendar entry or post is a notice that the run is cancelled. */
 export function isCancellationNotice(summary: string, rawDescription?: string): boolean {
   if (NEGATED_CANCEL_RE.test(summary) || UNCANCELLED_RE.test(summary)) return false;
-  if (CANCEL_MARKER_RE.test(summary)) return true;
+  if (OPENING_MARKER_RE.test(summary) || CLOSING_MARKER_RE.test(summary)) return true;
   return !!rawDescription && CANCEL_ONLY_DESCRIPTION_RE.test(rawDescription.trim());
 }
 
