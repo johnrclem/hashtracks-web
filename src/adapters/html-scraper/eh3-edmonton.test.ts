@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
-import { groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime } from "./eh3-edmonton";
+import { fixStaleYear, groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime } from "./eh3-edmonton";
 import type { Source } from "@/generated/prisma/client";
 
 const EH3_PAGE_HTML = `<p><span style="color: #ff0000;"><strong>EH3 Run # 1845 &#8211; Monday April 6 &#8211; Test Run</strong></span><br />
@@ -268,6 +268,54 @@ describe("parseEh3EventBlock", () => {
       expect(result!.runNumber).toBe(352);
       expect(result!.title).toBe("Full Moon Run 352");
       expect(result!.hares).toBe("Moonshine and Starstruck");
+    });
+  });
+
+  describe("EFMH3 live page 429 (15 Dec 2026)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date("2026-12-15T12:00:00Z") });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const run = (header: string, hares = "whover steps up") =>
+      parseEh3EventBlock([header, `Hares: ${hares}`, "Location: TBD", "On-On: TBD"], "efmh3", "19:00");
+
+    it("splits the header after the time, not inside it (#3487)", () => {
+      expect(run("Friday Nov 27, 2026, 7:00pm: Full Moon Run 353")).toMatchObject({
+        date: "2026-11-27",
+        startTime: "19:00",
+        runNumber: 353,
+        title: "Full Moon Run 353",
+      });
+      expect(run("Thursday Aug 27, 2026, 8:30pm: Eclipse Run #22 & Full Moon Run 352")).toMatchObject({
+        startTime: "20:30",
+        runNumber: 352,
+        title: "Eclipse Run #22 & Full Moon Run 352",
+      });
+    });
+
+    it("moves a stale year on when the weekday says so (#3488)", () => {
+      expect(run("Friday Jan 22, 2026, 7:00pm: Full Moon Run 354")?.date).toBe("2027-01-22");
+    });
+
+    it("clears the hare-wanted placeholder but keeps real hares (#3490)", () => {
+      const header = "Friday Nov 27, 2026, 7:00pm: Full Moon Run 353";
+      expect(run(header)?.hares).toBeNull();
+      expect(run(header, "Dr Diddle and Mammary Lapse")?.hares).toBe("Dr Diddle and Mammary Lapse");
+    });
+
+    it("ignores the 'No Full Moon Run' line", () => {
+      expect(run("No Full Moon Run on Friday Dec 25, 2026")).toBeNull();
+    });
+
+    it("leaves a plain weekday slip alone", () => {
+      const now = new Date("2026-12-15T12:00:00Z");
+      // 1 Jan 2027 is a Friday; "Saturday" also fits 2028, but the run is still ahead.
+      expect(fixStaleYear("2027-01-01", "Saturday", now)).toBe("2027-01-01");
+      expect(fixStaleYear("2026-11-27", "Friday", now)).toBe("2026-11-27");
+      expect(fixStaleYear("2026-01-22", "Monday", now)).toBe("2026-01-22");
     });
   });
 

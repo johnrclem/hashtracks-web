@@ -32,10 +32,10 @@ const HEADER_PATTERNS: Record<string, RegExp[]> = {
   "osh3-ab": [
     /^OSH3\s*#\s*(\d+)\s*[–—-]\s*(.+)$/i,
   ],
-  // EFMH3: "Friday April 3, 2026, 7pm: Full Moon Run 352" (date-first)
+  // EFMH3: "Friday Nov 27, 2026, 7:00pm: Full Moon Run 353" (date-first). The
+  // separator is the colon with no digit after it, not the one in "7:00pm".
   "efmh3": [
-    /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(.+?):\s*(.+?)(\d+)\s*$/i,
-    /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(.+?):\s*(.+)$/i,
+    /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(.+?):(?!\d)\s*(.+)$/i,
   ],
   // BASH: "Bash#857 – Title" (date on next line)
   "bash-eh3": [
@@ -78,6 +78,30 @@ function isSpecialEventHeader(headerLine: string): boolean {
   return /\b(?:MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)\b/.test(headerLine);
 }
 
+/** "Hares: whover steps up" (sic): EFMH3's way of asking for a hare. */
+const HARE_WANTED_RE = /^who\w* steps? up\b/i;
+
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/** A date this far back on an upcoming-runs page is a typo, not last week's run. */
+const STALE_DATE_DAYS = 30;
+
+/**
+ * Fix last year's number typed on a run after New Year: "Friday Jan 22, 2026" was
+ * posted in autumn 2026, and 22 January is a Friday in 2027. Moves the date one
+ * year on only when the stated weekday is wrong for the written year, right for
+ * the next, and the written date is long past. The last test matters: an ordinary
+ * weekday slip can fit next year too.
+ */
+export function fixStaleYear(isoDate: string, weekday: string, now = new Date()): string {
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  const stated = WEEKDAYS.indexOf(weekday.toLowerCase());
+  const ageDays = (now.getTime() - date.getTime()) / 86_400_000;
+  if (stated === -1 || date.getUTCDay() === stated || ageDays <= STALE_DATE_DAYS) return isoDate;
+  date.setUTCFullYear(date.getUTCFullYear() + 1);
+  return date.getUTCDay() === stated ? date.toISOString().slice(0, 10) : isoDate;
+}
+
 /** Extract labeled field value from a line, e.g., "Hares: Foo and Bar" → "Foo and Bar" */
 function extractField(line: string, ...labels: string[]): string | undefined {
   for (const label of labels) {
@@ -98,7 +122,7 @@ interface ParsedEh3Event {
   runNumber?: number;
   title?: string;
   date?: string;
-  hares?: string;
+  hares?: string | null;
   location?: string;
   locationUrl?: string;
   startTime?: string;
@@ -124,6 +148,7 @@ export function parseEh3EventBlock(
   let runNumber: number | undefined;
   let title: string | undefined;
   let headerDate: string | undefined;
+  let headerTime: string | undefined;
   let matched = false;
 
   // Try kennel-specific header patterns
@@ -168,19 +193,15 @@ export function parseEh3EventBlock(
       }
     }
   } else if (kennelTag === "efmh3") {
-    // Date-first: "Friday April 3, 2026, 7pm: Full Moon Run 352"
     for (const pat of patterns) {
       const m = pat.exec(headerLine);
       if (m) {
-        headerDate = parseDate(m[1].trim()) ?? undefined;
-        const titlePart = m[2].trim();
-        const numPart = m[3];
-        if (numPart) {
-          runNumber = Number.parseInt(numPart, 10);
-          title = titlePart + " " + numPart;
-        } else {
-          title = titlePart;
-        }
+        const written = parseDate(m[2]);
+        headerDate = written ? fixStaleYear(written, m[1]) : undefined;
+        headerTime = parseLineTime(m[2]);
+        title = m[3].trim();
+        const num = /(\d+)$/.exec(title);
+        if (num) runNumber = Number.parseInt(num[1], 10);
         matched = true;
         break;
       }
@@ -212,11 +233,11 @@ export function parseEh3EventBlock(
   if (!matched) return null;
 
   // Parse remaining lines for fields
-  let hares: string | undefined;
+  let hares: string | null | undefined;
   let haresFromLabel = false;
   let location: string | undefined;
   let locationUrl: string | undefined;
-  let startTime: string | undefined;
+  let startTime = headerTime;
   let onOn: string | undefined;
   const descParts: string[] = [];
 
@@ -244,7 +265,8 @@ export function parseEh3EventBlock(
     // no "Hare(s):" line has been seen: OSH3 lists "Hostess:" before "Hares:".
     const hareLine = extractField(line, "Hares?");
     if (hareLine) {
-      if (!haresFromLabel) hares = hareLine;
+      // `null` clears a placeholder stored as a hare name.
+      if (!haresFromLabel) hares = HARE_WANTED_RE.test(hareLine) ? null : hareLine;
       haresFromLabel = true;
       continue;
     }
