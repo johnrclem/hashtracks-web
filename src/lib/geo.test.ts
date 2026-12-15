@@ -1,4 +1,4 @@
-import { extractCoordsFromMapsUrl, getEventCoords, getRegionColor, DEFAULT_PIN_COLOR, haversineDistance, geocodeAddress, boundingBoxFromCenter, boundingBoxForRadiusKm, GEOCODE_VIEWPORT_DELTA_DEG, reverseGeocode, cityFromTimezone, resolveShortMapsUrl, parseDMSFromLocation, stripDMSFromLocation, buildVenueGeocodeQueries, venueGeocodeRejection, geocodeVenue, createGeocodeCache, type GeocodeResult } from "./geo";
+import { extractCoordsFromMapsUrl, getEventCoords, getRegionColor, DEFAULT_PIN_COLOR, haversineDistance, geocodeAddress, boundingBoxFromCenter, boundingBoxForRadiusKm, GEOCODE_VIEWPORT_DELTA_DEG, reverseGeocode, cityFromTimezone, resolveShortMapsUrl, mapsPlaceId, lookupMapsPlace, parseDMSFromLocation, stripDMSFromLocation, buildVenueGeocodeQueries, venueGeocodeRejection, geocodeVenue, createGeocodeCache, type GeocodeResult } from "./geo";
 
 describe("extractCoordsFromMapsUrl", () => {
   it("parses @lat,lng,zoom path segment", () => {
@@ -1294,5 +1294,123 @@ describe("boundingBoxForRadiusKm", () => {
   it("stays finite at the poles", () => {
     const box = boundingBoxForRadiusKm(90, 0, 50);
     expect(Number.isFinite(box.minLng) && Number.isFinite(box.maxLng)).toBe(true);
+  });
+});
+
+describe("mapsPlaceId", () => {
+  it("builds Google's place_id from a q= link's ftid", () => {
+    // The Geocoding API returns this same place_id for the venue.
+    expect(
+      mapsPlaceId("https://maps.google.com/?q=The+Owl+Farm,+297+9th+St,+Brooklyn&ftid=0x89c25afc508334d1:0xa01c03e267553bcf&entry=gps"),
+    ).toBe("ChIJ0TSDUPxawokRzztVZ-IDHKA");
+  });
+
+  it("reads the id in a place link's data part, encoded or not", () => {
+    const id = "ChIJ0TSDUPxawokRzztVZ-IDHKA";
+    expect(mapsPlaceId("https://www.google.com/maps/place/The+Owl+Farm/data=!4m2!3m1!1s0x89c25afc508334d1:0xa01c03e267553bcf")).toBe(id);
+    expect(mapsPlaceId("https://www.google.com/maps/place/The+Owl+Farm/data=!4m2!3m1!1s0x89c25afc508334d1%3A0xa01c03e267553bcf")).toBe(id);
+  });
+
+  it("takes the last place when the link also carries the one viewed before", () => {
+    expect(
+      mapsPlaceId("https://www.google.com/maps/place/X/data=!4m7!1m4!3m3!1s0x1:0x2!3b1!3m1!1s0x89c25afc508334d1:0xa01c03e267553bcf"),
+    ).toBe("ChIJ0TSDUPxawokRzztVZ-IDHKA");
+  });
+
+  it.each([
+    ["a directions link, whose ids include the start", "https://www.google.com/maps/dir//X/data=!4m8!1m2!1m1!1s0x89c25afc508334d1:0xa01c03e267553bcf"],
+    ["a dropped pin, which has no place", "https://www.google.com/maps/place/X/data=!4m2!3m1!1s0x0:0x0"],
+    ["an id longer than 64 bits", "https://maps.google.com/?q=X&ftid=0x189c25afc508334d1:0xa01c03e267553bcf"],
+    ["a link with no id", "https://www.google.com/maps/search/pub"],
+  ])("gives nothing for %s", (_name, url) => {
+    expect(mapsPlaceId(url)).toBeNull();
+  });
+});
+
+describe("lookupMapsPlace", () => {
+  const URL_WITH_ID = "https://maps.google.com/?q=The+Owl+Farm&ftid=0x89c25afc508334d1:0xa01c03e267553bcf";
+  const answer = (types: string[], halfDeg = 0.001) => ({
+    status: "OK",
+    results: [{
+      types,
+      formatted_address: "297 9th St, Brooklyn, NY 11215, USA",
+      geometry: {
+        location: { lat: 40.6695, lng: -73.9863 },
+        viewport: {
+          northeast: { lat: 40.6695 + halfDeg, lng: -73.9863 + halfDeg },
+          southwest: { lat: 40.6695 - halfDeg, lng: -73.9863 - halfDeg },
+        },
+      },
+    }],
+  });
+  const mockAnswers = (...bodies: object[]) => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    for (const body of bodies) spy.mockResolvedValueOnce({ ok: true, json: async () => body } as Response);
+    return spy;
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("asks the Geocoding API for that exact place", async () => {
+    const spy = mockAnswers(answer(["bar", "establishment", "point_of_interest"]));
+    expect(await lookupMapsPlace(URL_WITH_ID)).toEqual({ lat: 40.6695, lng: -73.9863 });
+    const asked = new URL(String(spy.mock.calls[0][0]));
+    expect(asked.searchParams.get("place_id")).toBe("ChIJ0TSDUPxawokRzztVZ-IDHKA");
+    expect(asked.searchParams.has("address")).toBe(false);
+  });
+
+  it.each([["neighborhood"], ["locality"], ["postal_code"], ["sublocality_level_1"], ["administrative_area_level_2"]])(
+    "gives nothing when the link opens an area (%s)",
+    async (type) => {
+      mockAnswers(answer([type, "political"]));
+      expect(await lookupMapsPlace(URL_WITH_ID)).toBeNull();
+    },
+  );
+
+  it("keeps a street block but not a long road", async () => {
+    mockAnswers(answer(["route"]), answer(["route"], 0.05));
+    expect(await lookupMapsPlace(URL_WITH_ID)).not.toBeNull();
+    expect(await lookupMapsPlace(URL_WITH_ID)).toBeNull();
+  });
+
+  it("keeps a large park: the size limit is for roads only", async () => {
+    mockAnswers(answer(["establishment", "park"], 0.05));
+    expect(await lookupMapsPlace(URL_WITH_ID)).not.toBeNull();
+  });
+
+  it("asks once per place within a scrape, also when Google no longer knows it", async () => {
+    const cache = createGeocodeCache();
+    const spy = mockAnswers({ status: "ZERO_RESULTS", results: [] });
+    expect(await lookupMapsPlace(URL_WITH_ID, cache)).toBeNull();
+    expect(await lookupMapsPlace(`${URL_WITH_ID}&entry=gps`, cache)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a retired id as no match, and asks again after a quota error", async () => {
+    const cache = createGeocodeCache();
+    mockAnswers({ status: "NOT_FOUND" });
+    expect(await lookupMapsPlace(URL_WITH_ID, cache)).toBeNull();
+    expect(console.error).not.toHaveBeenCalled();
+
+    const fresh = createGeocodeCache();
+    const spy = mockAnswers({ status: "OVER_QUERY_LIMIT" }, answer(["bar"]));
+    spy.mockClear();
+    expect(await lookupMapsPlace(URL_WITH_ID, fresh)).toBeNull();
+    expect(await lookupMapsPlace(URL_WITH_ID, fresh)).not.toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes no request for a link without an id", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    expect(await lookupMapsPlace("https://www.google.com/maps/search/pub")).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
   });
 });
