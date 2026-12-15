@@ -7,6 +7,7 @@ vi.mock("@/lib/db", () => ({
     sourceKennel: { findMany: vi.fn() },
     event: { findMany: vi.fn(), updateMany: vi.fn() },
     rawEvent: { groupBy: vi.fn(), findMany: vi.fn() },
+    scrapeLog: { findFirst: vi.fn() },
   },
 }));
 
@@ -24,6 +25,7 @@ import {
   protectedByOtherSources,
   findMovedRuns,
   sourcesThatFollowedMove,
+  markedCancelledIn,
   MASS_CANCEL_MIN,
   type RunIdentity,
 } from "./reconcile";
@@ -33,6 +35,7 @@ const mockEventFindMany = vi.mocked(prisma.event.findMany);
 const mockEventUpdateMany = vi.mocked(prisma.event.updateMany);
 const mockRawEventGroupBy = vi.mocked(prisma.rawEvent.groupBy);
 const mockRawEventFindMany = vi.mocked(prisma.rawEvent.findMany);
+const mockScrapeLogFindFirst = vi.mocked(prisma.scrapeLog.findFirst);
 
 /** Backing rows: each event also has a RawEvent from another, enabled source. */
 function otherSource(...eventIds: string[]) {
@@ -95,6 +98,7 @@ beforeEach(() => {
   mockResolve.mockResolvedValue({ kennelId: "kennel_1", matched: true });
   mockEventUpdateMany.mockResolvedValue({ count: 0 } as never);
   mockRawEventFindMany.mockResolvedValue([] as never);
+  mockScrapeLogFindFirst.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -1792,5 +1796,143 @@ describe("runs the source marks cancelled", () => {
       cancelledRuns, allowMassCancel: true,
     });
     expect(applied.cancelled).toBe(12);
+  });
+});
+
+describe("a run two sources list, and both mark cancelled", () => {
+  // Bangkok Full Moon: two sites list most runs, and each scrape's RawEvent
+  // used to keep the run on for the other even after both cancelled it.
+  const NOW = new Date("2026-11-07T04:00:00Z");
+  const page = (run: number) => `https://example.org/runs/${run}`;
+  const run10 = mockEvent("run_10", "kennel_1", "2026-11-14", { sourceUrl: page(10), startTime: "14:00", runNumber: 10 });
+  const run11 = mockEvent("run_11", "kennel_1", "2026-11-21", { sourceUrl: page(11), startTime: "14:00", runNumber: 11 });
+  const cancelled10 = {
+    date: "2026-11-14", kennelTags: ["BoBBH3"], sourceUrl: page(10), startTime: "14:00", runNumber: 10,
+  };
+  const listed11 = buildRawEvent({
+    date: "2026-11-21", kennelTags: ["BoBBH3"], sourceUrl: page(11), startTime: "14:00", runNumber: 11,
+  });
+
+  /** Each source's latest finished ScrapeLog, by source id. */
+  let logs: Record<string, { diagnosticContext: unknown } | null>;
+  const markedLog = (...ids: string[]) => ({
+    diagnosticContext: { reconciliation: { markedCancelledEventIds: ids } },
+  });
+  /** Backing rows from `sources` for run_10. */
+  const backedBy = (...sources: string[]) => sources.map((sourceId) => ({
+    eventId: "run_10", sourceId, source: { enabled: true, replacedById: null },
+  })) as never;
+
+  /** One reconcile pass by `sourceId`, as a scrape that lists run 11 would run it. */
+  function pass(sourceId: string, otherSources: string[], cancelledRuns?: (typeof cancelled10)[]) {
+    mockEventFindMany.mockResolvedValueOnce([run10, run11] as never);
+    mockRawEventFindMany.mockResolvedValueOnce(backedBy(sourceId, ...otherSources));
+    return reconcileStaleEvents(sourceId, [listed11], 90, undefined, true,
+      cancelledRuns ? { cancelledRuns } : undefined);
+  }
+
+  beforeEach(() => {
+    for (const mock of [mockEventFindMany, mockRawEventFindMany, mockRawEventGroupBy]) mock.mockReset();
+    mockRawEventFindMany.mockResolvedValue([] as never);
+    vi.setSystemTime(NOW);
+    logs = {};
+    mockScrapeLogFindFirst.mockImplementation((async (args: { where: { sourceId: string } }) =>
+      logs[args.where.sourceId] ?? null) as never);
+  });
+
+  it("cancels it once the other source's latest scrape marked it cancelled too", async () => {
+    logs.src_other = markedLog("run_10");
+
+    const result = await pass("src_1", ["src_other"], [cancelled10]);
+
+    expect(result.cancelledEventIds).toEqual(["run_10"]);
+    expect(result.cancelledElsewhere).toBe(1);
+    expect(result.multiSourcePreserved).toBe(0);
+    expect(mockScrapeLogFindFirst).toHaveBeenCalledWith({
+      where: { sourceId: "src_other", status: { not: "RUNNING" } },
+      orderBy: { startedAt: "desc" },
+      select: { diagnosticContext: true },
+    });
+  });
+
+  it.each([
+    ["the second source to scrape cancels it", false],
+    ["both scrape at once: kept, then cancelled on the next pass", true],
+  ])("%s, in either order", async (_, atOnce) => {
+    for (const [first, second] of [["src_1", "src_other"], ["src_other", "src_1"]]) {
+      logs = {};
+      const firstPass = await pass(first, [second], [cancelled10]);
+      expect(firstPass.cancelledEventIds).toEqual([]);
+      expect(firstPass.multiSourcePreserved).toBe(1);
+      expect(firstPass.markedCancelledEventIds).toEqual(["run_10"]);
+
+      // Scraping at once, each reads the other's log from before it cancelled.
+      if (atOnce) expect((await pass(second, [first], [cancelled10])).cancelledEventIds).toEqual([]);
+      logs[first] = { diagnosticContext: { reconciliation: firstPass } };
+
+      expect((await pass(second, [first], [cancelled10])).cancelledEventIds).toEqual(["run_10"]);
+    }
+  });
+
+  it("keeps it while the other source's latest scrape lists it as on", async () => {
+    logs.src_other = markedLog();
+
+    const result = await pass("src_1", ["src_other"], [cancelled10]);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.multiSourcePreserved).toBe(1);
+    expect(result.cancelledElsewhere).toBeUndefined();
+  });
+
+  it("keeps it when the other source's latest scrape didn't reconcile", async () => {
+    logs.src_other = { diagnosticContext: { scrapeDays: 90 } };
+
+    expect((await pass("src_1", ["src_other"], [cancelled10])).cancelledEventIds).toEqual([]);
+  });
+
+  it("keeps it while a third source still lists it", async () => {
+    logs.src_other = markedLog("run_10");
+    logs.src_third = markedLog();
+
+    const result = await pass("src_1", ["src_other", "src_third"], [cancelled10]);
+
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.multiSourcePreserved).toBe(1);
+  });
+
+  it("cancels it when this source dropped the row and the other marks it cancelled", async () => {
+    logs.src_other = markedLog("run_10");
+
+    const result = await pass("src_1", ["src_other"]);
+
+    expect(result.cancelledEventIds).toEqual(["run_10"]);
+    expect(result.markedCancelled).toBeUndefined();
+  });
+
+  it("keeps it when one source marks it cancelled and the other just dropped it, on the marker's pass", async () => {
+    // The dropper's own pass cancels it (above); the marker can't tell a drop from a listing.
+    const result = await pass("src_1", ["src_other"], [cancelled10]);
+
+    expect(result.cancelledEventIds).toEqual([]);
+  });
+
+  it("does not read other sources' logs when nothing is shielded", async () => {
+    mockEventFindMany.mockResolvedValueOnce([run10, run11] as never);
+
+    await reconcileStaleEvents("src_1", [listed11], 90, undefined, true, { cancelledRuns: [cancelled10] });
+
+    expect(mockScrapeLogFindFirst).not.toHaveBeenCalled();
+  });
+
+  describe("markedCancelledIn", () => {
+    it.each([
+      [null, []],
+      [{}, []],
+      [{ reconciliation: {} }, []],
+      [{ reconciliation: { markedCancelledEventIds: "run_10" } }, []],
+      [{ reconciliation: { markedCancelledEventIds: ["run_10", 7] } }, ["run_10"]],
+    ])("reads %j as %j", (context, ids) => {
+      expect(markedCancelledIn(context)).toEqual(ids);
+    });
   });
 });
