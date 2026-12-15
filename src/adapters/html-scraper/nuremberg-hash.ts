@@ -15,7 +15,9 @@
  *
  * One event per date: a detail block wins over a hareline row within two days
  * of it; hareline rows add the runs not yet written up. "Cancelled" / "Not
- * scheduled" rows are skipped. Upcoming blocks move to "Old runs" and old
+ * scheduled" rows are skipped. A cancelled row keeps only its date, so it is
+ * reported with `onlyRunThatDay`, and wins over a detail block for that date.
+ * Upcoming blocks move to "Old runs" and old
  * hareline years get dropped, so the source ships `upcomingOnly: true`.
  */
 
@@ -23,7 +25,8 @@ import * as cheerio from "cheerio";
 import type { Cheerio, CheerioAPI } from "cheerio";
 import type { Element } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import type { SourceAdapter, RawEventData, ScrapeResult, CancelledRun } from "../types";
+import { isMarkedCancelled, toCancelledRun } from "../cancelled-run";
 import { decodeEntities, filterEventsByWindow } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { generateStructureHash } from "@/pipeline/structure-hash";
@@ -96,8 +99,19 @@ function venueOf(lines: string[]): string | undefined {
   return first && !PLACEHOLDERS.has(first.toLowerCase()) ? first : undefined;
 }
 
+interface DetailBlock {
+  event: RawEventData;
+  /** The block itself says the run is cancelled. */
+  calledOff: boolean;
+}
+
+/** "Cancelled" on its own or with a reason; "Cancelled Flights r*n" is a theme. */
+function saysCancelled(...texts: string[]): boolean {
+  return isMarkedCancelled([], texts);
+}
+
 /** A label/value detail table → event. Exported for tests. */
-export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): RawEventData | null {
+export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): DetailBlock | null {
   const fields = new Map<string, Cheerio<Element>>();
   table.find("tr").each((_i, tr) => {
     const cells = $(tr).find("td");
@@ -117,7 +131,11 @@ export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): RawEve
   const time = TIME_RE.exec(text("time"));
   const maps = text("google maps");
   const venueCell = fields.get("venue");
-  return {
+  // "#108 – CANCELLED", "#108 CANCELLED", "#108 – Snow r*n (CANCELLED)".
+  const afterNumber = number.replace(/^.*?#\d+/, "");
+  const calledOff = saysCancelled(afterNumber, text("hare"), text("venue"), text("time"))
+    || /\(cancell?ed\)$/i.test(number);
+  const event: RawEventData = {
     date,
     kennelTags: [KENNEL_TAG],
     runNumber: run ? Number.parseInt(run[1], 10) : undefined,
@@ -129,18 +147,32 @@ export function parseDetailTable($: CheerioAPI, table: Cheerio<Element>): RawEve
     description: text("description") || undefined,
     sourceUrl: PAGE_URL,
   };
+  return { event, calledOff };
 }
 
-/** A yearly hareline table → events. Exported for tests. */
-export function parseHarelineTable($: CheerioAPI, table: Cheerio<Element>): RawEventData[] {
+function callOff(run: CancelledRun): CancelledRun {
+  return toCancelledRun(run, { ownPage: false, onlyRunThatDay: true });
+}
+
+/** A yearly hareline table → events, and the rows marked cancelled. Exported for tests. */
+export function parseHarelineTable(
+  $: CheerioAPI,
+  table: Cheerio<Element>,
+): { events: RawEventData[]; cancelledRuns: CancelledRun[] } {
   const events: RawEventData[] = [];
+  const cancelledRuns: CancelledRun[] = [];
   table.find("tr").each((_i, tr) => {
     const cells = $(tr).find("td");
     if (cells.length < 3) return;
     const date = parseNurembergDate(clean(cells.eq(0).text()));
     const hareLines = cellLines($, cells.eq(1));
     const location = clean(cells.eq(2).text());
-    if (!date || isSkipped(hareLines[0] ?? "") || isSkipped(location)) return;
+    if (!date) return;
+    if (saysCancelled(hareLines[0] ?? "", location)) {
+      cancelledRuns.push(callOff({ date, kennelTags: [KENNEL_TAG] }));
+      return;
+    }
+    if (isSkipped(hareLines[0] ?? "") || isSkipped(location)) return;
     const theme = hareLines.slice(1).join(" ").replace(/^\((.*)\)$/, "$1");
     events.push({
       date,
@@ -151,34 +183,70 @@ export function parseHarelineTable($: CheerioAPI, table: Cheerio<Element>): RawE
       sourceUrl: PAGE_URL,
     });
   });
-  return events;
+  return { events, cancelledRuns };
 }
 
-/** Parse the whole rendered page. Exported for tests. */
-export function parseNurembergPage(rendered: string): { events: RawEventData[]; tables: number } {
-  const $ = cheerio.load(rendered);
-  const byDate = new Map<string, RawEventData>();
-  const details: RawEventData[] = [];
-  const tables = $("table").toArray();
+/** Everything the page's tables say, by date, before conflicts are settled. */
+interface PageRows {
+  hareline: Map<string, RawEventData>;
+  cancelled: Map<string, CancelledRun>;
+  details: DetailBlock[];
+}
+
+function readTables($: CheerioAPI, tables: Element[]): PageRows {
+  const events: RawEventData[] = [];
+  const cancelledRuns: CancelledRun[] = [];
+  const details: DetailBlock[] = [];
   for (const el of tables) {
     const table = $(el);
     const firstCell = clean(table.find("td, th").first().text()).toLowerCase();
     if (firstCell.startsWith("number")) {
-      const event = parseDetailTable($, table);
-      if (event) details.push(event);
+      const detail = parseDetailTable($, table);
+      if (detail) details.push(detail);
     } else if (firstCell === "date") {
-      for (const event of parseHarelineTable($, table)) if (!byDate.has(event.date)) byDate.set(event.date, event);
+      const rows = parseHarelineTable($, table);
+      events.push(...rows.events);
+      cancelledRuns.push(...rows.cancelledRuns);
     }
   }
-  // A detail block replaces any hareline row within two days of it (a "19+20th"
-  // weekend row vs. the write-up dated the 20th).
-  for (const event of details) {
-    for (const date of [...byDate.keys()]) {
-      if (Math.abs(Date.parse(date) - Date.parse(event.date)) <= 2 * DAY_MS) byDate.delete(date);
-    }
+  // Reversed, so the first row listed for a date wins.
+  const hareline = new Map(events.toReversed().map((e) => [e.date, e]));
+  // A date the hareline also lists as on isn't cancelled.
+  const cancelled = new Map(cancelledRuns.filter((r) => !hareline.has(r.date)).map((r) => [r.date, r]));
+  return { hareline, cancelled, details };
+}
+
+function withinTwoDays(a: string, b: string): boolean {
+  return Math.abs(Date.parse(a) - Date.parse(b)) <= 2 * DAY_MS;
+}
+
+/** Parse the whole rendered page. Exported for tests. */
+export function parseNurembergPage(
+  rendered: string,
+): { events: RawEventData[]; cancelledRuns: CancelledRun[]; tables: number } {
+  const $ = cheerio.load(rendered);
+  const tables = $("table").toArray();
+  const { hareline, cancelled, details } = readTables($, tables);
+
+  const live = new Map(details
+    .filter((d) => !d.calledOff && !cancelled.has(d.event.date))
+    .map((d) => [d.event.date, d.event]));
+  // A called-off block takes only its own date off. Its run number and time
+  // identify the run better than the hareline's bare date.
+  for (const { event } of details) {
+    if (live.has(event.date)) continue;
+    hareline.delete(event.date);
+    cancelled.set(event.date, callOff(event));
   }
-  for (const event of details) byDate.set(event.date, event);
-  return { events: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)), tables: tables.length };
+  // A live detail block replaces any hareline row within two days of it (a
+  // "19+20th" weekend row vs. the write-up dated the 20th).
+  const liveDates = [...live.keys()];
+  const rows = [...hareline.values()].filter((row) => !liveDates.some((date) => withinTwoDays(date, row.date)));
+  return {
+    events: [...rows, ...live.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    cancelledRuns: [...cancelled.values()],
+    tables: tables.length,
+  };
 }
 
 export class NurembergHashAdapter implements SourceAdapter {
@@ -200,12 +268,13 @@ export class NurembergHashAdapter implements SourceAdapter {
       return { events: [], errors: [message], errorDetails: { fetch: [{ url, message }] } };
     }
 
-    const { events, tables } = parseNurembergPage(rendered);
+    const { events, cancelledRuns, tables } = parseNurembergPage(rendered);
     const errors: string[] = [];
     if (events.length === 0) errors.push(`NH3-DE: no runs parsed from ${url} (${tables} tables)`);
     const windowed = filterEventsByWindow(events, options?.days ?? 90);
     return {
       events: windowed,
+      cancelledRuns,
       errors,
       structureHash: generateStructureHash(rendered),
       diagnosticContext: { tables, totalBeforeFilter: events.length, eventsParsed: windowed.length, fetchDurationMs: Date.now() - fetchStart },

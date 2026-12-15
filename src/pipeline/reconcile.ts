@@ -646,7 +646,7 @@ export async function reconcileStaleEvents(
   );
   const missing = cancellable.filter((c) => !matchedCandidateIds.has(c.id));
   const markedCancelled = findCancelledRuns(
-    await resolveCancelledRuns(options?.cancelledRuns ?? [], sourceId), missing,
+    await resolveCancelledRuns(options?.cancelledRuns ?? [], sourceId), missing, candidates,
   );
   // An empty scrape says nothing about a run the source doesn't mark cancelled.
   const markedOnly =

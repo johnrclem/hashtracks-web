@@ -310,6 +310,12 @@ export interface CancelledRun
    * share the URL (a hareline page, a feed) or when the source may change it.
    */
   sourceUrl?: string;
+  /**
+   * The source lists one run per kennel and day, and a cancelled row can lose
+   * everything but its date. Reconcile may then go by the date, if the kennel has
+   * exactly one stored run that day. Set it only when both are true of the source.
+   */
+  onlyRunThatDay?: true;
 }
 
 /**

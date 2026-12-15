@@ -115,7 +115,8 @@ describe("un-numbered rows (#2956)", () => {
 
 describe("parseDiary", () => {
   it("reads month headings and meet lines", () => {
-    const events = parseDiary(DIARY);
+    const { events, cancelledRuns } = parseDiary(DIARY);
+    expect(cancelledRuns).toEqual([]);
     expect(events.map((e) => e.date)).toEqual([
       "2026-09-25", "2026-10-09", "2026-10-23", "2026-11-06", "2026-11-20", "2026-11-27",
     ]);
@@ -125,9 +126,20 @@ describe("parseDiary", () => {
 });
 
 describe("cancelled meets", () => {
-  it("drops a diary line marked cancelled", () => {
+  const off = (date: string, runNumber?: number) => ({ date, kennelTags: ["mush3"], runNumber, onlyRunThatDay: true });
+
+  it("reports the live hareline row (#68) with its number", () => {
+    const { cancelledRuns } = parseRecedingHareline(
+      "<table><tr><td>27.3.26</td><td>68</td><td>Cancelled due to weather</td><td></td></tr></table>",
+    );
+    expect(cancelledRuns).toEqual([off("2026-03-27", 68)]);
+  });
+
+  it("drops a diary line marked cancelled, and reports it when the line opens with the word", () => {
     const diary = "<p>January 2027</p><p>8th January</p><p>22nd January – CANCELLED</p><p>29th January – Hash cancelled due to weather</p>";
-    expect(parseDiary(diary).map((e) => e.date)).toEqual(["2027-01-08"]);
+    const { events, cancelledRuns } = parseDiary(diary);
+    expect(events.map((e) => e.date)).toEqual(["2027-01-08"]);
+    expect(cancelledRuns).toEqual([off("2027-01-22")]);
   });
 
   it("doesn't publish a meet from the diary that the hareline marks cancelled", async () => {
@@ -141,5 +153,22 @@ describe("cancelled meets", () => {
     const result = await new MuscateersHashAdapter().fetch({} as Source, { days: 365 * 30 });
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => e.date)).toEqual(["2026-12-11", "2027-01-08"]);
+    expect(result.cancelledRuns).toEqual([off("2027-01-22", 88)]);
+  });
+
+  it("doesn't report a theme that starts with the word", () => {
+    expect(parseDiary("<p>January 2027</p><p>22nd January – Cancelled flights party</p>").cancelledRuns).toEqual([]);
+  });
+
+  it("doesn't report a meet the hareline lists as held", async () => {
+    const page = (html: string) => ({ ok: true, html, structureHash: "h", fetchDurationMs: 1 }) as never;
+    vi.mocked(fetchHTMLPage).mockImplementation(async (url) => page(
+      url.includes("calendar")
+        ? "<p>January 2027</p><p>8th January – CANCELLED</p>"
+        : "<table><tr><td>8.1.27</td><td>87</td><td>Seeb</td><td></td></tr></table>",
+    ));
+    const result = await new MuscateersHashAdapter().fetch({} as Source, { days: 365 * 30 });
+    expect(result.events.map((e) => e.runNumber)).toEqual([87]);
+    expect(result.cancelledRuns).toEqual([]);
   });
 });

@@ -1673,6 +1673,32 @@ describe("runs the source marks cancelled", () => {
     expect(result.cancelledEventIds).toEqual(["evening"]);
   });
 
+  it("goes by the date for a one-run-a-day source, unless the kennel has another run that day", async () => {
+    const cancelledRuns = [{ date: "2026-11-14", kennelTags: ["BoBBH3"], onlyRunThatDay: true as const }];
+    const reconcile = () => reconcileStaleEvents("src_1", history, 90, undefined, true, { cancelledRuns });
+
+    mockEventFindMany.mockResolvedValueOnce([past, run10, run11] as never);
+    expect((await reconcile()).cancelledEventIds).toEqual(["run_10"]);
+
+    const second = mockEvent("second", "kennel_1", "2026-11-14", { startTime: "18:00" });
+    mockEventFindMany.mockResolvedValueOnce([past, run10, second] as never);
+    expect((await reconcile()).cancelledEventIds).toEqual([]);
+  });
+
+  it("counts a run the scrape still lists as another run that day", async () => {
+    const second = mockEvent("second", "kennel_1", "2026-11-14", { sourceUrl: page(12), startTime: "18:00", runNumber: 12 });
+    mockEventFindMany.mockResolvedValueOnce([run10, second] as never);
+    const live = buildRawEvent({
+      date: "2026-11-14", kennelTags: ["BoBBH3"], sourceUrl: page(12), startTime: "18:00", runNumber: 12,
+    });
+
+    const result = await reconcileStaleEvents("src_1", [live], 90, undefined, true, {
+      cancelledRuns: [{ date: "2026-11-14", kennelTags: ["BoBBH3"], onlyRunThatDay: true }],
+    });
+
+    expect(result.markedCancelled).toBeUndefined();
+  });
+
   it("keeps a run the source cancelled and posted again", async () => {
     // Merge filed the new posting under the same event, so its page changed.
     mockEventFindMany.mockResolvedValueOnce([{ ...run10, sourceUrl: page(13) }] as never);
