@@ -28,6 +28,8 @@
  *   - Any other day counts only when the text spells it out: with its date, in a
  *     range over the start day ("Friday to Monday"), or day by day
  *     ("Saturday: … Sunday: … Monday: …").
+ *   - Nothing below an "Upcoming Events and Announcements" heading counts: those
+ *     are other events' days (EWH3 #1547, #3693).
  *
  * It stays a guess. A one-evening event that says "weekend" and mentions
  * Sunday's trail still ends on Sunday, and a weekend with "Brunch Sunday. Back
@@ -296,11 +298,37 @@ function lastDayOffset(mentions: WeekdayMention[], description: string, startDow
   return last;
 }
 
+const OTHER_EVENTS_QUALIFIERS: ReadonlySet<string> = new Set(["upcoming", "upcumming", "future", "other"]);
+const OTHER_EVENTS_NOUNS: ReadonlySet<string> = new Set(["event", "events", "trails", "runs", "hashes"]);
+const ANNOUNCEMENT_WORDS: ReadonlySet<string> = new Set(["announcement", "announcements"]);
+
+/** Whether a line is only a heading for other events: "**Upcoming Events and Announcements!**". */
+function isOtherEventsHeading(line: string): boolean {
+  const words: string[] = line.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const has = (set: ReadonlySet<string>) => words.some((word) => set.has(word));
+  return (
+    words.every(
+      (word) =>
+        word === "and" || OTHER_EVENTS_QUALIFIERS.has(word) || OTHER_EVENTS_NOUNS.has(word) || ANNOUNCEMENT_WORDS.has(word),
+    ) &&
+    (has(ANNOUNCEMENT_WORDS) || (has(OTHER_EVENTS_QUALIFIERS) && has(OTHER_EVENTS_NOUNS)))
+  );
+}
+
+/** The text above the first such heading, or all of it when nothing stands above one. */
+function withoutOtherEvents(description: string): string {
+  const lines = description.split("\n");
+  const heading = lines.findIndex(isOtherEventsHeading);
+  const own = heading < 0 ? "" : lines.slice(0, heading).join("\n");
+  return own.trim() ? own : description;
+}
+
 export function detectVenueWeekendEndDate(
-  description: string,
+  fullDescription: string,
   title: string,
   startDateStr: string,
 ): string | null {
+  const description = withoutOtherEvents(fullDescription);
   if (!VENUE_WEEKEND_TRIGGER_RE.test(title) && !VENUE_WEEKEND_TRIGGER_RE.test(description)) {
     return null;
   }
