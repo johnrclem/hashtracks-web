@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import type { EventStatus, SourceType } from "@/generated/prisma/client";
-import type { CalledOffRun, RawEventData, MergeResult } from "@/adapters/types";
+import type { RawEventData, MergeResult } from "@/adapters/types";
 import { parseUtcNoonDate } from "@/lib/date";
 import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from "@/lib/format";
 import { composeUtcStart } from "@/lib/timezone";
@@ -27,6 +27,17 @@ import { linkSameTitleConsecutiveClusters } from "./same-title-cluster";
  */
 export function isAdminLocked(event: { adminCancelledAt: Date | null }): boolean {
   return event.adminCancelledAt !== null;
+}
+
+/**
+ * True when a source listing `existing` again should turn it back on. Not when an
+ * admin cancelled it, and not for a row that itself calls the run off.
+ */
+function shouldAutoRestore(
+  existing: { status: EventStatus; adminCancelledAt: Date | null },
+  event: RawEventData,
+): boolean {
+  return existing.status === "CANCELLED" && !isAdminLocked(existing) && !event.calledOff;
 }
 
 // Strip a trailing "(text/call/… for address)" parenthetical when its body
@@ -531,7 +542,7 @@ interface EventBatchState {
   pendingEventLinks: Map<string, { eventId: string; url: string; label: string; sourceId: string }>;
   /** How many of the batch's rows carry each `sourceUrl` (`detectSourceUrlMove`). */
   sourceUrlCounts: Map<string, number>;
-  /** The batch's numbered rows by `runKey` (`otherListedDates`). */
+  /** The batch's numbered rows by `runKey` (`otherListedDates`, `callsOffAnotherRun`). */
   rowsByRun: Map<string, RawEventData[]>;
 }
 
@@ -877,11 +888,7 @@ async function refreshExistingEvent(
   // when we can't compose a dateUtc (scraped row has no startTime) — otherwise
   // processed=true duplicates for rows without startTime stay CANCELLED forever
   // because upsertCanonicalEvent's restore path is unreachable here. (#874)
-  // Admin-locked events are exempt from auto-restore: an admin explicitly
-  // cancelled the event and the lock survives any source re-emission. So is an
-  // event whose row calls it off.
-  const shouldRestore =
-    existingEvent?.status === "CANCELLED" && !isAdminLocked(existingEvent) && !event.calledOff;
+  const shouldRestore = !!existingEvent && shouldAutoRestore(existingEvent, event);
   const isHigherOrEqualTrust = !existingEvent || ctx.trustLevel >= existingEvent.trustLevel;
   const isAlreadyCurrent =
     !!composedUtc &&
@@ -1766,6 +1773,18 @@ export function hasConflictingRunNumber(
 }
 
 /**
+ * True when a called-off row is for another run than `sole`, the kennel's only
+ * event that day: the numbers differ and the batch lists `sole`'s run that day
+ * too. The row then gets its own event. Landing on `sole` would cancel the event
+ * people signed up for and give the run that is on a new one.
+ */
+function callsOffAnotherRun(event: RawEventData, sole: EventRow, ctx: MergeContext): boolean {
+  if (ctx.createOnly || !event.calledOff || !hasConflictingRunNumber(sole, event)) return false;
+  const rows = ctx.eventBatch.rowsByRun.get(runKey(sole) ?? "") ?? [];
+  return rows.some((row) => row.date === event.date && row.kennelTags.includes(event.kennelTags[0]));
+}
+
+/**
  * How the matcher tied an incoming row to an existing canonical Event. Every
  * path is a MATCH; the backfill mode refuses all of them (design 9.1).
  */
@@ -1977,7 +1996,7 @@ async function findCanonicalMatch(
         ((event.startTime != null && sole.startTime === event.startTime) ||
           (event.runNumber != null && sole.runNumber === event.runNumber));
       existingEvent = looksLikeSameEvent ? sole : null;
-    } else {
+    } else if (!callsOffAnotherRun(event, sole, ctx)) {
       existingEvent = sole; // Cross-source or first match — backward-compatible
     }
     if (existingEvent) path = "same-day";
@@ -2119,9 +2138,16 @@ async function findCanonicalMatch(
   // The caller splices the matched row into sameDayEvents so recomputeCanonical
   // operates on the matched row's bucket, and recanonicalizes the abandoned
   // bucket at the row's original date after the update moves it.
+  //
+  // A row that calls its run off never moves an event, here or in the date
+  // correction below. A source that moves a run often leaves the old entry up
+  // as cancelled, and that entry would pull the run back to its old date, where
+  // reconcile cancels it. (Backfill mode still has to see the match to refuse it.)
+  const mayMoveEvent = ctx.createOnly || !event.calledOff;
   let crossWindow = false;
   if (
     !existingEvent
+    && mayMoveEvent
     && sameDayEvents.length === 0
     && process.env.MERGE_FUZZY_DEDUP === "true"
     && !event.seriesId
@@ -2159,6 +2185,7 @@ async function findCanonicalMatch(
   // create a phantom; preferable to silently shifting a trusted canonical).
   if (
     !existingEvent
+    && mayMoveEvent
     && event.sourceUrl
     && !event.seriesId
     && event.runNumber != null
@@ -2320,10 +2347,7 @@ async function upsertCanonicalEvent(
     const replacesSourceUrl = movedFrom != null && movedFrom === existingEvent.sourceUrl;
 
     // Auto-restore: if any source actively returns this event, it's not stale.
-    // Admin-locked events are exempt — an admin explicitly cancelled the event
-    // and the lock survives any source re-emission. So is a row that calls the run off.
-    const shouldRestore =
-      existingEvent.status === "CANCELLED" && !isAdminLocked(existingEvent) && !event.calledOff;
+    const shouldRestore = shouldAutoRestore(existingEvent, event);
     if (shouldRestore && ctx.trustLevel < existingEvent.trustLevel) {
       // Lower-trust source can't update fields, but can still restore status
       await prisma.event.update({
@@ -4121,7 +4145,7 @@ function countSourceUrls(events: RawEventData[]): Map<string, number> {
 }
 
 /** A row's run number and sub-run label, or null when it has no number. */
-function runKey(event: RawEventData): string | null {
+function runKey(event: Pick<RawEventData, "runNumber" | "eventLabel">): string | null {
   return event.runNumber == null ? null : `${event.runNumber}|${event.eventLabel ?? ""}`;
 }
 
@@ -4283,10 +4307,10 @@ export async function processRawEvents(
   });
 
   const seriesGroups = new Map<string, SeriesMember[]>();
-  const runsOff: CalledOffRun[] = [];
+  const calledOffRuns = new Map<string, string>();
   const eventsOn = new Set<string>();
   const noteStatus = (eventId: string, { calledOff, date }: RawEventData) => {
-    if (calledOff) runsOff.push({ eventId, date });
+    if (calledOff) calledOffRuns.set(eventId, date);
     else eventsOn.add(eventId);
   };
 
@@ -4307,11 +4331,11 @@ export async function processRawEvents(
 
       const dupResult = await handleDuplicateFingerprint(event, fingerprint, ctx);
       if (dupResult !== false) {
-        if (dupResult) queueEventLinks(dupResult, event.externalLinks, ctx);
-        // Honor seriesParent/seriesId even on duplicate-fingerprint replays so
-        // a re-scrape of the same series still gets relinked (idempotent — the
-        // explicit-parent merge is "any true → true").
         if (dupResult) {
+          queueEventLinks(dupResult, event.externalLinks, ctx);
+          // Honor seriesParent/seriesId even on duplicate-fingerprint replays so
+          // a re-scrape of the same series still gets relinked (idempotent — the
+          // explicit-parent merge is "any true → true").
           addSeriesMember(seriesGroups, event, dupResult);
           noteStatus(dupResult, event);
         }
@@ -4319,9 +4343,8 @@ export async function processRawEvents(
       }
 
       const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
-      if (targetEventId) ctx.eventsWrittenInBatch.add(targetEventId);
-
       if (targetEventId) {
+        ctx.eventsWrittenInBatch.add(targetEventId);
         addSeriesMember(seriesGroups, event, targetEventId);
         noteStatus(targetEventId, event);
       }
@@ -4329,7 +4352,8 @@ export async function processRawEvents(
       recordMergeError(event, err, result, fingerprint);
     }
   }
-  if (runsOff.length > 0) result.calledOffRuns = runsOff.filter((run) => !eventsOn.has(run.eventId));
+  for (const eventId of eventsOn) calledOffRuns.delete(eventId);
+  if (calledOffRuns.size > 0) result.calledOffRuns = calledOffRuns;
 
   await linkMultiDaySeries(seriesGroups);
 

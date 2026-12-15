@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { buildRawEvent } from "@/test/factories";
 import { toIsoDateString } from "@/lib/date";
-import type { CalledOffRun, RawEventData } from "@/adapters/types";
+import type { RawEventData } from "@/adapters/types";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -1810,11 +1810,11 @@ describe("a listed row that calls its run off", () => {
   });
   const off = (date: string) => row(date, { title: "Trail (CANCELLED)", calledOff: true });
   const pass = (
-    candidates: ReturnType<typeof mockEvent>[], rows: RawEventData[], calledOffRuns: CalledOffRun[], now = "2026-11-07T04:00:00Z",
+    candidates: ReturnType<typeof mockEvent>[], rows: RawEventData[], calledOffId: string,
   ) => {
-    vi.setSystemTime(new Date(now));
+    vi.setSystemTime(new Date("2026-11-07T04:00:00Z"));
     mockEventFindMany.mockResolvedValueOnce(candidates as never);
-    return reconcileStaleEvents("src_1", rows, 90, undefined, true, { calledOffRuns });
+    return reconcileStaleEvents("src_1", rows, 90, undefined, true, { calledOffRuns: new Map([[calledOffId, "2026-11-14"]]) });
   };
 
   beforeEach(() => {
@@ -1825,7 +1825,7 @@ describe("a listed row that calls its run off", () => {
   it("cancels the run, and counts as coverage for the ones the source dropped, as any listed row does", async () => {
     const result = await pass(
       [stored("dropped", "2026-11-10", "14:00", 9), stored("off", "2026-11-14", "14:00", 10), stored("later", "2026-11-21", "14:00", 11)],
-      [off("2026-11-14")], [{ eventId: "off", date: "2026-11-14" }],
+      [off("2026-11-14")], "off",
     );
     expect(result.cancelledEventIds).toEqual(["dropped", "off", "later"]);
     expect(result.markedCancelledEventIds).toEqual(["off"]);
@@ -1834,7 +1834,7 @@ describe("a listed row that calls its run off", () => {
   it("keeps the other run of the day, whichever of the two its row resembles", async () => {
     const result = await pass(
       [stored("off", "2026-11-14", "10:00", 10), stored("on", "2026-11-14", "18:00", 11)],
-      [off("2026-11-14"), row("2026-11-14")], [{ eventId: "off", date: "2026-11-14" }],
+      [off("2026-11-14"), row("2026-11-14")], "off",
     );
     expect(result.cancelledEventIds).toEqual(["off"]);
   });
@@ -1842,7 +1842,7 @@ describe("a listed row that calls its run off", () => {
   it("leaves a run that has moved off the row's date alone", async () => {
     const result = await pass(
       [stored("moved", "2026-11-21", "14:00", 10)],
-      [off("2026-11-14"), row("2026-11-21", { runNumber: 10 })], [{ eventId: "moved", date: "2026-11-14" }],
+      [off("2026-11-14"), row("2026-11-21", { runNumber: 10 })], "moved",
     );
     expect(result.cancelledEventIds).toEqual([]);
     expect(result.markedCancelled).toBeUndefined();
@@ -1851,7 +1851,7 @@ describe("a listed row that calls its run off", () => {
   it("keeps a run another source lists, and marks it so that source can release it", async () => {
     mockRawEventFindMany.mockResolvedValueOnce(otherSource("off"));
     const result = await pass(
-      [stored("off", "2026-11-14", "14:00", 10)], [off("2026-11-14")], [{ eventId: "off", date: "2026-11-14" }],
+      [stored("off", "2026-11-14", "14:00", 10)], [off("2026-11-14")], "off",
     );
     expect(result.cancelledEventIds).toEqual([]);
     expect(result.markedCancelledEventIds).toEqual(["off"]);

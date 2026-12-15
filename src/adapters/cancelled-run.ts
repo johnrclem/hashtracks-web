@@ -46,28 +46,37 @@ export function isCancellationNotice(summary: string, rawDescription?: string): 
 const RUN_WORD_RE = /^(?:hash|run|trail|event|hhh|\w*h[3-7])$/i;
 const CANCEL_WORD_RE = new RegExp(`^${CANCEL_WORD}$`, "i");
 const REASON_RE = /^(?:due|because|owing)$/i;
-const STILL_ON_RE = /postponed|\b(?:back|still)\s+on\b|\bnow\b|\binstead\b/i;
+const STILL_ON_RE =
+  /postponed|reschedul|\bmake-?up\b|\bmoved\b|\bnew\s+date\b|\bas\s+planned\b|\b(?:back|still)\s+on\b|\bnow\b|\binstead\b/i;
 
-/** "CANCELLED", "Hash 737 cancelled due to weather"; not "prelube cancelled" or "never been cancelled". */
-function saysRunIsOff(phrase: string): boolean {
+/**
+ * "CANCELLED", "#1294 cancelled due to weather". The phrase that `opens` the title
+ * may also name the run ("DWH hash is CANCELLED"). Further on, such a phrase tends
+ * to mean part of the event: "Hash #900 - short trail cancelled".
+ */
+function saysRunIsOff(phrase: string, opens: boolean): boolean {
   const words = phrase.split(/\s+/).filter(Boolean);
   const at = words.findIndex((w) => CANCEL_WORD_RE.test(w));
   if (at < 0 || (at + 1 < words.length && !REASON_RE.test(words[at + 1]))) return false;
   const before = words.slice(0, at);
   if (/^is$/i.test(before.at(-1) ?? "")) before.pop();
   if (/^#?\d+$/.test(before.at(-1) ?? "")) before.pop();
-  return before.length === 0 || RUN_WORD_RE.test(before[before.length - 1]);
+  return before.length === 0 || (opens && RUN_WORD_RE.test(before[before.length - 1]));
 }
 
 /**
  * True when a run's title calls the whole run off. Reconcile cancels the run on
- * this, so it's stricter than {@link isCancellationNotice}: a phrase of the title
- * has to say it of the run ("COGS - CANCELLED - see home page"), not of the
- * camping or the shuttle, and nothing may say the run is postponed or still on.
+ * this, so when in doubt it says no, and the run stays published under that title.
+ * A phrase of the title has to say it of the run ("COGS - CANCELLED - see home
+ * page"), not of the camping or the shuttle, and nothing may say that the run has
+ * moved or is still on.
  */
 export function isCalledOff(title: string): boolean {
   if (STILL_ON_RE.test(title)) return false;
-  return title.split(/[^\p{L}\p{N}#'’&/?\s-]+|\s-+|-+\s/u).some(saysRunIsOff);
+  return title
+    .split(/[^\p{L}\p{N}#'’&/?\s-]+|\s-+|-+\s/u)
+    .filter((phrase) => phrase.trim())
+    .some((phrase, i) => saysRunIsOff(phrase, i === 0));
 }
 
 /** Mark a row whose title calls the run off; see {@link RawEventData.calledOff}. */

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
-import type { CalledOffRun, CancelledRun, RawEventData } from "@/adapters/types";
+import type { CancelledRun, MergeResult, RawEventData } from "@/adapters/types";
 import { findCancelledRuns } from "./cancelled-runs";
 import { resolveKennelTag } from "./kennel-resolver";
 import { SAME_SOURCE_URL_DEDUP_WINDOW_DAYS } from "./merge";
@@ -108,7 +108,7 @@ export interface ReconcileOptions {
    * `cancelledRuns`, but the rows are in `scrapedEvents`, where they count as
    * coverage and don't keep a run on.
    */
-  calledOffRuns?: readonly CalledOffRun[];
+  calledOffRuns?: MergeResult["calledOffRuns"];
 }
 
 /** Cancellations at or below this count never trip the breaker. */
@@ -648,12 +648,11 @@ export async function reconcileStaleEvents(
   // using the same cascade the merge pipeline uses to pick an update target
   // (sourceUrl → startTime → title — see src/pipeline/merge.ts upsertCanonicalEvent).
   // A run its own row calls off is left out, so a row for another run that day can't keep it.
-  const calledOffOn = new Map(options?.calledOffRuns?.map((run) => [run.eventId, run.date]));
-  const isCalledOff = (event: (typeof candidates)[number]) =>
-    calledOffOn.get(event.id) === toIsoDateString(event.date);
+  const ownRowCallsOff = (event: (typeof candidates)[number]) =>
+    options?.calledOffRuns?.get(event.id) === toIsoDateString(event.date);
   const candidatesByKey = new Map<string, typeof candidates>();
   for (const event of candidates) {
-    if (isCalledOff(event)) continue;
+    if (ownRowCallsOff(event)) continue;
     const key = `${event.kennelId}:${toIsoDateString(event.date)}`;
     let list = candidatesByKey.get(key);
     if (!list) {
@@ -731,7 +730,7 @@ export async function reconcileStaleEvents(
   const markedCancelled = findCancelledRuns(
     await resolveCancelledRuns(options?.cancelledRuns ?? [], sourceId), missing, candidates,
   );
-  for (const event of missing) if (isCalledOff(event)) markedCancelled.add(event.id);
+  for (const event of missing) if (ownRowCallsOff(event)) markedCancelled.add(event.id);
   // An empty scrape says nothing about a run the source doesn't mark cancelled.
   const markedOnly =
     scrapedEvents.length === 0 && !!options?.cancelledRuns?.length && !options.allowMassCancel;

@@ -244,8 +244,6 @@ export function parseFacebookHostedEventsWithStats(
   for (const bag of byId.values()) {
     const outcome = projectBag(bag, resolveKennelTags, tz, titleStripRes);
     if (outcome.kind === "event") {
-      // Some Pages rename the event instead of cancelling it (Grand Strand H3).
-      if (isCalledOff(bag.rich?.name ?? "")) outcome.event.calledOff = true;
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
@@ -663,6 +661,8 @@ function projectBag(
       { url: `https://www.facebook.com/events/${bag.id}/`, label: "Facebook event" },
     ],
   };
+  // Some Pages rename the event instead of cancelling it (Grand Strand H3).
+  if (isCalledOff(rawTitle)) event.calledOff = true;
   if (location !== undefined) event.location = location;
   const pin = eventPin(bag.rich, location);
   if (pin) {

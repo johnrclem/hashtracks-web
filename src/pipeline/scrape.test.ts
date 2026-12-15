@@ -281,7 +281,7 @@ describe("scrapeSource", () => {
   });
 
   it("tells reconcile which events the scrape's rows call off", async () => {
-    const calledOffRuns = [{ eventId: "evt_1", date: "2026-02-14" }];
+    const calledOffRuns = new Map([["evt_1", "2026-02-14"]]);
     mockProcessRaw.mockResolvedValueOnce({ ...fakeMergeResult, calledOffRuns });
 
     await scrapeSource("src_1");

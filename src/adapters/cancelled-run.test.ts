@@ -59,6 +59,10 @@ describe("isCalledOff", () => {
     "Trail #12 - prelube cancelled",
     "Shuttle cancelled, trail still on",
     "Bus cancelled - meet at the trailhead",
+    "Campout (Sunday trail cancelled)",
+    "Analversary Weekend - Friday hash cancelled, Saturday on",
+    "Hash #900 - short trail cancelled, long trail only",
+    "Joint trail with SWH3 (SWH3 cancelled)",
     // The run is on, or may be.
     "CANCELLED - now back on",
     "#1070 - Mac N Cheese Festival - CANCELED - Now it is Taste our Balls",
@@ -71,8 +75,12 @@ describe("isCalledOff", () => {
     "Trail #5 - cancelled unless 5 RSVP",
     "Ballbuster H4: Wiki and mmm mmm Cum - CANCELLED/POSTPONED",
     "CANCELLED - postponed to Friday",
+    "CANCELLED, new date 12/13",
+    "CANCELLED - moved to Friday",
+    "Friday hash cancelled, Saturday & Sunday as planned",
     // Not about this run.
     "Replaces cancelled #2070",
+    "Makeup for run #737 cancelled due to snow",
     "Cancelled Celebrity Costume Hash",
     "rabies and cancer trail",
     "",

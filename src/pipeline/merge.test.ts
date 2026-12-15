@@ -1985,7 +1985,7 @@ describe("double-header support", () => {
     expect(result.eventErrors).toBe(0);
     expect(result.restored).toBe(0);
     for (const [args] of mockEventUpdate.mock.calls) expect(args.data).not.toHaveProperty("status");
-    expect(result.calledOffRuns).toEqual([{ eventId: "evt_off", date: "2026-03-08" }]);
+    expect(result.calledOffRuns).toEqual(new Map([["evt_off", "2026-03-08"]]));
   });
 
   it("doesn't report a run as called off when another row has it on", async () => {
@@ -1993,11 +1993,38 @@ describe("double-header support", () => {
       date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42, title: "Trail",
     });
     mockEventFindMany.mockResolvedValueOnce([{ ...cancelledEvent, status: "CONFIRMED" }] as never);
+    mockFingerprint.mockReturnValueOnce("fp_off").mockReturnValueOnce("fp_on");
 
     const result = await processRawEvents("src_1", [calledOffRow(), on]);
 
     expect(result.eventErrors).toBe(0);
-    expect(result.calledOffRuns).toEqual([]);
+    expect(result.calledOffRuns).toBeUndefined();
+  });
+
+  // The day's only event is run 77; the source calls off run 42.
+  const run77 = { ...cancelledEvent, id: "evt_77", status: "CONFIRMED", runNumber: 77, startTime: "14:00" };
+
+  it("gives a called-off row its own event when the batch lists the day's other run too", async () => {
+    mockEventFindMany.mockResolvedValueOnce([run77] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_42", { ...cancelledEvent, id: "evt_42", status: "CONFIRMED" }));
+    mockFingerprint.mockReturnValueOnce("fp_off").mockReturnValueOnce("fp_on");
+
+    const result = await processRawEvents("src_1", [calledOffRow(), buildRawEvent({
+      date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "14:00", runNumber: 77, title: "Other",
+    })]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.createdEventIds).toEqual(["evt_42"]);
+    expect(result.calledOffRuns).toEqual(new Map([["evt_42", "2026-03-08"]]));
+  });
+
+  it("puts a called-off row on the day's only event when just the numbers differ", async () => {
+    mockEventFindMany.mockResolvedValueOnce([run77] as never);
+
+    const result = await processRawEvents("src_1", [calledOffRow()]);
+
+    expect(result.created).toBe(0);
+    expect(result.calledOffRuns).toEqual(new Map([["evt_77", "2026-03-08"]]));
   });
 
   it("restores a CANCELLED row via refreshExistingEvent even when scraped row has no startTime (#874)", async () => {
@@ -6597,6 +6624,23 @@ describe("same-sourceUrl date-correction dedup (#1613 / #1648)", () => {
     const expectedHi = new Date("2026-05-09T12:00:00.000Z").getTime() + 30 * 86_400_000;
     expect(probeWhere.date.gte.getTime()).toBe(expectedLo);
     expect(probeWhere.date.lte.getTime()).toBe(expectedHi);
+  });
+
+  it("never moves an event for a row that calls its run off (the old entry of a moved run)", async () => {
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([]);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_old_date"));
+
+    const result = await processRawEvents("src_sfh3_html", [
+      buildRawEvent({
+        date: "2026-05-23", kennelTags: ["marinh3"], sourceUrl: "https://www.sfh3.com/runs/6443",
+        runNumber: 291, title: "Marin H3 Run #291 - CANCELLED", calledOff: true,
+      }),
+    ]);
+
+    expect(vi.mocked(prisma.event.findFirst)).not.toHaveBeenCalled();
+    expect(result.created).toBe(1);
+    expect(result.calledOffRuns).toEqual(new Map([["evt_old_date", "2026-05-23"]]));
   });
 
   it("does NOT run probe when incoming event has no runNumber (protects shared-URL adapters)", async () => {

@@ -257,6 +257,12 @@ describe("HogtownAdapter — cancelled runs", () => {
     ]);
   });
 
+  it("keeps a run that one page lists beside the cancelled one, under the same number and date", async () => {
+    const replacement = "HOGTOWN #2072 - High Park Trail";
+    const result = await scrape(entry(CANCELLED, DATE) + entry(replacement, DATE), entry(CANCELLED, DATE));
+    expect(result.events.map((e) => [e.title, e.calledOff])).toEqual([[CANCELLED, true], [replacement, undefined]]);
+  });
+
   it("keeps the same run number on another date", async () => {
     const result = await scrape(entry(CANCELLED, DATE) + entry(ON, "Saturday, June 20, 2026, 5pm"), "");
     expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-06-06", true], ["2026-06-20", undefined]]);

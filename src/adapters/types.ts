@@ -348,12 +348,6 @@ export interface HeldEvent {
   date?: string;
 }
 
-/** A stored event whose row calls it off, and the date that row gives. */
-export interface CalledOffRun {
-  eventId: string;
-  date: string;
-}
-
 /** Result of the merge pipeline processing */
 export interface MergeResult {
   created: number;
@@ -365,8 +359,11 @@ export interface MergeResult {
   blocked: number; // events skipped due to source-kennel mismatch
   blockedTags: string[]; // kennel tags that resolved but weren't linked to source
   restored: number; // events auto-restored from CANCELLED back to CONFIRMED
-  /** The event and date of each {@link RawEventData.calledOff} row, unless a row that is on has the same event. */
-  calledOffRuns?: CalledOffRun[];
+  /**
+   * Event id → row date, for each event a {@link RawEventData.calledOff} row
+   * landed on. Left out when a row that is on landed on the same event.
+   */
+  calledOffRuns?: ReadonlyMap<string, string>;
   eventErrors: number; // count of individual events that failed to process
   eventErrorMessages: string[]; // error messages (capped at 50)
   mergeErrorDetails?: Array<{ fingerprint?: string; reason: string }>; // Phase 2A: Structured merge errors
