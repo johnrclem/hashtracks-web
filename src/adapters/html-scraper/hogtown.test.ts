@@ -1,5 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { parseHogtownEvents, parseSpecialEventsLocations } from "./hogtown";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { HogtownAdapter, parseHogtownEvents, parseSpecialEventsLocations } from "./hogtown";
+import { fetchBrowserRenderedPage } from "../utils";
+
+vi.mock("../utils", async () => ({
+  ...(await vi.importActual<typeof import("../utils")>("../utils")),
+  fetchBrowserRenderedPage: vi.fn(),
+}));
 
 /** Minimal fixture mirroring the live Google Sites DOM: each trail entry
  * is a sequence of `<p>` siblings (header, date, hare, location, cost,
@@ -212,5 +218,56 @@ describe("parseHogtownEvents — Special Events enrichment (#1932)", () => {
     const blocks = parseSpecialEventsLocations(html);
     expect(blocks[0].start).toBeUndefined();
     expect(blocks[0].end).toBeUndefined();
+  });
+});
+
+describe("HogtownAdapter — cancelled runs", () => {
+  const entry = (header: string, date: string) => `<p>${header}</p><p>${date}</p><p>Hare: Half Wit</p>`;
+  const CANCELLED = "HOGTOWN #2072 - Half Wit's Hot Ones, Summer Edition - CANCELLED - see update on home page";
+  const ON = "HOGTOWN #2072 - Half Wit's Hot Ones, Summer Edition";
+  const DATE = "Saturday, June 6, 2026, 5pm";
+  const NEXT = entry("TWAT#583 - Next Trail", "Thursday, June 11, 2026, 7pm");
+
+  const scrape = async (upcoming: string, home: string) => {
+    vi.mocked(fetchBrowserRenderedPage).mockImplementation((async (url: string) => {
+      const body = url.endsWith("/upcoming-trails") ? upcoming : url.endsWith("/special-events-and-announcements") ? "" : home;
+      return { ok: true, html: `<html><body>${body}</body></html>` };
+    }) as never);
+    return new HogtownAdapter().fetch({ url: "https://www.hogtownh3.com/upcoming-trails" } as never, { days: 90 });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-01T12:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["only the run list has it", entry(CANCELLED, DATE) + NEXT, ""],
+    ["the home page still lists it as on", entry(CANCELLED, DATE) + NEXT, entry(ON, DATE)],
+    ["only the home page cancels it", entry(ON, DATE) + NEXT, entry(CANCELLED, DATE)],
+  ])("flags the run once, and no other: %s", async (_name, upcoming, home) => {
+    const result = await scrape(upcoming, home);
+    expect(result.errors).toEqual([]);
+    const byDate = [...result.events].sort((a, b) => a.date.localeCompare(b.date));
+    expect(byDate.map((e) => [e.title, e.calledOff])).toEqual([
+      [CANCELLED, true], ["TWAT #583 - Next Trail", undefined],
+    ]);
+  });
+
+  it.each(["same page", "home page"])("keeps a replacement run under the same number and date (%s)", async (where) => {
+    const replacement = "HOGTOWN #2072 - High Park Trail";
+    const beside = entry(CANCELLED, DATE) + entry(replacement, DATE);
+    const result = where === "same page"
+      ? await scrape(beside, entry(CANCELLED, DATE))
+      : await scrape(entry(CANCELLED, DATE), entry(replacement, DATE));
+    expect(result.events.map((e) => [e.title, e.calledOff])).toEqual([[CANCELLED, true], [replacement, undefined]]);
+  });
+
+  it("keeps the same run number on another date", async () => {
+    const result = await scrape(entry(CANCELLED, DATE) + entry(ON, "Saturday, June 20, 2026, 5pm"), "");
+    expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-06-06", true], ["2026-06-20", undefined]]);
   });
 });

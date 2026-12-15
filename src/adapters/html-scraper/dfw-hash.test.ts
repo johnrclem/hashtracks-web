@@ -13,6 +13,8 @@ import {
   DFWHashAdapter,
 } from "./dfw-hash";
 
+const isMonthUrl = (url: string) => /\$\d{2}-\d{4}\.php$/.test(url);
+
 describe("buildDFWMonthUrl", () => {
   it("builds URL for January 2026", () => {
     expect(buildDFWMonthUrl(2026, 0)).toBe(
@@ -1112,6 +1114,39 @@ describe("multi-event days (#3440)", () => {
   });
 });
 
+describe("a cancelled run", () => {
+  // The cell of NODUH #336, Mon 26 Jan 2026 (captured 2026-12-14), beside a run that is on.
+  const CELL = (no: number, text: string) => `<td class="day"><table class="inner">
+    <tr><td class="dom">${no}</td></tr>
+    <tr><td class="event"><a href="event.php?month=1&day=${no}&year=2026&no=1"><img src="NoDHHH2.png" width="130px" /></a><br />${text}</td></tr>
+  </table></td>`;
+  const PAGE = `<h1>NODUH Hash</h1><h3>Hash Run No 336</h3><h6>CANCELLED</h6>
+    <h5><em>Time:</em> 7:00 PM</h5><h5><em>Hares:</em> Nothing yet</h5>`;
+  const GRID = (cells = "") => `<table><tr><td>Sun</td><td>Mon</td><td>Tue</td></tr><tr>${cells}</tr></table>`;
+  const JANUARY = GRID(CELL(12, "Frozen Trail") + CELL(26, "CANCELLED"));
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("is flagged, with its event page's run number and time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-20T12:00:00Z") });
+    const mockModule = await import("../safe-fetch");
+    vi.spyOn(mockModule, "safeFetch").mockImplementation(async (url: string) => {
+      if (url.endsWith("$01-2026.php")) return new Response(JANUARY) as never;
+      return new Response(isMonthUrl(url) ? GRID() : PAGE) as never;
+    });
+    const result = await new DFWHashAdapter().fetch({ id: "t", url: "u" } as never, { days: 1 });
+
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => [e.date, e.title, e.calledOff])).toEqual([
+      ["2026-01-12", "Frozen Trail", undefined], ["2026-01-26", "CANCELLED", true],
+    ]);
+    expect(result.events[1]).toMatchObject({ kennelTags: ["noduhhh"], runNumber: 336, startTime: "19:00" });
+  });
+});
+
 describe("hash cash payment links (#3442)", () => {
   it("drops the payment buttons and the 'Pay Online:' lead-in", () => {
     const html = `<h5><em>Hash cash:</em> $10.00 - Pay Online: <A HREF="https://paypal.me/DallasH3DFW/10">Paypal $10</A> <a href="pay_ben.png">QR Code</a></h5>`;
@@ -1161,7 +1196,6 @@ describe("event-week day cells (#3440)", () => {
 });
 
 describe("slow-server fetching (Dec 2026 outage)", () => {
-  const isMonthUrl = (url: string) => /\$\d{2}-\d{4}\.php$/.test(url);
   const DETAIL = "<h3>Hash Run No 1239</h3><h5><em>Time:</em> 12:00 PM</h5>";
   const connectTimeout = () =>
     new TypeError("fetch failed", { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });

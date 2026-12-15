@@ -134,7 +134,8 @@ async function main(): Promise<void> {
         continue;
       }
       const raw = hcEventToRawEvent(globalRunToHcEvent(r), source.config, { globalRunsById });
-      if (!raw || raw.date >= today || existingDates.has(raw.date) || seen.has(raw.date)) continue;
+      // A run called off before we stored it has nothing to restore.
+      if (!raw || raw.calledOff || raw.date >= today || existingDates.has(raw.date) || seen.has(raw.date)) continue;
       if (raw.runNumber != null && existingRuns.has(raw.runNumber)) {
         runNumberSkips++;
         continue;

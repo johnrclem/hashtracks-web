@@ -83,7 +83,9 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   reports it in `ScrapeResult.cancelledRuns`; reconcile lifts the guard for that run alone, and on an
   empty scrape looks at nothing else (`findCancelledRuns` in `src/pipeline/cancelled-runs.ts`). The run
   stays on while another enabled source lists it or the breaker trips. An entry that was only deleted is
-  a missing row like any other. `reconciliation.markedCancelled` counts the matches.
+  a missing row like any other. `reconciliation.markedCancelled` counts the matches. A run called off
+  in its name (`RawEventData.calledOff`) counts too; its row stays in the scrape, so it is coverage
+  like any other, and a run that has to stay on keeps "CANCELLED" in its name.
 - **Restoring wrongly cancelled runs:** skip any row whose (kennel, date) or run number already
   has a CONFIRMED event, since that is a reschedule or duplicate. Never touch admin-cancelled
   rows. `scripts/uncancel-stale-by-source.ts` only accepts events with 2+ RawEvents, but a

@@ -194,6 +194,29 @@ describe("CalgaryH3HomeAdapter", () => {
     expect(result.events.map((e) => e.hares)).toEqual(["Pyro", null]);
   });
 
+  it("flags an event titled CANCELLED as called off", async () => {
+    const item = (slug: string, title: string, date: string) => `
+      <div class="em-event em-item">
+        <div class="em-item-title"><a href="https://home.onon.org/events/${slug}/">${title}</a></div>
+        <div class="em-event-date">${date}</div>
+        <div class="em-event-time">12:00 pm - 3:00 pm</div>
+      </div>`;
+    vi.mocked(utils.fetchBrowserRenderedPage).mockResolvedValue({
+      ok: true,
+      html: "",
+      $: cheerio.load(
+        item("cogs", "*CANCELLED* – COGS – Calgary Only Goes Sometimes Bike Hash", "April 12, 2026") +
+        item("2499", "#2499 – Spring Run", "April 13, 2026"),
+      ),
+      structureHash: "cal123",
+      fetchDurationMs: 3000,
+    } as FetchHTMLSuccess);
+
+    const result = await adapter.fetch(mockSource);
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-04-12", true], ["2026-04-13", undefined]]);
+  });
+
   it("returns error when browser render fails", async () => {
     vi.mocked(utils.fetchBrowserRenderedPage).mockResolvedValue({
       ok: false,

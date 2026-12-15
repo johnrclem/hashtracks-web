@@ -27,6 +27,7 @@ import {
   buildDateWindow,
   CTA_EMBEDDED_PATTERNS,
 } from "../utils";
+import { flagCalledOff } from "../cancelled-run";
 
 const DEFAULT_START_TIME = "19:00";
 const OPEN_HARE_SLOT_RE = /\bcould hare\b/i;
@@ -143,7 +144,8 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
         // icon, then "<div>Pyro</div>").
         const hares = parseCalgaryHares($el.find(".em-icon-attendees").first().parent().text());
 
-        events.push({
+        // Calgary calls a run off in its title: "*CANCELLED* – COGS – …".
+        events.push(flagCalledOff({
           date: dateStr,
           kennelTags: [KENNEL_TAG],
           runNumber,
@@ -152,7 +154,7 @@ export class CalgaryH3HomeAdapter implements SourceAdapter {
           startTime,
           hares,
           sourceUrl,
-        });
+        }));
       } catch (err) {
         errors.push(`Parse error: ${err}`);
       }

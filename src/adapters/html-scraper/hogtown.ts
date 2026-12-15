@@ -15,6 +15,7 @@ import {
   MONTHS,
   stripPlaceholder,
 } from "../utils";
+import { flagCalledOff } from "../cancelled-run";
 
 /**
  * Hogtown H3 (Toronto) — Google Sites SPA at hogtownh3.com. Resolves
@@ -372,6 +373,16 @@ export function parseHogtownEvents(
   return out;
 }
 
+/**
+ * True when `cancelled` is the same run as `live`, with "CANCELLED" added to its
+ * name: "HOGTOWN #2072 - Hot Ones" and "HOGTOWN #2072 - Hot Ones - CANCELLED -
+ * see update". A replacement run under that number has another name.
+ */
+function isSameRunCancelled(live: RawEventData, cancelled: RawEventData): boolean {
+  const name = cancelled.title?.split(" - ") ?? [];
+  return cancelled.date === live.date && !!live.title?.split(" - ").every((part) => name.includes(part));
+}
+
 export class HogtownAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -445,10 +456,14 @@ export class HogtownAdapter implements SourceAdapter {
     // on the past side — the source itself is upcoming-only.
     const days = options?.days ?? source.scrapeDays ?? 120;
     const { maxDate } = buildDateWindow(days);
-    const filtered = deduped.filter((ev) => new Date(ev.date) <= maxDate);
+    const filtered = deduped.filter((ev) => new Date(ev.date) <= maxDate).map(flagCalledOff);
+
+    // A cancelled run keeps its entry, with "- CANCELLED -" in the name, while
+    // the other page can still list it as on. Drop that copy.
+    const calledOff = filtered.filter((ev) => ev.calledOff);
 
     return {
-      events: filtered,
+      events: filtered.filter((ev) => ev.calledOff || !calledOff.some((run) => isSameRunCancelled(ev, run))),
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
     };

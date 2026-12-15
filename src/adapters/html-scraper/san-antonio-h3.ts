@@ -14,10 +14,9 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
-import { toCancelledRun } from "../cancelled-run";
+import { isCancellationNotice, toCancelledRun } from "../cancelled-run";
 import { applyDateWindow, isoDate, normalizeHaresField, stripPlaceholder, trimEdgeChars } from "../utils";
 import { safeFetch } from "../safe-fetch";
-import { isCancellationNotice } from "../google-calendar/adapter";
 import { scrubDescriptionPii } from "../harrier-central/adapter";
 import { stripDescriptionLines } from "../ical/adapter";
 import { safeUrl } from "@/lib/safe-url";

@@ -127,6 +127,14 @@ export interface RawEventData {
    */
   dropCachedCoords?: boolean;
   /**
+   * The source calls this run off in the row itself ("Red Dress Run - CANCELLED").
+   * Merge stores the row as the source shows it, so a run that has to stay on
+   * says it's off, but doesn't turn a cancelled event back on for it. Reconcile
+   * then cancels the run unless something else keeps it on. Not fingerprinted:
+   * the words that set it are.
+   */
+  calledOff?: true;
+  /**
    * `locationUrl` opens somewhere other than `location`, such as the bus pick-up for a
    * trail out of town (Hanoi H3). The link is still shown, but merge takes the pin from
    * the venue text, not from where a short link leads.
@@ -261,7 +269,7 @@ export interface ScrapeResult {
   diagnosticContext?: Record<string, unknown>; // Phase 3B: Per-adapter metadata
   aiRecovery?: AiRecoverySummary; // AI recovery results (populated by scrape pipeline)
   heldEvents?: HeldEvent[]; // Found but not published: identity signals disagree
-  cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events`
+  cancelledRuns?: CancelledRun[]; // Runs the source marks cancelled; never also in `events` (see RawEventData.calledOff)
   /**
    * Event pages the source still lists, but outside the scrape window, so not
    * in `events`: proof that a page's event moved there (`departed-listings.ts`).
@@ -357,6 +365,17 @@ export interface MergeResult {
   blocked: number; // events skipped due to source-kennel mismatch
   blockedTags: string[]; // kennel tags that resolved but weren't linked to source
   restored: number; // events auto-restored from CANCELLED back to CONFIRMED
+  /**
+   * Event id → row date, for each event a {@link RawEventData.calledOff} row
+   * landed on. Left out when a row that is on landed on the same event.
+   */
+  calledOffRuns?: ReadonlyMap<string, string>;
+  /**
+   * Those left-out events, each with the date of the row that is on: a run whose
+   * cancelled entry is still up beside a new one. Reconcile may not see that the
+   * new row is for this event, which still shows the old entry's page and time.
+   */
+  relistedRuns?: ReadonlyMap<string, string>;
   eventErrors: number; // count of individual events that failed to process
   eventErrorMessages: string[]; // error messages (capped at 50)
   mergeErrorDetails?: Array<{ fingerprint?: string; reason: string }>; // Phase 2A: Structured merge errors

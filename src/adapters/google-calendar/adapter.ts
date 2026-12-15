@@ -8,6 +8,7 @@ import { parseDMSFromLocation } from "@/lib/geo";
 import { localDateTimeInZone } from "@/lib/timezone";
 import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares, stripLeadingHareLabel } from "../hare-extraction";
 import { extractTemplateFields } from "./template-fields";
+import { isCancellationNotice } from "../cancelled-run";
 import { labelledTitleFromDescription } from "../labelled-title";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
 
@@ -159,35 +160,6 @@ const DARK_NOTICE_RE = /\bis\s+dark\b|\bno\s+hash\b|\bcancell?ed\b/i;
  * Dark" or "Dark Side of the Moon Hash" never trip it.
  */
 const BARE_DARK_RE = /^\S+\s+DARK[\s!.]*$/;
-
-// #3280 / #3291 — a cancellation marker, not prose that mentions one. The word
-// must open or close the summary, or sit next to a delimiter:
-// "Canceled - SCH4 Hash", "SCH4 Hash Canceled", "RCH3 (CANCELED)",
-// "*CANCELLED* BAH3 #2012", "CANCLED: Third Saturday Hash". A cancel word inside
-// a sentence ("Daily Wire Is Canceled because…", "the cancelled one") is kept.
-// `cance?l+e?d` also covers the "CANCLED" typo.
-const CANCEL_WORD = "cance?l+e?d";
-const CANCEL_DELIM = String.raw`[-–—:|()[\]*!#/,]`;
-const CANCEL_MARKER_RE = new RegExp(
-  String.raw`(?:^|${CANCEL_DELIM})\s*${CANCEL_WORD}\b|\b${CANCEL_WORD}\s*(?:$|${CANCEL_DELIM})`,
-  "i",
-);
-/** A description that says nothing but "Cancelled" (#3291 Cherry City). */
-const CANCEL_ONLY_DESCRIPTION_RE = new RegExp(String.raw`^[\W_]*${CANCEL_WORD}[\W_]*$`, "i");
-
-// "never cancelled!", "not canceled", "no longer cancelled", "(rescheduled,
-// previously cancelled)", "UN-CANCELLED": the run is on.
-const NEGATED_CANCEL_RE = new RegExp(
-  String.raw`\b(?:(?:not|never|no\s+longer|isn'?t|wasn'?t|previously|formerly|originally)\s+|un-)${CANCEL_WORD}\b`,
-  "i",
-);
-
-/** True when the calendar entry is a notice that the run is cancelled. */
-export function isCancellationNotice(summary: string, rawDescription?: string): boolean {
-  if (NEGATED_CANCEL_RE.test(summary)) return false;
-  if (CANCEL_MARKER_RE.test(summary)) return true;
-  return !!rawDescription && CANCEL_ONLY_DESCRIPTION_RE.test(rawDescription.trim());
-}
 
 function resolveRunNumberPatterns(customPatterns?: string[] | RegExp[]): RegExp[] {
   if (!customPatterns || customPatterns.length === 0) return DEFAULT_RUN_NUMBER_PATTERNS;

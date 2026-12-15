@@ -25,7 +25,7 @@
  */
 
 import type { CancelledRun, RawEventData } from "../types";
-import { toCancelledRun } from "../cancelled-run";
+import { isCalledOff, toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
 import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
@@ -661,6 +661,8 @@ function projectBag(
       { url: `https://www.facebook.com/events/${bag.id}/`, label: "Facebook event" },
     ],
   };
+  // Some Pages rename the event instead of cancelling it (Grand Strand H3).
+  if (isCalledOff(rawTitle)) event.calledOff = true;
   if (location !== undefined) event.location = location;
   const pin = eventPin(bag.rich, location);
   if (pin) {

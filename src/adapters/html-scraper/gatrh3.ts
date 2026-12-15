@@ -7,8 +7,7 @@ import type {
   CancelledRun,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { toCancelledRun } from "../cancelled-run";
-import { isCancellationNotice } from "../google-calendar/adapter";
+import { isCancellationNotice, toCancelledRun } from "../cancelled-run";
 import {
   chronoParseDate,
   stripHtmlTags,

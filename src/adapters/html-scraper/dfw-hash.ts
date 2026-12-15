@@ -28,6 +28,7 @@ import type {
 import { hasAnyErrors } from "../types";
 import { describeFetchError, isTransientNetworkError, safeFetch } from "../safe-fetch";
 import { MONTHS_ZERO, parse12HourTime, stripHtmlTags } from "../utils";
+import { flagCalledOff } from "../cancelled-run";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
 import type { CheerioAPI, Cheerio } from "cheerio";
@@ -1037,7 +1038,9 @@ export class DFWHashAdapter implements SourceAdapter {
       await agent.destroy();
     }
 
-    const allEvents = walk.events.filter((e) => !walk.leftOut.has(e)).map((e) => e.event);
+    // A cell that calls its run off says so where the name goes ("CANCELLED"),
+    // and the event page never replaces that text.
+    const allEvents = walk.events.filter((e) => !walk.leftOut.has(e)).map((e) => flagCalledOff(e.event));
     const stopReason = walk.detailPagesSkipped > 0
       ? `time budget reached: ${walk.detailPagesSkipped} event pages not read`
       : null;

@@ -582,7 +582,11 @@ export async function scrapeSource(
         days,
         reconcileScope.kennelIds,
         upcomingOnly,
-        { allowMassCancel: options?.allowMassCancel === true, cancelledRuns },
+        {
+          allowMassCancel: options?.allowMassCancel === true, cancelledRuns,
+          calledOffRuns: mergeResult.calledOffRuns,
+          relistedRuns: mergeResult.relistedRuns,
+        },
       );
       massCancelBlocked = reconciled.massCancelBlocked;
       reconcileEvaluated = fullReconcile;

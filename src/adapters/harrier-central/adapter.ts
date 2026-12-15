@@ -5,6 +5,7 @@ import { generateAccessToken, PUBLIC_HASHER_ID } from "./token";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, eqTrimLc, compilePatterns } from "../utils";
 import { HARE_PII_RES } from "../hare-pii";
+import { isCalledOff, isMarkedCancelled } from "../cancelled-run";
 
 const API_URL = "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi/";
 
@@ -697,8 +698,18 @@ export function hcEventToRawEvent(
     // circuit keys on (locationUrl unchanged + stored coords present).
     // See #957 codex review.
     ...(dropApiCoords ? { dropCachedCoords: true } : {}),
+    ...(saysCalledOff(hcEvent.eventName, description) ? { calledOff: true } : {}),
   };
 
+}
+
+/**
+ * Harrier Central has no cancelled status: kennels type it into the run's name
+ * ("Cancelled - Day of the Dead Hash") or make it the first line of its
+ * description.
+ */
+function saysCalledOff(name: string | undefined, description: string | null | undefined): boolean {
+  return isCalledOff(name ?? "") || isMarkedCancelled([], [(description ?? "").trimStart().split("\n", 1)[0]]);
 }
 
 /**

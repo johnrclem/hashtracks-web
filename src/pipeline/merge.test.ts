@@ -1963,6 +1963,72 @@ describe("double-header support", () => {
     );
   });
 
+  const cancelledEvent = {
+    id: "evt_off", trustLevel: 5, status: "CANCELLED", adminCancelledAt: null, date: new Date("2026-03-08T12:00:00Z"),
+    sourceUrl: "https://source-a.com/event", startTime: "19:00", title: "Trail", runNumber: 42, dateUtc: null, timezone: null,
+  };
+  const calledOffRow = () => buildRawEvent({
+    date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42,
+    title: "Trail (CANCELLED)", calledOff: true,
+  });
+
+  it.each([
+    ["a new row", null, 5],
+    ["a new row from a lower-trust source", null, 9],
+    ["a row it already stored", { id: "raw_existing", processed: true, eventId: "evt_off" }, 5],
+  ])("doesn't restore a CANCELLED event for %s that calls the run off", async (_, stored, trustLevel) => {
+    mockRawEventFind.mockResolvedValueOnce(stored as never);
+    if (stored) vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({ ...cancelledEvent, trustLevel } as never);
+    else mockEventFindMany.mockResolvedValueOnce([{ ...cancelledEvent, trustLevel }] as never);
+
+    const result = await processRawEvents("src_1", [calledOffRow()]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.restored).toBe(0);
+    for (const [args] of mockEventUpdate.mock.calls) expect(args.data).not.toHaveProperty("status");
+    expect(result.calledOffRuns).toEqual(new Map([["evt_off", "2026-03-08"]]));
+  });
+
+  it("doesn't report a run as called off when another row has it on", async () => {
+    const on = buildRawEvent({
+      date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42, title: "Trail",
+    });
+    mockEventFindMany.mockResolvedValueOnce([{ ...cancelledEvent, status: "CONFIRMED" }] as never);
+    mockFingerprint.mockReturnValueOnce("fp_off").mockReturnValueOnce("fp_on");
+
+    const result = await processRawEvents("src_1", [calledOffRow(), on]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.calledOffRuns).toBeUndefined();
+    expect(result.relistedRuns).toEqual(new Map([["evt_off", "2026-03-08"]]));
+  });
+
+  // The day's only event is run 77; the source calls off run 42.
+  const run77 = { ...cancelledEvent, id: "evt_77", status: "CONFIRMED", runNumber: 77, startTime: "14:00" };
+
+  it("gives a called-off row its own event when the batch lists the day's other run too", async () => {
+    mockEventFindMany.mockResolvedValueOnce([run77] as never);
+    mockEventCreate.mockResolvedValueOnce(eventRow("evt_42", { ...cancelledEvent, id: "evt_42", status: "CONFIRMED" }));
+    mockFingerprint.mockReturnValueOnce("fp_off").mockReturnValueOnce("fp_on");
+
+    const result = await processRawEvents("src_1", [calledOffRow(), buildRawEvent({
+      date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "14:00", runNumber: 77, title: "Other",
+    })]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.createdEventIds).toEqual(["evt_42"]);
+    expect(result.calledOffRuns).toEqual(new Map([["evt_42", "2026-03-08"]]));
+  });
+
+  it("puts a called-off row on the day's only event when just the numbers differ", async () => {
+    mockEventFindMany.mockResolvedValueOnce([run77] as never);
+
+    const result = await processRawEvents("src_1", [calledOffRow()]);
+
+    expect(result.created).toBe(0);
+    expect(result.calledOffRuns).toEqual(new Map([["evt_77", "2026-03-08"]]));
+  });
+
   it("restores a CANCELLED row via refreshExistingEvent even when scraped row has no startTime (#874)", async () => {
     // Dublin Nash Hash regression: the hareline row "3–5 July 2026" has no
     // time, so composeUtcStart returns null. Without this fix, the early
@@ -6635,6 +6701,37 @@ describe("same-sourceUrl date-correction dedup (#1613 / #1648)", () => {
     expect(probeWhere.date.lte.getTime()).toBe(expectedHi);
   });
 
+  describe("for a row that calls its run off", () => {
+    const marin = { kennelTags: ["marinh3"], sourceUrl: "https://www.sfh3.com/runs/6443", runNumber: 291 };
+    const calledOff = (date: string) => buildRawEvent({ ...marin, date, title: "Marin H3 Run #291 - CANCELLED", calledOff: true });
+
+    it("leaves the run where it moved to when the old entry stays up", async () => {
+      const moved = { ...buildCorrectionCandidate(), date: new Date("2026-05-09T12:00:00Z") };
+      mockEventFindMany.mockResolvedValueOnce([moved] as never);
+      mockEventCreate.mockResolvedValueOnce(eventRow("evt_old_date"));
+      mockFingerprint.mockReturnValueOnce("fp_on").mockReturnValueOnce("fp_off");
+
+      const result = await processRawEvents("src_sfh3_html", [
+        buildRawEvent({ ...marin, date: "2026-05-09", title: "Marin H3 Run #291" }), calledOff("2026-05-23"),
+      ]);
+
+      expect(result.eventErrors).toBe(0);
+      expect(vi.mocked(prisma.event.findFirst)).not.toHaveBeenCalled();
+      expect(result.createdEventIds).toEqual(["evt_old_date"]);
+      expect(result.calledOffRuns).toEqual(new Map([["evt_old_date", "2026-05-23"]]));
+    });
+
+    it("moves the run when it got the new date as it was called off", async () => {
+      vi.mocked(prisma.event.findFirst).mockResolvedValueOnce(buildCorrectionCandidate());
+      mockEventUpdate.mockResolvedValueOnce(eventRow("evt_phantom"));
+
+      const result = await processRawEvents("src_sfh3_html", [calledOff("2026-05-09")]);
+
+      expect(result.created).toBe(0);
+      expect(result.calledOffRuns).toEqual(new Map([["evt_phantom", "2026-05-09"]]));
+    });
+  });
+
   it("does NOT run probe when incoming event has no runNumber (protects shared-URL adapters)", async () => {
     // Codex review on PR #1696: many adapters (BFM, OCH3, SHITH3, Bangkok,
     // STATIC_SCHEDULE, HashPhilly) emit a single baseUrl as sourceUrl for
@@ -7570,6 +7667,13 @@ describe("a second entry beside one the source still lists", () => {
     const result = await processRawEvents("src_cal", [{ ...bikini }, { ...bare, startTime: "13:00" }]);
     expect(result.created).toBe(0);
     expect(updatesTo("evt_stored")).toEqual([]);
+  });
+
+  it("doesn't call off the run when only the bare entry beside it is called off", async () => {
+    stage(bikini);
+    const result = await processRawEvents("src_cal", [{ ...bikini }, { ...bare, title: "C2H3 - CANCELLED", calledOff: true }]);
+    expect(updatesTo("evt_stored")).toEqual([]);
+    expect(result.calledOffRuns).toBeUndefined();
   });
 
   it("splits off a second run that arrives with a bare entry", async () => {
