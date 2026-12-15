@@ -50,6 +50,17 @@ export interface ReconcileResult {
    * {@link findCancelledRuns}). Present only when non-zero.
    */
   markedCancelled?: number;
+  /**
+   * Sorted IDs of those events. Another source backing one of them reads this
+   * list from the scrape's log on its next pass (see {@link markedCancelledIn}).
+   */
+  markedCancelledEventIds?: string[];
+  /**
+   * Number of missing events no other source shields any more, because every
+   * other source backing them marked them cancelled in its latest finished
+   * scrape (see {@link sourcesThatCancelledToo}). Present only when non-zero.
+   */
+  cancelledElsewhere?: number;
   /** Number of kennels actually in reconciliation scope. */
   kennelsInScope: number;
   /** Total number of kennels linked to this source (for partial-scrape detection). */
@@ -118,15 +129,16 @@ export interface EventBacking {
  *   real history even when the newer feed lacks them, a run beyond the
  *   replacement's furthest row may just not be posted there yet, and another
  *   source's coverage (a partial feed like Hash Rego) proves nothing about it.
- * - a source in `followedMove` for an event shields nothing for it: the run
- *   moved, and that source has reported it only on its new date since (see
- *   {@link findMovedRuns}).
+ * - a source in `released` for an event shields nothing for it. Either the run
+ *   moved and that source has reported it only on its new date since (see
+ *   {@link findMovedRuns}), or that source marks the run cancelled too (see
+ *   {@link sourcesThatCancelledToo}).
  */
 export function protectedByOtherSources(
   sourceId: string,
   rows: EventBacking[],
   upcomingInCoverage: ReadonlySet<string> = new Set(),
-  followedMove: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+  released: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
 ): Set<string> {
   const own = new Set<string>();
   const disabledOnly = new Set<string>();
@@ -134,7 +146,7 @@ export function protectedByOtherSources(
   for (const { eventId, sourceId: rowSource, source } of rows) {
     if (!eventId) continue;
     if (rowSource === sourceId) own.add(eventId);
-    else if (shieldsNothing(sourceId, eventId, rowSource, source, upcomingInCoverage, followedMove)) continue;
+    else if (shieldsNothing(sourceId, eventId, rowSource, source, upcomingInCoverage, released)) continue;
     else if (source.enabled) shielded.add(eventId);
     else disabledOnly.add(eventId);
   }
@@ -145,7 +157,7 @@ export function protectedByOtherSources(
 /**
  * True when another source's row can't shield its event from `sourceId`: the
  * source was retired for `sourceId` and the run is upcoming inside its
- * coverage, or the source followed the moved run to its new date.
+ * coverage, or the source is in `released` for the event.
  */
 function shieldsNothing(
   sourceId: string,
@@ -153,11 +165,72 @@ function shieldsNothing(
   rowSource: string,
   source: EventBacking["source"],
   upcomingInCoverage: ReadonlySet<string>,
-  followedMove: ReadonlyMap<string, ReadonlySet<string>>,
+  released: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
   const supersededHere =
     !source.enabled && source.replacedById === sourceId && upcomingInCoverage.has(eventId);
-  return supersededHere || followedMove.get(eventId)?.has(rowSource) === true;
+  return supersededHere || released.get(eventId)?.has(rowSource) === true;
+}
+
+/**
+ * The event IDs a scrape's reconcile pass found marked cancelled, read from
+ * its log's `diagnosticContext.reconciliation`. Empty when the pass didn't run
+ * (failed, forced or empty scrape), found none, or was blocked by the
+ * mass-cancel breaker: a blocked scrape looked broken, so its marks can't
+ * count against another source's runs either.
+ */
+export function markedCancelledIn(diagnosticContext: unknown): string[] {
+  const reconciliation = (diagnosticContext as { reconciliation?: Record<string, unknown> } | null)
+    ?.reconciliation;
+  if (!reconciliation || reconciliation.massCancelBlocked) return [];
+  const ids = reconciliation.markedCancelledEventIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+}
+
+/**
+ * For each event in `shielded`, the other sources whose latest finished scrape
+ * marked it cancelled too. Each source reconciles alone, so when two sources
+ * list a run and both cancel it, each one's RawEvent would keep it on for the
+ * other. A source that marks the run cancelled no longer vouches for it.
+ *
+ * Only runs `sourceId` reported itself: a partial source must not cancel a run
+ * it never listed on another source's word, nor on a paused source's last one.
+ *
+ * Only the latest finished log counts, reconciled or not (unlike the health
+ * checks, which skip back to the last reconciled one): a source that has
+ * listed the run as on since, or whose last scrape failed or skipped
+ * reconcile, still shields it. A running scrape doesn't count, so when both
+ * sources scrape at once the run is cancelled on the next pass. If that
+ * running scrape lists the run again, merge restores the event on the
+ * source's next scrape (`handleDuplicateFingerprint`).
+ */
+async function sourcesThatCancelledToo(
+  sourceId: string,
+  shielded: ReadonlySet<string>,
+  backing: readonly EventBacking[],
+): Promise<Map<string, Set<string>>> {
+  const own = new Set(backing.filter((b) => b.sourceId === sourceId).map((b) => b.eventId));
+  const others = backing.filter((b) =>
+    b.sourceId !== sourceId && b.eventId !== null && shielded.has(b.eventId) && own.has(b.eventId));
+  const sources = [...new Set(others.map((b) => b.sourceId))];
+  const logs = await Promise.all(sources.map((id) => prisma.scrapeLog.findFirst({
+    where: { sourceId: id, status: { not: "RUNNING" } },
+    orderBy: { startedAt: "desc" },
+    select: { diagnosticContext: true },
+  })));
+  const marked = new Map(sources.map((id, i) => [id, new Set(markedCancelledIn(logs[i]?.diagnosticContext))]));
+  const cancelledBy = new Map<string, Set<string>>();
+  for (const { eventId, sourceId: other } of others) {
+    if (eventId !== null && marked.get(other)?.has(eventId)) addTo(cancelledBy, eventId, other);
+  }
+  return cancelledBy;
+}
+
+/** Add `value` to the set at `key`, creating it. */
+function addTo(map: Map<string, Set<string>>, key: string, value: string): void {
+  const set = map.get(key);
+  if (set) set.add(value);
+  else map.set(key, new Set([value]));
 }
 
 /** How far a run may move for {@link findMovedRuns}: merge's date-correction window. */
@@ -268,10 +341,7 @@ export function sourcesThatFollowedMove(
       const firstNew = firstSeen.get(`${newId}|${sourceId}`);
       return firstNew !== undefined && firstNew - lastOld > ONE_SCRAPE_MS;
     });
-    if (!reportedOnlyNew) continue;
-    const sources = followed.get(eventId);
-    if (sources) sources.add(sourceId);
-    else followed.set(eventId, new Set([sourceId]));
+    if (reportedOnlyNew) addTo(followed, eventId, sourceId);
   }
   return followed;
 }
@@ -432,9 +502,10 @@ async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: str
  * - Are currently CONFIRMED
  * - Have NO RawEvents from another enabled source, nor from a disabled one
  *   unless this source reported the run too; a source this one replaced
- *   protects no upcoming run inside this scrape's coverage, and a source that
- *   followed a moved run to its new date no longer protects the old one
- *   (`protectedByOtherSources`, `findMovedRuns`)
+ *   protects no upcoming run inside this scrape's coverage, a source that
+ *   followed a moved run to its new date no longer protects the old one, and
+ *   a source whose latest scrape marked the run cancelled protects nothing
+ *   (`protectedByOtherSources`, `findMovedRuns`, `sourcesThatCancelledToo`)
  * - Were not returned in the current scrape results
  * - If past-dated, fall within the scrape's past coverage for their kennel
  *   (`isPastOutsideCoverage`); `upcomingOnly` skips the past side entirely
@@ -659,7 +730,10 @@ export async function reconcileStaleEvents(
     kennelsInScope: linkedKennelIds.length,
     totalLinkedKennels: allLinkedKennelIds.length,
     kennelsSuppressedForBadDate: suppressedKennels,
-    ...(markedCancelled.size > 0 && { markedCancelled: markedCancelled.size }),
+    ...(markedCancelled.size > 0 && {
+      markedCancelled: markedCancelled.size,
+      markedCancelledEventIds: sortedUnique([...markedCancelled]),
+    }),
     upcomingListedKennels: emptyResult.upcomingListedKennels,
   };
 
@@ -694,9 +768,25 @@ export async function reconcileStaleEvents(
     followedMove = sourcesThatFollowedMove(moved, spans);
     movedDiag = { movedRuns: moved.size };
   }
-  const eventsWithOtherSources = protectedByOtherSources(
+  let eventsWithOtherSources = protectedByOtherSources(
     sourceId, backing, upcomingInCoverage, followedMove,
   );
+  // A source that marks a run cancelled no longer shields it. That covers one
+  // this pass marks too, and one this source just stopped listing.
+  let cancelledElsewhereDiag = {};
+  if (eventsWithOtherSources.size > 0) {
+    const cancelledToo = await sourcesThatCancelledToo(sourceId, eventsWithOtherSources, backing);
+    if (cancelledToo.size > 0) {
+      const released = new Map<string, Set<string>>();
+      for (const [eventId, sources] of [...followedMove, ...cancelledToo]) {
+        for (const source of sources) addTo(released, eventId, source);
+      }
+      const stillShielded = protectedByOtherSources(sourceId, backing, upcomingInCoverage, released);
+      const freed = eventsWithOtherSources.size - stillShielded.size;
+      if (freed > 0) cancelledElsewhereDiag = { cancelledElsewhere: freed };
+      eventsWithOtherSources = stillShielded;
+    }
+  }
   const removed = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
 
   // Keep the runs this scrape gives no evidence about. A moved run is an
@@ -740,6 +830,7 @@ export async function reconcileStaleEvents(
         ...keptDiag,
         ...baseDiag,
         ...movedDiag,
+        ...cancelledElsewhereDiag,
         massCancelBlocked: {
           wouldCancel: removed.length,
           candidatesExamined: sourceCandidates,
@@ -763,5 +854,6 @@ export async function reconcileStaleEvents(
     ...keptDiag,
     ...baseDiag,
     ...movedDiag,
+    ...cancelledElsewhereDiag,
   };
 }
