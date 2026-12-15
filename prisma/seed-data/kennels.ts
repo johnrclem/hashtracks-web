@@ -676,7 +676,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "dch4", shortName: "DCH4", fullName: "DC Harriettes and Harriers Hash House", region: "Washington, DC",
-      website: "http://www.dch4.org", foundedYear: 1978,
+      website: "http://www.dch4.org", foundedYear: 1978, // NOSONAR — HTTPS fails certificate verification; HTTP is the reachable surface (#3545)
       logoUrl: "/kennel-logos/dch4.png",
       facebookUrl: "https://www.facebook.com/groups/dch4hashhouse",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
