@@ -3356,3 +3356,15 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - A tidy time column may be a formula. Signs: it depends only on the weekday, and blank rows show `FALSE`. Check it against a few real announcements before using it for `startTime`.
 - Count `???` as empty when measuring fill. Rows with nothing but a number and a date may be a filled-in weekly sequence, so hold them out.
 - A sheet's venue can be where the run ended (often a hasher's home), while the announcement names the bar where it started. Leave home addresses out of the data.
+
+## Wayback newsletters on a kennel's former domain (2026-12-15, lh4-hk — verified with curl)
+- When the current site has little history, look for an older domain. A guess at the obvious name (`hkladieshash.com`) found seven years of newsletters that the audit issue missed.
+- Query the CDX index with `url=<host>*&filter=statuscode:200&to=<year>` and no `collapse`, then fetch `web/<ts>id_/<url>`. Small home-page captures may be redirects: read the `<meta http-equiv="refresh">` target and look for that path in the index.
+- Each newsletter capture can hold months of write-ups, so a handful of captures covers long stretches. Later captures repeat earlier write-ups, and sometimes date a run the first one didn't.
+- Old Word-exported pages are cp1252, and their line breaks fall mid-sentence. Collapse whitespace before turning block tags into newlines.
+- Test run numbers against weeks between dated runs. Where both match, undated write-ups can be placed safely. Where they don't, expect renumbering or lettered runs (`1959A`), and don't fill across the gap.
+- Newsletter headers have date typos. Check the weekday and the neighbours before trusting one.
+- These pages carry phone numbers, emails and surnames. Take run facts only, never the prose.
+
+## `hashtracks.xyz/sitemap.xml` is now an index (2026-12-15 — verified with curl)
+- It lists four child sitemaps and no kennels, so the Step 2 dedupe command returns 0 slugs. Use `https://www.hashtracks.xyz/sitemap-kennels.xml` (533 kennel slugs on this date).
