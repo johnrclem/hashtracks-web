@@ -295,6 +295,8 @@ export function parseHanoiH3Page(
   const haresRaw = findValue(block, "hares");
   const hares = haresRaw && !HARE_PLACEHOLDER_RE.test(haresRaw) ? haresRaw : undefined;
   const pickup = pickupAddress(pickupLine);
+  const venue = cleanHanoiLocation(findValue(block, "location"));
+  const locationUrl = findFirstMapsUrl(block);
 
   return {
     event: {
@@ -308,9 +310,11 @@ export function parseHanoiH3Page(
       hares,
       // The venue line is usually the "…….. Ha Noi." placeholder, so the first
       // pickup (where the pack actually meets the bus) stands in for it (#2788).
-      location: cleanHanoiLocation(findValue(block, "location")) ?? pickup,
+      location: venue ?? pickup,
       locationStreet: pickup,
-      locationUrl: findFirstMapsUrl(block),
+      locationUrl,
+      // The link is the pick-up's, often 20+ km from the trail.
+      ...(venue && locationUrl ? { locationUrlIsNotVenue: true } : {}),
       trailLengthText: trailLengthFromBlock(block),
       sourceUrl,
     },

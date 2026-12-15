@@ -8,7 +8,7 @@ import { composeUtcStart } from "@/lib/timezone";
 import { isRecordNotFound, isUniqueConstraintViolation } from "@/lib/prisma-errors";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
-import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, isValidCoords, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
+import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, isValidCoords, lookupMapsPlace, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
 import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
@@ -1533,7 +1533,8 @@ function hasGeocodableVenue(event: Pick<RawEventData, "location" | "locationStre
 }
 
 /**
- * Resolve coordinates for a raw event: explicit coords → URL extraction → geocode fallback.
+ * Resolve coordinates for a raw event: explicit coords → URL extraction → the place a short link
+ * opens by name only → geocode fallback.
  * Optionally skips geocoding if the canonical event already has stored coords and
  * the location text hasn't changed.
  */
@@ -1567,14 +1568,14 @@ async function resolveCoords(
   }
 
   // Try resolving short Maps URLs (maps.app.goo.gl) to full URLs with coordinates
-  if (event.locationUrl) {
+  if (event.locationUrl && !event.locationUrlIsNotVenue) {
     let resolvedUrl = caches.shortUrlCache.get(event.locationUrl);
     if (resolvedUrl === undefined) {
       resolvedUrl = await resolveShortMapsUrl(event.locationUrl);
       caches.shortUrlCache.set(event.locationUrl, resolvedUrl);
     }
     if (resolvedUrl) {
-      const coords = extractCoordsFromMapsUrl(resolvedUrl);
+      const coords = extractCoordsFromMapsUrl(resolvedUrl) ?? (await lookupMapsPlace(resolvedUrl, caches.geocodeCache));
       if (coords) return { latitude: coords.lat, longitude: coords.lng };
     }
   }

@@ -43,6 +43,7 @@ vi.mock("@/lib/geo", async (importOriginal) => {
     extractCoordsFromMapsUrl: vi.fn(() => null),
     geocodeVenue: vi.fn(async () => null),
     resolveShortMapsUrl: vi.fn(async () => null),
+    lookupMapsPlace: vi.fn(async () => null),
     reverseGeocode: vi.fn(async () => null),
     parseDMSFromLocation: vi.fn(() => null),
     stripDMSFromLocation: vi.fn((loc: string) => loc),
@@ -2419,6 +2420,79 @@ describe("coordinates a source sends that are no real point", () => {
 
   it("keeps a point on the prime meridian", async () => {
     expect(await mergeWith({ latitude: 51.48, longitude: 0 })).toMatchObject({ latitude: 51.48, longitude: 0 });
+  });
+});
+
+describe("short map link that opens a place by name only", () => {
+  const SHORT = "https://maps.app.goo.gl/abc123";
+  const FULL = "https://maps.google.com/?q=The+Owl+Farm&ftid=0x89c25afc508334d1:0xa01c03e267553bcf";
+
+  async function mergeOne(fields: Partial<RawEventData>) {
+    const geo = await import("@/lib/geo");
+    vi.mocked(geo.geocodeVenue).mockClear();
+    vi.mocked(geo.lookupMapsPlace).mockClear();
+    vi.mocked(geo.resolveShortMapsUrl).mockResolvedValueOnce(FULL);
+    mockRawEventFind.mockResolvedValueOnce(null);
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    await processRawEvents("src_1", [buildRawEvent({ location: "The Owl Farm", locationUrl: SHORT, ...fields })]);
+    const { data } = mockEventCreate.mock.calls.at(-1)![0] as { data: Record<string, unknown> };
+    return { geo, data };
+  }
+  afterEach(async () => {
+    const geo = await import("@/lib/geo");
+    vi.mocked(geo.resolveShortMapsUrl).mockReset().mockResolvedValue(null);
+    vi.mocked(geo.lookupMapsPlace).mockReset().mockResolvedValue(null);
+    vi.mocked(geo.geocodeVenue).mockReset().mockResolvedValue(null);
+  });
+
+  it("pins the place the link opens instead of guessing from the venue text", async () => {
+    const { lookupMapsPlace } = await import("@/lib/geo");
+    vi.mocked(lookupMapsPlace).mockResolvedValueOnce({ lat: 40.6695, lng: -73.9863 });
+    const { geo, data } = await mergeOne({});
+    expect(data).toMatchObject({ latitude: 40.6695, longitude: -73.9863 });
+    expect(geo.lookupMapsPlace).toHaveBeenCalledWith(FULL, expect.anything());
+    expect(geo.geocodeVenue).not.toHaveBeenCalled();
+  });
+
+  it("shares one cache across the scrape, so a repeated link is looked up once", async () => {
+    const geo = await import("@/lib/geo");
+    vi.mocked(geo.lookupMapsPlace).mockClear();
+    vi.mocked(geo.resolveShortMapsUrl).mockResolvedValue(FULL);
+    vi.mocked(generateFingerprint).mockReturnValueOnce("fp_first").mockReturnValueOnce("fp_second");
+    mockEventFindMany.mockResolvedValueOnce([] as never);
+    await processRawEvents("src_1", ["2026-03-01", "2026-03-08"].map((date) => buildRawEvent({ date, location: "The Owl Farm", locationUrl: SHORT })));
+    const caches = vi.mocked(geo.lookupMapsPlace).mock.calls.map((call) => call[1]);
+    expect(caches).toHaveLength(2);
+    expect(caches[0]).toBeDefined();
+    expect(caches[0]).toBe(caches[1]);
+  });
+
+  it("geocodes the venue text when the source says the link opens another place", async () => {
+    const { geocodeVenue, lookupMapsPlace } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce({ lat: 21.004, lng: 105.512 });
+    vi.mocked(lookupMapsPlace).mockResolvedValue({ lat: 21.02, lng: 105.85 });
+    const { data } = await mergeOne({ locationUrlIsNotVenue: true });
+    expect(data).toMatchObject({ latitude: 21.004, longitude: 105.512, locationAddress: SHORT });
+  });
+
+  it("geocodes the venue text when Google doesn't know the place", async () => {
+    const { geocodeVenue } = await import("@/lib/geo");
+    vi.mocked(geocodeVenue).mockResolvedValueOnce({ lat: 1, lng: 2 });
+    const { data } = await mergeOne({});
+    expect(data).toMatchObject({ latitude: 1, longitude: 2 });
+  });
+
+  it("keeps the source's own coordinates and the link's own point, with no lookup", async () => {
+    const own = await mergeOne({ latitude: 40.5, longitude: -73.5 });
+    expect(own.data).toMatchObject({ latitude: 40.5, longitude: -73.5 });
+    expect(own.geo.lookupMapsPlace).not.toHaveBeenCalled();
+
+    vi.mocked(own.geo.resolveShortMapsUrl).mockReset();
+    vi.mocked(own.geo.extractCoordsFromMapsUrl).mockImplementation((url) => (url === FULL ? { lat: 3, lng: 4 } : null));
+    const linked = await mergeOne({});
+    vi.mocked(own.geo.extractCoordsFromMapsUrl).mockReset().mockReturnValue(null);
+    expect(linked.data).toMatchObject({ latitude: 3, longitude: 4 });
+    expect(linked.geo.lookupMapsPlace).not.toHaveBeenCalled();
   });
 });
 

@@ -107,6 +107,12 @@ describe("parseHanoiH3Page", () => {
     expect(event?.description).toContain("hashing day");
   });
 
+  it("marks the pick-up link as not the venue only when the run block names a venue", () => {
+    expect(parseHanoiH3Page(FIXTURE_1820, SOURCE_URL).event?.locationUrlIsNotVenue).toBe(true);
+    // Placeholder venue: the pick-up is the location, so its link is the right one.
+    expect(parseHanoiH3Page(FIXTURE_1840, SOURCE_URL).event?.locationUrlIsNotVenue).toBeUndefined();
+  });
+
   it("falls back to the section-header season time when the pickup line has no time (#2614)", () => {
     const { event } = parseHanoiH3Page(FIXTURE_1820, SOURCE_URL);
     expect(event?.startTime).toBe("14:00");
