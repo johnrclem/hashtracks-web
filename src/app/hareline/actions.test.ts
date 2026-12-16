@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -16,7 +16,7 @@ vi.mock("next/cache", () => ({
 }));
 
 import { prisma } from "@/lib/db";
-import { loadEventsForTimeMode, loadMorePastEvents, getEventDetail } from "./actions";
+import { loadEventsForMonth, loadEventsForTimeMode, loadMorePastEvents, getEventDetail } from "./actions";
 import { PAST_EVENTS_LIMIT } from "./constants";
 
 /** The kennel OR-match lives in the second AND clause (the first is the end-date bound, #2452). */
@@ -404,6 +404,89 @@ describe("upcoming/past bucket on the day an event ends (#2452)", () => {
     const [dateClause] = where.AND as Array<Record<string, unknown>>;
     expect(dateClause.OR).toEqual([{ endDate: null }, { endDate: { lt: expect.any(Date) } }]);
   });
+});
+
+describe("loadEventsForMonth (calendar view)", () => {
+  beforeEach(() => void vi.useFakeTimers({ now: NOW_MS }));
+  afterEach(() => void vi.useRealTimers());
+
+  type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
+  const whereOf = (call: number) => mockFindMany.mock.calls[call][0]?.where as unknown as Where;
+  const row = (id: string, date: string, parentEventId: string | null = null) => ({
+    id,
+    date: new Date(date),
+    dateUtc: new Date(date),
+    endDate: null,
+    parentEventId,
+    eventKennels: [],
+    childEvents: [],
+  });
+
+  it("covers the whole month, past and upcoming days alike, with no gap or overlap", async () => {
+    await loadEventsForMonth("2026-05"); // NOW_MS is 26 May
+
+    const ranges = mockFindMany.mock.calls.map((_, i) => whereOf(i).AND[0].date as { gte: Date; lt: Date });
+    expect(ranges.map((r) => [r.gte.toISOString(), r.lt.toISOString()])).toEqual([
+      ["2026-05-01T00:00:00.000Z", "2026-05-16T00:00:00.000Z"],
+      ["2026-05-16T00:00:00.000Z", "2026-06-01T00:00:00.000Z"],
+    ]);
+  });
+
+  it("rolls the end of December into the next year", async () => {
+    await loadEventsForMonth("2026-12");
+    expect((whereOf(1).AND[0].date as { lt: Date }).lt.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+  });
+
+  it("never truncates a month: the query has no row cap", async () => {
+    await loadEventsForMonth("2026-05");
+    for (const [args] of mockFindMany.mock.calls) expect(args).not.toHaveProperty("take");
+  });
+
+  it("applies the schedule-only display horizon, like the upcoming list (D5)", async () => {
+    await loadEventsForMonth("2026-10");
+    expect(whereOf(0).AND).toContainEqual({
+      NOT: { isScheduleOnly: true, date: { gt: new Date("2026-08-24T12:00:00.000Z") } },
+    });
+  });
+
+  it("always sends series children, even beside their parent, so one load serves every kennel filter (#1560)", async () => {
+    mockFindMany
+      .mockResolvedValueOnce([
+        row("umbrella", "2026-05-01T12:00:00.000Z"),
+        row("friday", "2026-05-01T12:00:00.000Z", "umbrella"),
+      ] as never)
+      .mockResolvedValueOnce([]);
+    const events = await loadEventsForMonth("2026-05");
+    expect(events.map((e) => e.id)).toEqual(["umbrella", "friday"]);
+    expect(whereOf(0)).not.toHaveProperty("parentEventId");
+  });
+
+  it("keeps the other public-visibility rules", async () => {
+    await loadEventsForMonth("2026-05");
+    expect(whereOf(0)).toMatchObject({
+      status: { not: "CANCELLED" },
+      isManualEntry: { not: true },
+      isCanonical: true,
+      kennel: { isHidden: false },
+    });
+  });
+
+  it("returns both halves in date order, with dateUtc back as a Date", async () => {
+    mockFindMany
+      .mockResolvedValueOnce([row("a", "2026-05-03T12:00:00.000Z")] as never)
+      .mockResolvedValueOnce([row("b", "2026-05-28T12:00:00.000Z")] as never);
+    const events = await loadEventsForMonth("2026-05");
+    expect(events.map((e) => e.id)).toEqual(["a", "b"]);
+    expect(events[0].dateUtc).toBeInstanceOf(Date);
+  });
+
+  it.each(["", "2026", "2026-13", "2026-00", "2026-5", "2026-05-01", "0026-05", "garbage"])(
+    "rejects the malformed month %j without querying",
+    async (month) => {
+      await expect(loadEventsForMonth(month)).rejects.toThrow("Invalid month");
+      expect(mockFindMany).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("hareline row mapper", () => {

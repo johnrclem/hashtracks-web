@@ -23,6 +23,7 @@ import { getTimezoneAbbreviation, getBrowserTimezone, formatTimeInZone } from "@
 import { getMoonPhaseGlyphForDate, MOON_PHASE_GLYPHS } from "@/lib/moon-phase";
 import { useTimePreference } from "@/components/providers/time-preference-provider";
 import { type TimeFilter, WEEKS_DAYS } from "./HarelineView";
+import { monthsBetween, type MonthStatus } from "./calendar-months";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -43,6 +44,10 @@ function isRollingFilter(tf: TimeFilter): boolean {
 interface CalendarViewProps {
   readonly events: HarelineEvent[];
   readonly timeFilter: TimeFilter;
+  /** Told which `"YYYY-MM"` months the grid covers, so the parent can load them. */
+  readonly onVisibleMonthsChange: (months: string[]) => void;
+  readonly monthStatus: (month: string) => MonthStatus;
+  readonly onRetry: () => void;
 }
 
 /** Compute the initial focus day for roving tabindex. */
@@ -69,6 +74,13 @@ function buildCellLabel(fullDateLabel: string, eventCount: number): string {
     return `${fullDateLabel}, ${eventCount} event${eventCount > 1 ? "s" : ""}`;
   }
   return fullDateLabel;
+}
+
+/** Background, ring and fade of a calendar day cell. */
+function dayCellClasses(isSelected: boolean, isToday: boolean, isPast: boolean): string {
+  if (isSelected) return "ring-2 ring-inset ring-primary bg-primary/5";
+  if (isToday) return "ring-2 ring-inset ring-primary/40 bg-primary/5";
+  return isPast ? "opacity-75 hover:bg-muted/50" : "hover:bg-muted/50";
 }
 
 /** Overflow popover content shown when a day has more than 2 events. */
@@ -139,7 +151,19 @@ function MoonPhaseGlyph({ phase }: Readonly<{ phase: "full" | "new" | null }>) {
   );
 }
 
-export function CalendarView({ events, timeFilter }: CalendarViewProps) {
+/** Event count for the range on screen, or a loading note while it is incomplete. */
+function rangeCountLabel(count: number, isLoading: boolean, isMonth: boolean): string {
+  if (isLoading) return "Loading events…";
+  return `${count} ${count === 1 ? "event" : "events"}${isMonth ? " this month" : ""}`;
+}
+
+export function CalendarView({
+  events,
+  timeFilter,
+  onVisibleMonthsChange,
+  monthStatus,
+  onRetry,
+}: CalendarViewProps) {
   const router = useRouter();
   const { preference: timePref } = useTimePreference();
   const today = useMemo(() => new Date(), []);
@@ -166,8 +190,6 @@ export function CalendarView({ events, timeFilter }: CalendarViewProps) {
   useEffect(() => {
     if (isRollingFilter(timeFilter)) {
       setCalendarModeState("weeks");
-    } else if (timeFilter === "past") {
-      setCalendarModeState("month");
     }
     // When timeFilter is "upcoming", keep user's choice (don't auto-switch)
   }, [timeFilter]);
@@ -266,6 +288,20 @@ export function CalendarView({ events, timeFilter }: CalendarViewProps) {
     }
     return `${fmt(first)} – ${fmt(last)}, ${lastYear}`;
   }, [weeksGrid]);
+
+  const visibleMonths = useMemo(() => {
+    if (calendarMode === "month") return [dateKeyFromParts(year, month, 1).slice(0, 7)];
+    return monthsBetween(weeksGrid[0][0], weeksGrid[weeksGrid.length - 1][6]);
+  }, [calendarMode, year, month, weeksGrid]);
+  useEffect(() => {
+    onVisibleMonthsChange(visibleMonths);
+    // Cleared on leaving, so coming back never starts with the month last viewed.
+    return () => {
+      onVisibleMonthsChange([]);
+    };
+  }, [visibleMonths, onVisibleMonthsChange]);
+  const loadFailed = visibleMonths.some((m) => monthStatus(m) === "failed");
+  const isLoading = visibleMonths.some((m) => monthStatus(m) === "loading");
 
   // Arrow key navigation between day cells
   const handleGridKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -418,15 +454,7 @@ export function CalendarView({ events, timeFilter }: CalendarViewProps) {
         onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setSelectedDay(isSelected ? null : dateKey); } }}
         aria-label={cellAriaLabel}
         aria-selected={isSelected}
-        className={`min-h-20 bg-background p-1 text-left text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-          isSelected
-            ? "ring-2 ring-inset ring-primary bg-primary/5"
-            : isToday
-              ? "ring-2 ring-inset ring-primary/40 bg-primary/5"
-              : isPast
-                ? "opacity-50"
-                : "hover:bg-muted/50"
-        }`}
+        className={`min-h-20 bg-background p-1 text-left text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${dayCellClasses(isSelected, isToday, isPast)}`}
       >
         <span
           className={`inline-flex items-center gap-1 text-xs ${
@@ -546,11 +574,22 @@ export function CalendarView({ events, timeFilter }: CalendarViewProps) {
           )}
         </div>
 
-        <Badge variant="secondary" className="text-xs font-normal">
-          {rangeEventCount} {rangeEventCount === 1 ? "event" : "events"}
-          {calendarMode === "month" ? " this month" : ""}
-        </Badge>
+        {/* No count after a failed load: it would be short, or a false zero. */}
+        {!loadFailed && (
+          <Badge variant="secondary" className="text-xs font-normal" role="status">
+            {rangeCountLabel(rangeEventCount, isLoading, calendarMode === "month")}
+          </Badge>
+        )}
       </div>
+
+      {loadFailed && (
+        <p className="text-sm text-destructive" role="alert">
+          Some events failed to load.{" "}
+          <button type="button" onClick={onRetry} className="underline hover:no-underline font-medium">
+            Retry
+          </button>
+        </p>
+      )}
 
       {/* Responsive layout: calendar + side panel on desktop */}
       <div className="flex flex-col lg:flex-row lg:gap-6">
@@ -560,6 +599,7 @@ export function CalendarView({ events, timeFilter }: CalendarViewProps) {
             ref={gridRef}
             role="grid"
             tabIndex={-1}
+            aria-busy={isLoading}
             aria-label={calendarMode === "month"
               ? `${MONTH_NAMES[month]} ${year} calendar`
               : `Next ${totalWeeksDays / 7} weeks calendar`
@@ -648,7 +688,7 @@ export function CalendarView({ events, timeFilter }: CalendarViewProps) {
                 })}
               </h3>
               {selectedEvents.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No events this day.</p>
+                <p className="text-sm text-muted-foreground">{isLoading ? "Loading events…" : "No events this day."}</p>
               ) : (
                 <div className="space-y-2">
                   {selectedEvents.map((event) => (
