@@ -27,7 +27,7 @@ export function mergeEventsById(...lists: ReadonlyArray<ReadonlyArray<HarelineEv
 export type MonthStatus = "loading" | "loaded" | "failed";
 
 /** Month loads by `"<UTC day>|<month>"`. */
-export type MonthResults = Readonly<Record<string, HarelineEvent[] | "failed">>;
+export type MonthResults = ReadonlyMap<string, HarelineEvent[] | "failed">;
 
 /** Store one month load and drop the loads of earlier days, which are out of date. */
 export function storeMonth(
@@ -36,13 +36,13 @@ export function storeMonth(
   month: string,
   result: HarelineEvent[] | "failed",
 ): MonthResults {
-  const sameDay = Object.entries(results).filter(([key]) => key.startsWith(dayPrefix));
-  return { ...Object.fromEntries(sameDay), [dayPrefix + month]: result };
+  const sameDay = [...results].filter(([key]) => key.startsWith(dayPrefix));
+  return new Map([...sameDay, [dayPrefix + month, result]]);
 }
 
 /** Forget the failed loads, so they are requested again. */
 export function dropFailedMonths(results: MonthResults): MonthResults {
-  return Object.fromEntries(Object.entries(results).filter(([, result]) => result !== "failed"));
+  return new Map([...results].filter(([, result]) => result !== "failed"));
 }
 
 /**
@@ -57,7 +57,7 @@ export function useCalendarMonths({ enabled, visibleMonths, nowMs }: {
   visibleMonths: ReadonlyArray<string>;
   nowMs: number;
 }) {
-  const [results, setResults] = useState<MonthResults>({});
+  const [results, setResults] = useState<MonthResults>(new Map());
   const inFlight = useRef(false);
   const dayPrefix = `${new Date(nowMs).toISOString().slice(0, 10)}|`;
 
@@ -66,7 +66,7 @@ export function useCalendarMonths({ enabled, visibleMonths, nowMs }: {
   // clicked past. Each result changes `results`, which re-runs this effect.
   useEffect(() => {
     if (!enabled || inFlight.current) return;
-    const month = visibleMonths.find((m) => results[dayPrefix + m] === undefined);
+    const month = visibleMonths.find((m) => !results.has(dayPrefix + m));
     if (!month) return;
 
     const finish = (result: HarelineEvent[] | "failed") => {
@@ -74,19 +74,25 @@ export function useCalendarMonths({ enabled, visibleMonths, nowMs }: {
       setResults((prev) => storeMonth(prev, dayPrefix, month, result));
     };
     inFlight.current = true;
-    loadEventsForMonth(month).then(finish, () => finish("failed"));
+    loadEventsForMonth(month).then(finish, () => {
+      finish("failed");
+    });
   }, [enabled, visibleMonths, dayPrefix, results]);
 
   const events = useMemo(
-    () => Object.values(results).flatMap((result) => (result === "failed" ? [] : result)),
+    () => [...results.values()].flatMap((result) => (result === "failed" ? [] : result)),
     [results],
   );
 
   function monthStatus(month: string): MonthStatus {
-    const result = results[dayPrefix + month];
+    const result = results.get(dayPrefix + month);
     if (result === undefined) return "loading";
     return result === "failed" ? "failed" : "loaded";
   }
 
-  return { events, monthStatus, retry: () => setResults(dropFailedMonths) };
+  function retry() {
+    setResults(dropFailedMonths);
+  }
+
+  return { events, monthStatus, retry };
 }
