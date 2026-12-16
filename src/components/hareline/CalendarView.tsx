@@ -296,7 +296,9 @@ export function CalendarView({
   useEffect(() => {
     onVisibleMonthsChange(visibleMonths);
     // Cleared on leaving, so coming back never starts with the month last viewed.
-    return () => onVisibleMonthsChange([]);
+    return () => {
+      onVisibleMonthsChange([]);
+    };
   }, [visibleMonths, onVisibleMonthsChange]);
   const loadFailed = visibleMonths.some((m) => monthStatus(m) === "failed");
   const isLoading = visibleMonths.some((m) => monthStatus(m) === "loading");

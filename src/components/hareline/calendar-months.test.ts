@@ -36,22 +36,23 @@ describe("month results", () => {
   const december = [event("d", "December run")];
 
   it("keeps the months already loaded that day", () => {
-    const first = storeMonth({}, "2026-12-16|", "2026-12", december);
-    expect(storeMonth(first, "2026-12-16|", "2026-11", november)).toEqual({
-      "2026-12-16|2026-12": december,
-      "2026-12-16|2026-11": november,
-    });
+    const first = storeMonth(new Map(), "2026-12-16|", "2026-12", december);
+    expect(storeMonth(first, "2026-12-16|", "2026-11", november)).toEqual(new Map([
+      ["2026-12-16|2026-12", december],
+      ["2026-12-16|2026-11", november],
+    ]));
   });
 
   it("drops the previous day's months once one is loaded after midnight", () => {
-    const yesterday = storeMonth({}, "2026-12-16|", "2026-11", november);
-    expect(storeMonth(yesterday, "2026-12-17|", "2026-12", december)).toEqual({
-      "2026-12-17|2026-12": december,
-    });
+    const yesterday = storeMonth(new Map(), "2026-12-16|", "2026-11", november);
+    expect(storeMonth(yesterday, "2026-12-17|", "2026-12", december)).toEqual(new Map([
+      ["2026-12-17|2026-12", december],
+    ]));
   });
 
   it("forgets only the failed months on retry", () => {
-    const results = storeMonth({ "2026-12-16|2026-12": december }, "2026-12-16|", "2026-11", "failed");
-    expect(dropFailedMonths(results)).toEqual({ "2026-12-16|2026-12": december });
+    const loaded = storeMonth(new Map(), "2026-12-16|", "2026-12", december);
+    const results = storeMonth(loaded, "2026-12-16|", "2026-11", "failed");
+    expect(dropFailedMonths(results)).toEqual(loaded);
   });
 });
