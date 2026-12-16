@@ -1400,6 +1400,37 @@ END:VCALENDAR`;
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { log: "answers", status: 200, runNumber: 2102, enriched: 1, failures: 0 },
+    { log: "fails", status: 503, runNumber: undefined, enriched: 0, failures: 1 },
+  ])("Malvern H3 run numbers: no scrape error when the runs log $log (#3002)", async ({ status, runNumber, enriched, failures }) => {
+    const ics = `BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:hash-4795
+DTSTART;TZID=Europe/London:20261222T190000
+SUMMARY:MH3 Hash @ Fox Inn
+URL:https://malvernhash.co.uk/hashes/4795/
+END:VEVENT
+END:VCALENDAR`;
+    const runsLog = `<table><tr><td><span class="badge badge-number">2102</span></td>
+      <td class="hash-date"><a href="/hashes/4795/">22 Dec 2026</a></td></tr></table>`;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      return url.includes("?year=2026") ? new Response(runsLog, { status }) : new Response(ics, { status: 200 });
+    });
+
+    const result = await adapter.fetch(
+      buildMockSource({ config: { defaultKennelTag: "malvern-h3", malvernH3RunNumbers: true } }),
+      { days: 9999 },
+    );
+
+    expect(result.events.map((e) => e.runNumber)).toEqual([runNumber]);
+    expect(result.errors).toEqual([]);
+    expect(result.errorDetails?.fetch ?? []).toHaveLength(failures);
+    expect(result.diagnosticContext).toMatchObject({ enrichmentEnriched: enriched, enrichmentFailures: failures });
+  });
+
   it("enriches SFH3 events: preserves descriptive titles, appends Comment when enrichSFH3Details=true", async () => {
     // Pin before SAMPLE_ICS event dates so the enrichment "future-only" filter
     // doesn't drop them.

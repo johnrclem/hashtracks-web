@@ -19,6 +19,7 @@ export const SHARED_SITE_ADAPTERS: ReadonlySet<string> = new Set([
   "gohash",
   "hashnyc",
   "legacy-frontpage-utils",
+  "malvern-h3-run-numbers",
   "sfh3-detail-enrichment",
   "sh3-pii",
   "sporty-co-nz",
