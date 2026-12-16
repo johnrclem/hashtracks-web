@@ -42,7 +42,10 @@ export default async function HarelinePage({
 }>) {
   const params = await searchParams;
   const timeParam = typeof params.time === "string" ? params.time : null;
-  const initialTimeMode: TimeMode = timeParam === "past" ? "past" : "upcoming";
+  // The calendar shows past and upcoming together: it starts from the upcoming
+  // list and loads the months on screen itself.
+  const initialTimeMode: TimeMode =
+    timeParam === "past" && params.view !== "calendar" ? "past" : "upcoming";
   // #1560 PR F — read `?kennels` from the URL so the SSR fetch can scope
   // the payload to a specific kennel set. Without this, kennel filtering
   // stayed client-side and series children (excluded from the default

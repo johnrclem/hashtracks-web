@@ -12,6 +12,9 @@
  *   (`HarelineListEvent`) keeps `dateUtc` as `Date` — the cache internally
  *   round-trips via ISO string (JSON-safe) and we rehydrate at the boundary
  *   so consumers don't need to know it was cached.
+ * - loadEventsForMonth: every event in one calendar month, past and upcoming
+ *   alike. The calendar view loads the months it shows through this, because
+ *   the time-mode lists are capped and can't fill an arbitrary month.
  * - getEventDetail: heavy fields (description, source URL, full address,
  *   eventLinks) fetched on detail-panel expand. Keeps the list payload slim.
  */
@@ -19,7 +22,7 @@
 import { unstable_cache } from "next/cache";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import { getTodayUtcNoon } from "@/lib/date";
+import { parseUtcNoonDate } from "@/lib/date";
 import {
   HIDE_STOPPED_SCHEDULE_RUNS,
   DISPLAY_EVENT_WHERE,
@@ -440,7 +443,7 @@ const fetchSlimEventsCached = unstable_cache(
     // Upcoming also drops schedule-only runs past the display horizon (D5).
     const where = isPast
       ? buildHarelineWhere(endsBefore(tomorrowUtc), kennelIds)
-      : buildHarelineWhere(endsOnOrAfter(yesterdayUtc), kennelIds, [withinScheduleOnlyDisplayHorizon(new Date(getTodayUtcNoon(startOfTodayUtc)))]);
+      : buildHarelineWhere(endsOnOrAfter(yesterdayUtc), kennelIds, [withinScheduleOnlyDisplayHorizon(parseUtcNoonDate(todayDateStr))]);
 
     let queryLimit: number;
     if (isPast) {
@@ -600,6 +603,72 @@ export async function loadMorePastEvents(
   const hasMore = rows.length >= PAST_EVENTS_LIMIT;
   const events = dedupeSeriesChildren(rows).map(mapRowToCachedEvent).map(rehydrateCachedEvent);
   return { events, hasMore };
+}
+
+/**
+ * Cached inner for `loadEventsForMonth`: every event dated in
+ * `[startDateStr, endDateStr)`, series children included. `todayDateStr` only
+ * anchors the schedule-only display horizon, so past and upcoming days come
+ * from the same query.
+ *
+ * No `take`: a cap would silently blank part of a month. The date range bounds
+ * the result instead. The busiest month so far holds about 1 350 events
+ * worldwide, and the caller asks for half a month at a time, so each entry is
+ * about 0.6 MB against the 2 MB `unstable_cache` limit.
+ */
+const fetchSlimEventsInRangeCached = unstable_cache(
+  async (
+    startDateStr: string,
+    endDateStr: string,
+    todayDateStr: string,
+  ): Promise<CachedHarelineEvent[]> => {
+    const rows = await prisma.event.findMany({
+      where: {
+        ...DISPLAYABLE_EVENT_NO_PARENT_WHERE,
+        AND: [
+          // Bounded on the start day, which is the cell the calendar puts a run in.
+          {
+            date: {
+              gte: new Date(`${startDateStr}T00:00:00.000Z`),
+              lt: new Date(`${endDateStr}T00:00:00.000Z`),
+            },
+          },
+          withinScheduleOnlyDisplayHorizon(parseUtcNoonDate(todayDateStr)),
+        ],
+      },
+      select: HARELINE_EVENT_SELECT,
+      orderBy: [{ date: "asc" }, { id: "asc" }],
+    });
+    return rows.map(mapRowToCachedEvent);
+  },
+  ["hareline:range:v1"],
+  { tags: [HARELINE_EVENTS_TAG], revalidate: 3600 },
+);
+
+/**
+ * Every event in one calendar month (`"YYYY-MM"`, UTC like the stored dates),
+ * past and upcoming days together.
+ *
+ * All filters stay client-side, so one load serves every filter. Unlike the
+ * time-mode lists, that includes the kennel filter: series children always come
+ * along (a couple of dozen a month at most), and the client shows them on their
+ * own only under a kennel filter (#1560 PR F).
+ *
+ * Throws on a malformed month: this is a public endpoint, and the string goes
+ * into the cache key.
+ */
+export async function loadEventsForMonth(month: string): Promise<HarelineListEvent[]> {
+  if (!/^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])$/.test(month)) throw new Error("Invalid month");
+  const [year, monthNumber] = month.split("-").map(Number);
+  const midMonth = `${month}-16`;
+  const nextMonth = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+  const todayDateStr = new Date().toISOString().slice(0, 10);
+
+  const halves = await Promise.all([
+    fetchSlimEventsInRangeCached(`${month}-01`, midMonth, todayDateStr),
+    fetchSlimEventsInRangeCached(midMonth, nextMonth, todayDateStr),
+  ]);
+  return halves.flat().map(rehydrateCachedEvent);
 }
 
 export interface EventDetailFields {
