@@ -57,6 +57,29 @@ describe("toEvent", () => {
   });
 });
 
+describe("toEvent source annotations (#2968)", () => {
+  const row = { runno: "1873", date: "Sun 13 Dec 26", hares: "", town: "", pub: "", postcode: "", maplink: "" };
+
+  it("moves the red-font event note out of the hares into the description", () => {
+    const hares = "Lulu<font color=red> Hangover Hash</font>";
+    expect(toEvent({ ...row, hares }, URL)).toMatchObject({ hares: "Lulu", description: "Hangover Hash" });
+  });
+
+  it.each([
+    ["<font color=red>Gispert Run</font>", "Gispert Run"],
+    ["<font color=blue>Hares Needed</font><font color=red> Red Dress Run</font>", "Red Dress Run"],
+  ])("clears stored hares when only a note names no hare: %s", (hares, description) => {
+    expect(toEvent({ ...row, hares }, URL)).toMatchObject({ hares: null, description });
+  });
+
+  it.each(["The Fletton Brick #", "The Fletton Brick *", "The Fletton Brick */#"])(
+    "drops the not-child/dog-friendly marker from %s",
+    (pub) => {
+      expect(toEvent({ ...row, pub }, URL)?.location).toBe("The Fletton Brick");
+    },
+  );
+});
+
 describe("H5HareHoundsAdapter.fetch", () => {
   const source = { url: URL, scrapeDays: 120 } as Source;
   const page = (html: string) => ({ ok: true, $: cheerio.load(html), html, structureHash: "h", fetchDurationMs: 1 }) as never;

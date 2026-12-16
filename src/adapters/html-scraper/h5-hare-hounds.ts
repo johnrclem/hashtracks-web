@@ -11,6 +11,10 @@ const BANK_HOLIDAY_MONDAY_START = "16:00";
 const DATE_RE = /^[A-Za-z]{3} (\d{1,2}) ([A-Za-z]{3}) (\d{2})$/;
 /** streetmap.co.uk query (`?x=496362&y=224091`) — OS grid easting/northing, not lat/lng. */
 const MAPLINK_RE = /^\?x=\d+&y=\d+$/i;
+/** Red text in the hares cell is an event note ("Gispert Run"), not a hare. */
+const EVENT_NOTE_RE = /<font color=["']?red["']?>(.*?)<\/font>/gi;
+/** Page legend: a trailing `*` / `#` means the pub is not child/dog friendly. */
+const PUB_MARKER_RE = /[\s*#/]+$/;
 
 export interface H5Run {
   runno: string;
@@ -66,6 +70,16 @@ function cleanField(raw: string): string | undefined {
   return text;
 }
 
+/**
+ * Split the hares cell into hares and event note. A note with no hare beside it
+ * emits `hares: null`, so merge clears the note previously stored as a hare.
+ */
+function parseHares(raw: string): Pick<RawEventData, "hares" | "description"> {
+  const notes = Array.from(raw.matchAll(EVENT_NOTE_RE), (m) => cleanField(m[1])).filter(Boolean);
+  if (notes.length === 0) return { hares: cleanField(raw) };
+  return { hares: cleanField(raw.replace(EVENT_NOTE_RE, "")) ?? null, description: notes.join(", ") };
+}
+
 /** One `runData` row → event. Sundays start 11:00; Bank Holiday Mondays 16:00. */
 export function toEvent(run: H5Run, sourceUrl: string): RawEventData | null {
   const date = parseH5Date(run.date);
@@ -76,7 +90,7 @@ export function toEvent(run: H5Run, sourceUrl: string): RawEventData | null {
   if (dow === 0) startTime = SUNDAY_START;
   else if (dow === 1) startTime = BANK_HOLIDAY_MONDAY_START;
 
-  const pub = cleanField(run.pub);
+  const pub = cleanField(run.pub)?.replace(PUB_MARKER_RE, "") || undefined;
   const town = cleanField(run.town);
   const postcode = cleanField(run.postcode);
   return {
@@ -84,7 +98,7 @@ export function toEvent(run: H5Run, sourceUrl: string): RawEventData | null {
     kennelTags: [KENNEL_TAG],
     runNumber,
     startTime,
-    hares: cleanField(run.hares),
+    ...parseHares(run.hares),
     location: pub ?? town,
     locationStreet: [pub ? town : undefined, postcode].filter(Boolean).join(", ") || undefined,
     locationUrl: MAPLINK_RE.test(run.maplink) ? `https://streetmap.co.uk/map.srf${run.maplink}` : undefined,
