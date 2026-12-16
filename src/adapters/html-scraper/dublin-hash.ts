@@ -42,6 +42,18 @@ export function stripTruncatedPostalFragment(value: string | undefined): string 
 }
 
 const DEFAULT_KENNEL_TAG = "dh3";
+const HASH_COLUMN = 3;
+
+/**
+ * Build the title from a Hash cell, whose lines are the series label and an
+ * optional run title. The site prints a bare "Other" when the hash has no
+ * series name, so that label is dropped when a run title follows it (#3472).
+ */
+function buildTitle(hashText: string): string | undefined {
+  const lines = hashText.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length > 1 && lines[0].toLowerCase() === "other") lines.shift();
+  return lines.join(" ").replace(/\s+/g, " ") || undefined;
+}
 
 /** Per-scrape routing compiled from `Source.config` (#2759). */
 export interface DublinRouting {
@@ -111,8 +123,7 @@ export function parseHarelineRow(
   const runMatch = hashText.match(/#(\d+)/);
   const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
 
-  // Build title from hash text, cleaning up whitespace
-  const title = hashText.replace(/\s+/g, " ").trim() || undefined;
+  const title = buildTitle(hashText);
 
   // Location text + Google Maps URL.
   // Some archive rows leak a truncated Dublin postal-code fragment (e.g. ", D")
@@ -179,10 +190,11 @@ export class DublinHashAdapter implements SourceAdapter {
         const cells: string[] = [];
         const hrefs: (string | undefined)[] = [];
 
-        $row.find("td").each((_j, td) => {
+        $row.find("td").each((j, td) => {
           const $td = $(td);
-          // Replace <br> with space for clean text
-          $td.find("br").replaceWith(" ");
+          // Replace <br> with space for clean text; in the Hash cell it separates
+          // the series label from the run title, so keep it as a line break.
+          $td.find("br").replaceWith(j === HASH_COLUMN ? "\n" : " ");
           cells.push($td.text().trim());
           // Extract first <a> href if present
           const href = $td.find("a").first().attr("href");

@@ -364,6 +364,43 @@ describe("DublinHashAdapter", () => {
     });
   });
 
+  describe("fetch — generic \"Other\" label (#3472)", () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    /** Title for one live-shaped Hash cell: series label, template newline, optional `<br>` + subtitle. */
+    async function fetchEvent(hashCell: string) {
+      const near = relativeDate(7);
+      mockFetchResponse(`<table><tr><td>Sunday</td><td>${near.display}</td><td>9:30</td>
+        <td><a href="/hareline/${near.iso}-other/">${hashCell}</a></td>
+        <td>St. Patrick's Cathedral Park (D08 H6X3)</td><td>Snowflake</td><td></td></tr></table>`);
+      const result = await new DublinHashAdapter().fetch(makeSource({ config: DUBLIN_CONFIG as never }), { days: 90 });
+      expect(result.events).toHaveLength(1);
+      return result.events[0];
+    }
+
+    it.each([
+      ["Other \n              <br>The meatBALL BUSTER ", "The meatBALL BUSTER"],
+      // The <br> is the boundary, with or without the template's newline.
+      ["Other<br>The meatBALL BUSTER", "The meatBALL BUSTER"],
+      // Nothing better to show: keep the label.
+      ["Other \n              <br> ", "Other"],
+      // Real series names stay, including one that merely starts with "Other".
+      ["Other Half Hash \n              <br>Reunion", "Other Half Hash Reunion"],
+      ["Wren Boys \n              ", "Wren Boys"],
+      ["Shanghai Guest Hash \n              <br>5th Shanghai Reunion ", "Shanghai Guest Hash 5th Shanghai Reunion"],
+    ])("titles %j as %j", async (cell, title) => {
+      const event = await fetchEvent(cell);
+      expect(event.title).toBe(title);
+      expect(event.kennelTags).toEqual(["dh3"]);
+    });
+
+    it("still drops a water-station shift once its label is gone", async () => {
+      const event = await fetchEvent("Other \n              <br>MARATHON WATER STATION ");
+      expect(event.title).toBe("MARATHON WATER STATION");
+      expect(matchSilentSkip(event, DUBLIN_SKIP_RULES)).not.toBeNull();
+    });
+  });
+
   describe("fetch — date window filtering", () => {
     let adapter: DublinHashAdapter;
 
