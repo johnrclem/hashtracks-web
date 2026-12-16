@@ -36,7 +36,7 @@
 | Field | n filled / 192 | Notes |
 |---|---|---|
 | `title` | 175 | parsed as the live adapter does; bare "Trail #N" left undefined |
-| `runNumber` | 149 | integers only; `#99.9`, `#139.5` left empty |
+| `runNumber` | 149 | integers only; `#99.9`, `#139.5`, `#145.5` stay in the title |
 | `startTime` | 161 | midnight placeholders dropped |
 | `location` | 128 | venue name; private homes and most bare addresses dropped |
 | `locationStreet` | 91 | website address under a named venue |
@@ -51,8 +51,9 @@ Rows by source: 71 website only, 49 website (matched on Facebook), 72 Facebook o
 ## Caveats
 - **Scheduled, not proven run.** Both sources are event announcements, as the live iCal feed is.
 - **Not reachable:** runs #1–#25 (2011 to May 2013; Half-Mind gives the first hash as 2011-05-26). Coverage is thin for 2014 (5 rows) and 2015 (1 row).
+- **2022-05-14 is #233**, from the archived copy of the event (between #232 and #235). The live site titles it "Trail #214"; the loaded title leaves that number out.
 - **One run number removed:** 2021-07-24 is titled #214, already used on 07-03.
-- **Reused website posts.** An annual event such as "12 Bars of Christmas" reuses one page, which shows one date. Facebook covers some of the other years. Archived pages also show dates that are on neither the site nor Facebook (mostly "hares needed" placeholders, apparently moved or cancelled); none were added.
+- **Reused website posts.** An annual event such as "12 Bars of Christmas" reuses one page, which shows one date. Facebook covers some of the other years. Archived pages also show dates that are on neither the site nor Facebook. None were added; three of them name hares and are listed under **Held out**, for the owner to decide.
 - **Hare names** are hash names or "Just <first name>", some crude. They are as published.
 - The 2017-01-15 row is a joint BAH3 #1520 / CCH3 trail; its run number is left empty.
 
@@ -128,3 +129,59 @@ See the inclusion rule above. The March–August 2020 website slots (mostly "NEE
 | 2022-05-13 | Drinking Practice | drinking practice |
 | 2022-10-15 | Charm City H3 Haunted House Night! | social outing |
 | 2023-01-05 | Drinking Practice: National Bird Day | drinking practice |
+
+### Seen only in archived captures (not loaded)
+These have named hares, but are on neither the live site nor the Facebook list, which covers the period. They may have been cancelled or moved; nothing shows which.
+
+| Date | Archived title | Archived slug |
+|---|---|---|
+| 2021-08-06 | Trail #216 B*tch Pleaser's Birthday Teaser | `btch-pleaser-special-live-event` |
+| 2022-07-09 | CCH3 #237- | `cch3-237` |
+| 2022-08-27 | Charm City H3 Trail #239: A Don't Have One Birthday Roast | `cch3-trail-240-little-sister-facial-profile-whinny-little-b` |
+
+## Provenance of rows filled from the Internet Archive
+Their `sourceUrl` is the Facebook event; time, venue, hares or cost came from this archived page.
+
+| Date | Archived slug |
+|---|---|
+| 2020-12-04 | `trail-201-2nd-anal-miracle-on-34th-street-iso-trail` |
+| 2020-12-19 | `trail-202-a-dundalk-christmas-featuring-facial-profiling-and-guests` |
+| 2021-01-02 | `trail-202-unleash-the-furry-and-choosy-mom-choose-dck` |
+| 2021-01-23 | `trai-203-bambis-bitch-and-daddys-little-screamer` |
+| 2021-04-24 | `trail-209-hares-needed` |
+| 2021-05-08 | `cch3-trail-210-a-moist-trail` |
+| 2021-05-21 | `trail-211-basic-bitch-prelube-preakness-edition` |
+| 2021-06-11 | `scavengar-hunt-paterson-park` |
+| 2021-06-18 | `bacon-jr-heave-burger-and-brown-shugga-trail` |
+| 2021-07-03 | `lickitys-light-rail-extravaganza` |
+| 2021-07-24 | `12-car-bars-of-christmas-summer-edition` |
+| 2021-08-27 | `trail-217-tour-du-hash-rocky-horror-in-charm-city` |
+| 2021-09-06 | `trail-218-labour-day-special-staring-spewart-little` |
+| 2021-10-16 | `trail-219-canadian-thanksgiving-the-real-thanksgiving` |
+| 2021-10-22 | `trail-220-lickity-splitz-down-the-pole` |
+| 2021-11-12 | `trail-221` |
+| 2021-12-11 | `trail-anal-12-bars-of-christmas-winter-edition` |
+| 2021-12-17 | `trail-223-anal-miracle-on-36th-street-lights-trail` |
+| 2022-01-07 | `trail-unleash-the-furry-choosy-moms-choose-dk` |
+| 2022-01-22 | `trail-225-bambis-bitch` |
+| 2022-01-29 | `trail-226-old-fisheye` |
+| 2022-02-05 | `trail-226-spewie-tramp` |
+| 2022-03-11 | `trail-prelude-green-dress` |
+| 2022-04-01 | `trail-just-andrianna` |
+| 2022-04-30 | `cch3-trail-232-hashers-not-trashers` |
+| 2022-06-11 | `cch3-234-tour-du-hash-cch3-style` |
+| 2022-06-25 | `cch3-235` |
+| 2022-07-01 | `cch3-236-ocan-of-beer-canada-day-bar-crawl` |
+| 2022-07-23 | `cch3-trail-237-lickity-splitz-down-the-pole` |
+| 2022-08-06 | `cch3-trail-238-a-justs-trail` |
+| 2022-10-01 | `charm-city-trail-thats-a-whore-a-my-big-fat-greek-orgy` |
+| 2022-11-04 | `cch3-trail-241-freaky-friday` |
+| 2022-11-19 | `cch3-trail-242` |
+| 2022-12-17 | `cch3-trail-3-for-1-night-agm-full-moon-12-bars-of-christmas` |
+| 2023-01-13 | `cch3-trail-244-choosy-furry` |
+| 2023-01-27 | `cch3-trail-245-whorgy-cake-trail` |
+| 2023-02-03 | `cch3-trail-246-facial-profiling` |
+| 2023-02-10 | `cch3-trail-247-bambis-bbq` |
+| 2023-02-17 | `cch3-trail-248-muffin-man-and-dho` |
+| 2023-03-04 | `cch3-249-facial-goat` |
+| 2023-04-07 | `cch3-trail-april-7th` |
