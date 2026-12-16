@@ -44,17 +44,6 @@ export function stripTruncatedPostalFragment(value: string | undefined): string 
 const DEFAULT_KENNEL_TAG = "dh3";
 const HASH_COLUMN = 3;
 
-/**
- * Build the title from a Hash cell, whose lines are the series label and an
- * optional run title. The site prints a bare "Other" when the hash has no
- * series name, so that label is dropped when a run title follows it (#3472).
- */
-function buildTitle(hashText: string): string | undefined {
-  const lines = hashText.split("\n").map((line) => line.trim()).filter(Boolean);
-  if (lines.length > 1 && lines[0].toLowerCase() === "other") lines.shift();
-  return lines.join(" ").replace(/\s+/g, " ") || undefined;
-}
-
 /** Per-scrape routing compiled from `Source.config` (#2759). */
 export interface DublinRouting {
   patterns: CompiledKennelPattern[];
@@ -119,11 +108,13 @@ export function parseHarelineRow(
   }
 
   // Hash name + run number from column 3: "Dublin H3 #1668" or "I ♥ Monday #410"
-  const hashText = cells[3]?.trim() ?? "";
+  const hashText = cells[HASH_COLUMN]?.trim() ?? "";
   const runMatch = hashText.match(/#(\d+)/);
   const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
 
-  const title = buildTitle(hashText);
+  // The site prints a bare "Other" line when the hash has no series name; drop
+  // it when a run title follows on the next line (#3472).
+  const title = hashText.replace(/^other[^\S\n]*\n/i, "").replace(/\s+/g, " ").trim() || undefined;
 
   // Location text + Google Maps URL.
   // Some archive rows leak a truncated Dublin postal-code fragment (e.g. ", D")
@@ -137,7 +128,7 @@ export function parseHarelineRow(
   const hares = haresText && !/^tbd$/i.test(haresText) ? haresText : undefined;
 
   // Source URL from detail page link
-  const detailHref = hrefs[3];
+  const detailHref = hrefs[HASH_COLUMN];
   const eventSourceUrl = detailHref
     ? new URL(detailHref, sourceUrl).href
     : sourceUrl;
@@ -201,7 +192,7 @@ export class DublinHashAdapter implements SourceAdapter {
           hrefs.push(href || undefined);
         });
 
-        const kennelTag = routeDublinLabel(cells[3] ?? "", routing);
+        const kennelTag = routeDublinLabel(cells[HASH_COLUMN] ?? "", routing);
         const event = parseHarelineRow(cells, hrefs, sourceUrl, kennelTag);
         if (event) {
           // Filter by date window (archive page has all historical events)

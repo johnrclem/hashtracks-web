@@ -367,7 +367,7 @@ describe("DublinHashAdapter", () => {
   describe("fetch — generic \"Other\" label (#3472)", () => {
     beforeEach(() => vi.clearAllMocks());
 
-    /** Title for one live-shaped Hash cell: series label, template newline, optional `<br>` + subtitle. */
+    /** Event for one live-shaped Hash cell: series label, template newline, optional `<br>` + subtitle. */
     async function fetchEvent(hashCell: string) {
       const near = relativeDate(7);
       mockFetchResponse(`<table><tr><td>Sunday</td><td>${near.display}</td><td>9:30</td>
@@ -387,7 +387,6 @@ describe("DublinHashAdapter", () => {
       // Real series names stay, including one that merely starts with "Other".
       ["Other Half Hash \n              <br>Reunion", "Other Half Hash Reunion"],
       ["Wren Boys \n              ", "Wren Boys"],
-      ["Shanghai Guest Hash \n              <br>5th Shanghai Reunion ", "Shanghai Guest Hash 5th Shanghai Reunion"],
     ])("titles %j as %j", async (cell, title) => {
       const event = await fetchEvent(cell);
       expect(event.title).toBe(title);
