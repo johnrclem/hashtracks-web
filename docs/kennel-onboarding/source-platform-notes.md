@@ -3374,3 +3374,4 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - `https://<site>/wp-sitemap-posts-ai1ec_event-1.xml` lists every event post (cch3: 258, back to Feb 2016). Each `/event/<slug>` page is server-rendered with `.dt-start`, `.p-location`, cost, contact and description. The `Details:` label is often absent; read the paragraphs after `.dt-end`.
 - A recurring or reused post shows one date only, so annual events undercount.
 - A Facebook Page's `/past_hosted_events`, scrolled in the built-in browser, reached 223 of 228 events back to 2013 (read with an existing signed-in session). Internet Archive copies of `/event/` pages (`cdx` with `matchType=domain`) recover pages since removed. Useful for dates the website lacks.
+- PII greps on scraped hare fields must also match `(410) 000 0000` and spaced-dash forms; a `ddd-ddd-dddd` pattern missed one (cch3).
