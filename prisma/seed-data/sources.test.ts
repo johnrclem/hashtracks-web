@@ -161,3 +161,27 @@ describe("Hash Rego scraped accounts (docs/kennel-directory-mapping-review.md, R
     expect(SOURCES.some((s) => s.name === "SCH3 Static Schedule")).toBe(false);
   });
 });
+
+describe("Burlington H3 Google Calendar routing (#3229)", () => {
+  const source = SOURCES.find((s) => s.name === "Burlington H3 Google Calendar");
+  const { kennelPatterns } = source?.config as { kennelPatterns: [string, string][] };
+  const routes = (title: string) => kennelPatterns.some(([p]) => new RegExp(p, "i").test(title));
+
+  it.each([
+    "BTVH3 #830: Just Abby's Virgin Lay",
+    "BTV #846: Drunken Pilgrim",
+    "Invihash 2025: Candy Land, VT",
+    "Red Dress Rehearsal",
+    "Rainblow's Leaf Peepin' Red Dress Run 6.9: TRAINWRECKED",
+    "Bonus Pizza Trail",
+  ])("keeps %s", (title) => {
+    expect(routes(title)).toBe(true);
+  });
+
+  it.each(["Von Tramp Green Dress", "Nightmare Bimbo H3: Halloween Hash", "Soup H3's Beer Half"])(
+    "drops %s",
+    (title) => {
+      expect(routes(title)).toBe(false);
+    },
+  );
+});
