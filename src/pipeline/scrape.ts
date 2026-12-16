@@ -7,6 +7,7 @@ import { processRawEvents } from "./merge";
 import { reconcileStaleEvents } from "./reconcile";
 import { releaseBrokenSeries } from "./series-release";
 import { rebuildDepartedListings } from "./departed-listings";
+import { settleEmptiedEntries } from "./emptied-entries";
 import { resolveKennelTags } from "./kennel-resolver";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { computeFillRates } from "./fill-rates";
@@ -546,6 +547,7 @@ export async function scrapeSource(
 
     // Reconcile stale events (scope to scraped kennels for partial-scrape adapters)
     let cancelledCount = 0;
+    let emptiedEntries = { cleared: 0, restored: 0 };
     let reconcileContext: Record<string, unknown> | undefined;
     let reconcileEvaluated = false;
     let reconcileSuppressedKennels: string[] = [];
@@ -623,7 +625,26 @@ export async function scrapeSource(
           );
         }
       }
-      reconcileContext = departedRebuilt > 0 ? { ...reconDiag, departedRebuilt } : reconDiag;
+      if (fullReconcile && !massCancelBlocked) {
+        try {
+          emptiedEntries = await settleEmptiedEntries({
+            sourceId,
+            sourceType: source.type,
+            trustLevel: source.trustLevel,
+            scrapedEvents: scrapeResult.events,
+          });
+        } catch (err) {
+          console.error(
+            `[scrape] emptied-entry pass failed for ${sourceId}:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+      reconcileContext = {
+        ...reconDiag,
+        ...(departedRebuilt > 0 ? { departedRebuilt } : {}),
+        ...(emptiedEntries.cleared + emptiedEntries.restored > 0 ? { emptiedEntries } : {}),
+      };
       if (reconciled.cancelled > 5) {
         console.warn(
           `[scrape] High cancellation count: ${reconciled.cancelled} events cancelled ` +
@@ -750,7 +771,8 @@ export async function scrapeSource(
     // safeRevalidateTag handles the E263 "outside request scope" case for CLI
     // callers; the outer try/catch keeps the rest of the call best-effort so
     // an unexpected revalidation failure can't roll back a successful scrape.
-    if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored + brokenSeriesReleased > 0) {
+    if (mergeResult.created + mergeResult.updated + cancelledCount + mergeResult.restored + brokenSeriesReleased
+      + emptiedEntries.cleared + emptiedEntries.restored > 0) {
       try {
         safeRevalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
       } catch (err) {
