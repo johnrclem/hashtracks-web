@@ -26,6 +26,7 @@ import { EmptyState } from "./EmptyState";
 import { RegionQuickChips } from "./RegionQuickChips";
 import { CalendarView } from "./CalendarView";
 import { mergeEventsById, useCalendarMonths } from "./calendar-months";
+import { usePastEvents } from "./past-events";
 import { EventDetailPanel } from "./EventDetailPanel";
 import type { AttendanceData } from "@/components/logbook/CheckInButton";
 import { useGeolocation } from "@/hooks/useGeolocation";
@@ -33,7 +34,8 @@ import { haversineDistance, getEventCoords } from "@/lib/geo";
 import { groupRegionsByState, expandRegionSelections, regionAbbrev } from "@/lib/region";
 import { LocationPrompt } from "./LocationPrompt";
 import { getLocationPref, resolveLocationDefault, clearLocationPref, FILTER_PARAMS } from "@/lib/location-pref";
-import { loadEventsForTimeMode, loadMorePastEvents, getEventDetail, type EventDetailFields, type TimeMode } from "@/app/hareline/actions";
+import { loadEventsForTimeMode, getEventDetail, type EventDetailFields, type TimeMode } from "@/app/hareline/actions";
+import { buildHarelineScope, computeInitialScope, type HarelineKennel, type HarelineScope } from "@/app/hareline/scope";
 import { eventEndMs } from "@/lib/event-filters";
 
 const MapView = dynamic(() => import("./MapView"), {
@@ -86,20 +88,18 @@ interface HarelineViewProps {
    */
   initialTimeMode?: TimeMode;
   /**
-   * Kennel IDs the SSR `events` payload was scoped to (the URL `?kennels=`
-   * filter). Only meaningful when `initialTimeMode === "past"`: it records
-   * how the initial past buffer was scoped on the server so cursor-based
-   * "load older" (`loadMorePastEvents`) can continue with the same scoping.
-   * Empty for the unfiltered global view.
+   * The regions and kennels a past `events` payload was loaded for. If the
+   * client's own filters ask for something else (a stored location preference,
+   * say), it loads that list instead. Unused when `initialTimeMode` is "upcoming".
    */
-  initialKennelIds?: string[];
+  initialScope?: HarelineScope;
   /**
-   * Whether the SSR `events` payload was a full raw page (server-computed from
-   * the pre-dedup row count). Seeds past-tab back-pagination so the "Load older
-   * events" affordance shows even when series-child dedup shrank the initial
-   * past page below the limit. Only meaningful when `initialTimeMode === "past"`.
+   * Whether the server has past events older than `events` (from the raw page
+   * size, before series children are dropped). Unused for upcoming.
    */
   initialHasMore?: boolean;
+  /** Every kennel on the Hareline: the region and kennel options while past runs are shown. */
+  kennels?: HarelineKennel[];
   /**
    * Server's `Date.now()` at render time. Used to seed the client's
    * upcoming/past bucket boundary so SSR and initial client render agree
@@ -319,26 +319,12 @@ function getDefaultTimeFilter(v: ViewMode): TimeFilter {
 
 type ViewMode = "list" | "calendar" | "map";
 
-/**
- * When a region filter is pre-applied (from the URL), default to "all" so the
- * user sees every kennel in that region, not just ones they're subscribed to.
- * An explicit ?scope= param always wins.
- */
-export function computeInitialScope(
-  scopeParam: string | null,
-  regionsParam: string | null,
-  defaultScope: "my" | "all",
-): "my" | "all" {
-  if (scopeParam === "my" || scopeParam === "all") return scopeParam;
-  if (regionsParam && regionsParam.length > 0) return "all";
-  return defaultScope;
-}
-
 export function HarelineView({
   events,
   initialTimeMode = "upcoming",
-  initialKennelIds = [],
+  initialScope = {},
   initialHasMore = false,
+  kennels = [],
   serverNowMs,
   subscribedKennelIds,
   isAuthenticated,
@@ -348,45 +334,14 @@ export function HarelineView({
   const searchParams = useSearchParams();
   const hasSubscriptions = subscribedKennelIds.length > 0;
 
-  // Cache upcoming + past event lists separately. The server sends one of
-  // them as `events`; the other is fetched via `loadEventsForTimeMode`
-  // when the user toggles to that tab. Cached across toggles so repeated
-  // flipping doesn't re-hit the server.
+  // The upcoming list, for every region. Null until it is fetched, which happens when
+  // the visitor leaves a past list the server sent. Past lists: `usePastEvents`.
   const [upcomingEvents, setUpcomingEvents] = useState<HarelineEvent[] | null>(
     initialTimeMode === "upcoming" ? events : null,
   );
-  const [pastEvents, setPastEvents] = useState<HarelineEvent[] | null>(
-    initialTimeMode === "past" ? events : null,
-  );
   const [upcomingError, setUpcomingError] = useState<string | null>(null);
-  const [pastError, setPastError] = useState<string | null>(null);
-  // Modes with a request under way. A ref, not state: see the fetch effect.
-  const inFlightModes = useRef(new Set<TimeMode>());
-
-  // Server-side back-pagination of past events (look further back than the
-  // first PAST_EVENTS_LIMIT page). `pastServerHasMore` is true while the
-  // server may hold older events; `pastFetchKennelIds` records the scoping
-  // the current past buffer was loaded with so `loadMorePastEvents` continues
-  // with the same cursor ordering (SSR-past buffers are kennel-scoped; lazily
-  // toggled-in buffers are unfiltered).
-  //
-  // NOTE: `pastFetchKennelIds` deliberately tracks the buffer's *load-time*
-  // scoping, NOT the live client kennel filter — the past buffer doesn't
-  // re-fetch when the user changes the kennel chips. Older pages therefore
-  // arrive in the original scope and are narrowed client-side. Do not "fix"
-  // this by syncing it to `selectedKennels`; that would desync the cursor
-  // ordering from the buffer it continues.
-  const [pastServerHasMore, setPastServerHasMore] = useState<boolean>(
-    // Seed from the server's raw-page-fullness flag, NOT the (possibly
-    // dedup-shrunk) `events.length` — otherwise a kennel-filtered first page
-    // with a series parent+child could hide "Load older" mid-archive.
-    initialTimeMode === "past" && initialHasMore,
-  );
-  const [pastServerLoading, setPastServerLoading] = useState(false);
-  const [pastServerError, setPastServerError] = useState<string | null>(null);
-  const [pastFetchKennelIds, setPastFetchKennelIds] = useState<string[]>(
-    initialTimeMode === "past" ? initialKennelIds : [],
-  );
+  // A ref, not state: see the fetch effect.
+  const upcomingInFlight = useRef(false);
 
   // Live clock for bucket boundaries. Seeded with the server's render-time
   // `Date.now()` so the first client render matches SSR (no hydration
@@ -418,21 +373,20 @@ export function HarelineView({
     // If hydration straddled 00:00 UTC the cached event lists were
     // fetched under the *old* day's boundary — an event that just rolled
     // from upcoming into past (or vice versa) is in the wrong bucket.
-    // Drop both caches so the lazy-fetch effect re-pulls the active mode
-    // against the fresh boundary.
+    // Drop the upcoming list so the fetch effect re-pulls it against the
+    // fresh boundary. Past lists are keyed by UTC day and reload by themselves.
     const clientNow = Date.now();
     setNowMs(clientNow);
     if (serverNowMs !== undefined && utcDay(serverNowMs) !== utcDay(clientNow)) {
       setUpcomingEvents(null);
-      setPastEvents(null);
     }
 
     // Schedule a chained timeout to fire at the *next* boundary that
     // affects bucket state — whichever of the viewer's local midnight or
     // UTC midnight comes first. Local-midnight ticks just refresh `nowMs`
     // so `bucketBoundaryUtc` advances; UTC-midnight ticks additionally
-    // invalidate the upcoming/past caches because the server's per-day
-    // cache key (YYYY-MM-DD UTC) rotates and the cached payloads are now
+    // invalidate the upcoming list because the server's per-day
+    // cache key (YYYY-MM-DD UTC) rotates and the cached payload is now
     // stale. See `computeNextRefreshMs`. Chained timeouts (not
     // setInterval) keep ticks aligned to the boundary even if the tab
     // is backgrounded.
@@ -444,7 +398,6 @@ export function HarelineView({
         setNowMs(Date.now());
         if (isUtcRollover) {
           setUpcomingEvents(null);
-          setPastEvents(null);
         }
         scheduleNext();
       }, Math.max(1000, nextMs - now));
@@ -630,10 +583,6 @@ export function HarelineView({
   function resetListState() {
     setSelectedEvent(null);
     setVisibleCount(PAGE_SIZE);
-    // Clear any stale "load older" error so the affordance is fresh after a
-    // filter/tab change. The loaded buffer + server-has-more flag persist —
-    // only the transient error resets.
-    setPastServerError(null);
   }
   function setTimeFilter(v: TimeFilter) {
     setSelectedTimeFilter(v);
@@ -650,80 +599,58 @@ export function HarelineView({
     }
     // Clear prior error when re-entering a tab so the fetch effect can
     // retry. No-op when already clear.
-    if (v === "past" && pastError) setPastError(null);
+    if (v === "past" && past.failed) past.retry();
     if (v !== "past" && upcomingError) setUpcomingError(null);
     syncUrl({ time: v });
   }
 
-  // The current time mode's list, null until it loads, and its fetch error.
   const isPast = timeFilter === "past";
-  const currentBuffer = isPast ? pastEvents : upcomingEvents;
-  const bufferError = isPast ? pastError : upcomingError;
 
-  // Fetch the non-initial time-mode list lazily when the user toggles
-  // into it. Cached afterward — subsequent toggles are instant. On error
-  // we surface an inline message and stop; the user triggers a retry by
-  // re-selecting the tab (which clears the error above).
+  // The server loads past events for the selected regions and kennels, because
+  // each page is capped. The other filters (days, search, distance) and all
+  // upcoming filtering run over the loaded list here.
+  const pastScope = useMemo(
+    () => buildHarelineScope({ show: scope, subscribedKennelIds, regions: selectedRegions, kennelIds: selectedKennels }),
+    [scope, subscribedKennelIds, selectedRegions, selectedKennels],
+  );
+  const past = usePastEvents({
+    enabled: isPast,
+    scope: pastScope,
+    nowMs,
+    initial: initialTimeMode === "past" ? { events, hasMore: initialHasMore, scope: initialScope } : null,
+  });
+  const { loadedEvents: loadedPastEvents } = past; // stable, unlike `past`
+
+  // The current time mode's list, null until it loads, and whether that failed.
+  const currentBuffer = isPast ? past.events : upcomingEvents;
+  const bufferFailed = isPast ? past.failed : upcomingError !== null;
+
+  // Fetch the upcoming list when it is first needed, then keep it. On error we
+  // surface an inline message and stop until the visitor retries.
   //
-  // Errors are per-mode, so one mode's failure can't loop the other. The
-  // in-flight mark is a ref: as state it would be a dependency here, and
+  // The in-flight mark is a ref: as state it would be a dependency here, and
   // setting it would re-run this effect. No cleanup on purpose: a late answer
-  // still fills its own mode's cache.
+  // still fills the cache.
   useEffect(() => {
-    const mode: TimeMode = isPast ? "past" : "upcoming";
-    const inFlight = inFlightModes.current;
-    if (currentBuffer !== null || bufferError || inFlight.has(mode)) return;
+    if (isPast || upcomingEvents !== null || upcomingError || upcomingInFlight.current) return;
 
-    const setEvents = isPast ? setPastEvents : setUpcomingEvents;
-    const setError = isPast ? setPastError : setUpcomingError;
-
-    inFlight.add(mode);
-    // The lazy tab-toggle fetch is intentionally unfiltered (kennel filtering
-    // happens client-side over the buffer). So when this populates the past
-    // buffer, record its scoping as unfiltered and seed the server-has-more
-    // flag from the server's raw-page-fullness signal, mirroring the SSR path.
-    loadEventsForTimeMode(mode)
-      .then(({ events: fetched, hasMore }) => {
-        inFlight.delete(mode);
-        setEvents(fetched);
-        if (isPast) {
-          setPastFetchKennelIds([]);
-          setPastServerHasMore(hasMore);
-          setPastServerError(null);
-        }
+    upcomingInFlight.current = true;
+    loadEventsForTimeMode("upcoming")
+      .then(({ events: fetched }) => {
+        upcomingInFlight.current = false;
+        setUpcomingEvents(fetched);
       })
       .catch((err: unknown) => {
-        inFlight.delete(mode);
-        setError(err instanceof Error ? err.message : "Failed to load events");
+        upcomingInFlight.current = false;
+        setUpcomingError(err instanceof Error ? err.message : "Failed to load events");
       });
-  }, [isPast, currentBuffer, bufferError]);
+  }, [isPast, upcomingEvents, upcomingError]);
 
-  // Fetch the next page of older past events (cursor = oldest loaded event).
-  // The buffer is held in server order (`[date desc, id desc]`), so its tail
-  // is the oldest event — exactly the cursor `loadMorePastEvents` needs. We
-  // dedupe by id on append (defensive against a shifted cursor boundary) and
-  // bump `visibleCount` so the freshly loaded rows reveal immediately.
-  const loadOlderPastEvents = useCallback(async () => {
-    if (timeFilter !== "past" || pastServerLoading || !pastServerHasMore) return;
-    const buffer = pastEvents;
-    if (!buffer || buffer.length === 0) return;
-    const cursorId = buffer[buffer.length - 1].id;
-
-    setPastServerLoading(true);
-    setPastServerError(null);
-    try {
-      const { events: older, hasMore } = await loadMorePastEvents(cursorId, pastFetchKennelIds);
-      setPastEvents((prev) => mergeEventsById(prev ?? [], older));
-      // `hasMore` is computed server-side from the raw page size (robust to
-      // series-child dedup); the client just trusts it.
-      setPastServerHasMore(hasMore);
-      setVisibleCount((c) => c + PAGE_SIZE);
-    } catch (err: unknown) {
-      setPastServerError(err instanceof Error ? err.message : "Failed to load older events");
-    } finally {
-      setPastServerLoading(false);
-    }
-  }, [timeFilter, pastServerLoading, pastServerHasMore, pastEvents, pastFetchKennelIds]);
+  function loadOlderPastEvents() {
+    // Make room first, so the new rows show as soon as they arrive.
+    setVisibleCount((c) => c + PAGE_SIZE);
+    past.loadOlder();
+  }
 
   // Loaded list for the current time mode. Returns an empty array
   // when the cache for the current mode hasn't resolved — DO NOT fall
@@ -734,7 +661,7 @@ export function HarelineView({
   // brief window before the lazy fetch resolves.
   //
   // Dedupes series children whose parent is anywhere in the cumulative buffer
-  // (handles cross-page splits from cursor pagination). The raw `pastEvents`
+  // (handles cross-page splits from cursor pagination). The raw past
   // buffer is left intact for cursor derivation; only this display-facing
   // view is deduped.
   const listEvents = useMemo(() => dropLoadedSeriesChildren(currentBuffer ?? []), [currentBuffer]);
@@ -760,8 +687,8 @@ export function HarelineView({
   // "0 events" count that would otherwise show before data arrives.
   // Never in the calendar, which reports on its own months instead: it
   // doesn't need this list to show them.
-  const currentError = isCalendar ? null : bufferError;
-  const currentLoading = !isCalendar && currentBuffer === null && !bufferError;
+  const currentError = !isCalendar && bufferFailed;
+  const currentLoading = !isCalendar && currentBuffer === null && !bufferFailed;
 
   // Events to feed the hidden-during-load subtree. We never want to hand
   // `[]` to MapView during a tab-switch lazy fetch: even though the
@@ -774,8 +701,8 @@ export function HarelineView({
   // its mount across an uncached toggle.
   const subtreeEvents = useMemo((): HarelineEvent[] => {
     if (currentEvents.length > 0) return currentEvents;
-    return pastEvents ?? upcomingEvents ?? events;
-  }, [currentEvents, pastEvents, upcomingEvents, events]);
+    return past.events ?? upcomingEvents ?? events;
+  }, [currentEvents, past.events, upcomingEvents, events]);
 
   // Drop a selected event once it's no longer in the active dataset.
   // `setTimeFilter` already clears across past/upcoming swaps, but a
@@ -848,11 +775,22 @@ export function HarelineView({
     return { todayUtc, bucketBoundaryUtc, userLat, userLng };
   }, [geoState, nowMs, hasHydrated]);
 
-  // Expand state-level region selections to metro names (stable ref via useMemo)
-  const regionsByState = useMemo(
-    () => groupRegionsByState(currentEvents.map((e) => e.kennel?.region).filter(Boolean) as string[]),
-    [currentEvents],
+  // Filter options. A past list holds only what was asked for, so it can't
+  // offer anything else: regions and kennels come from the full kennel list
+  // instead, and chips from a list loaded without regions, when there is one.
+  const regionOptions = useMemo(
+    () => [...new Set(isPast ? kennels.map((k) => k.region) : currentEvents.map((e) => e.kennel?.region ?? "").filter(Boolean))],
+    [isPast, kennels, currentEvents],
   );
+  const chipEvents = useMemo(() => {
+    if (!isPast) return currentEvents;
+    return loadedPastEvents({ ...pastScope, regions: [] })
+      // Picking a region leaves My Kennels, so that may be the list they came from.
+      ?? loadedPastEvents({ myKennelIds: subscribedKennelIds })
+      ?? currentEvents;
+  }, [isPast, currentEvents, loadedPastEvents, pastScope, subscribedKennelIds]);
+  const regionsByState = useMemo(() => groupRegionsByState(regionOptions), [regionOptions]);
+  // Expand state-level region selections to metro names (stable ref via useMemo)
   const expandedRegions = useMemo(
     () => expandRegionSelections(selectedRegions, regionsByState),
     [selectedRegions, regionsByState],
@@ -862,11 +800,11 @@ export function HarelineView({
   // reflect the visible time range (e.g. "next 4 weeks") without being skewed
   // by region/kennel/search selections.
   const timeFilteredEvents = useMemo(() => {
-    return currentEvents.filter((event) => {
+    return chipEvents.filter((event) => {
       const eventDate = new Date(event.date).getTime();
       return passesTimeFilter(eventDate, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc, eventEndMs(event));
     });
-  }, [currentEvents, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc]);
+  }, [chipEvents, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc]);
 
   // Calendar events — all filters EXCEPT time (calendar has its own month navigation / weeks mode)
   const calendarEvents = useMemo(() => {
@@ -939,7 +877,7 @@ export function HarelineView({
   // "Load older events" control so users can page indefinitely back through
   // the archive.
   const revealMore = visibleCount < sortedEvents.length;
-  const canLoadOlderPast = timeFilter === "past" && pastServerHasMore;
+  const canLoadOlderPast = isPast && past.hasMore;
   const remaining = sortedEvents.length - visibleCount;
 
   function clearAllFilters() {
@@ -1008,42 +946,32 @@ export function HarelineView({
     return FILTER_PARAMS.some((p) => searchParams.has(p));
   }, [searchParams]);
 
-  // Unique metro region names from events (for LocationPrompt picker)
-  const uniqueRegionNames = useMemo(() => {
-    const set = new Set<string>();
-    for (const e of currentEvents) {
-      if (e.kennel?.region) set.add(e.kennel.region);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [currentEvents]);
+  // Region names for the LocationPrompt picker
+  const uniqueRegionNames = useMemo(
+    () => [...regionOptions].sort((a, b) => a.localeCompare(b)),
+    [regionOptions],
+  );
 
   // Derive kennel options for FilterBar (filtered by selected regions)
   const kennelOptions = useMemo(() => {
-    const kennelMap = new Map<string, { id: string; shortName: string; fullName: string; region: string }>();
-    for (const e of currentEvents) {
-      if (e.kennel && !kennelMap.has(e.kennel.id)) {
-        kennelMap.set(e.kennel.id, {
-          id: e.kennel.id,
-          shortName: e.kennel.shortName,
-          fullName: e.kennel.fullName,
-          region: e.kennel.region,
-        });
+    const inRegion = (k: HarelineKennel) => selectedRegions.length === 0 || expandedRegions.has(k.region);
+    if (isPast) {
+      return kennels.filter((k) => inRegion(k) && (scope === "all" || subscribedKennelIds.includes(k.id)));
+    }
+    const byId = new Map<string, HarelineKennel>();
+    for (const { kennel } of currentEvents) {
+      if (kennel && !byId.has(kennel.id)) {
+        byId.set(kennel.id, { id: kennel.id, shortName: kennel.shortName, fullName: kennel.fullName, region: kennel.region });
       }
     }
-    const all = Array.from(kennelMap.values());
-    if (selectedRegions.length > 0) {
-      return all.filter((k) => expandedRegions.has(k.region));
-    }
-    return all.sort((a, b) => a.shortName.localeCompare(b.shortName));
-  }, [currentEvents, selectedRegions, expandedRegions]);
+    return [...byId.values()].filter(inRegion).sort((a, b) => a.shortName.localeCompare(b.shortName));
+  }, [isPast, kennels, currentEvents, selectedRegions, expandedRegions, scope, subscribedKennelIds]);
 
   // Build items array for FilterBar (derives available filter options)
-  const filterBarItems = useMemo(() => {
-    return currentEvents.map((e) => ({
-      id: e.id,
-      region: e.kennel?.region ?? "",
-    }));
-  }, [currentEvents]);
+  const filterBarItems = useMemo(
+    () => regionOptions.map((region) => ({ id: region, region })),
+    [regionOptions],
+  );
 
   // Persist location preference when user manually changes Near Me or region filters
   const handleSetNearMeFromPrompt = useCallback(
@@ -1114,13 +1042,13 @@ export function HarelineView({
         variant="outline"
         size="sm"
         onClick={loadOlderPastEvents}
-        disabled={pastServerLoading}
+        disabled={past.olderStatus === "loading"}
       >
-        {pastServerLoading ? "Loading older events…" : "Load older events"}
+        {past.olderStatus === "loading" ? "Loading older events…" : "Load older events"}
       </Button>
-      {pastServerError && (
+      {past.olderStatus === "failed" && (
         <p className="text-xs text-destructive" role="alert">
-          {pastServerError}. Tap again to retry.
+          Older events failed to load. Tap again to retry.
         </p>
       )}
     </div>
@@ -1278,50 +1206,23 @@ export function HarelineView({
 
       <Separator className="my-1" />
 
-      {/* Loading / error state for async tab fetches — rendered outside
-       * the event-derived block below so it's visible while the
-       * current-mode list is unresolved. */}
-      {currentLoading && (
-        <p className="text-sm text-muted-foreground" aria-live="polite">
-          {timeFilter === "past" ? "Loading past events…" : "Loading upcoming events…"}
-        </p>
-      )}
-      {currentError && (
-        <p className="text-sm text-destructive" role="alert">
-          {timeFilter === "past"
-            ? "Past events failed to load."
-            : "Upcoming events failed to load."}{" "}
-          <button
-            type="button"
-            onClick={() => {
-              // Clearing the error lets the fetch effect fire again —
-              // it gates on `!pastError` / `!upcomingError`. Flipping
-              // tabs is no longer required to recover.
-              if (timeFilter === "past") setPastError(null);
-              else setUpcomingError(null);
-            }}
-            className="underline hover:no-underline font-medium"
-          >
-            Retry
-          </button>
-        </p>
-      )}
-
       {/*
        * While the current-mode list is still being fetched (or just
-       * errored), hide the event-derived UI — RegionQuickChips,
-       * FilterBar, results count, list/map view. They all compute from
+       * errored), hide the event-derived UI. It computes from
        * `currentEvents`, which is an empty array until the server action
-       * resolves; showing them would flash zero counts and empty filter
-       * option lists. The loading / error banner above stands in for the
-       * whole stack until data arrives.
+       * resolves; showing it would flash zero counts and empty filter
+       * option lists. The loading / error banner stands in until data
+       * arrives.
+       *
+       * The filter controls stay up for past events: the region and kennel
+       * options don't depend on the list being loaded, and changing a region reloads it,
+       * so hiding them would pull the menu away mid-selection.
        *
        * We use `hidden` instead of conditional-unmount so that internal
        * state in children (MapView's camera / bounds, FilterBar dropdown
-       * state) survives a lazy tab load round-trip. Unmounting reset all
-       * of that on every past / upcoming toggle.
+       * state) survives a load. Unmounting reset all of that.
        */}
-      <div hidden={currentLoading || !!currentError} className="space-y-4">
+      <div hidden={!isPast && (currentLoading || currentError)} className="space-y-4">
       {/* Region quick-chips */}
       <RegionQuickChips
         events={timeFilteredEvents}
@@ -1377,6 +1278,36 @@ export function HarelineView({
         searchPlaceholder="Search events..."
       />
 
+      </div>
+
+      {/* Loading / error state for async tab fetches — rendered outside
+       * the event-derived blocks so it's visible while the current-mode
+       * list is unresolved. */}
+      {currentLoading && (
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {timeFilter === "past" ? "Loading past events…" : "Loading upcoming events…"}
+        </p>
+      )}
+      {currentError && (
+        <p className="text-sm text-destructive" role="alert">
+          {timeFilter === "past"
+            ? "Past events failed to load."
+            : "Upcoming events failed to load."}{" "}
+          <button
+            type="button"
+            onClick={() => {
+              // Clearing the error lets the fetch effect fire again.
+              if (isPast) past.retry();
+              else setUpcomingError(null);
+            }}
+            className="underline hover:no-underline font-medium"
+          >
+            Retry
+          </button>
+        </p>
+      )}
+
+      <div hidden={currentLoading || currentError} className="space-y-4">
       {/* Dynamic scoping header when a single region is selected */}
       {selectedRegions.length === 1 && (
         <h2 className="text-lg font-semibold">Runs in {selectedRegions[0]}</h2>

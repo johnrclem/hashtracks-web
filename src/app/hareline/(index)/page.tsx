@@ -5,12 +5,13 @@ import { prisma } from "@/lib/db";
 import { getWeatherForEvents } from "@/lib/weather";
 import { getOrCreateUser } from "@/lib/auth";
 import { regionAbbrev } from "@/lib/region";
-import { parseList } from "@/lib/format";
+import { parseList, parseRegionParam } from "@/lib/format";
 import { HarelineView } from "@/components/hareline/HarelineView";
 import HarelineLoading from "./loading";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { FadeInSection } from "@/components/home/HeroAnimations";
-import { loadEventsForTimeMode, type TimeMode } from "../actions";
+import { loadEventsForTimeMode, loadHarelineKennels, type TimeMode } from "../actions";
+import { buildHarelineScope, computeInitialScope } from "../scope";
 
 export async function generateMetadata({
   searchParams,
@@ -79,11 +80,41 @@ export default async function HarelinePage({
           <HarelineData
             initialTimeMode={initialTimeMode}
             initialKennelIds={initialKennelIds}
+            regionsParam={typeof params.regions === "string" ? params.regions : null}
+            scopeParam={typeof params.scope === "string" ? params.scope : null}
           />
         </Suspense>
       </FadeInSection>
     </div>
   );
+}
+
+/** The signed-in visitor's subscriptions and check-ins; empty when signed out. */
+async function loadViewer() {
+  const user = await getOrCreateUser();
+  const attendanceMap: Record<string, { id: string; participationLevel: string; status: string; stravaUrl: string | null; notes: string | null }> = {};
+  if (!user) return { isAuthenticated: false, subscribedKennelIds: [] as string[], attendanceMap };
+
+  const [subscriptions, attendances] = await Promise.all([
+    prisma.userKennel.findMany({
+      where: { userId: user.id },
+      select: { kennelId: true },
+    }),
+    prisma.attendance.findMany({
+      where: { userId: user.id },
+      select: { eventId: true, id: true, participationLevel: true, status: true, stravaUrl: true, notes: true },
+    }),
+  ]);
+  for (const a of attendances) {
+    attendanceMap[a.eventId] = {
+      id: a.id,
+      participationLevel: a.participationLevel as string,
+      status: a.status as string,
+      stravaUrl: a.stravaUrl,
+      notes: a.notes,
+    };
+  }
+  return { isAuthenticated: true, subscribedKennelIds: subscriptions.map((s) => s.kennelId), attendanceMap };
 }
 
 /**
@@ -98,7 +129,14 @@ export default async function HarelinePage({
 async function HarelineData({
   initialTimeMode,
   initialKennelIds,
-}: Readonly<{ initialTimeMode: TimeMode; initialKennelIds: string[] }>) {
+  regionsParam,
+  scopeParam,
+}: Readonly<{
+  initialTimeMode: TimeMode;
+  initialKennelIds: string[];
+  regionsParam: string | null;
+  scopeParam: string | null;
+}>) {
   // Capture `now` before awaiting and thread it into `loadEventsForTimeMode`
   // so the server query boundary, the `serverNowMs` prop, and the client's
   // hydrated bucket split all derive from the same instant. Without a shared
@@ -113,35 +151,29 @@ async function HarelineData({
   // primary kennel matches the filter (excluded from the default unfiltered
   // payload because the global hareline still uses `parentEventId: null`)
   // never reached the client.
-  const [{ events, hasMore: initialHasMore }, user] = await Promise.all([
-    loadEventsForTimeMode(initialTimeMode, nowMs, initialKennelIds),
-    getOrCreateUser(),
-  ]);
-
-  let subscribedKennelIds: string[] = [];
-  const attendanceMap: Record<string, { id: string; participationLevel: string; status: string; stravaUrl: string | null; notes: string | null }> = {};
-  if (user) {
-    const [subscriptions, attendances] = await Promise.all([
-      prisma.userKennel.findMany({
-        where: { userId: user.id },
-        select: { kennelId: true },
-      }),
-      prisma.attendance.findMany({
-        where: { userId: user.id },
-        select: { eventId: true, id: true, participationLevel: true, status: true, stravaUrl: true, notes: true },
-      }),
-    ]);
-    subscribedKennelIds = subscriptions.map((s) => s.kennelId);
-    for (const a of attendances) {
-      attendanceMap[a.eventId] = {
-        id: a.id,
-        participationLevel: a.participationLevel as string,
-        status: a.status as string,
-        stravaUrl: a.stravaUrl,
-        notes: a.notes,
-      };
+  //
+  // Past lists are loaded for the visitor's regions and My Kennels as well, so
+  // only they have to wait for the subscriptions.
+  const viewerPromise = loadViewer();
+  async function loadInitialEvents() {
+    if (initialTimeMode === "upcoming") {
+      const scope = { kennelIds: initialKennelIds };
+      return { scope, ...(await loadEventsForTimeMode("upcoming", nowMs, scope)) };
     }
+    const { subscribedKennelIds } = await viewerPromise;
+    const scope = buildHarelineScope({
+      show: computeInitialScope(scopeParam, regionsParam, subscribedKennelIds.length > 0 ? "my" : "all"),
+      subscribedKennelIds,
+      regions: parseRegionParam(regionsParam),
+      kennelIds: initialKennelIds,
+    });
+    return { scope, ...(await loadEventsForTimeMode("past", nowMs, scope)) };
   }
+  const [{ events, hasMore: initialHasMore, scope: initialScope }, viewer, kennels] = await Promise.all([
+    loadInitialEvents(),
+    viewerPromise,
+    loadHarelineKennels(),
+  ]);
 
   // Fetch weather for upcoming events within 10-day window. (No-op for
   // past mode — getWeatherForEvents skips past dates internally.)
@@ -159,12 +191,13 @@ async function HarelineData({
     <HarelineView
       events={events}
       initialTimeMode={initialTimeMode}
-      initialKennelIds={initialKennelIds}
+      initialScope={initialScope}
       initialHasMore={initialHasMore}
+      kennels={kennels}
       serverNowMs={nowMs}
-      subscribedKennelIds={subscribedKennelIds}
-      isAuthenticated={!!user}
-      attendanceMap={attendanceMap}
+      subscribedKennelIds={viewer.subscribedKennelIds}
+      isAuthenticated={viewer.isAuthenticated}
+      attendanceMap={viewer.attendanceMap}
       weatherMap={weatherMap}
     />
   );
