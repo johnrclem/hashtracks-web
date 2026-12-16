@@ -44,6 +44,7 @@ describe("toEvent", () => {
       runNumber: 1868,
       startTime: "11:00",
       hares: "Forking & Chipolatte",
+      description: null,
       location: "The Five Bells",
       locationStreet: "Stanbridge, LU7 9JF",
       locationUrl: "https://streetmap.co.uk/map.srf?x=496362&y=224091",
@@ -65,7 +66,13 @@ describe("toEvent source annotations (#2968)", () => {
     expect(toEvent({ ...row, hares }, URL)).toMatchObject({ hares: "Lulu", description: "Hangover Hash" });
   });
 
+  it("reads the note from the captured #1873 row", () => {
+    const run = extractRunData(HTML)!.find((r) => r.runno === "1873")!;
+    expect(toEvent(run, URL)).toMatchObject({ hares: "Lulu", description: "Hangover Hash" });
+  });
+
   it.each([
+    ["<font size=2 color=\'red\'>Gispert Run", "Gispert Run"],
     ["<font color=red>Gispert Run</font>", "Gispert Run"],
     ["<font color=blue>Hares Needed</font><font color=red> Red Dress Run</font>", "Red Dress Run"],
   ])("clears stored hares when only a note names no hare: %s", (hares, description) => {

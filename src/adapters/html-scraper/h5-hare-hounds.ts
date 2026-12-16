@@ -12,7 +12,7 @@ const DATE_RE = /^[A-Za-z]{3} (\d{1,2}) ([A-Za-z]{3}) (\d{2})$/;
 /** streetmap.co.uk query (`?x=496362&y=224091`) — OS grid easting/northing, not lat/lng. */
 const MAPLINK_RE = /^\?x=\d+&y=\d+$/i;
 /** Red text in the hares cell is an event note ("Gispert Run"), not a hare. */
-const EVENT_NOTE_RE = /<font color=["']?red["']?>(.*?)<\/font>/gi;
+const EVENT_NOTE_RE = /<font\b[^>]*\bcolor=["']?red\b[^>]*>([\s\S]*?)(?:<\/font>|$)/gi;
 /** Page legend: a trailing `*` / `#` means the pub is not child/dog friendly. */
 const PUB_MARKER_RE = /[\s*#/]+$/;
 
@@ -73,10 +73,12 @@ function cleanField(raw: string): string | undefined {
 /**
  * Split the hares cell into hares and event note. A note with no hare beside it
  * emits `hares: null`, so merge clears the note previously stored as a hare.
+ * This page is the only description source, so no note emits `description: null`
+ * and a note the kennel removes doesn't linger.
  */
 function parseHares(raw: string): Pick<RawEventData, "hares" | "description"> {
   const notes = Array.from(raw.matchAll(EVENT_NOTE_RE), (m) => cleanField(m[1])).filter(Boolean);
-  if (notes.length === 0) return { hares: cleanField(raw) };
+  if (notes.length === 0) return { hares: cleanField(raw), description: null };
   return { hares: cleanField(raw.replace(EVENT_NOTE_RE, "")) ?? null, description: notes.join(", ") };
 }
 
