@@ -1,5 +1,5 @@
 ---
-description: Active data sources catalog — 458 sources across 50 countries
+description: Active data sources catalog — 483 sources across 55 countries
 globs:
   - src/adapters/**
   - prisma/seed.ts
@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (458)
+# Active Sources (483)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (217 sources)
+## United States (216 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -75,7 +75,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Charlotte H3 Meetup** -> MEETUP -> ch3-nc
 
 ### Charlottesville, VA (1)
-- **cHARLOTtesville H3 Meetup** -> MEETUP -> cvilleh3
+- **cHARLOTtesville H3 Website** -> HTML_SCRAPER -> cvilleh3
 
 ### Chattanooga, TN (1)
 - **Choo-Choo H3 iCal Feed** -> ICAL_FEED -> choochooh3
@@ -85,13 +85,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Chicago Hash Website** -> HTML_SCRAPER -> ch3
 - **Thirstday Hash Website** -> HTML_SCRAPER -> th3
 
-### Cincinnati, OH (7)
+### Cincinnati, OH (3)
 - **SCH4 Google Calendar** -> GOOGLE_CALENDAR -> sch4
 - **QCH4 Google Calendar** -> GOOGLE_CALENDAR -> qch4
-- **SCH4 HashStats** -> HTML_SCRAPER -> sch4
-- **QCH4 HashStats** -> HTML_SCRAPER -> qch4
-- **LVH3 HashStats** -> HTML_SCRAPER -> lvh3-cin
-- **SCH4BASH HashStats** -> HTML_SCRAPER -> sch4bash
 - **Licking Valley H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> lvh3-cin
 
 ### Cleveland, OH (2)
@@ -123,12 +119,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Dallas-Fort Worth, TX (1)
 - **DFW Hash Calendar** -> HTML_SCRAPER -> dh3-tx, duhhh, noduhhh, fwh3, yakh3
 
-### Dayton, OH (5)
+### Dayton, OH (4)
 - **DH4 Google Calendar** -> GOOGLE_CALENDAR -> dh4
-- **Dayton H3 Events Calendar** -> HTML_SCRAPER -> dh3-oh
 - **SWOT Google Calendar** -> GOOGLE_CALENDAR -> swot-h3
-- **SWOT HashStats** -> HTML_SCRAPER -> swot-h3
 - **Dayton H4 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> dh4
+- **Dayton H3 HashStats iCal** -> ICAL_FEED -> dh3-oh
 
 ### Denver, CO (2)
 - **Denver H3 Google Calendar** -> GOOGLE_CALENDAR -> dh3-co, bh3-co, mihi-huha
@@ -138,6 +133,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **MoA2H3 Google Calendar** -> GOOGLE_CALENDAR -> moa2h3
 - **DeMon H3 Google Calendar** -> GOOGLE_CALENDAR -> demon-h3
 - **MoA2H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> moa2h3
+
+### El Paso (1)
+- **El Paso Hash House Harriers GCal** -> GOOGLE_CALENDAR -> eph3
 
 ### El Paso, TX (1)
 - **BJH3 Google Calendar** -> GOOGLE_CALENDAR -> bjh3
@@ -154,13 +152,13 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Florida Keys (1)
 - **Key West H3 Google Calendar** -> GOOGLE_CALENDAR -> kwh3
 
-### Florida Panhandle (3)
+### Florida Panhandle (2)
 - **PCH3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> pch3
 - **ECH3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> ech3-fl
-- **Survivor H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> survivor-h3
 
-### Fort Collins, CO (1)
+### Fort Collins, CO (2)
 - **Fort Collins H3 Google Calendar** -> GOOGLE_CALENDAR -> fch3-co
+- **Fort Collins H3 Hareline Sheet** -> GOOGLE_SHEETS -> fch3-co
 
 ### Frederick, MD (1)
 - **OFH3 Blogspot Trail Posts** -> HTML_SCRAPER -> ofh3
@@ -204,6 +202,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 
 ### Kansas City, MO (1)
 - **Kansas City H3 Website** -> HTML_SCRAPER -> kch3, pnh3
+
+### Killeen, TX (1)
+- **Hill Country H3 Google Calendar** -> GOOGLE_CALENDAR -> hch3, hoth3, hoth3-humpin
 
 ### Lansing, MI (1)
 - **GLH3 Google Calendar** -> GOOGLE_CALENDAR -> glh3
@@ -262,6 +263,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Minneapolis, MN (1)
 - **Minneapolis H3 Calendar** -> GOOGLE_CALENDAR -> mh3-mn, t3h3
 
+### Missoula, MT (1)
+- **Hellgate H3 Website** -> HTML_SCRAPER -> hellgate-h3
+
 ### Mobile, AL (1)
 - **Gulf Coast H3 Google Calendar** -> GOOGLE_CALENDAR -> gch3
 
@@ -273,8 +277,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Grand Strand H3 Static Schedule** -> STATIC_SCHEDULE -> gsh3
 - **Grand Strand H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> gsh3
 
-### Nashville, TN (1)
+### Nashville, TN (2)
 - **Bushwhackers H3 Google Calendar** -> GOOGLE_CALENDAR -> bushwhackersh3
+- **Music City H3 Events Calendar** -> HTML_SCRAPER -> mch3-tn
 
 ### New Jersey (2)
 - **Rumson H3 Static Schedule** -> STATIC_SCHEDULE -> rumson
@@ -303,10 +308,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **OCHHH Google Calendar** -> GOOGLE_CALENDAR -> ochhh
 - **OC Hump Google Calendar** -> GOOGLE_CALENDAR -> ochump
 
-### Orlando, FL (3)
+### Orlando, FL (4)
 - **O2H3 Google Calendar** -> GOOGLE_CALENDAR -> o2h3
 - **OKissMe H3 Hareline** -> GOOGLE_SHEETS -> okissme-h3
 - **GATR H3 WordPress Trail Posts** -> HTML_SCRAPER -> gatr-h3
+- **BVD H3 (Melbourne, FL)** -> GOOGLE_CALENDAR -> bvd-h3
 
 ### Philadelphia, PA (6)
 - **BFM Google Calendar** -> GOOGLE_CALENDAR -> bfm
@@ -371,6 +377,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Salt Lake City, UT (1)
 - **Whoreman H3 Calendar** -> GOOGLE_CALENDAR -> wasatch-h3, lds-h3, slosh-h3, slut-h3
 
+### San Antonio, TX (1)
+- **San Antonio H3 Website Events** -> HTML_SCRAPER -> sah3
+
 ### San Diego, CA (2)
 - **SDH3 Hareline** -> HTML_SCRAPER -> sdh3, clh3-sd, ljh3, nch3-sd, irh3-sd, humpin-sd, fmh3-sd, hah3-sd, mh4-sd, drh3-sd
 - **NCH3 Official Microsite** -> HTML_SCRAPER -> nch3-sd
@@ -405,27 +414,25 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### State College, PA (1)
 - **Nittany Valley H3 Calendar** -> GOOGLE_CALENDAR -> nvhhh
 
-### Syracuse, NY (2)
+### Syracuse, NY (1)
 - **SOH4 Website** -> HTML_SCRAPER -> soh4
-- **SOH4 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> soh4
 
 ### Tucson, AZ (3)
 - **jHavelina H3 Google Calendar** -> GOOGLE_CALENDAR -> jhav-h3
 - **Mr. Happy's H3 Google Calendar** -> GOOGLE_CALENDAR -> mrhappy
 - **Pedal Files Bash Google Calendar** -> GOOGLE_CALENDAR -> pedalfiles
 
-### Vermont (4)
+### Vermont (3)
 - **Von Tramp H3 Squarespace Events** -> HTML_SCRAPER -> vth3
 - **Burlington H3 Google Calendar** -> GOOGLE_CALENDAR -> burlyh3
 - **Burlington H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> burlyh3
-- **Von Tramp H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> vth3
 
 ### Washington, DC (6)
 - **EWH3 Google Calendar** -> GOOGLE_CALENDAR -> ewh3
 - **EWH3 WordPress Trail News** -> HTML_SCRAPER -> ewh3
 - **DCH4 WordPress Trail Posts** -> HTML_SCRAPER -> dch4
 - **Hangover H3 DigitalPress Blog** -> HTML_SCRAPER -> h4
-- **DCFMH3 Google Sites Calendar** -> HTML_SCRAPER -> dcfmh3, ewh3, dch3, dch4, cch3, mvh3, fuh3, h4
+- **DCFMH3 Google Sites Calendar** -> HTML_SCRAPER -> dcfmh3, ewh3, dch3, dch4, cch3, mvh3, fuh3, h4, wh4
 - **White House H3 Hareline** -> GOOGLE_SHEETS -> wh4
 
 ### Wichita, KS (1)
@@ -453,31 +460,32 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Gold Coast, QLD (1)
 - **Gold Coast H3 Hareline** -> HTML_SCRAPER -> gch3-au
 
-### Melbourne, VIC (1)
+### Melbourne, VIC (3)
 - **Melbourne New Moon Meetup** -> MEETUP -> mel-new-moon, melbourne-full-moon, delinquents-hhh, melbourne-city-h3, melbourne-bike-hash
+- **Melbourne City H3 Google Calendar** -> GOOGLE_CALENDAR -> melbourne-city-h3
+- **Melbourne Full Moon H3 Website** -> HTML_SCRAPER -> melbourne-full-moon
 
 ### Perth, WA (1)
 - **Perth H3 Hareline** -> ICAL_FEED -> perth-h3
 
-### Sydney, NSW (6)
+### Sydney, NSW (4)
 - **Sydney H3 Hareline** -> HTML_SCRAPER -> sh3-au
 - **Sydney Larrikins Upcoming Runs** -> HTML_SCRAPER -> larrikins-au
 - **Sydney Larrikins Special Events** -> HTML_SCRAPER -> larrikins-au
 - **Sydney Thirsty H3 Upcoming Runs** -> HTML_SCRAPER -> sth3-au
-- **North Shore Wanderers H3 Hareline Sheet** -> GOOGLE_SHEETS -> nswhhh
-- **North Shore Wanderers H3 Website** -> HTML_SCRAPER -> nswhhh
 
 ## Austria (1 source)
 
 ### Vienna (1)
 - **Vindobona H3 Hareline** -> HTML_SCRAPER -> vindobona-h3, vienna-fmh3
 
-## Barbados (3 sources)
+## Barbados (4 sources)
 
-### Bridgetown (3)
+### Bridgetown (4)
 - **Barbados H3 Harrier Central** -> HARRIER_CENTRAL -> barbados-h3
 - **Moon Over Barbados H3 Harrier Central** -> HARRIER_CENTRAL -> mobh3
 - **Barbados Bike H3 Harrier Central** -> HARRIER_CENTRAL -> bbh3
+- **Barbados Bike H3 Hareline (website)** -> HTML_SCRAPER -> bbh3
 
 ## Belgium (4 sources)
 
@@ -533,10 +541,19 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Shanghai (1)
 - **Shanghai H3 Harrier Central** -> HARRIER_CENTRAL -> shh3-cn
 
-## Cyprus (1 source)
+## Croatia (1 source)
 
-### Larnaca (1)
+### Zagreb (1)
+- **Zagreb H4 Run Schedule Sheet** -> GOOGLE_SHEETS -> zh4
+
+## Cyprus (3 sources)
+
+### Larnaca (2)
 - **Larnaca H3 Website (Next Run + Future Hares)** -> HTML_SCRAPER -> lh3-cy
+- **Dhekelia H3 Website Next Run** -> HTML_SCRAPER -> dh3-cy
+
+### Nicosia (1)
+- **Nicosia H4 Upcoming Hares** -> HTML_SCRAPER -> nh4-cy
 
 ## Czech Republic (1 source)
 
@@ -563,11 +580,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Toulouse (1)
 - **Toulouse H3 Harrier Central** -> HARRIER_CENTRAL -> toulouse-h3
 
-## Germany (13 sources)
+## Germany (15 sources)
 
 ### Berlin (2)
-- **Berlin H3 iCal Feed** -> ICAL_FEED -> berlinh3, bh3fm
 - **Berlin H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> berlinh3, bh3fm
+- **Berlin H3 Run API** -> HTML_SCRAPER -> berlinh3, bh3fm
 
 ### Frankfurt (2)
 - **Frankfurt H3 Hareline** -> HTML_SCRAPER -> fh3, ffmh3, shits-fra, dom-fra, bikeh3-fra
@@ -579,14 +596,18 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Hannover (1)
 - **Hannover H3 Harrier Central** -> HARRIER_CENTRAL -> hannover-h3
 
-### Kaiserslautern (2)
+### Kaiserslautern (3)
 - **Sembach H3 Harrier Central** -> HARRIER_CENTRAL -> sembach-h3
 - **KRASH H3 Harrier Central** -> HARRIER_CENTRAL -> krashh3
+- **Sembach H3 Hare Line Sheet** -> GOOGLE_SHEETS -> sembach-h3
 
 ### Munich (3)
 - **Munich H3 Hareline Sheet** -> GOOGLE_SHEETS -> mh3-de
 - **Munich Full Moon H3 Hareline Sheet** -> GOOGLE_SHEETS -> mfmh3
 - **MASS H3 Hareline Sheet** -> GOOGLE_SHEETS -> massh3
+
+### Nuremberg (1)
+- **Nuremberg H3 Run Info** -> HTML_SCRAPER -> nh3-de
 
 ### Stuttgart (2)
 - **Stuttgart H3 Google Calendar** -> GOOGLE_CALENDAR -> sh3-de, dst-h3, fm-stgt, super-h3
@@ -596,6 +617,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 
 ### St George's (1)
 - **Grenada H3 Hash Schedule** -> HTML_SCRAPER -> gh3-gd
+
+## Guam (1 source)
+
+### Guam (1)
+- **Agana H3 Static Schedule** -> STATIC_SCHEDULE -> ah3-gu
 
 ## Hong Kong (14 sources)
 
@@ -669,6 +695,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Nairobi (2)
 - **ONH3 WordPress Trail Posts** -> HTML_SCRAPER -> onh3
 - **ONH3 Google Calendar** -> GOOGLE_CALENDAR -> onh3
+
+## Laos (1 source)
+
+### Vientiane (1)
+- **Laos HHH Website (hashlaos.com)** -> HTML_SCRAPER -> vh3-la, vbh3-la, vbikeh3-la
 
 ## Malaysia (13 sources)
 
@@ -755,15 +786,29 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Oslo (1)
 - **Oslo H3 iCal Feed** -> ICAL_FEED -> oh3-no
 
+## Oman (1 source)
+
+### Muscat (1)
+- **Muscateers H3 Website Hareline** -> HTML_SCRAPER -> mush3
+
 ## Paraguay (1 source)
 
 ### Asunción (1)
 - **Asunción H3 WordPress Run Posts** -> HTML_SCRAPER -> asu-h3
 
-## Philippines (1 source)
+## Philippines (4 sources)
+
+### Cebu (1)
+- **Cebu H3 Upcoming Events Widget** -> HTML_SCRAPER -> cebu-h3
 
 ### Manila (1)
 - **Manila H3 Website** -> HTML_SCRAPER -> mh3-ph
+
+### Puerto Galera (1)
+- **Puerto Galera H3 Upcoming Runs** -> HTML_SCRAPER -> pgh3
+
+### Subic Bay (1)
+- **Subic Bay H3 Blogger Hareline** -> HTML_SCRAPER -> sbh3-ph
 
 ## Poland (2 sources)
 
@@ -784,6 +829,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Porto (1)
 - **Porto Invicta H3 Harrier Central** -> HARRIER_CENTRAL -> pih3
 
+## Romania (1 source)
+
+### Bucharest (1)
+- **Bucharest H3 Hareline Sheet** -> HTML_SCRAPER -> bh3-ro, bfmh3-ro
+
 ## Saudi Arabia (1 source)
 
 ### Riyadh (1)
@@ -799,18 +849,16 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Freetown (1)
 - **Sierra H4 Harrier Central** -> HARRIER_CENTRAL -> sierra-h4
 
-## Singapore (9 sources)
+## Singapore (7 sources)
 
-### Singapore (9)
+### Singapore (7)
 - **Singapore Sunday H3 Harrier Central** -> HARRIER_CENTRAL -> sh3-sg
 - **Lion City H3 Website** -> HTML_SCRAPER -> lch3
-- **Kampong H3 Website** -> HTML_SCRAPER -> kampong-h3
 - **HHHS Father Hash Static Schedule** -> STATIC_SCHEDULE -> hhhs
 - **HHHS Hareline** -> HTML_SCRAPER -> hhhs
 - **Singapore Harriets Static Schedule** -> STATIC_SCHEDULE -> sgharriets
 - **SG Harriets Hareline** -> HTML_SCRAPER -> sgharriets
 - **Hash House Horrors Hareline** -> HTML_SCRAPER -> hhhorrors
-- **Seletar H3 PWA** -> HTML_SCRAPER -> seletar-h3
 
 ## South Korea (1 source)
 
@@ -840,10 +888,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Stockholm (1)
 - **Stockholm HHH iCal Feed** -> ICAL_FEED -> suh3, sah3-se
 
-## Switzerland (4 sources)
+## Switzerland (5 sources)
 
-### Basel (1)
+### Basel (2)
 - **Basel-Stadt H3 Meetup** -> MEETUP -> bsh3-ch
+- **Basel-Stadt H3 Hareline** -> HTML_SCRAPER -> bsh3-ch
 
 ### Geneva (1)
 - **CERN H3 Harrier Central** -> HARRIER_CENTRAL -> cernh3
@@ -873,15 +922,17 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Taoyuan (1)
 - **Taoyuan Metro H3 Website** -> HTML_SCRAPER -> tymh3-tw
 
-## Thailand (19 sources)
+## Thailand (21 sources)
 
-### Bangkok (6)
+### Bangkok (8)
 - **BSSH3 Meetup** -> MEETUP -> bssh3
 - **Bangkok Harriettes Blog** -> HTML_SCRAPER -> bkk-harriettes
 - **Bangkok Monday H3 Hareline** -> HTML_SCRAPER -> bmh3-bkk
 - **Bangkok Thursday Hash** -> HTML_SCRAPER -> bth3, bfmh3
 - **Bangkok Full Moon Hash** -> HTML_SCRAPER -> bfmh3
 - **Siam Sunday Hash** -> HTML_SCRAPER -> s2h3
+- **Bangkok H3 Website** -> HTML_SCRAPER -> bkk-h3
+- **Bangkok Bikers Website** -> HTML_SCRAPER -> bhhb
 
 ### Chiang Mai (6)
 - **Chiang Mai CH3 Hareline** -> HTML_SCRAPER -> ch3-cm
@@ -918,10 +969,13 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Creek H3 Website** -> HTML_SCRAPER -> ch3-ae
 - **Moonshine H3 Dubai Harrier Central** -> HARRIER_CENTRAL -> mh3-dxb
 
-## United Kingdom (51 sources)
+## United Kingdom (63 sources)
 
 ### Aberdeen (1)
 - **Aberdeen H3 Harrier Central** -> HARRIER_CENTRAL -> aberdeen-h3
+
+### Aldershot (1)
+- **North Hants H4 Run List Sheet** -> GOOGLE_SHEETS -> nh4
 
 ### Bedford (1)
 - **H5 Hare & Hounds Website Hareline** -> HTML_SCRAPER -> h5-gb
@@ -929,13 +983,17 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Bicester (1)
 - **Bicester H3 Events (The Events Calendar iCal)** -> ICAL_FEED -> bicester-h3
 
-### Birmingham (2)
+### Birmingham (3)
 - **Bull Moon Upcoming Runs** -> HTML_SCRAPER -> bullmoon
 - **Brum and Black Country H3 Harrier Central** -> HARRIER_CENTRAL -> bbch3
+- **Brum and Black Country H3 Meetup** -> MEETUP -> bbch3
 
 ### Bristol (2)
 - **West of England Hash Run List** -> HTML_SCRAPER -> bristolh3, bristol-grey
 - **BOGS H3 Run List** -> HTML_SCRAPER -> bogs-h3
+
+### Cambridge (1)
+- **Cambridge H3 Website** -> HTML_SCRAPER -> cambridge-h3
 
 ### Chichester (1)
 - **Chichester H3 iCal Feed** -> ICAL_FEED -> ch3-gb
@@ -957,16 +1015,23 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **DAFT H3 Harrier Central** -> HARRIER_CENTRAL -> dafth3
 - **BeerSpoke H3 Harrier Central** -> HARRIER_CENTRAL -> beerspoke-h3
 
-### Exeter (3)
+### Essex (1)
+- **Essex H3 Website Hareline** -> HTML_SCRAPER -> essex-h3
+
+### Exeter (4)
 - **Devon Lunatics H3 Google Calendar** -> GOOGLE_CALENDAR -> dlh3-gb
 - **Isca H3 Google Calendar** -> GOOGLE_CALENDAR -> isca-h3
 - **City of Exeter H3 Blogspot Recaps** -> HTML_SCRAPER -> coeh3
+- **City of Exeter H3 Hash Diary Calendar** -> GOOGLE_CALENDAR -> coeh3
 
 ### Glasgow (1)
 - **Glasgow H3 Hareline** -> HTML_SCRAPER -> glasgowh3
 
 ### Hertfordshire (1)
 - **Herts H3 Website Hareline** -> HTML_SCRAPER -> herts-h3
+
+### High Wycombe (1)
+- **High Wycombe H3 Website** -> HTML_SCRAPER -> hwh3
 
 ### Kidderminster (1)
 - **Wyre Forest HHH Website** -> HTML_SCRAPER -> wfh3
@@ -997,17 +1062,25 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Manchester (1)
 - **Manchester H3 Harrier Central** -> HARRIER_CENTRAL -> mh3-gb
 
-### Newcastle (1)
+### Milton Keynes (1)
+- **MKH3 Website** -> HTML_SCRAPER -> mkh3
+
+### Newcastle (2)
 - **Newcastle H3 Harrier Central** -> HARRIER_CENTRAL -> newcastle-h3
+- **Newcastle H3 Hareline Sheet** -> GOOGLE_SHEETS -> newcastle-h3
 
 ### Norfolk (2)
 - **Norfolk H3 Trails Page** -> HTML_SCRAPER -> norfolkh3
 - **Norfolk H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> norfolkh3
 
-### Plymouth (3)
+### Oxford (1)
+- **Oxford H3 Website** -> HTML_SCRAPER -> oxford-h3
+
+### Plymouth (4)
 - **Plympton H3 Harrier Central** -> HARRIER_CENTRAL -> plympton-h3
 - **Tamar Valley H3 Website** -> HTML_SCRAPER -> tamar-h3
 - **Devon A2B Harrier Central** -> HARRIER_CENTRAL -> da2b
+- **Plympton H3 Google Calendar** -> GOOGLE_CALENDAR -> plympton-h3, titsh3
 
 ### Sheffield (1)
 - **Steel City H3 Harrier Central** -> HARRIER_CENTRAL -> sch3-gb
@@ -1028,6 +1101,12 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 
 ### Torbay (1)
 - **Teign Valley H3 Blogger Feed** -> HTML_SCRAPER -> tvh3
+
+### Warwick (1)
+- **Warwick H3 Website** -> HTML_SCRAPER -> warwick-h3
+
+### Winchester (1)
+- **Worthy Winchester H3 Events Calendar** -> HTML_SCRAPER -> worthy-h3
 
 ## Vietnam (2 sources)
 
