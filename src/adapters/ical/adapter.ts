@@ -1283,7 +1283,8 @@ export class ICalAdapter implements SourceAdapter {
       enrichmentEnriched = (enrichmentEnriched ?? 0) + enrichResult.enriched;
       enrichmentFailures = (enrichmentFailures ?? 0) + enrichResult.failures.length;
       if (enrichResult.failures.length > 0) {
-        (errorDetails.fetch ??= []).push(...enrichResult.failures);
+        errorDetails.fetch ??= [];
+        errorDetails.fetch.push(...enrichResult.failures);
       }
     }
 
