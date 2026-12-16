@@ -133,58 +133,89 @@ function columnsToClear(event: StoredEvent, entry: RawEventData, earlier: RawEve
   return columns;
 }
 
+interface EventWrite {
+  event: StoredEvent;
+  kind: keyof EmptiedEntriesResult;
+  data: Prisma.EventUpdateManyMutationInput;
+}
+
+/** The one entry this scrape lists for the event, with its earlier versions and every other row on the event. */
+function findEntry(event: StoredEvent, entries: Map<string, RawEventData>, sourceId: string) {
+  const date = toIsoDateString(event.date);
+  const rows = event.rawEvents.map(({ sourceId: from, rawData }) => ({ from, row: rawData as unknown as RawEventData }));
+  const urls = new Set(rows.filter(({ from }) => from === sourceId).map(({ row }) => row.sourceUrl ?? ""));
+  const listed = [...urls].flatMap((url) => entries.get(url) ?? []).filter((row) => row.date === date);
+  // Two entries on one event: the other one still speaks for it.
+  if (listed.length !== 1) return null;
+  const [entry] = listed;
+  const isThisEntry = ({ from, row }: (typeof rows)[number]) => from === sourceId && row.sourceUrl === entry.sourceUrl;
+  return {
+    entry,
+    earlier: rows.filter(isThisEntry).map(({ row }) => row),
+    others: rows.filter((r) => !isThisEntry(r)).map(({ row }) => row),
+  };
+}
+
+/** What to write to an event whose entry was emptied or filled in again, or null to leave it alone. */
+async function planWrite(
+  event: StoredEvent,
+  entries: Map<string, RawEventData>,
+  { sourceId, sourceType, trustLevel }: EmptiedEntriesArgs,
+): Promise<EventWrite | null> {
+  const found = findEntry(event, entries, sourceId);
+  if (!found) return null;
+  const { entry, earlier, others } = found;
+  const current: Record<string, unknown> = event;
+
+  let kind: EventWrite["kind"];
+  let columns: string[];
+  if (isBlank(entry)) {
+    kind = "cleared";
+    columns = columnsToClear(event, entry, earlier, others);
+  } else if (showsNoRun(event) && earlier.some(isBlank)) {
+    kind = "restored";
+    // Fill gaps only: another source may have supplied the cost.
+    columns = ALL_COLUMNS.filter((column) => current[column] == null);
+    if (sanitizeTitle(entry.title)) columns.push("title");
+  } else {
+    return null;
+  }
+  if (columns.length === 0) return null;
+
+  const rebuilt: Record<string, unknown> = await rebuiltEventData({
+    kennelId: event.kennelId, row: { ...entry }, trustLevel, sourceType, stored: event,
+  });
+  const data = Object.fromEntries(
+    columns.filter((column) => (rebuilt[column] ?? null) !== (current[column] ?? null))
+      .map((column) => [column, rebuilt[column] ?? null]),
+  );
+  return Object.keys(data).length > 0 ? { event, kind, data } : null;
+}
+
 /**
  * Clear the details of entries this scrape lists as blank, and put back those of
  * entries filled in again. Call it only after a clean scrape.
  */
 export async function settleEmptiedEntries(args: EmptiedEntriesArgs): Promise<EmptiedEntriesResult> {
-  const { sourceId, sourceType, trustLevel, scrapedEvents } = args;
   const result: EmptiedEntriesResult = { cleared: 0, restored: 0 };
-  if (sourceType !== "GOOGLE_CALENDAR") return result;
-  const entries = entriesByUrl(scrapedEvents);
+  if (args.sourceType !== "GOOGLE_CALENDAR") return result;
+  const entries = entriesByUrl(args.scrapedEvents);
   const today = toIsoDateString(new Date());
   const upcoming = [...entries.values()].filter((row) => row.date >= today);
   if (upcoming.length === 0) return result;
 
-  const writes: Array<{
-    event: StoredEvent; kind: keyof EmptiedEntriesResult; data: Prisma.EventUpdateManyMutationInput;
-  }> = [];
-  for (const event of await loadCandidates(sourceId, trustLevel, upcoming)) {
-    const date = toIsoDateString(event.date);
-    const rows = event.rawEvents.map(({ sourceId: from, rawData }) => ({ from, row: rawData as unknown as RawEventData }));
-    const urls = new Set(rows.filter(({ from }) => from === sourceId).map(({ row }) => row.sourceUrl ?? ""));
-    const listed = [...urls].flatMap((url) => entries.get(url) ?? []).filter((row) => row.date === date);
-    // Two entries on one event: the other one still speaks for it.
-    if (listed.length !== 1) continue;
-    const [entry] = listed;
-    const isThisEntry = ({ from, row }: (typeof rows)[number]) => from === sourceId && row.sourceUrl === entry.sourceUrl;
-    const earlier = rows.filter(isThisEntry).map(({ row }) => row);
-    const others = rows.filter((r) => !isThisEntry(r)).map(({ row }) => row);
-
-    const emptied = isBlank(entry);
-    if (!emptied && !(showsNoRun(event) && earlier.some(isBlank))) continue;
-    const columns = emptied
-      ? columnsToClear(event, entry, earlier, others)
-      : [...ALL_COLUMNS, ...(sanitizeTitle(entry.title) ? ["title"] : [])];
-    if (columns.length === 0) continue;
-
-    const rebuilt: Record<string, unknown> = await rebuiltEventData({
-      kennelId: event.kennelId, row: { ...entry }, trustLevel, sourceType, stored: event,
-    });
-    const current: Record<string, unknown> = event;
-    // Putting details back fills gaps only: another source may have supplied the cost.
-    const mayWrite = (column: string) => emptied || column === "title" || current[column] == null;
-    const data = Object.fromEntries(
-      columns.filter((column) => mayWrite(column) && (rebuilt[column] ?? null) !== (current[column] ?? null))
-        .map((column) => [column, rebuilt[column] ?? null]),
-    );
-    if (Object.keys(data).length > 0) writes.push({ event, kind: emptied ? "cleared" : "restored", data });
+  const writes: EventWrite[] = [];
+  for (const event of await loadCandidates(args.sourceId, args.trustLevel, upcoming)) {
+    const write = await planWrite(event, entries, args);
+    if (write) writes.push(write);
   }
 
   // A calendar switched to "free/busy only", or a parser bug, blanks everything at once.
   const clears = writes.filter(({ kind }) => kind === "cleared").length;
   if (clears > MASS_CANCEL_MIN && clears > upcoming.length * MASS_CANCEL_FRACTION) {
-    console.warn(`[emptied-entries] ${clears} of ${upcoming.length} entries look emptied for ${sourceId}; cleared none`);
+    console.warn(
+      `[emptied-entries] ${clears} of ${upcoming.length} entries look emptied for ${args.sourceId}; cleared none`,
+    );
     return result;
   }
   for (const { event: { id, updatedAt }, kind, data } of writes) {
