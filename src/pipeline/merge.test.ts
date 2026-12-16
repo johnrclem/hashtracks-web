@@ -2000,7 +2000,7 @@ describe("double-header support", () => {
 
     expect(result.eventErrors).toBe(0);
     expect(result.calledOffRuns).toBeUndefined();
-    expect(result.relistedRuns).toEqual(new Map([["evt_off", "2026-03-08"]]));
+    expect(result.listedRuns).toEqual(new Map([["evt_off", ["2026-03-08"]]]));
   });
 
   // The day's only event is run 77; the source calls off run 42.
@@ -2018,6 +2018,19 @@ describe("double-header support", () => {
     expect(result.eventErrors).toBe(0);
     expect(result.createdEventIds).toEqual(["evt_42"]);
     expect(result.calledOffRuns).toEqual(new Map([["evt_42", "2026-03-08"]]));
+  });
+
+  it("reports every event a row that is on landed on, with the row's date", async () => {
+    // Source B lists run 42 as on; the day also has run 77. Reconcile can't tell which the row is for.
+    mockEventFindMany.mockResolvedValueOnce([{ ...cancelledEvent, status: "CONFIRMED" }, run77] as never);
+
+    const result = await processRawEvents("src_1", [buildRawEvent({
+      date: "2026-03-08", sourceUrl: "https://source-a.com/event", startTime: "19:00", runNumber: 42, title: "Trail",
+    })]);
+
+    expect(result.eventErrors).toBe(0);
+    expect(result.listedRuns).toEqual(new Map([["evt_off", ["2026-03-08"]]]));
+    expect(result.calledOffRuns).toBeUndefined();
   });
 
   it("puts a called-off row on the day's only event when just the numbers differ", async () => {

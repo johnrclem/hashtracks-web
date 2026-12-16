@@ -4455,10 +4455,17 @@ export async function processRawEvents(
 
   const seriesGroups = new Map<string, SeriesMember[]>();
   const calledOffRuns = new Map<string, string>();
-  const runsOn = new Map<string, string>();
-  // The last row wins. If its date isn't the event's, reconcile leaves the run on.
+  const listedRuns = new Map<string, string[]>();
+  // A called-off row: the last one wins. If its date isn't the event's, reconcile leaves the run on.
+  // A row that is on: every date is kept, since one event can hold rows for two dates.
   const noteStatus = (eventId: string, { calledOff, date }: RawEventData) => {
-    (calledOff ? calledOffRuns : runsOn).set(eventId, date);
+    if (calledOff) {
+      calledOffRuns.set(eventId, date);
+      return;
+    }
+    const dates = listedRuns.get(eventId);
+    if (!dates) listedRuns.set(eventId, [date]);
+    else if (!dates.includes(date)) dates.push(date);
   };
 
   for (const event of events) {
@@ -4499,12 +4506,10 @@ export async function processRawEvents(
       recordMergeError(event, err, result, fingerprint);
     }
   }
-  const relistedRuns = new Map<string, string>();
-  for (const [eventId, date] of runsOn) {
-    if (calledOffRuns.delete(eventId)) relistedRuns.set(eventId, date);
-  }
+  // A run with a row that is on isn't called off, whatever else the source posted for it.
+  for (const eventId of listedRuns.keys()) calledOffRuns.delete(eventId);
   if (calledOffRuns.size > 0) result.calledOffRuns = calledOffRuns;
-  if (relistedRuns.size > 0) result.relistedRuns = relistedRuns;
+  if (listedRuns.size > 0) result.listedRuns = listedRuns;
 
   await linkMultiDaySeries(seriesGroups);
 
