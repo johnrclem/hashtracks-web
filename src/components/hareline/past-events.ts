@@ -13,13 +13,13 @@ export interface PastPage {
 }
 
 /** Loaded lists by `"<UTC day>|<scope key>"`. */
-export type PastPages = Readonly<Record<string, PastPage | "failed">>;
+export type PastPages = ReadonlyMap<string, PastPage | "failed">;
 
 /** Keep a scope's first page. Lists from an earlier UTC day have moved on, so they go. */
 export function storeFirstPage(pages: PastPages, key: string, page: PastPage | "failed"): PastPages {
   const dayPrefix = key.slice(0, key.indexOf("|") + 1);
-  const today = Object.entries(pages).filter(([k]) => k.startsWith(dayPrefix));
-  return { ...Object.fromEntries(today), [key]: page };
+  const today = [...pages].filter(([k]) => k.startsWith(dayPrefix));
+  return new Map([...today, [key, page]]);
 }
 
 /**
@@ -28,14 +28,14 @@ export function storeFirstPage(pages: PastPages, key: string, page: PastPage | "
  * would leave a gap nothing fills.
  */
 export function appendOlderPage(pages: PastPages, key: string, cursorId: string, older: PastPage): PastPages {
-  const page = pages[key];
+  const page = pages.get(key);
   if (!page || page === "failed" || page.events.at(-1)?.id !== cursorId) return pages;
-  return { ...pages, [key]: { events: mergeEventsById(page.events, older.events), hasMore: older.hasMore } };
+  return new Map(pages).set(key, { events: mergeEventsById(page.events, older.events), hasMore: older.hasMore });
 }
 
 /** Forget the failed lists, so they are requested again. */
 export function dropFailedPages(pages: PastPages): PastPages {
-  return Object.fromEntries(Object.entries(pages).filter(([, page]) => page !== "failed"));
+  return new Map([...pages].filter(([, page]) => page !== "failed"));
 }
 
 /**
@@ -57,27 +57,31 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
   const key = dayPrefix + harelineScopeKey(scope);
 
   const [pages, setPages] = useState<PastPages>(() =>
-    initial
-      ? { [dayPrefix + harelineScopeKey(initial.scope)]: { events: initial.events, hasMore: initial.hasMore } }
-      : {},
+    new Map(
+      initial
+        ? [[dayPrefix + harelineScopeKey(initial.scope), { events: initial.events, hasMore: initial.hasMore }]]
+        : [],
+    ),
   );
   const [older, setOlder] = useState<{ key: string; status: "loading" | "failed" } | null>(null);
   const inFlight = useRef(false);
-  const current = pages[key];
+  const current = pages.get(key);
 
   // One request at a time, as in useCalendarMonths: Next runs server actions in
   // sequence anyway, so a visitor clicking through regions would otherwise wait
   // for every one they passed. Each answer changes `pages`, which re-runs this
   // for the scope selected by then.
   useEffect(() => {
-    if (!enabled || inFlight.current || pages[key] !== undefined) return;
+    if (!enabled || inFlight.current || pages.has(key)) return;
 
     const finish = (page: PastPage | "failed") => {
       inFlight.current = false;
       setPages((prev) => storeFirstPage(prev, key, page));
     };
     inFlight.current = true;
-    loadEventsForTimeMode("past", undefined, scope).then(finish, () => finish("failed"));
+    loadEventsForTimeMode("past", undefined, scope).then(finish, () => {
+      finish("failed");
+    });
   }, [enabled, pages, key, scope]);
 
   const page = current === "failed" ? undefined : current;
@@ -85,8 +89,9 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
 
   /** Load the page after the oldest event held, within the same scope. */
   async function loadOlder() {
-    const cursorId = page?.events.at(-1)?.id;
-    if (!cursorId || !page?.hasMore || olderStatus === "loading") return;
+    if (!page?.hasMore || olderStatus === "loading") return;
+    const cursorId = page.events.at(-1)?.id;
+    if (!cursorId) return;
 
     setOlder({ key, status: "loading" });
     let failed = false;
@@ -106,7 +111,7 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
   /** The list already loaded for another scope, if any. */
   const loadedEvents = useCallback(
     (other: HarelineScope): HarelineEvent[] | null => {
-      const loaded = pages[dayPrefix + harelineScopeKey(other)];
+      const loaded = pages.get(dayPrefix + harelineScopeKey(other));
       return loaded && loaded !== "failed" ? loaded.events : null;
     },
     [pages, dayPrefix],
@@ -118,7 +123,9 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
     hasMore: page?.hasMore ?? false,
     failed: current === "failed",
     /** Failed lists stay failed until this clears them. */
-    retry: () => setPages(dropFailedPages),
+    retry: () => {
+      setPages(dropFailedPages);
+    },
     loadOlder,
     olderStatus,
     loadedEvents,
