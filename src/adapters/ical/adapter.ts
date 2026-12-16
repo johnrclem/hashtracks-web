@@ -8,6 +8,7 @@ import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields, type SFH3PageCache } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
+import { addMalvernH3RunNumbers } from "../html-scraper/malvern-h3-run-numbers";
 import { sync as icalSync } from "node-ical";
 import type { VEvent, ParameterValue, DateWithTimeZone } from "node-ical";
 
@@ -25,6 +26,7 @@ export interface ICalSourceConfig {
   descriptionSuffix?: string;          // static text appended to every event description
   enrichSFH3Details?: boolean;         // SFH3: move the feed's Prelube / On On On blocks into prelube / onAfter, and fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
   enrichBerlinH3Details?: boolean;     // fetch berlin-h3.eu event pages for Hares field from wp-event-manager
+  malvernH3RunNumbers?: boolean;       // #3002: read run numbers, which the feed leaves out, from malvernhash.co.uk's list of the year's runs
   allowEmptyBody?: boolean;            // treat an empty 200 body as an empty-success (0 events) instead of an error — The Events Calendar's ?ical=1 export returns 0 bytes when there are no upcoming events (ICH3 #1753)
   keepNonKennelTitlePrefix?: boolean;  // #1955: only strip a "Prefix:" from the SUMMARY title when the prefix identifies the kennel (run marker or matching tag); keep event-type prefixes like "Hash Lunch:". Off by default — most feeds (e.g. the Reading regional Localendar) use full kennel-name prefixes that SHOULD be stripped.
   coalesceEndpointDuplicates?: boolean; // collapse a same-date all-day /events/{n} VEVENT into its timed /runs/{m} twin, enriching hares/description/etc. — Oslo H3 publishes each run on both endpoints (#1828)
@@ -1271,6 +1273,17 @@ export class ICalAdapter implements SourceAdapter {
           errorDetails.fetch.push({ url: failure.url, message: failure.message });
         }
         errors.push(`berlin-h3 enrichment: ${enrichResult.failures.length} detail-page fetch(es) failed`);
+      }
+    }
+
+    // Malvern H3: the .ics has no run numbers; the site's runs log does. Not added
+    // to `errors`: a failed page only delays a number, and must not stop reconcile.
+    if (config?.malvernH3RunNumbers) {
+      const enrichResult = await addMalvernH3RunNumbers(events);
+      enrichmentEnriched = (enrichmentEnriched ?? 0) + enrichResult.enriched;
+      enrichmentFailures = (enrichmentFailures ?? 0) + enrichResult.failures.length;
+      if (enrichResult.failures.length > 0) {
+        (errorDetails.fetch ??= []).push(...enrichResult.failures);
       }
     }
 

@@ -10637,6 +10637,7 @@ export const SOURCES = [
       config: {
         defaultKennelTag: "malvern-h3",
         upcomingOnly: true, // REQUIRED — rolling window ages runs off; reconcile would false-cancel them
+        malvernH3RunNumbers: true, // #3002: the feed has none; read them from the site's runs log
       },
       kennelCodes: ["malvern-h3"],
     },
