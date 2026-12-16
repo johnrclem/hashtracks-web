@@ -258,7 +258,7 @@ export function passesTimeFilter(
 }
 
 /** Whether an event is within the Near me distance. True until there is a position. */
-function isWithinDistance(
+export function isWithinDistance(
   event: HarelineEvent,
   { nearMeDistance, userLat, userLng }: Pick<FilterCriteria, "nearMeDistance" | "userLat" | "userLng">,
 ): boolean {
@@ -1068,7 +1068,8 @@ export function HarelineView({
       context={emptyContext}
       regionName={selectedRegions.length === 1 ? selectedRegions[0] : undefined}
       query={searchText || undefined}
-      hasOlderEvents={canLoadOlderPast}
+      // Without any kennels, "My Kennels" can't match older events either.
+      hasOlderEvents={canLoadOlderPast && !(scope === "my" && subscribedKennelIds.length === 0)}
       onClearFilters={clearAllFilters}
       onSwitchToAll={scope === "my" ? () => { setScope("all"); } : undefined}
     />

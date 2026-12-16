@@ -1,6 +1,8 @@
+import type { HarelineEvent } from "./EventCard";
 import {
   computeBucketBoundary,
   computeNextRefreshMs,
+  isWithinDistance,
   passesTimeFilter,
 } from "./HarelineView";
 
@@ -137,5 +139,32 @@ describe("passesTimeFilter — multi-day events bucket on their end day (#2452)"
   it("single-day events keep the old behaviour", () => {
     expect(passesTimeFilter(start, "upcoming", today, bucket)).toBe(false);
     expect(passesTimeFilter(start, "past", today, bucket)).toBe(true);
+  });
+});
+
+describe("isWithinDistance", () => {
+  const run = (latitude: number | null, longitude: number | null, region: string) =>
+    ({ latitude, longitude, kennel: { region } }) as HarelineEvent;
+  const burlington = { nearMeDistance: 25, userLat: 44.4759, userLng: -73.2121 };
+
+  test("measures from the run's own pin, not its region", () => {
+    expect(isWithinDistance(run(44.49, -73.19, "Chicago, IL"), burlington)).toBe(true);
+    expect(isWithinDistance(run(41.88, -87.63, "Vermont"), burlington)).toBe(false);
+  });
+
+  test("uses the region's center for a run without a pin", () => {
+    const chicago = { nearMeDistance: 25, userLat: 41.8827, userLng: -87.6233 };
+    expect(isWithinDistance(run(null, null, "Chicago, IL"), chicago)).toBe(true);
+    expect(isWithinDistance(run(null, null, "Chicago, IL"), burlington)).toBe(false);
+  });
+
+  test("leaves out a run that can't be placed", () => {
+    expect(isWithinDistance(run(null, null, "Atlantis"), burlington)).toBe(false);
+  });
+
+  test("lets everything through without a distance or a position", () => {
+    const far = run(-31.95, 115.86, "Perth, WA");
+    expect(isWithinDistance(far, { ...burlington, nearMeDistance: null })).toBe(true);
+    expect(isWithinDistance(far, { nearMeDistance: 25, userLat: null, userLng: null })).toBe(true);
   });
 });
