@@ -257,6 +257,17 @@ export function passesTimeFilter(
   return eventEnd >= todayUtc && eventDate <= ceiling;
 }
 
+/** Whether an event is within the Near me distance. True until there is a position. */
+function isWithinDistance(
+  event: HarelineEvent,
+  { nearMeDistance, userLat, userLng }: Pick<FilterCriteria, "nearMeDistance" | "userLat" | "userLng">,
+): boolean {
+  if (nearMeDistance == null || userLat == null || userLng == null) return true;
+  const coords = getEventCoords(event.latitude ?? null, event.longitude ?? null, event.kennel?.region ?? "");
+  if (!coords) return false; // no coords + no region centroid — exclude
+  return haversineDistance(userLat, userLng, coords.lat, coords.lng) <= nearMeDistance;
+}
+
 /** Check whether a single event passes all active filters. */
 function passesAllFilters(event: HarelineEvent, f: FilterCriteria): boolean {
   const eventDate = new Date(event.date).getTime();
@@ -267,15 +278,7 @@ function passesAllFilters(event: HarelineEvent, f: FilterCriteria): boolean {
   if (f.selectedKennels.length > 0 && !f.selectedKennels.includes(event.kennel?.id ?? "")) return false;
   if (f.selectedDays.length > 0 && !f.selectedDays.includes(getDayOfWeek(event.date))) return false;
   if (f.searchText && !matchesSearchText(event, f.searchText)) return false;
-
-  // Near-me distance filter — only applies when geolocation is granted
-  if (f.nearMeDistance != null && f.userLat != null && f.userLng != null) {
-    const coords = getEventCoords(event.latitude ?? null, event.longitude ?? null, event.kennel?.region ?? "");
-    if (!coords) return false; // no coords + no region centroid — exclude
-    if (haversineDistance(f.userLat, f.userLng, coords.lat, coords.lng) > f.nearMeDistance) return false;
-  }
-
-  return true;
+  return isWithinDistance(event, f);
 }
 
 /**
@@ -622,11 +625,10 @@ export function HarelineView({
     }),
     [scope, subscribedKennelIds, selectedRegions, selectedKennels, nearMeDistance, geoState],
   );
-  // While the browser looks up the position, wait for it instead of loading the
-  // worldwide list first.
-  const isLocating = nearMeDistance != null && geoState.status === "loading";
   const past = usePastEvents({
-    enabled: isPast && !isLocating,
+    // Not held back while the browser looks up the position: that can wait on a
+    // permission prompt for as long as the visitor leaves it open.
+    enabled: isPast,
     scope: pastScope,
     nowMs,
     initial: initialTimeMode === "past" ? { events, hasMore: initialHasMore, scope: initialScope } : null,
@@ -799,6 +801,8 @@ export function HarelineView({
     return loadedPastEvents({ ...pastScope, regions: [] })
       // Picking a region leaves My Kennels, so that may be the list they came from.
       ?? loadedPastEvents({ ...pastScope, regions: [], myKennelIds: subscribedKennelIds })
+      // Turning on Near me with a region picked: the list from before either.
+      ?? loadedPastEvents({ ...pastScope, regions: [], near: null })
       ?? currentEvents;
   }, [isPast, currentEvents, loadedPastEvents, pastScope, subscribedKennelIds]);
   const regionsByState = useMemo(() => groupRegionsByState(regionOptions), [regionOptions]);
@@ -853,11 +857,13 @@ export function HarelineView({
 
   // The runs loaded first for Near me can all be too far away (see
   // `HarelineArea`). Look further back for the visitor, within a limit, and keep
-  // saying "loading" meanwhile. Only when distance is the reason: a run day,
-  // search or map area with no match is left to "Load older events".
-  const hasBrowserOnlyFilter = selectedDays.length > 0 || searchText !== "" || mapBounds !== null;
-  const isSearchingNearby =
-    isPast && pastScope.near !== null && !hasBrowserOnlyFilter && filteredEvents.length === 0 && past.canSearchOlder;
+  // saying "loading" meanwhile. Once there is a nearby run, a list that another
+  // filter leaves empty is left to "Load older events".
+  const hasNearbyRun = useMemo(() => {
+    const { userLat, userLng } = filterContext;
+    return currentEvents.some((event) => isWithinDistance(event, { nearMeDistance, userLat, userLng }));
+  }, [currentEvents, nearMeDistance, filterContext]);
+  const isSearchingNearby = isPast && pastScope.near !== null && !hasNearbyRun && past.canSearchOlder;
   useEffect(() => {
     if (isSearchingNearby) void past.loadOlder(); // one at a time, and handles its own errors
   }, [isSearchingNearby, past]);
@@ -1056,7 +1062,8 @@ export function HarelineView({
     return "general";
   })();
 
-  const emptyState = (
+  // Not rendered behind the loading message, because it reports itself to analytics.
+  const emptyState = isListPending || currentError ? null : (
     <EmptyState
       context={emptyContext}
       regionName={selectedRegions.length === 1 ? selectedRegions[0] : undefined}
@@ -1067,8 +1074,8 @@ export function HarelineView({
     />
   );
 
-  // Standalone "load older" control. Shown both at the end of a non-empty list
-  // and inside the empty state — so a past filter with zero matches in the
+  // Standalone "load older" control. Shown at the end of a non-empty list, under
+  // a map with no matches, and inside the empty state — so a past filter with zero matches in the
   // loaded range can still page deeper into the archive instead of dead-ending
   // on EmptyState while older matching events exist (Codex review).
   const loadOlderControl = (
@@ -1406,6 +1413,7 @@ export function HarelineView({
               onRegionFilter={handleRegionFilter}
               onBoundsFilter={setMapBounds}
             />
+            {sortedEvents.length === 0 && canLoadOlderPast && loadOlderControl}
           </div>
           {detailPanel}
         </div>
