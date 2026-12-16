@@ -38,6 +38,8 @@ import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
 // PAST_EVENTS_LIMIT lives in a plain module for the same reason — both this
 // `"use server"` file and the client component import it.
 import { PAST_EVENTS_LIMIT } from "./constants";
+import { expandRegionSelections, groupRegionsByState } from "@/lib/region";
+import { normalizeScopeList, type HarelineKennel, type HarelineScope } from "./scope";
 
 /** Matches the slim shape rendered by EventCard's list view. */
 interface HarelineKennelLite {
@@ -158,6 +160,12 @@ const UPCOMING_KENNEL_LIMIT = 2000;
 const MAX_KENNEL_FILTER_IDS = 50;
 
 /**
+ * Cap on "My Kennels". Higher than the kennel filter's, because subscriptions
+ * cut off here would go missing from the list with nothing to show for it.
+ */
+const MAX_MY_KENNEL_IDS = 500;
+
+/**
  * Cache-shape twin of `HarelineListEvent` with `dateUtc` serialized to ISO
  * string. `unstable_cache` JSON-serializes its return value; keeping this
  * twin explicit means the boundary conversion is visible at the call site.
@@ -252,24 +260,45 @@ const HARELINE_EVENT_SELECT = {
 type HarelineEventRow = Prisma.EventGetPayload<{ select: typeof HARELINE_EVENT_SELECT }>;
 
 /**
- * Normalize a kennel-filter list into the stable, bounded form used both for
- * cache keys and Prisma `IN` clauses (#1560 PR F):
- *  - trim each ID (URL decoders leave stray whitespace)
- *  - drop empties (`?kennels=a,,b`) and dedupe (`?kennels=a&kennels=a`)
- *  - sort with `localeCompare` so `[a,b]` and `[b,a]` canonicalize equal
- *  - cap at `MAX_KENNEL_FILTER_IDS` (sort BEFORE slice so the dropped tail is
- *    deterministic regardless of input order)
+ * A `HarelineScope` in the stable, bounded form used for both cache keys and
+ * `IN` clauses: trimmed, deduped and sorted, with state and country selections
+ * expanded to region names. The caps apply after sorting, so the dropped tail
+ * doesn't depend on input order.
  */
-function normalizeKennelIds(kennelIds?: ReadonlyArray<string>): string[] {
-  return [
-    ...new Set((kennelIds ?? []).map((id) => id.trim()).filter(Boolean)),
-  ]
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, MAX_KENNEL_FILTER_IDS);
+interface ResolvedScope {
+  /** Null = no region filter. Never empty: see `resolveScope`. */
+  regions: string[] | null;
+  kennelIds: string[];
+  myKennelIds: string[];
 }
 
 /**
- * Build the Hareline visibility `where` for a given date bound + kennel filter.
+ * Regions are expanded against the kennels in the database, not the seed maps,
+ * so regions admins add at runtime count. Dropping names no kennel has also
+ * keeps arbitrary strings out of the cache key (these actions are public).
+ *
+ * Returns null when regions were selected but none of them exists. Callers must
+ * answer with an empty list: an empty filter would mean every region.
+ */
+async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | null> {
+  const selections = normalizeScopeList(scope.regions);
+  let regions: string[] | null = null;
+  if (selections.length > 0) {
+    const kennels = await loadHarelineKennels();
+    const known = [...new Set(kennels.map((kennel) => kennel.region))].sort((a, b) => a.localeCompare(b));
+    const expanded = expandRegionSelections(selections, groupRegionsByState(known));
+    regions = known.filter((region) => expanded.has(region));
+    if (regions.length === 0) return null;
+  }
+  return {
+    regions,
+    kennelIds: normalizeScopeList(scope.kennelIds).slice(0, MAX_KENNEL_FILTER_IDS),
+    myKennelIds: normalizeScopeList(scope.myKennelIds).slice(0, MAX_MY_KENNEL_IDS),
+  };
+}
+
+/**
+ * Build the Hareline visibility `where` for a given date bound + scope.
  *
  * #1560 PR F — kennel-scoped fetches must include series children whose primary
  * kennel matches the filter (e.g. GGFM Friday Strawberry Moon, a child of
@@ -278,14 +307,22 @@ function normalizeKennelIds(kennelIds?: ReadonlyArray<string>): string[] {
  * parent's expanded timeline only. When filtered, swap to the predicate set
  * without that exclusion (`DISPLAYABLE_EVENT_NO_PARENT_WHERE`) and OR-match on
  * kennel so parents AND children whose own kennel matches both surface.
+ *
+ * Regions and My Kennels only narrow the result, and look at the host kennel
+ * alone, exactly like the client's filters. A wider match here would fill the
+ * page with runs the client then hides.
  */
 function buildHarelineWhere(
   dateWhere: Prisma.EventWhereInput,
-  kennelIds: string[],
+  { regions, kennelIds, myKennelIds }: ResolvedScope,
   extra: Prisma.EventWhereInput[] = [],
 ): Prisma.EventWhereInput {
+  const narrowing: Prisma.EventWhereInput[] = [...extra];
+  if (regions) narrowing.push({ kennel: { region: { in: regions } } });
+  if (myKennelIds.length > 0) narrowing.push({ kennelId: { in: myKennelIds } });
+
   if (kennelIds.length === 0) {
-    return { ...DISPLAY_EVENT_WHERE, AND: [dateWhere, ...extra] };
+    return { ...DISPLAY_EVENT_WHERE, AND: [dateWhere, ...narrowing] };
   }
   return {
     ...DISPLAYABLE_EVENT_NO_PARENT_WHERE,
@@ -297,7 +334,7 @@ function buildHarelineWhere(
           { eventKennels: { some: { kennelId: { in: kennelIds } } } },
         ],
       },
-      ...extra,
+      ...narrowing,
     ],
   };
 }
@@ -383,8 +420,29 @@ function rehydrateCachedEvent(e: CachedHarelineEvent): HarelineListEvent {
   };
 }
 
+const fetchKennelsCached = unstable_cache(
+  async (): Promise<HarelineKennel[]> => {
+    const kennels = await prisma.kennel.findMany({
+      where: { isHidden: false, listingOnly: false },
+      select: { id: true, shortName: true, fullName: true, region: true },
+    });
+    return kennels.sort((a, b) => a.shortName.localeCompare(b.shortName));
+  },
+  ["hareline:kennels:v1"],
+  { tags: [HARELINE_EVENTS_TAG], revalidate: 3600 },
+);
+
 /**
- * Cached inner: pure function of `(mode, todayDateStr)`.
+ * Every kennel on the Hareline. Region selections are expanded against their
+ * regions, and the past list offers them as filter options: a list loaded for
+ * one region or kennel can't tell the visitor which others exist.
+ */
+export async function loadHarelineKennels(): Promise<HarelineKennel[]> {
+  return fetchKennelsCached();
+}
+
+/**
+ * Cached inner: pure function of `(mode, todayDateStr, scopeKey)`.
  *
  * Cache key parts, chosen so hit/miss behavior matches user intent:
  *  - `mode` — upcoming vs past keep separate entries (different ORDER BY
@@ -393,14 +451,14 @@ function rehydrateCachedEvent(e: CachedHarelineEvent): HarelineListEvent {
  *    at UTC midnight without a live timer. **Must not include raw `nowMs`**
  *    or the key would churn every request.
  *
- * No region scoping at the cache/query layer: region filtering is
- * client-side only. Attempting server-side region scoping via URL param
- * introduced two classes of bugs — (1) the client uses `history.replaceState`
- * for region chip changes so a user widening their selection past the
- * original URL scope would stay frozen on the server-scoped subset,
- * and (2) seed-derived region expansion misses metros that admins create
- * at runtime via `src/app/admin/regions/actions.ts`. Keeping the cache
- * key coarse maximizes hit rate and sidesteps both issues.
+ *  - `scopeKey` — the resolved scope as JSON.
+ *
+ * Only past lists are loaded per region. A past page is the newest
+ * `PAST_EVENTS_LIMIT` runs, about four days' worth worldwide, so filtering it in
+ * the browser leaves most regions empty. The client keeps one list per scope and
+ * loads another when the selection changes (`usePastEvents`). The upcoming list
+ * stays worldwide and is filtered in the browser: one payload serves every
+ * region, and changing region chips needs no request.
  *
  * `revalidate: 3600` is a belt-and-suspenders fallback. Tag invalidation
  * from `scrapeSource` / admin mutations is the primary freshness mechanism
@@ -411,7 +469,7 @@ const fetchSlimEventsCached = unstable_cache(
   async (
     mode: TimeMode,
     todayDateStr: string,
-    kennelIdsKey: string,
+    scopeKey: string,
   ): Promise<{ events: CachedHarelineEvent[]; hasMore: boolean }> => {
     // Reconstruct UTC boundaries from the date string so the cached function
     // is a pure function of its args. (No reading Date.now() here —
@@ -434,21 +492,18 @@ const fetchSlimEventsCached = unstable_cache(
     const tomorrowUtc = new Date(startOfTodayUtc.getTime() + 24 * 60 * 60 * 1000);
     const isPast = mode === "past";
 
-    // The kennel filter is already normalized into the cache key, so split it
-    // back into an array here. `buildHarelineWhere` handles the unfiltered vs
-    // kennel-scoped visibility predicates (#1560 PR F).
-    const kennelIds = kennelIdsKey ? kennelIdsKey.split(",") : [];
+    const scope = JSON.parse(scopeKey) as ResolvedScope;
     // Bucket on the day an event ends (#2452): an in-progress multi-day weekend
     // stays in the upcoming payload until its last day.
     // Upcoming also drops schedule-only runs past the display horizon (D5).
     const where = isPast
-      ? buildHarelineWhere(endsBefore(tomorrowUtc), kennelIds)
-      : buildHarelineWhere(endsOnOrAfter(yesterdayUtc), kennelIds, [withinScheduleOnlyDisplayHorizon(parseUtcNoonDate(todayDateStr))]);
+      ? buildHarelineWhere(endsBefore(tomorrowUtc), scope)
+      : buildHarelineWhere(endsOnOrAfter(yesterdayUtc), scope, [withinScheduleOnlyDisplayHorizon(parseUtcNoonDate(todayDateStr))]);
 
     let queryLimit: number;
     if (isPast) {
       queryLimit = PAST_EVENTS_LIMIT;
-    } else if (kennelIds.length === 0) {
+    } else if (scope.kennelIds.length === 0) {
       queryLimit = UPCOMING_GLOBAL_LIMIT;
     } else {
       queryLimit = UPCOMING_KENNEL_LIMIT;
@@ -513,16 +568,15 @@ const fetchSlimEventsCached = unstable_cache(
 export async function loadEventsForTimeMode(
   mode: TimeMode,
   nowMs?: number,
-  kennelIds?: ReadonlyArray<string>,
+  scope?: HarelineScope,
 ): Promise<{ events: HarelineListEvent[]; hasMore: boolean }> {
   // YYYY-MM-DD in UTC — the cache key that rotates at UTC midnight.
   const todayDateStr = new Date(nowMs ?? Date.now()).toISOString().slice(0, 10);
 
-  // #1560 PR F — normalize the kennel filter into a stable cache key
-  // (trim / drop-empty / dedupe / sort / cap). See `normalizeKennelIds`.
-  const kennelIdsKey = normalizeKennelIds(kennelIds).join(",");
+  const resolved = await resolveScope(scope);
+  if (!resolved) return { events: [], hasMore: false };
 
-  const { events, hasMore } = await fetchSlimEventsCached(mode, todayDateStr, kennelIdsKey);
+  const { events, hasMore } = await fetchSlimEventsCached(mode, todayDateStr, JSON.stringify(resolved));
 
   // Rehydrate `dateUtc` from ISO string back to `Date` at the cache boundary.
   return { events: events.map(rehydrateCachedEvent), hasMore };
@@ -542,11 +596,8 @@ export async function loadEventsForTimeMode(
  * cached. Ordering MUST match the first page (`[date desc, id desc]`) so the
  * cursor boundary lines up exactly with where the buffer ends.
  *
- * `kennelIds` MUST match the scoping that produced the client's buffer — the
- * URL `?kennels=` filter for an SSR-loaded past buffer, or empty for a buffer
- * loaded by the lazy tab-toggle (which fetches unfiltered). The client tracks
- * which one applies and passes it through so the cursor and the appended page
- * share a single ordering.
+ * `scope` MUST be the one the client's list was loaded with, so the new page
+ * continues the same ordering.
  *
  * Returns `{ events, hasMore }`. `hasMore` is derived from the **raw** page
  * size (before series-child dedup) so a full DB page that dedup shrinks below
@@ -560,15 +611,17 @@ export async function loadEventsForTimeMode(
  * oldest-held event. Both cases mean "no defined position to continue from", so
  * they resolve to `{ events: [], hasMore: false }` (a clean archive boundary;
  * the user can refresh for a fresh buffer). Every OTHER error (DB timeout,
- * connectivity, schema drift) propagates so the client's `pastServerError`
+ * connectivity, schema drift) propagates so the client's "Load older"
  * retry UI engages instead of disguising a dependency failure as end-of-list
  * (Gemini / Codex review).
  */
 export async function loadMorePastEvents(
   cursorId: string,
-  kennelIds?: ReadonlyArray<string>,
+  scope?: HarelineScope,
 ): Promise<{ events: HarelineListEvent[]; hasMore: boolean }> {
   if (!cursorId) return { events: [], hasMore: false };
+  const resolved = await resolveScope(scope);
+  if (!resolved) return { events: [], hasMore: false };
 
   // Past ceiling `< tomorrow 00:00 UTC` mirrors the first-page bound. The
   // cursor already restricts results to events older than it, so this is a
@@ -577,8 +630,7 @@ export async function loadMorePastEvents(
   const startOfTodayUtc = new Date(`${todayDateStr}T00:00:00.000Z`);
   const tomorrowUtc = new Date(startOfTodayUtc.getTime() + 24 * 60 * 60 * 1000);
 
-  const normalizedKennelIds = normalizeKennelIds(kennelIds);
-  const where = buildHarelineWhere(endsBefore(tomorrowUtc), normalizedKennelIds);
+  const where = buildHarelineWhere(endsBefore(tomorrowUtc), resolved);
 
   let rows: HarelineEventRow[];
   try {

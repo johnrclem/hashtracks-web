@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findMany: vi.fn(), findFirst: vi.fn() },
+    kennel: { findMany: vi.fn() },
   },
 }));
 
@@ -16,7 +17,7 @@ vi.mock("next/cache", () => ({
 }));
 
 import { prisma } from "@/lib/db";
-import { loadEventsForMonth, loadEventsForTimeMode, loadMorePastEvents, getEventDetail } from "./actions";
+import { loadEventsForMonth, loadEventsForTimeMode, loadHarelineKennels, loadMorePastEvents, getEventDetail } from "./actions";
 import { PAST_EVENTS_LIMIT } from "./constants";
 
 /** The kennel OR-match lives in the second AND clause (the first is the end-date bound, #2452). */
@@ -26,6 +27,10 @@ function kennelOr(where: Record<string, unknown>): unknown {
 
 const mockFindMany = vi.mocked(prisma.event.findMany);
 const mockFindFirst = vi.mocked(prisma.event.findFirst);
+const mockFindKennels = vi.mocked(prisma.kennel.findMany);
+
+/** Regions that have a kennel in the database. */
+const REGIONS = ["Boston, MA", "Chicago, IL", "London", "New York City, NY", "Rochester, NY"];
 
 // Fixed clock so cache-key assertions are deterministic across runs.
 // 2026-05-26T12:00:00Z → todayDateStr is "2026-05-26".
@@ -34,6 +39,7 @@ const NOW_MS = Date.UTC(2026, 4, 26, 12, 0, 0);
 beforeEach(() => {
   vi.clearAllMocks();
   mockFindMany.mockResolvedValue([] as never);
+  mockFindKennels.mockResolvedValue(REGIONS.map((region) => ({ id: region, shortName: region, fullName: region, region })) as never);
 });
 
 describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
@@ -47,7 +53,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
   });
 
   it("kennel-scoped query drops `parentEventId: null` and adds kennel OR-match", async () => {
-    await loadEventsForTimeMode("upcoming", NOW_MS, ["ggfm"]);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: ["ggfm"] });
 
     expect(mockFindMany).toHaveBeenCalledTimes(1);
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
@@ -72,7 +78,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
   });
 
   it("past mode + kennel filter applies the same drop + OR shape with descending order", async () => {
-    await loadEventsForTimeMode("past", NOW_MS, ["nych3"]);
+    await loadEventsForTimeMode("past", NOW_MS, { kennelIds: ["nych3"] });
 
     const call = mockFindMany.mock.calls[0][0];
     const where = call?.where as Record<string, unknown>;
@@ -93,8 +99,8 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
     // directly — but we *can* assert that the underlying findMany sees the
     // same `kennelId: { in: [...] }` shape regardless of caller order, which
     // is the property the sorted key actually protects.
-    await loadEventsForTimeMode("upcoming", NOW_MS, ["b", "a"]);
-    await loadEventsForTimeMode("upcoming", NOW_MS, ["a", "b"]);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: ["b", "a"] });
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: ["a", "b"] });
 
     const first = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     const second = mockFindMany.mock.calls[1][0]?.where as Record<string, unknown>;
@@ -104,7 +110,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
   });
 
   it("empty kennelIds array falls back to the unfiltered code path", async () => {
-    await loadEventsForTimeMode("upcoming", NOW_MS, []);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: [] });
 
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     // Empty array means "no filter", so parentEventId:null exclusion stays.
@@ -115,7 +121,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
   it("normalizes kennelIds: trims whitespace, drops empties, dedupes", async () => {
     // Same logical filter as ["a", "b"] — verify normalization collapses to
     // the canonical Prisma `IN` shape regardless of caller noise.
-    await loadEventsForTimeMode("upcoming", NOW_MS, [" a ", "b", "", "a", "b  "]);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: [" a ", "b", "", "a", "b  "] });
 
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     expect(kennelOr(where)).toEqual([
@@ -127,7 +133,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
   it("caps kennelIds at MAX_KENNEL_FILTER_IDS to bound cache cardinality + IN size", async () => {
     // 60 distinct IDs in → capped at 50 in the query.
     const sixty = Array.from({ length: 60 }, (_, i) => `k${i.toString().padStart(2, "0")}`);
-    await loadEventsForTimeMode("upcoming", NOW_MS, sixty);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: sixty });
 
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     const orClause = kennelOr(where) as Array<{ kennelId?: { in: string[] } }>;
@@ -178,7 +184,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
       minimalEvent("ggfm-child", "external-parent", false),
     ] as never);
 
-    const { events: result } = await loadEventsForTimeMode("upcoming", NOW_MS, ["nych3"]);
+    const { events: result } = await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: ["nych3"] });
 
     const ids = result.map((e) => e.id);
     expect(ids).toContain("umbrella");
@@ -234,7 +240,7 @@ describe("loadEventsForTimeMode first-page hasMore (raw page fullness)", () => {
     expect(rows).toHaveLength(PAST_EVENTS_LIMIT);
     mockFindMany.mockResolvedValueOnce(rows as never);
 
-    const { events, hasMore } = await loadEventsForTimeMode("past", NOW_MS, ["sdh3"]);
+    const { events, hasMore } = await loadEventsForTimeMode("past", NOW_MS, { kennelIds: ["sdh3"] });
     // Deduped below the limit...
     expect(events).toHaveLength(PAST_EVENTS_LIMIT - 1);
     expect(events.map((e) => e.id)).not.toContain("child");
@@ -307,7 +313,7 @@ describe("loadMorePastEvents cursor back-pagination", () => {
   });
 
   it("kennel-scoped cursor query drops parentEventId:null and adds kennel OR-match", async () => {
-    await loadMorePastEvents("cursor-id", ["sdh3"]);
+    await loadMorePastEvents("cursor-id", { kennelIds: ["sdh3"] });
 
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     expect(where).not.toHaveProperty("parentEventId");
@@ -337,7 +343,7 @@ describe("loadMorePastEvents cursor back-pagination", () => {
     expect(rows).toHaveLength(PAST_EVENTS_LIMIT);
     mockFindMany.mockResolvedValueOnce(rows as never);
 
-    const { events, hasMore } = await loadMorePastEvents("cursor-id", ["sdh3"]);
+    const { events, hasMore } = await loadMorePastEvents("cursor-id", { kennelIds: ["sdh3"] });
     // child deduped out (parent present) → one fewer than the raw page...
     expect(events).toHaveLength(PAST_EVENTS_LIMIT - 1);
     expect(events.map((e) => e.id)).not.toContain("child");
@@ -377,18 +383,106 @@ describe("loadMorePastEvents cursor back-pagination", () => {
   });
 });
 
+describe("past events scoped to the selected regions and My Kennels", () => {
+  type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
+  const whereOf = (call = 0) => mockFindMany.mock.calls[call][0]?.where as Where;
+  /** The region names the query is limited to, or undefined when it isn't. */
+  const regionsIn = (where: Where) =>
+    where.AND.map((clause) => (clause.kennel as { region?: { in: string[] } } | undefined)?.region?.in).find(Boolean);
+
+  it("limits the first page to the region, so it holds that region's newest runs", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { regions: ["Chicago, IL"] });
+
+    expect(regionsIn(whereOf())).toEqual(["Chicago, IL"]);
+    expect(mockFindMany.mock.calls[0][0]?.take).toBe(PAST_EVENTS_LIMIT);
+  });
+
+  it("keeps hidden kennels and series children out, as the worldwide list does", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { regions: ["Chicago, IL"] });
+
+    expect(whereOf()).toMatchObject({ kennel: { isHidden: false }, parentEventId: null });
+  });
+
+  it("expands state and country selections to the regions that have kennels", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { regions: ["state:New York", "London"] });
+    await loadEventsForTimeMode("past", NOW_MS, { regions: ["country:United States"] });
+
+    expect(regionsIn(whereOf(0))).toEqual(["London", "New York City, NY", "Rochester, NY"]);
+    expect(regionsIn(whereOf(1))).toEqual(["Boston, MA", "Chicago, IL", "New York City, NY", "Rochester, NY"]);
+  });
+
+  it("finds a region an admin added at runtime, which no seed map knows", async () => {
+    mockFindKennels.mockResolvedValueOnce([{ id: "a", shortName: "AH3", fullName: "Atlantis H3", region: "Atlantis" }] as never);
+    await loadEventsForTimeMode("past", NOW_MS, { regions: ["Atlantis"] });
+
+    expect(regionsIn(whereOf())).toEqual(["Atlantis"]);
+  });
+
+  it.each(["state:Nowhere", "Nowhere"])("returns nothing for %s instead of the worldwide list", async (region) => {
+    expect(await loadEventsForTimeMode("past", NOW_MS, { regions: [region] })).toEqual({ events: [], hasMore: false });
+    expect(await loadMorePastEvents("cursor-id", { regions: [region] })).toEqual({ events: [], hasMore: false });
+    expect(mockFindMany).not.toHaveBeenCalled();
+  });
+
+  it("treats an empty region list as worldwide", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { regions: [] });
+
+    expect(regionsIn(whereOf())).toBeUndefined();
+    expect(mockFindKennels).not.toHaveBeenCalled();
+  });
+
+  it("limits My Kennels to the subscribed kennels' own runs, without series children", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { myKennelIds: ["k2", "k1"] });
+
+    expect(whereOf().AND).toContainEqual({ kennelId: { in: ["k1", "k2"] } });
+    expect(whereOf()).toHaveProperty("parentEventId", null);
+  });
+
+  it("does not cut My Kennels at the kennel filter's cap", async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `k${i}`);
+    await loadEventsForTimeMode("past", NOW_MS, { myKennelIds: ids });
+
+    const clause = whereOf().AND.find((c) => c.kennelId) as { kennelId: { in: string[] } };
+    expect(clause.kennelId.in).toHaveLength(60);
+  });
+
+  it("loads older pages with exactly the first page's scope", async () => {
+    vi.useFakeTimers({ now: NOW_MS });
+    try {
+      const scope = { regions: ["state:New York"], kennelIds: ["nych3"], myKennelIds: ["nych3", "flour-city"] };
+      await loadEventsForTimeMode("past", NOW_MS, scope);
+      await loadMorePastEvents("cursor-id", scope);
+
+      expect(whereOf(1)).toEqual(whereOf(0));
+      expect(regionsIn(whereOf(1))).toEqual(["New York City, NY", "Rochester, NY"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("loadHarelineKennels", () => {
+  it("lists the kennels the Hareline shows, by name", async () => {
+    const kennel = (id: string, shortName: string) => ({ id, shortName, fullName: shortName, region: "London" });
+    mockFindKennels.mockResolvedValueOnce([kennel("b", "SLH3"), kennel("a", "LH3")] as never);
+
+    expect((await loadHarelineKennels()).map((k) => k.id)).toEqual(["a", "b"]);
+    expect(mockFindKennels.mock.calls[0][0]).toMatchObject({ where: { isHidden: false, listingOnly: false } });
+  });
+});
+
 describe("upcoming/past bucket on the day an event ends (#2452)", () => {
   beforeEach(() => mockFindMany.mockClear());
 
   it("upcoming keeps an event whose endDate is still ahead (in-progress weekend)", async () => {
-    await loadEventsForTimeMode("upcoming", NOW_MS, ["nych3"]);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: ["nych3"] });
     const where = mockFindMany.mock.calls[0][0]?.where as Record<string, unknown>;
     const [dateClause] = where.AND as Array<{ OR: Array<Record<string, { gte: Date }>> }>;
     expect(dateClause.OR.map((c) => Object.keys(c)[0])).toEqual(["date", "endDate"]);
   });
 
   it("upcoming hides schedule-only runs past the 90-day display horizon (D5); past does not", async () => {
-    await loadEventsForTimeMode("upcoming", NOW_MS, []);
+    await loadEventsForTimeMode("upcoming", NOW_MS, { kennelIds: [] });
     const upcoming = mockFindMany.mock.calls[0][0]?.where as { AND: unknown[] };
     expect(upcoming.AND).toContainEqual({ NOT: { isScheduleOnly: true, date: { gt: expect.any(Date) } } });
 
