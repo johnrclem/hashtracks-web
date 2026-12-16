@@ -649,7 +649,7 @@ export function HarelineView({
   function loadOlderPastEvents() {
     // Make room first, so the new rows show as soon as they arrive.
     setVisibleCount((c) => c + PAGE_SIZE);
-    past.loadOlder();
+    void past.loadOlder(); // handles its own errors
   }
 
   // Loaded list for the current time mode. Returns an empty array
