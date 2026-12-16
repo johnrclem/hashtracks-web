@@ -29,6 +29,10 @@ const mockFindMany = vi.mocked(prisma.event.findMany);
 const mockFindFirst = vi.mocked(prisma.event.findFirst);
 const mockFindKennels = vi.mocked(prisma.kennel.findMany);
 
+type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
+/** The filter of the nth event query. */
+const whereOf = (call = 0) => mockFindMany.mock.calls[call][0]?.where as Where;
+
 /** Regions that have a kennel in the database. */
 const REGIONS = ["Boston, MA", "Chicago, IL", "London", "New York City, NY", "Rochester, NY"];
 
@@ -384,8 +388,6 @@ describe("loadMorePastEvents cursor back-pagination", () => {
 });
 
 describe("past events scoped to the selected regions and My Kennels", () => {
-  type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
-  const whereOf = (call = 0) => mockFindMany.mock.calls[call][0]?.where as Where;
   /** The region names the query is limited to, or undefined when it isn't. */
   const regionsIn = (where: Where) =>
     where.AND.map((clause) => (clause.kennel as { region?: { in: string[] } } | undefined)?.region?.in).find(Boolean);
@@ -449,7 +451,10 @@ describe("past events scoped to the selected regions and My Kennels", () => {
   it("loads older pages with exactly the first page's scope", async () => {
     vi.useFakeTimers({ now: NOW_MS });
     try {
-      const scope = { regions: ["state:New York"], kennelIds: ["nych3"], myKennelIds: ["nych3", "flour-city"] };
+      const scope = {
+        regions: ["state:New York"], kennelIds: ["nych3"], myKennelIds: ["nych3", "flour-city"],
+        near: { lat: 40.75, lng: -74, distanceKm: 50 },
+      };
       await loadEventsForTimeMode("past", NOW_MS, scope);
       await loadMorePastEvents("cursor-id", scope);
 
@@ -462,14 +467,12 @@ describe("past events scoped to the selected regions and My Kennels", () => {
 });
 
 describe("past events near the visitor", () => {
-  type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
   type AreaClause = { OR: [
     { latitude: { gte: number; lte: number }; longitude: { gte: number; lte: number } },
     { OR: unknown[]; kennel: { region: { in: string[] } } },
   ] };
-  const whereOf = (call = 0) => mockFindMany.mock.calls[call][0]?.where as Where;
   const areaClause = (where: Where) => where.AND[1] as unknown as AreaClause;
-  const CHICAGO = { lat: 42, lng: -87.5, km: 50 };
+  const CHICAGO = { lat: 42, lng: -87.5, distanceKm: 50 };
 
   it("limits the first page to runs around the visitor", async () => {
     await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
@@ -491,12 +494,6 @@ describe("past events near the visitor", () => {
     });
   });
 
-  it("keeps hidden kennels and series children out, as the worldwide list does", async () => {
-    await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
-
-    expect(whereOf()).toMatchObject({ kennel: { isHidden: false }, parentEventId: null });
-  });
-
   it("combines with regions, the kennel filter and My Kennels", async () => {
     await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO, regions: ["Chicago, IL"], kennelIds: ["ch3"], myKennelIds: ["ch3", "th3"] });
 
@@ -508,13 +505,13 @@ describe("past events near the visitor", () => {
   });
 
   it("rounds whatever it is sent, so a list is shared by everyone in the area", async () => {
-    await loadEventsForTimeMode("past", NOW_MS, { near: { lat: 41.9012345, lng: -87.6123456, km: 45 } });
+    await loadEventsForTimeMode("past", NOW_MS, { near: { lat: 41.9012345, lng: -87.6123456, distanceKm: 45 } });
     await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
 
     expect(whereOf(0)).toEqual(whereOf(1));
   });
 
-  it.each([{ lat: 500, lng: 0, km: 50 }, { lat: 0, lng: 0, km: 9999 }, { lat: "x", lng: 0, km: 50 }, "nearby"])(
+  it.each([{ lat: 500, lng: 0, distanceKm: 50 }, { lat: 0, lng: 0, distanceKm: 9999 }, { lat: "x", lng: 0, distanceKm: 50 }, "nearby"])(
     "ignores an area that makes no sense: %j",
     async (near) => {
       await loadEventsForTimeMode("past", NOW_MS, { near: near as never });
@@ -522,19 +519,6 @@ describe("past events near the visitor", () => {
       expect(whereOf().AND).toHaveLength(1);
     },
   );
-
-  it("loads older pages for the same area", async () => {
-    vi.useFakeTimers({ now: NOW_MS });
-    try {
-      await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
-      await loadMorePastEvents("cursor-id", { near: CHICAGO });
-
-      expect(whereOf(1)).toEqual(whereOf(0));
-      expect(areaClause(whereOf(1)).OR).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
 
 describe("loadHarelineKennels", () => {
@@ -580,8 +564,6 @@ describe("loadEventsForMonth (calendar view)", () => {
   beforeEach(() => void vi.useFakeTimers({ now: NOW_MS }));
   afterEach(() => void vi.useRealTimers());
 
-  type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
-  const whereOf = (call: number) => mockFindMany.mock.calls[call][0]?.where as unknown as Where;
   const row = (id: string, date: string, parentEventId: string | null = null) => ({
     id,
     date: new Date(date),

@@ -166,7 +166,7 @@ async function HarelineData({
       subscribedKennelIds,
       regions: parseRegionParam(regionsParam),
       kennelIds: initialKennelIds,
-      near: null, // only the browser knows where the visitor is
+      nearMe: null, // only the browser knows where the visitor is
     });
     return { scope, ...(await loadEventsForTimeMode("past", nowMs, scope)) };
   }

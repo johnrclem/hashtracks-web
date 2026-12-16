@@ -35,7 +35,7 @@ import { groupRegionsByState, expandRegionSelections, regionAbbrev } from "@/lib
 import { LocationPrompt } from "./LocationPrompt";
 import { getLocationPref, resolveLocationDefault, clearLocationPref, FILTER_PARAMS } from "@/lib/location-pref";
 import { loadEventsForTimeMode, getEventDetail, type EventDetailFields, type TimeMode } from "@/app/hareline/actions";
-import { approximateArea, buildHarelineScope, computeInitialScope, type HarelineKennel, type HarelineScope } from "@/app/hareline/scope";
+import { buildHarelineScope, computeInitialScope, type HarelineKennel, type HarelineScope } from "@/app/hareline/scope";
 import { eventEndMs } from "@/lib/event-filters";
 
 const MapView = dynamic(() => import("./MapView"), {
@@ -453,7 +453,7 @@ export function HarelineView({
     return n != null && !Number.isNaN(n) ? n : null;
   });
 
-  // Geolocation hook — only activates on user action
+  // Asked for by "Near me" (a click, or the saved choice), or when already allowed
   const [geoState, requestLocation] = useGeolocation();
 
   // Pagination for list view
@@ -616,8 +616,8 @@ export function HarelineView({
       subscribedKennelIds,
       regions: selectedRegions,
       kennelIds: selectedKennels,
-      near: nearMeDistance != null && geoState.status === "granted"
-        ? approximateArea(geoState.lat, geoState.lng, nearMeDistance)
+      nearMe: nearMeDistance != null && geoState.status === "granted"
+        ? { lat: geoState.lat, lng: geoState.lng, distanceKm: nearMeDistance }
         : null,
     }),
     [scope, subscribedKennelIds, selectedRegions, selectedKennels, nearMeDistance, geoState],
@@ -798,7 +798,7 @@ export function HarelineView({
     if (!isPast) return currentEvents;
     return loadedPastEvents({ ...pastScope, regions: [] })
       // Picking a region leaves My Kennels, so that may be the list they came from.
-      ?? loadedPastEvents({ myKennelIds: subscribedKennelIds, near: pastScope.near })
+      ?? loadedPastEvents({ ...pastScope, regions: [], myKennelIds: subscribedKennelIds })
       ?? currentEvents;
   }, [isPast, currentEvents, loadedPastEvents, pastScope, subscribedKennelIds]);
   const regionsByState = useMemo(() => groupRegionsByState(regionOptions), [regionOptions]);
@@ -851,14 +851,15 @@ export function HarelineView({
     return sortEvents(filteredEvents, timeFilter);
   }, [filteredEvents, timeFilter]);
 
-  // Near me loads a wider area than it shows, so the runs loaded first can all
-  // be too far away. Look further back for the visitor, within a limit, and keep
-  // saying "loading" meanwhile. Not for an area picked on the map: hiding the
-  // map while they use it would be worse than an empty result.
+  // The runs loaded first for Near me can all be too far away (see
+  // `HarelineArea`). Look further back for the visitor, within a limit, and keep
+  // saying "loading" meanwhile. Only when distance is the reason: a run day,
+  // search or map area with no match is left to "Load older events".
+  const hasBrowserOnlyFilter = selectedDays.length > 0 || searchText !== "" || mapBounds !== null;
   const isSearchingNearby =
-    isPast && pastScope.near !== null && filteredEvents.length === 0 && !mapBounds && past.canSearchOlder;
+    isPast && pastScope.near !== null && !hasBrowserOnlyFilter && filteredEvents.length === 0 && past.canSearchOlder;
   useEffect(() => {
-    if (isSearchingNearby && past.olderStatus === null) void past.loadOlder(); // handles its own errors
+    if (isSearchingNearby) void past.loadOlder(); // one at a time, and handles its own errors
   }, [isSearchingNearby, past]);
   const isListPending = currentLoading || isSearchingNearby;
 
@@ -950,14 +951,6 @@ export function HarelineView({
       }
     }
 
-    // A past link with a distance (or a reload of one) has no position yet. Look
-    // it up only if that needs no prompt; otherwise the "Near me" button does it.
-    if (initialTimeMode === "past" && nearMeDistance != null) {
-      void isLocationAllowed().then((allowed) => {
-        if (allowed) requestLocation();
-      });
-    }
-
     const pref = getLocationPref();
     const result = resolveLocationDefault(searchParams, pref);
     if (!result) return;
@@ -970,6 +963,16 @@ export function HarelineView({
       requestLocation();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A past link with a distance, or a reload of one, starts without a position.
+  // Look it up only if that shows no prompt; otherwise the "Near me" button asks.
+  useEffect(() => {
+    if (initialTimeMode !== "past" || nearMeDistance == null) return;
+    void isLocationAllowed().then((allowed) => {
+      if (allowed) requestLocation();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
   }, []);
 
   // Determine if URL has any filter params (for LocationPrompt)
@@ -1113,16 +1116,7 @@ export function HarelineView({
       {sortedEvents.length === 0 ? (
         <>
           {emptyState}
-          {canLoadOlderPast && (
-            <>
-              {emptyContext !== "near_me" && ( // that message says so itself
-                <p className="pt-2 text-center text-xs text-muted-foreground">
-                  No matches in the loaded range — older trails may match your filters.
-                </p>
-              )}
-              {loadOlderControl}
-            </>
-          )}
+          {canLoadOlderPast && loadOlderControl}
         </>
       ) : (
         <div>

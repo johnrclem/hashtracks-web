@@ -40,7 +40,7 @@ import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
 import { PAST_EVENTS_LIMIT } from "./constants";
 import { expandRegionSelections, groupRegionsByState } from "@/lib/region";
 import { getRegionCentroid } from "@/lib/geo";
-import { approximateArea, areaBounds, normalizeScopeList, type HarelineArea, type HarelineKennel, type HarelineScope } from "./scope";
+import { approximateArea, areaBounds, normalizeScopeList, type HarelineKennel, type HarelineScope } from "./scope";
 
 /** Matches the slim shape rendered by EventCard's list view. */
 interface HarelineKennelLite {
@@ -271,32 +271,25 @@ interface ResolvedScope {
   regions: string[] | null;
   kennelIds: string[];
   myKennelIds: string[];
-  /** `centroidRegions`: the regions whose center is in the area, for runs without a pin. */
-  near: (HarelineArea & { centroidRegions: string[] }) | null;
-}
-
-/** The names of the regions that have a kennel, in a stable order. */
-async function loadKnownRegions(): Promise<string[]> {
-  const kennels = await loadHarelineKennels();
-  return [...new Set(kennels.map((kennel) => kennel.region))].sort((a, b) => a.localeCompare(b));
+  /** `centroidRegions`: the regions whose center is in the box, for runs without a pin. */
+  near: { box: ReturnType<typeof areaBounds>; centroidRegions: string[] } | null;
 }
 
 /**
  * Re-rounds the area it is sent: these actions are public, and an exact position
  * would give every visitor a cache entry of their own.
  */
-async function resolveArea(near: HarelineScope["near"]): Promise<ResolvedScope["near"]> {
-  const area = near ? approximateArea(near.lat, near.lng, near.km) : null;
+function resolveArea(near: HarelineScope["near"], knownRegions: string[]): ResolvedScope["near"] {
+  const area = near && approximateArea(near);
   if (!area) return null;
-  const { minLat, maxLat, minLng, maxLng } = areaBounds(area);
-  const regions = await loadKnownRegions();
-  const centroidRegions = regions.filter((region) => {
+  const box = areaBounds(area);
+  const centroidRegions = knownRegions.filter((region) => {
     const center = getRegionCentroid(region);
     return center !== null
-      && center.lat >= minLat && center.lat <= maxLat
-      && center.lng >= minLng && center.lng <= maxLng;
+      && center.lat >= box.minLat && center.lat <= box.maxLat
+      && center.lng >= box.minLng && center.lng <= box.maxLng;
   });
-  return { ...area, centroidRegions };
+  return { box, centroidRegions };
 }
 
 /**
@@ -309,9 +302,13 @@ async function resolveArea(near: HarelineScope["near"]): Promise<ResolvedScope["
  */
 async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | null> {
   const selections = normalizeScopeList(scope.regions);
+  let known: string[] = [];
+  if (selections.length > 0 || scope.near) {
+    const kennels = await loadHarelineKennels();
+    known = [...new Set(kennels.map((kennel) => kennel.region))].sort((a, b) => a.localeCompare(b));
+  }
   let regions: string[] | null = null;
   if (selections.length > 0) {
-    const known = await loadKnownRegions();
     const expanded = expandRegionSelections(selections, groupRegionsByState(known));
     regions = known.filter((region) => expanded.has(region));
     if (regions.length === 0) return null;
@@ -320,7 +317,7 @@ async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | 
     regions,
     kennelIds: normalizeScopeList(scope.kennelIds).slice(0, MAX_KENNEL_FILTER_IDS),
     myKennelIds: normalizeScopeList(scope.myKennelIds).slice(0, MAX_MY_KENNEL_IDS),
-    near: await resolveArea(scope.near),
+    near: resolveArea(scope.near, known),
   };
 }
 
@@ -329,12 +326,11 @@ async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | 
  * distance check does (`getEventCoords`): at its own pin, else at its region's
  * center. A run placed elsewhere here would go missing there.
  */
-function buildAreaWhere(near: NonNullable<ResolvedScope["near"]>): Prisma.EventWhereInput {
-  const { minLat, maxLat, minLng, maxLng } = areaBounds(near);
+function buildAreaWhere({ box, centroidRegions }: NonNullable<ResolvedScope["near"]>): Prisma.EventWhereInput {
   return {
     OR: [
-      { latitude: { gte: minLat, lte: maxLat }, longitude: { gte: minLng, lte: maxLng } },
-      { OR: [{ latitude: null }, { longitude: null }], kennel: { region: { in: near.centroidRegions } } },
+      { latitude: { gte: box.minLat, lte: box.maxLat }, longitude: { gte: box.minLng, lte: box.maxLng } },
+      { OR: [{ latitude: null }, { longitude: null }], kennel: { region: { in: centroidRegions } } },
     ],
   };
 }

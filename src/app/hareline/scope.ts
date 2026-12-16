@@ -18,7 +18,8 @@ export interface HarelineKennel {
 export interface HarelineArea {
   lat: number;
   lng: number;
-  km: number;
+  /** The distance picked, not how far the area reaches: see `areaBounds`. */
+  distanceKm: number;
 }
 
 /** Quarter degrees are exact in binary, so equal areas make equal cache keys. */
@@ -28,23 +29,21 @@ const AREA_GRID_DEGREES = 0.25;
 const AREA_MARGIN_KM = 20;
 
 /**
- * The area for a position and distance. The server runs its input through this
- * as well. A distance that isn't on offer (hand-edited links) goes up to the
- * next one. Null when there is none, or the position isn't valid: the list is
- * then not limited to an area.
+ * The area for a position and distance. A distance that isn't on offer
+ * (hand-edited links) goes up to the next one. Null when there is none, or the
+ * position isn't valid: the list is then not limited to an area.
  */
-export function approximateArea(lat: number, lng: number, distanceKm: number): HarelineArea | null {
-  const km = DISTANCE_OPTIONS.find((option) => option >= distanceKm);
-  if (km === undefined || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+export function approximateArea({ lat, lng, distanceKm }: HarelineArea): HarelineArea | null {
+  const offered = DISTANCE_OPTIONS.find((option) => option >= distanceKm);
+  if (offered === undefined || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-  // `+ 0` turns -0 into 0.
-  const round = (degrees: number) => Math.round(degrees / AREA_GRID_DEGREES) * AREA_GRID_DEGREES + 0;
-  return { lat: round(lat), lng: round(lng), km };
+  const round = (degrees: number) => Math.round(degrees / AREA_GRID_DEGREES) * AREA_GRID_DEGREES;
+  return { lat: round(lat), lng: round(lng), distanceKm: offered };
 }
 
 /** A box holding every point within the distance of anyone in the area's square. */
-export function areaBounds({ lat, lng, km }: HarelineArea): ReturnType<typeof boundingBoxForRadiusKm> {
-  return boundingBoxForRadiusKm(lat, lng, km + AREA_MARGIN_KM);
+export function areaBounds({ lat, lng, distanceKm }: HarelineArea): ReturnType<typeof boundingBoxForRadiusKm> {
+  return boundingBoxForRadiusKm(lat, lng, distanceKm + AREA_MARGIN_KM);
 }
 
 /**
@@ -59,7 +58,7 @@ export interface HarelineScope {
   kennelIds?: ReadonlyArray<string>;
   /** "My Kennels": only runs these kennels host themselves, like the client's filter. */
   myKennelIds?: ReadonlyArray<string>;
-  /** "Near me". Loads a wider area than the distance: see `HarelineArea`. */
+  /** "Near me". `buildHarelineScope` rounds the position. */
   near?: HarelineArea | null;
 }
 
@@ -71,18 +70,24 @@ export function normalizeScopeList(values: ReadonlyArray<string> = []): string[]
 /** One string per distinct scope. JSON, because region names contain commas. */
 export function harelineScopeKey({ regions, kennelIds, myKennelIds, near }: HarelineScope): string {
   const lists = [regions, kennelIds, myKennelIds].map((list) => normalizeScopeList(list));
-  return JSON.stringify([...lists, near ? [near.lat, near.lng, near.km] : null]);
+  return JSON.stringify([...lists, near ? [near.lat, near.lng, near.distanceKm] : null]);
 }
 
-/** The scope the visitor's filters ask for. */
-export function buildHarelineScope({ show, subscribedKennelIds, regions, kennelIds, near }: {
+/** The scope the visitor's filters ask for. The exact position goes no further than this. */
+export function buildHarelineScope({ show, subscribedKennelIds, regions, kennelIds, nearMe }: {
   show: "my" | "all";
   subscribedKennelIds: ReadonlyArray<string>;
   regions: ReadonlyArray<string>;
   kennelIds: ReadonlyArray<string>;
-  near: HarelineArea | null;
+  /** The visitor's position and the distance they picked. */
+  nearMe: { lat: number; lng: number; distanceKm: number } | null;
 }): Required<HarelineScope> {
-  return { regions, kennelIds, myKennelIds: show === "my" ? subscribedKennelIds : [], near };
+  return {
+    regions,
+    kennelIds,
+    myKennelIds: show === "my" ? subscribedKennelIds : [],
+    near: nearMe && approximateArea(nearMe),
+  };
 }
 
 /**

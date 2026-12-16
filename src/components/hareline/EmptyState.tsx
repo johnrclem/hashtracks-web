@@ -24,15 +24,16 @@ interface EmptyStateProps {
 }
 
 function getConfig(props: EmptyStateProps) {
+  // Nothing to say about the place, kennel or search yet: older runs may match.
+  if (props.hasOlderEvents) {
+    return {
+      icon: SearchX,
+      message: "No matches in the events loaded so far.",
+      subtext: "Load older events to look further back.",
+    };
+  }
   switch (props.context) {
     case "near_me":
-      if (props.hasOlderEvents) {
-        return {
-          icon: MapPinOff,
-          message: "No runs near you in the events loaded so far.",
-          subtext: "Load older events to look further back.",
-        };
-      }
       return {
         icon: MapPinOff,
         message: "No runs found near you yet.",
@@ -102,7 +103,7 @@ export function EmptyState(props: Readonly<EmptyStateProps>) {
       <div className="flex flex-wrap justify-center gap-2 mt-1">
         {(context === "near_me" || context === "region") && (
           <>
-            {!(context === "near_me" && hasOlderEvents) && (
+            {!hasOlderEvents && (
               <Button variant="default" size="sm" asChild>
                 <Link href="/suggest" onClick={() => capture("suggest_kennel", { entryPoint: "empty_state" })}>Suggest a kennel</Link>
               </Button>

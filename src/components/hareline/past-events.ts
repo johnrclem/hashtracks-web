@@ -39,16 +39,12 @@ export function dropFailedPages(pages: PastPages): PastPages {
   return new Map([...pages].filter(([, page]) => page !== "failed"));
 }
 
-/** How many pages to look through for a first nearby run before leaving it to the visitor. */
-const MAX_PAGES_SEARCHED = 5;
+/** How many runs to look through for a nearby one before leaving it to the visitor: five pages. */
+const MAX_EVENTS_SEARCHED = 5 * PAST_EVENTS_LIMIT;
 
-/**
- * Whether to fetch another page when none of the loaded runs is near enough. A
- * page covers a wider area than the visitor asked for (see `HarelineArea`), so
- * with a short distance a busy neighbour can fill the first one.
- */
+/** Whether to fetch another page when no loaded run is near enough (see `HarelineArea`). */
 export function shouldSearchOlder(page: PastPage | undefined): boolean {
-  return page !== undefined && page.hasMore && page.events.length < MAX_PAGES_SEARCHED * PAST_EVENTS_LIMIT;
+  return page !== undefined && page.hasMore && page.events.length < MAX_EVENTS_SEARCHED;
 }
 
 /**
