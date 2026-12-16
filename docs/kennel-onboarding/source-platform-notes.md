@@ -3368,3 +3368,9 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 
 ## `hashtracks.xyz/sitemap.xml` is now an index (2026-12-15 — verified with curl)
 - It lists four child sitemaps and no kennels, so the Step 2 dedupe command returns 0 slugs. Use `https://www.hashtracks.xyz/sitemap-kennels.xml` (533 kennel slugs on this date).
+
+## ai1ec ("All-in-One Event Calendar") — full history is in the per-event pages, not the iCal export (2026-12-16, cch3)
+- `export_events` returned only about three years of events, and `&ai1ec_post_ids=<old id>` returned an empty calendar.
+- `https://<site>/wp-sitemap-posts-ai1ec_event-1.xml` lists every event post (cch3: 258, back to Feb 2016). Each `/event/<slug>` page is server-rendered with `.dt-start`, `.p-location`, cost, contact and description. The `Details:` label is often absent; read the paragraphs after `.dt-end`.
+- A recurring or reused post shows one date only, so annual events undercount.
+- A Facebook Page's `/past_hosted_events`, scrolled in the built-in browser, reached 223 of 228 events back to 2013 (read with an existing signed-in session). Internet Archive copies of `/event/` pages (`cdx` with `matchType=domain`) recover pages since removed. Useful for dates the website lacks.
