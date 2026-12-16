@@ -5785,10 +5785,8 @@ export const SOURCES = [
         // Without it every row resolved to "UNKNOWN": this feed created no
         // events from its April switch until the 2026-11-10 alert fixes.
         defaultKennelTag: "choochooh3",
-        // Alert fixes 2026-11-10: the calendar now carries a year of "Monthly
-        // Drinking Practice" socials (4th Tuesday, 18:00). They aren't trails;
-        // the Music City backfill dropped them too.
-        silentlySkipPatterns: [{ pattern: String.raw`\bdrinking practice\b`, field: "title" }],
+        // #3349: the 4th-Tuesday "Monthly Drinking Practice" socials are listed on
+        // purpose (owner decision, 16 Dec 2026), so there is no skip rule for them.
         // #3346: the feed sets LOCATION:TN until the real venue is published.
         locationOmitIfMatches: ["^TN$"],
       },

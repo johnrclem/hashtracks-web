@@ -178,13 +178,8 @@ describe("Capital Hash Calendar silentlySkipPatterns (#2023)", () => {
   });
 });
 
-// Alert fixes 2026-11-10 — titles from the live Choo-Choo and Perth iCal feeds.
+// Alert fixes 2026-11-10 — titles from the live Perth iCal feed.
 describe.each([
-  {
-    name: "Choo-Choo H3 iCal Feed",
-    dropped: ["Monthly Drinking Practice"],
-    kept: ["Hash #69+34 - Scavenger Hunt", "Hash - XXXmas", "MAINx24 Parade"],
-  },
   {
     name: "Perth H3 Hareline",
     dropped: ["NO RUN TODAY- see you on 24th for the Breakfast run!"],
