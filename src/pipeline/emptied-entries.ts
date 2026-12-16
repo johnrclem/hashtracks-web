@@ -1,0 +1,196 @@
+/**
+ * Takes a run's details off an event once its calendar entry is emptied (#3616).
+ *
+ * Clubs reuse a repeating entry: the 21 September slot was "DIM #400" with a
+ * venue and a description, then became a bare "DIM #". Merge reads a missing
+ * field as "no news" and keeps the stored one, so the event went on showing run
+ * 400, its venue and its text on a date nobody had posted a run for.
+ *
+ * Merge can't tell this case apart by itself: many blank entries sit on events
+ * whose details another source supplied. So this pass clears a value only when
+ * - the same entry (one calendar URL) now has no run number, hare, venue or text,
+ * - an earlier version of that entry stated the value, and
+ * - no other entry or source on the event states one.
+ *
+ * Only upcoming events: clubs also blank old entries, and that history stays.
+ * It works from what is listed now, not from what changed, so it also puts the
+ * details back when the entry returns with its old text. Merge skips that row,
+ * because its fingerprint is already stored.
+ */
+
+import type { RawEventData } from "@/adapters/types";
+import type { Prisma, SourceType } from "@/generated/prisma/client";
+import { prisma } from "@/lib/db";
+import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
+import { rebuiltEventData, sanitizeHares, sanitizeLocation, sanitizeTitle } from "./merge";
+import { MASS_CANCEL_FRACTION, MASS_CANCEL_MIN } from "./reconcile";
+
+export interface EmptiedEntriesArgs {
+  sourceId: string;
+  sourceType: SourceType;
+  trustLevel: number;
+  scrapedEvents: RawEventData[];
+}
+
+export interface EmptiedEntriesResult {
+  cleared: number;
+  restored: number;
+}
+
+/** Each detail an entry can state, and the event columns that go with it. */
+const DETAILS = [
+  { columns: ["runNumber"], read: (row) => row.runNumber },
+  { columns: ["description"], read: (row) => row.description?.trim() },
+  { columns: ["haresText"], read: (row) => sanitizeHares(row.hares) },
+  {
+    columns: ["locationName", "locationStreet", "locationCity", "locationAddress", "latitude", "longitude"],
+    read: (row) => sanitizeLocation(row.location) ?? row.locationStreet ?? row.locationUrl ?? row.latitude,
+  },
+  { columns: ["cost"], read: (row) => row.cost },
+  { columns: ["eventLabel"], read: (row) => row.eventLabel },
+  { columns: ["trailType"], read: (row) => row.trailType },
+  { columns: ["trailLengthText", "trailLengthMinMiles", "trailLengthMaxMiles"], read: (row) => row.trailLengthText },
+  { columns: ["difficulty"], read: (row) => row.difficulty },
+  { columns: ["dogFriendly"], read: (row) => row.dogFriendly },
+  { columns: ["prelube"], read: (row) => row.prelube },
+  { columns: ["onAfter"], read: (row) => row.onAfter },
+] as const satisfies ReadonlyArray<{
+  columns: readonly (keyof Prisma.EventSelect)[];
+  read: (row: RawEventData) => unknown;
+}>;
+
+const ALL_COLUMNS: string[] = DETAILS.flatMap(({ columns }) => [...columns]);
+
+/** The details that make an entry a posted run; with none of them it is blank. */
+const RUN_DETAILS = DETAILS.slice(0, 4);
+
+const EVENT_SELECT = {
+  id: true, kennelId: true, date: true, title: true, updatedAt: true,
+  runNumber: true, description: true, haresText: true,
+  locationName: true, locationStreet: true, locationCity: true, locationAddress: true, latitude: true, longitude: true,
+  cost: true, eventLabel: true, trailType: true,
+  trailLengthText: true, trailLengthMinMiles: true, trailLengthMaxMiles: true,
+  difficulty: true, dogFriendly: true, prelube: true, onAfter: true,
+  rawEvents: { select: { sourceId: true, rawData: true } },
+} as const satisfies Prisma.EventSelect;
+
+type StoredEvent = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
+
+const states = (value: unknown) => value != null && value !== "";
+const isBlank = (row: RawEventData) => !RUN_DETAILS.some(({ read }) => states(read(row)));
+const showsNoRun = (event: StoredEvent) =>
+  event.runNumber == null && !event.description && !event.haresText && !event.locationName;
+
+/** The scraped rows that are one calendar entry each, by URL. */
+function entriesByUrl(rows: RawEventData[]): Map<string, RawEventData> {
+  const entries = new Map<string, RawEventData>();
+  const shared = new Set<string>();
+  for (const row of rows) {
+    if (!row.sourceUrl) continue;
+    if (entries.has(row.sourceUrl)) shared.add(row.sourceUrl);
+    entries.set(row.sourceUrl, row);
+  }
+  for (const url of shared) entries.delete(url);
+  return entries;
+}
+
+/**
+ * The upcoming events this source has reported and may rewrite: those showing a
+ * run on a date with a blank entry, and those showing none on a date with a filled one.
+ */
+function loadCandidates(sourceId: string, trustLevel: number, entries: RawEventData[]) {
+  const datesOf = (rows: RawEventData[]) => [...new Set(rows.map((row) => row.date))].map(parseUtcNoonDate);
+  const showsNothing = { runNumber: null, description: null, haresText: null, locationName: null };
+  return prisma.event.findMany({
+    where: {
+      date: { gte: new Date() },
+      status: "CONFIRMED",
+      isCanonical: true,
+      isManualEntry: false,
+      adminCancelledAt: null,
+      isSeriesParent: false,
+      parentEventId: null,
+      trustLevel: { lte: trustLevel },
+      rawEvents: { some: { sourceId } },
+      OR: [
+        { date: { in: datesOf(entries.filter(isBlank)) }, NOT: showsNothing },
+        { date: { in: datesOf(entries.filter((row) => !isBlank(row))) }, ...showsNothing },
+      ],
+    },
+    select: EVENT_SELECT,
+  });
+}
+
+/** The columns to rewrite for a blank entry: what only its earlier versions stated. */
+function columnsToClear(event: StoredEvent, entry: RawEventData, earlier: RawEventData[], others: RawEventData[]) {
+  const columns: string[] = DETAILS
+    .filter(({ read }) => earlier.some((row) => states(read(row))) && !others.some((row) => states(read(row))))
+    .flatMap(({ columns: names }) => [...names]);
+  const showsTitleOf = (row: RawEventData) => sanitizeTitle(row.title) === event.title;
+  if (event.title && earlier.some(showsTitleOf) && !others.some(showsTitleOf) && !showsTitleOf(entry)) {
+    columns.push("title");
+  }
+  return columns;
+}
+
+/**
+ * Clear the details of entries this scrape lists as blank, and put back those of
+ * entries filled in again. Call it only after a clean scrape.
+ */
+export async function settleEmptiedEntries(args: EmptiedEntriesArgs): Promise<EmptiedEntriesResult> {
+  const { sourceId, sourceType, trustLevel, scrapedEvents } = args;
+  const result: EmptiedEntriesResult = { cleared: 0, restored: 0 };
+  if (sourceType !== "GOOGLE_CALENDAR") return result;
+  const entries = entriesByUrl(scrapedEvents);
+  const today = toIsoDateString(new Date());
+  const upcoming = [...entries.values()].filter((row) => row.date >= today);
+  if (upcoming.length === 0) return result;
+
+  const writes: Array<{
+    event: StoredEvent; kind: keyof EmptiedEntriesResult; data: Prisma.EventUpdateManyMutationInput;
+  }> = [];
+  for (const event of await loadCandidates(sourceId, trustLevel, upcoming)) {
+    const date = toIsoDateString(event.date);
+    const rows = event.rawEvents.map(({ sourceId: from, rawData }) => ({ from, row: rawData as unknown as RawEventData }));
+    const urls = new Set(rows.filter(({ from }) => from === sourceId).map(({ row }) => row.sourceUrl ?? ""));
+    const listed = [...urls].flatMap((url) => entries.get(url) ?? []).filter((row) => row.date === date);
+    // Two entries on one event: the other one still speaks for it.
+    if (listed.length !== 1) continue;
+    const [entry] = listed;
+    const isThisEntry = ({ from, row }: (typeof rows)[number]) => from === sourceId && row.sourceUrl === entry.sourceUrl;
+    const earlier = rows.filter(isThisEntry).map(({ row }) => row);
+    const others = rows.filter((r) => !isThisEntry(r)).map(({ row }) => row);
+
+    const emptied = isBlank(entry);
+    if (!emptied && !(showsNoRun(event) && earlier.some(isBlank))) continue;
+    const columns = emptied
+      ? columnsToClear(event, entry, earlier, others)
+      : [...ALL_COLUMNS, ...(sanitizeTitle(entry.title) ? ["title"] : [])];
+    if (columns.length === 0) continue;
+
+    const rebuilt: Record<string, unknown> = await rebuiltEventData({
+      kennelId: event.kennelId, row: { ...entry }, trustLevel, sourceType, stored: event,
+    });
+    const current: Record<string, unknown> = event;
+    // Putting details back fills gaps only: another source may have supplied the cost.
+    const mayWrite = (column: string) => emptied || column === "title" || current[column] == null;
+    const data = Object.fromEntries(
+      columns.filter((column) => mayWrite(column) && (rebuilt[column] ?? null) !== (current[column] ?? null))
+        .map((column) => [column, rebuilt[column] ?? null]),
+    );
+    if (Object.keys(data).length > 0) writes.push({ event, kind: emptied ? "cleared" : "restored", data });
+  }
+
+  // A calendar switched to "free/busy only", or a parser bug, blanks everything at once.
+  const clears = writes.filter(({ kind }) => kind === "cleared").length;
+  if (clears > MASS_CANCEL_MIN && clears > upcoming.length * MASS_CANCEL_FRACTION) {
+    console.warn(`[emptied-entries] ${clears} of ${upcoming.length} entries look emptied for ${sourceId}; cleared none`);
+    return result;
+  }
+  for (const { event: { id, updatedAt }, kind, data } of writes) {
+    // Another source's scrape may have changed the event since; the next scrape looks again.
+    const { count } = await prisma.event.updateMany({ where: { id, updatedAt, adminCancelledAt: null }, data });
+    result[kind] += count;
+  }
+  return result;
+}
