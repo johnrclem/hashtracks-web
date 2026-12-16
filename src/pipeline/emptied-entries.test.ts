@@ -168,6 +168,13 @@ describe("settleEmptiedEntries: an entry that was filled in again", () => {
     expect(written()).not.toHaveProperty("trailType");
   });
 
+  it("keeps a title the blank entry didn't give", async () => {
+    given([raw(full), raw(blank)], { ...emptied, title: "Red Dress Run" });
+    await run([full]);
+    expect(written()).toMatchObject({ runNumber: 400 });
+    expect(written()).not.toHaveProperty("title");
+  });
+
   it("leaves an event alone whose entry was never blank", async () => {
     given([raw(full)], emptied);
     expect((await run([full])).restored).toBe(0);

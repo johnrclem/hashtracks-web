@@ -61,7 +61,7 @@ const DETAILS = [
 
 const ALL_COLUMNS: string[] = DETAILS.flatMap(({ columns }) => [...columns]);
 
-/** The details that make an entry a posted run; with none of them it is blank. */
+/** Run number, description, hares and venue: what makes an entry a posted run. With none of them it is blank. */
 const RUN_DETAILS = DETAILS.slice(0, 4);
 
 const EVENT_SELECT = {
@@ -166,25 +166,29 @@ async function planWrite(
   if (!found) return null;
   const { entry, earlier, others } = found;
   const current: Record<string, unknown> = event;
+  const rebuild = (row: RawEventData): Promise<Record<string, unknown>> => rebuiltEventData({
+    kennelId: event.kennelId, row: { ...row }, trustLevel, sourceType, stored: event,
+  });
 
+  const blank = earlier.findLast(isBlank);
   let kind: EventWrite["kind"];
   let columns: string[];
   if (isBlank(entry)) {
     kind = "cleared";
     columns = columnsToClear(event, entry, earlier, others);
-  } else if (showsNoRun(event) && earlier.some(isBlank)) {
+  } else if (showsNoRun(event) && blank) {
     kind = "restored";
     // Fill gaps only: another source may have supplied the cost.
     columns = ALL_COLUMNS.filter((column) => current[column] == null);
-    if (sanitizeTitle(entry.title)) columns.push("title");
+    // The title only if it is the blank entry's: another source may have given it.
+    const replaceable = event.title == null || event.title === (await rebuild(blank)).title;
+    if (replaceable && sanitizeTitle(entry.title)) columns.push("title");
   } else {
     return null;
   }
   if (columns.length === 0) return null;
 
-  const rebuilt: Record<string, unknown> = await rebuiltEventData({
-    kennelId: event.kennelId, row: { ...entry }, trustLevel, sourceType, stored: event,
-  });
+  const rebuilt = await rebuild(entry);
   const data = Object.fromEntries(
     columns.filter((column) => (rebuilt[column] ?? null) !== (current[column] ?? null))
       .map((column) => [column, rebuilt[column] ?? null]),
@@ -222,6 +226,7 @@ export async function settleEmptiedEntries(args: EmptiedEntriesArgs): Promise<Em
     // Another source's scrape may have changed the event since; the next scrape looks again.
     const { count } = await prisma.event.updateMany({ where: { id, updatedAt, adminCancelledAt: null }, data });
     result[kind] += count;
+    if (count > 0) console.info(`[emptied-entries] ${kind} ${Object.keys(data).join(", ")} on event ${id}`);
   }
   return result;
 }
