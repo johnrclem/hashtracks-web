@@ -76,6 +76,13 @@ function buildCellLabel(fullDateLabel: string, eventCount: number): string {
   return fullDateLabel;
 }
 
+/** Background, ring and fade of a calendar day cell. */
+function dayCellClasses(isSelected: boolean, isToday: boolean, isPast: boolean): string {
+  if (isSelected) return "ring-2 ring-inset ring-primary bg-primary/5";
+  if (isToday) return "ring-2 ring-inset ring-primary/40 bg-primary/5";
+  return isPast ? "opacity-75 hover:bg-muted/50" : "hover:bg-muted/50";
+}
+
 /** Overflow popover content shown when a day has more than 2 events. */
 function OverflowPopover({ dayEvents, cellDate, onNavigate }: Readonly<{
   dayEvents: HarelineEvent[];
@@ -445,13 +452,7 @@ export function CalendarView({
         onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setSelectedDay(isSelected ? null : dateKey); } }}
         aria-label={cellAriaLabel}
         aria-selected={isSelected}
-        className={`min-h-20 bg-background p-1 text-left text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-          isSelected
-            ? "ring-2 ring-inset ring-primary bg-primary/5"
-            : isToday
-              ? "ring-2 ring-inset ring-primary/40 bg-primary/5"
-              : `hover:bg-muted/50 ${isPast ? "opacity-75" : ""}`
-        }`}
+        className={`min-h-20 bg-background p-1 text-left text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${dayCellClasses(isSelected, isToday, isPast)}`}
       >
         <span
           className={`inline-flex items-center gap-1 text-xs ${

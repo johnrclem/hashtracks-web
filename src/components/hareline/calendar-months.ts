@@ -69,13 +69,12 @@ export function useCalendarMonths({ enabled, visibleMonths, nowMs }: {
     const month = visibleMonths.find((m) => results[dayPrefix + m] === undefined);
     if (!month) return;
 
+    const finish = (result: HarelineEvent[] | "failed") => {
+      inFlight.current = false;
+      setResults((prev) => storeMonth(prev, dayPrefix, month, result));
+    };
     inFlight.current = true;
-    loadEventsForMonth(month)
-      .catch(() => "failed" as const)
-      .then((result) => {
-        inFlight.current = false;
-        setResults((prev) => storeMonth(prev, dayPrefix, month, result));
-      });
+    loadEventsForMonth(month).then(finish, () => finish("failed"));
   }, [enabled, visibleMonths, dayPrefix, results]);
 
   const events = useMemo(

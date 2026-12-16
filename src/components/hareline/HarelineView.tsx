@@ -470,7 +470,7 @@ export function HarelineView({
   );
 
   const rawTime = searchParams.get("time");
-  const [selectedTimeFilter, setTimeFilterState] = useState<TimeFilter>(() => {
+  const [selectedTimeFilter, setSelectedTimeFilter] = useState<TimeFilter>(() => {
     if (rawTime && isValidTimeFilter(rawTime)) return rawTime;
     return getDefaultTimeFilter(initialView);
   });
@@ -617,7 +617,7 @@ export function HarelineView({
     if (v !== "map") setMapBounds(null);
     // When switching to map and current filter is "upcoming", auto-narrow to "4w"
     if (v === "map" && selectedTimeFilter === "upcoming") {
-      setTimeFilterState("4w");
+      setSelectedTimeFilter("4w");
       syncUrl({ view: v, time: "4w" });
     } else {
       syncUrl({ view: v });
@@ -636,7 +636,7 @@ export function HarelineView({
     setPastServerError(null);
   }
   function setTimeFilter(v: TimeFilter) {
-    setTimeFilterState(v);
+    setSelectedTimeFilter(v);
     resetListState();
     // Switching between upcoming and past mode crosses the lazy-fetch
     // boundary — the new tab's data may not be cached yet. A selection
