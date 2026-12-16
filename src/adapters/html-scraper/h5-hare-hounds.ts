@@ -1,6 +1,6 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { applyDateWindow, decodeEntities, fetchHTMLPage, MONTHS, stripHtmlTags } from "../utils";
+import { applyDateWindow, decodeEntities, fetchHTMLPage, MONTHS, stripHtmlTags, trimEdgeChars } from "../utils";
 
 const KENNEL_TAG = "h5-gb";
 const DEFAULT_URL = "https://www.h5hashers.org.uk/hareline.php";
@@ -11,6 +11,10 @@ const BANK_HOLIDAY_MONDAY_START = "16:00";
 const DATE_RE = /^[A-Za-z]{3} (\d{1,2}) ([A-Za-z]{3}) (\d{2})$/;
 /** streetmap.co.uk query (`?x=496362&y=224091`) — OS grid easting/northing, not lat/lng. */
 const MAPLINK_RE = /^\?x=\d+&y=\d+$/i;
+/** Red text in the hares cell is an event note ("Gispert Run"), not a hare. */
+const EVENT_NOTE_RE = /<font\b[^>]*\bcolor=["']?red\b[^>]*>([\s\S]*?)(?:<\/font>|$)/gi;
+/** Page legend: `*` / `#` beside a pub means it is not child/dog friendly. */
+const PUB_MARKER_CHARS = " */#";
 
 export interface H5Run {
   runno: string;
@@ -66,6 +70,19 @@ function cleanField(raw: string): string | undefined {
   return text;
 }
 
+/**
+ * Split the hares cell into hares and event note. This page is the kennel's only
+ * source, so a cell naming no hare emits `hares: null` and no note emits
+ * `description: null`: merge then clears a withdrawn hare or note.
+ */
+function parseHares(raw: string): Pick<RawEventData, "hares" | "description"> {
+  const notes = Array.from(raw.matchAll(EVENT_NOTE_RE), (m) => cleanField(m[1])).filter(Boolean);
+  return {
+    hares: cleanField(raw.replace(EVENT_NOTE_RE, "")) ?? null,
+    description: notes.join(", ") || null,
+  };
+}
+
 /** One `runData` row → event. Sundays start 11:00; Bank Holiday Mondays 16:00. */
 export function toEvent(run: H5Run, sourceUrl: string): RawEventData | null {
   const date = parseH5Date(run.date);
@@ -76,7 +93,7 @@ export function toEvent(run: H5Run, sourceUrl: string): RawEventData | null {
   if (dow === 0) startTime = SUNDAY_START;
   else if (dow === 1) startTime = BANK_HOLIDAY_MONDAY_START;
 
-  const pub = cleanField(run.pub);
+  const pub = trimEdgeChars(cleanField(run.pub) ?? "", PUB_MARKER_CHARS) || undefined;
   const town = cleanField(run.town);
   const postcode = cleanField(run.postcode);
   return {
@@ -84,7 +101,7 @@ export function toEvent(run: H5Run, sourceUrl: string): RawEventData | null {
     kennelTags: [KENNEL_TAG],
     runNumber,
     startTime,
-    hares: cleanField(run.hares),
+    ...parseHares(run.hares),
     location: pub ?? town,
     locationStreet: [pub ? town : undefined, postcode].filter(Boolean).join(", ") || undefined,
     locationUrl: MAPLINK_RE.test(run.maplink) ? `https://streetmap.co.uk/map.srf${run.maplink}` : undefined,

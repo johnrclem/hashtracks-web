@@ -22,6 +22,10 @@ vi.mock("./departed-listings", () => ({
   rebuildDepartedListings: vi.fn(() => Promise.resolve(0)),
 }));
 
+vi.mock("./emptied-entries", () => ({
+  settleEmptiedEntries: vi.fn(() => Promise.resolve({ cleared: 0, restored: 0 })),
+}));
+
 vi.mock("./reconcile", () => ({
   reconcileStaleEvents: vi.fn(() => Promise.resolve({
     cancelled: 0,
@@ -88,6 +92,7 @@ import { processRawEvents } from "./merge";
 import { analyzeHealth } from "./health";
 import { reconcileStaleEvents } from "./reconcile";
 import { rebuildDepartedListings } from "./departed-listings";
+import { settleEmptiedEntries } from "./emptied-entries";
 import { releaseBrokenSeries } from "./series-release";
 import { refreshScheduleOnlyFlags, refreshKennelEvidence } from "./kennel-evidence";
 import { scrapeSource, buildKennelCodesBySlug } from "./scrape";
@@ -278,6 +283,22 @@ describe("scrapeSource", () => {
     expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false, massCancelBlocked });
     // A listing the breaker doesn't trust rebuilds nothing either.
     expect(rebuildDepartedListings).not.toHaveBeenCalled();
+    expect(settleEmptiedEntries).not.toHaveBeenCalled();
+  });
+
+  it("settles emptied entries after a clean scrape only, and survives a failure there", async () => {
+    const listing = { events: [{ date: "2026-02-14", kennelTags: ["NYCH3"] }], errors: [] as string[] };
+    const fetch = vi.fn().mockResolvedValue(listing);
+    mockGetAdapter.mockReturnValue({ type: "GOOGLE_CALENDAR", fetch } as never);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(settleEmptiedEntries).mockRejectedValueOnce(new Error("db away"));
+
+    expect((await scrapeSource("src_1")).success).toBe(true);
+    expect(settleEmptiedEntries).toHaveBeenCalledTimes(1);
+
+    fetch.mockResolvedValue({ ...listing, errors: ["page 2 failed"] });
+    await scrapeSource("src_1");
+    expect(settleEmptiedEntries).toHaveBeenCalledTimes(1);
   });
 
   it("tells reconcile which events the scrape's rows call off", async () => {
