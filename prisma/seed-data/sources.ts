@@ -1344,10 +1344,10 @@ export const SOURCES = [
     // host per date. The former STATIC_SCHEDULE (lunar) source only produced a
     // generic "DCFMH3 Full Moon Run" placeholder title and drifted 1–3 days off
     // the real dates (#1399); the DCFMH3Adapter parses the published schedule so
-    // titles + dates are source-faithful and the host rides as an EventKennel
-    // co-host where it maps to a seeded kennel (#1400). kennelCodes must include
-    // every host the parser can emit (HOST_KENNEL_PATTERNS in dcfmh3.ts) so the
-    // merge source-kennel guard doesn't reject co-hosts.
+    // titles + dates are source-faithful. A run whose host has a public page here
+    // is filed under that host, with DCFMH3 as the co-host (#3331). kennelCodes
+    // must include every host the parser can emit (HOST_KENNEL_PATTERNS in
+    // dcfmh3.ts), or the merge source-kennel guard blocks the host's rows.
     {
       name: "DCFMH3 Google Sites Calendar",
       url: "https://sites.google.com/site/dcfmh3/home/dc-kennel-calendar",
@@ -1361,7 +1361,7 @@ export const SOURCES = [
         defaultLocation: "Washington, DC",
         defaultDescription: "Monthly full-moon hash hosted by a rotating DC-area kennel. Check Hash Rego or the kennel website for hare and start details.",
       },
-      kennelCodes: ["dcfmh3", "ewh3", "dch3", "dch4", "cch3", "mvh3", "fuh3", "h4"],
+      kennelCodes: ["dcfmh3", "ewh3", "dch3", "dch4", "cch3", "mvh3", "fuh3", "h4", "wh4"],
     },
     // Retired predecessor of the row above. Source identity in the seeder is
     // (name, type), so the HTML_SCRAPER row above is a NEW source rather than an

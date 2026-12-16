@@ -40,17 +40,17 @@ describe("detectHostKennel (#1400)", () => {
     { title: "Full Harvest Moon - Charm City", expected: "cch3" },
     { title: "Super Beaver Moon - Fredericksburg Urban H3", expected: "fuh3" },
     { title: "Full Strawberry Moon - Hangover", expected: "h4" },
+    { title: "Full Pink Moon - White House H3", expected: "wh4" },
   ])("maps '$title' → $expected", ({ title, expected }) => {
     expect(detectHostKennel(title)).toBe(expected);
   });
 
   it.each([
     "Smutty Crab H3",
-    "Full Pink Moon - White House H3",
     "Full Flower Moon - Hillbilly H3",
     "Full Hunter's Moon - DC Red Tent",
     "¡Tour Duh Hash!",
-  ])("returns undefined for unseeded host %s", (title) => {
+  ])("returns undefined for a host without a public page: %s", (title) => {
     expect(detectHostKennel(title)).toBeUndefined();
   });
 
@@ -139,10 +139,10 @@ describe("DCFMH3Adapter", () => {
       });
     });
 
-    it("keeps a run whose host isn't seeded under DCFMH3 with its defaults", async () => {
-      expect(await fetchRow("Full Pink Moon")).toEqual({
-        date: "2026-04-03",
-        title: "Full Pink Moon - White House H3",
+    it("keeps a run whose host has no public page under DCFMH3 with its defaults", async () => {
+      expect(await fetchRow("Full Flower Moon")).toEqual({
+        date: "2026-05-02",
+        title: "Full Flower Moon - Hillbilly H3",
         kennelTags: ["dcfmh3"],
         startTime: "18:30",
         location: "Washington, DC",
