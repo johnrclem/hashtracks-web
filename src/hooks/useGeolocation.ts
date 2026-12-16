@@ -34,6 +34,16 @@ export function getBrowserLocation(): Promise<{ lat: number; lng: number }> {
   });
 }
 
+/** Whether the visitor already lets this site see their position, so asking for it shows no prompt. */
+export async function isLocationAllowed(): Promise<boolean> {
+  try {
+    const { state } = await navigator.permissions.query({ name: "geolocation" });
+    return state === "granted";
+  } catch {
+    return false; // the browser can't say
+  }
+}
+
 /**
  * Browser Geolocation API hook.
  * Returns [state, requestLocation].

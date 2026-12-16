@@ -461,6 +461,82 @@ describe("past events scoped to the selected regions and My Kennels", () => {
   });
 });
 
+describe("past events near the visitor", () => {
+  type Where = Record<string, unknown> & { AND: Array<Record<string, unknown>> };
+  type AreaClause = { OR: [
+    { latitude: { gte: number; lte: number }; longitude: { gte: number; lte: number } },
+    { OR: unknown[]; kennel: { region: { in: string[] } } },
+  ] };
+  const whereOf = (call = 0) => mockFindMany.mock.calls[call][0]?.where as Where;
+  const areaClause = (where: Where) => where.AND[1] as unknown as AreaClause;
+  const CHICAGO = { lat: 42, lng: -87.5, km: 50 };
+
+  it("limits the first page to runs around the visitor", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
+
+    const [pinned] = areaClause(whereOf()).OR;
+    expect(pinned.latitude.gte).toBeGreaterThan(41);
+    expect(pinned.latitude.gte).toBeLessThan(41.6);
+    expect(pinned.latitude.lte).toBeGreaterThan(42.4);
+    expect(pinned.longitude.gte).toBeLessThan(-88.1);
+    expect(pinned.longitude.lte).toBeGreaterThan(-86.9);
+  });
+
+  it("places runs without a pin at their region's center, as the browser's distance check does", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
+
+    expect(areaClause(whereOf()).OR[1]).toEqual({
+      OR: [{ latitude: null }, { longitude: null }],
+      kennel: { region: { in: ["Chicago, IL"] } },
+    });
+  });
+
+  it("keeps hidden kennels and series children out, as the worldwide list does", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
+
+    expect(whereOf()).toMatchObject({ kennel: { isHidden: false }, parentEventId: null });
+  });
+
+  it("combines with regions, the kennel filter and My Kennels", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO, regions: ["Chicago, IL"], kennelIds: ["ch3"], myKennelIds: ["ch3", "th3"] });
+
+    const { AND } = whereOf();
+    expect(AND).toContainEqual({ kennel: { region: { in: ["Chicago, IL"] } } });
+    expect(AND).toContainEqual({ kennelId: { in: ["ch3", "th3"] } });
+    expect(AND).toContainEqual({ OR: [{ kennelId: { in: ["ch3"] } }, { eventKennels: { some: { kennelId: { in: ["ch3"] } } } }] });
+    expect(AND.filter((clause) => JSON.stringify(clause).includes("latitude"))).toHaveLength(1);
+  });
+
+  it("rounds whatever it is sent, so a list is shared by everyone in the area", async () => {
+    await loadEventsForTimeMode("past", NOW_MS, { near: { lat: 41.9012345, lng: -87.6123456, km: 45 } });
+    await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
+
+    expect(whereOf(0)).toEqual(whereOf(1));
+  });
+
+  it.each([{ lat: 500, lng: 0, km: 50 }, { lat: 0, lng: 0, km: 9999 }, { lat: "x", lng: 0, km: 50 }, "nearby"])(
+    "ignores an area that makes no sense: %j",
+    async (near) => {
+      await loadEventsForTimeMode("past", NOW_MS, { near: near as never });
+
+      expect(whereOf().AND).toHaveLength(1);
+    },
+  );
+
+  it("loads older pages for the same area", async () => {
+    vi.useFakeTimers({ now: NOW_MS });
+    try {
+      await loadEventsForTimeMode("past", NOW_MS, { near: CHICAGO });
+      await loadMorePastEvents("cursor-id", { near: CHICAGO });
+
+      expect(whereOf(1)).toEqual(whereOf(0));
+      expect(areaClause(whereOf(1)).OR).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("loadHarelineKennels", () => {
   it("lists the kennels the Hareline shows, by name", async () => {
     const kennel = (id: string, shortName: string) => ({ id, shortName, fullName: shortName, region: "London" });

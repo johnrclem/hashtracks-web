@@ -17,6 +17,8 @@ interface EmptyStateProps {
   regionName?: string;
   kennelName?: string;
   query?: string;
+  /** The archive goes back further than the runs loaded so far. */
+  hasOlderEvents?: boolean;
   onClearFilters: () => void;
   onSwitchToAll?: () => void;
 }
@@ -24,6 +26,13 @@ interface EmptyStateProps {
 function getConfig(props: EmptyStateProps) {
   switch (props.context) {
     case "near_me":
+      if (props.hasOlderEvents) {
+        return {
+          icon: MapPinOff,
+          message: "No runs near you in the events loaded so far.",
+          subtext: "Load older events to look further back.",
+        };
+      }
       return {
         icon: MapPinOff,
         message: "No runs found near you yet.",
@@ -72,7 +81,7 @@ function getConfig(props: EmptyStateProps) {
 }
 
 export function EmptyState(props: Readonly<EmptyStateProps>) {
-  const { context, onClearFilters, onSwitchToAll } = props;
+  const { context, hasOlderEvents, onClearFilters, onSwitchToAll } = props;
   const { icon: Icon, message, subtext } = getConfig(props);
 
   useEffect(() => {
@@ -93,9 +102,11 @@ export function EmptyState(props: Readonly<EmptyStateProps>) {
       <div className="flex flex-wrap justify-center gap-2 mt-1">
         {(context === "near_me" || context === "region") && (
           <>
-            <Button variant="default" size="sm" asChild>
-              <Link href="/suggest" onClick={() => capture("suggest_kennel", { entryPoint: "empty_state" })}>Suggest a kennel</Link>
-            </Button>
+            {!(context === "near_me" && hasOlderEvents) && (
+              <Button variant="default" size="sm" asChild>
+                <Link href="/suggest" onClick={() => capture("suggest_kennel", { entryPoint: "empty_state" })}>Suggest a kennel</Link>
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={onClearFilters}>
               Browse all events
             </Button>

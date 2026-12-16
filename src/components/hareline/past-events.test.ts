@@ -1,4 +1,5 @@
-import { appendOlderPage, dropFailedPages, storeFirstPage, type PastPages } from "./past-events";
+import { PAST_EVENTS_LIMIT } from "@/app/hareline/constants";
+import { appendOlderPage, dropFailedPages, shouldSearchOlder, storeFirstPage, type PastPages } from "./past-events";
 import type { HarelineEvent } from "./EventCard";
 
 vi.mock("@/app/hareline/actions", () => ({ loadEventsForTimeMode: vi.fn(), loadMorePastEvents: vi.fn() }));
@@ -50,5 +51,23 @@ describe("dropFailedPages", () => {
     const pages: PastPages = new Map<string, typeof loaded | "failed">([["chicago", loaded], ["london", "failed"]]);
 
     expect(dropFailedPages(pages)).toEqual(new Map([["chicago", loaded]]));
+  });
+});
+
+describe("shouldSearchOlder", () => {
+  const pagesOf = (count: number, hasMore = true) => ({
+    events: events(...Array.from({ length: count * PAST_EVENTS_LIMIT }, (_, i) => `e${i}`)),
+    hasMore,
+  });
+
+  it("goes on while the archive has more, up to five pages", () => {
+    expect(shouldSearchOlder(pagesOf(1))).toBe(true);
+    expect(shouldSearchOlder(pagesOf(4))).toBe(true);
+    expect(shouldSearchOlder(pagesOf(5))).toBe(false);
+  });
+
+  it("stops at the end of the archive, and before the first page is in", () => {
+    expect(shouldSearchOlder(pagesOf(1, false))).toBe(false);
+    expect(shouldSearchOlder(undefined)).toBe(false);
   });
 });

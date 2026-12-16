@@ -29,13 +29,13 @@ import { mergeEventsById, useCalendarMonths } from "./calendar-months";
 import { usePastEvents } from "./past-events";
 import { EventDetailPanel } from "./EventDetailPanel";
 import type { AttendanceData } from "@/components/logbook/CheckInButton";
-import { useGeolocation } from "@/hooks/useGeolocation";
+import { isLocationAllowed, useGeolocation } from "@/hooks/useGeolocation";
 import { haversineDistance, getEventCoords } from "@/lib/geo";
 import { groupRegionsByState, expandRegionSelections, regionAbbrev } from "@/lib/region";
 import { LocationPrompt } from "./LocationPrompt";
 import { getLocationPref, resolveLocationDefault, clearLocationPref, FILTER_PARAMS } from "@/lib/location-pref";
 import { loadEventsForTimeMode, getEventDetail, type EventDetailFields, type TimeMode } from "@/app/hareline/actions";
-import { buildHarelineScope, computeInitialScope, type HarelineKennel, type HarelineScope } from "@/app/hareline/scope";
+import { approximateArea, buildHarelineScope, computeInitialScope, type HarelineKennel, type HarelineScope } from "@/app/hareline/scope";
 import { eventEndMs } from "@/lib/event-filters";
 
 const MapView = dynamic(() => import("./MapView"), {
@@ -606,15 +606,27 @@ export function HarelineView({
 
   const isPast = timeFilter === "past";
 
-  // The server loads past events for the selected regions and kennels, because
-  // each page is capped. The other filters (days, search, distance) and all
-  // upcoming filtering run over the loaded list here.
+  // The server loads past events for the selected regions, kennels and the area
+  // around the visitor, because each page is capped. The other filters (days,
+  // search, the exact distance) and all upcoming filtering run over the loaded
+  // list here.
   const pastScope = useMemo(
-    () => buildHarelineScope({ show: scope, subscribedKennelIds, regions: selectedRegions, kennelIds: selectedKennels }),
-    [scope, subscribedKennelIds, selectedRegions, selectedKennels],
+    () => buildHarelineScope({
+      show: scope,
+      subscribedKennelIds,
+      regions: selectedRegions,
+      kennelIds: selectedKennels,
+      near: nearMeDistance != null && geoState.status === "granted"
+        ? approximateArea(geoState.lat, geoState.lng, nearMeDistance)
+        : null,
+    }),
+    [scope, subscribedKennelIds, selectedRegions, selectedKennels, nearMeDistance, geoState],
   );
+  // While the browser looks up the position, wait for it instead of loading the
+  // worldwide list first.
+  const isLocating = nearMeDistance != null && geoState.status === "loading";
   const past = usePastEvents({
-    enabled: isPast,
+    enabled: isPast && !isLocating,
     scope: pastScope,
     nowMs,
     initial: initialTimeMode === "past" ? { events, hasMore: initialHasMore, scope: initialScope } : null,
@@ -786,7 +798,7 @@ export function HarelineView({
     if (!isPast) return currentEvents;
     return loadedPastEvents({ ...pastScope, regions: [] })
       // Picking a region leaves My Kennels, so that may be the list they came from.
-      ?? loadedPastEvents({ myKennelIds: subscribedKennelIds })
+      ?? loadedPastEvents({ myKennelIds: subscribedKennelIds, near: pastScope.near })
       ?? currentEvents;
   }, [isPast, currentEvents, loadedPastEvents, pastScope, subscribedKennelIds]);
   const regionsByState = useMemo(() => groupRegionsByState(regionOptions), [regionOptions]);
@@ -839,6 +851,17 @@ export function HarelineView({
     return sortEvents(filteredEvents, timeFilter);
   }, [filteredEvents, timeFilter]);
 
+  // Near me loads a wider area than it shows, so the runs loaded first can all
+  // be too far away. Look further back for the visitor, within a limit, and keep
+  // saying "loading" meanwhile. Not for an area picked on the map: hiding the
+  // map while they use it would be worse than an empty result.
+  const isSearchingNearby =
+    isPast && pastScope.near !== null && filteredEvents.length === 0 && !mapBounds && past.canSearchOlder;
+  useEffect(() => {
+    if (isSearchingNearby && past.olderStatus === null) void past.loadOlder(); // handles its own errors
+  }, [isSearchingNearby, past]);
+  const isListPending = currentLoading || isSearchingNearby;
+
   // Debounced screen-reader announcement when filtered count changes.
   // Suppressed while the current-mode list is loading/failed so we don't
   // speak "0 upcoming events" before data arrives.
@@ -849,7 +872,7 @@ export function HarelineView({
       if (liveRegionRef.current) liveRegionRef.current.textContent = "";
       return;
     }
-    if (currentLoading || currentError) return;
+    if (isListPending || currentError) return;
     announceTimerRef.current = setTimeout(() => {
       if (liveRegionRef.current) {
         const label = TIME_LABELS[timeFilter];
@@ -859,7 +882,7 @@ export function HarelineView({
     return () => {
       if (announceTimerRef.current) clearTimeout(announceTimerRef.current);
     };
-  }, [filteredEvents.length, timeFilter, isCalendar, currentLoading, currentError]);
+  }, [filteredEvents.length, timeFilter, isCalendar, isListPending, currentError]);
 
   // Paginated events for list view
   const visibleEvents = useMemo(() => {
@@ -925,6 +948,14 @@ export function HarelineView({
         setSelectedRegions([`country:${countryName}`]);
         return;
       }
+    }
+
+    // A past link with a distance (or a reload of one) has no position yet. Look
+    // it up only if that needs no prompt; otherwise the "Near me" button does it.
+    if (initialTimeMode === "past" && nearMeDistance != null) {
+      void isLocationAllowed().then((allowed) => {
+        if (allowed) requestLocation();
+      });
     }
 
     const pref = getLocationPref();
@@ -1027,6 +1058,7 @@ export function HarelineView({
       context={emptyContext}
       regionName={selectedRegions.length === 1 ? selectedRegions[0] : undefined}
       query={searchText || undefined}
+      hasOlderEvents={canLoadOlderPast}
       onClearFilters={clearAllFilters}
       onSwitchToAll={scope === "my" ? () => { setScope("all"); } : undefined}
     />
@@ -1083,9 +1115,11 @@ export function HarelineView({
           {emptyState}
           {canLoadOlderPast && (
             <>
-              <p className="pt-2 text-center text-xs text-muted-foreground">
-                No matches in the loaded range — older trails may match your filters.
-              </p>
+              {emptyContext !== "near_me" && ( // that message says so itself
+                <p className="pt-2 text-center text-xs text-muted-foreground">
+                  No matches in the loaded range — older trails may match your filters.
+                </p>
+              )}
               {loadOlderControl}
             </>
           )}
@@ -1283,7 +1317,7 @@ export function HarelineView({
       {/* Loading / error state for async tab fetches — rendered outside
        * the event-derived blocks so it's visible while the current-mode
        * list is unresolved. */}
-      {currentLoading && (
+      {isListPending && (
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {timeFilter === "past" ? "Loading past events…" : "Loading upcoming events…"}
         </p>
@@ -1307,7 +1341,7 @@ export function HarelineView({
         </p>
       )}
 
-      <div hidden={currentLoading || currentError} className="space-y-4">
+      <div hidden={isListPending || currentError} className="space-y-4">
       {/* Dynamic scoping header when a single region is selected */}
       {selectedRegions.length === 1 && (
         <h2 className="text-lg font-semibold">Runs in {selectedRegions[0]}</h2>
@@ -1372,7 +1406,7 @@ export function HarelineView({
           <div className="min-w-0">
             {/* `subtreeEvents` keeps the map mounted through a lazy load (see above). */}
             <MapView
-              events={currentLoading || currentError ? subtreeEvents : sortedEvents}
+              events={isListPending || currentError ? subtreeEvents : sortedEvents}
               selectedEventId={selectedEvent?.id}
               onSelectEvent={setSelectedEvent}
               onRegionFilter={handleRegionFilter}

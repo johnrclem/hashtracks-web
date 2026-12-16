@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadEventsForTimeMode, loadMorePastEvents } from "@/app/hareline/actions";
+import { PAST_EVENTS_LIMIT } from "@/app/hareline/constants";
 import { harelineScopeKey, type HarelineScope } from "@/app/hareline/scope";
 import { mergeEventsById } from "./calendar-months";
 import type { HarelineEvent } from "./EventCard";
@@ -38,10 +39,23 @@ export function dropFailedPages(pages: PastPages): PastPages {
   return new Map([...pages].filter(([, page]) => page !== "failed"));
 }
 
+/** How many pages to look through for a first nearby run before leaving it to the visitor. */
+const MAX_PAGES_SEARCHED = 5;
+
+/**
+ * Whether to fetch another page when none of the loaded runs is near enough. A
+ * page covers a wider area than the visitor asked for (see `HarelineArea`), so
+ * with a short distance a busy neighbour can fill the first one.
+ */
+export function shouldSearchOlder(page: PastPage | undefined): boolean {
+  return page !== undefined && page.hasMore && page.events.length < MAX_PAGES_SEARCHED * PAST_EVENTS_LIMIT;
+}
+
 /**
  * Loads past events for the list and map views, one list per scope. The server
- * caps each page, so it has to apply the region, kennel and My Kennels filters
- * itself: filtering a worldwide page in the browser leaves most regions empty.
+ * caps each page, so it has to apply the region, kennel, My Kennels and Near me
+ * filters itself: filtering a worldwide page in the browser leaves most places
+ * empty.
  *
  * Lists are kept, so going back to an earlier selection is instant, and keyed
  * by UTC day, so a tab left open past midnight reloads.
@@ -121,6 +135,8 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
     /** Null until the scope's first page is in. */
     events: page?.events ?? null,
     hasMore: page?.hasMore ?? false,
+    /** Whether looking further back by itself is still worth it. */
+    canSearchOlder: shouldSearchOlder(page) && olderStatus !== "failed",
     failed: current === "failed",
     /** Failed lists stay failed until this clears them. */
     retry: () => {
