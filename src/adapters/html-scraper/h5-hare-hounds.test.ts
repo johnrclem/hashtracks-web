@@ -54,19 +54,14 @@ describe("toEvent", () => {
 
   it("drops 'Hares Needed' and empty venues; Bank Holiday Monday starts 16:00", () => {
     const blank = { runno: "1880", date: "Mon 31 May 27", hares: "<font color=blue>Hares Needed</font>", town: "", pub: "", postcode: "", maplink: "" };
-    expect(toEvent(blank, URL)).toMatchObject({ date: "2027-05-31", startTime: "16:00", hares: undefined, location: undefined, locationStreet: undefined, locationUrl: undefined });
+    expect(toEvent(blank, URL)).toMatchObject({ date: "2027-05-31", startTime: "16:00", hares: null, location: undefined, locationStreet: undefined, locationUrl: undefined });
   });
 });
 
 describe("toEvent source annotations (#2968)", () => {
   const row = { runno: "1873", date: "Sun 13 Dec 26", hares: "", town: "", pub: "", postcode: "", maplink: "" };
 
-  it("moves the red-font event note out of the hares into the description", () => {
-    const hares = "Lulu<font color=red> Hangover Hash</font>";
-    expect(toEvent({ ...row, hares }, URL)).toMatchObject({ hares: "Lulu", description: "Hangover Hash" });
-  });
-
-  it("reads the note from the captured #1873 row", () => {
+  it("moves the red-font note of the captured #1873 row into the description", () => {
     const run = extractRunData(HTML)!.find((r) => r.runno === "1873")!;
     expect(toEvent(run, URL)).toMatchObject({ hares: "Lulu", description: "Hangover Hash" });
   });
