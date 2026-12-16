@@ -3336,10 +3336,13 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         calendarId: "87d11c51005016fd7372d0fe76609bd0c3367183c3d7d944e5ca4b55bc5af87c@group.calendar.google.com",
-        // BTVH3's own specials (and "BTV #846") carry no "BTVH3" in the title (#3229).
-        kennelPatterns: [["\\bBTVH3\\b|\\bBurlington H3\\b|\\bBTV #\\d+|\\bInvihash\\b|\\bRed Dress\\b|\\bBonus Pizza\\b", "burlyh3"]],
+        // BTVH3's own specials (and "BTV #846") carry no "BTVH3" in the title (#3229). A title
+        // naming a sibling kennel is never claimed by the event words alone.
+        kennelPatterns: [["\\bBTVH3\\b|\\bBurlington H3\\b|\\bBTV #\\d+|^(?!.*(?:Von Tramp|Non Tramp|Leaf Peeper|Nightmare Bimbo|Slopey Seconds|Soup H3|Oops All Bars|Bougie)).*\\b(?:Invihash|Red Dress|Bonus Pizza)\\b", "burlyh3"]],
         defaultKennelTag: "burlyh3",
         strictKennelRouting: true,
+        // Descriptions carry a "Length:" line.
+        readTemplateFields: true,
       },
       kennelCodes: ["burlyh3"],
     },

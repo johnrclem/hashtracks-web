@@ -26,7 +26,7 @@
  *   - "Portland Humpin' Hash Calendar"    (2024-10 → 2026-09, ~101 events, single-kennel ph4, #2088) — default
  *   - "Aloha H3 Google Calendar"          (2011-12 → present, ~2,187 events, MULTI-kennel, #2093)    — default
  *   - "Pittsburgh Hash Calendar"          (2008-12 → present, ~900 events)    — GATED
- *   - "Burlington H3 Google Calendar"       (2025-06 → present, 24 events in 2025, #3229)        — default
+ *   - "Burlington H3 Google Calendar"     (2025-06 → present, 24 events in 2025, #3229)        — default
  * PGH is gated OUT of the default run: pass it explicitly via --source, and only
  * AFTER WS1's PGH run-number parser fix is on main (#2009 caveat) — otherwise the
  * `Hash NNNN:` variants re-import malformed. PH4 + Aloha are NOT gated: WS1's PH4

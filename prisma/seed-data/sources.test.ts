@@ -178,7 +178,14 @@ describe("Burlington H3 Google Calendar routing (#3229)", () => {
     expect(routes(title)).toBe(true);
   });
 
-  it.each(["Von Tramp Green Dress", "Nightmare Bimbo H3: Halloween Hash", "Soup H3's Beer Half"])(
+  it.each([
+    "Von Tramp Green Dress",
+    "Nightmare Bimbo H3: Halloween Hash",
+    "Soup H3's Beer Half",
+    "Von Tramp Red Dress Run",
+    "Soup H3 Invihash",
+    "Slopey Seconds Bonus Pizza",
+  ])(
     "drops %s",
     (title) => {
       expect(routes(title)).toBe(false);
