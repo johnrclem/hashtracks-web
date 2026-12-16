@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { matchKennelPatterns, type KennelPattern } from "@/adapters/kennel-patterns";
 import { KENNELS } from "./kennels";
 import { SOURCES } from "./sources";
 
@@ -164,8 +165,8 @@ describe("Hash Rego scraped accounts (docs/kennel-directory-mapping-review.md, R
 
 describe("Burlington H3 Google Calendar routing (#3229)", () => {
   const source = SOURCES.find((s) => s.name === "Burlington H3 Google Calendar");
-  const { kennelPatterns } = source?.config as { kennelPatterns: [string, string][] };
-  const routes = (title: string) => kennelPatterns.some(([p]) => new RegExp(p, "i").test(title));
+  const { kennelPatterns } = source?.config as unknown as { kennelPatterns: KennelPattern[] };
+  const routes = (title: string) => matchKennelPatterns(title, kennelPatterns);
 
   it.each([
     "BTVH3 #830: Just Abby's Virgin Lay",
@@ -175,7 +176,7 @@ describe("Burlington H3 Google Calendar routing (#3229)", () => {
     "Rainblow's Leaf Peepin' Red Dress Run 6.9: TRAINWRECKED",
     "Bonus Pizza Trail",
   ])("keeps %s", (title) => {
-    expect(routes(title)).toBe(true);
+    expect(routes(title)).toEqual(["burlyh3"]);
   });
 
   it.each([
@@ -188,7 +189,7 @@ describe("Burlington H3 Google Calendar routing (#3229)", () => {
   ])(
     "drops %s",
     (title) => {
-      expect(routes(title)).toBe(false);
+      expect(routes(title)).toEqual([]);
     },
   );
 });

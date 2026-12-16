@@ -11,7 +11,7 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 UPDATE "Source"
-SET config = config || '{"kennelPatterns":[["\\bBTVH3\\b|\\bBurlington H3\\b|\\bBTV #\\d+|^(?!.*(?:Von Tramp|Non Tramp|Leaf Peeper|Nightmare Bimbo|Slopey Seconds|Soup H3|Oops All Bars|Bougie)).*\\b(?:Invihash|Red Dress|Bonus Pizza)\\b","burlyh3"]],"readTemplateFields":true}'::jsonb,
+SET config = config || '{"kennelPatterns":[["\\bBTVH3\\b|\\bBurlington H3\\b|\\bBTV #\\d+", "burlyh3"], ["^(?!.*(?:Von Tramp|Non Tramp|Leaf Peeper|Nightmare Bimbo|Slopey Seconds|Soup H3|Oops All Bars|Bougie)).*\\b(?:Invihash|Red Dress|Bonus Pizza)\\b","burlyh3"]],"readTemplateFields":true}'::jsonb,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'mig_20261105_burlyh3_gcal' AND type = 'GOOGLE_CALENDAR'::"SourceType"
   AND config -> 'kennelPatterns' = '[["\\bBTVH3\\b|\\bBurlington H3\\b","burlyh3"]]'::jsonb;
