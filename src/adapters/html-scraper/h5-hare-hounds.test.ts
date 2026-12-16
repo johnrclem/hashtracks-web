@@ -44,6 +44,7 @@ describe("toEvent", () => {
       runNumber: 1868,
       startTime: "11:00",
       hares: "Forking & Chipolatte",
+      description: null,
       location: "The Five Bells",
       locationStreet: "Stanbridge, LU7 9JF",
       locationUrl: "https://streetmap.co.uk/map.srf?x=496362&y=224091",
@@ -53,8 +54,32 @@ describe("toEvent", () => {
 
   it("drops 'Hares Needed' and empty venues; Bank Holiday Monday starts 16:00", () => {
     const blank = { runno: "1880", date: "Mon 31 May 27", hares: "<font color=blue>Hares Needed</font>", town: "", pub: "", postcode: "", maplink: "" };
-    expect(toEvent(blank, URL)).toMatchObject({ date: "2027-05-31", startTime: "16:00", hares: undefined, location: undefined, locationStreet: undefined, locationUrl: undefined });
+    expect(toEvent(blank, URL)).toMatchObject({ date: "2027-05-31", startTime: "16:00", hares: null, location: undefined, locationStreet: undefined, locationUrl: undefined });
   });
+});
+
+describe("toEvent source annotations (#2968)", () => {
+  const row = { runno: "1873", date: "Sun 13 Dec 26", hares: "", town: "", pub: "", postcode: "", maplink: "" };
+
+  it("moves the red-font note of the captured #1873 row into the description", () => {
+    const run = extractRunData(HTML)!.find((r) => r.runno === "1873")!;
+    expect(toEvent(run, URL)).toMatchObject({ hares: "Lulu", description: "Hangover Hash" });
+  });
+
+  it.each([
+    ["<font size=2 color=\'red\'>Gispert Run", "Gispert Run"],
+    ["<font color=red>Gispert Run</font>", "Gispert Run"],
+    ["<font color=blue>Hares Needed</font><font color=red> Red Dress Run</font>", "Red Dress Run"],
+  ])("clears stored hares when only a note names no hare: %s", (hares, description) => {
+    expect(toEvent({ ...row, hares }, URL)).toMatchObject({ hares: null, description });
+  });
+
+  it.each(["The Fletton Brick #", "The Fletton Brick *", "The Fletton Brick */#"])(
+    "drops the not-child/dog-friendly marker from %s",
+    (pub) => {
+      expect(toEvent({ ...row, pub }, URL)?.location).toBe("The Fletton Brick");
+    },
+  );
 });
 
 describe("H5HareHoundsAdapter.fetch", () => {
