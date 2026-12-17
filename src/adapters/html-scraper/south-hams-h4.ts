@@ -1,6 +1,7 @@
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import { withConcurrency } from "@/lib/travel/url";
 import { applyDateWindow, extractUkPostcode, fetchHTMLPage, parse12HourTime } from "../utils";
 
 const KENNEL_TAG = "sh4";
@@ -191,21 +192,14 @@ export class SouthHamsH4Adapter implements SourceAdapter {
 
     // Detail pages carry the hares for past runs as well as upcoming ones
     // (#3064), so enrich every row in the window, a few at a time.
-    const events: RawEventData[] = [];
     let detailFailures = 0;
-    for (let i = 0; i < windowed.events.length; i += DETAIL_CONCURRENCY) {
-      const batch = windowed.events.slice(i, i + DETAIL_CONCURRENCY);
-      const enriched = await Promise.all(
-        batch.map(async (event) => {
-          if (!event.sourceUrl) return event;
-          const detailPage = await fetchHTMLPage(event.sourceUrl);
-          if (detailPage.ok) return applyDetail(event, parseDetailPage(detailPage.$));
-          detailFailures++;
-          return event;
-        }),
-      );
-      events.push(...enriched);
-    }
+    const events = await withConcurrency(windowed.events, DETAIL_CONCURRENCY, async (event) => {
+      if (!event.sourceUrl) return event;
+      const detailPage = await fetchHTMLPage(event.sourceUrl);
+      if (detailPage.ok) return applyDetail(event, parseDetailPage(detailPage.$));
+      detailFailures++;
+      return event;
+    });
     // A run of failures (rate limit, outage) would silently strip every
     // run's hares; say so instead of reporting a clean scrape.
     if (detailFailures > MAX_SILENT_DETAIL_FAILURES) {
