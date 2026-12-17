@@ -95,6 +95,24 @@ describe("parseSWH3Title", () => {
 });
 
 describe("parseSWH3Body", () => {
+  it("ignores the Next Week's Hare line (#3523)", () => {
+    const html = `
+      <p><strong>Time:</strong> Meet at 2:00 for a 2:30 start</p>
+      <p><strong>Where:</strong> 100 Main St, Raleigh, NC 27601</p>
+      <p><strong>Next Week's Hare:</strong> Some Hasher on Sunday, Dec. 20</p>
+    `;
+    expect(parseSWH3Body(html).hares).toBeUndefined();
+    expect(parseSWH3Body(html.replace("Next Week's Hare", "Next Week’s Hare")).hares).toBeUndefined();
+  });
+
+  it("keeps the trail's own Hares line next to a Next Week's Hare line", () => {
+    const html = `
+      <p><strong>Hares:</strong> Comfort and Tight Lips</p>
+      <p><strong>Next Week's Hare:</strong> Some Hasher</p>
+    `;
+    expect(parseSWH3Body(html).hares).toBe("Comfort and Tight Lips");
+  });
+
   it("extracts fields from <strong> labeled pattern", () => {
     const html = `
       <p class="wp-block-paragraph"><strong>What's da Word?</strong> Durham Trail with Creek Week Prelube!</p>

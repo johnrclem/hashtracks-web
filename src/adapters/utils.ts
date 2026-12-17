@@ -798,7 +798,8 @@ export const HARE_BOILERPLATE_RE = /\s*\b(?:WHAT TIME|WHAT TO WEAR|WHERE|Locatio
  * placeholder recruitment events out of ingestion. See #755, #758, #759.
  */
 export const CTA_EMBEDDED_PATTERNS = [
-  /\bhares?\s+(?:needed|wanted|required|volunteer\w*)\b/i,
+  // #3747 Flour City: "… - Co-Hare Needed" has a hare already; it asks only for a second one.
+  /\b(?<!\bco-?)hares?\s+(?:needed|wanted|required|volunteer\w*)\b/i,
   /\bneed(?:ed)?\s+(?:a\s+)?hares?\b/i,
   /\blooking\s+for\s+(?:a\s+)?hares?\b/i,
   // RVA's hare-wanted placeholder (#1549). Kennel uses "CLAIM THIS TRAIL"
@@ -971,7 +972,8 @@ export function hasPlaceholderRunNumber(text: string | undefined): boolean {
 // `hares?\s+needed` / `needs?\s+(?:a\s+)?hares?` branches share the same
 // `[\s\S]*` tail so they're folded into a single anchored regex via
 // alternation and a single tail.
-const PLACEHOLDER_TBD_RE = /^(?:venue[\s-]+)?(?:tb[dac]|t\.b\.[dac]\.?)$/i;
+// #3752 Flour City: "TDB", a typo for TBD.
+const PLACEHOLDER_TBD_RE = /^(?:venue[\s-]+)?(?:tb[dac]|tdb|t\.b\.[dac]\.?)$/i;
 const PLACEHOLDER_OTHER_RE =
   /^(?:n\/a|none|null|needed|required|registration|sign[\s\-_]*up!?|volunteer|vacant|\?{1,3})$/i;
 // "Hare(s) required(!?)" / "Hare(s) wanted" added in WS6 (#1521/#1523) —

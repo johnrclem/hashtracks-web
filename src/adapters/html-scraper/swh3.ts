@@ -175,8 +175,9 @@ export function parseSWH3Body(html: string): {
     if (isPlaceholder(location)) location = undefined;
   }
 
-  // Hares / Hare(s) / The Hares
-  const haresMatch = text.match(new RegExp(`(?:The\\s+)?Hares?(?:\\(s\\))?\\s*:\\s*(.+?)${stop}`, "i"));
+  // Hares / Hare(s) / The Hares — but not "Next Week's Hare:", which names
+  // the following trail's hare (#3523).
+  const haresMatch = text.match(new RegExp(`(?<!Next Week[’']?s\\s)(?:The\\s+)?Hares?(?:\\(s\\))?\\s*:\\s*(.+?)${stop}`, "i"));
   let hares = haresMatch ? haresMatch[1].trim() : undefined;
   if (hares && isPlaceholder(hares)) hares = undefined;
 

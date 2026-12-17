@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
-import { parseDate, inferStartTime, parseCSV, buildEventFromSheetRow, parseSheetStartTimeCell, GoogleSheetsAdapter, normalizeGroupFilter, tokenizeGroupCell, cellMatchesFilter, extractEventLabelFromCell } from "./adapter";
+import { parseDate, inferStartTime, parseCSV, buildEventFromSheetRow, parseSheetStartTimeCell, GoogleSheetsAdapter, normalizeGroupFilter, tokenizeGroupCell, cellMatchesFilter, extractEventLabelFromCell, dropRepeatedRunNumbers } from "./adapter";
 import type { GoogleSheetsConfig } from "./adapter";
+import type { RawEventData } from "../types";
 
 // Mock safeFetch
 vi.mock("@/adapters/safe-fetch", () => ({
@@ -261,6 +262,51 @@ describe("parseCSV", () => {
 
 // ── buildEventFromSheetRow (placeholder stripping + defaultTitle) ──
 // Note: PLACEHOLDER_PATTERN tests moved to src/adapters/utils.test.ts (isPlaceholder/stripPlaceholder)
+
+describe("Fort Collins columns: trail type, hash cash, theme (#3762, #3779)", () => {
+  // 2026 tab: Date | Trail Number | Hare(s) | Co-Hare Needed | Location | Trail Type | Special Event? | Terrain | Hash Cash | Special Notes
+  const config = {
+    sheetId: "fch3",
+    columns: { date: 0, runNumber: 1, title: 1, hares: 2, location: 4, description: 9, trailType: 5, theme: 6, cost: 8 },
+    kennelTagRules: { default: "fch3-co" },
+  } as GoogleSheetsConfig;
+  const build = (row: string[]) => buildEventFromSheetRow(row, config, "https://example.com", "2026-10-31")!;
+
+  it("reads the 10/31 row: theme as title, trail type, no hash cash", () => {
+    const ev = build(["10/31/26", "314", "CP", "", "Centerra-Loveland", "A-B", "Halloween ", "", "", "Costumes!"]);
+    expect(ev).toMatchObject({ runNumber: 314, title: "Halloween", trailType: "A-B", cost: null });
+  });
+
+  it.each([
+    ["no.", "A-A prime ", "7", "A-A prime", "$7"],
+    ["no, god no. ", "Expect shots", "$7", null, "$7"],
+    ["Yes.", "611 South Loomis", "", null, null],
+  ])("ignores the yes/no answer %j", (theme, type, cash, trailType, cost) => {
+    const ev = build(["5/16/26", "308", "Squeeze", "", "Laporte", type, theme, "", cash, ""]);
+    expect(ev.title).toBeUndefined();
+    expect(ev.trailType).toBe(trailType);
+    expect(ev.cost).toBe(cost);
+  });
+
+  it("keeps a named row's own title over its theme", () => {
+    expect(build(["6/13/26", "Float day", "Consolation prize", "", "Windsor", "float", "Annual unofficial hash float", "", "", ""]).title).toBe("Float day");
+  });
+
+  it("leaves the keys out when the columns are not configured", () => {
+    const ev = buildEventFromSheetRow(["10/31/26", "314", "CP"], { ...config, columns: { date: 0, runNumber: 1, hares: 2 } }, "u", "2026-10-31")!;
+    expect("trailType" in ev).toBe(false);
+    expect("cost" in ev).toBe(false);
+  });
+});
+
+describe("dropRepeatedRunNumbers (#3035)", () => {
+  it("clears a run number an earlier-dated row of the same kennel already has", () => {
+    const ev = (date: string, runNumber: number, kennel = "zh4") => ({ date, runNumber, kennelTags: [kennel] }) as RawEventData;
+    const events = [ev("2027-01-02", 2512), ev("2026-09-19", 2512), ev("2027-01-16", 2513), ev("2026-10-03", 2513), ev("2026-12-19", 2519), ev("2027-01-02", 2512, "other")];
+    dropRepeatedRunNumbers(events);
+    expect(events.map((e) => e.runNumber)).toEqual([undefined, 2512, undefined, 2513, 2519, 2512]);
+  });
+});
 
 describe("buildEventFromSheetRow", () => {
   const baseConfig = {

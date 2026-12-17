@@ -88,6 +88,34 @@ describe("extractTemplateFields: Type", () => {
   });
 });
 
+describe("extractTemplateFields: Trail and Dog friendly lines (#3710, #3780)", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["TRAIL: A to A", { trailType: "A to A" }],
+    ["Trail: A - B!!! This means trail ends not near where we are starting!", { trailType: "A - B" }],
+    ["Trail: 3-3.5mi R#nner, 2-2.5mi W@lker", {}],
+    ["Trail Type: AtoA/AtoB/AtoA'/AtoZ", { trailType: null }],
+    ["Trail Type: A to A", { trailType: "A to A" }],
+    ["Dog friendly: Yes", { dogFriendly: true }],
+    ["DOG FRIENDLY: yes", { dogFriendly: true }],
+    ["Dog friendly: No", { dogFriendly: false }],
+    ["Dog friendly: kind of", { dogFriendly: null }],
+    ["Dog Friendly: Yes/No/Trail Only", { dogFriendly: null }],
+    ["Dog friendly:", { dogFriendly: null }],
+  ])("%j", (line, expected) => {
+    expect(readLine(line)).toEqual(expected);
+  });
+
+  it("reads Fort Collins #307's template", () => {
+    expect(extractTemplateFields("TRAIL: A to A\nLENGTH: 4ish miles or less possibly how lost you wanks get\nDOG FRIENDLY: yes\nSTROLLER FRIENDLY: God no. Sorry folks!")).toEqual({
+      trailType: "A to A",
+      trailLengthText: "4ish miles or less possibly how lost you wanks get",
+      trailLengthMinMiles: 4,
+      trailLengthMaxMiles: 4,
+      dogFriendly: true,
+    });
+  });
+});
+
 describe("extractTemplateFields: Length", () => {
   const bundle = (text: string | null, min: number | null, max: number | null) => ({
     trailLengthText: text,

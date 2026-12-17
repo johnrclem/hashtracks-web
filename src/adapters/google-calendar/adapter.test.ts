@@ -4089,6 +4089,35 @@ describe("buildRawEventFromGCalItem — parenthetical hare extraction", () => {
     expect(event!.hares).toBeUndefined();
   });
 
+  // #3579 / #3707: a sentence ending in brackets and a whole-title acronym's expansion stay
+  // in the title; a Title Case name after a longer title is still a hare.
+  it.each<[string, string, string | undefined]>([
+    ["AH3 #2308 BQ is legal (in some states & territories)", "AH3 #2308 BQ is legal (in some states & territories)", undefined],
+    ["DOM (Drinking on Monday)", "DOM (Drinking on Monday)", undefined],
+    ["Trail JB (Just Bob)", "Trail JB", "Just Bob"],
+    ["Beer Mile (Into the Woods)", "Beer Mile", "Into the Woods"],
+  ])("(#3579/#3707) %j", (summary, title, hares) => {
+    const event = buildRawEventFromGCalItem(
+      { summary, start: { dateTime: "2026-12-20T14:00:00-06:00" }, status: "confirmed" },
+      { defaultKennelTag: "TEST" },
+    );
+    expect(event!.title).toBe(title);
+    expect(event!.hares).toBe(hares);
+  });
+
+  // #3747 Flour City: a run asking for a co-hare already has a hare; it is not a placeholder.
+  it("(#3747) keeps a run whose title asks for a co-hare", () => {
+    const event = buildRawEventFromGCalItem(
+      { summary: "Figging Trail: VIRGIN LAY - Co-Hare Needed", start: { dateTime: "2026-11-08T14:10:00-05:00" }, status: "confirmed" },
+      { defaultKennelTag: "flour-city" },
+    );
+    expect(event).not.toBeNull();
+    expect(buildRawEventFromGCalItem(
+      { summary: "FCH3 Hare needed", start: { dateTime: "2027-01-10T11:00:00-05:00" }, status: "confirmed" },
+      { kennelPatterns: [["^XYZ", "x"]], defaultKennelTag: "flour-city" },
+    )).toBeNull();
+  });
+
   // Acronym + status-word parentheticals never extract as hares.
   it.each<[string, string]>([
     ["trail distance acronym", "Tropical Trail (5K)"],
@@ -5031,8 +5060,16 @@ describe("extractCostFromDescription (#774)", () => {
     // #861 BDH3 uses "How much: $6" phrasing — add to label alternation.
     ["How much: $6 (BDH3 #861)", "How much: $6", "$6"],
     ["How much: bare integer gets $ prefix", "How much: 7", "$7"],
+    ["#3749 prose 'Hash cash is $10.'", "There will be snacks. Hash cash is $10. Bring a vessel!", "$10"],
   ])("%s", (_label, desc, expected) => {
     expect(extractCostFromDescription(desc)).toBe(expected);
+  });
+
+  it.each([
+    ["a price range", "Hash cash is $1.69 - $2.00 and bring money"],
+    ["a per-head formula", "Hash cash is $107/(total number of people - 2)"],
+  ])("leaves out prose hash cash with %s", (_label, desc) => {
+    expect(extractCostFromDescription(desc)).toBeUndefined();
   });
 
   it("returns undefined when no cost label present", () => {
