@@ -838,9 +838,9 @@ function resolveCost(row: string[], config: GoogleSheetsConfig): string | null |
 
 /** "7", "10", "7.50": 1–3 digits, optionally a dot and 2 digits. */
 function isPlainAmount(text: string): boolean {
-  const [whole, cents, ...rest] = text.split(".");
-  if (rest.length > 0 || !/^\d{1,3}$/.test(whole)) return false;
-  return cents === undefined || /^\d{2}$/.test(cents);
+  const parts = text.split(".");
+  if (parts.length > 2 || !/^\d{1,3}$/.test(parts[0])) return false;
+  return parts.length === 1 || /^\d{2}$/.test(parts[1]);
 }
 
 /** A theme title for a row (see `columns.theme`). */
