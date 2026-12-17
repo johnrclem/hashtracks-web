@@ -1035,7 +1035,7 @@ export function parseDashedTrailSummary(
   if (parts.length < 2) return null;
   const isSpecial = EMOJI_RE.test(parts[0]);
   const hareIndex = namesVenue(parts[0], location) ? 1 : 0;
-  const hares = isSpecial ? parts.at(-1) : parts[hareIndex];
+  const hares = isSpecial ? parts.at(-1) : parts.at(hareIndex);
   const title = isSpecial ? parts[0].split(EMOJI_RE).map((p) => p.trim()).find(Boolean) : undefined;
   return { title, hares: hares && !isPlaceholder(hares) ? hares : undefined };
 }

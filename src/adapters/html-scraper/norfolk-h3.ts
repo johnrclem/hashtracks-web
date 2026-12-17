@@ -152,13 +152,13 @@ export function parseNorfolkDate(text: string): {
   // Lookbehind handles merged text like "11amBelated" where \b would fail.
   // The minutes may follow a dot ("11.30am", #3577), which must not leave
   // "30am" to be read on its own.
-  const timeMatch = /(?<![\w.])(\d{1,2}(?:[:.]\d{2})?\s*[ap]m)/i.exec(text);
+  const timeMatch = /(?<![\w.])(\d{1,2}(?:[:.]\d{2})?\s?[ap]m)/i.exec(text);
   let startTime: string | undefined;
   if (timeMatch) {
     const rawTime = timeMatch[1].trim().replace(".", ":");
     // Normalize to "H:MM am/pm" format for parse12HourTime
     // (an hour alone gets ":00"; "11:30am" already has its minutes).
-    const normalized = rawTime.replace(/^(\d{1,2})\s*([ap]m)$/i, "$1:00 $2");
+    const normalized = rawTime.replace(/^(\d{1,2})\s?([ap]m)$/i, "$1:00 $2");
     startTime = parse12HourTime(normalized);
   }
 
