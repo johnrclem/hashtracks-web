@@ -832,9 +832,10 @@ function resolveCost(row: string[], config: GoogleSheetsConfig): string | null |
   const value = stripPlaceholder(row[idx]);
   if (!value) return null;
   // Only a plain amount ("7", "$7"): the column also holds chat ("5 is fine", "put 5 on it").
-  const amount = /^\$?\s*(\d{1,3}(?:\.\d{2})?)$/.exec(value);
-  return amount ? `$${amount[1]}` : null;
+  const amount = value.startsWith("$") ? value.slice(1).trim() : value;
+  return PLAIN_AMOUNT_RE.test(amount) ? `$${amount}` : null;
 }
+const PLAIN_AMOUNT_RE = /^\d{1,3}(?:\.\d{2})?$/;
 
 /** A theme title for a row (see `columns.theme`). */
 function resolveTheme(row: string[], config: GoogleSheetsConfig): string | undefined {
