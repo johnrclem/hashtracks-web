@@ -8,16 +8,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { getLabelForUrl } from "@/lib/format";
+import { buildSourceLinks } from "./source-links";
 
 interface SourcesDropdownProps {
   sourceUrl: string | null;
   eventLinks: { id: string; url: string; label: string }[];
-}
-
-/** Only allow http/https URLs to prevent javascript: XSS. */
-function isSafeUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url);
 }
 
 /**
@@ -26,19 +21,7 @@ function isSafeUrl(url: string): boolean {
  * button when there is exactly one source.
  */
 export function SourcesDropdown({ sourceUrl, eventLinks }: SourcesDropdownProps) {
-  const sources: { url: string; label: string }[] = [];
-  const seenUrls = new Set<string>();
-
-  if (sourceUrl && isSafeUrl(sourceUrl)) {
-    sources.push({ url: sourceUrl, label: getLabelForUrl(sourceUrl) });
-    seenUrls.add(sourceUrl);
-  }
-  for (const link of eventLinks) {
-    if (isSafeUrl(link.url) && !seenUrls.has(link.url)) {
-      sources.push({ url: link.url, label: getLabelForUrl(link.url, link.label) });
-      seenUrls.add(link.url);
-    }
-  }
+  const sources = buildSourceLinks(sourceUrl, eventLinks);
 
   if (sources.length === 0) return null;
 

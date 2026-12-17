@@ -10,7 +10,7 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip";
-import { formatTimeRange, formatDateLong, formatDateRange, getLabelForUrl, stripMarkdown, stripUrlsFromText } from "@/lib/format";
+import { formatTimeRange, formatDateLong, formatDateRange, stripMarkdown, stripUrlsFromText } from "@/lib/format";
 import { getFullLocationDisplay, SCHEDULE_ONLY_TITLE } from "@/lib/event-display";
 import type { HarelineEvent } from "./EventCard";
 import { computeDisplayTime } from "./EventCard";
@@ -23,6 +23,7 @@ import type { AttendanceData } from "@/components/logbook/CheckInButton";
 import { CalendarExportButton } from "./CalendarExportButton";
 import { ShareButton } from "@/components/shared/ShareButton";
 import { EventLocationMap } from "./EventLocationMap";
+import { buildSourceLinks } from "./source-links";
 import { getRegionColor } from "@/lib/region";
 
 /**
@@ -360,17 +361,10 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
           url={`/hareline/${event.id}`}
           title={`${event.kennel?.shortName ?? "Hash"} — ${headingDateStr}`}
         />
-        {event.sourceUrl && (
-          <Button variant="outline" size="sm" asChild>
-            <a href={event.sourceUrl} target="_blank" rel="noopener noreferrer">
-              {getLabelForUrl(event.sourceUrl)}
-            </a>
-          </Button>
-        )}
-        {event.eventLinks?.map((link) => (
-          <Button key={link.id} variant="outline" size="sm" asChild>
+        {buildSourceLinks(event.sourceUrl, event.eventLinks).map((link) => (
+          <Button key={link.url} variant="outline" size="sm" asChild>
             <a href={link.url} target="_blank" rel="noopener noreferrer">
-              {getLabelForUrl(link.url, link.label)}
+              {link.label}
             </a>
           </Button>
         ))}
