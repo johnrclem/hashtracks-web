@@ -42,22 +42,27 @@ function splitWhat3words(cell: string): { venue: string; w3w?: string } {
   return { venue, w3w: w3w || undefined };
 }
 
-/** A theme suffix names a run: "Mince Pie Run", "Red Dress Hash", "Brown Gin Trail". */
-const THEME_SUFFIX_RE = /\b(?:run|hash|trail)$/i;
+/**
+ * A theme names a run or hash: "Mince Pie Run", "Red Dress Hash". "Trail" is
+ * left out: local place names end in it (Drake's Trail, Granite Way Trail).
+ */
+const THEME_SUFFIX_RE = /\b(?:run|hash)$/i;
 
 /**
  * Split a `venue - theme` cell ("Morwhellam Quay - Mince Pie Run") into venue
- * and title (#3080). Only a suffix that names a run, hash or trail counts as a
- * theme, so dashed place names ("Shaugh Bridge - Dewerstone Car Park") stay
- * whole. Exported for unit testing.
+ * and title (#3080). The title is the last ` - ` segment that names a run or
+ * hash; anything after it ("- Fancy Dress") stays with the title. Dashed place
+ * names ("Shaugh Bridge - Dewerstone Car Park") stay whole. Exported for tests.
  */
 export function splitVenueTheme(cell: string): { venue: string; title?: string } {
-  const idx = cell.lastIndexOf(" - ");
-  if (idx === -1) return { venue: cell };
-  const venue = cell.slice(0, idx).trim();
-  const title = cell.slice(idx + 3).trim();
-  if (!venue || !THEME_SUFFIX_RE.test(title)) return { venue: cell };
-  return { venue, title };
+  const parts = cell.split(" - ");
+  for (let i = parts.length - 1; i > 0; i--) {
+    if (!THEME_SUFFIX_RE.test(parts[i].trim())) continue;
+    const venue = parts.slice(0, i).join(" - ").trim();
+    if (!venue) break;
+    return { venue, title: parts.slice(i).join(" - ").trim() };
+  }
+  return { venue: cell };
 }
 
 function placeholderToUndefined(value: string | undefined): string | undefined {

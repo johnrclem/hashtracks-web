@@ -75,14 +75,21 @@ describe("Tamar Valley H3 homepage", () => {
     });
   });
 
-  it("splits only a theme that names a run, hash or trail (#3080)", () => {
+  it("splits only a theme that names a run or hash (#3080)", () => {
     expect(splitVenueTheme("Morwhellam Quay - Mince Pie Run")).toEqual({ venue: "Morwhellam Quay", title: "Mince Pie Run" });
     expect(splitVenueTheme("Tavistock - Red Dress Hash")).toEqual({ venue: "Tavistock", title: "Red Dress Hash" });
     // A dashed place name stays a venue.
     expect(splitVenueTheme("Shaugh Bridge - Dewerstone Car Park")).toEqual({ venue: "Shaugh Bridge - Dewerstone Car Park" });
     expect(splitVenueTheme("Denham Woods Car Park")).toEqual({ venue: "Denham Woods Car Park" });
-    // No hyphen-without-spaces split ("Run-Down Lane" is a place).
+    // A named trail is a place, not a theme.
+    expect(splitVenueTheme("Horrabridge - Drake's Trail")).toEqual({ venue: "Horrabridge - Drake's Trail" });
+    // Only " - " with spaces separates; a hyphenated name stays whole.
     expect(splitVenueTheme("Bere Alston-Run")).toEqual({ venue: "Bere Alston-Run" });
+    // A note after the theme stays with the title.
+    expect(splitVenueTheme("Morwhellam Quay - Mince Pie Run - Fancy Dress")).toEqual({
+      venue: "Morwhellam Quay",
+      title: "Mince Pie Run - Fancy Dress",
+    });
   });
 
   it("returns null when the next-run block is missing", () => {
