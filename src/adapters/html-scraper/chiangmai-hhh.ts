@@ -1,204 +1,186 @@
+import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
-import { hasAnyErrors } from "../types";
-import {
-  applyDateWindow,
-  chronoParseDate,
-  decodeEntities,
-  fetchHTMLPage,
-  normalizeHaresField,
-  stripHtmlTags,
-} from "../utils";
+import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import { applyDateWindow, fetchHTMLPage, isoDate } from "../utils";
 
 /**
  * Chiang Mai Hash House Harriers shared adapter.
  *
- * chiangmaihhh.com is a WordPress site hosting 5 separate hareline pages:
- *   /ch3-hareline/  → CH3 (Monday, men only)
- *   /ch4-hareline/  → CH4 (Thursday)
- *   /cgh3-hareline/ → CGH3 (Biweekly Monday, men only)
- *   /csh3-hareline/ → CSH3 (Saturday)
- *   /cbh3-hareline/ → CBH3 (Monthly, last Sunday, women)
+ * In Dec 2026 the old chiangmaihhh.com WordPress harelines started redirecting
+ * to chiangmaih3.com, a PHP site with one hareline page per kennel, picked by
+ * `hid`:
+ *   hareline.php?hid=2 → CH3  (Monday)
+ *   hareline.php?hid=1 → CSH3 (Saturday)
+ *   hareline.php?hid=3 → CBH3 (monthly Sunday, women)
+ * CH4 and CGH3 have no hareline page on the new site (CH4 links to a finance
+ * spreadsheet), so their sources are disabled.
  *
- * Each page has `<br>`-delimited text lines inside `.entry-content`:
- *   "Monday 6th April CH3 Run # 1631 Suckit"
- *   "Thursday 2 April – CH4 Run # 1098 – ABB & Anal Vice"
- *   "Saturday April 4 – CSH3 – Run #1805 – Head Hacker"
+ * Each page is a `table.mytable` with Date / Nr / Hare / CoHare columns:
+ *   <tr><td>Sat 02-Jan</td><td>1846</td><td>Graven Image</td><td>No CoHare</td>
+ * Dates carry no year. The page takes a `date1`/`date2` window (default: this
+ * month and the next two), so the adapter sends its own window and walks the
+ * rows (sorted by date) from date1's year, moving to the next year whenever
+ * the month goes backwards. The printed weekday must match the computed date.
  *
- * IMPORTANT: chiangmaihhh.com is HTTP-only. HTTPS fails.
- *
- * The source config specifies which hareline page to scrape:
- *   { "harelinePath": "/ch3-hareline/", "kennelTag": "ch3-cm" }
+ * The site is HTTP-only.
  */
 
-/** Default kennel tag to hareline path mapping. */
-const HARELINE_PAGES: Record<string, { path: string; kennelTag: string; defaultTime: string }> = {
-  ch3: { path: "/ch3-hareline/", kennelTag: "ch3-cm", defaultTime: "17:00" },
-  ch4: { path: "/ch4-hareline/", kennelTag: "ch4-cm", defaultTime: "17:00" },
-  cgh3: { path: "/cgh3-hareline/", kennelTag: "cgh3", defaultTime: "17:00" },
-  csh3: { path: "/csh3-hareline/", kennelTag: "csh3", defaultTime: "17:00" },
-  cbh3: { path: "/cbh3-hareline/", kennelTag: "cbh3-cm", defaultTime: "17:00" },
+/** harelineKey (Source.config) → the site's `hid` and the kennel it feeds. */
+const HARELINE_PAGES: Record<string, { hid: string; kennelTag: string; defaultTime: string }> = {
+  ch3: { hid: "2", kennelTag: "ch3-cm", defaultTime: "17:00" },
+  csh3: { hid: "1", kennelTag: "csh3", defaultTime: "17:00" },
+  cbh3: { hid: "3", kennelTag: "cbh3-cm", defaultTime: "17:00" },
 };
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const DATE_CELL_RE = /^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})$/;
+const HARELINE_FORM_RE = /action=["']?hareline\.php["']?\s*>((?:\s*<input[^>]*>)+)/i;
+const HID_INPUT_RE = /name=["']?hid["']?\s+value=["']?(\d+)/i;
+const NO_HARE_RE = /^(?:No\s+(?:Co-?)?Hare|Hare\s+Needed|TBA|TBD|\?+|-+)$/i;
+
+export interface ChiangMaiHarelineParse {
+  events: RawEventData[];
+  errors: string[];
+  rowsFound: number;
+}
+
+function hareCell(text: string): string | undefined {
+  const cleaned = text.replaceAll(/\s+/g, " ").trim();
+  return cleaned && !NO_HARE_RE.test(cleaned) ? cleaned : undefined;
+}
+
 /**
- * Parse a single hareline line.
+ * Parse a chiangmaih3.com hareline page.
  *
- * Patterns:
- *   "Monday 6th April CH3  Run # 1631 Suckit"
- *   "Thursday 2 April – CH4 Run # 1098 –  ABB & Anal Vice"
- *   "Saturday April 4 – CSH3 – Run #1805 – Head Hacker"
- *   "Sunday 26 April – CBH3 – Run # 281 – Misfortune and Bare Bum"
- *
- * Exported for unit testing.
+ * `windowStart` is the `date1` the page was fetched with (YYYY-MM-DD); the
+ * first row's year comes from it. `hid` must match the hareline form's
+ * hidden input, so a redirect to the home page or another kennel's page
+ * fails loudly instead of parsing as zero runs. Exported for unit testing.
  */
-export function parseChiangMaiLine(
-  line: string,
-  kennelTag: string,
-  sourceUrl: string,
-  referenceYear?: number,
-): RawEventData | null {
-  const cleaned = decodeEntities(line).replace(/\u2013|\u2014/g, "-").trim();
-  if (!cleaned) return null;
+export function parseChiangMaiHareline(
+  html: string,
+  opts: { hid: string; kennelTag: string; sourceUrl: string; windowStart: string; defaultTime: string },
+): ChiangMaiHarelineParse {
+  const $ = cheerio.load(html);
+  const errors: string[] = [];
 
-  // Must contain "Run" and a proper number — skip placeholders like "16xx"
-  const runMatch = /Run\s*#?\s*(\d+[a-z]*)/i.exec(cleaned);
-  if (!runMatch) return null;
-
-  // Skip placeholders like "16xx" (digits followed by letters)
-  if (/[a-z]/i.test(runMatch[1])) return null;
-
-  const runNumberRaw = Number.parseInt(runMatch[1], 10);
-  const runNumber = Number.isNaN(runNumberRaw) ? undefined : runNumberRaw;
-
-  // Text after the run number is the hare list. CGH3 pages prefix the name
-  // with a "Hare." label (e.g. "Hare. HRA") — strip it so only the name
-  // survives. We deliberately leave `title` undefined so merge.ts synthesizes
-  // a "{kennel.displayName} Trail #{N}" default — putting the hare name into
-  // `title` (the previous behavior) caused #1058: hare names showed up as
-  // event titles in Hareline cards.
-  let hares: string | undefined;
-  const afterRun = cleaned.slice(runMatch.index + runMatch[0].length);
-  const harePart = afterRun
-    .replace(/^\s*[-–—]\s*/, "")
-    .replace(/^Hares?\s*[.:]\s*/i, "")
-    .trim();
-  if (harePart && !/^HARE NEEDED$/i.test(harePart) && !/^\?+$/.test(harePart)) {
-    // Strip a stray "HARE " label a setter typed before the names (#2082, run
-    // #1108: "HARE Anal Vice & ABB"). Done AFTER the HARE-NEEDED guard so the
-    // CTA row "HARE NEEDED" isn't reduced to "NEEDED" and emitted as a hare.
-    hares = normalizeHaresField(harePart.replace(/^HARE\s+/i, ""));
+  // The page nests its <form> inside a <table>, so the HTML parser detaches the
+  // inputs from it; read the hareline form's hidden `hid` from the raw markup.
+  const formInputs = HARELINE_FORM_RE.exec(html)?.[1] ?? "";
+  const echoedHid = HID_INPUT_RE.exec(formInputs)?.[1];
+  const table = $("table.mytable").first();
+  const header = table.find("tr").first().find("td").map((_, td) => $(td).text().trim()).get();
+  if (echoedHid !== opts.hid || header.join("|") !== "Date|Nr|Hare|CoHare") {
+    errors.push(
+      `ChiangMai hid=${opts.hid}: hareline table not found (page hid=${echoedHid ?? "none"}, header="${header.join("|")}")`,
+    );
+    return { events: [], errors, rowsFound: 0 };
   }
 
-  const beforeRun = cleaned.slice(0, runMatch.index).trim();
-  // Strip kennel tags then normalize "Month DD" → "DD Month" — chrono's en-GB
-  // parser drops the month entirely on the "Saturday April 25" shape and
-  // returns the next Saturday, ignoring the date.
-  const dateText = beforeRun
-    .replaceAll(/\b(?:CH[34]|C[SGB]H3|CDH3|CFMH3)\b/gi, "")
-    .replaceAll(/[-–—]+/g, " ")
-    .replaceAll(
-      /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi,
-      "$2 $1",
-    )
-    .trim();
+  let year = Number.parseInt(opts.windowStart.slice(0, 4), 10);
+  let prevMonth = Number.parseInt(opts.windowStart.slice(5, 7), 10);
+  const events: RawEventData[] = [];
+  const rows = table.find("tr").slice(1);
 
-  // forwardDate is essential when we have a reference year: without it,
-  // chrono picks the calendar-closest match and silently rolls late-year
-  // events back to the prior year (mid-year is equidistant from a Jan 1
-  // reference and chrono favors past dates).
-  const refDate = referenceYear ? new Date(Date.UTC(referenceYear, 0, 1)) : undefined;
-  const date = chronoParseDate(dateText, "en-GB", refDate, {
-    forwardDate: referenceYear !== undefined,
+  rows.each((i, tr) => {
+    const cells = $(tr).find("td").map((_, td) => $(td).text()).get();
+    const dateText = (cells[0] ?? "").trim();
+    const m = DATE_CELL_RE.exec(dateText);
+    const month = m ? MONTHS.indexOf(m[3].toLowerCase()) + 1 : 0;
+    if (!m || month === 0) {
+      errors.push(`ChiangMai hid=${opts.hid}: row ${i + 1} has an unreadable date "${dateText}"`);
+      return;
+    }
+    if (month < prevMonth) year++;
+    prevMonth = month;
+
+    const date = isoDate(year, month, Number.parseInt(m[2], 10));
+    const weekday = date ? new Date(`${date}T12:00:00Z`).getUTCDay() : -1;
+    if (!date || WEEKDAYS[weekday] !== m[1].toLowerCase()) {
+      errors.push(
+        `ChiangMai hid=${opts.hid}: row ${i + 1} "${dateText}" is not a ${m[1]} in ${year}; year inference is off`,
+      );
+      return;
+    }
+
+    const runText = (cells[1] ?? "").trim();
+    const runNumber = /^\d+$/.test(runText) ? Number.parseInt(runText, 10) : undefined;
+    const hares = [hareCell(cells[2] ?? ""), hareCell(cells[3] ?? "")].filter(Boolean).join(" & ");
+
+    // `title` stays unset so merge synthesizes "<Kennel> Trail #N" (#1058).
+    events.push({
+      date,
+      kennelTags: [opts.kennelTag],
+      runNumber,
+      hares: hares || undefined,
+      startTime: opts.defaultTime,
+      sourceUrl: opts.sourceUrl,
+    });
   });
-  if (!date) return null;
 
-  return {
-    date,
-    kennelTags: [kennelTag],    runNumber,
-    hares,
-    sourceUrl,
-  };
+  return { events, errors, rowsFound: rows.length };
+}
+
+/** YYYY-MM-DD of a UTC date. */
+function ymd(d: Date): string {
+  return d.toISOString().slice(0, 10);
 }
 
 export class ChiangMaiHHHAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
-  async fetch(
-    source: Source,
-    options?: { days?: number },
-  ): Promise<ScrapeResult> {
+  async fetch(source: Source, options?: { days?: number }): Promise<ScrapeResult> {
     const config = (source.config ?? {}) as Record<string, unknown>;
     const harelineKey = (config.harelineKey as string) ?? "ch3";
     const pageConfig = HARELINE_PAGES[harelineKey];
-
     if (!pageConfig) {
-      return {
-        events: [],
-        errors: [`ChiangMaiHHH: unknown harelineKey "${harelineKey}"`],
-      };
+      return { events: [], errors: [`ChiangMaiHHH: no hareline page for harelineKey "${harelineKey}"`] };
     }
 
-    // IMPORTANT: chiangmaihhh.com is HTTP-only — HTTPS fails
-    const baseUrl = source.url || `http://www.chiangmaihhh.com${pageConfig.path}`;
-    const { kennelTag, defaultTime } = pageConfig;
+    // Window: from the first of this month (the site's own default start)
+    // through today + days. Earlier months are left alone: the source is
+    // upcomingOnly and its history isn't what this scrape is for.
+    const days = options?.days ?? source.scrapeDays ?? 365;
+    const now = new Date();
+    const windowStart = ymd(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+    // Capped below a year past windowStart: rows carry no year, so each
+    // day-month may appear only once in the window.
+    const yearCap = Date.UTC(now.getUTCFullYear() + 1, now.getUTCMonth(), 0);
+    const windowEnd = ymd(new Date(Math.min(now.getTime() + days * 86_400_000, yearCap)));
 
-    const page = await fetchHTMLPage(baseUrl);
+    const url = new URL(source.url);
+    url.searchParams.set("hid", pageConfig.hid);
+    url.searchParams.set("date1", windowStart);
+    url.searchParams.set("date2", windowEnd);
+
+    const page = await fetchHTMLPage(url.toString());
     if (!page.ok) return page.result;
 
-    const { $, structureHash, fetchDurationMs } = page;
-    const events: RawEventData[] = [];
-    const errors: string[] = [];
-    const errorDetails: ErrorDetails = {};
-
-    // Extract text from .entry-content div, split by <br> tags
-    const contentHtml = $(".entry-content").html() ?? "";
-    const text = stripHtmlTags(contentHtml, "\n");
-    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-
-    let linesParsed = 0;
-    let currentYear: number | undefined;
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      // Extract year from month headings like "April 2026" — pass to
-      // parseChiangMaiLine so yearless dates resolve correctly.
-      const yearMatch = /\b(20\d{2})\b/.exec(line);
-      if (/^(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}$/i.test(line)) {
-        if (yearMatch) currentYear = Number.parseInt(yearMatch[1], 10);
-        continue;
-      }
-
-      try {
-        const event = parseChiangMaiLine(line, kennelTag, baseUrl, currentYear);
-        if (event) {
-          events.push({ ...event, startTime: defaultTime });
-        }
-      } catch (err) {
-        errors.push(`Error parsing line ${i}: ${err}`);
-        errorDetails.parse = [
-          ...(errorDetails.parse ?? []),
-          { row: i, section: "hareline", error: String(err), rawText: line.slice(0, 2000) },
-        ];
-      }
-      linesParsed++;
-    }
-
+    const { events, errors, rowsFound } = parseChiangMaiHareline(page.html, {
+      hid: pageConfig.hid,
+      kennelTag: pageConfig.kennelTag,
+      sourceUrl: source.url,
+      windowStart,
+      defaultTime: pageConfig.defaultTime,
+    });
     if (events.length === 0 && errors.length === 0) {
       errors.push(`ChiangMai ${harelineKey}: zero events parsed from hareline`);
     }
 
-    const days = options?.days ?? source.scrapeDays ?? 365;
     return applyDateWindow(
       {
         events,
         errors,
-        structureHash,
-        errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
+        structureHash: page.structureHash,
         diagnosticContext: {
           fetchMethod: "fetchHTMLPage",
           harelineKey,
-          linesFound: linesParsed,
+          windowStart,
+          windowEnd,
+          rowsFound,
           eventsParsed: events.length,
-          fetchDurationMs,
+          fetchDurationMs: page.fetchDurationMs,
         },
       },
       days,

@@ -1,267 +1,211 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ChiangMaiHHHAdapter, parseChiangMaiLine } from "./chiangmai-hhh";
+import { ChiangMaiHHHAdapter, parseChiangMaiHareline } from "./chiangmai-hhh";
 import * as utils from "../utils";
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 
-// chiangmaihhh.com is HTTP-only — HTTPS fails on the live site (see adapter
-// header). The plain http:// URL here is intentional. NOSONAR
-const SOURCE_URL = "http://www.chiangmaihhh.com/ch3-hareline/";
-const CBH3_URL = "http://www.chiangmaihhh.com/cbh3-hareline/"; // NOSONAR
+// chiangmaih3.com is HTTP-only; the plain http:// URLs are intentional. NOSONAR
+const CSH3_URL = "http://www.chiangmaih3.com/hareline.php?hid=1"; // NOSONAR
 
-describe("parseChiangMaiLine", () => {
-  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+// The kennel menu repeats on every page; each menu form carries its own `hid`.
+// The parser must read the hareline form's hid, not one of these.
+const MENU =
+  "<table><tr bgcolor=black><td align=center><form method=get action=routing.php>" +
+  "<input type=hidden name=cid value=><input type=hidden name=uid value=><input type=hidden name=hid value=2>" +
+  "<select name=mnuid class='menuSelect'><option value='58'>Hareline</option></select></form></td></tr></table>";
 
-  it("parses CH3 format: 'Monday 6th April CH3 Run # 1631 Suckit'", () => {
-    const event = parseChiangMaiLine(
-      "Monday 6th April CH3  Run # 1631 Suckit",
-      "ch3-cm",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-04-06");
-    expect(event!.kennelTags[0]).toBe("ch3-cm");
-    expect(event!.runNumber).toBe(1631);
-    expect(event!.hares).toBe("Suckit");
-  });
+function harelinePage(hid: string, rows: string): string {
+  return (
+    `<html><body>${MENU}<center><h2>H A R E&nbsp;&nbsp;&nbsp;L I N E</h2>` +
+    `<table align=center bgcolor=white><form methos=post action=hareline.php>` +
+    `<input type=hidden name=cid value=><input type=hidden name=uid value=><input type=hidden name=hid value=${hid}>` +
+    `<tr><td>From Date:</td><td><input size=6 name=date1 value='2026-12-01'></td></tr>` +
+    `<tr><td><input type=submit value=Re-Load></form></td></tr></table>` +
+    `<style>.mytable { border-collapse: collapse; }</style>` +
+    `<br><table class='mytable'><tr><td><font face='arial' size='3'><b>Date</b></td>` +
+    `<td align=right><font face='arial' size='3'><b>Nr</b></td><td><font face='arial' size='3'><b>Hare</b></td>` +
+    `<td><font face='arial' size='3'><b>CoHare</b></td></tr>${rows}</table></body></html>`
+  );
+}
 
-  it("parses CH4 format with en-dash: 'Thursday 2 April – CH4 Run # 1098 – ABB & Anal Vice'", () => {
-    const event = parseChiangMaiLine(
-      "Thursday 2 April \u2013 CH4 Run # 1098 \u2013  ABB & Anal Vice",
-      "ch4-cm",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-04-02");
-    expect(event!.runNumber).toBe(1098);
-    expect(event!.hares).toContain("ABB");
-  });
+function row(date: string, nr: string, hare: string, coHare: string): string {
+  return (
+    `<tr><td>${date}</td><td>${nr}</td><td><font face='arial' size='3'>${hare}</td>` +
+    `<td><font face='arial' size='3'>${coHare}</td>`
+  );
+}
 
-  it("parses CSH3 format: 'Saturday April 4 – CSH3 – Run #1805 – Head Hacker'", () => {
-    const event = parseChiangMaiLine(
-      "Saturday April 4 \u2013 CSH3 \u2013 Run #1805 \u2013 Head Hacker",
-      "csh3",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-04-04");
-    expect(event!.runNumber).toBe(1805);
-    expect(event!.hares).toBe("Head Hacker");
-  });
+// Rows from the live CSH3 page (hareline.php?hid=1), 17 Dec 2026, default
+// Dec–Feb window. Note the trailing spaces and the Sunday double-header.
+const CSH3_ROWS = [
+  row("Sat 05-Dec", "1842", "Stumbling Dyke", "Deep Throat"),
+  row("Sat 12-Dec", "1843", "Anal Vice ", "Strangely Anal"),
+  row("Sat 26-Dec", "1845", "Bushy Tail", "No CoHare"),
+  row("Sat 02-Jan", "1846", "Graven Image", "No CoHare"),
+  row("Sat 16-Jan", "1848", "Skid Mark", "40 Year Sirgin "),
+  row("Sun 17-Jan", "1849", "40 Year Sirgin ", "Skid Mark"),
+  row("Sat 30-Jan", "1850", "Pigshit", "Big Ugly Fuck "),
+].join("");
 
-  // CSH3's "Day Month DD" form trips chrono when DD ≥ 19 — month gets dropped
-  // and chrono returns the next matching day-of-week.
-  it("parses CSH3 'Day Month DD' form for late-month dates with referenceYear", () => {
-    const apr25 = parseChiangMaiLine(
-      "Saturday April 25 – CSH3 – Run #1809 – Skid Mark and Bushy Tail",
-      "csh3",
-      SOURCE_URL,
-      2026,
-    );
-    expect(apr25!.date).toBe("2026-04-25");
+const OPTS = {
+  hid: "1",
+  kennelTag: "csh3",
+  sourceUrl: CSH3_URL,
+  windowStart: "2026-12-01",
+  defaultTime: "17:00",
+};
 
-    const may23 = parseChiangMaiLine(
-      "Saturday May 23 – CSH3 – Run #1813 – Bed Hopper and Kanisa",
-      "csh3",
-      SOURCE_URL,
-      2026,
-    );
-    expect(may23!.date).toBe("2026-05-23");
-
-    const jun20 = parseChiangMaiLine(
-      "Saturday June 20 – CSH3 – Run #1817 – HARE NEEDED",
-      "csh3",
-      SOURCE_URL,
-      2026,
-    );
-    expect(jun20!.date).toBe("2026-06-20");
-  });
-
-  it("parses CGH3 format: 'Monday 6 April – CGH3 Run #255 – Emma Royde'", () => {
-    const event = parseChiangMaiLine(
-      "Monday 6 April \u2013 CGH3 Run #255 \u2013 Emma Royde",
-      "cgh3",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-04-06");
-    expect(event!.runNumber).toBe(255);
-    expect(event!.hares).toBe("Emma Royde");
-  });
-
-  it("strips CGH3 'Hare.' label prefix (#814)", () => {
-    const event = parseChiangMaiLine(
-      "Monday 20 April \u2013 CGH3 Run #256 \u2013 Hare. HRA",
-      "cgh3",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.hares).toBe("HRA");
-  });
-
-  it("strips a stray 'HARE' label prefix typed before the names (#2082, CH4 run #1108)", () => {
-    const event = parseChiangMaiLine(
-      "Thursday 11th June – CH4 Run # 1108 – HARE Anal Vice & ABB",
-      "ch4-cm",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.runNumber).toBe(1108);
-    expect(event!.hares).toBe("Anal Vice & ABB");
-  });
-
-  it("parses CBH3 format: 'Sunday 26 April – CBH3 – Run # 281 – Misfortune and Bare Bum'", () => {
-    const event = parseChiangMaiLine(
-      "Sunday 26 April \u2013 CBH3 \u2013 Run # 281 \u2013 Misfortune and Bare Bum",
-      "cbh3-cm",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-04-26");
-    expect(event!.runNumber).toBe(281);
-    expect(event!.hares).toContain("Bare Bum");
-    expect(event!.hares).toContain("Misfortune");
-  });
-
-  it("skips HARE NEEDED entries", () => {
-    const event = parseChiangMaiLine(
-      "Monday 18 May \u2013 CGH3 Run #258 \u2013 HARE NEEDED",
-      "cgh3",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.hares).toBeUndefined();
-  });
-
-  it("skips lines without Run keyword", () => {
-    const event = parseChiangMaiLine("April 2026", "ch3-cm", SOURCE_URL);
-    expect(event).toBeNull();
-  });
-
-  it("skips lines with placeholder run numbers like 16xx", () => {
-    // The regex won't match "16xx" since it requires digits
-    const event = parseChiangMaiLine(
-      "Monday 1st June CH3  Run # 16xx Hare Needed",
-      "ch3-cm",
-      SOURCE_URL,
-    );
-    expect(event).toBeNull();
-  });
-
-  it("handles multi-hare with 'and'", () => {
-    const event = parseChiangMaiLine(
-      "Saturday May 2 \u2013 CSH3 \u2013 Run #1810 \u2013 Jersey Whore and Va Jay Jay Boom",
-      "csh3",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.hares).toContain("Jersey Whore");
-    expect(event!.hares).toContain("Va Jay Jay Boom");
-  });
-
-  it("handles multi-hare with '&'", () => {
-    const event = parseChiangMaiLine(
-      "Thursday 14 May \u2013 CH4 Run # 1104 \u2013 Anal Vice & ABB",
-      "ch4-cm",
-      SOURCE_URL,
-    );
-    expect(event).not.toBeNull();
-    expect(event!.hares).toContain("ABB");
-    expect(event!.hares).toContain("Anal Vice");
-  });
-
-  describe("title is left unset (#1058)", () => {
-    // Per #1058, the adapter must not put hare names into `title` \u2014 they
-    // belong in `haresText` only. Leaving `title` undefined lets merge.ts
-    // synthesize a "{kennel.displayName} Trail #{N}" default, the same
-    // pattern used by every other hareline adapter.
-    it.each([
-      ["CSH3 em-dash", "Saturday May 9 \u2013 CSH3 \u2013 Run #1811 \u2013 Stumbling Dyke", "csh3"],
-      ["CH4 em-dash with '&' joiner", "Thursday 30 April \u2013 CH4 Run # 1102 \u2013 Bushy Tail & co-hare BUF", "ch4-cm"],
-      ["CBH3 em-dash hare list", "Sunday 26 April \u2013 CBH3 \u2013 Run # 281 \u2013 Misfortune and Bare Bum", "cbh3-cm"],
-      ["CH3 whitespace form", "Monday 27th April CH3  Run # 1635 Dyke Converter", "ch3-cm"],
-      ["HARE NEEDED row", "Monday 18 May \u2013 CGH3 Run #258 \u2013 HARE NEEDED", "cgh3"],
-    ])("leaves title undefined for %s", (_label, line, tag) => {
-      const event = parseChiangMaiLine(line, tag, SOURCE_URL);
-      expect(event!.title).toBeUndefined();
+describe("parseChiangMaiHareline", () => {
+  it("parses every row of the live CSH3 table", () => {
+    const { events, errors, rowsFound } = parseChiangMaiHareline(harelinePage("1", CSH3_ROWS), OPTS);
+    expect(errors).toEqual([]);
+    expect(rowsFound).toBe(7);
+    expect(events.map((e) => [e.date, e.runNumber])).toEqual([
+      ["2026-12-05", 1842],
+      ["2026-12-12", 1843],
+      ["2026-12-26", 1845],
+      ["2027-01-02", 1846],
+      ["2027-01-16", 1848],
+      ["2027-01-17", 1849],
+      ["2027-01-30", 1850],
+    ]);
+    expect(events[0]).toEqual({
+      date: "2026-12-05",
+      kennelTags: ["csh3"],
+      runNumber: 1842,
+      hares: "Stumbling Dyke & Deep Throat",
+      startTime: "17:00",
+      sourceUrl: CSH3_URL,
     });
+  });
+
+  it("joins hare and co-hare, trims them and drops 'No CoHare'", () => {
+    const { events } = parseChiangMaiHareline(harelinePage("1", CSH3_ROWS), OPTS);
+    expect(events[1].hares).toBe("Anal Vice & Strangely Anal");
+    expect(events[2].hares).toBe("Bushy Tail");
+  });
+
+  it("leaves hares unset when both cells are placeholders", () => {
+    const html = harelinePage("1", row("Sat 05-Dec", "1842", "Hare Needed", "No CoHare"));
+    const { events } = parseChiangMaiHareline(html, OPTS);
+    expect(events).toHaveLength(1);
+    expect(events[0].hares).toBeUndefined();
+  });
+
+  it("leaves title unset so merge synthesizes '<Kennel> Trail #N' (#1058)", () => {
+    const { events } = parseChiangMaiHareline(harelinePage("1", CSH3_ROWS), OPTS);
+    expect(events.every((e) => e.title === undefined)).toBe(true);
+  });
+
+  it("starts a new year when the month goes backwards, across a two-year window", () => {
+    const rows = [
+      row("Mon 01-Dec", "1613", "Sirgin ", "Skid Mark"),
+      row("Mon 05-Jan", "1618", "A", "No CoHare"),
+      row("Mon 07-Dec", "1669", "Dyke Converter", "Footlong"),
+      row("Mon 04-Jan", "1673", "B", "No CoHare"),
+    ].join("");
+    const { events, errors } = parseChiangMaiHareline(harelinePage("2", rows), {
+      ...OPTS,
+      hid: "2",
+      windowStart: "2025-12-01",
+    });
+    expect(errors).toEqual([]);
+    expect(events.map((e) => e.date)).toEqual(["2025-12-01", "2026-01-05", "2026-12-07", "2027-01-04"]);
+  });
+
+  it("puts a first row dated before the window's month in the next year", () => {
+    const { events } = parseChiangMaiHareline(harelinePage("1", row("Sat 02-Jan", "1846", "X", "No CoHare")), OPTS);
+    expect(events[0].date).toBe("2027-01-02");
+  });
+
+  it("rejects a row whose weekday doesn't match the inferred year", () => {
+    const rows = row("Sat 05-Dec", "1842", "A", "No CoHare") + row("Mon 12-Dec", "1843", "B", "No CoHare");
+    const { events, errors } = parseChiangMaiHareline(harelinePage("1", rows), OPTS);
+    expect(events.map((e) => e.date)).toEqual(["2026-12-05"]);
+    expect(errors[0]).toMatch(/"Mon 12-Dec" is not a Mon in 2026/);
+  });
+
+  it("reports an unreadable date cell", () => {
+    const { events, errors } = parseChiangMaiHareline(harelinePage("1", row("TBA", "1842", "A", "B")), OPTS);
+    expect(events).toEqual([]);
+    expect(errors[0]).toMatch(/unreadable date "TBA"/);
+  });
+
+  it("fails loudly on another kennel's hareline (hid mismatch)", () => {
+    const { events, errors } = parseChiangMaiHareline(harelinePage("2", CSH3_ROWS), OPTS);
+    expect(events).toEqual([]);
+    expect(errors[0]).toMatch(/hareline table not found \(page hid=2/);
+  });
+
+  it("fails loudly when redirected to the home page (no hareline table)", () => {
+    const home = `<html><body>${MENU}<h1>Hash House Harrier kennels in Chiang Mai</h1></body></html>`;
+    const { events, errors } = parseChiangMaiHareline(home, OPTS);
+    expect(events).toEqual([]);
+    expect(errors[0]).toMatch(/hareline table not found \(page hid=none/);
   });
 });
 
-describe("ChiangMaiHHHAdapter \u2014 year attribution from <b>Month YYYY</b> headers", () => {
-  // [month, day, runNumber, hareText] \u2014 covers Apr\u2013Dec 2026 (the year
-  // boundary that broke in production).
-  const CBH3_RUNS: ReadonlyArray<[string, number, number, string]> = [
-    ["April", 26, 281, "Misfortune and Bare Bum"],
-    ["May", 31, 282, "Taste My Juice and Cherry Picker"],
-    ["June", 28, 283, "Hot Nipples"],
-    ["July", 26, 284, "Itchy Bitchy"],
-    ["August", 30, 285, "Bare Bum"],
-    ["September", 27, 286, "Bed Hopper"],
-    ["October", 25, 287, "Happy Ending and Doesnt Get It"],
-    ["November", 22, 288, "Misfortune and Tom Boy"],
-    ["December", 27, 289, "Bushy Tail"],
-  ];
-
-  // Verbatim chiangmaihhh.com shape: stray "CGH3 Hareline 2024" line at the
-  // top (a known source-side typo / confounder for the year regex),
-  // <b>Month YYYY</b> headers, <font>-wrapped event lines, &#8211; en-dashes.
-  const CBH3_FIXTURE = `
-<div class="entry-content">
-<p>CGH3 Hareline 2024</p>
-<p>${CBH3_RUNS.map(
-    ([month, day, run, hares]) =>
-      `<b>${month} 2026</b><BR><font color=DeepPink>Sunday ${day} ${month} \u2013 CBH3 \u2013 Run # ${run} \u2013 ${hares}</font>`,
-  ).join("<br />\n")}</p>
-</div>
-`;
-
-  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
+describe("ChiangMaiHHHAdapter.fetch", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-04-01T12:00:00Z"));
-    vi.spyOn(utils, "fetchHTMLPage").mockResolvedValue({
-      ok: true,
-      html: CBH3_FIXTURE,
-      $: cheerio.load(CBH3_FIXTURE),
-      structureHash: "test-hash",
-      fetchDurationMs: 1,
-    });
+    vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
   });
-
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it("stamps every event with year 2026, including July\u2013December", async () => {
-    const adapter = new ChiangMaiHHHAdapter();
-    const source = {
-      id: "test",
-      url: CBH3_URL,
-      config: { harelineKey: "cbh3" },
+  function source(overrides: Partial<Source> = {}): Source {
+    return {
+      id: "src-csh3",
+      url: CSH3_URL,
       scrapeDays: 365,
+      config: { harelineKey: "csh3", upcomingOnly: true },
+      ...overrides,
     } as unknown as Source;
+  }
 
-    const result = await adapter.fetch(source, { days: 365 });
+  function mockPage(html: string) {
+    return vi.spyOn(utils, "fetchHTMLPage").mockResolvedValue({
+      ok: true,
+      html,
+      $: cheerio.load(html),
+      structureHash: "hash",
+      fetchDurationMs: 5,
+    });
+  }
 
-    expect(result.events).toHaveLength(CBH3_RUNS.length);
-    const byRun = new Map(result.events.map((e) => [e.runNumber, e.date]));
-    const monthOf = (name: string) =>
-      [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December",
-      ].indexOf(name) + 1;
-    for (const [month, day, run] of CBH3_RUNS) {
-      const expected = `2026-${String(monthOf(month)).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      expect(byRun.get(run)).toBe(expected);
-    }
+  it("requests the kennel's hid with a window from the 1st of this month, capped under a year", async () => {
+    const spy = mockPage(harelinePage("1", CSH3_ROWS));
+    const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+
+    const url = new URL(spy.mock.calls[0][0]);
+    expect(url.host).toBe("www.chiangmaih3.com");
+    expect(url.searchParams.get("hid")).toBe("1");
+    expect(url.searchParams.get("date1")).toBe("2026-12-01");
+    expect(url.searchParams.get("date2")).toBe("2027-11-30");
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(7);
+    expect(result.events.every((e) => e.sourceUrl === CSH3_URL)).toBe(true);
+  });
+
+  it("uses today + days as the window end when that is under a year", async () => {
+    const spy = mockPage(harelinePage("1", CSH3_ROWS));
+    await new ChiangMaiHHHAdapter().fetch(source(), { days: 90 });
+    expect(new URL(spy.mock.calls[0][0]).searchParams.get("date2")).toBe("2027-03-17");
+  });
+
+  it("errors on an empty table instead of returning zero events silently", async () => {
+    mockPage(harelinePage("1", ""));
+    const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual(["ChiangMai csh3: zero events parsed from hareline"]);
+  });
+
+  it("errors for a harelineKey with no page on the new site (CH4, CGH3)", async () => {
+    const spy = mockPage("");
+    const result = await new ChiangMaiHHHAdapter().fetch(source({ config: { harelineKey: "ch4" } } as Partial<Source>));
+    expect(spy).not.toHaveBeenCalled();
+    expect(result.errors[0]).toMatch(/no hareline page for harelineKey "ch4"/);
   });
 });
