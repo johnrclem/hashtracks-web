@@ -964,3 +964,37 @@ describe("SDH3Adapter — joint runs", () => {
     expect(parseHistoryEvents(html, config)).toEqual([]);
   });
 });
+
+describe("SDH3 — December 2026 fixes", () => {
+  it("keeps Notes lines that contain a colon (#3317, #3506)", () => {
+    const text = [
+      "Hare(s): Somebody",
+      "Notes:",
+      "SDH3 PRESENTS: OOPS, WRONG HOLIDAY!",
+      "Anything BUT Christmas!",
+      "",
+      "Dress: Lederhosen, dirndls",
+      "Trail: Just over 3.69 miles",
+    ].join("\n");
+    expect(parseEventFields(text).description).toBe(
+      "SDH3 PRESENTS: OOPS, WRONG HOLIDAY! Anything BUT Christmas! Dress: Lederhosen, dirndls Trail: Just over 3.69 miles",
+    );
+  });
+
+  it("still stops Notes at the next field label", () => {
+    expect(parseEventFields("Notes:\nBring a headlamp\nRun Fee: $5").description).toBe("Bring a headlamp");
+  });
+
+  it("keeps an untitled history run whose link is the bare kennel name (#3507)", () => {
+    // Live https://sdh3.com/history.shtml (2026-12-17).
+    const html = `<ol>
+      <li class="hashEvent CLH3">Monday, March 31, 2025 6:30pm: <a href="/e/event-20250231183000.shtml">Larrikins</a></li>
+      <li class="hashEvent CLH3">Monday, January 12, 2026 6:30pm: <a href="/e/event-20260012183000.shtml">Pub night</a></li>
+    </ol>`;
+    const config = { kennelCodeMap: { CLH3: "clh3-sd" }, kennelNameMap: { Larrikins: "clh3-sd" } };
+    expect(parseHistoryEvents(html, config)).toEqual([
+      { date: "2025-03-31", kennelTags: ["clh3-sd"], startTime: "18:30", title: undefined, sourceUrl: "https://sdh3.com/e/event-20250231183000.shtml" },
+      { date: "2026-01-12", kennelTags: ["clh3-sd"], startTime: "18:30", title: "Pub night", sourceUrl: "https://sdh3.com/e/event-20260012183000.shtml" },
+    ]);
+  });
+});

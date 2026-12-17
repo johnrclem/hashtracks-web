@@ -4,6 +4,7 @@ import {
   enrichFrankfurtDetails,
   extractFrankfurtDescription,
   extractHaresFromText,
+  isMisfiledFh3Run,
   parseJEMEvent,
   parseJEMEventList,
   stripHareSuffix,
@@ -779,5 +780,54 @@ describe("FrankfurtHashAdapter — upcoming page it can't fully read", () => {
       expect(result.errors).toEqual([]);
       expect(result.diagnosticContext?.upcomingEventsParsed).toBe(5);
     });
+  });
+});
+
+describe("Frankfurt — December 2026 fixes", () => {
+  const compiled: [RegExp, string][] = [[/Full Moon/i, "ffmh3"]];
+
+  it("reads a same-day end time from the endDate (#3741)", () => {
+    const [event] = parseJEMEventList(UPCOMING_HTML, compiled, "fh3", "https://frankfurt-hash.de");
+    expect(event).toMatchObject({ date: "2026-03-29", startTime: "14:30", endTime: "20:00" });
+  });
+
+  it("leaves FH3 runs listed in the Full Moon category to the FH3 source (#3743)", () => {
+    const html = `<ul>
+      <li class="jem-event"><time itemprop="startDate" content="2026-09-20T14:30+02:00"></time>
+        <div class="jem-event-title"><h4><a href="/e/1">Frankfurt Hash House Harriers #2140</a></h4></div></li>
+      <li class="jem-event"><time itemprop="startDate" content="2026-09-26T19:00+02:00"></time>
+        <div class="jem-event-title"><h4><a href="/e/2">Frankfurt Fullmoon Hash re-reloaded #22</a></h4></div></li>
+    </ul>`;
+    const events = parseJEMEventList(html, [], "ffmh3", "https://frankfurt-hash.de");
+    expect(events.map((e) => e.title)).toEqual(["Frankfurt Fullmoon Hash re-reloaded #22"]);
+    expect(isMisfiledFh3Run({ date: "2026-09-20", kennelTags: ["fh3"], title: "Frankfurt Hash House Harriers #2140" }, [])).toBe(false);
+  });
+
+  it("does not drop an FH3-titled Fullmoon run its patterns route elsewhere", () => {
+    const compiled: [RegExp, string][] = [[/Full Moon/i, "ffmh3"]];
+    const event = { date: "2026-12-23", kennelTags: ["ffmh3"], title: "Frankfurt Hash House Harriers #2141 Fullmoon" };
+    expect(isMisfiledFh3Run(event, compiled)).toBe(false);
+  });
+
+  it("appends the venue's directions block to the description (#3745)", () => {
+    // Trimmed from live event 1359 (2026-12-17).
+    const html = `<div class="description event_desc" itemprop="description"><p>Hares: Icehole&nbsp;</p>
+      <p>Icehole is laying a trail.</p><p>Hash Cash: pays for beer / drinks &amp; snacks.</p></div>
+      <div class="venue_id104"><h2 class="location_desc">Description</h2>
+      <div class="description location_desc" itemprop="description">
+        <div>Exit of S-Bahn station Mühlberg towards Länderweg</div>
+        <div>Map: <a href="https://maps.app.goo.gl/x">https://goo.gl/maps/TEQuQKsHyASXyyAb9</a></div></div></div>`;
+    expect(extractFrankfurtDescription(html).description).toBe(
+      "Hares: Icehole\nIcehole is laying a trail.\n\nDirections:\nExit of S-Bahn station Mühlberg towards Länderweg\nMap: https://goo.gl/maps/TEQuQKsHyASXyyAb9",
+    );
+  });
+});
+
+describe("Frankfurt — 'Fullmoon' titles (#3744)", () => {
+  it("routes 'Fullmoon' written as one word to the Full Moon kennel", () => {
+    const html = `<ul><li class="jem-event"><time itemprop="startDate" content="2025-04-12T19:00"></time>
+      <div class="jem-event-title"><h4><a href="/e/4">Frankfurt Fullmoon Hash re-reloaded #4</a></h4></div></li></ul>`;
+    const [event] = parseJEMEventList(html, [[/^FM |Full Moon|Frankfurt Full Moon/i, "ffmh3"]], "fh3", "https://frankfurt-hash.de");
+    expect(event.kennelTags).toEqual(["ffmh3"]);
   });
 });

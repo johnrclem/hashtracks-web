@@ -1,5 +1,5 @@
 import type { Source } from "@/generated/prisma/client";
-import { SanAntonioH3Adapter, parseSanAntonioEvent } from "./san-antonio-h3";
+import { SanAntonioH3Adapter, parseDescriptionFields, parseSanAntonioEvent } from "./san-antonio-h3";
 
 vi.mock("@/adapters/safe-fetch", () => ({ safeFetch: vi.fn() }));
 const { safeFetch } = await import("@/adapters/safe-fetch");
@@ -159,5 +159,58 @@ describe("SanAntonioH3Adapter.fetch", () => {
     expect(result.events).toEqual([]);
     expect(result.errors).toHaveLength(1);
     expect(result.errorDetails?.fetch).toHaveLength(1);
+  });
+});
+
+describe("parseDescriptionFields (#3761, #3765)", () => {
+  it("reads the on-after and an unlabelled length line (live Nov 13 Turkey Trot)", () => {
+    const text = "Cum enjoy a trot.\n\n$5\n3.69 -6.93 miles\nA->B\nbring a flash light\non after: Rewind Music Lounge";
+    expect(parseDescriptionFields(text)).toEqual({
+      onAfter: "Rewind Music Lounge",
+      trailLengthText: "3.69 -6.93 miles",
+      trailLengthMinMiles: 3.69,
+      trailLengthMaxMiles: 6.93,
+    });
+  });
+
+  it("reads the shiggy level and a multi-line HARES block; an unreadable length clears (live Dec 12)", () => {
+    const text = [
+      "HARES: Better-brown-than-down",
+      "Speedy Stud Bumper",
+      "Pearlz of Jizzdom",
+      "THE TRAIL:",
+      "• Length: Approx. Dont worry about it",
+      "• Shiggy Level: 1 mostly pavement pounding",
+    ].join("\n");
+    expect(parseDescriptionFields(text)).toEqual({
+      hareNames: ["Better-brown-than-down", "Speedy Stud Bumper", "Pearlz of Jizzdom"],
+      trailLengthText: null,
+      trailLengthMinMiles: null,
+      trailLengthMaxMiles: null,
+      difficulty: 1,
+    });
+  });
+
+  it("prefers the HARES block over the feed's hare when it names more people", () => {
+    const event = parseSanAntonioEvent({
+      date: "2026-12-12",
+      title: "12 Down-Downs",
+      hare: "Better Brown",
+      description: "HARES: Better-brown-than-down\nJust Jackie\nTHE TRAIL:",
+    });
+    expect(event?.hares).toBe("Better-brown-than-down, Just Jackie");
+  });
+
+  it("keeps the feed's hare when the description has no HARES block", () => {
+    expect(parseSanAntonioEvent({ date: "2026-11-13", title: "Turkey Trot", hare: "House", description: "on after: Rewind" })).toMatchObject({
+      hares: "House",
+      onAfter: "Rewind",
+    });
+  });
+});
+
+describe("parseDescriptionFields HARES block (review)", () => {
+  it("stops at a sentence after the names", () => {
+    expect(parseDescriptionFields("Hares: Foo\nBar Baz\nBring a flashlight and your hash cash.").hareNames).toEqual(["Foo", "Bar Baz"]);
   });
 });

@@ -5,6 +5,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { safeFetch } from "../safe-fetch";
 import { namedOnAfterVenue } from "../on-after-text";
+import { inferYearClosestToPublish } from "../year-inference";
 import { decodeEntities, stripHtmlTags, stripPlaceholder, parse12HourTime, buildDateWindow } from "../utils";
 
 /**
@@ -27,7 +28,7 @@ const HEADER_PATTERNS: Record<string, RegExp[]> = {
   // Also: "EH Run #1882 Saturday Dec 19 – Christmas Hash"
   // Also without separator: "EH3 Run # 1847 Monday April 20"
   "eh3-ab": [
-    /^EH3?\s+Run\s*#\s*(\d+)\s*[–—-]?\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(.+?)(?:\s*[–—-]\s*(.+))?$/i,
+    /^EH3?\s+Run\s*#\s*(\d+)\s*[–—-]?\s*(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(.+?)(?:\s*[–—-]\s*(.+))?$/i,
   ],
   // OSH3: "OSH3 #1061 – Title" (date on next line)
   "osh3-ab": [
@@ -101,6 +102,21 @@ export function fixStaleYear(isoDate: string, weekday: string, now = new Date())
   if (stated === -1 || date.getUTCDay() === stated || ageDays <= STALE_DATE_DAYS) return isoDate;
   date.setUTCFullYear(date.getUTCFullYear() + 1);
   return date.getUTCDay() === stated ? date.toISOString().slice(0, 10) : isoDate;
+}
+
+/**
+ * The EH3 page writes no year ("Saturday December 5"), and chrono's forward-date
+ * rule turns a run that has just passed into next year's. The written weekday fits
+ * only one of last, this and next year: use the one nearest today. Leaves a date
+ * with a written year, or a weekday no nearby year fits, to the caller (null).
+ */
+export function yearFromWeekday(isoDate: string, datePart: string, weekday: string, now = new Date()): string | null {
+  if (/\b\d{4}\b/.test(datePart)) return null;
+  const stated = WEEKDAYS.indexOf(weekday.toLowerCase());
+  if (stated === -1) return null;
+  const [, month, day] = isoDate.split("-").map(Number);
+  const picked = inferYearClosestToPublish(day, month, now.toISOString(), stated);
+  return picked && new Date(`${picked}T12:00:00Z`).getUTCDay() === stated ? picked : null;
 }
 
 /** Extract labeled field value from a line, e.g., "Hares: Foo and Bar" → "Foo and Bar" */
@@ -182,6 +198,7 @@ export function parseEh3EventBlock(
   lines: string[],
   kennelTag: string,
   defaultStartTime: string,
+  now = new Date(),
 ): ParsedEh3Event | null {
   if (lines.length === 0) return null;
 
@@ -201,10 +218,11 @@ export function parseEh3EventBlock(
       const m = pat.exec(headerLine);
       if (m) {
         runNumber = Number.parseInt(m[1], 10);
-        // The date part is in group 2, title (if present) in group 3
-        const datePart = m[2].trim();
-        title = m[3]?.trim() || undefined;
-        headerDate = parseDate(datePart) ?? undefined;
+        // Weekday in group 2, the date part in group 3, title (if present) in group 4
+        const datePart = m[3].trim();
+        title = m[4]?.trim() || undefined;
+        const written = parseDate(datePart);
+        headerDate = (written && yearFromWeekday(written, datePart, m[2], now)) ?? written ?? undefined;
         matched = true;
         break;
       }

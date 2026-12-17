@@ -21,6 +21,7 @@ import {
   parseTrailPost,
   parseWhere,
   relativeBodyDate,
+  announcedTrail,
 } from "./cville-h3";
 
 // Real posts from the cvillehash.com WordPress.com API, trimmed to the run paragraphs.
@@ -582,5 +583,33 @@ describe("CvilleH3Adapter.fetch", () => {
     expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: "the hareline widget is still for 2025" });
     expect(result.diagnosticContext).toMatchObject({ kennelPagesStopReason: "the hareline widget is still for 2025" });
     expect(result.events.map((e) => e.date)).toEqual(["2026-11-15"]);
+  });
+});
+
+describe("un-numbered post announcing a dated trail (#3763)", () => {
+  // Live https://cvillehash.com/2026/12/09/rambo-returns-to-bless-us-with-trail/ (trimmed).
+  const RAMBO = post({
+    ID: 8001,
+    title: "Rambo Returns to bless us with Trail!",
+    date: "2026-12-09T21:56:47-05:00",
+    URL: "https://cvillehash.com/2026/12/09/rambo-returns-to-bless-us-with-trail/",
+    content: `<p>Mark your calendars! Our founder, Rambo, will be in the area and is blessing us with a trail Saturday 9 January 2027, 1pm.</p>
+<p>The trail will be near the Totier Creek Reservoir in Scottsville.</p>
+<p>On-On,</p><p>Hotel California</p>`,
+  });
+
+  it("reads the date and time from the prose", () => {
+    const parsed = parseTrailPost(RAMBO);
+    expect(parsed).toMatchObject({
+      kind: "event",
+      event: { date: "2027-01-09", startTime: "13:00", runNumber: undefined, kennelTags: ["cvilleh3"] },
+    });
+    expect(parsed.kind === "event" && parsed.event.description).toContain("Totier Creek Reservoir");
+  });
+
+  it("ignores no-trail notices, weekday mismatches and lines without a time", () => {
+    expect(announcedTrail(["No trail Saturday 9 January 2027, 1pm."])).toBeUndefined();
+    expect(announcedTrail(["A trail Friday 9 January 2027, 1pm."])).toBeUndefined();
+    expect(announcedTrail(["Our trail Saturday 9 January 2027 was great"])).toBeUndefined();
   });
 });
