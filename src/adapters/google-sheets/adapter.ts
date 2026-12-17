@@ -833,9 +833,15 @@ function resolveCost(row: string[], config: GoogleSheetsConfig): string | null |
   if (!value) return null;
   // Only a plain amount ("7", "$7"): the column also holds chat ("5 is fine", "put 5 on it").
   const amount = value.startsWith("$") ? value.slice(1).trim() : value;
-  return PLAIN_AMOUNT_RE.test(amount) ? `$${amount}` : null;
+  return isPlainAmount(amount) ? `$${amount}` : null;
 }
-const PLAIN_AMOUNT_RE = /^\d{1,3}(?:\.\d{2})?$/;
+
+/** "7", "10", "7.50": 1–3 digits, optionally a dot and 2 digits. */
+function isPlainAmount(text: string): boolean {
+  const [whole, cents, ...rest] = text.split(".");
+  if (rest.length > 0 || !/^\d{1,3}$/.test(whole)) return false;
+  return cents === undefined || /^\d{2}$/.test(cents);
+}
 
 /** A theme title for a row (see `columns.theme`). */
 function resolveTheme(row: string[], config: GoogleSheetsConfig): string | undefined {
