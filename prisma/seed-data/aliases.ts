@@ -635,7 +635,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "iron-pussy": ["Iron Pussy", "Iron Pussy H3", "Iron Pussy HHH"],
     "phuket-pooying": ["Phuket Pooying", "Pooying", "Pooying Hash", "Pooying Picnic Hash"],
     "ch3-cm": ["CH3 Chiang Mai", "Chiang Mai H3", "Chiang Mai Hash", "CM H3"],
-    "cgh3": ["CGH3", "Chiang Mai Grand", "Chiang Mai Grand Hash", "CM Grand H3"],
+    "cgh3": ["CGH3", "Chiang Mai Grand", "Chiang Mai Grand Hash", "CM Grand H3", "Chiangmai Gentleman's Hash", "Chiang Mai Gentleman's Hash"],
     "ch4-cm": ["CH4 Chiang Mai", "Chiang Mai H4", "CM H4"],
     "csh3": ["CSH3", "Chiang Mai Saturday", "Chiang Mai Saturday Hash", "CM Saturday H3"],
     "cbh3-cm": ["CBH3 Chiang Mai", "Chiang Mai Bunny", "Bunny Hash Chiang Mai", "CM Bunny H3"],

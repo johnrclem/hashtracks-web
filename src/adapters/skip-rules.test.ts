@@ -182,10 +182,12 @@ describe("Capital Hash Calendar silentlySkipPatterns (#2023)", () => {
 describe.each([
   {
     name: "Perth H3 Hareline",
-    dropped: ["NO RUN TODAY- see you on 24th for the Breakfast run!"],
-    kept: ["Run 2957- Chunda", "Run 2953 - XMAS", "3000 runs Celebration"],
+    // #3634: the all-day recycling notice beside run 2956.
+    dropped: ["NO RUN TODAY- see you on 24th for the Breakfast run!", "Containers for Change - Horse"],
+    kept: ["Run 2957- Chunda", "Run 2953 - XMAS", "3000 runs Celebration", "Run 2956- Not the Kings Park run by Hamersley HHH"],
+    ruleCount: 2,
   },
-])("$name silentlySkipPatterns (alert fixes)", ({ name, dropped, kept }) => {
+])("$name silentlySkipPatterns (alert fixes)", ({ name, dropped, kept, ruleCount }) => {
   const source = SOURCES.find((s) => s.name === name);
   if (!source) throw new Error(`${name} seed source missing`);
   const rules = compileSilentSkipRules(
@@ -193,7 +195,7 @@ describe.each([
   );
 
   it("compiles every rule", () => {
-    expect(rules).toHaveLength(1);
+    expect(rules).toHaveLength(ruleCount);
   });
   it.each(dropped)("drops %s", (title) => {
     expect(matchSilentSkip(ev({ title }), rules)).not.toBeNull();
