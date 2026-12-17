@@ -109,7 +109,9 @@ export function parseChiangMaiHareline(
       date,
       kennelTags: [opts.kennelTag],
       runNumber,
-      hares: hares || undefined,
+      // Every row has Hare/CoHare cells, so a row with no real name ("Hare
+      // Needed", "No CoHare") clears a hare stored earlier rather than keeping it.
+      hares: hares || null,
       startTime: opts.defaultTime,
       sourceUrl: opts.sourceUrl,
     });

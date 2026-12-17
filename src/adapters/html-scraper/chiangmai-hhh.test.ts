@@ -89,11 +89,11 @@ describe("parseChiangMaiHareline", () => {
     expect(parseChiangMaiHareline(html, OPTS).events[0].hares).toBe("Skid Mark");
   });
 
-  it("leaves hares unset when both cells are placeholders", () => {
+  it("emits null (clear) for hares when both cells are placeholders", () => {
     const html = harelinePage("1", row("Sat 05-Dec", "1842", "Hare Needed", "No CoHare"));
     const { events } = parseChiangMaiHareline(html, OPTS);
     expect(events).toHaveLength(1);
-    expect(events[0].hares).toBeUndefined();
+    expect(events[0].hares).toBeNull();
   });
 
   it("leaves title unset so merge synthesizes '<Kennel> Trail #N' (#1058)", () => {
