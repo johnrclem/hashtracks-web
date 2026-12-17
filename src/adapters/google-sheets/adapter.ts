@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle, normalizeCostSigil } from "../utils";
+import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
@@ -136,7 +136,7 @@ export interface GoogleSheetsConfig {
      * address typed one column over) clears. Unconfigured → `undefined`.
      */
     trailType?: number;
-    /** #3762 Fort Collins "Hash Cash": "7" → "$7". A blank cell clears. Unconfigured → `undefined`. */
+    /** #3762 Fort Collins "Hash Cash": "7" or "$7" → "$7". A blank cell or other text clears. Unconfigured → `undefined`. */
     cost?: number;
     /**
      * #3779 Fort Collins "Special Event?": a theme that becomes the title of a row with
@@ -831,7 +831,9 @@ function resolveCost(row: string[], config: GoogleSheetsConfig): string | null |
   if (idx == null) return undefined;
   const value = stripPlaceholder(row[idx]);
   if (!value) return null;
-  return /^\d+(?:\.\d{1,2})?$/.test(value) ? `$${value}` : normalizeCostSigil(value);
+  // Only a plain amount ("7", "$7"): the column also holds chat ("5 is fine", "put 5 on it").
+  const amount = /^\$?\s*(\d{1,3}(?:\.\d{2})?)$/.exec(value);
+  return amount ? `$${amount[1]}` : null;
 }
 
 /** A theme title for a row (see `columns.theme`). */

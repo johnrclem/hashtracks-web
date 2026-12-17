@@ -1855,6 +1855,13 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "flour-city",
+        // #3748: "Trail is Thursday" notices repeat a run posted on its own day.
+        skipPatterns: [String.raw`\bTrail is (?:mon|tues|wednes|thurs|fri|satur|sun)day\b`],
+        // #3746: "Join your undead hares Swayze & Home Blown", "X and Y will be setting".
+        proseHarePatterns: [
+          String.raw`\bhares ([A-Z][\w'’]*(?: [A-Z][\w'’]*)*(?: (?:&|and) [A-Z][\w'’]*(?: [A-Z][\w'’]*)*)?)`,
+          String.raw`^([A-Z][\w'’]*(?: [A-Z][\w'’]*)*(?: (?:&|and) [A-Z][\w'’]*(?: [A-Z][\w'’]*)*)?) will be setting\b`,
+        ],
       },
       kennelCodes: ["flour-city"],
     },
@@ -1941,6 +1948,8 @@ export const SOURCES = [
         defaultKennelTag: "pgh-h3",
         // Some runs are posted as all-day entries until the details are set.
         includeAllDayEvents: true,
+        // #3637: "SAC #2" numbers the Speedy Ass Chuggers series, not PGH H3 runs.
+        notRunNumberPatterns: [String.raw`\bSAC(?:-H3)?\s*#\s*\d+`],
       },
       kennelCodes: ["pgh-h3"],
     },
@@ -3965,6 +3974,8 @@ export const SOURCES = [
         // (Rex Manning Day, anniversaries). Trail events are timed and
         // unaffected.
         includeAllDayEvents: true,
+        // #3780: "TRAIL: A to A", "DOG FRIENDLY: yes" template lines.
+        readTemplateFields: true,
       },
       kennelCodes: ["fch3-co"],
     },
@@ -3985,8 +3996,15 @@ export const SOURCES = [
         exportTabs: true,
         skipUnplannedRows: true,
         // "Trail Number" holds the number or the name of an unnumbered run.
-        columns: { date: 0, runNumber: 1, title: 1, hares: 2, location: 4, description: 9 },
-        columnHeaders: { location: ["Location (general)"], description: ["Special Notes"] },
+        // #3762 #3779: Trail Type, Special Event? (a theme) and Hash Cash.
+        columns: { date: 0, runNumber: 1, title: 1, hares: 2, location: 4, trailType: 5, theme: 6, cost: 8, description: 9 },
+        columnHeaders: {
+          location: ["Location (general)"],
+          description: ["Special Notes"],
+          trailType: ["Trail Type (ex A-A)"],
+          theme: ["Special Event?"],
+          cost: ["Hash Cash"],
+        },
         kennelTagRules: { default: "fch3-co" },
         // "cancelled due to no interest" (17 Oct 2026), typed over the number.
         silentlySkipPatterns: [{ pattern: String.raw`^cance?l+e?d\b`, field: "title" }],
@@ -4283,6 +4301,8 @@ export const SOURCES = [
           [String.raw`Fool Moon|HFMH3|Hawai.i Full Moon|Full Moon (?:H[34]|Hash|Run|#\s*\d)`, "fool-moon-h3"],
         ],
         defaultKennelTag: "ah3-hi",
+        // #3139: "<names> in Hawaii" visitor notices span a week and are not runs.
+        skipPatterns: [String.raw`^[^#]*\bin Hawai.?i\s*$`],
         // Upcoming AH3 events encode hares in the title as the last
         // dash-separated segment: "AH3 #1833 - Location - Hare Name".
         // The greedy .* before the last ` - ` handles titles with extra
@@ -7920,6 +7940,8 @@ export const SOURCES = [
         defaultTitles: {
           "wasatch-h3": "Wasatch H3 Trail",
         },
+        // #3710: "Trail Type:", "Dog friendly:", "On After:" description lines.
+        readTemplateFields: true,
       },
       kennelCodes: ["wasatch-h3", "lds-h3", "slosh-h3", "slut-h3"],
     },
@@ -10422,6 +10444,8 @@ export const SOURCES = [
         requireRunNumber: true, // drop un-numbered placeholder slot rows
         kennelTagRules: { default: "zh4" },
         startTimeRules: { byDayOfWeek: { Sat: "11:00", Mon: "18:00" }, default: "11:00" },
+        // #3035 (owner decision 2026-12-11): a run number repeated on a later row is a typo.
+        dropRepeatedRunNumbers: true,
       },
       kennelCodes: ["zh4"],
     },
