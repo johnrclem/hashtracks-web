@@ -2206,6 +2206,15 @@ describe("buildRawEventFromApollo — runNumber (Richmond H3 rvah3, anchored)", 
     expect(build(title, "rvah3").runNumber).toBeUndefined();
   });
 
+  it.each([
+    'CH3 "Trail" #1243 - Hares: Somebody',
+    "CH3 “Trail” #1243 - Hares: Somebody",
+    "CH3 'Trail' #1243",
+    "CH3 ‘Trail’ #1243",
+  ])("reads the run number when Trail is in quotes (#3768): %j", (title) => {
+    expect(build(title, "ch3-nc").runNumber).toBe(1243);
+  });
+
   it("does NOT mint a run number for the non-trail 'Drinking Practice #15' social", () => {
     // The whole reason for the anchor: runNumber feeds same-day merge identity,
     // so a non-trail "#15" must not become a canonical run number. Without the

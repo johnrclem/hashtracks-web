@@ -248,7 +248,9 @@ const COST_PATTERNS = [
   /(?:^|\n)\s*Hash\s*Cash:\s*([^\n]+)/im,
 ];
 const DASHED_TRAIL_RE = /^Trail\s*#\s*\d+\s+[-–]\s+(.+)$/i;
-const DASHED_TRAIL_SEPARATOR_RE = /\s[-–]\s/;
+// The space before the dash is optional ("Mivvi- The Ben Jonson", #3706); the
+// one after it keeps "Weston-on-the-Green" whole.
+const DASHED_TRAIL_SEPARATOR_RE = /\s?[-–]\s/;
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 
 // #2004 Perth: a `titleHarePattern` capture that ends in an event-type word
@@ -521,13 +523,19 @@ export function extractOnOnVenueFromDescription(description: string): string | u
 /**
  * Extract a cost/hash-cash value from an iCal DESCRIPTION field.
  * Accepts pre-compiled RegExp[] for custom patterns; falls back to default COST_PATTERNS.
- * Short maxLength (100) guards against picking up multi-line paragraphs.
+ * A value of 100 characters or more keeps only its first sentence (JaxH3's "$6 for
+ * shitty beer; $2 if you bring your own beverage. Consider bringing…", #3638), and
+ * is dropped when that is still that long: a paragraph is no fee.
  */
 export function extractCostFromDescription(description: string, customPatterns?: RegExp[]): string | undefined {
-  return extractFieldFromDescription(description, customPatterns ?? COST_PATTERNS, {
-    maxLength: 100,
+  const value = extractFieldFromDescription(description, customPatterns ?? COST_PATTERNS, {
+    maxLength: Infinity,
   });
+  if (value === undefined || value.length < COST_MAX_LENGTH) return value;
+  const sentenceEnd = value.indexOf(". ");
+  return sentenceEnd > 0 && sentenceEnd < COST_MAX_LENGTH ? value.slice(0, sentenceEnd + 1) : undefined;
 }
+const COST_MAX_LENGTH = 100;
 
 /**
  * Shiggy level from a labelled "Shiggy: N - …" DESCRIPTION line (#2949).
@@ -938,7 +946,7 @@ function buildRawEventFromVEvent(
   if (config?.stripTitleHareSuffix && hareFromTitle && title && compiledTitleHarePattern) {
     title = title.replace(compiledTitleHarePattern, "").trim() || undefined;
   }
-  const dashed = config?.dashedTrailSummary ? parseDashedTrailSummary(summary) : null;
+  const dashed = config?.dashedTrailSummary ? parseDashedTrailSummary(summary, location) : null;
   if (dashed) {
     title = dashed.title;
     hares ??= dashed.hares;
@@ -1012,18 +1020,37 @@ export function stripDescriptionLines(description: string, patterns: RegExp[]): 
 /**
  * "Trail # 2709 - Clippety Cloggs - The Rose & Crown" → hares only (#2802); an
  * emoji-marked special ("Trail # 2713 - 🎅 PARTY 🎅The Nightingale - PP & Mantis")
- * → the theme as title and the LAST segment as hares (#2803). Null for any other
- * shape, which then follows the normal SUMMARY path.
+ * → the theme as title and the LAST segment as hares (#2803). A first segment
+ * that names the LOCATION's venue ("Trail # 2715 - The Bull, Launton - Smiling
+ * Oyster - TBC", #3706) is skipped. Null for any other shape, which then follows
+ * the normal SUMMARY path.
  */
-export function parseDashedTrailSummary(summary: string): { title?: string; hares?: string } | null {
+export function parseDashedTrailSummary(
+  summary: string,
+  location?: string | null,
+): { title?: string; hares?: string } | null {
   const body = DASHED_TRAIL_RE.exec(summary)?.[1];
   if (!body) return null;
   const parts = body.split(DASHED_TRAIL_SEPARATOR_RE).map((p) => p.trim()).filter(Boolean);
   if (parts.length < 2) return null;
   const isSpecial = EMOJI_RE.test(parts[0]);
-  const hares = isSpecial ? parts.at(-1) : parts[0];
+  const hareIndex = namesVenue(parts[0], location) ? 1 : 0;
+  const hares = isSpecial ? parts.at(-1) : parts[hareIndex];
   const title = isSpecial ? parts[0].split(EMOJI_RE).map((p) => p.trim()).find(Boolean) : undefined;
   return { title, hares: hares && !isPlaceholder(hares) ? hares : undefined };
+}
+
+/**
+ * Whether a SUMMARY segment names the venue in LOCATION: its part before the
+ * first comma starts LOCATION's ("The Bull" / "The Bull Inn, Launton, …") or
+ * the other way round.
+ */
+function namesVenue(segment: string, location?: string | null): boolean {
+  const head = (text: string) => text.split(",")[0].trim().toLowerCase();
+  const venue = head(segment);
+  const place = location ? head(location) : "";
+  if (venue.length < 4 || place.length < 4) return false;
+  return place.startsWith(venue) || venue.startsWith(place);
 }
 
 /** Build diagnostic context string for a VEvent parse error. */

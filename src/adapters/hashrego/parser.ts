@@ -533,6 +533,15 @@ function extractLocationFromDom(
 }
 
 /**
+ * A street line only when it reads like an address (a number, or "Town, ST").
+ * Organisers also type notes there ("Provided upon paying rego"), which merge
+ * would show as the address and geocode.
+ */
+function addressLike(value: string | undefined): string | undefined {
+  return value && /[\d,]/.test(value) ? value : undefined;
+}
+
+/**
  * Per-day location/hares for a multi-day row (#875). Prefers the schedule-tab
  * per-day values when present, falling back to the whole-event values so events
  * without per-day tabs (every existing multi-day kennel) behave identically.
@@ -555,8 +564,15 @@ function perDayLocationFields(
   // inherit the umbrella's, and likewise a "Hares: TBA" day.
   return {
     location: hasDayLocation ? cleanHashRegoLocation(dayVenue) : parsed.location,
-    locationStreet: cleanHashRegoLocation(dayStreet),
-    locationUrl: dayMapsUrl ?? (hasDayLocation ? undefined : (parsed.locationAddress || parsed.locationUrl)),
+    // The street address goes to `locationStreet`, which the event page shows
+    // and geocodes; as `locationUrl` it was never shown as an address (#3629).
+    // Not when the venue line already is that address (no venue was given).
+    locationStreet: addressLike(
+      cleanHashRegoLocation(
+        hasDayLocation || parsed.location === parsed.locationAddress ? dayStreet : parsed.locationAddress,
+      ),
+    ),
+    locationUrl: dayMapsUrl ?? (hasDayLocation ? undefined : parsed.locationUrl),
     hares: dayHares === undefined ? parsed.hares : cleanHashRegoHares(dayHares),
   };
 }

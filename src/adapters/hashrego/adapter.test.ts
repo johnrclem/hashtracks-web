@@ -682,6 +682,43 @@ describe("parseEventDetail", () => {
     );
   });
 
+  it("#3629: files the Start Location address as the street, with the maps link as the URL", () => {
+    const html = `<html><body>
+      <meta property="og:description" content='Prom weekend.' />
+      <div class="col-sm-6 location">
+        <h4 class="text-center"><strong>Start Location Details</strong></h4>
+        <p>Start for trail will be at hotel as well. </p>
+        <p><a href="//maps.google.com/maps?q=562 Cross Creek Mall, Fayetteville, NC 28303" target="_blank">562 Cross Creek Mall, Fayetteville, NC 28303</a></p>
+      </div>
+    </body></html>`;
+    const [event] = splitToRawEvents({ ...parseEventDetail(html, "ctrh3-the-last-prom-2026"), dates: ["2026-12-12"] }, "ctrh3-the-last-prom-2026");
+    expect(event.location).toBe("Start for trail will be at hotel as well.");
+    expect(event.locationStreet).toBe("562 Cross Creek Mall, Fayetteville, NC 28303");
+    expect(event.locationUrl).toBe("https://maps.google.com/maps?q=562 Cross Creek Mall, Fayetteville, NC 28303");
+  });
+
+  it("#3629: leaves the street empty when the address is also the venue line", () => {
+    const html = `<html><body>
+      <meta property="og:description" content='Location of event: 9405 Alpine Ct, Norfolk, VA 23503' />
+    </body></html>`;
+    const [event] = splitToRawEvents({ ...parseEventDetail(html, "th3-address-only"), dates: ["2026-12-12"] }, "th3-address-only");
+    expect(event.location).toBe("9405 Alpine Ct, Norfolk, VA 23503");
+    expect(event.locationStreet).toBeUndefined();
+  });
+
+  it("#3629: does not file a note typed in the address line as the street", () => {
+    const html = `<html><body>
+      <div class="col-sm-6 location">
+        <h4 class="text-center"><strong>Start Location Details</strong></h4>
+        <p>Secret Campground</p>
+        <p><a href="//maps.google.com/maps?q=Provided+upon+paying+rego">Provided upon paying rego</a></p>
+      </div>
+    </body></html>`;
+    const [event] = splitToRawEvents({ ...parseEventDetail(html, "rego-note"), dates: ["2027-02-19"] }, "rego-note");
+    expect(event.location).toBe("Secret Campground");
+    expect(event.locationStreet).toBeUndefined();
+  });
+
   it("#1578: prefers og:description location over DOM fallback when both present", () => {
     // Defensive: if a future event publishes both labeled fields and the DOM
     // block, the labeled fields are still authoritative (they're typed by

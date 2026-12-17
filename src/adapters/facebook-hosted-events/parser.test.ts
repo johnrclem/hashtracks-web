@@ -854,6 +854,21 @@ describe("extractFieldsFromFbDescription — cost / shiggy / prelube (#1930)", (
     expect(extractFieldsFromFbDescription(line).cost).toBe(expected);
   });
 
+  // Okinawa H3 posts from a template (#3663): filled-in values map, the
+  // unfilled "Y/N" and "1-5" placeholders stay unmapped.
+  it("reads Okinawa's filled-in Shiggy rating and Dog-friendly lines (#3663)", () => {
+    const fields = extractFieldsFromFbDescription("Dog-friendly: N\nShiggy rating: 1");
+    expect(fields.difficulty).toBe(1);
+    expect(fields.dogFriendly).toBe(false);
+    expect(extractFieldsFromFbDescription("Dog friendly: yes").dogFriendly).toBe(true);
+  });
+
+  it("leaves Okinawa's unfilled template lines unmapped (#3663)", () => {
+    const fields = extractFieldsFromFbDescription("Dog-friendly: Y/N\nShiggy rating: 1-5");
+    expect(fields.difficulty).toBeUndefined();
+    expect(fields.dogFriendly).toBeUndefined();
+  });
+
   it("does NOT treat a bare 'Cash:' line as the run fee (avoids false positives across FB kennels)", () => {
     expect(extractFieldsFromFbDescription("Cash: bring small bills, no cards").cost).toBeUndefined();
   });
