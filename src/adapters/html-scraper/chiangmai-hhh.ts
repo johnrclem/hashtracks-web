@@ -34,8 +34,6 @@ const HARELINE_PAGES: Record<string, { hid: string; kennelTag: string; defaultTi
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const DATE_CELL_RE = /^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})$/;
-const HARELINE_FORM_RE = /action=["']?hareline\.php["']?\s*>((?:\s*<input[^>]*>)+)/i;
-const HID_INPUT_RE = /name=["']?hid["']?\s+value=["']?(\d+)/i;
 const NO_HARE_RE = /^(?:No\s+(?:Co-?)?Hare|Hare\s+Needed|TBA|TBD|\?+|-+)$/i;
 
 export interface ChiangMaiHarelineParse {
@@ -65,9 +63,8 @@ export function parseChiangMaiHareline(
   const errors: string[] = [];
 
   // The page nests its <form> inside a <table>, so the HTML parser detaches the
-  // inputs from it; read the hareline form's hidden `hid` from the raw markup.
-  const formInputs = HARELINE_FORM_RE.exec(html)?.[1] ?? "";
-  const echoedHid = HID_INPUT_RE.exec(formInputs)?.[1];
+  // inputs from it; find the hareline form's hidden `hid` beside its date1 input.
+  const echoedHid = $('input[name="date1"]').closest("table").find('input[name="hid"]').attr("value");
   const table = $("table.mytable").first();
   const header = table.find("tr").first().find("td").map((_, td) => $(td).text().trim()).get();
   if (echoedHid !== opts.hid || header.join("|") !== "Date|Nr|Hare|CoHare") {
@@ -137,15 +134,16 @@ export class ChiangMaiHHHAdapter implements SourceAdapter {
       return { events: [], errors: [`ChiangMaiHHH: no hareline page for harelineKey "${harelineKey}"`] };
     }
 
-    // Window: from the first of this month (the site's own default start)
-    // through today + days. Earlier months are left alone: the source is
-    // upcomingOnly and its history isn't what this scrape is for.
+    // Window: from the 1st of last month through today + days. The tables
+    // list only a few weeks ahead, so a window that started this month would
+    // be empty on the 1st (CH3 listed nothing after 28 Dec on 17 Dec 2026).
+    // Older months are left alone: the source is upcomingOnly.
     const days = options?.days ?? source.scrapeDays ?? 365;
     const now = new Date();
-    const windowStart = ymd(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+    const windowStart = ymd(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)));
     // Capped below a year past windowStart: rows carry no year, so each
     // day-month may appear only once in the window.
-    const yearCap = Date.UTC(now.getUTCFullYear() + 1, now.getUTCMonth(), 0);
+    const yearCap = Date.UTC(now.getUTCFullYear() + 1, now.getUTCMonth() - 1, 0);
     const windowEnd = ymd(new Date(Math.min(now.getTime() + days * MS_PER_DAY, yearCap)));
 
     const url = new URL(source.url);

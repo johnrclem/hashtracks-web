@@ -180,18 +180,28 @@ describe("ChiangMaiHHHAdapter.fetch", () => {
     });
   }
 
-  it("requests the kennel's hid with a window from the 1st of this month, capped under a year", async () => {
+  it("requests the kennel's hid with a window from the 1st of last month, capped under a year", async () => {
     const spy = mockPage(harelinePage("1", CSH3_ROWS));
     const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
 
     const url = new URL(spy.mock.calls[0][0]);
     expect(url.host).toBe("www.chiangmaih3.com");
     expect(url.searchParams.get("hid")).toBe("1");
-    expect(url.searchParams.get("date1")).toBe("2026-12-01");
-    expect(url.searchParams.get("date2")).toBe("2027-11-30");
+    expect(url.searchParams.get("date1")).toBe("2026-11-01");
+    expect(url.searchParams.get("date2")).toBe("2027-10-31");
     expect(result.errors).toEqual([]);
     expect(result.events).toHaveLength(7);
     expect(result.events.every((e) => e.sourceUrl === CSH3_URL)).toBe(true);
+  });
+
+  it("starts the window in last year's December on the 1st of January", async () => {
+    vi.setSystemTime(new Date("2027-01-01T01:00:00Z"));
+    const spy = mockPage(harelinePage("1", CSH3_ROWS));
+    const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+    const url = new URL(spy.mock.calls[0][0]);
+    expect(url.searchParams.get("date1")).toBe("2026-12-01");
+    expect(url.searchParams.get("date2")).toBe("2027-11-30");
+    expect(result.events[0].date).toBe("2026-12-05");
   });
 
   it("uses today + days as the window end when that is under a year", async () => {
