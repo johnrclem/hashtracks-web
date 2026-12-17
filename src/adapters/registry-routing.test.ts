@@ -101,9 +101,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   Ch4DkAdapter: ["Copenhagen Howling H3 Runsheet"],
   ChiangMaiHHHAdapter: [
     "Chiang Mai CBH3 Hareline",
-    "Chiang Mai CGH3 Hareline",
     "Chiang Mai CH3 Hareline",
-    "Chiang Mai CH4 Hareline",
     "Chiang Mai CSH3 Hareline",
   ],
   ChicagoHashAdapter: ["Chicago Hash Website"],

@@ -7610,13 +7610,14 @@ export const SOURCES = [
     // --- Chiang Mai CH3 Hareline ---
     {
       name: "Chiang Mai CH3 Hareline",
-      url: "http://www.chiangmaihhh.com/ch3-hareline/",
+      // chiangmaihhh.com/ch3-hareline/ redirects here since Dec 2026.
+      url: "https://www.chiangmaih3.com/hareline.php?hid=2",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      // Per-month rolling hareline — past months' runs disappear when the
-      // page rolls over. Reconciler must skip past events. (#1263)
+      // The adapter fetches from the 1st of this month on, so past months'
+      // runs drop out. Reconciler must skip past events. (#1263)
       config: { harelineKey: "ch3", upcomingOnly: true },
       kennelCodes: ["ch3-cm"],
     },
@@ -7625,6 +7626,9 @@ export const SOURCES = [
       name: "Chiang Mai CGH3 Hareline",
       url: "http://www.chiangmaihhh.com/cgh3-hareline/",
       type: "HTML_SCRAPER" as const,
+      // Paused Dec 2026: the old page redirects to chiangmaih3.com, which has
+      // no CGH3 hareline. The chiangmaih3@gmail.com calendar lists CGH3 runs.
+      enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 365,
@@ -7638,6 +7642,10 @@ export const SOURCES = [
       name: "Chiang Mai CH4 Hareline",
       url: "http://www.chiangmaihhh.com/ch4-hareline/",
       type: "HTML_SCRAPER" as const,
+      // Paused Dec 2026: the old page redirects to chiangmaih3.com, which has
+      // no CH4 hareline (its CH4 menu links a finance spreadsheet). The
+      // chiangmaih3@gmail.com calendar lists CH4 runs.
+      enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 365,
@@ -7648,7 +7656,7 @@ export const SOURCES = [
     // --- Chiang Mai CSH3 Hareline ---
     {
       name: "Chiang Mai CSH3 Hareline",
-      url: "http://www.chiangmaihhh.com/csh3-hareline/",
+      url: "https://www.chiangmaih3.com/hareline.php?hid=1",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -7660,7 +7668,7 @@ export const SOURCES = [
     // --- Chiang Mai CBH3 Hareline ---
     {
       name: "Chiang Mai CBH3 Hareline",
-      url: "http://www.chiangmaihhh.com/cbh3-hareline/",
+      url: "https://www.chiangmaih3.com/hareline.php?hid=3",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
