@@ -6,6 +6,9 @@
 -- 2. The three upcoming jHavelina runs stored with the template text "IT COULD BE YOU" as hares
 --    lose it (#3708). The adapter no longer reads it, but merge keeps an old value when a scrape
 --    gives none. They have no EventHare rows.
+-- 3. Hares that the code fix in #3813 no longer reads, for the same reason (none has EventHare
+--    rows): AH3 "in some states & territories" (#3579), PPH4 "Drinking on Monday" (#3707) and
+--    SWH3 #1823's "Next Week's Hare" line (#3523).
 --
 -- DATA-ONLY. Every statement is guarded, so a re-run changes nothing.
 BEGIN;
@@ -72,5 +75,17 @@ SET "haresText" = NULL,
 WHERE id IN ('cmx33moac000408jesrox7rx6', 'cmwsqn4yj002x07l81q9fi7ak', 'cmx8tf1ui001w08jto71wdo38')
   AND "haresText" = 'IT COULD BE YOU'
   AND NOT EXISTS (SELECT 1 FROM "EventHare" h WHERE h."eventId" = "Event".id);
+
+-- 3. Hares the #3813 code fix no longer reads -------------------------------------------------
+UPDATE "Event" e
+SET "haresText" = NULL,
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM "Kennel" k
+WHERE k.id = e."kennelId"
+  AND ((k."kennelCode" = 'ah3' AND e."haresText" = 'in some states & territories')
+    OR (k."kennelCode" = 'pph4' AND e."haresText" = 'Drinking on Monday')
+    OR (k."kennelCode" = 'swh3' AND e.id = 'cmmsf60zh006104jtxc4vvsg7'
+        AND e."haresText" = 'Santa Slapper on Sunday, Dec. 20'))
+  AND NOT EXISTS (SELECT 1 FROM "EventHare" h WHERE h."eventId" = e.id);
 
 COMMIT;
