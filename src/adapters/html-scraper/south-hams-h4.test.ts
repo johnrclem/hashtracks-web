@@ -120,13 +120,29 @@ describe("SouthHamsH4Adapter.fetch", () => {
     const result = await new SouthHamsH4Adapter().fetch(source, { days: 3650 });
     expect(result.events).toHaveLength(52);
     expect(result.events.find((e) => e.runNumber === 1608)?.hares).toBe("Dulux & Rubbery");
-    expect(result.events.find((e) => e.runNumber === 1609)?.hares).toBeDefined();
+    expect(result.events.find((e) => e.runNumber === 1609)?.hares).toBe("Muckspreader & Nice Buns");
     // A past row whose detail page fails keeps its list-page fields.
     const run1606 = result.events.find((e) => e.runNumber === 1606);
     expect(run1606?.hares).toBeUndefined();
     expect(run1606?.location).toBeTruthy();
     expect(result.diagnosticContext).toMatchObject({ detailFailures: 50 });
+    expect(result.errors[0]).toContain("50 of 52 detail pages failed");
     expect(fetched.filter((u) => u.includes("/events/"))).toHaveLength(52);
+  });
+
+  it("fetches detail pages only for rows inside the date window", async () => {
+    const fetched: string[] = [];
+    vi.mocked(fetchHTMLPage).mockImplementation(async (url: string) => {
+      fetched.push(url);
+      if (url.endsWith("hash-1608/")) return page(DETAIL_1608);
+      if (url.endsWith("hash-1609/")) return page(DETAIL_1609);
+      return page(LIST);
+    });
+    const result = await new SouthHamsH4Adapter().fetch(source, { days: 30 });
+    const detailFetches = fetched.filter((u) => u.includes("/events/")).length;
+    expect(detailFetches).toBe(result.events.length);
+    expect(detailFetches).toBeLessThan(52);
+    expect(result.errors).toEqual([]);
   });
 
   it("fails loud when the list has no rows", async () => {

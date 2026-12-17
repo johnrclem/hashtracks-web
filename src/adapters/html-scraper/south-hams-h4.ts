@@ -158,6 +158,8 @@ function applyDetail(event: RawEventData, detail: Sh4Detail): RawEventData {
 
 /** Detail pages fetched at once: ~50 rows a scrape, kept gentle on the site. */
 const DETAIL_CONCURRENCY = 4;
+/** Detail-page failures tolerated before the scrape reports an error. */
+const MAX_SILENT_DETAIL_FAILURES = 3;
 
 /**
  * South Hams H4 (Devon) — weekly Wednesday 19:30. Reads the Events Manager
@@ -181,12 +183,18 @@ export class SouthHamsH4Adapter implements SourceAdapter {
       errors.push("South Hams H4: 0 hash rows parsed from the List of Hashes page — markup may have changed");
     }
 
+    // Window first, so only rows that will be kept cost a detail fetch.
+    const windowed = applyDateWindow(
+      { events: listed, diagnosticContext: { fetchDurationMs, rowsParsed: listed.length } },
+      options?.days ?? source.scrapeDays ?? 365,
+    );
+
     // Detail pages carry the hares for past runs as well as upcoming ones
-    // (#3064), so enrich every listed row, a few at a time.
+    // (#3064), so enrich every row in the window, a few at a time.
     const events: RawEventData[] = [];
     let detailFailures = 0;
-    for (let i = 0; i < listed.length; i += DETAIL_CONCURRENCY) {
-      const batch = listed.slice(i, i + DETAIL_CONCURRENCY);
+    for (let i = 0; i < windowed.events.length; i += DETAIL_CONCURRENCY) {
+      const batch = windowed.events.slice(i, i + DETAIL_CONCURRENCY);
       const enriched = await Promise.all(
         batch.map(async (event) => {
           if (!event.sourceUrl) return event;
@@ -198,13 +206,17 @@ export class SouthHamsH4Adapter implements SourceAdapter {
       );
       events.push(...enriched);
     }
+    // A run of failures (rate limit, outage) would silently strip every
+    // run's hares; say so instead of reporting a clean scrape.
+    if (detailFailures > MAX_SILENT_DETAIL_FAILURES) {
+      errors.push(`South Hams H4: ${detailFailures} of ${events.length} detail pages failed to load — hares and times missing for those runs`);
+    }
 
-    const result: ScrapeResult = {
+    return {
       events,
       errors,
       structureHash,
-      diagnosticContext: { fetchDurationMs, rowsParsed: listed.length, detailFailures },
+      diagnosticContext: { ...windowed.diagnosticContext, detailFailures },
     };
-    return applyDateWindow(result, options?.days ?? source.scrapeDays ?? 365);
   }
 }
