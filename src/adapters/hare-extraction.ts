@@ -117,7 +117,8 @@ const MAX_HARES_LEN = 200;
 // An audience answer ("Who: All the hashers", "Everyone!", "Your lame ass"), not a
 // hare. "All" counts only before an audience word or alone: "All Shaft, no Head"
 // and "All Balls" are hash names.
-const GENERIC_WHO_ANSWER_RE = /^(?:that be you|everyone|your(?:s|self|selves)?\b|all(?:\s+(?:are|the|you|of|us|hashers?|partners|invited|welcome|star)\b|[\s!.]*$))/i; // NOSONAR — anchored literal alternation
+// #3708 jHavelina: "IT COULD BE YOU" is the open-slot template text.
+const GENERIC_WHO_ANSWER_RE = /^(?:that be you|(?:it )?could be you\b|everyone|your(?:s|self|selves)?\b|all(?:\s+(?:are|the|you|of|us|hashers?|partners|invited|welcome|star)\b|[\s!.]*$))/i; // NOSONAR — anchored literal alternation
 // #3288 "Hares: Your dynamic duo — Blowhard & Fluffer", "Your favorite hare, Dick in
 // a Box", "Your Hare will be Red Rim Jim Job": a short "Your …" intro, then the
 // names after a dash, colon, comma, "!" or "is / are / will be". Case-sensitive so

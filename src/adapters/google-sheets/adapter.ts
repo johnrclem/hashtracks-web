@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
+import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle, normalizeCostSigil } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
@@ -130,6 +130,20 @@ export interface GoogleSheetsConfig {
      * Notes names no moon keeps its default title.
      */
     moonName?: number;
+    /**
+     * #3762 Fort Collins "Trail Type (ex A-A)". A cell that starts with a type ("A-A",
+     * "A-B", "a-a prime") is stored as written; anything else ("Expect shots", an
+     * address typed one column over) clears. Unconfigured → `undefined`.
+     */
+    trailType?: number;
+    /** #3762 Fort Collins "Hash Cash": "7" → "$7". A blank cell clears. Unconfigured → `undefined`. */
+    cost?: number;
+    /**
+     * #3779 Fort Collins "Special Event?": a theme that becomes the title of a row with
+     * no title of its own ("Halloween"). Yes/no answers ("no.", "no, god no.", "Yes.")
+     * are ignored.
+     */
+    theme?: number;
   };
   /**
    * Header labels that vouch for an optional column (case and punctuation are
@@ -203,6 +217,13 @@ export interface GoogleSheetsConfig {
    * ISO dates and month-name formats are unaffected. Newcastle H3 (#2591).
    */
   dayFirst?: boolean;
+  /**
+   * #3035 Zagreb H4: a run number already used by an earlier-dated row of the same kennel
+   * in this fetch is a typo; the later row keeps its date and hares but no run number.
+   * Only rows inside the scrape window are compared: once the first row leaves it, the
+   * repeat is read as that run's number again.
+   */
+  dropRepeatedRunNumbers?: boolean;
 }
 
 /** Month abbreviation → 1-based month number lookup. */
@@ -791,6 +812,36 @@ function resolveOnAfter(row: string[], config: GoogleSheetsConfig): string | nul
   return cleanOnAfterText(row[idx]) ?? null;
 }
 
+/** "A-A", "A to B", "a-a prime", "A-Aish": a cell that starts with a trail type. */
+const SHEET_TRAIL_TYPE_RE = /^A\s*(?:-|–|to|2)\s*[A-Z]/i;
+/** A yes/no answer in a "Special Event?" cell, not a theme. */
+const YES_NO_ANSWER_RE = /^(?:yes|no|nope|nah|n\/a)\b/i;
+
+/** Trail type for a row; tri-state like `resolveDescription` (see `columns.trailType`). */
+function resolveTrailType(row: string[], config: GoogleSheetsConfig): string | null | undefined {
+  const idx = config.columns.trailType;
+  if (idx == null) return undefined;
+  const value = row[idx]?.trim().replaceAll(/\s+/g, " ");
+  return value && SHEET_TRAIL_TYPE_RE.test(value) ? value : null;
+}
+
+/** Hash cash for a row; tri-state like `resolveDescription` (see `columns.cost`). */
+function resolveCost(row: string[], config: GoogleSheetsConfig): string | null | undefined {
+  const idx = config.columns.cost;
+  if (idx == null) return undefined;
+  const value = stripPlaceholder(row[idx]);
+  if (!value) return null;
+  return /^\d+(?:\.\d{1,2})?$/.test(value) ? `$${value}` : normalizeCostSigil(value);
+}
+
+/** A theme title for a row (see `columns.theme`). */
+function resolveTheme(row: string[], config: GoogleSheetsConfig): string | undefined {
+  const idx = config.columns.theme;
+  if (idx == null) return undefined;
+  const value = stripPlaceholder(row[idx]?.replaceAll(/\s+/g, " "));
+  return value && !YES_NO_ANSWER_RE.test(value) ? value : undefined;
+}
+
 /** Moon name for a row of the full-moon kennel only (see `columns.moonName`). */
 function resolveMoonName(row: string[], config: GoogleSheetsConfig, kennelTag: string): string | undefined {
   const idx = config.columns.moonName;
@@ -847,6 +898,8 @@ export function buildEventFromSheetRow(
     title = undefined;
   }
 
+  if (!title) title = resolveTheme(row, config);
+
   // Synthesize "Run #<N> w/ <hares>" when opted in and no title cell (#1973).
   // Takes precedence over defaultTitle; no-op when the row lacks a run number.
   if (!title && config.runHareTitle) {
@@ -881,7 +934,29 @@ export function buildEventFromSheetRow(
     locationUrl,
     startTime,
     sourceUrl,
+    ...optionalField("trailType", resolveTrailType(row, config)),
+    ...optionalField("cost", resolveCost(row, config)),
   };
+}
+
+/** `{ [key]: value }`, or nothing for `undefined`, so an unconfigured column leaves the key out (and the fingerprint as it was). */
+function optionalField<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
+  return value === undefined ? {} : ({ [key]: value } as Record<K, V>);
+}
+
+/**
+ * Clear the run number of each row whose (kennel, run number) an earlier-dated row
+ * already carries (see `dropRepeatedRunNumbers`).
+ */
+export function dropRepeatedRunNumbers(events: RawEventData[]): void {
+  const firstDate = new Map<string, string>();
+  for (const ev of [...events].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (ev.runNumber == null) continue;
+    const key = `${ev.kennelTags[0] ?? ""}|${ev.runNumber}`;
+    const first = firstDate.get(key);
+    if (first === undefined) firstDate.set(key, ev.date);
+    else if (first < ev.date) ev.runNumber = undefined;
+  }
 }
 
 /**
@@ -1100,6 +1175,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     }
 
     applyRollout(config, events, moons, tabOf, Boolean(errorDetails.fetch?.length));
+    if (config.dropRepeatedRunNumbers) dropRepeatedRunNumbers(events);
 
     const hasErrorDetails = hasAnyErrors(errorDetails);
 
@@ -1242,6 +1318,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const processed = this.processRows(rows, config, { sourceUrl, minISO, maxISO, today, groupFilterSet });
     events.push(...processed.events);
     applyRollout(config, events, processed.moons, new Map(), false);
+    if (config.dropRepeatedRunNumbers) dropRepeatedRunNumbers(events);
     errors.push(...processed.errors);
     const errorDetails: ErrorDetails = {};
     if (processed.parseErrors.length > 0) {

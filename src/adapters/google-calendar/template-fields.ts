@@ -40,14 +40,19 @@ const ON_AFTER_MAX_FOLLOWING_LINES = 2;
 /** `Label: value` line. `:` followed by `//` is a link, not a label. */
 const LABEL_LINE_RE = /^([A-Za-z][A-Za-z' -]{0,23}):(?!\/\/)(.*)$/;
 
-type TemplateLabel = "type" | "length" | "friendliness" | "onAfter";
+type TemplateLabel = "type" | "trail" | "length" | "friendliness" | "dog" | "onAfter";
 
 const TEMPLATE_LABELS = new Map<string, TemplateLabel>([
   ["type", "type"],
   ["trail type", "type"],
+  // #3780 Fort Collins "TRAIL: A to A". The same label also holds a length ("Trail: 3 mi").
+  ["trail", "trail"],
   ["length", "length"],
   ["trail length", "length"],
   ["friendliness", "friendliness"],
+  // #3710 Whoreman "Dog friendly: Yes", #3780 Fort Collins "DOG FRIENDLY: yes".
+  ["dog friendly", "dog"],
+  ["dogs", "dog"],
   ["on after", "onAfter"],
 ]);
 
@@ -80,6 +85,23 @@ function readLabelledLines(description: string): Map<TemplateLabel, string[]> {
     }
   }
   return found;
+}
+
+/** "A to A", "A-B", "AtoA", "A 2 B'": the trail type at the start of a "Trail:" line. */
+const TRAIL_TYPE_HEAD_RE = /^A\s*(?:-|–|to|2)\s*[A-Z]'?(?![\w'])/i;
+/** The template's own menu of choices left unedited: "AtoA/AtoB/AtoA'/AtoZ", "Yes/No/Trail Only". */
+const CHOICE_MENU_RE = /^[^/]{1,12}(?:\/[^/]{1,12})+$/;
+
+/** A "Trail:" line names a type only when it starts with one ("A - B!!! This means…"); otherwise it says nothing. */
+function trailLineType(raw: string): string | undefined {
+  return TRAIL_TYPE_HEAD_RE.exec(raw.trim())?.[0];
+}
+
+/** A "Dog friendly:" answer: "Yes", "no", "yes!". A menu of choices or a hedge ("kind of") is unknown. */
+function dogAnswer(raw: string): boolean | null {
+  const value = sameLineValue(raw);
+  if (!value || CHOICE_MENU_RE.test(value)) return null;
+  return dogFriendlyFrom(`dogs ${value}`);
 }
 
 /** Whitespace collapsed; null for blank, a placeholder ("TBD", "?", "N/A") or a paragraph. */
@@ -265,7 +287,7 @@ function onAfterVenue(lines: string[]): string | null {
 // ---- Entry point ------------------------------------------------------------
 
 /**
- * Read the Type / Length / Friendliness / On After lines of a description
+ * Read the Type (or Trail) / Length / Friendliness / Dog friendly / On After lines of a description
  * (already tag-stripped by `normalizeGCalDescription`, so a label and its value
  * share a line). Returns only the fields whose label is present.
  */
@@ -274,7 +296,14 @@ export function extractTemplateFields(description: string): TemplateFields {
   const fields: TemplateFields = {};
 
   const type = lines.get("type");
-  if (type) fields.trailType = sameLineValue(type[0]);
+  const trailLine = lines.get("trail");
+  if (type) {
+    const value = sameLineValue(type[0]);
+    fields.trailType = value && CHOICE_MENU_RE.test(value) ? null : value;
+  } else if (trailLine) {
+    const head = trailLineType(trailLine[0]);
+    if (head) fields.trailType = head;
+  }
 
   const length = lines.get("length");
   if (length) Object.assign(fields, lengthFields(length[0]));
@@ -285,6 +314,8 @@ export function extractTemplateFields(description: string): TemplateFields {
     // A verdict may be for just one of the two trails.
     fields.dogFriendly = TWO_TRAILS_RE.test(friendliness[0]) ? null : dogFriendlyFrom(friendliness[0]);
   }
+  const dog = lines.get("dog");
+  if (dog) fields.dogFriendly = dogAnswer(dog[0]);
 
   const onAfter = lines.get("onAfter");
   if (onAfter) fields.onAfter = onAfterVenue(onAfter);

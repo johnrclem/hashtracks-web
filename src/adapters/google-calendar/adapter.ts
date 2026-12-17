@@ -620,6 +620,9 @@ const INSTRUCTIONAL_PAREN_RE = /\b(?:posted|website|email|check|details|usually|
 const NON_NAME_PAREN_RE = /\b(?:to|from|no|not|only|all|free|via|and back|cancel(?:l?ed)?|postponed|public holiday|ish)\b/i;
 /** #3295: a relative clause, "(who has been volunteered by HF)", is an aside about the hares. */
 const RELATIVE_CLAUSE_PAREN_RE = /^who\s+(?:has|have|is|are|was|will)\b/i;
+/** #3579 AH3: "BQ is legal (in some states & territories)" ends its sentence in brackets.
+ *  A hash name never starts with a lowercase preposition. Case-sensitive on purpose. */
+const LOWERCASE_PREPOSITION_PAREN_RE = /^(?:in|on|at|for|with|of|by|as|if|or|but|until|unless)\s/;
 /** #3295: a descriptor's timed sibling titled with a run or hash theme ("Christmas run"). */
 const RUN_THEME_RE = /\b(?:run|hash)\b/i;
 /**
@@ -742,6 +745,21 @@ function isInitialsWordplay(title: string, inner: string, parenIndex: number): b
   if (innerWords.length !== initials.length) return false;
   const innerInitials = innerWords.map((w) => w[0]?.toLowerCase() ?? "").join("");
   return innerInitials === initials.toLowerCase();
+}
+
+/**
+ * #3707 PPH4: a title that is only an acronym, spelled out in brackets ("DOM (Drinking on
+ * Monday)"). Unlike `isInitialsWordplay` the expansion may start in capitals, so it applies
+ * only when the acronym is the whole title and the expansion has a lowercase word: "JB
+ * (Just Bob)" keeps "Just Bob" as the hare.
+ */
+function isWholeTitleAcronymExpansion(title: string, inner: string, parenIndex: number): boolean {
+  const acronym = title.slice(0, parenIndex).trim();
+  if (!/^[A-Z]{2,6}$/.test(acronym)) return false;
+  const words = inner.trim().split(/\s+/);
+  return words.length === acronym.length
+    && words.some((w) => /^\p{Ll}/u.test(w))
+    && words.map((w) => w[0]?.toLowerCase() ?? "").join("") === acronym.toLowerCase();
 }
 
 /** A titleLocationPattern capture with trailing punctuation trimmed, or undefined
@@ -1211,8 +1229,12 @@ export function extractCostFromDescription(description: string): string | undefi
   }
   // #2849 NOH3 writes the cost as prose: "$8 hash cash." #3289 Cherry City
   // drops the colon: "Hash Cash $7 (because soup)".
-  return (HASH_CASH_PROSE_RE.exec(description) ?? HASH_CASH_NO_COLON_RE.exec(description))?.[1];
+  // #3749 Flour City: "Hash cash is $10."
+  return (HASH_CASH_PROSE_RE.exec(description)
+    ?? HASH_CASH_NO_COLON_RE.exec(description)
+    ?? HASH_CASH_IS_RE.exec(description))?.[1];
 }
+const HASH_CASH_IS_RE = /\bhash cash (?:is|will be)[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?!\d|\.\d|[ \t]?(?:[-–]|to)[ \t]?\$?\d|\/\()/i;
 const HASH_CASH_PROSE_RE = /(\$\d{1,3}(?:\.\d{2})?) hash cash\b/i;
 const HASH_CASH_NO_COLON_RE = /^[^\p{L}\n]*hash cash[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?![\d.])/imu;
 const LEADING_NON_LETTERS_RE = /^[^\p{L}]+/u;
@@ -2271,8 +2293,10 @@ export function buildRawEventFromGCalItem(
       !RUN_NUMBER_PAREN_RE.test(inner) &&
       !NON_NAME_PAREN_RE.test(inner) &&
       !RELATIVE_CLAUSE_PAREN_RE.test(inner) &&
+      !LOWERCASE_PREPOSITION_PAREN_RE.test(inner) &&
       !ACRONYM_PAREN_RE.test(inner) &&
-      !isInitialsWordplay(title, inner, parenMatch.index);
+      !isInitialsWordplay(title, inner, parenMatch.index) &&
+      !isWholeTitleAcronymExpansion(title, inner, parenMatch.index);
     if (!isInstructional && isNameLike && !hares) {
       hares = inner;
       title = title.slice(0, parenMatch.index).trim();

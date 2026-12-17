@@ -278,6 +278,7 @@ const UNDEFINED_GROUPS: UndefinedGroup[] = [
       // Generic "who is the hare" answers (GENERIC_WHO_ANSWER_RE) — "Who:" is an
       // ambiguous audience field; "everyone" is not a statement of no-hare.
       ["generic 'that be you'", "Who: that be you"],
+      ["open slot 'IT COULD BE YOU' (#3708)", "Hare(s): IT COULD BE YOU  ** Contact Misman if you want to hare"],
       ["'everyone'", "Who: everyone"],
       // Prepositional / verb prose leak after a real label (PROSE_PREFIX_RE).
       ["preposition 'at' prefix", "Hare: at the corner of 5th and Main"],
