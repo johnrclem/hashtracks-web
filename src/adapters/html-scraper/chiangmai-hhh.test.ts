@@ -85,6 +85,11 @@ describe("parseChiangMaiHareline", () => {
     expect(events[2].hares).toBe("Bushy Tail");
   });
 
+  it("doesn't repeat a hare listed in both cells", () => {
+    const html = harelinePage("1", row("Sat 05-Dec", "1842", "Skid Mark", "Skid Mark "));
+    expect(parseChiangMaiHareline(html, OPTS).events[0].hares).toBe("Skid Mark");
+  });
+
   it("leaves hares unset when both cells are placeholders", () => {
     const html = harelinePage("1", row("Sat 05-Dec", "1842", "Hare Needed", "No CoHare"));
     const { events } = parseChiangMaiHareline(html, OPTS);

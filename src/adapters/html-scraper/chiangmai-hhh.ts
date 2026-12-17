@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { applyDateWindow, fetchHTMLPage, isoDate } from "../utils";
+import { applyDateWindow, fetchHTMLPage, isoDate, MONTHS, MS_PER_DAY } from "../utils";
 
 /**
  * Chiang Mai Hash House Harriers shared adapter.
@@ -32,7 +32,6 @@ const HARELINE_PAGES: Record<string, { hid: string; kennelTag: string; defaultTi
   cbh3: { hid: "3", kennelTag: "cbh3-cm", defaultTime: "17:00" },
 };
 
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const DATE_CELL_RE = /^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})$/;
 const HARELINE_FORM_RE = /action=["']?hareline\.php["']?\s*>((?:\s*<input[^>]*>)+)/i;
@@ -87,8 +86,8 @@ export function parseChiangMaiHareline(
     const cells = $(tr).find("td").map((_, td) => $(td).text()).get();
     const dateText = (cells[0] ?? "").trim();
     const m = DATE_CELL_RE.exec(dateText);
-    const month = m ? MONTHS.indexOf(m[3].toLowerCase()) + 1 : 0;
-    if (!m || month === 0) {
+    const month = m ? MONTHS[m[3].toLowerCase()] : undefined;
+    if (!m || !month) {
       errors.push(`ChiangMai hid=${opts.hid}: row ${i + 1} has an unreadable date "${dateText}"`);
       return;
     }
@@ -106,7 +105,7 @@ export function parseChiangMaiHareline(
 
     const runText = (cells[1] ?? "").trim();
     const runNumber = /^\d+$/.test(runText) ? Number.parseInt(runText, 10) : undefined;
-    const hares = [hareCell(cells[2] ?? ""), hareCell(cells[3] ?? "")].filter(Boolean).join(" & ");
+    const hares = [...new Set([hareCell(cells[2] ?? ""), hareCell(cells[3] ?? "")])].filter(Boolean).join(" & ");
 
     // `title` stays unset so merge synthesizes "<Kennel> Trail #N" (#1058).
     events.push({
@@ -147,7 +146,7 @@ export class ChiangMaiHHHAdapter implements SourceAdapter {
     // Capped below a year past windowStart: rows carry no year, so each
     // day-month may appear only once in the window.
     const yearCap = Date.UTC(now.getUTCFullYear() + 1, now.getUTCMonth(), 0);
-    const windowEnd = ymd(new Date(Math.min(now.getTime() + days * 86_400_000, yearCap)));
+    const windowEnd = ymd(new Date(Math.min(now.getTime() + days * MS_PER_DAY, yearCap)));
 
     const url = new URL(source.url);
     url.searchParams.set("hid", pageConfig.hid);
