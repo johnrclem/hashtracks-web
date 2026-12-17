@@ -70,6 +70,7 @@ describe("MKH3 helpers", () => {
     ],
     // No venue given: the name is all there is.
     ["Arseover's 1000th - TBA", { title: "Arseover's 1000th" }],
+    ["H5 Christmas Party - TBA - MK42 8SZ", { title: "H5 Christmas Party", locationStreet: "MK42 8SZ" }],
     ["MKH3 Christmas Party", { title: "MKH3 Christmas Party" }],
     // Without a postcode, a comma doesn't show where the venue starts.
     ["Run, Bash & BBQ", { title: "Run, Bash & BBQ" }],

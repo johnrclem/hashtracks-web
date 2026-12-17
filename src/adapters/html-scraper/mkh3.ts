@@ -74,16 +74,19 @@ export function splitMkVenue(title: string): { location?: string; locationStreet
  * Split a "Forthcoming Events" name into title + venue (#3016). The site writes
  * "<Title> - <Venue>", with an optional " - <postcode>" after it, or
  * "<Title>, <Venue> - <postcode>". A comma only marks a venue when a postcode
- * follows; with no venue to split off, the name stays whole.
+ * follows; with no venue to split off, the name stays whole. A "TBA" venue is dropped.
  */
 export function splitMkEventName(name: string): { title: string; location?: string; locationStreet?: string } {
-  const title = name.replace(/ - TB[AC]$/i, "").trim();
-  const { location: text = title, locationStreet } = splitMkVenue(title);
-  const dash = text.lastIndexOf(" - ");
-  if (dash > 0) return { title: text.slice(0, dash).trim(), location: text.slice(dash + 3).trim(), locationStreet };
-  const comma = locationStreet ? text.indexOf(",") : -1;
-  if (comma > 0) return { title: text.slice(0, comma).trim(), location: text.slice(comma + 1).trim(), locationStreet };
-  return { title };
+  const { location: text = name, locationStreet } = splitMkVenue(name);
+  let split = text.lastIndexOf(" - ");
+  let venueStart = split + 3;
+  if (split === -1 && locationStreet) {
+    split = text.indexOf(",");
+    venueStart = split + 1;
+  }
+  if (split <= 0) return { title: name };
+  const venue = text.slice(venueStart).trim();
+  return { title: text.slice(0, split).trim(), location: isPlaceholderTitle(venue) ? undefined : venue, locationStreet };
 }
 
 /** Parse both event-list widgets on the runs-events page. Exported for tests. */
@@ -117,7 +120,7 @@ export function parseMkRunsEvents(html: string, sourceUrl = DEFAULT_URL): RawEve
       });
 
       // A special's title is the event name, with the venue after it; a regular run's is the venue.
-      const named: { title?: string; location?: string; locationStreet?: string } = isSpecials
+      const named: Pick<RawEventData, "title" | "location" | "locationStreet"> = isSpecials
         ? splitMkEventName(title)
         : splitMkVenue(title);
 
