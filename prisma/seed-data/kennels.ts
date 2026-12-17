@@ -269,6 +269,7 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: "13:09", label: "Winter", validFrom: "10-16", validUntil: "03-31", displayOrder: 1 },
       ],
       hashCash: "$5", foundedYear: 1988,
+      founder: "Charlie 'Ace' Kellogg (co-founder Todd 'Moon' Dunn)", // Half-Mind #361 (#3751)
       description: "Weekly hash in Rochester with seasonal schedule: Thursday evenings in summer, Sunday afternoons in winter.",
       latitude: 43.16, longitude: -77.61,
     },
@@ -883,7 +884,9 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "fch3", shortName: "Fog City H3", fullName: "Fog City Hash House Harriers", region: "San Francisco, CA",
-      website: "https://www.fogcityh3.com",
+      // fogcityh3.com is unregistered (#3756). Facebook and parent: Half-Mind #665.
+      facebookUrl: "https://www.facebook.com/groups/328843553833509/",
+      parentKennelCode: "sfh3",
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "LGBTQ-friendly kennel, special events",
       description: "LGBTQ-friendly hash in San Francisco with irregular/monthly events and special weekends.",
@@ -1233,7 +1236,11 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "eh3", shortName: "Enfield H3", fullName: "Enfield Hash House Harriers", region: "London", country: "UK",
-      website: "https://enfieldhash.org", foundedYear: 1999,
+      website: "https://enfieldhash.org", foundedYear: 1999, // run 1: 20/05/99
+      logoUrl: "https://www.enfieldhash.org/eh3_logo.gif",
+      contactEmail: "webmaster@enfieldhash.org", // home page, written "webmaster AT enfieldhash DOT org"
+      founder: "Tim 'Lunchbox' Hall (co-founder Adam 'Mouse' Shepherd)", // /new-runners
+      parentKennelCode: "cityh3", // Half-Mind #1134 (#3738)
       scheduleFrequency: "Monthly", scheduleNotes: "3rd Wednesday, 7:30 PM",
       hashCash: "£1 (first run free)",
       description: "Enfield Hash was founded in May 1999 by Tim \"Lunchbox\" Hall and Adam \"Mouse\" Shepherd, because no existing hash club was making use of the excellent hash territory that is the woods and parks of north London. Each Enfield Hash run typically has a group of 12-15 runners.",
@@ -1953,8 +1960,13 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "cvilleh3", shortName: "CvilleH3", fullName: "cHARLOTtesville Hash House Harriers", region: "Charlottesville, VA",
       website: "https://cvillehash.com/",
-      scheduleDayOfWeek: "Thursday", scheduleFrequency: "Biweekly", scheduleTime: "6:30 PM",
-      scheduleNotes: "Odd Thursdays 6:30 PM; also 3rd Sunday 1:00 PM.",
+      // cvillehash.com/2026/12/09/here-ye-here-ye-new-trail-days: from December 2026 (#3764).
+      scheduleDayOfWeek: "Monday", scheduleFrequency: "Monthly", scheduleTime: "6:00 PM",
+      scheduleNotes: "First Monday of the month at 6:00 PM and third Saturday at 1:00 PM.",
+      scheduleRules: [
+        { rrule: "FREQ=MONTHLY;BYDAY=1MO", startTime: "18:00", label: "First Monday", displayOrder: 0 },
+        { rrule: "FREQ=MONTHLY;BYDAY=3SA", startTime: "13:00", label: "Third Saturday", displayOrder: 1 },
+      ],
       hashCash: "$7", foundedYear: 1994,
       founder: "Rambo and Bushlapper",
       facebookUrl: "https://www.facebook.com/groups/34213862158/",
@@ -2781,6 +2793,11 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/savh3",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
       hashCash: "$5", foundedYear: 1990,
+      // Thursdays are "Thirsty Thursday / Drinking Practice" socials, not trails (#3624).
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "14:00", confidence: "MEDIUM", label: "Saturday trail", displayOrder: 0 },
+        { rrule: "CADENCE=WEEKLY;BYDAY=TH", startTime: "18:30", confidence: "LOW", label: "Thursday drinking practice", displayOrder: 1 },
+      ],
       description: "Weekly Saturday runs in the Savannah area.",
     },
     // --- Augusta ---
@@ -3087,6 +3104,11 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly",
       hashCash: "$5",
       scheduleNotes: "Sundays plus weekly Friday Hashy Hour social",
+      // Fridays are the Hashy Hour social, not runs (#3624).
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=SU", confidence: "MEDIUM", label: "Sunday run", displayOrder: 0 },
+        { rrule: "CADENCE=WEEKLY;BYDAY=FR", confidence: "LOW", label: "Friday Hashy Hour (social)", displayOrder: 1 },
+      ],
       description: "A drinking club with a running problem. Eugene's weekly Sunday hash with a 30-strong pack. Trails run 3-6 miles. Also hosts Friday evening Hashy Hours.",
       latitude: 44.05, longitude: -123.09,
     },
@@ -3329,10 +3351,17 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "fch3-co", shortName: "Fort Collins H3", fullName: "Fort Collins Hash House Harriers", region: "Fort Collins, CO",
       website: "https://sites.google.com/view/fortcollinsh3",
       contactEmail: "fortcollinshashhouseharriers@gmail.com",
-      scheduleDayOfWeek: "Saturday", scheduleTime: "12:00 PM", scheduleFrequency: "Biweekly",
-      scheduleNotes: "Last Saturday of month per Half-Mind, biweekly per calendar",
+      facebookUrl: "https://www.facebook.com/groups/148226778671760", // linked from the kennel site
+      // Half-Mind #157: first hash 1988-12-31, founder, parent; resurrected April 2002 (#3776).
+      foundedYear: 1988, founder: "Wild Thing", parentKennelCode: "pph4",
+      logoUrl: "https://half-mind.com/logos/c157.jpg",
+      // Kennel site: "last Saturday of the month at 12pm ... winter and at 2 PM in Summer" (#3775).
+      // It names no season months, so the rule carries no start time.
+      scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly",
+      scheduleNotes: "Last Saturday of the month: 12 PM in winter, 2 PM in summer.",
+      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=-1SA", confidence: "MEDIUM", label: "Last Saturday" }],
       hashCash: "$7",
-      description: "Fort Collins biweekly Saturday hash. Trail #305+ and counting.",
+      description: "Fort Collins' monthly hash, usually on the last Saturday of the month. Founded in 1988 and resurrected in April 2002.",
       latitude: 40.59, longitude: -105.08,
     },
     // Colorado Springs (3 sub-kennels on one calendar)
@@ -3829,15 +3858,20 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "fh3", shortName: "FH3", fullName: "Frankfurt Hash House Harriers", region: "Frankfurt", country: "Germany",
       website: "https://frankfurt-hash.de",
-      scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly",
+      logoUrl: "https://frankfurt-hash.de/images/jem/categories/fh3_logo-round_1929773731.jpg",
+      facebookUrl: "https://www.facebook.com/groups/FrankfurtH3/", // /index.php/social-media (private group)
+      // Half-Mind #1009: first hash 1987-04-27, founder and co-founder; parent Baghdad H3 is not in HashTracks (#3740).
+      foundedYear: 1987, founder: "Jürgen 'Double D' Decker (co-founder Alfred-Kurt 'Gutten Tite' Zuber)",
+      scheduleDayOfWeek: "Sunday", scheduleTime: "2:30 PM", scheduleFrequency: "Weekly",
+      scheduleNotes: "Thursdays 7:00 PM (May–Aug); Sundays 2:30 PM (Sep–Apr).",
       // Seasonal (corrected — a prior fix wrongly flattened this to year-round Thursday):
       // summer Thursdays (May–Aug), winter Sundays (Sep–Apr); weekly both seasons per 2yr history.
       scheduleRules: [
-        { rrule: "FREQ=WEEKLY;BYDAY=TH", label: "Summer", validFrom: "05-01", validUntil: "08-31", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;BYDAY=TH", startTime: "19:00", label: "Summer", validFrom: "05-01", validUntil: "08-31", displayOrder: 0 },
         { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: "14:30", label: "Winter", validFrom: "09-01", validUntil: "04-30", displayOrder: 1 },
       ],
       hashCash: "€5",
-      description: "Frankfurt's weekly hash — summer Thursdays, winter Sunday afternoons. Run #2114+ and counting.",
+      description: "Frankfurt's weekly hash: Thursday evenings at 7 PM from May to August, Sunday afternoons at 2:30 PM from September to April.",
       latitude: 50.11, longitude: 8.68,
     },
     {
@@ -4745,6 +4779,9 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "bash-eh3", shortName: "BASH", fullName: "Edmonton Bicycle Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       website: "https://www.eh3.org/bash/",
+      logoUrl: "https://www.eh3.org/wp-content/uploads/2017/06/Edm_bash-full.jpg", // eh3.org/hashes (#3416)
+      facebookUrl: "https://www.facebook.com/groups/2417491059", // eh3.org/bash-fbash
+      founder: "Michel 'Kraft Dinner' Lamontagne", // Half-Mind #1232; parent Intreadable Walking Hash is not in HashTracks
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Summer only (approx May-Oct)",
       foundedYear: 1993,
@@ -4754,6 +4791,9 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "snash-eh3", shortName: "SNASH", fullName: "Edmonton Snowshoe & Fat Bike Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       website: "https://www.eh3.org/snash/",
+      // eh3.org/hashes: first snowshoe hash Tue 13 Nov 2012, founded by Estelle "Pitstop", no fee (#3426).
+      foundedYear: 2012, founder: "Estelle 'Pitstop'", hashCash: "Free", parentKennelCode: "eh3-ab",
+      logoUrl: "https://www.eh3.org/wp-content/uploads/2017/06/Edmonton-SNASH.jpg",
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Winter only (approx Nov-Apr)",
       description: "Edmonton's winter hash — snowshoe and fat bike. Tuesday evenings.",
@@ -5856,7 +5896,7 @@ export const KENNELS: KennelSeed[] = [
       latitude: 18.79, longitude: 98.99,
     },
     {
-      kennelCode: "cgh3", shortName: "CGH3", fullName: "Chiang Mai Grand Hash House Harriers",
+      kennelCode: "cgh3", shortName: "CGH3", fullName: "Chiang Mai Gentleman's Hash House Harriers", // "Chiangmai Gentleman's Hash (CGH3)" (#3259)
       region: "Chiang Mai", country: "Thailand",
       website: "http://www.chiangmaihhh.com/cgh3-hareline/",
       contactEmail: "cmhashing@gmail.com",
@@ -5917,8 +5957,11 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "bkk-h3", shortName: "BKK H3", fullName: "Bangkok Hash House Harriers",
       region: "Bangkok", country: "Thailand",
       website: "https://www.bangkokhhh.org",
+      foundedYear: 1977, // "Hashing in Bangkok since 1977" (#3394)
+      logoUrl: "https://static.wixstatic.com/media/25223b_4c0e8c8eff50496c93f9489973a4d28f~mv2.jpg",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Weekly",
-      scheduleTime: "5:00 PM",
+      scheduleTime: "4:30 PM", // runs posted "at 1630hrs"
+      scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "16:30", confidence: "MEDIUM" }],
       scheduleNotes: "Weekly Saturday runs. Men only.",
       description: "Bangkok's Saturday hash, men only. Runs on the outskirts of the city or nearby countryside.",
       latitude: 13.76, longitude: 100.5,
@@ -5942,8 +5985,12 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "bhhb", shortName: "BHHB", fullName: "Bangkok Hash House Bikers",
       region: "Bangkok", country: "Thailand",
       website: "https://www.bangkokbikehash.org",
-      scheduleDayOfWeek: "Saturday", scheduleFrequency: "Monthly",
-      scheduleNotes: "Monthly weekend mountain bike rides, 40-50km. Trail laid by hares, circle up with beers afterward.",
+      foundedYear: 1992, // footer: "Riding bikes and drinking beer since 1992" (#3390)
+      facebookUrl: "https://www.facebook.com/groups/bangkokbikehash",
+      // /about_us fee table (Saturday / Sunday / both days)
+      hashCash: "Members ฿400 / ฿200 / ฿600, non-members ฿500 / ฿300 / ฿800 (Sat / Sun / both)",
+      scheduleFrequency: "Monthly",
+      scheduleNotes: "Usually the last weekend of the month, often a two-day trip within 2–3 hours of Bangkok. Rides of 40-50km on trails laid by hares, beers afterward.",
       description: "Bangkok's mountain bike hash. Monthly rides of 40-50km on trails laid by hares, followed by a beer circle.",
       latitude: 13.76, longitude: 100.5,
     },
@@ -7783,6 +7830,11 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1984, // about page: emerged at the Dec 1984 AGPU from Danbury HHH (June 1984)
       scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM", scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly — a mix of Sunday 11:00 AM runs and weekday (usually Monday) 7:00 PM evening runs.",
+      // Runs alternate between Monday 7 PM and Sunday 11 AM with no fixed pattern (hareline, #3624).
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: "11:00", confidence: "MEDIUM", label: "Sunday morning", displayOrder: 0 },
+        { rrule: "CADENCE=WEEKLY;BYDAY=MO", startTime: "19:00", confidence: "LOW", label: "Monday evening", displayOrder: 1 },
+      ],
       dogFriendly: true, // home page: "Dogs are welcome at events"
       walkersWelcome: true, // home page: "run, walk or crawl"
       description:
@@ -7948,6 +8000,10 @@ export const KENNELS: KennelSeed[] = [
       // kennelCode `wwh3` is Whiskey Wednesday (Chicago); bare "WWH3" is deliberately not an alias.
       logoUrl: "/kennel-logos/worthy-h3.webp", // self-hosted from worthyh3.com/wp-content/uploads/2023/03/Hash-Sym-1.webp (RIFF/WEBP magic bytes)
       foundedYear: 1984, // /about: "founded at Worthy Down, Hampshire on 18th January 1984" (Half-Mind #1221 says 17 Jan)
+      facebookUrl: "https://www.facebook.com/groups/theveryworthywinchesterhhh/", // /about (#3430)
+      contactEmail: "worthyh384@gmail.com", // /contact-us
+      founder: "David Kirkwood", // Half-Mind #1221; parent Episkopi H3 is not in HashTracks
+      hashCash: "Pay as you go (first run free)", // /about and home page; no amount published
       dogFriendly: true, // /about: "Dogs are welcome too!"
       walkersWelcome: true, // /about: walkers' route 2-2.5 mi
       scheduleFrequency: "Weekly",
@@ -7960,7 +8016,7 @@ export const KENNELS: KennelSeed[] = [
       ],
       description:
         "Founded at Worthy Down, Hampshire, in January 1984, this friendly Winchester hash meets at a pub every Monday evening for a runners' trail of 4\u20135 miles and a walkers' trail of 2\u20132.5 miles, ending back at the pub for down-downs. Runners, walkers, families and dogs are welcome.",
-      // hashCash: unpublished ("pay-as-you-go run fee", no amount). The Wibbly Wobbly series (own numbering) is not in the Tribe feed.
+      // The Wibbly Wobbly series (own numbering) is not in the Tribe feed.
     },
     {
       kennelCode: "newch3",

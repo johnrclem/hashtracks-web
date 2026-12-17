@@ -6731,7 +6731,12 @@ export const SOURCES = [
         // "NO RUN TODAY- see you on 24th for the Breakfast run!". (The 8
         // no-location rows, Runs 2957–2964, are real runs with hares and no
         // venue yet, so they stay.)
-        silentlySkipPatterns: [{ pattern: String.raw`^NO RUN TODAY\b`, field: "title" }],
+        // #3634: the all-day "Containers for Change - Horse" entry (a recycling
+        // reminder, CATEGORIES "Other Event") sits beside the real run that day.
+        silentlySkipPatterns: [
+          { pattern: String.raw`^NO RUN TODAY\b`, field: "title" },
+          { pattern: String.raw`^Containers for Change\b`, field: "title" },
+        ],
       },
       kennelCodes: ["perth-h3"],
     },
