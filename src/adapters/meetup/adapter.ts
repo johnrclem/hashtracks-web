@@ -546,7 +546,8 @@ function compileKennelPatterns(
  * suffixes ("RH3 #1704TBD", "Trail #30X?") instead of minting a false run that
  * would also pollute merge identity (Codex PR #2207 review). Module-level
  * literal (not compiled from config) so it's ReDoS-safe by construction. */
-const TITLE_TRAIL_RUN_ANCHOR_RE = /(?:^\s*[A-Za-z0-9]{2,8}\s*#|\btrail\b\s*#)/i; // NOSONAR S5852/S5843 — literal, bounded {2,8}, no overlapping quantifiers
+// One closing quote may follow the word ("CH3 \"Trail\" #1243", #3768).
+const TITLE_TRAIL_RUN_ANCHOR_RE = /(?:^\s*[A-Za-z0-9]{2,8}\s*#|\btrail\b["”'’]?\s*#)/i; // NOSONAR S5852/S5843 — literal, bounded {2,8}, no overlapping quantifiers
 
 /**
  * #2414 TMFMH3: a no-`#` "Trail <N>" run number ("TMFMH3 Trail 299: Squishberries

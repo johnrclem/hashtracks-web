@@ -3042,6 +3042,19 @@ describe("Chichester grid-ref helpers", () => {
   });
 });
 
+describe("extractCostFromDescription — long values (#3638)", () => {
+  it("keeps the first sentence of a long hash cash line", () => {
+    const desc = "HASH CASH: $6 for shitty beer; $2 if you bring your own beverage. Consider bringing your own cooler if you don't want to share.\nSHIGGY METER: TBD";
+    expect(extractCostFromDescription(desc)).toBe("$6 for shitty beer; $2 if you bring your own beverage.");
+  });
+  it("drops a long line with no short first sentence", () => {
+    expect(extractCostFromDescription(`Hash Cash: ${"x".repeat(120)}`)).toBeUndefined();
+  });
+  it("keeps a short value as it is", () => {
+    expect(extractCostFromDescription("HASH CASH: This one is on the house.")).toBe("This one is on the house.");
+  });
+});
+
 describe("parseDashedTrailSummary (Bicester, #2802, #2803)", () => {
   it("takes the hare and leaves the title to merge", () => {
     expect(parseDashedTrailSummary("Trail # 2709 - Clippety Cloggs - The Rose & Crown, Charlton")).toEqual({ title: undefined, hares: "Clippety Cloggs" });
@@ -3052,6 +3065,15 @@ describe("parseDashedTrailSummary (Bicester, #2802, #2803)", () => {
       title: "BH3 CHRISTMAS PARTY",
       hares: "PP & Praying Mantis",
     });
+  });
+  it("splits on a dash with no space before it (#3706)", () => {
+    expect(parseDashedTrailSummary("Trail # 2716 - Mivvi- The Ben Jonson, Weston-on-The-Green")).toEqual({ title: undefined, hares: "Mivvi" });
+  });
+  it("skips a first segment that names the LOCATION's venue (#3706)", () => {
+    const summary = "Trail # 2715 - The Bull, Launton - Smiling Oyster (Dormobile) - TBC";
+    expect(parseDashedTrailSummary(summary, "The Bull Inn, Launton, OX26 5DQ, United Kingdom")?.hares).toBe("Smiling Oyster (Dormobile)");
+    expect(parseDashedTrailSummary("Trail # 2714 - Richard D'Turd - The Masons Arms, North Leigh", "The Masons Arms, 5 Park Road, Witney")?.hares).toBe("Richard D'Turd");
+    expect(parseDashedTrailSummary("Trail # 2717 - Unrequited - TBC", "tbc")?.hares).toBe("Unrequited");
   });
   it("treats a TBC hare as none", () => {
     expect(parseDashedTrailSummary("Trail # 2720 - TBC - TBC")?.hares).toBeUndefined();

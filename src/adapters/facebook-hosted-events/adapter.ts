@@ -478,6 +478,9 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
     ...(event.prelube === undefined && extra.prelube !== undefined
       ? { prelube: extra.prelube }
       : {}),
+    ...(event.dogFriendly === undefined && extra.dogFriendly !== undefined
+      ? { dogFriendly: extra.dogFriendly }
+      : {}),
   };
 }
 

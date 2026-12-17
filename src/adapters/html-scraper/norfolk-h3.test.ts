@@ -35,6 +35,13 @@ describe("NorfolkH3Adapter", () => {
       expect(result!.startTime).toBe("11:00");
     });
 
+    it("parses a time written with a dot (#3577)", () => {
+      const result = parseNorfolkDate("Sunday 20th December 2026, 11.30am");
+      expect(result).not.toBeNull();
+      expect(result!.date).toBe("2026-12-20");
+      expect(result!.startTime).toBe("11:30");
+    });
+
     it("parses UK ordinal date with 7pm time", () => {
       const result = parseNorfolkDate("Wednesday 6th May 2026, 7pm");
       expect(result).not.toBeNull();

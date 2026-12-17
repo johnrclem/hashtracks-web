@@ -712,6 +712,8 @@ export interface FacebookDescriptionFields {
   difficulty?: number;
   /** Pre-event meetup venue/time (`Pre-lube: …`). #1930. */
   prelube?: string;
+  /** `Dog-friendly: Y` → true, `N` → false; the `Y/N` template placeholder omitted. #3663. */
+  dogFriendly?: boolean;
 }
 
 // Address-block label tokens. Matched procedurally (`parseLocationLabel`) to
@@ -785,6 +787,7 @@ export function extractFieldsFromFbDescription(description: string): FacebookDes
   if (labeled.cost !== undefined) out.cost = labeled.cost;
   if (labeled.difficulty !== undefined) out.difficulty = labeled.difficulty;
   if (labeled.prelube !== undefined) out.prelube = labeled.prelube;
+  if (labeled.dogFriendly !== undefined) out.dogFriendly = labeled.dogFriendly;
 
   return out;
 }
@@ -796,8 +799,17 @@ export function extractFieldsFromFbDescription(description: string): FacebookDes
 // label would mis-fire on prose like "Cash: bring small bills" for any FB
 // kennel (this parser is shared across all FACEBOOK_HOSTED_EVENTS sources).
 const FB_COST_LABELS = new Set(["hash cash"]);
-const FB_SHIGGY_LABELS = new Set(["shiggy", "shiggy level", "shiggy scale"]);
+const FB_SHIGGY_LABELS = new Set(["shiggy", "shiggy level", "shiggy scale", "shiggy rating"]);
 const FB_PRELUBE_LABELS = new Set(["pre-lube", "prelube"]);
+const FB_DOG_LABELS = new Set(["dog-friendly", "dog friendly"]);
+
+/** A plain yes or no answer; anything else (the `Y/N` placeholder, prose) is no signal. */
+function parseFbYesNo(raw: string): boolean | undefined {
+  const value = raw.trim().toLowerCase();
+  if (value === "y" || value === "yes") return true;
+  if (value === "n" || value === "no") return false;
+  return undefined;
+}
 
 /**
  * Validate a Shiggy Scale value: integer 1–5, else undefined. Mirrors
@@ -813,15 +825,13 @@ function parseFbShiggy(raw: string): number | undefined {
 }
 
 /**
- * Walk description lines once, pulling the first cost / shiggy / prelube
- * `Label: value` line each. First-match-wins per field; empty values skipped.
+ * Walk description lines once, pulling the first cost / shiggy / prelube /
+ * dog-friendly `Label: value` line each. First-match-wins per field; empty values skipped.
  */
-function extractCostShiggyPrelube(description: string): {
-  cost?: string;
-  difficulty?: number;
-  prelube?: string;
-} {
-  const out: { cost?: string; difficulty?: number; prelube?: string } = {};
+function extractCostShiggyPrelube(
+  description: string,
+): Pick<FacebookDescriptionFields, "cost" | "difficulty" | "prelube" | "dogFriendly"> {
+  const out: Pick<FacebookDescriptionFields, "cost" | "difficulty" | "prelube" | "dogFriendly"> = {};
   for (const rawLine of description.split(/\r?\n/)) {
     const line = rawLine.trim();
     const colon = line.indexOf(":");
@@ -836,6 +846,9 @@ function extractCostShiggyPrelube(description: string): {
       if (n !== undefined) out.difficulty = n;
     } else if (out.prelube === undefined && FB_PRELUBE_LABELS.has(label)) {
       out.prelube = value;
+    } else if (out.dogFriendly === undefined && FB_DOG_LABELS.has(label)) {
+      const answer = parseFbYesNo(value);
+      if (answer !== undefined) out.dogFriendly = answer;
     }
   }
   return out;
