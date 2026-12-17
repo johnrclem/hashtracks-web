@@ -23,9 +23,9 @@ function wrap(lines: string[], heading = "BBH3 (BASH) 2026 - 2027"): string {
 }
 
 describe("parseLine", () => {
-  it("reads date, hares and drops the ambiguous run number", () => {
+  it("reads date, hares and the row's own run number (#3475)", () => {
     expect(parseLine("#106 Sunday December 20 - Slow Poke")).toEqual({
-      month: 12, day: 20, weekday: 0, hares: "Slow Poke", title: undefined,
+      month: 12, day: 20, weekday: 0, hares: "Slow Poke", title: undefined, runNumber: 106,
     });
   });
 
@@ -65,8 +65,9 @@ describe("Barbados Bike H3 live fixture", () => {
     for (const e of events) {
       expect(new Date(`${e.date}T12:00:00Z`).getUTCDay()).toBe(0);
       expect(e.kennelTags).toEqual(["bbh3"]);
-      expect(e.runNumber).toBeUndefined();
     }
+    expect(events[0].runNumber).toBeUndefined(); // the unnumbered Independence Ride
+    expect(events.slice(1).map((e) => e.runNumber)).toEqual([106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118]);
   });
 
   it("decodes entities, keeps joint hares verbatim and only themes the special row", () => {

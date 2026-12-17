@@ -54,6 +54,11 @@ describe("parseBerlinRun", () => {
     });
   });
 
+  it("routes a Full Moon Run post labelled Berlin H3 to bh3fm (#3186: live #149, #144)", () => {
+    const outcome = parseBerlinRun({ ...byName("Full Moon Run #156"), kennel_name: "Berlin H3", event_name: "Full Moon Run #149" });
+    expect(outcome).toMatchObject({ event: { kennelTags: ["bh3fm"], runNumber: 149 } });
+  });
+
   it("maps a full past run: hares, venue, street, pin and meeting point", () => {
     const event = eventOf("Run #2359");
     expect(event).toMatchObject({

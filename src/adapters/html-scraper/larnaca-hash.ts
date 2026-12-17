@@ -119,6 +119,7 @@ export interface CurrentRunBlock {
   date?: string;
   hares?: string | null;
   location?: string | null;
+  description?: string;
   startTime?: string;
   locationUrl?: string;
 }
@@ -132,6 +133,23 @@ function labelValue(line: string, label: string): string | undefined {
   return clean(line.slice(dash + 2));
 }
 
+/**
+ * A LOCATION value that runs to several sentences is event prose typed into
+ * the field ("Larnaca - Carols around the town. Please dress in your Xmas best
+ * …", #3439). Keep the leading place ("Larnaca") as the venue and the whole
+ * text as the description. A one-sentence value is the venue as written.
+ */
+export function splitLocationProse(
+  value: string | null | undefined,
+): { location: string | null | undefined; description?: string } {
+  // Long values only, and a sentence end after a lowercase word, so an
+  // abbreviation in a venue ("St. Lazarus", "Makariou Ave. 5") stays whole.
+  const m = value && value.length > 60 ? /[a-z]{2}[.!?]\s+[A-Z]/.exec(value) : null;
+  if (!value || !m) return { location: value };
+  const place = value.slice(0, m.index + 2).split(" - ")[0].trim();
+  return { location: place, description: value.replace(/\.$/, "").trim() + "." };
+}
+
 /** Parse the labelled current-run block from the lines above "Future Hares". */
 export function parseCurrentBlock(lines: string[]): CurrentRunBlock {
   const block: CurrentRunBlock = {};
@@ -141,7 +159,7 @@ export function parseCurrentBlock(lines: string[]): CurrentRunBlock {
     const hares = labelValue(line, "HARES");
     if (hares) block.hares = splitHares([hares]);
     const loc = labelValue(line, "LOCATION");
-    if (loc) block.location = placeholderOrValue(loc);
+    if (loc) Object.assign(block, splitLocationProse(placeholderOrValue(loc)));
     const date = labelValue(line, "DATE");
     if (date) block.date = parseLarnacaDate(date) ?? undefined;
     const time = labelValue(line, "TIME");
@@ -191,6 +209,7 @@ export function parseLarnacaPage(
     if (block.startTime) current.startTime = block.startTime;
     if (block.location) current.location = block.location;
     if (block.locationUrl) current.locationUrl = block.locationUrl;
+    if (block.description) current.description = block.description;
     if (block.hares) current.hares = block.hares;
   } else if (block.date && block.runNumber) {
     // The block's run was already dropped from the list: emit it from the block
@@ -201,6 +220,7 @@ export function parseLarnacaPage(
       runNumber: block.runNumber,
       hares: block.hares,
       location: block.location,
+      description: block.description,
       startTime: block.startTime,
       locationUrl: block.locationUrl,
       sourceUrl,

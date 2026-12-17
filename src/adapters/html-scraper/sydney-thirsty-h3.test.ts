@@ -85,6 +85,46 @@ describe("sydney-thirsty-h3 parseThirstyElements", () => {
     expect(evs[0]).toMatchObject({ date: "2026-11-21", location: "AGPU Weekend" });
   });
 
+  it("reads a 'Location:' line as the venue and skips the 'Google Map Link' text (#3368, #3635)", () => {
+    // Trimmed from live https://www.sth3.org/upcoming-runs (2026-12-17).
+    const html = `<div role="main">
+<h2>${COPY}<span>Thursday 17 December — 6:30pm</span></h2>
+<h3>${COPY}<span>Run #1889</span><span><br></span><span> Location</span><span>: Observatory Hill Rotunda</span><span><br></span><a href="https://maps.app.goo.gl/CrXsyVDMTn4fsB9p8" target="_blank"><span>Google Map Link</span></a></h3>
+<p><span>Coming Alone? Don't worry - you'll see us!</span></p>
+</div>`;
+    const evs = parseThirstyElements(extractThirstyElements(cheerio.load(html)), URL, new Date("2026-12-17T00:00:00Z"));
+    expect(evs).toEqual([
+      {
+        date: "2026-12-17",
+        kennelTags: ["sth3-au"],
+        runNumber: 1889,
+        title: undefined,
+        location: "Observatory Hill Rotunda",
+        locationUrl: "https://maps.app.goo.gl/CrXsyVDMTn4fsB9p8",
+        startTime: "18:30",
+        sourceUrl: URL,
+      },
+    ]);
+  });
+
+  it("keeps a theme line above a 'Location:' line as the title", () => {
+    const evs = parseThirstyElements(
+      [{ lines: ["Thursday 19 November"] }, { lines: ["Run #1886", "Xmas Hash", "Location: Hyde Park", "Google Map Link"] }],
+      URL,
+      REF,
+    );
+    expect(evs[0]).toMatchObject({ title: "Xmas Hash", location: "Hyde Park" });
+  });
+
+  it("does not take a note below a 'Location:' line as the title", () => {
+    const evs = parseThirstyElements(
+      [{ lines: ["Thursday 19 November"] }, { lines: ["Run #1886", "Location: Hyde Park", "Bring a torch"] }],
+      URL,
+      REF,
+    );
+    expect(evs[0]).toMatchObject({ title: undefined, location: "Hyde Park" });
+  });
+
   it("closes a dated block that is followed by prose instead of a Run line", () => {
     expect(
       parseThirstyElements([{ lines: ["Thursday 19 November"] }, { lines: ["No run this week — see you next time"] }], URL, REF),

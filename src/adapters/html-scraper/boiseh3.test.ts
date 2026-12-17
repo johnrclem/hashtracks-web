@@ -242,3 +242,43 @@ describe("parseBoiseH3Page — prose after a heading note", () => {
     expect(event).toMatchObject({ location: "Bar X", date: "2026-11-23", startTime: "18:40", hares: "Someone" });
   });
 });
+
+describe("parseBoiseH3Page — December 2026 headings (#3366, #3367)", () => {
+  it("splits a trailing '-Hares:' segment off the title", () => {
+    const html = `<div data-testid="richTextElement"><h1>Hash #2022-Chanukah Hash-Hares: CockonCall,&amp;Lou Gags Me Disease</h1></div>
+      <div data-testid="richTextElement"><p>Sunday, 12/7/2026, 2:00 PM</p></div>
+      <div data-testid="richTextElement"><p>Trail Boise</p></div>
+      <div data-testid="richTextElement"><p>dog friendly But No Dogs at On IN/Circle.</p></div>
+      <div data-testid="richTextElement"><p>Location:McClearys 9155 W.State St. Garden City ID.</p></div>`;
+    const { event } = parseBoiseH3Page(html, "https://www.boiseh3.org");
+    expect(event?.title).toBe("Chanukah Hash");
+    expect(event?.hares).toBe("CockonCall, Lou Gags Me Disease");
+    expect(event?.location).toBe("McClearys 9155 W.State St. Garden City ID");
+  });
+
+  it("reads a leading 'Hare NAME-' segment as the hare, and the hash cash (live 2026-12-17)", () => {
+    const html = `<div data-testid="richTextElement"><h1><span>Hash #2023-Hare K925!!-Christmas Lights hash!!!</span><br>
+Beers Sports bar-9140 W Emerald St, Ste,103 Boise ID</h1></div>
+      <div data-testid="richTextElement"><p>Monday, 12/14/2026, 6:40 PM</p></div>
+      <div data-testid="richTextElement"><p>Trail: A to A</p></div>
+      <div data-testid="richTextElement"><p>Bring:</p><p>●Lights!!!!</p><p>● $7 Hash Cash</p></div>`;
+    const { event } = parseBoiseH3Page(html, "https://www.boiseh3.org");
+    expect(event).toMatchObject({
+      runNumber: 2023,
+      title: "Christmas Lights hash!!!",
+      hares: "K925",
+      location: "Beers Sports bar-9140 W Emerald St, Ste,103 Boise ID",
+      cost: "$7",
+      startTime: "18:40",
+    });
+  });
+
+  it("keeps a heading that only starts with the word Hare as the title", () => {
+    const html = `<div data-testid="richTextElement"><h1>Hash #2030-Hare and Hounds Pub Crawl - Downtown</h1></div>
+      <div data-testid="richTextElement"><p>Sunday, 1/10/2027, 2:00 PM</p></div>`;
+    const { event } = parseBoiseH3Page(html, "https://www.boiseh3.org");
+    expect(event?.title).toBe("Hare and Hounds Pub Crawl - Downtown");
+    expect(event?.hares).toBeUndefined();
+  });
+});
+

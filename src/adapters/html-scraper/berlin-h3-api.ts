@@ -39,6 +39,13 @@ const KENNEL_BY_NAME: Record<string, string> = {
 };
 
 const SKIPPED_EVENT_TYPES = new Set(["Drinking Practice"]);
+/**
+ * `event_type` → kennelCode, checked before `kennel_name`: a "Full Moon Run" is
+ * the Full Moon kennel's even when the post names Berlin H3 (#144, #149; #3186).
+ */
+const KENNEL_BY_EVENT_TYPE: Record<string, string> = {
+  "Full Moon Run": KENNEL_BY_NAME["Berlin Full Moon H3"],
+};
 
 /** "details cuming", "Details are cuming ….", "Details below." — not a description. */
 const PLACEHOLDER_DESCRIPTION_RE = /^details\b[^\n]{0,30}$/i;
@@ -119,7 +126,8 @@ export function parseBerlinRun(run: BerlinApiRun): BerlinRunOutcome {
   if (run.event_hidden) return { skipped: "hidden" };
   if (SKIPPED_EVENT_TYPES.has(run.event_type)) return { skipped: "event-type" };
 
-  const kennelTag = run.kennel_name ? KENNEL_BY_NAME[run.kennel_name] : undefined;
+  const kennelTag =
+    KENNEL_BY_EVENT_TYPE[run.event_type] ?? (run.kennel_name ? KENNEL_BY_NAME[run.kennel_name] : undefined);
   if (!kennelTag) return { error: `run ${run.id}: unknown kennel_name "${run.kennel_name ?? ""}"` };
 
   const start = splitLocalIso(run.start_date);
