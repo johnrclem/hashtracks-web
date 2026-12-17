@@ -281,6 +281,8 @@ describe("Fort Collins columns: trail type, hash cash, theme (#3762, #3779)", ()
     ["no.", "A-A prime ", "7", "A-A prime", "$7"],
     ["no, god no. ", "Expect shots", "$7", null, "$7"],
     ["Yes.", "611 South Loomis", "", null, null],
+    ["no", "A-Aish", "5 is fine", "A-Aish", null],
+    ["nope", "A-A", "put 5 on it", "A-A", null],
   ])("ignores the yes/no answer %j", (theme, type, cash, trailType, cost) => {
     const ev = build(["5/16/26", "308", "Squeeze", "", "Laporte", type, theme, "", cash, ""]);
     expect(ev.title).toBeUndefined();
