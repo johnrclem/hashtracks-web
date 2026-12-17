@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
-import { fixStaleYear, groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime } from "./eh3-edmonton";
+import { fixStaleYear, groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime, yearFromWeekday } from "./eh3-edmonton";
 import type { Source } from "@/generated/prisma/client";
 
 const EH3_PAGE_HTML = `<p><span style="color: #ff0000;"><strong>EH3 Run # 1845 &#8211; Monday April 6 &#8211; Test Run</strong></span><br />
@@ -664,5 +664,32 @@ describe("Eh3EdmontonAdapter: BASH, SNASH and RASH pages (#3242)", () => {
     const { Eh3EdmontonAdapter } = await import("./eh3-edmonton");
     const result = await new Eh3EdmontonAdapter().fetch({ id: "t", scrapeDays: 365 } as Source, { days: 365 });
     expect(result.events.map((e) => e.kennelTags[0]).sort()).toEqual(["bash-eh3", "snash-eh3"]);
+  });
+});
+
+// #3404: a run that has just passed must not roll into next year.
+describe("yearFromWeekday", () => {
+  const now = new Date("2026-12-17T12:00:00Z");
+
+  it("keeps a just-passed Saturday in this year", () => {
+    expect(yearFromWeekday("2027-12-05", "December 5 at 2pm", "Saturday", now)).toBe("2026-12-05");
+  });
+
+  it("moves a January run after New Year into next year", () => {
+    expect(yearFromWeekday("2026-01-02", "January 2 at 2pm", "Saturday", now)).toBe("2027-01-02");
+  });
+
+  it("leaves a date with a written year alone", () => {
+    expect(yearFromWeekday("2026-04-03", "April 3, 2026", "Saturday", now)).toBeNull();
+  });
+
+  it("returns null when no nearby year fits the weekday", () => {
+    expect(yearFromWeekday("2026-12-05", "December 5", "Tuesday", now)).toBeNull();
+  });
+
+  it("dates the EH3 header by its weekday", () => {
+    const parsed = parseEh3EventBlock(["EH3 Run #1880 Saturday December 5 at 2pm"], "eh3-ab", "14:00", now);
+    expect(parsed?.date).toBe("2026-12-05");
+    expect(parsed?.runNumber).toBe(1880);
   });
 });

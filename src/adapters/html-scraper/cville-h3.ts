@@ -215,9 +215,11 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
   const { runNumber, name } = title;
   const numberedTrail = runNumber !== undefined && !/\bsoon\b/i.test(post.title);
   const dateText = labelValue(lines, DATE_LABELS);
+  // An un-numbered post can still announce a dated trail in its prose (#3763).
+  const announced = dateText || numberedTrail || title.date ? undefined : announcedTrail(lines);
   const date = dateText
     ? parsePostDate(dateText, post.date)
-    : titleDate(title, post.date) ?? (numberedTrail ? relativeBodyDate(lines, post.date) : undefined);
+    : titleDate(title, post.date) ?? (numberedTrail ? relativeBodyDate(lines, post.date) : announced?.date);
   if (dateText && !date) return { kind: "error", error: `unreadable Date line "${dateText}"` };
   if (!date) return numberedTrail ? { kind: "error", error: "trail post has no date" } : { kind: "skip" };
   // "CANCELLED!! CHHH Trail #686": the marker opens the title, so "… not cancelled" isn't one.
@@ -227,10 +229,10 @@ export function parseTrailPost(post: WordPressComPage): PostParse {
   const length = parseTrailLength(labelValue(lines, ["distance"]));
   const shiggy = parseShiggy(labelValue(lines, ["shiggy"]));
   const notes = [labelValue(lines, ["what to expect"]), labelValue(lines, ["what to bring", "bring"])];
-  const description = notes.filter(Boolean).join("\n") || undefined;
+  const description = (announced ? lines.join("\n") : notes.filter(Boolean).join("\n")) || undefined;
   const timeText = labelValue(lines, TIME_LABELS);
   // "When: Sunday July 19th, 2026 1pm" carries the time too.
-  const startTime = timeText ? parseTimeLabel(timeText) : dateText && parseMeridiemClock(dateText);
+  const startTime = timeText ? parseTimeLabel(timeText) : (dateText && parseMeridiemClock(dateText)) || announced?.startTime;
 
   return {
     kind: "event",
@@ -326,6 +328,28 @@ export function relativeBodyDate(lines: string[], publishedIso: string): string 
     if (!match) continue;
     const publishedWeekday = new Date(`${published}T12:00:00Z`).getUTCDay();
     return addDays(published, (WEEKDAYS.indexOf(match[1].toLowerCase()) - publishedWeekday + 7) % 7);
+  }
+  return undefined;
+}
+
+const WEEKDAY_WORD_RE = /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i;
+
+/**
+ * A trail announced in prose with a full date and a time: "…is blessing us with
+ * a trail Saturday 9 January 2027, 1pm." (#3763). Needs the word "trail", a
+ * weekday that matches a written year's date, and an am/pm time, so a notice
+ * ("No trail Saturday …") or a passing mention of a date is not read as a run.
+ */
+export function announcedTrail(lines: string[]): { date: string; startTime: string } | undefined {
+  for (const line of lines) {
+    if (!/\btrail\b/i.test(line) || /\bno trail\b|\bcancell?ed\b/i.test(line)) continue;
+    const weekday = WEEKDAY_WORD_RE.exec(line);
+    const startTime = parseMeridiemClock(line);
+    if (!weekday || !startTime || !/\b20\d{2}\b/.test(line)) continue;
+    const date = readDate(line.slice(weekday.index), undefined);
+    if (date && new Date(`${date}T12:00:00Z`).getUTCDay() === WEEKDAYS.indexOf(weekday[1].toLowerCase())) {
+      return { date, startTime };
+    }
   }
   return undefined;
 }

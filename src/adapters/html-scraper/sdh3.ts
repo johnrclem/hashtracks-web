@@ -182,6 +182,17 @@ export function extractHistoryEntry(
   return { date, startTime, title, kennelName, sourceUrl };
 }
 
+/** Labels the SDH3 event pages print in `<strong>Label:</strong>` (live 2026-12-17), plus older ones. */
+const FIELD_LABELS = new Set([
+  "address", "directions", "dog friendly", "hare", "hares", "hare(s)", "map link", "notes",
+  "run fee", "hash cash", "trail type", "pre-lube", "prelube", "on after", "kennel", "date", "time",
+]);
+
+function isFieldLabelLine(line: string): boolean {
+  const colon = line.indexOf(":");
+  return colon > 0 && FIELD_LABELS.has(line.slice(0, colon).trim().toLowerCase());
+}
+
 /**
  * Parse structured "Label: Value" fields from HTML containing
  * <strong>Label:</strong> value<br /> patterns.
@@ -227,7 +238,9 @@ export function parseEventFields(fieldsText: string): {
       const continuation: string[] = [];
       for (let k = i + 1; k < lines.length; k++) {
         const next = lines[k].trim();
-        if (/^(.+?):\s/.test(next)) break;
+        // Stop only at a real field label: Notes prose has colons of its own
+        // ("SDH3 PRESENTS: OOPS, WRONG HOLIDAY!", "Dress: Lederhosen") (#3317, #3506).
+        if (isFieldLabelLine(next)) break;
         if (!next && continuation.length === 0) continue;
         continuation.push(next);
       }
@@ -509,18 +522,24 @@ export function parseHistoryEvents(
     const entry = extractHistoryEntry(liText, linkText, linkHref, baseUrl);
     if (!entry) return;
 
-    // Map kennel name to tag via config
-    let kennelTag: string | undefined;
-    if (entry.kennelName) {
-      kennelTag = config.kennelNameMap[entry.kennelName];
-    }
+    // An untitled run's link is the bare kennel name ("Larrikins"), with no
+    // "(Larrikins)" suffix: it names the kennel, not the trail (#3507).
+    // Map kennel name to tag via config; without a "(Name)", the bare link text
+    // and then the row's "hashEvent CLH3" class decide, as on the hareline.
+    const lookup = (map: Record<string, string>, key?: string) => (key && Object.hasOwn(map, key) ? map[key] : undefined);
+    const classCode = ($li.attr("class") ?? "").split(/\s+/).find((c) => Object.hasOwn(config.kennelCodeMap, c));
+    const bareKennelTag = entry.kennelName ? undefined : lookup(config.kennelNameMap, entry.title);
+    const kennelTag = entry.kennelName
+      ? lookup(config.kennelNameMap, entry.kennelName)
+      : bareKennelTag ?? lookup(config.kennelCodeMap, classCode);
     // If no kennel name or no mapping found, skip the event
     if (!kennelTag) return;
 
     events.push({
       date: entry.date,
-      kennelTags: [kennelTag],      startTime: entry.startTime,
-      title: entry.title,
+      kennelTags: [kennelTag],
+      startTime: entry.startTime,
+      title: bareKennelTag ? undefined : entry.title,
       sourceUrl: entry.sourceUrl,
     });
   });

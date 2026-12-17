@@ -45,11 +45,25 @@ interface FrankfurtHashConfig {
 
 // ── Pattern matching helper ──
 
+// "Frankfurt Fullmoon Hash re-reloaded #4" is a Full Moon run too (#3744).
+const normalizeFullMoon = (title: string): string => title.replaceAll(/full-?moon/gi, "Full Moon");
+
 function matchKennelTag(title: string, compiled: [RegExp, string][], defaultTag: string): string {
-  for (const [re, tag] of compiled) {
-    if (re.test(title)) return tag;
-  }
-  return defaultTag;
+  const normalized = normalizeFullMoon(title);
+  return compiled.find(([re]) => re.test(normalized))?.[1] ?? defaultTag;
+}
+
+/** "Frankfurt Hash House Harriers #2140": the main kennel's own run title. */
+const FH3_RUN_TITLE_RE = /^Frankfurt Hash House Harriers\s*#\s*\d+/i;
+
+/**
+ * Whether a row is an FH3 run filed in another kennel's category. The site
+ * listed FH3 #2139 and #2140 in the Full Moon archive (cat/8), whose source
+ * files every row under FFMH3 (#3743). Such a row belongs to the FH3 source.
+ */
+export function isMisfiledFh3Run(event: RawEventData, compiled: [RegExp, string][]): boolean {
+  const title = normalizeFullMoon(event.title ?? "");
+  return event.kennelTags[0].toLowerCase() !== "fh3" && FH3_RUN_TITLE_RE.test(title) && !compiled.some(([re]) => re.test(title));
 }
 
 /**
@@ -118,6 +132,12 @@ export function parseJEMEvent(
     ? timePart.slice(0, 5)
     : undefined;
 
+  // "2026-12-20T19:00+01:00": an end time on the same day (#3741).
+  const [endDatePart, endTimePart] = ($li.find('[itemprop="endDate"]').attr("content") ?? "").split("T");
+  const endTime = endDatePart === datePart && endTimePart && /^\d{2}:\d{2}/.test(endTimePart)
+    ? endTimePart.slice(0, 5)
+    : undefined;
+
   // Extract title from .jem-event-title h4 a
   const titleLink = $li.find(".jem-event-title h4 a").first();
   const rawTitle = decodeEntities(titleLink.text()).trim();
@@ -159,6 +179,7 @@ export function parseJEMEvent(
     title,
     location,
     startTime,
+    endTime,
     sourceUrl,
     hares,
   };
@@ -233,16 +254,24 @@ const MAX_DESCRIPTION_CHARS = 2000;
  */
 export function extractFrankfurtDescription(html: string): { description?: string; cost?: string } {
   const $ = cheerio.load(html);
-  const block = $('[itemprop="description"]').first();
-  if (!block.length) return {};
-  const text = stripHtmlTags(block.html() ?? "", "\n")
-    .split("\n")
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter((line) => line && !BOILERPLATE_LINE_RE.test(line))
-    .join("\n");
+  const blockLines = (selector: string): string =>
+    stripHtmlTags($(selector).first().html() ?? "", "\n")
+      .split("\n")
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .filter((line) => line && !BOILERPLATE_LINE_RE.test(line))
+      .join("\n");
+  const eventBlock = $('.event_desc[itemprop="description"]').length
+    ? '.event_desc[itemprop="description"]'
+    : '[itemprop="description"]:not(.location_desc)';
+  if (!$(eventBlock).length && !$('.location_desc[itemprop="description"]').length) return {};
+  const text = blockLines(eventBlock);
+  // The venue's own Description block holds the directions: station exit,
+  // public transport, parking (#3745).
+  const directions = blockLines('.location_desc[itemprop="description"]');
   const cost = /\bHash\s?cash\s*:\s*(€\s?\d+(?:[.,]\d{2}|,-)?)/i.exec(text)?.[1].replace(/\s+/g, "");
+  const full = [text, directions && `Directions:\n${directions}`].filter(Boolean).join("\n\n");
   return {
-    description: text ? text.slice(0, MAX_DESCRIPTION_CHARS) : undefined,
+    description: full ? full.slice(0, MAX_DESCRIPTION_CHARS) : undefined,
     cost,
   };
 }
@@ -306,9 +335,11 @@ interface JEMEventList {
   openDateRows: number;
   /** Positions (from 1) of the rows that should have given an event but didn't. */
   unreadRows: number[];
+  /** FH3 runs listed in another kennel's category, left to the FH3 source. */
+  misfiledRows: number;
 }
 
-const emptyList = (): JEMEventList => ({ events: [], openDateRows: 0, unreadRows: [] });
+const emptyList = (): JEMEventList => ({ events: [], openDateRows: 0, unreadRows: [], misfiledRows: 0 });
 
 /**
  * Whether JEM itself says the event has no date yet. Category pages list those
@@ -331,7 +362,8 @@ function readJEMEventList(
   $("li.jem-event").each((i, el) => {
     const $li = $(el);
     const event = parseJEMEvent($li, $, compiledPatterns, defaultKennelTag, baseUrl);
-    if (event) list.events.push(event);
+    if (event && isMisfiledFh3Run(event, compiledPatterns)) list.misfiledRows++;
+    else if (event) list.events.push(event);
     else if (isOpenDateRow($li)) list.openDateRows++;
     // JEM's optional month headings share the row class.
     else if ($li.find(".row-month").length === 0) list.unreadRows.push(i + 1);
@@ -506,6 +538,7 @@ export class FrankfurtHashAdapter implements SourceAdapter {
         upcomingOpenDateRows: upcoming.openDateRows,
         archiveEventsParsed: archive.events.length,
         archiveDeduped: archive.events.length - dedupedArchive.length,
+        misfiledFh3Rows: upcoming.misfiledRows + archive.misfiledRows,
         eventsAfterWindow: filteredEvents.length,
       },
     };
