@@ -6,16 +6,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
-UPDATE "Source" SET url = 'http://www.chiangmaih3.com/hareline.php?hid=2'
+UPDATE "Source" SET url = 'https://www.chiangmaih3.com/hareline.php?hid=2'
 WHERE id = 'cmnw2rcdc002vsxhndbe36emj' AND url = 'http://www.chiangmaihhh.com/ch3-hareline/';
 
-UPDATE "Source" SET url = 'http://www.chiangmaih3.com/hareline.php?hid=1'
+UPDATE "Source" SET url = 'https://www.chiangmaih3.com/hareline.php?hid=1'
 WHERE id = 'cmnw2rcz60031sxhnvi4zxi8o' AND url = 'http://www.chiangmaihhh.com/csh3-hareline/';
 
-UPDATE "Source" SET url = 'http://www.chiangmaih3.com/hareline.php?hid=3'
+UPDATE "Source" SET url = 'https://www.chiangmaih3.com/hareline.php?hid=3'
 WHERE id = 'cmnw2rd6o0033sxhne50jc0bn' AND url = 'http://www.chiangmaihhh.com/cbh3-hareline/';
 
 UPDATE "Source" SET enabled = false
-WHERE id IN ('cmnw2rcrh002zsxhnmu7dip1v', 'cmnw2rcke002xsxhn1cr8cd7p') AND enabled = true;
+WHERE id IN ('cmnw2rcrh002zsxhnmu7dip1v', 'cmnw2rcke002xsxhn1cr8cd7p') AND enabled;
 
 COMMIT;

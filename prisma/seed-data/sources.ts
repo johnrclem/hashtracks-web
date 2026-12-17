@@ -7583,7 +7583,7 @@ export const SOURCES = [
     {
       name: "Chiang Mai CH3 Hareline",
       // chiangmaihhh.com/ch3-hareline/ redirects here since Dec 2026.
-      url: "http://www.chiangmaih3.com/hareline.php?hid=2",
+      url: "https://www.chiangmaih3.com/hareline.php?hid=2",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -7628,7 +7628,7 @@ export const SOURCES = [
     // --- Chiang Mai CSH3 Hareline ---
     {
       name: "Chiang Mai CSH3 Hareline",
-      url: "http://www.chiangmaih3.com/hareline.php?hid=1",
+      url: "https://www.chiangmaih3.com/hareline.php?hid=1",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -7640,7 +7640,7 @@ export const SOURCES = [
     // --- Chiang Mai CBH3 Hareline ---
     {
       name: "Chiang Mai CBH3 Hareline",
-      url: "http://www.chiangmaih3.com/hareline.php?hid=3",
+      url: "https://www.chiangmaih3.com/hareline.php?hid=3",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",

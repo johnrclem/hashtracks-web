@@ -4,8 +4,7 @@ import * as utils from "../utils";
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 
-// chiangmaih3.com is HTTP-only; the plain http:// URLs are intentional. NOSONAR
-const CSH3_URL = "http://www.chiangmaih3.com/hareline.php?hid=1"; // NOSONAR
+const CSH3_URL = "https://www.chiangmaih3.com/hareline.php?hid=1";
 
 // The kennel menu repeats on every page; each menu form carries its own `hid`.
 // The parser must read the hareline form's hid, not one of these.

@@ -22,7 +22,7 @@ import { applyDateWindow, fetchHTMLPage, isoDate, MONTHS, MS_PER_DAY } from "../
  * rows (sorted by date) from date1's year, moving to the next year whenever
  * the month goes backwards. The printed weekday must match the computed date.
  *
- * The site is HTTP-only.
+ * The site serves HTTPS (the old chiangmaihhh.com was HTTP-only).
  */
 
 /** harelineKey (Source.config) → the site's `hid` and the kennel it feeds. */
