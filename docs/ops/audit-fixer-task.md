@@ -4,7 +4,8 @@ The audits find problems faster than anyone fixes them. Five deep dives a day pl
 hareline audit file about 15 findings a day, and open `audit` issues went from about 19 to 66 in the
 week to 2026-11-12. This task fixes them a shared cause at a time: each run takes the adapter whose
 oldest open defect has waited longest, finds the root cause behind its defects, fixes up to **6**
-defects that share it in **one** PR. A fix to one website's adapter merges on a later run without
+defects that share it in one PR, and does the same for up to **three** root causes a run, one PR
+each. A fix to one website's adapter merges on a later run without
 the owner; every other PR waits for the owner's label. Most open defects
 cluster on a few shared adapters (Harrier Central, Google Calendar/Sheets/iCal, Hash Rego), so one
 PR per root cause closes several kennels' defects for one owner review, where a PR per kennel
@@ -31,7 +32,7 @@ Auto mode refuses to create scheduled tasks, so the owner does this once.
      implementer (05:00) and the ops digest (07:15).
    - mode: Auto
    - folder: `~/Developer/hashtracks-agents`, the agent root ([`system.md#identity`](system.md#identity); it must be the folder the task *starts* in)
-   - description: `Merge owner-approved audit-fix PRs and small fixes, verify and close fixed defects, then fix up to 6 defects that share one root cause in one audit-fix PR (manual: docs/ops/audit-fixer-task.md).`
+   - description: `Merge owner-approved audit-fix PRs and small fixes, verify and close fixed defects, then fix up to 3 root causes, each in its own audit-fix PR of up to 6 defects (manual: docs/ops/audit-fixer-task.md).`
    - prompt: the pointer in
      [`scheduled-tasks/pointers/hashtracks-audit-fixer.txt`](scheduled-tasks/pointers/hashtracks-audit-fixer.txt),
      verbatim. It resets the task's clone and reads the task's prompt,
@@ -61,10 +62,13 @@ Auto mode refuses to create scheduled tasks, so the owner does this once.
    `src/adapters/shared-site-adapters.ts`) and its `<name>.test.ts`, which the write gate passed and
    labelled `write:adapter-fix` ([`system.md#write-gate`](system.md#write-gate)). The gate decides that, not you: never add or
    remove a `write:*` label, and never take `needs-human` off a PR.
-4. **One PR per run, for one root cause.** A run fixes up to **6** defects that share one root cause
-   (one adapter, or one configuration mistake repeated across kennels), in one PR, across as many
-   kennels as share it. If, after Phase A, **4 or more** open `audit-fix` PRs lack `owner-approved`,
-   small fixes included, build nothing new (the watchdog reports this task blocked once 4 wait on the owner). Skip any kennel with an open `lane:incident` issue: its source is failing, and a
+4. **Up to three PRs per run, one root cause each** (owner decision, 17 Dec 2026; it was one PR per
+   run until then). Each PR fixes up to **6** defects that share one root cause (one adapter, or one
+   configuration mistake repeated across kennels), across as many kennels as share it. The PRs of
+   one run touch different files: different adapters, and at most one of them changes
+   `prisma/seed-data/` or adds a migration. Before each PR, count the open `audit-fix` PRs that lack
+   `owner-approved`, small fixes and this run's own PRs included: at **4 or more**, build nothing
+   new (the watchdog reports this task blocked once 4 wait on the owner). Skip any kennel with an open `lane:incident` issue: its source is failing, and a
    supervised session works it first.
 5. **Small, contained fixes only.** A PR may change:
    - source or kennel **configuration** (`prisma/seed-data/*.ts`) plus the data-only migration that
@@ -273,11 +277,16 @@ gh issue list --state open --label <lane> --limit 400 --search 'sort:created-asc
 If the problem is gone from both the public page and the live source, comment the evidence and close
 the issue as completed.
 
-## Phase C — fix one root cause
+## Phase C — fix up to three root causes
+
+Phase C builds one batch at a time: preflight, pick, triage, claim, build, then back to the
+preflight for the next batch. Stop after the **third** PR, at the PR cap, or when no group qualifies.
+Each pass re-runs preflights 1 to 3, so the PRs this run already opened count toward the cap, their
+issues are excluded, and their adapter files are skipped.
 
 ### Preflight (stop at the first that applies)
 
-1. Four or more open `audit-fix` PRs without `owner-approved` → skip to Phase D: "at the PR cap",
+1. Four or more open `audit-fix` PRs without `owner-approved` (this run's included) → skip to Phase D: "at the PR cap",
    naming the PRs that wait on the owner and, apart, any small fixes and what holds each.
 2. Build the list of `#N` numbers that open PRs mention, so you never take an issue someone else is
    on. It also catches PR numbers and unrelated references; excluding a few extra issues is fine:
@@ -318,7 +327,9 @@ by the owner ([`system.md#lanes`](system.md#lanes)). Work down the list:
 - Triage the first remaining group's issues, oldest first, as below, looking for the **root cause**
   they share: the same wrong field from the same adapter code path, or the same config knob missing
   on several kennels. The batch is the issues with that one cause. If none qualifies, move to the
-  next group. Triage **at most 12 issues per run** in all.
+  next group. Triage **at most 24 issues per run** in all, across every batch.
+- A batch that would change `prisma/seed-data/` or add a migration is allowed only if no earlier
+  batch of this run did; otherwise leave its issues for a later run.
 
 ### Triage each issue
 
@@ -379,7 +390,8 @@ Before writing code, add `in-progress` to every issue in the batch and comment o
    open migration's, waits **one at a time**: before opening one, check
    `gh pr list --state open --label write:migration --json number,body` and don't open it while
    another open PR's body says `Migration kind: updates`. Put one line in the PR body:
-   `Migration kind: insert-only` or `Migration kind: updates`, next to the dry-run counts.
+   `Migration kind: insert-only` or `Migration kind: updates`, next to the dry-run counts. A PR this
+   run opened counts as open here.
 6. **Stored events.** If a fix changes how a display field is extracted, existing events keep the
    old value. Say so in the PR body with the affected kennels, field and approximate count, and give
    the owner the cleanup approach. Don't write or run a cleanup yourself.
@@ -413,6 +425,8 @@ Before writing code, add `in-progress` to every issue in the batch and comment o
    as its argument, then the `simplify` skill the same way. Tell them the code is at `$WORK` and that
    every Bash call must start with `cd /Users/johnclem/Developer/hashtracks-audit-fixer &&`. Fix what
    they find, re-run the checks, push, and note the review in the PR body.
+10. **Next batch.** Go back to the [preflight](#preflight-stop-at-the-first-that-applies). Each batch
+    gets its own branch from `origin/main` (step 1 above), never one built on another batch's branch.
 
 If you have to give up after claiming (the batch grows past the scope, live verification fails for
 every issue), comment why on each issue, remove `in-progress`, add `audit-fixer:skip`, and close any
@@ -422,4 +436,4 @@ PR you opened.
 
 Leave `$WORK` in place; the next run resets it. Report **one line**:
 
-`login: <login> | merged: <PRs or none; mark small fixes (small)> | verified+closed: <issues> | closed as already fixed: <issues> | built: <batch> #<N> #<M> → <PR link> | skipped: <issues + why> | owner to-do: <PRs to review / dry runs / cleanups / redeploys>`
+`login: <login> | merged: <PRs or none; mark small fixes (small)> | verified+closed: <issues> | closed as already fixed: <issues> | built: <batch> #<N> #<M> → <PR link>; <next batch> … (up to 3, or none + why) | skipped: <issues + why> | owner to-do: <PRs to review / dry runs / cleanups / redeploys>`

@@ -110,7 +110,8 @@ the hourly finding promoter.
 | `hashtracks-kennel-implement` | daily 05:00 | [`implement-handoff-prompt.md`](../kennel-onboarding/implement-handoff-prompt.md) | `onboarding-impl` PRs and retros |
 
 The audit fixer runs twice a day and may have 4 PRs waiting (owner decision F2, 15 Dec 2026; it was
-one run and 2 PRs until then). Its small fixes merge without the owner ([Write gate](#write-gate)), so
+one run and 2 PRs until then). Since 17 Dec 2026 a run may open up to 3 PRs, one root cause each,
+within that cap (owner decision). Its small fixes merge without the owner ([Write gate](#write-gate)), so
 more runs no longer only lengthen the review queue. The owner reviews agent PRs in **approval
 sittings**, two or three a week, run by any session from
 [`approval-sitting-prompt.md`](approval-sitting-prompt.md): every waiting PR made ready first, shown
