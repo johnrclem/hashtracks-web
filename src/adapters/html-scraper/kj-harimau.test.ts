@@ -157,6 +157,17 @@ Guest Fee: RM 70
     const fields = parseKjHarimauBody("Run#: 1583\n*Runsite:*\nRadio Cafe, Botanic Klang\nGPS: 2.98,101.45\n");
     expect(fields.runsite).toBe("Radio Cafe, Botanic Klang");
   });
+
+  it("treats an empty bold field as empty, not as a lone asterisk (#3032)", () => {
+    const fields = parseKjHarimauBody("Run#: 1585\n*Runsite:*\n*GPS:* 3.1,101.6\n");
+    expect(fields.runsite).toBeUndefined();
+    expect(fields.latitude).toBeCloseTo(3.1);
+  });
+
+  it("drops the next bold label's opening asterisk and bold-wrapped values (#3032)", () => {
+    expect(parseKjHarimauBody("*Hare:* Bob *Runsite:* Bukit\n").hare).toBe("Bob");
+    expect(parseKjHarimauBody("Runsite: *Bukit Gasing*\n").runsite).toBe("Bukit Gasing");
+  });
 });
 
 describe("KjHarimauAdapter.fetch dedup (#1446)", () => {

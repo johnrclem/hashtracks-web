@@ -96,7 +96,10 @@ export function parseKjHarimauBody(bodyText: string): {
     const re = new RegExp(`${label}\\s*:\\*?[ \\t]*(?:\\n[ \\t]*)?(\\S.*?)${stop}`, "i"); // NOSONAR nosemgrep
     const m = re.exec(text);
     if (!m) return undefined;
-    const value = m[1].trim().replace(/\s+/g, " ");
+    // Strip WhatsApp-bold asterisks left at either end: a bold value
+    // (`*Bukit Gasing*`), the next bold label's opening star (`Bob *Runsite:*`),
+    // or a lone `*` from an empty bold field (#3032).
+    const value = m[1].trim().replace(/^\*+|\*+$/g, "").trim().replace(/\s+/g, " ");
     if (!value || labelOnlyRe.test(value)) return undefined;
     return value;
   };
