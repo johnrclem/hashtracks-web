@@ -5,6 +5,8 @@
  * so its history survives only in the Internet Archive. 16 Wayback captures (2020-11-27 →
  * 2026-06-09) were fetched raw and parsed; 167 runs load, #2 2020-11-02 → #246 2026-01-19.
  * Prod's oldest CGH3 run is #255 (2026-04-06), so none of these overlap it.
+ * As of 2026-12-17 the live page 302s to chiangmaih3.com (hareline path 404s) and the source
+ * has failed every scrape since 2026-12-09; this archive doesn't depend on it.
  * Handoff: docs/kennel-onboarding/handoffs/2026-12-11-cgh3-history.md.
  *
  * Tiers (how dates were decided):
@@ -21,7 +23,6 @@
  *     #58–#69  the May 2022 plan runs two weeks behind the confirmed #70 (5 Sep 2022).
  *     #247–#254  the Jan 2026 plan puts #255 on 23 Mar 2026; prod has it on 6 Apr, so two
  *              Mondays were skipped and the captures don't show which.
- *   Never captured: #1, #14–18, #38–39, #41–53, #79 (number skipped), #140–152, #222–225, #235–243.
  *
  * Fields: date, runNumber, hares (tier A only), title only on #90. startTime "17:00" is the
  * live adapter's defaultTime for cgh3. sourceUrl is the Wayback capture each row came from.
