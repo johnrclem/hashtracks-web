@@ -8,7 +8,7 @@ import { KENNEL_ALIASES } from "./seed-data/aliases";
 import { SOURCES } from "./seed-data/sources";
 import { runScheduleRuleBackfill } from "../scripts/backfill-schedule-rules";
 import { composeUtcStart } from "../src/lib/timezone";
-import { toSlug } from "./seed-utils";
+import { findStopDisabledSourceIds, seedEnabledUpdate, toSlug } from "./seed-utils";
 // Re-exported so any historical caller of `prisma/seed.ts`'s `toSlug` keeps working;
 // the helper itself now lives in `./seed-utils` so tests can import it without
 // triggering this file's top-level `main()`.
@@ -373,6 +373,7 @@ async function ensureSources(prisma: any, sources: any[], kennelRecords: Map<str
   const seededKeys = new Set<string>(
     sources.map((s) => `${s.name}::${s.type}`),
   );
+  const stopDisabledSourceIds = await findStopDisabledSourceIds(prisma);
   for (const source of sources) {
     const { kennelCodes, kennelSlugMap, ...sourceData } = source;
 
@@ -415,9 +416,13 @@ async function ensureSources(prisma: any, sources: any[], kennelRecords: Map<str
           }
         }
         // `enabled` needs explicit handling: the truthy-guard above would skip
-        // `enabled: false`. Sync only when the seed explicitly sets the field.
-        if (sourceData.enabled !== undefined && sourceData.enabled !== existingSource.enabled) {
-          updates.enabled = sourceData.enabled;
+        // `enabled: false`. Sync only when the seed explicitly sets the field,
+        // and never turn on a source an open kennel stop turned off (#3378).
+        const enabled = seedEnabledUpdate(sourceData.enabled, existingSource, stopDisabledSourceIds);
+        if (enabled !== undefined) {
+          updates.enabled = enabled;
+        } else if (sourceData.enabled === true && !existingSource.enabled) {
+          console.log(`  · Kept ${sourceData.name} disabled: an open kennel stop turned it off`);
         }
         if (Object.keys(updates).length > 0) {
           await prisma.source.update({

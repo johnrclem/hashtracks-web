@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { toSlug } from "./seed-utils";
+import { describe, expect, it, vi } from "vitest";
+import { findStopDisabledSourceIds, seedEnabledUpdate, toSlug } from "./seed-utils";
 import { toSlug as kennelUtilsToSlug } from "../src/lib/kennel-utils";
 
 describe("prisma/seed-utils.ts toSlug (#1422 regression guard)", () => {
@@ -33,5 +33,36 @@ describe("prisma/seed-utils.ts toSlug (#1422 regression guard)", () => {
   ])("matches src/lib/kennel-utils.toSlug for %s", (input, expected) => {
     expect(toSlug(input)).toBe(expected);
     expect(kennelUtilsToSlug(input)).toBe(expected);
+  });
+});
+
+describe("seedEnabledUpdate / findStopDisabledSourceIds (#3378)", () => {
+  const stopped = new Set(["src-stopped"]);
+
+  it("keeps a source an open kennel stop turned off disabled when its seed row sets enabled: true", () => {
+    expect(seedEnabledUpdate(true, { id: "src-stopped", enabled: false }, stopped)).toBeUndefined();
+  });
+
+  it("enables a disabled source whose kennel stop was reverted (not in the open-stop set)", () => {
+    expect(seedEnabledUpdate(true, { id: "src-reverted", enabled: false }, stopped)).toBe(true);
+  });
+
+  it("still disables a stopped kennel's source and leaves unset or matching values alone", () => {
+    expect(seedEnabledUpdate(false, { id: "src-stopped", enabled: true }, stopped)).toBe(false);
+    expect(seedEnabledUpdate(undefined, { id: "src-a", enabled: false }, stopped)).toBeUndefined();
+    expect(seedEnabledUpdate(true, { id: "src-a", enabled: true }, stopped)).toBeUndefined();
+  });
+
+  it("collects disabled sources from open STOPPED confirmations only", async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      { disabledSourceIds: ["s1", "s2"] },
+      { disabledSourceIds: ["s3"] },
+    ]);
+    const ids = await findStopDisabledSourceIds({ kennelConfirmation: { findMany } });
+    expect(ids).toEqual(new Set(["s1", "s2", "s3"]));
+    expect(findMany).toHaveBeenCalledWith({
+      where: { kind: "STOPPED", revertedAt: null },
+      select: { disabledSourceIds: true },
+    });
   });
 });
