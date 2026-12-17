@@ -1579,7 +1579,8 @@ export const SOURCES = [
           ["Mosquito H3|Mosquito", "mosquito-h3"],
         ],
         defaultKennelTag: "h4-tx",
-        skipPatterns: ["^VOICE:", "^Platterpuss"],
+        // #3704: the calendar also holds private one-to-one appointments ("Chat with <name>").
+        skipPatterns: ["^VOICE:", "^Platterpuss", "^\\s*chat\\s+with\\b"],
         defaultTitles: {
           "moooouston-h3": "Moooouston H3 Trail",
           // #1060: GCal SUMMARY is the trailing-colon placeholder
@@ -2463,6 +2464,8 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "kwh3",
+        // #3705: the calendar also holds private guest stays ("<Name> family in <unit>").
+        skipPatterns: ["\\bfamily\\s+in\\s+(?:unit\\s+|#\\s*)?\\d+\\b"],
       },
       kennelCodes: ["kwh3"],
     },
