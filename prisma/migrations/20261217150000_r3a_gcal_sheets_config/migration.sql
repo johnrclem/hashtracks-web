@@ -68,6 +68,22 @@ SET config = config || jsonb_build_object('dropRepeatedRunNumbers', true),
 WHERE id = 'src_zh4_sheet' AND type = 'GOOGLE_SHEETS'::"SourceType"
   AND NOT (config ? 'dropRepeatedRunNumbers');
 
+-- The flag only stops new copies: merge keeps a stored run number when the row sends none.
+-- Clear the two later rows already stored with a repeated number (#2512, #2513) and give
+-- them the title merge synthesizes for an unnumbered run.
+UPDATE "Event" e
+SET "runNumber" = NULL,
+    title = 'Zagreb H4 Trail',
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM "Kennel" k
+WHERE k.id = e."kennelId" AND k."kennelCode" = 'zh4'
+  AND ((e.id = 'cmwegctof002n08jtgqpdzmkv' AND e.date = '2027-01-02 12:00:00' AND e."runNumber" = 2512)
+    OR (e.id = 'cmx8glt6h000h07jj27a87dvb' AND e.date = '2027-01-16 12:00:00' AND e."runNumber" = 2513))
+  AND e.title = 'Zagreb H4 Trail #' || e."runNumber"
+  AND EXISTS (SELECT 1 FROM "Event" f
+              WHERE f."kennelId" = e."kennelId" AND f."runNumber" = e."runNumber"
+                AND f.date < e.date AND f.status <> 'CANCELLED');
+
 -- 2. jHavelina placeholder hares (#3708) ------------------------------------------------------
 UPDATE "Event"
 SET "haresText" = NULL,
