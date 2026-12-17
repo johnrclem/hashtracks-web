@@ -4,6 +4,7 @@ import {
   parseEnfieldBody,
   inferYear,
   extractStartTimeOverride,
+  parseEnfieldRunNumber,
   EnfieldHashAdapter,
 } from "./enfield-hash";
 
@@ -218,6 +219,16 @@ describe("parseEnfieldBody", () => {
     const text = "Meet at The Old Wheatsheaf, opposite Enfield Chase station. Bring a torch!";
     const result = parseEnfieldBody(text, now);
     expect(result.location).toBe("The Old Wheatsheaf, opposite Enfield Chase station, London");
+  });
+
+  it.each([
+    // Live enfieldhash.org/home.html, 2026-12-17 (#3582, #3735)
+    ["Bring a head torch and trail shoes. P trail from Gordon Hill station. Meet at The Wonder for a 7:30pm start.", "The Wonder, Enfield, London"],
+    ["EARLY START meet 7pm for 7:15pm run. Meet at The Cricketers on Chase Side, P trail from Enfield Chase station.", "The Cricketers on Chase Side, Enfield, London"],
+    ["P-trail from Grange Park station. Meet at Chez Hare for a 7:30pm run.", "Chez Hare, Enfield, London"],
+    ["Meet at The Drayton Park Arms, P trail from Drayton Park station.", "The Drayton Park Arms, Enfield, London"],
+  ])("stops the 'Meet at' venue before the start time and P-trail clause: %s", (text, expected) => {
+    expect(parseEnfieldBody(text, now).location).toBe(expected);
   });
 
   it("extracts location from 'pub' keyword prose pattern", () => {
@@ -688,5 +699,14 @@ describe("EnfieldHashAdapter.fetch (error handling)", () => {
 
     expect(result.events.length).toBeGreaterThan(0);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("parseEnfieldRunNumber (#3734)", () => {
+  it("reads the run number from a 'Run N - <date>' heading", () => {
+    expect(parseEnfieldRunNumber("Run 325 - Wed 16 December")).toBe(325);
+  });
+  it("returns undefined for a heading without a run number", () => {
+    expect(parseEnfieldRunNumber("Christmas Social - Wed 16 December")).toBeUndefined();
   });
 });

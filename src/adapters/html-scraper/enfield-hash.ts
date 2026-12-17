@@ -131,9 +131,11 @@ export function parseEnfieldBody(text: string, now?: Date): {
     }
   }
 
-  // Fallback: "Meet at The Old Wheatsheaf, opposite Enfield Chase station"
+  // Fallback: "Meet at The Old Wheatsheaf, opposite Enfield Chase station".
+  // Stop before a start-time clause ("for a 7:30pm start") and before the
+  // P-trail directions (", P trail from Enfield Chase station"): #3582, #3735.
   if (!location) {
-    const meetAt = text.match(/[Mm]eet\s+at\s+(.+?)(?:\.|$)/i);
+    const meetAt = text.match(/meet\s+at\s+(.+?)(?:\s+for\s+(?:a\s+|an\s+)?\d|,\s*P[\s-]?trail\b|\.|$)/im);
     if (meetAt) location = meetAt[1].trim();
   }
 
@@ -217,6 +219,12 @@ export function extractStartTimeOverride(text: string): string | undefined {
   return undefined;
 }
 
+/** "Run 325 - Wed 16 December" → 325 (#3734). */
+export function parseEnfieldRunNumber(titleText: string): number | undefined {
+  const m = /^\s*Run\s*#?\s*(\d+)\b/i.exec(titleText);
+  return m ? Number.parseInt(m[1], 10) : undefined;
+}
+
 /**
  * Process a single post into a RawEventData.
  * Returns null if the post cannot be parsed (e.g., missing date).
@@ -270,6 +278,7 @@ function processPost(
     date,
     kennelTags: ["eh3"],
     title: titleText || undefined,
+    runNumber: parseEnfieldRunNumber(titleText),
     hares: bodyFields.hares,
     location: bodyFields.location,
     startTime,

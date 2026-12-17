@@ -71,7 +71,8 @@ const WEEKDAY_DATE_RE =
   /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\b/i;
 const RUN_LINE_RE = /^Run\s*#\s*(\d+)/i;
 const MULTI_RUN_RE = /^Runs?\b\D*(\d+)(?:\s*(?:&|and)\s*(\d+))?/i;
-const MAPS_LINK_TEXT_RE = /^(?:Open in Google Maps|Map(?::.*)?|TBC|here)$/i;
+const MAPS_LINK_TEXT_RE = /^(?:Open in Google Maps|Google Maps?(?: Link)?|Map(?::.*)?|TBC|here)$/i;
+const LOCATION_LABEL_RE = /^Location\s*:\s*/i;
 
 /** Strip emoji / decoration and collapse whitespace. */
 function cleanLine(text: string): string {
@@ -147,9 +148,15 @@ interface RunBlock {
 function blockToEvents(block: RunBlock, sourceUrl: string): RawEventData[] {
   if (block.runNumbers.length === 0) return [];
   const details = block.details.filter((l) => !MAPS_LINK_TEXT_RE.test(l));
-  const venueRaw = details.length > 0 ? details.at(-1) : undefined;
-  const venue = venueRaw ? stripPlaceholder(stripMapBoilerplate(venueRaw.replace(/^Location:\s*/i, ""))) : undefined;
-  const title = details.length >= 2 ? details[0] : undefined;
+  // A "Location: <venue>" line names the venue wherever it sits (Dec 2026
+  // layout: "Run #1889" / "Location: Observatory Hill Rotunda" / map link),
+  // and is never a title (#3368, #3635).
+  const labelIdx = details.findIndex((l) => LOCATION_LABEL_RE.test(l));
+  const venueRaw = labelIdx === -1 ? details.at(-1) : details[labelIdx];
+  // The title sits above the venue; a line below a "Location:" label is a note.
+  const titleLines = details.slice(0, labelIdx === -1 ? -1 : labelIdx);
+  const venue = venueRaw ? stripPlaceholder(stripMapBoilerplate(venueRaw.replace(LOCATION_LABEL_RE, ""))) : undefined;
+  const title = titleLines.length > 0 ? titleLines[0] : undefined;
   const location = venue && !/^Location\s+TBC$/i.test(venue) ? venue : undefined;
   return block.runNumbers.map((runNumber) => ({
     date: block.date,

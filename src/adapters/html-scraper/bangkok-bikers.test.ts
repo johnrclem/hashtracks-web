@@ -3,6 +3,7 @@ import type { Source } from "@/generated/prisma/client";
 import {
   BangkokBikersAdapter,
   buildWeekendEvents,
+  parseRideOffTime,
   parseDetailDates,
   splitHareList,
   parseWeekendCards,
@@ -350,5 +351,18 @@ describe("BangkokBikersAdapter.fetch", () => {
     serve({ ...PAGES, [`${BASE}/hash_weekends/upcoming`]: listPage("Upcoming events", []) });
     const result = await new BangkokBikersAdapter().fetch(makeSource(), { days: 365 });
     expect(result.errors).toEqual(["BangkokBikers: no weekend cards on /hash_weekends/upcoming"]);
+  });
+});
+
+describe("parseRideOffTime (#3391)", () => {
+  it("reads the ride-off time from the description", () => {
+    // Live #724 Nong Chok description, 2026-12-13.
+    expect(parseRideOffTime("A reminder that ride off is at 12:30pm as always, don’t forget to pay hash cash")).toBe("12:30");
+    expect(parseRideOffTime("Ride-off 1pm sharp.")).toBe("13:00");
+  });
+  it("returns undefined when no ride-off time is stated", () => {
+    expect(parseRideOffTime("Details coming soon")).toBeUndefined();
+    expect(parseRideOffTime(undefined)).toBeUndefined();
+    expect(parseRideOffTime("We ride off-road for 40km. Lunch at 1pm.")).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ import {
   isoDate,
   MONTHS,
   normalizeHaresField,
+  formatAmPmTime,
 } from "../utils";
 import { withConcurrency } from "@/lib/travel/url";
 
@@ -238,6 +239,19 @@ export function parseWeekendDetail($: CheerioAPI): WeekendDetail {
   return { dates, venue, address, locationUrl, latitude, longitude, description };
 }
 
+// "ride off is at 12:30pm as always" (#3391). Minutes optional ("ride off 1pm").
+const RIDE_OFF_RE = /\bride[\s-]?off\b[^.\n]{0,20}?\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b/i;
+
+/** Ride-off time stated in the description, as "HH:MM"; undefined when none is given. */
+export function parseRideOffTime(description: string | undefined): string | undefined {
+  const m = description ? RIDE_OFF_RE.exec(description) : null;
+  if (!m) return undefined;
+  const hours = Number.parseInt(m[1], 10);
+  const minutes = m[2] ? Number.parseInt(m[2], 10) : 0;
+  if (hours < 1 || hours > 12 || minutes > 59) return undefined;
+  return formatAmPmTime(hours, minutes, `${m[3]}m`);
+}
+
 /** Turn a card plus its detail page into one event per ride day. */
 export function buildWeekendEvents(card: WeekendCard, detail: WeekendDetail, sourceUrl: string): RawEventData[] {
   const { dates } = detail;
@@ -250,6 +264,9 @@ export function buildWeekendEvents(card: WeekendCard, detail: WeekendDetail, sou
   const location = [detail.venue, card.area].filter(Boolean).join(", ") || undefined;
   const multiDay = dates.length > 1;
   const hares = normalizeHaresField(splitHareList(card.hares));
+  // The description states one ride-off time; on a two-day weekend it is the
+  // first day's, so later days keep no time.
+  const rideOff = parseRideOffTime(detail.description);
 
   return dates.map((date, i) => ({
     date,
@@ -257,6 +274,7 @@ export function buildWeekendEvents(card: WeekendCard, detail: WeekendDetail, sou
     runNumber: runsMatchDays ? runNumbers[i] : undefined,
     title: titleLabel && multiDay ? `${titleLabel} (Day ${i + 1})` : titleLabel,
     hares,
+    startTime: i === 0 ? rideOff : undefined,
     location,
     locationStreet: detail.address,
     locationUrl: detail.locationUrl,

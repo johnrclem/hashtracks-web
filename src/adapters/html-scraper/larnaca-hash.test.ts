@@ -7,6 +7,8 @@ import {
   parseFutureLine,
   parseLarnacaDate,
   parseLarnacaPage,
+  parseCurrentBlock,
+  splitLocationProse,
   splitHares,
 } from "./larnaca-hash";
 
@@ -141,5 +143,28 @@ describe("LarnacaHashAdapter.fetch", () => {
     mockPage("<html><body><p>Future Hares:-\tLocation</p><p>Google Sites</p></body></html>");
     const result = await new LarnacaHashAdapter().fetch(source, { days: 180 });
     expect(result.errors[0]).toContain("no runs parsed");
+  });
+});
+
+describe("splitLocationProse (#3439)", () => {
+  it("keeps the leading place and moves the prose to the description", () => {
+    const text =
+      "Larnaca - Carols around the town. Please dress in your Xmas best and come ready to sing and share Xmas spirit with everyone in Larnaca. There will be two drinks stops which will be paid for by LH3.";
+    expect(splitLocationProse(text)).toEqual({ location: "Larnaca", description: text });
+  });
+  it("leaves a one-sentence venue alone", () => {
+    expect(splitLocationProse("Panagia Asprovouniotissa Picnic Site (Between Vrysoulles & Frenaros)")).toEqual({
+      location: "Panagia Asprovouniotissa Picnic Site (Between Vrysoulles & Frenaros)",
+    });
+    expect(splitLocationProse("St. Lazarus Church car park, behind the Municipal Market, Larnaca old town")).toEqual({
+      location: "St. Lazarus Church car park, behind the Municipal Market, Larnaca old town",
+    });
+  });
+  it("feeds the current-run block", () => {
+    const block = parseCurrentBlock([
+      "LOCATION :- Larnaca - Carols around the town. Please dress in your Xmas best and come ready to sing.",
+    ]);
+    expect(block.location).toBe("Larnaca");
+    expect(block.description).toMatch(/^Larnaca - Carols/);
   });
 });

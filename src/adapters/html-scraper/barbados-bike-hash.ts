@@ -39,22 +39,26 @@ export interface ParsedLine {
   weekday: number;
   hares?: string;
   title?: string;
+  runNumber?: number;
 }
 
 /**
  * Parse one hareline line: `[#N ]<Weekday> <Month> <D>[ (theme)][ - hares]`.
  *
- * A leading `#N` is deliberately read and discarded. The page prints 13 run
- * numbers against 14 dates and the first row is unnumbered, so which number
- * belongs to which line is ambiguous in the source; a wrong run number on a
- * card is worse than none, and Harrier Central supplies the real one.
+ * The run number sits in the same paragraph as its date ("#106 Sunday
+ * December 20 - Slow Poke"), so it belongs to that row; an unnumbered row
+ * (the Independence Ride) keeps no run number (#3475). Harrier Central
+ * (trust 8) still wins where it lists the run.
  * Returns null for lines that are not hareline rows (page notes, footers).
  */
 export function parseLine(raw: string): ParsedLine | null {
   let text = clean(raw);
+  let runNumber: number | undefined;
   if (text.startsWith("#")) {
     const space = text.indexOf(" ");
     if (space === -1) return null;
+    const num = text.slice(1, space);
+    if (/^\d{1,5}$/.test(num)) runNumber = Number.parseInt(num, 10);
     text = text.slice(space + 1).trim();
   }
   const tokens = text.split(" ");
@@ -76,7 +80,7 @@ export function parseLine(raw: string): ParsedLine | null {
   const open = tail.indexOf("(");
   const close = tail.lastIndexOf(")");
   if (open !== -1 && close > open) title = tail.slice(open + 1, close).trim() || undefined;
-  return { month, day, weekday, hares, title };
+  return { month, day, weekday, hares, title, runNumber };
 }
 
 /**
@@ -114,6 +118,7 @@ export function parseHareline(
     events.push({
       date: d.toISOString().slice(0, 10),
       kennelTags: [KENNEL_TAG],
+      runNumber: parsed.runNumber,
       title: parsed.title,
       hares: parsed.hares,
       startTime: defaultStartTime,

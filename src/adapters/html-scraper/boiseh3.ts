@@ -28,8 +28,15 @@ function headingLines($heading: Cheerio<AnyNode>): string[] {
   $copy.find("br").replaceWith("\n");
   return $copy.text().split("\n").map(cleanLine).filter(Boolean);
 }
-// The site sometimes puts the hare in the heading: "Hash #2018-Westys players club  Hare: X" (#2821).
-const INLINE_HARE_RE = /(?:^|\s)Hares?:/i;
+// The site sometimes puts the hare in the heading: "Hash #2018-Westys players club  Hare: X" (#2821),
+// "Hash #2022-Chanukah Hash-Hares: A,&B" (#3366).
+const INLINE_HARE_RE = /(?:^|[\s\-–])Hares?:/i;
+// …or leads with it, without a colon: "Hash #2023-Hare K925!!-Christmas Lights hash!!!" (#3366).
+// The dash is unspaced there; a spaced one ("Hare and Hounds - Downtown") is a title.
+const LEADING_HARE_RE = /^Hares?\s+([^:\-–\s][^\-–]*?\S)[\-–](\S.*)$/i;
+// "Location:McClearys 9155 W.State St. Garden City ID." (#3367)
+const LOCATION_LABEL_RE = /^Location\s*:\s*(\S.*)$/i;
+const HASH_CASH_RE = /\$\s?(\d+(?:\.\d{2})?)\s*Hash\s*Cash/i;
 
 function parseDateTimeLine(line: string): { dateStr: string; timeStr: string } | null {
   const dm = DATE_RE.exec(line);
@@ -43,12 +50,19 @@ function parseDateTimeLine(line: string): { dateStr: string; timeStr: string } |
 function splitInlineHare(heading: string | undefined): { title?: string; hares?: string } {
   const text = heading?.trim();
   if (!text) return {};
+  const leading = LEADING_HARE_RE.exec(text);
+  if (leading) {
+    return {
+      title: leading[2].trim(),
+      hares: cleanAndFilterHares(leading[1].replace(/!+$/, "")) ?? undefined,
+    };
+  }
   const idx = text.search(INLINE_HARE_RE);
   if (idx === -1) return { title: text };
   const colon = text.indexOf(":", idx);
   return {
-    title: text.slice(0, idx).trim() || undefined,
-    hares: cleanAndFilterHares(text.slice(colon + 1)) ?? undefined,
+    title: text.slice(0, idx).replace(/[\s\-–]+$/, "").trim() || undefined,
+    hares: cleanAndFilterHares(text.slice(colon + 1).replaceAll(/\s*,\s*&\s*/g, ", ")) ?? undefined,
   };
 }
 
@@ -126,10 +140,21 @@ export function parseBoiseH3Page(
   let date: string | null = null;
   let startTime: string | undefined;
   let location: string | undefined;
+  let labelledLocation: string | undefined;
   let hares: string | undefined;
+  let cost: string | undefined;
 
   for (const line of lines) {
     if (/we need hares/i.test(line)) break;
+
+    const cash = cost ? null : HASH_CASH_RE.exec(line);
+    if (cash) cost = `$${cash[1]}`;
+
+    const labelled = LOCATION_LABEL_RE.exec(line);
+    if (labelled) {
+      labelledLocation ??= labelled[1].replace(/\.$/, "").trim();
+      continue;
+    }
 
     const dt = !date ? parseDateTimeLine(line) : null;
     if (dt) {
@@ -160,7 +185,9 @@ export function parseBoiseH3Page(
       title,
       // The body "Hare:" line is the better-spelled one; the heading is only a fallback.
       hares: hares ?? inlineHares,
-      location,
+      // A "Location:" line names the venue; the other lines are then notes (#3367).
+      location: labelledLocation ?? location,
+      cost,
       startTime,
       sourceUrl,
     },
