@@ -99,7 +99,11 @@ export function parseKjHarimauBody(bodyText: string): {
     // Strip WhatsApp-bold asterisks left at either end: a bold value
     // (`*Bukit Gasing*`), the next bold label's opening star (`Bob *Runsite:*`),
     // or a lone `*` from an empty bold field (#3032).
-    const value = m[1].trim().replace(/^\*+|\*+$/g, "").trim().replace(/\s+/g, " ");
+    // A loop rather than `/\*+$/`, which Sonar S5852 flags (as in hash-horrors.ts).
+    let raw = m[1].trim();
+    while (raw.startsWith("*")) raw = raw.slice(1);
+    while (raw.endsWith("*")) raw = raw.slice(0, -1);
+    const value = raw.trim().replace(/\s+/g, " ");
     if (!value || labelOnlyRe.test(value)) return undefined;
     return value;
   };
