@@ -103,8 +103,30 @@ describe("SouthHamsH4Adapter.fetch", () => {
       endTime: "23:00",
       description: "what3words: ///lavished.drags.waddled",
     });
-    // Past rows are not enriched (no hares on the list page).
-    expect(result.events.find((e) => e.runNumber === 1606)?.hares).toBeUndefined();
+  });
+
+  it("enriches past runs from their detail pages too (#3064)", async () => {
+    // A week after #1609: both captured runs are now past. Their detail pages
+    // still carry the hares; the list page never does.
+    vi.setSystemTime(new Date("2026-11-25T12:00:00Z"));
+    const fetched: string[] = [];
+    vi.mocked(fetchHTMLPage).mockImplementation(async (url: string) => {
+      fetched.push(url);
+      if (url.endsWith("hash-1608/")) return page(DETAIL_1608);
+      if (url.endsWith("hash-1609/")) return page(DETAIL_1609);
+      if (url.endsWith("/auto-draft/")) return page(LIST);
+      return { ok: false, result: { events: [], errors: ["404"] } } as never;
+    });
+    const result = await new SouthHamsH4Adapter().fetch(source, { days: 3650 });
+    expect(result.events).toHaveLength(52);
+    expect(result.events.find((e) => e.runNumber === 1608)?.hares).toBe("Dulux & Rubbery");
+    expect(result.events.find((e) => e.runNumber === 1609)?.hares).toBeDefined();
+    // A past row whose detail page fails keeps its list-page fields.
+    const run1606 = result.events.find((e) => e.runNumber === 1606);
+    expect(run1606?.hares).toBeUndefined();
+    expect(run1606?.location).toBeTruthy();
+    expect(result.diagnosticContext).toMatchObject({ detailFailures: 50 });
+    expect(fetched.filter((u) => u.includes("/events/"))).toHaveLength(52);
   });
 
   it("fails loud when the list has no rows", async () => {

@@ -156,10 +156,13 @@ function applyDetail(event: RawEventData, detail: Sh4Detail): RawEventData {
   };
 }
 
+/** Detail pages fetched at once: ~50 rows a scrape, kept gentle on the site. */
+const DETAIL_CONCURRENCY = 4;
+
 /**
  * South Hams H4 (Devon) — weekly Wednesday 19:30. Reads the Events Manager
  * "List of Hashes" page (`/auto-draft/`: Future + ~50 Past rows with run #,
- * venue, address, postcode) and enriches upcoming runs from their detail pages
+ * venue, address, postcode) and enriches every run from its detail page
  * (hares, start/end time, what3words, on-down). The homepage "Upcoming Hashes"
  * widget and the collection iCal are broken/stale and are not used.
  */
@@ -178,22 +181,22 @@ export class SouthHamsH4Adapter implements SourceAdapter {
       errors.push("South Hams H4: 0 hash rows parsed from the List of Hashes page — markup may have changed");
     }
 
-    // Detail pages only for upcoming runs (1-3 a week): they carry the hares.
-    const today = new Date().toISOString().slice(0, 10);
+    // Detail pages carry the hares for past runs as well as upcoming ones
+    // (#3064), so enrich every listed row, a few at a time.
     const events: RawEventData[] = [];
     let detailFailures = 0;
-    for (const event of listed) {
-      if (event.date < today || !event.sourceUrl) {
-        events.push(event);
-        continue;
-      }
-      const detailPage = await fetchHTMLPage(event.sourceUrl);
-      if (detailPage.ok) {
-        events.push(applyDetail(event, parseDetailPage(detailPage.$)));
-      } else {
-        detailFailures++;
-        events.push(event);
-      }
+    for (let i = 0; i < listed.length; i += DETAIL_CONCURRENCY) {
+      const batch = listed.slice(i, i + DETAIL_CONCURRENCY);
+      const enriched = await Promise.all(
+        batch.map(async (event) => {
+          if (!event.sourceUrl) return event;
+          const detailPage = await fetchHTMLPage(event.sourceUrl);
+          if (detailPage.ok) return applyDetail(event, parseDetailPage(detailPage.$));
+          detailFailures++;
+          return event;
+        }),
+      );
+      events.push(...enriched);
     }
 
     const result: ScrapeResult = {
