@@ -88,11 +88,12 @@ export function parseKjHarimauBody(bodyText: string): {
 
   // Allow the value either on the same line OR on the next line. `\S` forces a
   // non-whitespace first char so a doubly-blank field (`Runsite:\n\nMaps:`)
-  // can't latch onto the next label.
+  // can't latch onto the next label. `\*?` after the colon swallows the closing
+  // asterisk of a WhatsApp-bold label (`*Runsite:* Bukit Gasing`, #3032).
   const grab = (label: string): string | undefined => {
     // nosemgrep: detect-non-literal-regexp — `label` is a hard-coded literal from the constant above, not user input (mirrors hare-extraction.ts suppression)
     // eslint-disable-next-line -- security/detect-non-literal-regexp + security-node/non-literal-reg-expr (Codacy ESLint plugins not loaded locally); `label` is a hard-coded literal
-    const re = new RegExp(`${label}\\s*:[ \\t]*(?:\\n[ \\t]*)?(\\S.*?)${stop}`, "i"); // NOSONAR nosemgrep
+    const re = new RegExp(`${label}\\s*:\\*?[ \\t]*(?:\\n[ \\t]*)?(\\S.*?)${stop}`, "i"); // NOSONAR nosemgrep
     const m = re.exec(text);
     if (!m) return undefined;
     const value = m[1].trim().replace(/\s+/g, " ");
