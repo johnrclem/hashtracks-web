@@ -6,7 +6,8 @@
  * "Forthcoming Events" (specials). Each `.ccm-block-calendar-event-list-event`:
  *   -event-title      venue "Cannon, Newport Pagnell - MK16 8AQ", or a
  *                     placeholder ("Hares Required", "No Run"); for the
- *                     Events widget it is the event's name ("Arseover's 1000th - TBA")
+ *                     Events widget it is the event's name, then any venue
+ *                     ("Arseover's 1000th - TBA", "Tough Guy Run & Bash, Woughton Marina - MK6 3BX")
  *   -event-date-full  "Nov 9, 2026, 6:50 PM – 9:00 PM" (year-bearing)
  *   -event-description <p> lines: "Run: 1940", "Hares: A, B", free text
  * "No Run" blocks are skipped. Run numbers are best-effort (the site has
@@ -69,6 +70,22 @@ export function splitMkVenue(title: string): { location?: string; locationStreet
   return { location: title };
 }
 
+/**
+ * Split a "Forthcoming Events" name into title + venue (#3016). The site writes
+ * "<Title> - <Venue>", with an optional " - <postcode>" after it, or
+ * "<Title>, <Venue> - <postcode>". A comma only marks a venue when a postcode
+ * follows; with no venue to split off, the name stays whole.
+ */
+export function splitMkEventName(name: string): { title: string; location?: string; locationStreet?: string } {
+  const title = name.replace(/ - TB[AC]$/i, "").trim();
+  const { location: text = title, locationStreet } = splitMkVenue(title);
+  const dash = text.lastIndexOf(" - ");
+  if (dash > 0) return { title: text.slice(0, dash).trim(), location: text.slice(dash + 3).trim(), locationStreet };
+  const comma = locationStreet ? text.indexOf(",") : -1;
+  if (comma > 0) return { title: text.slice(0, comma).trim(), location: text.slice(comma + 1).trim(), locationStreet };
+  return { title };
+}
+
 /** Parse both event-list widgets on the runs-events page. Exported for tests. */
 export function parseMkRunsEvents(html: string, sourceUrl = DEFAULT_URL): RawEventData[] {
   const $ = cheerio.load(html);
@@ -99,19 +116,20 @@ export function parseMkRunsEvents(html: string, sourceUrl = DEFAULT_URL): RawEve
         }
       });
 
-      // Specials' title is the event name, not a venue.
-      const eventName = isSpecials ? title.replace(/\s+-\s+TB[AC]$/i, "").trim() : undefined;
-      const venue = isSpecials ? {} : splitMkVenue(title);
+      // A special's title is the event name, with the venue after it; a regular run's is the venue.
+      const named: { title?: string; location?: string; locationStreet?: string } = isSpecials
+        ? splitMkEventName(title)
+        : splitMkVenue(title);
 
       events.push({
         date: when.date,
         kennelTags: [KENNEL_TAG],
         runNumber,
-        title: eventName || undefined,
+        title: named.title || undefined,
         startTime: when.startTime,
         endTime: when.endTime,
-        location: venue.location,
-        locationStreet: venue.locationStreet,
+        location: named.location,
+        locationStreet: named.locationStreet,
         hares,
         description: notes.length > 0 ? notes.join("\n") : undefined,
         sourceUrl,
