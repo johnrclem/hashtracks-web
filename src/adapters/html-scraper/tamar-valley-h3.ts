@@ -42,6 +42,24 @@ function splitWhat3words(cell: string): { venue: string; w3w?: string } {
   return { venue, w3w: w3w || undefined };
 }
 
+/** A theme suffix names a run: "Mince Pie Run", "Red Dress Hash", "Brown Gin Trail". */
+const THEME_SUFFIX_RE = /\b(?:run|hash|trail)$/i;
+
+/**
+ * Split a `venue - theme` cell ("Morwhellam Quay - Mince Pie Run") into venue
+ * and title (#3080). Only a suffix that names a run, hash or trail counts as a
+ * theme, so dashed place names ("Shaugh Bridge - Dewerstone Car Park") stay
+ * whole. Exported for unit testing.
+ */
+export function splitVenueTheme(cell: string): { venue: string; title?: string } {
+  const idx = cell.lastIndexOf(" - ");
+  if (idx === -1) return { venue: cell };
+  const venue = cell.slice(0, idx).trim();
+  const title = cell.slice(idx + 3).trim();
+  if (!venue || !THEME_SUFFIX_RE.test(title)) return { venue: cell };
+  return { venue, title };
+}
+
 function placeholderToUndefined(value: string | undefined): string | undefined {
   if (value === undefined || isPlaceholderCell(value)) return undefined;
   return value;
@@ -83,12 +101,14 @@ export function parseNextRun($: CheerioAPI, startTime: string, sourceUrl: string
   const onDownVenue = placeholderToUndefined(onDown.venue);
   if (onDownVenue) descriptionParts.push(`On Down: ${onDownVenue}`);
 
+  const { venue, title } = splitVenueTheme(start.venue);
   return {
     date,
     kennelTags: [KENNEL_TAG],
     runNumber,
+    title,
     startTime,
-    location: placeholderToUndefined(start.venue),
+    location: placeholderToUndefined(venue),
     hares: placeholderToUndefined(fields.get("hares:")),
     description: descriptionParts.length > 0 ? descriptionParts.join("\n") : undefined,
     sourceUrl,
@@ -113,13 +133,15 @@ export function parseForwardRows($: CheerioAPI, startTime: string, sourceUrl: st
     );
     if (!date) return;
     const onDown = placeholderToUndefined(cells[4]);
+    const { venue, title } = splitVenueTheme(cells[3]);
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
       runNumber: Number.parseInt(cells[1], 10),
+      title,
       startTime,
       hares: placeholderToUndefined(cells[2]),
-      location: placeholderToUndefined(cells[3]),
+      location: placeholderToUndefined(venue),
       description: onDown ? `On Down: ${onDown}` : undefined,
       sourceUrl,
     });
