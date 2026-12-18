@@ -575,7 +575,7 @@ function extractTitleFromFieldsText(fieldsText: string): string | undefined {
  * `<div style="margin-left…">`, with the same `<strong>Label:</strong> value`
  * pattern as the hareline.
  */
-export function parseDetailPage(html: string): {
+export function parseDetailHtml(html: string): {
   fields: ReturnType<typeof parseEventFields>;
   fieldsText: string;
   mapLink?: string;
@@ -622,7 +622,7 @@ export async function enrichEventsFromDetail(
       }
 
       const { html, event } = result.value;
-      const { fields, fieldsText, mapLink } = parseDetailPage(html);
+      const { fields, fieldsText, mapLink } = parseDetailHtml(html);
 
       let wasEnriched = false;
       if (!event.title) {

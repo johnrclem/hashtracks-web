@@ -18,18 +18,18 @@
  * so merge keeps every other field as it is (undefined = keep).
  *
  * Usage (DATABASE_URL in the environment):
- *   Dry run:  npx tsx scripts/backfill-sdh3-notes.ts [plan.json]
- *             Fetches the detail pages one at a time, prints counts and
- *             samples, and writes the rows to plan.json.
- *   Apply:    BACKFILL_APPLY=1 npx tsx scripts/backfill-sdh3-notes.ts plan.json
- *             Reads plan.json (no fetches) and merges those rows.
+ *   Dry run:  npx tsx scripts/backfill-sdh3-notes.ts
+ *             Fetches the detail pages one at a time, prints counts, and
+ *             writes the rows to ./sdh3-notes-plan.json (review it there).
+ *   Apply:    BACKFILL_APPLY=1 npx tsx scripts/backfill-sdh3-notes.ts
+ *             Reads ./sdh3-notes-plan.json (no fetches) and merges those rows.
  */
 
 import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
 import { prisma } from "@/lib/db";
 import { processRawEvents } from "@/pipeline/merge";
-import { fetchSDH3Page, parseDetailPage } from "@/adapters/html-scraper/sdh3";
+import { fetchSDH3Page, parseDetailHtml } from "@/adapters/html-scraper/sdh3";
 import type { RawEventData } from "@/adapters/types";
 
 const SOURCE_NAME = "SDH3 Hareline";
@@ -72,11 +72,13 @@ async function buildPlan(sourceId: string): Promise<PlanRow[]> {
       (r) => r.sourceId !== sourceId && (r.rawData as RawEventData | null)?.description,
     );
     if (otherDesc) { otherSource++; continue; }
+    const sourceUrl = e.sourceUrl;
+    if (!sourceUrl) continue; // the query only returns sdh3.com URLs
 
     if (i > 0) await sleep(FETCH_PAUSE_MS);
-    const page = await fetchSDH3Page(e.sourceUrl!);
-    if (!page.ok) { fetchFailed++; console.warn(`  fetch failed: ${e.sourceUrl}`); continue; }
-    const notes = parseDetailPage(page.html).fields.description;
+    const page = await fetchSDH3Page(sourceUrl);
+    if (!page.ok) { fetchFailed++; console.warn(`  fetch failed: ${sourceUrl}`); continue; }
+    const notes = parseDetailHtml(page.html).fields.description;
     if (!notes) { emptyParse++; continue; }
     if (normalize(notes) === normalize(e.description)) { same++; continue; }
 
@@ -88,7 +90,7 @@ async function buildPlan(sourceId: string): Promise<PlanRow[]> {
         date: raw.date,
         kennelTags: [e.kennel.kennelCode],
         startTime: raw.startTime,
-        sourceUrl: e.sourceUrl!,
+        sourceUrl,
         description: notes,
       },
     });
@@ -106,27 +108,28 @@ function report(plan: PlanRow[]) {
   console.log(`\n  Rows to merge: ${plan.length} (empty -> Notes ${filled}, cut -> full ${extended}, other change ${plan.length - filled - extended})`);
   const byKennel = new Map<string, number>();
   for (const p of plan) byKennel.set(p.row.kennelTags[0], (byKennel.get(p.row.kennelTags[0]) ?? 0) + 1);
-  console.log(`  By kennel: ${[...byKennel].map(([k, n]) => `${k} ${n}`).join(", ")}`);
-  for (const p of plan.filter((x) => x.stored && !normalize(x.row.description).startsWith(normalize(x.stored))).slice(0, 5)) {
-    console.log(`  other change ${p.eventId} ${p.row.date}\n    was: ${JSON.stringify(p.stored?.slice(0, 120))}\n    now: ${JSON.stringify(p.row.description?.slice(0, 120))}`);
+  const kennelCounts = [...byKennel].map(([k, n]) => k + " " + n).join(", ");
+  console.log(`  By kennel: ${kennelCounts}`);
+  // Ids and lengths only: the text is on the event page (and in the plan file).
+  for (const p of plan.filter((x) => x.stored && !normalize(x.row.description).startsWith(normalize(x.stored)))) {
+    console.log(`  other change ${p.eventId} ${p.row.date}: ${p.stored?.length ?? 0} -> ${p.row.description?.length ?? 0} chars`);
   }
 }
 
 async function main() {
   const apply = process.env.BACKFILL_APPLY === "1";
-  const planPath = process.argv[2] ?? "sdh3-notes-plan.json";
   const source = await prisma.source.findFirstOrThrow({ where: { name: SOURCE_NAME }, select: { id: true } });
   console.log(`Mode: ${apply ? "APPLY (will write to DB)" : "DRY RUN (no writes)"}`);
 
   if (!apply) {
     const plan = await buildPlan(source.id);
     report(plan);
-    writeFileSync(planPath, JSON.stringify(plan, null, 2));
-    console.log(`\nPlan written to ${planPath}. Re-run with BACKFILL_APPLY=1 and this file to merge.`);
+    writeFileSync("sdh3-notes-plan.json", JSON.stringify(plan, null, 2));
+    console.log("\nPlan written to sdh3-notes-plan.json. Re-run with BACKFILL_APPLY=1 to merge it.");
     return;
   }
 
-  const plan = JSON.parse(readFileSync(planPath, "utf8")) as PlanRow[];
+  const plan = JSON.parse(readFileSync("sdh3-notes-plan.json", "utf8")) as PlanRow[];
   report(plan);
   const result = await processRawEvents(source.id, plan.map((p) => p.row));
   console.log(`\nMerge: created ${result.created}, updated ${result.updated}, skipped ${result.skipped}, unmatched ${result.unmatched.length}, blocked ${result.blocked}`);
