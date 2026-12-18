@@ -39,7 +39,8 @@ import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
 // `"use server"` file and the client component import it.
 import { PAST_EVENTS_LIMIT } from "./constants";
 import { expandRegionSelections, groupRegionsByState } from "@/lib/region";
-import { normalizeScopeList, type HarelineKennel, type HarelineScope } from "./scope";
+import { getRegionCentroid } from "@/lib/geo";
+import { approximateArea, areaBounds, normalizeScopeList, type HarelineKennel, type HarelineScope } from "./scope";
 
 /** Matches the slim shape rendered by EventCard's list view. */
 interface HarelineKennelLite {
@@ -270,6 +271,25 @@ interface ResolvedScope {
   regions: string[] | null;
   kennelIds: string[];
   myKennelIds: string[];
+  /** `centroidRegions`: the regions whose center is in the box, for runs without a pin. */
+  near: { box: ReturnType<typeof areaBounds>; centroidRegions: string[] } | null;
+}
+
+/**
+ * Re-rounds the area it is sent: these actions are public, and an exact position
+ * would give every visitor a cache entry of their own.
+ */
+function resolveArea(near: HarelineScope["near"], knownRegions: string[]): ResolvedScope["near"] {
+  const area = near && approximateArea(near);
+  if (!area) return null;
+  const box = areaBounds(area);
+  const centroidRegions = knownRegions.filter((region) => {
+    const center = getRegionCentroid(region);
+    return center !== null
+      && center.lat >= box.minLat && center.lat <= box.maxLat
+      && center.lng >= box.minLng && center.lng <= box.maxLng;
+  });
+  return { box, centroidRegions };
 }
 
 /**
@@ -282,10 +302,13 @@ interface ResolvedScope {
  */
 async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | null> {
   const selections = normalizeScopeList(scope.regions);
+  let known: string[] = [];
+  if (selections.length > 0 || scope.near) {
+    const kennels = await loadHarelineKennels();
+    known = [...new Set(kennels.map((kennel) => kennel.region))].sort((a, b) => a.localeCompare(b));
+  }
   let regions: string[] | null = null;
   if (selections.length > 0) {
-    const kennels = await loadHarelineKennels();
-    const known = [...new Set(kennels.map((kennel) => kennel.region))].sort((a, b) => a.localeCompare(b));
     const expanded = expandRegionSelections(selections, groupRegionsByState(known));
     regions = known.filter((region) => expanded.has(region));
     if (regions.length === 0) return null;
@@ -294,6 +317,21 @@ async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | 
     regions,
     kennelIds: normalizeScopeList(scope.kennelIds).slice(0, MAX_KENNEL_FILTER_IDS),
     myKennelIds: normalizeScopeList(scope.myKennelIds).slice(0, MAX_MY_KENNEL_IDS),
+    near: resolveArea(scope.near, known),
+  };
+}
+
+/**
+ * Runs that can be near the visitor. Has to place a run where the browser's
+ * distance check does (`getEventCoords`): at its own pin, else at its region's
+ * center. A run placed elsewhere here would go missing there.
+ */
+function buildAreaWhere({ box, centroidRegions }: NonNullable<ResolvedScope["near"]>): Prisma.EventWhereInput {
+  return {
+    OR: [
+      { latitude: { gte: box.minLat, lte: box.maxLat }, longitude: { gte: box.minLng, lte: box.maxLng } },
+      { OR: [{ latitude: null }, { longitude: null }], kennel: { region: { in: centroidRegions } } },
+    ],
   };
 }
 
@@ -314,12 +352,13 @@ async function resolveScope(scope: HarelineScope = {}): Promise<ResolvedScope | 
  */
 function buildHarelineWhere(
   dateWhere: Prisma.EventWhereInput,
-  { regions, kennelIds, myKennelIds }: ResolvedScope,
+  { regions, kennelIds, myKennelIds, near }: ResolvedScope,
   extra: Prisma.EventWhereInput[] = [],
 ): Prisma.EventWhereInput {
   const narrowing: Prisma.EventWhereInput[] = [...extra];
   if (regions) narrowing.push({ kennel: { region: { in: regions } } });
   if (myKennelIds.length > 0) narrowing.push({ kennelId: { in: myKennelIds } });
+  if (near) narrowing.push(buildAreaWhere(near));
 
   if (kennelIds.length === 0) {
     return { ...DISPLAY_EVENT_WHERE, AND: [dateWhere, ...narrowing] };
@@ -453,9 +492,9 @@ export async function loadHarelineKennels(): Promise<HarelineKennel[]> {
  *
  *  - `scopeKey` — the resolved scope as JSON.
  *
- * Only past lists are loaded per region. A past page is the newest
+ * Only past lists are loaded per region or area. A past page is the newest
  * `PAST_EVENTS_LIMIT` runs, about four days' worth worldwide, so filtering it in
- * the browser leaves most regions empty. The client keeps one list per scope and
+ * the browser leaves most places empty. The client keeps one list per scope and
  * loads another when the selection changes (`usePastEvents`). The upcoming list
  * stays worldwide and is filtered in the browser: one payload serves every
  * region, and changing region chips needs no request.
