@@ -292,11 +292,12 @@ function processPost(
  * added to its description.
  */
 export function foldSameRunPosts(events: RawEventData[]): RawEventData[] {
+  // Unnumbered posts are left alone: nothing ties two of them to the same run.
   const groups = new Map<string, RawEventData[]>();
-  for (const ev of events) {
-    const key = `${ev.date}|${ev.runNumber ?? ""}`;
+  events.forEach((ev, i) => {
+    const key = ev.runNumber == null ? `#${i}` : `${ev.date}|${ev.runNumber}`;
     groups.set(key, [...(groups.get(key) ?? []), ev]);
-  }
+  });
   return [...groups.values()].map((group) => {
     if (group.length === 1) return group[0];
     const [main, ...others] = [...group].sort(
