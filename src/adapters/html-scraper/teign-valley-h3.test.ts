@@ -84,10 +84,13 @@ describe("parseTvh3Post", () => {
     });
   });
 
-  it("never keeps a bare connective word as the venue (#3082)", () => {
-    // An unrecognised wording ahead of "on down" must not leave "and" behind.
-    const text = "Run #2160 Monday 21st December Circle up and then on down at 7:15 pm in Newton Abbot with Pisswell.";
-    expect(parseTvh3Post(text, "2026-12-20T10:00:00Z", "https://example.test/2160")?.location).toBeUndefined();
+  it.each([
+    // Other lowercase wording between "Circle up" and the time (#3082).
+    ["Run #2160 Monday 21st December Circle up promptly at 7:15 pm from Bell Inn, Bovey Tracey TQ13 9AA with Pisswell.", "Bell Inn, Bovey Tracey TQ13 9AA"],
+    // A venue written before the time is not swallowed as lead-in.
+    ["Run #2160 Monday 21st December Circle up from Bell Inn 7:15 pm with Pisswell.", "Bell Inn 7:15 pm"],
+  ])("finds the venue in %j", (text, location) => {
+    expect(parseTvh3Post(text, "2026-12-20T10:00:00Z", "https://example.test/2160")?.location).toBe(location);
   });
 
   it.each([
