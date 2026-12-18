@@ -2,6 +2,24 @@ import { describe, it, expect } from "vitest";
 import { getFullLocationDisplay, getLocationDisplay } from "./event-display";
 
 describe("getLocationDisplay", () => {
+  it("skips a city the venue already names in another spelling (#3192)", () => {
+    expect(getLocationDisplay({ locationName: "Lavender Venue, Avderllero", locationCity: "Avdellero, Larnaca" }))
+      .toBe("Lavender Venue, Avderllero");
+    expect(getLocationDisplay({ locationName: "Agia Napa/Cape Greko", locationCity: "Ayia Napa, Famagusta" }))
+      .toBe("Agia Napa/Cape Greko");
+    expect(getLocationDisplay({ locationName: "Hiltonbury Farmhouse, Chandlers Ford", locationCity: "Chandler's Ford, England" }))
+      .toBe("Hiltonbury Farmhouse, Chandlers Ford");
+    expect(getLocationDisplay({ locationName: "Patong", locationCity: "Pa Tong, Phuket" })).toBe("Patong");
+    expect(getLocationDisplay({ locationName: "Chateauguay", locationCity: "Châteauguay, QC" })).toBe("Chateauguay");
+  });
+
+  it("still adds a city that only looks like the venue", () => {
+    expect(getLocationDisplay({ locationName: "East Wittering - Thatched Tavern Pub", locationCity: "West Wittering, England" }))
+      .toBe("East Wittering - Thatched Tavern Pub, West Wittering, England");
+    expect(getLocationDisplay({ locationName: "loorenstrasse 90, Witikon", locationCity: "Dietikon, ZH" }))
+      .toBe("loorenstrasse 90, Witikon, Dietikon, ZH");
+  });
+
   it("returns name with city appended when city not in name", () => {
     expect(getLocationDisplay({
       locationName: "The Rusty Bucket",
