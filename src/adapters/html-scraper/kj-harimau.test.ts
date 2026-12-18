@@ -132,6 +132,42 @@ Details at khhhkj.blogspot.com
     expect(fields.hare).toBe("Siva Lembu");
     expect(fields.guestFee).toBe("RM 60");
   });
+
+  it("drops the closing asterisk of a bold *Runsite:* label (#3032)", () => {
+    // Body of the run #1579 post, as text after the adapter strips its <br> tags.
+    const boldLabel = `
+*Kelab Hash House Harimau Kelana Jaya*
+Run#: 1579
+Date: 17/11/26, Time: 6:00 pm
+Hare: KHHHKJ -OC- Mojito
+Occasion: Volunteer Run
+
+*Runsite:* Bukit Gasing Car Park
+GPS: 3.0936761,101.6555709
+Guest Fee: RM 70
+`;
+    const fields = parseKjHarimauBody(boldLabel);
+    expect(fields.runNumber).toBe(1579);
+    expect(fields.runsite).toBe("Bukit Gasing Car Park");
+    expect(fields.latitude).toBeCloseTo(3.0936761);
+    expect(fields.guestFee).toBe("RM 70");
+  });
+
+  it("drops the closing asterisk when the bold label's value is on the next line (#3032)", () => {
+    const fields = parseKjHarimauBody("Run#: 1583\n*Runsite:*\nRadio Cafe, Botanic Klang\nGPS: 2.98,101.45\n");
+    expect(fields.runsite).toBe("Radio Cafe, Botanic Klang");
+  });
+
+  it("treats an empty bold field as empty, not as a lone asterisk (#3032)", () => {
+    const fields = parseKjHarimauBody("Run#: 1585\n*Runsite:*\n*GPS:* 3.1,101.6\n");
+    expect(fields.runsite).toBeUndefined();
+    expect(fields.latitude).toBeCloseTo(3.1);
+  });
+
+  it("drops the next bold label's opening asterisk and bold-wrapped values (#3032)", () => {
+    expect(parseKjHarimauBody("*Hare:* Bob *Runsite:* Bukit\n").hare).toBe("Bob");
+    expect(parseKjHarimauBody("Runsite: *Bukit Gasing*\n").runsite).toBe("Bukit Gasing");
+  });
 });
 
 describe("KjHarimauAdapter.fetch dedup (#1446)", () => {

@@ -88,14 +88,22 @@ export function parseKjHarimauBody(bodyText: string): {
 
   // Allow the value either on the same line OR on the next line. `\S` forces a
   // non-whitespace first char so a doubly-blank field (`Runsite:\n\nMaps:`)
-  // can't latch onto the next label.
+  // can't latch onto the next label. `\*?` after the colon swallows the closing
+  // asterisk of a WhatsApp-bold label (`*Runsite:* Bukit Gasing`, #3032).
   const grab = (label: string): string | undefined => {
     // nosemgrep: detect-non-literal-regexp — `label` is a hard-coded literal from the constant above, not user input (mirrors hare-extraction.ts suppression)
     // eslint-disable-next-line -- security/detect-non-literal-regexp + security-node/non-literal-reg-expr (Codacy ESLint plugins not loaded locally); `label` is a hard-coded literal
-    const re = new RegExp(`${label}\\s*:[ \\t]*(?:\\n[ \\t]*)?(\\S.*?)${stop}`, "i"); // NOSONAR nosemgrep
+    const re = new RegExp(`${label}\\s*:\\*?[ \\t]*(?:\\n[ \\t]*)?(\\S.*?)${stop}`, "i"); // NOSONAR nosemgrep
     const m = re.exec(text);
     if (!m) return undefined;
-    const value = m[1].trim().replace(/\s+/g, " ");
+    // Strip WhatsApp-bold asterisks left at either end: a bold value
+    // (`*Bukit Gasing*`), the next bold label's opening star (`Bob *Runsite:*`),
+    // or a lone `*` from an empty bold field (#3032).
+    // A loop rather than `/\*+$/`, which Sonar S5852 flags (as in hash-horrors.ts).
+    let raw = m[1].trim();
+    while (raw.startsWith("*")) raw = raw.slice(1);
+    while (raw.endsWith("*")) raw = raw.slice(0, -1);
+    const value = raw.trim().replace(/\s+/g, " ");
     if (!value || labelOnlyRe.test(value)) return undefined;
     return value;
   };
