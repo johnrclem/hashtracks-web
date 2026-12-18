@@ -621,7 +621,8 @@ export async function enrichEventsFromDetail(
       }
 
       const { html, event } = result.value;
-      const { fields, fieldsText, mapLink } = parseDetailDom(cheerio.load(html));
+      const $ = cheerio.load(html);
+      const { fields, fieldsText, mapLink } = parseDetailDom($);
 
       let wasEnriched = false;
       if (!event.title) {
