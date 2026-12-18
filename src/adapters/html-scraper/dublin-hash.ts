@@ -42,6 +42,7 @@ export function stripTruncatedPostalFragment(value: string | undefined): string 
 }
 
 const DEFAULT_KENNEL_TAG = "dh3";
+const HASH_COLUMN = 3;
 
 /** Per-scrape routing compiled from `Source.config` (#2759). */
 export interface DublinRouting {
@@ -107,12 +108,13 @@ export function parseHarelineRow(
   }
 
   // Hash name + run number from column 3: "Dublin H3 #1668" or "I ♥ Monday #410"
-  const hashText = cells[3]?.trim() ?? "";
+  const hashText = cells.at(HASH_COLUMN)?.trim() ?? "";
   const runMatch = hashText.match(/#(\d+)/);
   const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
 
-  // Build title from hash text, cleaning up whitespace
-  const title = hashText.replace(/\s+/g, " ").trim() || undefined;
+  // The site prints a bare "Other" line when the hash has no series name; drop
+  // it when a run title follows on the next line (#3472).
+  const title = hashText.replace(/^other[^\S\n]*\n/i, "").replace(/\s+/g, " ").trim() || undefined;
 
   // Location text + Google Maps URL.
   // Some archive rows leak a truncated Dublin postal-code fragment (e.g. ", D")
@@ -126,7 +128,7 @@ export function parseHarelineRow(
   const hares = haresText && !/^tbd$/i.test(haresText) ? haresText : undefined;
 
   // Source URL from detail page link
-  const detailHref = hrefs[3];
+  const detailHref = hrefs.at(HASH_COLUMN);
   const eventSourceUrl = detailHref
     ? new URL(detailHref, sourceUrl).href
     : sourceUrl;
@@ -179,17 +181,18 @@ export class DublinHashAdapter implements SourceAdapter {
         const cells: string[] = [];
         const hrefs: (string | undefined)[] = [];
 
-        $row.find("td").each((_j, td) => {
+        $row.find("td").each((j, td) => {
           const $td = $(td);
-          // Replace <br> with space for clean text
-          $td.find("br").replaceWith(" ");
+          // Replace <br> with space for clean text; in the Hash cell it separates
+          // the series label from the run title, so keep it as a line break.
+          $td.find("br").replaceWith(j === HASH_COLUMN ? "\n" : " ");
           cells.push($td.text().trim());
           // Extract first <a> href if present
           const href = $td.find("a").first().attr("href");
           hrefs.push(href || undefined);
         });
 
-        const kennelTag = routeDublinLabel(cells[3] ?? "", routing);
+        const kennelTag = routeDublinLabel(cells.at(HASH_COLUMN) ?? "", routing);
         const event = parseHarelineRow(cells, hrefs, sourceUrl, kennelTag);
         if (event) {
           // Filter by date window (archive page has all historical events)
