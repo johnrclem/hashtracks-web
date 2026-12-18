@@ -4,8 +4,8 @@
  * change (e.g. #1960/#1961 added the source title + shared-helper hares); commit
  * the regenerated JSON. The recurring loader stays dumb (no parser).
  *
- * Archive = PAST events only (date < today in kennel tz) — the live adapter is
- * future-only, so the committed archive holds the historical runs.
+ * Archive = PAST events only (date < today in kennel tz) — the live adapter
+ * only reaches back scrapeDays, so the committed archive holds the older runs.
  * No DB writes; this only rewrites the JSON file.
  *
  * Usage: npx tsx scripts/generate-asu-h3-history.ts

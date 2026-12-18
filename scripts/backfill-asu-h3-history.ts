@@ -1,10 +1,9 @@
 /**
  * One-shot historical backfill for Asunción H3 (asu-h3).
  *
- * The Asunción H3 adapter (src/adapters/html-scraper/asuncion-h3.ts) is
- * future-only — it emits date >= today so the recurring scrape stays
- * forward-looking. The full 120-run archive (#1 2021-12 → #120 2026-05) would
- * therefore never reach canonical Events.
+ * The Asunción H3 adapter (src/adapters/html-scraper/asuncion-h3.ts) emits only
+ * runs inside the source's scrape window (scrapeDays), so the full 120-run
+ * archive (#1 2021-12 → #120 2026-05) would never reach canonical Events.
  *
  * The archive was extracted once (parsed via the adapter's exported postToEvent
  * over the live WordPress.com REST feed) and frozen into
