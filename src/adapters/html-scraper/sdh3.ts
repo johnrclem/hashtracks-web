@@ -570,6 +570,22 @@ function extractTitleFromFieldsText(fieldsText: string): string | undefined {
 }
 
 /**
+ * Read an event detail page: its labelled fields, the raw fields text (for the
+ * title line) and the map link. Detail pages keep the fields in a
+ * `<div style="margin-left…">`, with the same `<strong>Label:</strong> value`
+ * pattern as the hareline.
+ */
+export function parseDetailDom($: cheerio.CheerioAPI): {
+  fields: ReturnType<typeof parseEventFields>;
+  fieldsText: string;
+  mapLink?: string;
+} {
+  const contentDiv = $("div[style*='margin-left']").first();
+  const fieldsText = stripHtmlTags(contentDiv.html() ?? "", "\n");
+  return { fields: parseEventFields(fieldsText), fieldsText, mapLink: extractMapLink(contentDiv, $) };
+}
+
+/**
  * Enrich events by fetching individual event detail pages. Used for both:
  *  - history entries that only have date/title/kennel from the index page
  *  - hareline entries that are missing the trail title (some events render only labeled fields)
@@ -606,13 +622,7 @@ export async function enrichEventsFromDetail(
 
       const { html, event } = result.value;
       const $ = cheerio.load(html);
-
-      // Event detail pages have structured fields in a <div> with a <span> child
-      // Use the same <strong>Label:</strong> value pattern as the hareline
-      const contentDiv = $("div[style*='margin-left']").first();
-      const fieldsHtml = contentDiv.html() ?? "";
-      const fieldsText = stripHtmlTags(fieldsHtml, "\n");
-      const fields = parseEventFields(fieldsText);
+      const { fields, fieldsText, mapLink } = parseDetailDom($);
 
       let wasEnriched = false;
       if (!event.title) {
@@ -628,7 +638,6 @@ export async function enrichEventsFromDetail(
       if (fields.dogFriendly !== undefined && event.dogFriendly === undefined) { event.dogFriendly = fields.dogFriendly; wasEnriched = true; }
       if (fields.prelube !== undefined && event.prelube === undefined) { event.prelube = fields.prelube; wasEnriched = true; }
 
-      const mapLink = extractMapLink(contentDiv, $);
       if (mapLink) { event.locationUrl = mapLink; wasEnriched = true; }
       if (wasEnriched) enriched++;
     }
