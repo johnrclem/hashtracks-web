@@ -4158,6 +4158,36 @@ export const SOURCES = [
       kennelCodes: ["demon-h3"],
     },
     {
+      // #3407: the kennel's own hareline ("Full Receding Hareline" on demonh3.com) lists hares
+      // and theme in separate columns, so it fills what the calendar holds only in a title or
+      // not at all. Trust 5, below the calendar's 7: on runs both list the sheet only fills
+      // gaps (empty hares, a missing run number, a generic title), and the calendar keeps its
+      // venues, times, fuller hare lists and titles. A trust above 7 rewrote all 64 runs on a
+      // prod copy. No start time: the sheet has none and the calendar carries the real ones.
+      name: "DeMon H3 Hareline Sheet",
+      url: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQrLhTjqkqKLdPLY4hXcxR9EhfPqE77283Kz_-upICYIUACzIZqeWyXSDapPGAmJLNv2Z7v6B0C9sQg/pubhtml?gid=0&single=true",
+      type: "GOOGLE_SHEETS" as const,
+      trustLevel: 5,
+      scrapeFreq: "daily",
+      scrapeDays: 800, // the whole sheet: run #1 was 2025-11-17
+      config: {
+        sheetId: "anonymous",
+        csvUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQrLhTjqkqKLdPLY4hXcxR9EhfPqE77283Kz_-upICYIUACzIZqeWyXSDapPGAmJLNv2Z7v6B0C9sQg/pub?gid=0&single=true&output=csv",
+        // Row 0 is "0,,,," above the header ",Date,Run #,Hare(s),Theme / Name"; column 0 is empty.
+        skipRows: 1,
+        columns: { date: 1, runNumber: 2, hares: 3, title: 4 },
+        columnHeaders: { runNumber: ["Run #"], title: ["Theme / Name"] },
+        kennelTagRules: { default: "demon-h3" },
+        // Dates are year-less "11/17", "1/4"; every run is on a Monday.
+        yearlessWeekday: 1,
+        // "12/22 | | No Trail" is a week off.
+        requireRunNumber: true,
+        // Weeks numbered ahead with no hare or theme yet are projected slots, not runs.
+        skipUnplannedRows: ["hares", "title"],
+      },
+      kennelCodes: ["demon-h3"],
+    },
+    {
       name: "GLH3 Google Calendar",
       url: "fejshhk8grbkhp9cc3s5blub9o@group.calendar.google.com",
       type: "GOOGLE_CALENDAR" as const,
