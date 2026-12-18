@@ -108,7 +108,7 @@ export function parseHarelineRow(
   }
 
   // Hash name + run number from column 3: "Dublin H3 #1668" or "I ♥ Monday #410"
-  const hashText = cells[HASH_COLUMN]?.trim() ?? "";
+  const hashText = cells.at(HASH_COLUMN)?.trim() ?? "";
   const runMatch = hashText.match(/#(\d+)/);
   const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
 
@@ -128,7 +128,7 @@ export function parseHarelineRow(
   const hares = haresText && !/^tbd$/i.test(haresText) ? haresText : undefined;
 
   // Source URL from detail page link
-  const detailHref = hrefs[HASH_COLUMN];
+  const detailHref = hrefs.at(HASH_COLUMN);
   const eventSourceUrl = detailHref
     ? new URL(detailHref, sourceUrl).href
     : sourceUrl;
@@ -192,7 +192,7 @@ export class DublinHashAdapter implements SourceAdapter {
           hrefs.push(href || undefined);
         });
 
-        const kennelTag = routeDublinLabel(cells[HASH_COLUMN] ?? "", routing);
+        const kennelTag = routeDublinLabel(cells.at(HASH_COLUMN) ?? "", routing);
         const event = parseHarelineRow(cells, hrefs, sourceUrl, kennelTag);
         if (event) {
           // Filter by date window (archive page has all historical events)
