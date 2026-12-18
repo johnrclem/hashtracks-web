@@ -5954,6 +5954,32 @@ export const KENNELS: KennelSeed[] = [
       latitude: 18.79, longitude: 98.99,
     },
     {
+      // Hareline chiangmaih3.com/hareline.php?hid=5; runs come from the Chiang Mai Hash Google Calendar.
+      kennelCode: "cdh3-cm", shortName: "CDH3", fullName: "Chiang Mai Diamond Hash House Harriettes",
+      region: "Chiang Mai", country: "Thailand",
+      website: "https://www.chiangmaih3.com/hareline.php?hid=5",
+      // Calendar runs #87-#91 (Sep 2026 - Jan 2027) all fall on the second Tuesday at 4:30 PM.
+      scheduleDayOfWeek: "Tuesday", scheduleFrequency: "Monthly",
+      scheduleTime: "4:30 PM",
+      scheduleNotes: "Second Tuesday of the month, 4:30 PM.",
+      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=2TU", startTime: "16:30", confidence: "MEDIUM" }],
+      description: "Chiang Mai's monthly Tuesday Harriettes hash, one of the Chiang Mai kennels listed on chiangmaih3.com.",
+      latitude: 18.79, longitude: 98.99,
+    },
+    {
+      // Hareline chiangmaih3.com/hareline.php?hid=7; runs come from the Chiang Mai Hash Google Calendar.
+      // kennelCode not "cfmh3": Chicago Full Moon has it.
+      kennelCode: "cfmh3-cm", shortName: "CFMH3", fullName: "Chiang Mai Full Moon Hash House Harriers",
+      region: "Chiang Mai", country: "Thailand",
+      website: "https://www.chiangmaih3.com/hareline.php?hid=7",
+      // Day varies with the moon: no scheduleRules (Heart of Texas / Bucharest FM precedent).
+      scheduleFrequency: "Full Moon",
+      scheduleTime: "6:30 PM",
+      scheduleNotes: "Monthly on an evening near the full moon, usually 6:30 PM.",
+      description: "Chiang Mai's monthly full-moon evening hash, one of the Chiang Mai kennels listed on chiangmaih3.com.",
+      latitude: 18.79, longitude: 98.99,
+    },
+    {
       kennelCode: "bkk-h3", shortName: "BKK H3", fullName: "Bangkok Hash House Harriers",
       region: "Bangkok", country: "Thailand",
       website: "https://www.bangkokhhh.org",

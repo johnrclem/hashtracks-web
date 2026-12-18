@@ -639,6 +639,9 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
     "ch4-cm": ["CH4 Chiang Mai", "Chiang Mai H4", "CM H4"],
     "csh3": ["CSH3", "Chiang Mai Saturday", "Chiang Mai Saturday Hash", "CM Saturday H3"],
     "cbh3-cm": ["CBH3 Chiang Mai", "Chiang Mai Bunny", "Bunny Hash Chiang Mai", "CM Bunny H3"],
+    "cdh3-cm": ["CDH3", "CDH3 Chiang Mai", "Chiang Mai Diamond Hash", "Chiang Mai Diamond H3", "Chiang Mai Diamond Hash House Harriettes"],
+    // No bare "CFMH3": Chicago Full Moon uses it.
+    "cfmh3-cm": ["CFMH3 Chiang Mai", "Chiang Mai Full Moon", "Chiang Mai Full Moon Hash", "Chiang Mai Full Moon H3", "CM Full Moon H3"],
     "bkk-h3": ["BKK H3", "Bangkok H3", "Bangkok Hash", "Bangkok HHH", "BH3 Bangkok"],
     "pattaya-h3": ["Pattaya H3", "PH3", "Pattaya Hash", "Pattaya HHH"],
     "bhhb": ["BHHB", "Bangkok Bikers", "Bangkok Bike Hash", "Bangkok Hash House Bikers"],
