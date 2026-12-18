@@ -251,6 +251,11 @@ describe("TribeEventsAdapter.fetch", () => {
       expect(await hares("<p>Meet at the pub.</p>", ["The MOGs"])).toBe("The MOGs");
     });
 
+    it("keeps the organizers when the description's extra names are placeholders", async () => {
+      expect(await hares("<p>Hares: Piggy Front &amp; TBC</p>", ["Piggy Front"])).toBe("Piggy Front");
+      expect(await hares("<p>Hares: TBD &amp; TBD</p>", ["Piggy Front"])).toBe("Piggy Front");
+    });
+
     it("leaves a hare-needed line out (runs 2167 and 2168)", async () => {
       expect(await hares("<p>Hares Needed \u2013 speak to TK</p>", [])).toBeUndefined();
     });

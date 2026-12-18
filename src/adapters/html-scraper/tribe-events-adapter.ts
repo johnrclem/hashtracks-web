@@ -139,9 +139,12 @@ function stripTrailingHares(title: string | undefined, hares: string | null | un
 /** A trailing doubt about the hares: "Piggy Front & Herr Flick (possibly)". */
 const HARE_QUALIFIER_RE = /\s*\((?:possibly|maybe|probably|tbc|tbd|\?)\)\s*$/i;
 
-/** How many people a hares string names: "TK and Hoi Sin" and "Hoi Sin & Noodle" are 2. */
-function countHares(hares: string): number {
-  return hares.split(/\s*(?:,|&|\+|\/|\band\b)\s*/i).filter((name) => name.trim()).length;
+/** A name slot that isn't a person yet: "TBC", "TBA", "?". */
+const PLACEHOLDER_HARE_RE = /^(?:tba|tbc|tbd|\?+|needed|hares? needed)$/i;
+
+/** The names in a hares string: "TK and Hoi Sin" and "Hoi Sin & Noodle" each name 2. */
+function hareNames(hares: string): string[] {
+  return hares.split(/\s*(?:,|&|\+|\/|\band\b)\s*/i).map((name) => name.trim()).filter(Boolean);
 }
 
 /**
@@ -153,8 +156,11 @@ function organizerOrDescriptionHares(organizers: string[], description: string |
   const fromOrganizers = organizers.join(", ");
   const fromDescription = description ? extractHares(description)?.replace(HARE_QUALIFIER_RE, "") : undefined;
   if (!fromOrganizers) return fromDescription;
-  if (fromDescription && countHares(fromDescription) > countHares(fromOrganizers)) return fromDescription;
-  return fromOrganizers;
+  if (!fromDescription) return fromOrganizers;
+  // "Piggy Front & TBC" names no one the organizers don't, so it never wins.
+  const names = hareNames(fromDescription);
+  if (names.some((name) => PLACEHOLDER_HARE_RE.test(name))) return fromOrganizers;
+  return names.length > hareNames(fromOrganizers).length ? fromDescription : fromOrganizers;
 }
 
 /** Map one normalized Tribe event to RawEventData under the source's config. */
