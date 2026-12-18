@@ -71,6 +71,25 @@ describe("parseTvh3Post", () => {
     });
   });
 
+  it("reads the venue after 'Circle up and on down <time> from' (#3082)", () => {
+    // Run #2155 announcement (teignvalleyh3.com, 2026-11-15), first sentence verbatim.
+    const text =
+      "Run #2155 Monday 16th November Circle up and on down 7:15 pm  from Berry Pomeroy castle car park, Berry Pomeroy, nr Totnes TQ9 6LJ with Coldtits and Poacher. Its Coldtits and returnee Poacher laying the trail tomorrow.";
+    expect(parseTvh3Post(text, "2026-11-15T19:16:51Z", "https://example.test/2155")).toMatchObject({
+      runNumber: 2155,
+      date: "2026-11-16",
+      startTime: "19:15",
+      location: "Berry Pomeroy castle car park, Berry Pomeroy, nr Totnes TQ9 6LJ",
+      hares: "Coldtits and Poacher",
+    });
+  });
+
+  it("never keeps a bare connective word as the venue (#3082)", () => {
+    // An unrecognised wording ahead of "on down" must not leave "and" behind.
+    const text = "Run #2160 Monday 21st December Circle up and then on down at 7:15 pm in Newton Abbot with Pisswell.";
+    expect(parseTvh3Post(text, "2026-12-20T10:00:00Z", "https://example.test/2160")?.location).toBeUndefined();
+  });
+
   it.each([
     // #3083 run #2151: an epithet before the name.
     ["Run #2151 Monday 19th October Circle up 7:15 pm from The Crown & Anchor, 2 Petitor Rd, St Marychurch, Torquay TQ1 4QA with the hero of the hour, Man-Pig, who, as his wont, has stepped once more unto the breach.", "Man-Pig"],
