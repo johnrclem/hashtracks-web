@@ -83,25 +83,35 @@ async function buildPlan(config: SDH3Config, kennelCodes: string[]): Promise<Raw
     .sort((a, b) => Number(!a.title) - Number(!b.title));
   console.log(`  history rows ${parsed.length}, ${FULL_HISTORY ? "past rows of these kennels" : "untitled past rows"} ${candidates.length}`);
 
-  const { taken, earliest } = await storedSlots(kennelCodes);
+  const missing = pickMissing(candidates, await storedSlots(kennelCodes));
+  return readDetailPages(missing);
+}
 
+/** The candidates whose (kennel, date) has no event yet, one per day. */
+function pickMissing(
+  candidates: RawEventData[],
+  { taken, earliest }: { taken: Set<string>; earliest: Map<string, string> },
+): RawEventData[] {
   const seen = new Set<string>();
   const missing: RawEventData[] = [];
   let present = 0, sameDayTwin = 0, beforeLoaded = 0;
   for (const e of candidates) {
     const key = slotKey(e.kennelTags[0], e.date);
-    if (taken.has(key)) { present++; continue; }
     const first = earliest.get(e.kennelTags[0]);
-    if (!FULL_HISTORY && (!first || e.date < first)) { beforeLoaded++; continue; }
-    if (seen.has(key)) { sameDayTwin++; continue; }
-    seen.add(key);
-    missing.push(e);
+    if (taken.has(key)) present++;
+    else if (!FULL_HISTORY && (!first || e.date < first)) beforeLoaded++;
+    else if (seen.has(key)) sameDayTwin++;
+    else { seen.add(key); missing.push(e); }
   }
   console.log(
     `  already in HashTracks ${present}, older than the kennel's loaded history ${beforeLoaded},` +
       ` second run on a missing day ${sameDayTwin}, missing ${missing.length}`,
   );
+  return missing;
+}
 
+/** Fill each row from its detail page, one at a time; an untitled row whose page fails is dropped. */
+async function readDetailPages(missing: RawEventData[]): Promise<RawEventData[]> {
   const kept: RawEventData[] = [];
   let failed = 0;
   for (const [i, e] of missing.entries()) {
@@ -111,9 +121,8 @@ async function buildPlan(config: SDH3Config, kennelCodes: string[]): Promise<Raw
     if (errors.length > 0) {
       failed++;
       console.warn(`  detail fetch failed: ${e.sourceUrl}`);
-      if (!titled) continue; // nothing but a date and a kennel: leave it out
     }
-    kept.push(e);
+    if (errors.length === 0 || titled) kept.push(e); // an untitled row with no page has only a date
     if ((i + 1) % 250 === 0) console.log(`  ${i + 1}/${missing.length} detail pages`);
   }
   console.log(`  detail pages read ${missing.length - failed}, failed ${failed}, rows kept ${kept.length}`);
