@@ -1,5 +1,7 @@
 /** Shared display helpers for event cards (server + client safe). */
 
+import { levenshtein } from "./fuzzy";
+
 /** Tag for runs generated from a kennel's usual schedule (not a posted run). */
 export const SCHEDULE_ONLY_LABEL = "Usual schedule";
 /** The tag's explanation: its hover title, and the sentence on detail views. */
@@ -54,6 +56,27 @@ function wordKey(text: string): string {
   return ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 }
 
+/** Letters and digits only, accents dropped: "Chandler's Ford" and "Chandlers Ford" share a key. */
+function spellingKey(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * Whether the venue already names the geocoded city in another spelling: a comma,
+ * slash or bracket part of the name that equals the city's name once accents, spaces
+ * and punctuation are dropped, or differs from it by one letter ("Avderllero" and
+ * "Avdellero", "Pa Tong" and "Patong", #3192). One letter only: "East Wittering" and
+ * "West Wittering" are different places.
+ */
+function namesCityInAnotherSpelling(name: string, cityName: string): boolean {
+  const city = spellingKey(cityName);
+  if (city.length < 4) return false;
+  return name
+    .split(/[,/()]+/)
+    .map(spellingKey)
+    .some((part) => part === city || (city.length >= 6 && Math.abs(part.length - city.length) <= 1 && levenshtein(part, city) <= 1));
+}
+
 /** Build location display string with city context. Strip URLs defensively. */
 export function getLocationDisplay(event: LocationDisplayEvent): string | null {
   const name = cleanLocationName(event.locationName);
@@ -67,6 +90,7 @@ export function getLocationDisplay(event: LocationDisplayEvent): string | null {
     if (cityName) {
       const cityNameEscaped = cityName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       if (new RegExp(`\\b${cityNameEscaped}\\b`, "i").test(name)) return name;
+      if (namesCityInAnotherSpelling(name, cityName)) return name;
     }
     // Don't append city when location already has a complete US address (ends with state + optional zip)
     if (/, [A-Za-z]{2}(?:\s+\d{5}(?:-\d{4})?)?\s*$/.test(name)) return name;
