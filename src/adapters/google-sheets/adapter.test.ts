@@ -2218,6 +2218,13 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
   const TODAY = new Date("2026-12-18T12:00:00Z");
   const MONDAY = 1;
 
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(TODAY);
+    mockedSafeFetch.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
   const readOne = (cell: string, today = TODAY, weekday = MONDAY) =>
     resolveYearlessDates([["Date"], [cell]], 0, weekday, today).get(1);
 
@@ -2252,13 +2259,6 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
     requireRunNumber: true,
     skipUnplannedRows: ["hares", "title"],
   };
-
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(TODAY);
-    mockedSafeFetch.mockReset();
-  });
-  afterEach(() => vi.useRealTimers());
 
   it("reads the live layout: skips the cancelled week, the projected slots and TBD themes", async () => {
     mockedSafeFetch.mockResolvedValueOnce(mockFetchResponse([
