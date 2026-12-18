@@ -29,7 +29,7 @@ import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
 import { prisma } from "@/lib/db";
 import { processRawEvents } from "@/pipeline/merge";
-import { fetchSDH3Page, parseDetailHtml } from "@/adapters/html-scraper/sdh3";
+import { fetchSDH3Page, parseDetailDom } from "@/adapters/html-scraper/sdh3";
 import type { RawEventData } from "@/adapters/types";
 
 const SOURCE_NAME = "SDH3 Hareline";
@@ -78,7 +78,7 @@ async function buildPlan(sourceId: string): Promise<PlanRow[]> {
     if (i > 0) await sleep(FETCH_PAUSE_MS);
     const page = await fetchSDH3Page(sourceUrl);
     if (!page.ok) { fetchFailed++; console.warn(`  fetch failed: ${sourceUrl}`); continue; }
-    const notes = parseDetailHtml(page.html).fields.description;
+    const notes = parseDetailDom(page.$).fields.description;
     if (!notes) { emptyParse++; continue; }
     if (normalize(notes) === normalize(e.description)) { same++; continue; }
 

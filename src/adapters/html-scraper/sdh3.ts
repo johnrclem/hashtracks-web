@@ -575,12 +575,11 @@ function extractTitleFromFieldsText(fieldsText: string): string | undefined {
  * `<div style="margin-left…">`, with the same `<strong>Label:</strong> value`
  * pattern as the hareline.
  */
-export function parseDetailHtml(html: string): {
+export function parseDetailDom($: cheerio.CheerioAPI): {
   fields: ReturnType<typeof parseEventFields>;
   fieldsText: string;
   mapLink?: string;
 } {
-  const $ = cheerio.load(html);
   const contentDiv = $("div[style*='margin-left']").first();
   const fieldsText = stripHtmlTags(contentDiv.html() ?? "", "\n");
   return { fields: parseEventFields(fieldsText), fieldsText, mapLink: extractMapLink(contentDiv, $) };
@@ -622,7 +621,7 @@ export async function enrichEventsFromDetail(
       }
 
       const { html, event } = result.value;
-      const { fields, fieldsText, mapLink } = parseDetailHtml(html);
+      const { fields, fieldsText, mapLink } = parseDetailDom(cheerio.load(html));
 
       let wasEnriched = false;
       if (!event.title) {
