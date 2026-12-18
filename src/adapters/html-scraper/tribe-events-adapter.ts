@@ -136,12 +136,34 @@ function stripTrailingHares(title: string | undefined, hares: string | null | un
   return normalizeDescriptionKey(tail) === normalizeDescriptionKey(hares) ? title.slice(0, last.index).trimEnd() : title;
 }
 
+/** A trailing doubt about the hares: "Piggy Front & Herr Flick (possibly)". */
+const HARE_QUALIFIER_RE = /\s*\((?:possibly|maybe|probably|tbc|tbd|\?)\)\s*$/i;
+
+/** How many people a hares string names: "TK and Hoi Sin" and "Hoi Sin & Noodle" are 2. */
+function countHares(hares: string): number {
+  return hares.split(/\s*(?:,|&|\+|\/|\band\b)\s*/i).filter((name) => name.trim()).length;
+}
+
+/**
+ * Hares for a source that files them as organizers. A description hares line
+ * that names more people wins (#3431 Worthy: organizer "TimeKeeper", description
+ * "Hares: TK and Hoi Sin"); otherwise the organizers, then the description.
+ */
+function organizerOrDescriptionHares(organizers: string[], description: string | undefined): string | undefined {
+  const fromOrganizers = organizers.join(", ");
+  const fromDescription = description ? extractHares(description)?.replace(HARE_QUALIFIER_RE, "") : undefined;
+  if (!fromOrganizers) return fromDescription;
+  if (fromDescription && countHares(fromDescription) > countHares(fromOrganizers)) return fromDescription;
+  return fromOrganizers;
+}
+
 /** Map one normalized Tribe event to RawEventData under the source's config. */
 function toRawEvent(e: TribeEvent, config: TribeEventsConfig, sourceUrl: string): RawEventData {
   const split = config.titleVenueSegment ? splitRunTitle(e) : { title: e.title, location: e.location || e.venue };
   // #3036: otherwise the hares named in the description ("Your hares will be …").
-  const organizerHares = config.haresFromOrganizers ? e.organizers.join(", ") : undefined;
-  const hares = organizerHares || (e.description ? extractHares(e.description) : undefined);
+  const hares = config.haresFromOrganizers
+    ? organizerOrDescriptionHares(e.organizers, e.description)
+    : e.description ? extractHares(e.description) : undefined;
   let runNumber: number | undefined;
   if (config.runNumberFromRunTitle) runNumber = extractRunTitleNumber(e.title);
   else if (config.runNumberFromTitle) runNumber = extractHashRunNumber(e.title);
