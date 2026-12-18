@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import * as cheerio from "cheerio";
-import { parseEventRow, GenericHtmlAdapter, isGenericHtmlConfig, fixYearMonotonicity } from "./generic";
+import { parseEventRow, GenericHtmlAdapter, isGenericHtmlConfig, fixYearMonotonicity, startTimeFromLocationText } from "./generic";
 import type { GenericHtmlConfig } from "./generic";
 import type { Source } from "@/generated/prisma/client";
 
@@ -733,6 +733,91 @@ describe("GenericHtmlAdapter", () => {
     const result = await adapter.fetch(source);
     expect(result.events).toHaveLength(0);
     expect(result.diagnosticContext?.rowsFound).toBe(0);
+  });
+});
+
+// bristolhash.org.uk/bogsruns.php, live 2026-12-18 (#3376, #3377). The 27/01 row is
+// a special run in another colour; the 23/12 row says there is no run.
+const BOGS_CELL = `style="font-size:14pt;color:#101010"`;
+const bogsRow = (color: string, run: string, date: string, location: string, hares: string) =>
+  `<tr bgcolor=${color} style="vertical-align:top;color:#101010;" ><td ${BOGS_CELL}>${run}</td><td ${BOGS_CELL}>${date} </td><td ${BOGS_CELL}>${location}</td><td ${BOGS_CELL}><a href="http://www.streetmap.co.uk/map">ST525761</a></td><td ${BOGS_CELL}>${hares}</td></tr>`;
+const BOGS_HTML = `<html><body><table><tr bgcolor=Yellow><td>Run</td><td>Date</td></tr>
+${bogsRow("#FFFFAA", "1079", "09/12/26", '7:00pm start &mdash; Short hash at 7:00pm followed, at 8:00pm, by The Bogs H3 Grand Christmas Supper. <!--hpageEND--><span style="font-family:comic sans MS;color:blue">Llama Day ', "Dressing Down ")}
+${bogsRow("#FFFFAA", "<!---->", "23/12/26", "<i>No hash this week.</i> ", " ")}
+${bogsRow("#FFFFAA", "1081", "30/12/26", 'T.B.A. <!--hpageEND--><span style="font-family:comic sans MS;color:blue">National Bacon Day ', "Eager&nbsp;Beaver ")}
+<tr style="background-color:#ffffff"><td colspan="5" align="center" style="vertical-align:top;color:#00aa00;font-size:13pt"> <span style=font-size:10pt><b><i>2027! Happy New Year!</i></b></span> </td></tr>
+${bogsRow("#FFFFAA", "1084", "20/01/27", 'The Duke of Cornwall, Pump Square, Pill <a href="http://maps.google.com/?q=BS20 0BG">BS20 0BG</a>. Near the sailing club. <!--hpageEND--><span style="font-family:comic sans MS;color:blue">Penguin Awareness Day ', "Legolas ")}
+${bogsRow("#e0e0ff", "1085", "27/01/27", 'The Haggis Hash (veggie options available). <!--hpageEND--><span style="font-family:comic sans MS;color:blue">Chocolate Cake Day ', "Briggie and Ballsport ")}
+${bogsRow("#FFFFAA", "1090", "03/03/27", '<!--hpageEND--><span style="font-family:comic sans MS;color:blue"> <span style=color:#c0c0c0><i>Hare wanted.</i></span> ', " ")}
+</table></body></html>`;
+
+const BOGS_CONFIG: GenericHtmlConfig = {
+  containerSelector: "table",
+  rowSelector: 'tr[style*="vertical-align:top"]',
+  columns: {
+    runNumber: "td:nth-child(1)",
+    date: "td:nth-child(2)",
+    location: "td:nth-child(3)",
+    hares: "td:nth-child(5)",
+    title: 'td:nth-child(3) span[style*="comic"]',
+  },
+  defaultKennelTag: "bogs-h3",
+  dateLocale: "en-GB",
+  locationTruncateAfter: "uk-postcode",
+  locationRequiresPostcode: true,
+  defaultStartTime: "19:15",
+  titleStripPatterns: [String.raw`\bhare\s+(?:wanted|needed)\.?`],
+  startTimeFromLocation: true,
+  cancelledIfMatches: [String.raw`^no\s+hash\b`],
+};
+
+describe("GenericHtmlAdapter run-list options (BOGS, Bristol)", () => {
+  const adapter = new GenericHtmlAdapter();
+
+  it("reads every run row, its theme title and a stated start time; reports the no-hash week", async () => {
+    mockFetchHTMLPage.mockResolvedValue({
+      ok: true, html: BOGS_HTML, $: cheerio.load(BOGS_HTML), structureHash: "h", fetchDurationMs: 1,
+    });
+    const result = await adapter.fetch({ id: "s", url: "https://bristolhash.org.uk/bogsruns.php", config: BOGS_CONFIG } as unknown as Source);
+
+    expect(result.events.map((e) => [e.date, e.runNumber, e.title, e.startTime, e.location])).toEqual([
+      ["2026-12-09", 1079, "Llama Day", "19:00", null],
+      ["2026-12-30", 1081, "National Bacon Day", "19:15", null],
+      ["2027-01-20", 1084, "Penguin Awareness Day", "19:15", "The Duke of Cornwall, Pump Square, Pill BS20 0BG"],
+      ["2027-01-27", 1085, "Chocolate Cake Day", "19:15", null],
+      ["2027-03-03", 1090, undefined, "19:15", null],
+    ]);
+    expect(result.cancelledRuns).toEqual([
+      { date: "2026-12-23", kennelTags: ["bogs-h3"], startTime: "19:15", runNumber: undefined, title: undefined, onlyRunThatDay: true },
+    ]);
+  });
+
+  it("reports no cancelled runs without cancelledIfMatches", async () => {
+    mockFetchHTMLPage.mockResolvedValue({
+      ok: true, html: BOGS_HTML, $: cheerio.load(BOGS_HTML), structureHash: "h", fetchDurationMs: 1,
+    });
+    const config = { ...BOGS_CONFIG, cancelledIfMatches: undefined };
+    const result = await adapter.fetch({ id: "s", url: "u", config } as unknown as Source);
+    expect(result.cancelledRuns).toBeUndefined();
+    expect(result.events.some((e) => e.date === "2026-12-23")).toBe(true);
+  });
+
+  it("reads a start time typed into the location cell", () => {
+    // allprint.php 12/12/26 BRIS row, as quoted in #3478.
+    expect(startTimeFromLocationText("The BH3 Christmas Party Hash! Noon start at The Knights Templar. Central Bristol route.")).toBe("12:00");
+    expect(startTimeFromLocationText("7:00pm start — Short hash at 7:00pm")).toBe("19:00");
+    expect(startTimeFromLocationText("Meet 7.30 pm start prompt")).toBe("19:30");
+    expect(startTimeFromLocationText("The Angel Inn, Long Ashton, BS41 9LT")).toBeUndefined();
+    expect(startTimeFromLocationText("Starts at 7pm, back by 9pm")).toBeUndefined();
+  });
+
+  it("keeps the default time without startTimeFromLocation", async () => {
+    mockFetchHTMLPage.mockResolvedValue({
+      ok: true, html: BOGS_HTML, $: cheerio.load(BOGS_HTML), structureHash: "h", fetchDurationMs: 1,
+    });
+    const config = { ...BOGS_CONFIG, startTimeFromLocation: undefined };
+    const result = await adapter.fetch({ id: "s", url: "u", config } as unknown as Source);
+    expect(result.events[0].startTime).toBe("19:15");
   });
 });
 

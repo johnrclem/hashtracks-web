@@ -14,7 +14,9 @@ import type {
   RawEventData,
   ScrapeResult,
   ErrorDetails,
+  CancelledRun,
 } from "../types";
+import { toCancelledRun } from "../cancelled-run";
 import { hasAnyErrors } from "../types";
 import {
   chronoParseDate,
@@ -72,6 +74,23 @@ const CTA_HARES_RE = /^(?:tbd|tba|tbc|n\/a|sign[\s\u00A0]*up!?|volunteer|needed|
 
 /** UK postcode pattern for location truncation. */
 const UK_POSTCODE_RE = /([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})/i;
+
+/** A run's own start time typed into the location cell: "Noon start", "7:00pm start", "7.30 pm start". */
+const LOCATION_START_RE = /\b(noon|midday|\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m\.?)\s+start\b/i;
+
+/** "HH:MM" from a "… start" phrase in the location cell, or undefined. Exported for unit testing. */
+export function startTimeFromLocationText(text: string | undefined): string | undefined {
+  const m = text ? LOCATION_START_RE.exec(text) : null;
+  if (!m) return undefined;
+  if (/^(noon|midday)$/i.test(m[1])) return "12:00";
+  return parse12HourTime(m[1].replace(".", ":"));
+}
+
+/** Patterns compiled once per fetch; parseEventRow compiles them itself when called alone (tests). */
+export interface GenericRowPatterns {
+  omit?: RegExp[];
+  titleStrip?: RegExp[];
+}
 
 const SIX_MONTHS_MS = 6 * 30 * 24 * 60 * 60 * 1000;
 
@@ -153,7 +172,7 @@ export function parseEventRow(
   $row: Cheerio<AnyNode>,
   config: GenericHtmlConfig,
   sourceUrl: string,
-  omitPatterns?: RegExp[],
+  patterns: GenericRowPatterns = {},
 ): RawEventData | null {
   const { columns, defaultKennelTag, dateLocale = "en-US" } = config;
 
@@ -167,10 +186,14 @@ export function parseEventRow(
   // Extract optional fields
   const kennelTag = extractText($, $row, columns.kennelTag) || defaultKennelTag;
   if (config.skipKennelTags?.some((t) => t.toLowerCase() === kennelTag.toLowerCase())) return null;
-  const title = extractText($, $row, columns.title);
+  const title = cleanTitle(
+    extractText($, $row, columns.title),
+    patterns.titleStrip ?? compilePatterns(config.titleStripPatterns ?? [], "i"),
+  );
+  const rawLocation = extractText($, $row, columns.location);
   const rawHares = extractText($, $row, columns.hares);
   const hares = rawHares && !CTA_HARES_RE.test(rawHares) ? rawHares : undefined;
-  let location: string | null | undefined = extractText($, $row, columns.location);
+  let location: string | null | undefined = rawLocation;
   // UK postcode truncation: strip driving directions after postcode
   if (config.locationTruncateAfter === "uk-postcode" && location) {
     const postcodeMatch = UK_POSTCODE_RE.exec(location);
@@ -187,10 +210,10 @@ export function parseEventRow(
   }
   // Drop placeholder/CTA location strings (e.g., "T.B.A.", "Contact X to set this run")
   if (location) {
-    const patterns = omitPatterns ?? compilePatterns(config.locationOmitIfMatches ?? [], "i");
-    if (patterns.length) {
+    const omit = patterns.omit ?? compilePatterns(config.locationOmitIfMatches ?? [], "i");
+    if (omit.length) {
       const trimmed = location.trim();
-      if (patterns.some((re) => re.test(trimmed))) {
+      if (omit.some((re) => re.test(trimmed))) {
         location = undefined;
       }
     }
@@ -209,29 +232,7 @@ export function parseEventRow(
     runNumber = parsed > 0 && parsed < 100000 ? parsed : undefined;
   }
 
-  // Start time: try to extract from dedicated field, or parse from date text
-  let startTime: string | undefined;
-  const timeText = extractText($, $row, columns.startTime);
-  if (timeText) {
-    startTime = parse12HourTime(timeText);
-    if (!startTime && /^\d{2}:\d{2}$/.test(timeText)) {
-      const [h, m] = timeText.split(":").map(Number);
-      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-        startTime = timeText;
-      }
-    }
-  }
-  // Fall back to config default when no per-event time extracted.
-  // Per-kennel map (e.g., bristolhash legend "BRIS=11am, GREY=7pm, BOGS=7:15pm")
-  // wins over the single defaultStartTime when the row's kennelTag matches.
-  if (!startTime) {
-    const perKennel = config.defaultStartTimeByKennel?.[kennelTag];
-    if (perKennel) {
-      startTime = perKennel;
-    } else if (config.defaultStartTime) {
-      startTime = config.defaultStartTime;
-    }
-  }
+  const startTime = rowStartTime(extractText($, $row, columns.startTime), rawLocation, kennelTag, config);
 
   return {
     date,
@@ -243,6 +244,49 @@ export function parseEventRow(
     runNumber,
     sourceUrl: sourceEventUrl || sourceUrl,
   };
+}
+
+/** Title cell text with the configured strip patterns removed; undefined when nothing is left. */
+function cleanTitle(title: string | undefined, strip: RegExp[]): string | undefined {
+  if (!title || strip.length === 0) return title;
+  const cleaned = strip.reduce((t, re) => t.replace(re, " "), title).replaceAll(/\s+/g, " ").trim();
+  return cleaned || undefined;
+}
+
+/**
+ * Start time for a row: the time column, else (with `startTimeFromLocation`) a
+ * "… start" phrase in the location cell, else the per-kennel or single default.
+ * Per-kennel map (bristolhash legend "BRIS=11am, GREY=7pm, BOGS=7:15pm") wins
+ * over the single defaultStartTime when the row's kennelTag matches.
+ */
+function rowStartTime(
+  timeText: string | undefined,
+  locationText: string | undefined,
+  kennelTag: string,
+  config: GenericHtmlConfig,
+): string | undefined {
+  if (timeText) {
+    const parsed = parse12HourTime(timeText);
+    if (parsed) return parsed;
+    if (/^\d{2}:\d{2}$/.test(timeText)) {
+      const [h, m] = timeText.split(":").map(Number);
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return timeText;
+    }
+  }
+  const fromLocation = config.startTimeFromLocation ? startTimeFromLocationText(locationText) : undefined;
+  return fromLocation ?? config.defaultStartTimeByKennel?.[kennelTag] ?? config.defaultStartTime;
+}
+
+/** Whether the row's location cell says the run is off ("No hash this week."). */
+function isCancelledRow(
+  $: CheerioAPI,
+  $row: Cheerio<AnyNode>,
+  config: GenericHtmlConfig,
+  cancelPatterns: RegExp[],
+): boolean {
+  if (cancelPatterns.length === 0) return false;
+  const text = extractText($, $row, config.columns.location);
+  return !!text && cancelPatterns.some((re) => re.test(text));
 }
 
 /**
@@ -274,6 +318,7 @@ export class GenericHtmlAdapter implements SourceAdapter {
     const { $, structureHash, fetchDurationMs } = page;
 
     let events: RawEventData[] = [];
+    const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
@@ -296,15 +341,25 @@ export class GenericHtmlAdapter implements SourceAdapter {
 
     // Compile location-omit regexes once per fetch (large hareline pages can
     // exceed several hundred rows; per-row compile would be wasted work).
-    const omitPatterns = compilePatterns(config.locationOmitIfMatches ?? [], "i");
+    const rowPatterns: GenericRowPatterns = {
+      omit: compilePatterns(config.locationOmitIfMatches ?? [], "i"),
+      titleStrip: compilePatterns(config.titleStripPatterns ?? [], "i"),
+    };
+    const cancelPatterns = compilePatterns(config.cancelledIfMatches ?? [], "i");
 
     rows.each((i, el) => {
       if (stopParsing) return;
       try {
-        const event = parseEventRow($, $(el), config, sourceUrl, omitPatterns);
+        const event = parseEventRow($, $(el), config, sourceUrl, rowPatterns);
         if (event) {
           // Skip events outside the configured [past, future] date window
           if (isOutsideDateWindow(event.date, pastCutoff, futureCutoff)) return;
+          // A row that says the run is off: reported, never listed as a run. The row
+          // keeps only its date, so reconcile matches it to the kennel's one run that day.
+          if (isCancelledRow($, $(el), config, cancelPatterns)) {
+            cancelledRuns.push(toCancelledRun(event, { ownPage: false, onlyRunThatDay: true }));
+            return;
+          }
           // Stop when run numbers decrease (e.g., Cape Fear receding hareline)
           if (config.stopWhenRunNumberDecreases && event.runNumber != null) {
             if (lastRunNumber != null && event.runNumber < lastRunNumber) {
@@ -341,6 +396,7 @@ export class GenericHtmlAdapter implements SourceAdapter {
 
     return {
       events,
+      ...(cancelledRuns.length > 0 && { cancelledRuns }),
       errors,
       structureHash,
       errorDetails: hasErrors ? errorDetails : undefined,
@@ -348,6 +404,7 @@ export class GenericHtmlAdapter implements SourceAdapter {
         containerFound: container.length > 0,
         rowsFound: rows.length,
         eventsParsed: events.length,
+        cancelledRows: cancelledRuns.length,
         fetchDurationMs,
       },
     };

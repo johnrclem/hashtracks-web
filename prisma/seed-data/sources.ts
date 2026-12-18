@@ -125,6 +125,9 @@ const bristolConfigBase = {
   locationTruncateAfter: "uk-postcode",
 };
 
+// A Location cell that says the run is off ("No hash this week.", #3376).
+const BRISTOL_CANCELLED = [String.raw`^no\s+(?:hash|run)\b`];
+
 // Shared placeholder/CTA strings the Bristol pages emit when no venue is set
 // — drop these so the UI shows a true "venue TBD" state instead of leaking
 // editorial copy into the location field.
@@ -984,6 +987,9 @@ export const SOURCES = [
         // only raised SOURCE_KENNEL_MISMATCH on every scrape (May 2026).
         skipKennelTags: ["BOGS"],
         locationOmitIfMatches: BRISTOL_LOCATION_OMIT,
+        // "Noon start at The Knights Templar" overrides the legend time (#3478).
+        startTimeFromLocation: true,
+        cancelledIfMatches: BRISTOL_CANCELLED,
       },
       // Issue #1004: bogs-h3 split off into its own bogsruns.php source below
       // so we capture run numbers + start times allprint.php drops.
@@ -1006,12 +1012,16 @@ export const SOURCES = [
       url: "https://bristolhash.org.uk/bogsruns.php",
       config: {
         ...bristolConfigBase,
-        rowSelector: "tr[bgcolor=\"#FFFFAA\"]",
+        // Run rows are yellow, specials another colour (#1085 "The Haggis Hash" is
+        // #e0e0ff); both carry vertical-align on the <tr>, the banner rows don't.
+        rowSelector: "tr[style*=\"vertical-align:top\"]",
         columns: {
           runNumber: "td:nth-child(1)",
           date: "td:nth-child(2)",
           location: "td:nth-child(3)",
           hares: "td:nth-child(5)",
+          // The theme day in blue Comic Sans ("National Bacon Day", #3377).
+          title: "td:nth-child(3) span[style*=\"comic\"]",
         },
         defaultKennelTag: "bogs-h3",
         defaultStartTime: "19:15",
@@ -1022,6 +1032,10 @@ export const SOURCES = [
         // present the cell is theme/CTA text, not a geocodable venue — clear it
         // rather than letting it leak into locationName (#1259).
         locationRequiresPostcode: true,
+        titleStripPatterns: [String.raw`\bhare\s+(?:wanted|needed)\.?`],
+        // "7:00pm start — Short hash at 7:00pm …" overrides 19:15 (#3377).
+        startTimeFromLocation: true,
+        cancelledIfMatches: BRISTOL_CANCELLED,
       },
       kennelCodes: ["bogs-h3"],
     },
@@ -7795,7 +7809,8 @@ export const SOURCES = [
       trustLevel: 5,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      config: { upcomingOnly: true },
+      // Pages rarely state the ride-off; it is 12:30 "as always" (#3391).
+      config: { upcomingOnly: true, defaultStartTime: "12:30" },
       kennelCodes: ["bhhb"],
     },
 
