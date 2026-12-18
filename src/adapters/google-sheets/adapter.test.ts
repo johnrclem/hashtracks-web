@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
-import { parseDate, inferStartTime, parseCSV, buildEventFromSheetRow, parseSheetStartTimeCell, GoogleSheetsAdapter, normalizeGroupFilter, tokenizeGroupCell, cellMatchesFilter, extractEventLabelFromCell, dropRepeatedRunNumbers } from "./adapter";
+import { parseDate, inferStartTime, parseCSV, buildEventFromSheetRow, parseSheetStartTimeCell, GoogleSheetsAdapter, normalizeGroupFilter, tokenizeGroupCell, cellMatchesFilter, extractEventLabelFromCell, dropRepeatedRunNumbers, resolveYearlessDates } from "./adapter";
 import type { GoogleSheetsConfig } from "./adapter";
 import type { RawEventData } from "../types";
 
@@ -2218,20 +2218,23 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
   const TODAY = new Date("2026-12-18T12:00:00Z");
   const MONDAY = 1;
 
+  const readOne = (cell: string, today = TODAY, weekday = MONDAY) =>
+    resolveYearlessDates([["Date"], [cell]], 0, weekday, today).get(1);
+
   it.each([
     ["11/17", "2025-11-17"],
     ["12/7", "2026-12-07"],
     ["1/4", "2027-01-04"],
     ["4/26", "2027-04-26"],
   ])("reads %s as the Monday %s", (cell, expected) => {
-    expect(parseDate(cell, TODAY, { yearlessWeekday: MONDAY })).toBe(expected);
+    expect(readOne(cell)).toBe(expected);
   });
 
   it.each([
     ["2/30", "an invalid date"],
     ["11/19", "a date that is never a Monday in 2023–2027"],
   ])("rejects %s (%s)", (cell) => {
-    expect(parseDate(cell, TODAY, { yearlessWeekday: MONDAY })).toBeNull();
+    expect(readOne(cell)).toBeNull();
   });
 
   it("leaves M/D unread for a sheet that has not opted in", () => {
@@ -2247,7 +2250,7 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
     kennelTagRules: { default: "demon-h3" },
     yearlessWeekday: MONDAY,
     requireRunNumber: true,
-    requireHareOrTitle: true,
+    skipUnplannedRows: ["hares", "title"],
   };
 
   beforeEach(() => {
@@ -2262,10 +2265,11 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
       "0,,,,",
       ",Date,Run #,Hare(s),Theme / Name",
       ",11/17,1,Harry Squatter,The First One",
+      ",11/24,2,A Girl Named Steve,Belle Isle Be Damned",
       ",12/22,,No Trail,",
-      ",12/21,57,Hard to Blow & Hairy Tramp Stamp,TBD",
-      ",1/4,59,The Jugglenut,TBD",
-      ",2/15,65,,",
+      ",12/29,6,A Girl Named Steve,TBD",
+      ",1/5,7,Harry Squatter & Hairy Tramp Stamp,TBD",
+      ",2/16,13,,",
     ].join("\n")));
     const result = await new GoogleSheetsAdapter().fetch(
       makeSource({ config: DEMON_CONFIG as unknown as null }),
@@ -2274,8 +2278,9 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => [e.date, e.runNumber, e.hares, e.title])).toEqual([
       ["2025-11-17", 1, "Harry Squatter", "The First One"],
-      ["2026-12-21", 57, "Hard to Blow & Hairy Tramp Stamp", undefined],
-      ["2027-01-04", 59, "The Jugglenut", undefined],
+      ["2025-11-24", 2, "A Girl Named Steve", "Belle Isle Be Damned"],
+      ["2025-12-29", 6, "A Girl Named Steve", undefined],
+      ["2026-01-05", 7, "Harry Squatter & Hairy Tramp Stamp", undefined],
     ]);
   });
 
@@ -2290,7 +2295,29 @@ describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
       { days: 800 },
     );
     expect(result.events).toEqual([]);
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toContain('"11/19"');
+    expect(result.errors).toEqual([]); // a parse error, which does not fail the scrape
+    expect(result.errorDetails?.parse).toHaveLength(1);
+    expect(result.errorDetails?.parse?.[0].error).toContain('"11/19"');
+  });
+
+  it("reads each row's year from the row below it, so old rows keep their year", () => {
+    const rows = [["Date"], ["11/17"], ["4/6"], ["8/3"], ["12/7"], ["4/26"]];
+    // Years ahead, "11/17" is a Monday in none of 2027–2031 and the window alone would fail it.
+    const dates = resolveYearlessDates(rows, 0, MONDAY, new Date("2030-06-01T12:00:00Z"));
+    expect([...dates.entries()].sort((a, b) => a[0] - b[0]).map(([, d]) => d)).toEqual([
+      "2025-11-17", "2026-04-06", "2026-08-03", "2026-12-07", "2027-04-26",
+    ]);
+  });
+
+  it("marks a row off the weekday and reads the rows above it from the last good one", () => {
+    const rows = [["Date"], ["12/1"], ["12/9"], ["12/15"]];
+    const dates = resolveYearlessDates(rows, 0, MONDAY, TODAY);
+    expect(dates.get(3)).toBe("2025-12-15");
+    expect(dates.get(2)).toBeNull();
+    expect(dates.get(1)).toBe("2025-12-01");
+  });
+
+  it("finds a Feb 29 behind a non-leap year", () => {
+    expect(readOne("2/29", new Date("2027-06-01T12:00:00Z"), 4)).toBe("2024-02-29");
   });
 });

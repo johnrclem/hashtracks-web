@@ -22,7 +22,7 @@ VALUES (
   'src_demon_h3_hareline_sheet', 'DeMon H3 Hareline Sheet',
   'https://docs.google.com/spreadsheets/d/e/2PACX-1vQrLhTjqkqKLdPLY4hXcxR9EhfPqE77283Kz_-upICYIUACzIZqeWyXSDapPGAmJLNv2Z7v6B0C9sQg/pubhtml?gid=0&single=true',
   'GOOGLE_SHEETS'::"SourceType",
-  '{"sheetId":"anonymous","csvUrl":"https://docs.google.com/spreadsheets/d/e/2PACX-1vQrLhTjqkqKLdPLY4hXcxR9EhfPqE77283Kz_-upICYIUACzIZqeWyXSDapPGAmJLNv2Z7v6B0C9sQg/pub?gid=0&single=true&output=csv","skipRows":1,"columns":{"date":1,"runNumber":2,"hares":3,"title":4},"columnHeaders":{"runNumber":["Run #"],"title":["Theme / Name"]},"kennelTagRules":{"default":"demon-h3"},"yearlessWeekday":1,"requireRunNumber":true,"requireHareOrTitle":true}'::jsonb,
+  '{"sheetId":"anonymous","csvUrl":"https://docs.google.com/spreadsheets/d/e/2PACX-1vQrLhTjqkqKLdPLY4hXcxR9EhfPqE77283Kz_-upICYIUACzIZqeWyXSDapPGAmJLNv2Z7v6B0C9sQg/pub?gid=0&single=true&output=csv","skipRows":1,"columns":{"date":1,"runNumber":2,"hares":3,"title":4},"columnHeaders":{"runNumber":["Run #"],"title":["Theme / Name"]},"kennelTagRules":{"default":"demon-h3"},"yearlessWeekday":1,"requireRunNumber":true,"skipUnplannedRows":["hares","title"]}'::jsonb,
   5, 'daily', 800, true, 'UNKNOWN'::"SourceHealth",
   NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
 )

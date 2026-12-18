@@ -4183,7 +4183,7 @@ export const SOURCES = [
         // "12/22 | | No Trail" is a week off.
         requireRunNumber: true,
         // Weeks numbered ahead with no hare or theme yet are projected slots, not runs.
-        requireHareOrTitle: true,
+        skipUnplannedRows: ["hares", "title"],
       },
       kennelCodes: ["demon-h3"],
     },

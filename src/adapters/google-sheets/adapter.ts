@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle } from "../utils";
+import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle, MS_PER_DAY } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
@@ -40,6 +40,9 @@ function isCityShorthand(value: string): boolean {
   // or punctuation. Allows common typo'd or shorthanded city names.
   return /^[a-z][a-z'-]+$/.test(trimmed);
 }
+
+/** Fields `skipUnplannedRows` can ask a row to carry. */
+type UnplannedRowField = "runNumber" | "hares" | "title";
 
 /** Optional columns a tab can lose when its header disagrees (`columnHeaders`). */
 type GuardedColumn = Exclude<keyof GoogleSheetsConfig["columns"], "date" | "hares" | "extraHares">;
@@ -199,11 +202,12 @@ export interface GoogleSheetsConfig {
    */
   requireRunNumber?: boolean;
   /**
-   * Opt-in: the sheet dates its free weeks up front (Fort Collins H3 lists every
-   * Saturday of the year), so a date alone is no run. Skips rows with neither a
-   * run number nor a hare.
+   * Opt-in: the sheet lists weeks nobody has planned yet, so a row needs one of these
+   * fields to count as a run. `true` means run number or hare: Fort Collins H3 dates
+   * every Saturday of the year up front. DeMon H3 (#3407) numbers its weeks ahead, so
+   * it asks for `["hares", "title"]` (title after placeholders like "TBD" are dropped).
    */
-  skipUnplannedRows?: boolean;
+  skipUnplannedRows?: boolean | UnplannedRowField[];
   /**
    * Opt-in: read each discovered tab through `export?format=csv&gid=` instead of
    * the gviz URL. gviz gives a column one type and blanks the cells that don't
@@ -218,18 +222,12 @@ export interface GoogleSheetsConfig {
    */
   dayFirst?: boolean;
   /**
-   * #3407 DeMon H3: the sheet writes year-less "M/D" dates ("11/17", "1/4") and every
-   * run falls on this weekday (0 = Sunday … 6 = Saturday). Each date takes the one year
-   * in [this year − 3, this year + 1] where it lands on that weekday; a cell that fits
-   * no year there is reported as a parse error.
+   * #3407 DeMon H3: the sheet writes year-less "M/D" dates ("11/17", "1/4"), in order,
+   * and every run falls on this weekday (0 = Sunday … 6 = Saturday). Years are read
+   * from the weekday and the row order (`resolveYearlessDates`); a cell off the weekday
+   * is reported as a parse error.
    */
   yearlessWeekday?: number;
-  /**
-   * #3407 DeMon H3: the sheet numbers weeks ahead before anyone hares them, so a row
-   * with neither a hare nor a title (after placeholders like "TBD" are dropped) is a
-   * projected slot, not a planned run. Skips it.
-   */
-  requireHareOrTitle?: boolean;
   /**
    * #3035 Zagreb H4: a run number already used by an earlier-dated row of the same kennel
    * in this fetch is a typo; the later row keeps its date and hares but no run number.
@@ -347,36 +345,59 @@ function parseWeekdayPrefixedTriple(cleaned: string): string | null {
   ];
   for (const [year, month, day] of candidates) {
     const iso = formatValidDate(year, month, day);
-    if (iso && new Date(`${iso}T12:00:00Z`).getUTCDay() === weekday) return iso;
+    if (iso && isOnWeekday(iso, weekday)) return iso;
   }
   return null;
 }
 
 const YEARLESS_MD_RE = /^(\d{1,2})\/(\d{1,2})$/;
 
-/**
- * Year-less "M/D" read by weekday (`GoogleSheetsConfig.yearlessWeekday`): the one
- * year in [today − 3, today + 1] where the date falls on `weekday`. A date's weekday
- * moves one or two days a year, so across five years it never repeats: the match is
- * unique. Null for an invalid date or one that is never that weekday in range.
- */
-function parseYearlessByWeekday(cleaned: string, weekday: number, today: Date): string | null {
-  const match = YEARLESS_MD_RE.exec(cleaned);
-  if (!match) return null;
-  const month = Number.parseInt(match[1], 10);
-  const day = Number.parseInt(match[2], 10);
-  const thisYear = today.getUTCFullYear();
-  for (let year = thisYear - 3; year <= thisYear + 1; year++) {
+/** Longest gap between two consecutive year-less rows (a weekly sheet skips a few weeks at most). */
+const MAX_YEARLESS_ROW_GAP_DAYS = 183;
+
+function isOnWeekday(iso: string, weekday: number): boolean {
+  return new Date(`${iso}T12:00:00Z`).getUTCDay() === weekday;
+}
+
+/** The latest date `month/day` falls on `weekday` within [`from`, `to`] (ISO strings), or null. */
+function latestWeekdayDate(month: number, day: number, weekday: number, from: string, to: string): string | null {
+  for (let year = Number.parseInt(to.slice(0, 4), 10); year >= Number.parseInt(from.slice(0, 4), 10); year--) {
     const iso = formatValidDate(year, month, day);
-    if (!iso) return null;
-    if (new Date(`${iso}T12:00:00Z`).getUTCDay() === weekday) return iso;
+    if (iso && iso >= from && iso <= to && isOnWeekday(iso, weekday)) return iso;
   }
   return null;
 }
 
-/** Whether a date cell is the year-less "M/D" shape that `yearlessWeekday` reads. */
-export function isYearlessMonthDay(cell: string): boolean {
-  return YEARLESS_MD_RE.test(cell.trim());
+/**
+ * Dates for a tab's year-less "M/D" cells (`GoogleSheetsConfig.yearlessWeekday`), by row
+ * index; null for a cell that is not on the weekday. The sheet lists runs in order, so
+ * the last such row takes the one year in [today − 3, today + 1] where it falls on the
+ * weekday (a date's weekday moves one or two days a year, so that year is unique), and
+ * each earlier row takes the latest weekday date on or before the row below it, at most
+ * {@link MAX_YEARLESS_ROW_GAP_DAYS} earlier. Old rows of a whole-history sheet keep their
+ * year however far they fall behind today, and a typo'd cell ("12/9" between two Mondays)
+ * fails instead of landing on that weekday a year back.
+ */
+export function resolveYearlessDates(
+  rows: string[][],
+  dateCol: number,
+  weekday: number,
+  today: Date,
+): Map<number, string | null> {
+  const resolved = new Map<number, string | null>();
+  const thisYear = today.getUTCFullYear();
+  let next: string | undefined;
+  for (let rowIdx = rows.length - 1; rowIdx >= 1; rowIdx--) {
+    const match = YEARLESS_MD_RE.exec(rows[rowIdx][dateCol]?.trim() ?? "");
+    if (!match) continue;
+    const [from, to] = next === undefined
+      ? [`${thisYear - 3}-01-01`, `${thisYear + 1}-12-31`]
+      : [new Date(Date.parse(`${next}T12:00:00Z`) - MAX_YEARLESS_ROW_GAP_DAYS * MS_PER_DAY).toISOString().slice(0, 10), next];
+    const iso = latestWeekdayDate(Number.parseInt(match[1], 10), Number.parseInt(match[2], 10), weekday, from, to);
+    resolved.set(rowIdx, iso);
+    if (iso) next = iso;
+  }
+  return resolved;
 }
 
 /**
@@ -391,20 +412,16 @@ export function isYearlessMonthDay(cell: string): boolean {
  * - "2026/03/07 (Sat)" (YYYY/MM/DD with day-name suffix)
  * - "Thu 7 May" (Day-name DD MonthName, year inferred from `today`)
  * - "May-18" (Mon-DD, year inferred from `today`)
- * - "11/17" (M/D, year read from `opts.yearlessWeekday`; null without it)
  *
  * `today` is injectable for testability; defaults to the current UTC date.
  */
 export function parseDate(
   dateStr: string,
   today: Date = new Date(),
-  opts: { dayFirst?: boolean; yearlessWeekday?: number } = {},
+  opts: { dayFirst?: boolean } = {},
 ): string | null {
   const trimmed = dateStr.trim();
   if (!trimmed) return null;
-  if (opts.yearlessWeekday !== undefined && isYearlessMonthDay(trimmed)) {
-    return parseYearlessByWeekday(trimmed, opts.yearlessWeekday, today);
-  }
 
   // Strip trailing day-name suffix: "2026/03/07 (Sat)" → "2026/03/07"
   const cleaned = trimmed.replace(/\s*\(.*\)\s*$/, "");
@@ -937,7 +954,6 @@ export function buildEventFromSheetRow(
   if (!resolved) return null;
 
   const hares = resolveHares(row, config);
-  if (config.skipUnplannedRows && resolved.runNumber === undefined && !hares) return null;
 
   const { location, locationStreet, locationUrl } = resolveLocationFields(row, config);
   let title = config.columns.title != null ? stripPlaceholder(row[config.columns.title]) : undefined;
@@ -952,7 +968,7 @@ export function buildEventFromSheetRow(
   }
 
   if (!title) title = resolveTheme(row, config);
-  if (config.requireHareOrTitle && !hares && !title) return null;
+  if (isUnplannedRow(config.skipUnplannedRows, { runNumber: resolved.runNumber, hares, title })) return null;
 
   // Synthesize "Run #<N> w/ <hares>" when opted in and no title cell (#1973).
   // Takes precedence over defaultTitle; no-op when the row lacks a run number.
@@ -991,6 +1007,21 @@ export function buildEventFromSheetRow(
     ...optionalField("trailType", resolveTrailType(row, config)),
     ...optionalField("cost", resolveCost(row, config)),
   };
+}
+
+/** "Row 3" or "Row 3 in tab "2026"" for parse errors. */
+function rowLabel(rowIdx: number, section: string | undefined): string {
+  return section ? `Row ${rowIdx} in tab "${section}"` : `Row ${rowIdx}`;
+}
+
+/** Whether `skipUnplannedRows` drops a row that carries none of the fields it asks for. */
+function isUnplannedRow(
+  rule: GoogleSheetsConfig["skipUnplannedRows"],
+  fields: Record<UnplannedRowField, unknown>,
+): boolean {
+  if (!rule) return false;
+  const required: UnplannedRowField[] = rule === true ? ["runNumber", "hares"] : rule;
+  return required.every((field) => fields[field] === undefined || fields[field] === null || fields[field] === "");
 }
 
 /** `{ [key]: value }`, or nothing for `undefined`, so an unconfigured column leaves the key out (and the fingerprint as it was). */
@@ -1272,6 +1303,9 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
     let hasEventsInWindow = false;
+    const yearlessDates = config.yearlessWeekday === undefined
+      ? undefined
+      : resolveYearlessDates(rows, config.columns.date, config.yearlessWeekday, today);
 
     for (let rowIdx = 1; rowIdx < rows.length; rowIdx++) {
       const row = rows[rowIdx];
@@ -1279,13 +1313,18 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         const dateCell = row[config.columns.date]?.trim();
         if (!dateCell) continue;
 
-        const { dayFirst, yearlessWeekday } = config;
-        const dateStr = parseDate(dateCell, today, { dayFirst, yearlessWeekday });
+        const yearless = yearlessDates?.get(rowIdx);
+        const dateStr = yearless === undefined ? parseDate(dateCell, today, { dayFirst: config.dayFirst }) : yearless;
         if (!dateStr) {
-          // A year-less cell that fits no year is a typo or a changed schedule:
-          // report it rather than drop the run without a trace.
-          if (yearlessWeekday !== undefined && isYearlessMonthDay(dateCell)) {
-            throw new Error(`Date "${dateCell}" is not a weekday-${yearlessWeekday} date in any recent year`);
+          // A year-less cell off the run weekday is a typo or a changed schedule: report
+          // it as a parse error (which does not fail the scrape) rather than drop it unseen.
+          if (yearless === null) {
+            parseErrors.push({
+              row: rowIdx,
+              section,
+              error: `Date "${dateCell}" does not fall on weekday ${config.yearlessWeekday}`,
+              rawText: rowLabel(rowIdx, section),
+            });
           }
           continue;
         }
@@ -1324,7 +1363,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        const label = section ? `Row ${rowIdx} in tab "${section}"` : `Row ${rowIdx}`;
+        const label = rowLabel(rowIdx, section);
         errors.push(`${label}: ${message}`);
         parseErrors.push({
           row: rowIdx,
