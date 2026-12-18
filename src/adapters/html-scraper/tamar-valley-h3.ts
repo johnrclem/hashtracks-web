@@ -42,6 +42,29 @@ function splitWhat3words(cell: string): { venue: string; w3w?: string } {
   return { venue, w3w: w3w || undefined };
 }
 
+/**
+ * A theme names a run or hash: "Mince Pie Run", "Red Dress Hash". "Trail" is
+ * left out: local place names end in it (Drake's Trail, Granite Way Trail).
+ */
+const THEME_SUFFIX_RE = /\b(?:run|hash)$/i;
+
+/**
+ * Split a `venue - theme` cell ("Morwhellam Quay - Mince Pie Run") into venue
+ * and title (#3080). The title is the last ` - ` segment that names a run or
+ * hash; anything after it ("- Fancy Dress") stays with the title. Dashed place
+ * names ("Shaugh Bridge - Dewerstone Car Park") stay whole. Exported for tests.
+ */
+export function splitVenueTheme(cell: string): { venue: string; title?: string } {
+  const parts = cell.split(" - ");
+  for (let i = parts.length - 1; i > 0; i--) {
+    if (!THEME_SUFFIX_RE.test((parts.at(i) ?? "").trim())) continue;
+    const venue = parts.slice(0, i).join(" - ").trim();
+    if (!venue) break;
+    return { venue, title: parts.slice(i).join(" - ").trim() };
+  }
+  return { venue: cell };
+}
+
 function placeholderToUndefined(value: string | undefined): string | undefined {
   if (value === undefined || isPlaceholderCell(value)) return undefined;
   return value;
@@ -83,12 +106,14 @@ export function parseNextRun($: CheerioAPI, startTime: string, sourceUrl: string
   const onDownVenue = placeholderToUndefined(onDown.venue);
   if (onDownVenue) descriptionParts.push(`On Down: ${onDownVenue}`);
 
+  const { venue, title } = splitVenueTheme(start.venue);
   return {
     date,
     kennelTags: [KENNEL_TAG],
     runNumber,
+    title,
     startTime,
-    location: placeholderToUndefined(start.venue),
+    location: placeholderToUndefined(venue),
     hares: placeholderToUndefined(fields.get("hares:")),
     description: descriptionParts.length > 0 ? descriptionParts.join("\n") : undefined,
     sourceUrl,
@@ -113,13 +138,15 @@ export function parseForwardRows($: CheerioAPI, startTime: string, sourceUrl: st
     );
     if (!date) return;
     const onDown = placeholderToUndefined(cells[4]);
+    const { venue, title } = splitVenueTheme(cells[3]);
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
       runNumber: Number.parseInt(cells[1], 10),
+      title,
       startTime,
       hares: placeholderToUndefined(cells[2]),
-      location: placeholderToUndefined(cells[3]),
+      location: placeholderToUndefined(venue),
       description: onDown ? `On Down: ${onDown}` : undefined,
       sourceUrl,
     });

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import { parseForwardRows, parseNextRun, parseStartBanner, TamarValleyH3Adapter } from "./tamar-valley-h3";
+import { parseForwardRows, parseNextRun, parseStartBanner, splitVenueTheme, TamarValleyH3Adapter } from "./tamar-valley-h3";
 
 vi.mock("../utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils")>()),
@@ -54,6 +54,42 @@ describe("Tamar Valley H3 homepage", () => {
     });
     expect(rows[1].location).toBeUndefined();
     expect(rows[1].description).toBeUndefined();
+  });
+
+  it("splits a 'venue - theme run' start cell into location and title (#3080)", () => {
+    // Next-run block of #2387 as published on 2026-12-15.
+    const block = cheerio.load(
+      "<table>" +
+        "<tr><td>Hash No:</td><td>2387</td></tr>" +
+        "<tr><td>Date:</td><td>21st December 2026</td></tr>" +
+        "<tr><td>Start:</td><td>Morwhellam Quay - Mince Pie Run - what3words - ///flop.builders.spaces - See the Events page for information</td></tr>" +
+        "<tr><td>On Down:</td><td>The Ship Inn, Morwhellam Quay</td></tr>" +
+        "<tr><td>Hares:</td><td>Spit Ends</td></tr>" +
+        "</table>",
+    );
+    expect(parseNextRun(block, "19:00", URL)).toMatchObject({
+      runNumber: 2387,
+      title: "Mince Pie Run",
+      location: "Morwhellam Quay",
+      hares: "Spit Ends",
+    });
+  });
+
+  it("splits only a theme that names a run or hash (#3080)", () => {
+    expect(splitVenueTheme("Morwhellam Quay - Mince Pie Run")).toEqual({ venue: "Morwhellam Quay", title: "Mince Pie Run" });
+    expect(splitVenueTheme("Tavistock - Red Dress Hash")).toEqual({ venue: "Tavistock", title: "Red Dress Hash" });
+    // A dashed place name stays a venue.
+    expect(splitVenueTheme("Shaugh Bridge - Dewerstone Car Park")).toEqual({ venue: "Shaugh Bridge - Dewerstone Car Park" });
+    expect(splitVenueTheme("Denham Woods Car Park")).toEqual({ venue: "Denham Woods Car Park" });
+    // A named trail is a place, not a theme.
+    expect(splitVenueTheme("Horrabridge - Drake's Trail")).toEqual({ venue: "Horrabridge - Drake's Trail" });
+    // Only " - " with spaces separates; a hyphenated name stays whole.
+    expect(splitVenueTheme("Bere Alston-Run")).toEqual({ venue: "Bere Alston-Run" });
+    // A note after the theme stays with the title.
+    expect(splitVenueTheme("Morwhellam Quay - Mince Pie Run - Fancy Dress")).toEqual({
+      venue: "Morwhellam Quay",
+      title: "Mince Pie Run - Fancy Dress",
+    });
   });
 
   it("returns null when the next-run block is missing", () => {
