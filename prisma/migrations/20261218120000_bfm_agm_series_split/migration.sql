@@ -22,38 +22,46 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
-UPDATE "Event"
+-- The two events, named once.
+CREATE TEMP TABLE bfm_agm_split ON COMMIT DROP AS
+SELECT 'cmn3aov4j00x804lh4efy1sgq'::text AS trail_id,
+       'cmueahbp9000w04l5qgi73vnv'::text AS agm_id;
+
+UPDATE "Event" e
 SET "parentEventId" = NULL,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmueahbp9000w04l5qgi73vnv'
-  AND "parentEventId" = 'cmn3aov4j00x804lh4efy1sgq';
+FROM bfm_agm_split ids
+WHERE e.id = ids.agm_id
+  AND e."parentEventId" = ids.trail_id;
 
-UPDATE "Event"
+UPDATE "Event" e
 SET "title" = 'BFMH3 Weekly Trail',
     "isSeriesParent" = false,
     "endDate" = NULL,
     "trustLevel" = 7,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmn3aov4j00x804lh4efy1sgq'
-  AND "date" = '2027-02-18 12:00:00'
-  AND "status" = 'CONFIRMED'
-  AND "isSeriesParent" = true
-  AND "title" = 'BFMH3 It’s All About The Benjamins 2027'
-  AND NOT EXISTS (SELECT 1 FROM "Event" c WHERE c."parentEventId" = 'cmn3aov4j00x804lh4efy1sgq');
+FROM bfm_agm_split ids
+WHERE e.id = ids.trail_id
+  AND e."date" = '2027-02-18 12:00:00'
+  AND e."status" = 'CONFIRMED'
+  AND e."isSeriesParent"
+  AND e."title" = 'BFMH3 It’s All About The Benjamins 2027'
+  AND (SELECT count(*) FROM "Event" c WHERE c."parentEventId" = ids.trail_id) = 0;
 
 UPDATE "RawEvent" r
 SET "eventId" = NULL
-FROM "Source" s
+FROM "Source" s, bfm_agm_split ids
 WHERE s.id = r."sourceId"
   AND s.type = 'HASHREGO'
-  AND r."eventId" = 'cmn3aov4j00x804lh4efy1sgq'
+  AND r."eventId" = ids.trail_id
   AND r."rawData"->>'seriesId' = 'bfmh3-its-all-about-the-benjamins-2027'
   AND r."rawData"->>'date' = '2027-02-18'
-  AND r.processed = true;
+  AND r.processed;
 
-DELETE FROM "EventLink"
-WHERE "eventId" = 'cmn3aov4j00x804lh4efy1sgq'
-  AND url IN (
+DELETE FROM "EventLink" l
+USING bfm_agm_split ids
+WHERE l."eventId" = ids.trail_id
+  AND l.url IN (
     'https://hashrego.com/events/bfmh3-its-all-about-the-benjamins-2027',
     'https://www.google.com/calendar/event?eid=M281bGwzOTR0aHEwb2lvdWRyY3BkamxsMjggYmZtaGFzaEBt'
   );
