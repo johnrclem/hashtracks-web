@@ -57,7 +57,7 @@ const THEME_SUFFIX_RE = /\b(?:run|hash)$/i;
 export function splitVenueTheme(cell: string): { venue: string; title?: string } {
   const parts = cell.split(" - ");
   for (let i = parts.length - 1; i > 0; i--) {
-    if (!THEME_SUFFIX_RE.test(parts[i].trim())) continue;
+    if (!THEME_SUFFIX_RE.test((parts.at(i) ?? "").trim())) continue;
     const venue = parts.slice(0, i).join(" - ").trim();
     if (!venue) break;
     return { venue, title: parts.slice(i).join(" - ").trim() };
