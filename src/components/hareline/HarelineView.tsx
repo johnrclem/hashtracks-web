@@ -239,14 +239,15 @@ export function computeBucketBoundary(nowMs: number, hasHydrated: boolean): numb
  * hydration clean while delivering a per-user-timezone split post-mount.
  */
 export function passesTimeFilter(
-  eventDate: number,
+  /** A multi-day event counts until its last day (#2452), so this takes the event, not a date. */
+  event: Pick<HarelineEvent, "date" | "endDate">,
   timeFilter: FilterCriteria["timeFilter"],
   todayUtc: number,
   bucketBoundaryUtc: number,
-  /** Last day of a multi-day event (#2452); defaults to `eventDate`. */
-  eventEnd: number = eventDate,
 ): boolean {
   if (timeFilter === "all") return true;
+  const eventDate = new Date(event.date).getTime();
+  const eventEnd = eventEndMs(event);
   if (timeFilter === "upcoming") return eventEnd >= bucketBoundaryUtc;
   if (timeFilter === "past") return eventEnd < bucketBoundaryUtc;
 
@@ -270,15 +271,34 @@ export function isWithinDistance(
 
 /** Check whether a single event passes all active filters. */
 function passesAllFilters(event: HarelineEvent, f: FilterCriteria): boolean {
-  const eventDate = new Date(event.date).getTime();
-
-  if (!passesTimeFilter(eventDate, f.timeFilter, f.todayUtc, f.bucketBoundaryUtc, eventEndMs(event))) return false;
+  if (!passesTimeFilter(event, f.timeFilter, f.todayUtc, f.bucketBoundaryUtc)) return false;
   if (f.scope === "my" && !f.subscribedKennelIds.includes(event.kennelId)) return false;
   if (f.selectedRegions.length > 0 && !f.expandedRegions.has(event.kennel?.region ?? "")) return false;
   if (f.selectedKennels.length > 0 && !f.selectedKennels.includes(event.kennel?.id ?? "")) return false;
   if (f.selectedDays.length > 0 && !f.selectedDays.includes(getDayOfWeek(event.date))) return false;
   if (f.searchText && !matchesSearchText(event, f.searchText)) return false;
   return isWithinDistance(event, f);
+}
+
+/** An area picked on the map with "Search this area". */
+type MapBounds = { south: number; north: number; west: number; east: number };
+
+/** Whether a run that passed the other filters shows on the list and map. */
+export function passesListFilters(
+  event: HarelineEvent,
+  timeFilter: TimeFilter,
+  { todayUtc, bucketBoundaryUtc }: Pick<FilterCriteria, "todayUtc" | "bucketBoundaryUtc">,
+  mapBounds: MapBounds | null,
+): boolean {
+  if (!passesTimeFilter(event, timeFilter, todayUtc, bucketBoundaryUtc)) return false;
+  // Map bounds filter — only when active (map view with "Search this area")
+  if (mapBounds) {
+    const coords = getEventCoords(event.latitude ?? null, event.longitude ?? null, event.kennel?.region ?? "");
+    if (!coords) return false;
+    if (coords.lat < mapBounds.south || coords.lat > mapBounds.north) return false;
+    if (coords.lng < mapBounds.west || coords.lng > mapBounds.east) return false;
+  }
+  return true;
 }
 
 /**
@@ -467,7 +487,7 @@ export function HarelineView({
   const announceTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // Map bounds filter state — only active when map view is shown
-  const [mapBounds, setMapBounds] = useState<{ south: number; north: number; west: number; east: number } | null>(null);
+  const [mapBounds, setMapBounds] = useState<MapBounds | null>(null);
 
   // Selected event for detail panel (desktop only)
   const [selectedEvent, setSelectedEvent] = useState<HarelineEvent | null>(null);
@@ -815,10 +835,8 @@ export function HarelineView({
   // reflect the visible time range (e.g. "next 4 weeks") without being skewed
   // by region/kennel/search selections.
   const timeFilteredEvents = useMemo(() => {
-    return chipEvents.filter((event) => {
-      const eventDate = new Date(event.date).getTime();
-      return passesTimeFilter(eventDate, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc, eventEndMs(event));
-    });
+    return chipEvents.filter((event) =>
+      passesTimeFilter(event, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc));
   }, [chipEvents, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc]);
 
   // Calendar events — all filters EXCEPT time (calendar has its own month navigation / weeks mode)
@@ -837,17 +855,8 @@ export function HarelineView({
   // List/map events — derived from calendarEvents by applying time filter + optional map bounds
   const filteredEvents = useMemo(() => {
     if (isCalendar) return []; // not shown there, and the months make it a long list
-    return calendarEvents.filter((event) => {
-      if (!passesTimeFilter(new Date(event.date).getTime(), timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc)) return false;
-      // Map bounds filter — only when active (map view with "Search this area")
-      if (mapBounds) {
-        const coords = getEventCoords(event.latitude ?? null, event.longitude ?? null, event.kennel?.region ?? "");
-        if (!coords) return false;
-        if (coords.lat < mapBounds.south || coords.lat > mapBounds.north) return false;
-        if (coords.lng < mapBounds.west || coords.lng > mapBounds.east) return false;
-      }
-      return true;
-    });
+    const dates = { todayUtc: filterContext.todayUtc, bucketBoundaryUtc: filterContext.bucketBoundaryUtc };
+    return calendarEvents.filter((event) => passesListFilters(event, timeFilter, dates, mapBounds));
   }, [isCalendar, calendarEvents, timeFilter, filterContext.todayUtc, filterContext.bucketBoundaryUtc, mapBounds]);
 
   const sortedEvents = useMemo(() => {
