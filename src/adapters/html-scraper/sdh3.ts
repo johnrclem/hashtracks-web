@@ -285,7 +285,8 @@ export function parseEventFields(fieldsText: string): {
         cost = value;
         break;
       case "trail type":
-        trailType = value;
+        // Old pages print "(not specified)" when the hares left it blank (#3507).
+        trailType = /^\(not specified\)$/i.test(value) ? null : value;
         break;
       case "dog friendly":
         dogFriendly = parseDogFriendly(value);
@@ -558,12 +559,17 @@ function shouldEnrichEvent(event: RawEventData): boolean {
   return !event.hares && !event.location;
 }
 
-/** First non-labeled line of event-fields text becomes the trail title (mirrors parseHarelineEvents). */
-function extractTitleFromFieldsText(fieldsText: string): string | undefined {
+/**
+ * First non-labeled line of event-fields text becomes the trail title (mirrors parseHarelineEvents).
+ * A bare link (a kennel site, a YouTube clip) or a label whose value sits on the next line
+ * ("Hare(s):") is not a title: an untitled run's page often starts with one (#3507).
+ */
+export function extractTitleFromFieldsText(fieldsText: string): string | undefined {
   for (const line of fieldsText.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    if (/^.+?:\s/.test(trimmed)) break; // hit a labeled field
+    if (/^https?:\/\/\S+$/i.test(trimmed)) continue; // a bare link
+    if (/^.+?:\s/.test(trimmed) || trimmed.endsWith(":") || isFieldLabelLine(trimmed)) break; // hit a labeled field
     return trimmed;
   }
   return undefined;

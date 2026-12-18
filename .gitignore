@@ -62,3 +62,4 @@ next-env.d.ts
 .env.template
 .claude/scheduled_tasks.lock
 sdh3-notes-plan.json
+sdh3-untitled-plan.json

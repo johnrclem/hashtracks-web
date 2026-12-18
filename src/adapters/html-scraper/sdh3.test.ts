@@ -7,8 +7,11 @@ import {
   extractHistoryEntry,
   parseHarelineEvents,
   parseHistoryEvents,
+  parseDetailDom,
+  extractTitleFromFieldsText,
   SDH3Adapter,
 } from "./sdh3";
+import * as cheerio from "cheerio";
 
 // Mock safeFetch (used by fetchHTMLPage)
 vi.mock("@/adapters/safe-fetch", () => ({
@@ -574,6 +577,38 @@ describe("parseHistoryEvents", () => {
 });
 
 // ── SDH3Adapter integration ──
+
+describe("extractTitleFromFieldsText", () => {
+  // Live markup of two untitled runs' detail pages (#3507), 2026-12-18.
+  const detailPage = (inner: string) => `<html><body><dl><dt><div style="margin-left:25px"><span>${inner}</span></div></dt></dl></body></html>`;
+  const titleOf = (inner: string) => extractTitleFromFieldsText(parseDetailDom(cheerio.load(detailPage(inner))).fieldsText);
+
+  it("skips a bare link before the fields (LJH3 2016-07-11)", () => {
+    expect(titleOf(`
+            <a href="http://www.ljh3.com" target="_blank">http://www.ljh3.com</a><br />
+                <strong>Hare(s):</strong> Chris and Carol 
+                <br /><strong>Address:</strong> Hill Street and Bangor Street
+            <br /><strong>Run Fee:</strong> 8<br /><strong>Trail type:</strong> A to A`)).toBeUndefined();
+  });
+
+  it("does not take an empty label as the title (CLH3 2010-01-11)", () => {
+    expect(titleOf(`
+                <strong>Hare(s):</strong> 
+                <br /><strong>Location:</strong> 
+            <br /><strong>Directions:</strong> <br /><strong>Run Fee:</strong> $3`)).toBeUndefined();
+  });
+
+  it("reads an unset trail type as null (CLH3 2010-01-11)", () => {
+    expect(parseEventFields("Run Fee: $3\nTrail type: (not specified)\nDog friendly: (not specified)")).toMatchObject({
+      trailType: null,
+      dogFriendly: null,
+    });
+  });
+
+  it("still reads a real title line", () => {
+    expect(extractTitleFromFieldsText("Red Dress Run\nHare(s): Someone")).toBe("Red Dress Run");
+  });
+});
 
 describe("SDH3Adapter", () => {
   const adapter = new SDH3Adapter();
