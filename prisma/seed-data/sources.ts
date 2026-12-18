@@ -7478,6 +7478,19 @@ export const SOURCES = [
       },
       kennelCodes: ["bssh3"],
     },
+    // --- BSSH3 (kennel website JSON: schedule ~8 months ahead, run locations) ---
+    {
+      name: "BSSH3 Website",
+      url: "https://bangkoksaturdayhash.com/api/get_runs.php",
+      type: "HTML_SCRAPER" as const,
+      // Below "BSSH3 Meetup" (7): Meetup has the meeting point, this has the trail site (#3264).
+      trustLevel: 6,
+      scrapeFreq: "daily",
+      // Not wider: the feed's run 8 (2025-03-26) is a typo for 2025-03-29 and would fork a duplicate.
+      scrapeDays: 365,
+      config: { upcomingOnly: true },
+      kennelCodes: ["bssh3"],
+    },
     // --- Cha-Am H3 (WordPress REST API — day-of detail when title carries date) ---
     // Posts announce upcoming biweekly Saturday runs but most titles only
     // contain "Run NNN: <event name>" with no date in title or body. The

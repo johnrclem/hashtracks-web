@@ -1,16 +1,18 @@
 /**
  * One-shot historical backfill for Bangkok Sabai Saturday Hash (BSSH3).
  *
- * Runs 10 and 11 (Ko Samet outstation weekend, May 30–31 2025) are missing
- * from HashTracks because BSSH3's only source is Meetup and the kennel never
- * posted these two outstation runs on Meetup. Per issue #915, recommendation
- * is a one-shot RawEvent insert — widening the Meetup scrape window can't
- * surface events that never lived on Meetup.
+ * Runs 10 and 11 (Ko Samet outstation weekend, Sat 31 May and Sun 1 June 2025)
+ * are missing from HashTracks: Meetup never listed them, and they fall outside
+ * the "BSSH3 Website" source's 365-day scrape window.
  *
- * Binding these RawEvents to the existing "BSSH3 Meetup" source preserves
- * kennel provenance; the merge pipeline resolves the canonical Event via
- * `kennelTag`, not source identity. The Meetup adapter scrapes 90 days
- * forward only, so it cannot race these past rows.
+ * Dates are from the site's JSON feed (https://bangkoksaturdayhash.com/api/get_runs.php,
+ * read 2026-12-12): run 10 `"date":"2025-05-31"`, run 11 `"date":"2025-06-01"`,
+ * both with `meet_time: null`. The site's pages show each date a day early in a
+ * browser west of UTC, which is where #915's "30 May / 31 May" came from (fixed
+ * per handoff 2026-12-12-bssh3-website). No start time: the feed has none.
+ *
+ * Bound to "BSSH3 Website", the source the rows come from. It needs that
+ * source's migration to have deployed first.
  *
  * Usage:
  *   1. Dry run first:  npx tsx scripts/backfill-bssh3-ko-samet.ts
@@ -22,33 +24,23 @@ import { reportAndApplyBackfill } from "./lib/backfill-runner";
 import type { RawEventData } from "@/adapters/types";
 
 const KENNEL_CODE = "bssh3";
-const SOURCE_NAME = "BSSH3 Meetup";
+const SOURCE_NAME = "BSSH3 Website";
 const KENNEL_TIMEZONE = "Asia/Bangkok";
-const DEFAULT_START_TIME = "13:45"; // BSSH3's standard meet time
 
-/**
- * Verbatim from https://bangkoksaturdayhash.com/past-events (issue #915):
- *   "Run 10 - 30 May 25 (Ko Samet)"
- *   "Run 11 - 31 May 25 (Ko Samet)"
- * Canonical titles aren't displayed on the past-events page; we use the
- * short-form title shown verbatim on the source.
- */
 const KO_SAMET_EVENTS: RawEventData[] = [
   {
-    date: "2025-05-30",
+    date: "2025-05-31",
     kennelTags: [KENNEL_CODE],
     runNumber: 10,
     title: "Run 10 - Ko Samet",
     location: "Ko Samet",
-    startTime: DEFAULT_START_TIME,
   },
   {
-    date: "2025-05-31",
+    date: "2025-06-01",
     kennelTags: [KENNEL_CODE],
     runNumber: 11,
     title: "Run 11 - Ko Samet",
     location: "Ko Samet",
-    startTime: DEFAULT_START_TIME,
   },
 ];
 
