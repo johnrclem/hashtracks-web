@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadEventsForTimeMode, loadMorePastEvents } from "@/app/hareline/actions";
+import { PAST_EVENTS_LIMIT } from "@/app/hareline/constants";
 import { harelineScopeKey, type HarelineScope } from "@/app/hareline/scope";
 import { mergeEventsById } from "./calendar-months";
 import type { HarelineEvent } from "./EventCard";
@@ -38,10 +39,30 @@ export function dropFailedPages(pages: PastPages): PastPages {
   return new Map([...pages].filter(([, page]) => page !== "failed"));
 }
 
+/** How many runs to look through for a nearby one before leaving it to the visitor: five pages. */
+const MAX_EVENTS_SEARCHED = 5 * PAST_EVENTS_LIMIT;
+
+/** Whether to fetch another page when no loaded run is near enough (see `HarelineArea`). */
+export function shouldSearchOlder(page: PastPage | undefined): boolean {
+  return page !== undefined && page.hasMore && page.events.length < MAX_EVENTS_SEARCHED;
+}
+
+/**
+ * Lists that can stand in for the selected one in the region chips, which need
+ * runs from every region, best first: the same selection without regions, then
+ * that from My Kennels (picking a region leaves it), then without Near me
+ * (turning it on with a region picked).
+ */
+export function chipFallbackScopes(scope: Required<HarelineScope>, subscribedKennelIds: ReadonlyArray<string>): HarelineScope[] {
+  const withoutRegions = { ...scope, regions: [] };
+  return [withoutRegions, { ...withoutRegions, myKennelIds: subscribedKennelIds }, { ...withoutRegions, near: null }];
+}
+
 /**
  * Loads past events for the list and map views, one list per scope. The server
- * caps each page, so it has to apply the region, kennel and My Kennels filters
- * itself: filtering a worldwide page in the browser leaves most regions empty.
+ * caps each page, so it has to apply the region, kennel, My Kennels and Near me
+ * filters itself: filtering a worldwide page in the browser leaves most places
+ * empty.
  *
  * Lists are kept, so going back to an earlier selection is instant, and keyed
  * by UTC day, so a tab left open past midnight reloads.
@@ -63,7 +84,8 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
         : [],
     ),
   );
-  const [older, setOlder] = useState<{ key: string; status: "loading" | "failed" } | null>(null);
+  // Per list, so a request still out for one isn't sent again on coming back to it.
+  const [older, setOlder] = useState<ReadonlyMap<string, "loading" | "failed">>(() => new Map());
   const inFlight = useRef(false);
   const current = pages.get(key);
 
@@ -85,28 +107,31 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
   }, [enabled, pages, key, scope]);
 
   const page = current === "failed" ? undefined : current;
-  const olderStatus = older?.key === key ? older.status : null;
+  const olderStatus = older.get(key) ?? null;
 
   /** Load the page after the oldest event held, within the same scope. */
-  async function loadOlder() {
+  const loadOlder = useCallback(async () => {
     if (!page?.hasMore || olderStatus === "loading") return;
     const cursorId = page.events.at(-1)?.id;
     if (!cursorId) return;
 
-    setOlder({ key, status: "loading" });
-    let failed = false;
+    const setStatus = (status: "loading" | "failed" | null) => {
+      setOlder((prev) => {
+        const next = new Map(prev);
+        if (status) next.set(key, status);
+        else next.delete(key);
+        return next;
+      });
+    };
+    setStatus("loading");
     try {
       const result = await loadMorePastEvents(cursorId, scope);
       setPages((prev) => appendOlderPage(prev, key, cursorId, result));
+      setStatus(null);
     } catch {
-      failed = true;
+      setStatus("failed");
     }
-    // Another scope's request may have taken over the status meanwhile.
-    setOlder((prev) => {
-      if (prev?.key !== key) return prev;
-      return failed ? { key, status: "failed" } : null;
-    });
-  }
+  }, [page, olderStatus, key, scope]);
 
   /** The list already loaded for another scope, if any. */
   const loadedEvents = useCallback(
@@ -121,6 +146,8 @@ export function usePastEvents({ enabled, scope, nowMs, initial }: {
     /** Null until the scope's first page is in. */
     events: page?.events ?? null,
     hasMore: page?.hasMore ?? false,
+    /** Whether looking further back by itself is still worth it. */
+    canSearchOlder: shouldSearchOlder(page) && olderStatus !== "failed",
     failed: current === "failed",
     /** Failed lists stay failed until this clears them. */
     retry: () => {

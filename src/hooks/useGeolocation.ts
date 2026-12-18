@@ -9,7 +9,8 @@ export type GeoState =
   | { status: "denied"; error: string };
 
 /**
- * Ask the browser for the visitor's position. Call it only from a user action.
+ * Ask the browser for the visitor's position. Call it only from a user action,
+ * for a saved "Near me", or when `isLocationAllowed`.
  * Resolves with the coordinates; rejects with an Error whose message is ready
  * to show.
  */
@@ -19,7 +20,7 @@ export function getBrowserLocation(): Promise<{ lat: number; lng: number }> {
       reject(new Error("Geolocation is not supported by your browser."));
       return;
     }
-    navigator.geolocation.getCurrentPosition( // NOSONAR - user-initiated, privacy-first; only called on explicit user action
+    navigator.geolocation.getCurrentPosition( // NOSONAR - only for "Near me": on a click, the saved choice, or once already allowed
       (position) => resolve({ lat: position.coords.latitude, lng: position.coords.longitude }),
       (error) =>
         reject(
@@ -34,10 +35,20 @@ export function getBrowserLocation(): Promise<{ lat: number; lng: number }> {
   });
 }
 
+/** Whether the visitor already lets this site see their position, so asking for it shows no prompt. */
+export async function isLocationAllowed(): Promise<boolean> {
+  try {
+    const { state } = await navigator.permissions.query({ name: "geolocation" });
+    return state === "granted";
+  } catch {
+    return false; // the browser can't say
+  }
+}
+
 /**
  * Browser Geolocation API hook.
  * Returns [state, requestLocation].
- * Location is only requested when the user calls requestLocation() — never on mount.
+ * Location is only requested when the caller runs requestLocation(), never by the hook itself.
  */
 export function useGeolocation(): [GeoState, () => void] {
   const [state, setState] = useState<GeoState>({ status: "idle" });
