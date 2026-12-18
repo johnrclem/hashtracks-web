@@ -97,6 +97,32 @@ describe("parseBrasiliaPost", () => {
     expect(parsed?.location).toBeUndefined();
   });
 
+  it.each([
+    // #3092: run N+349's heading, hard-wrapped inside the quoted theme.
+    ["Hash N+349 \"Parque\nEcológico Hash\"", "Hash N+349 \"Parque Ecológico Hash\""],
+    // N+347: the quoted theme wrapped onto its own line.
+    ["Hash N+347\n\"Jardim de Burle Marx Hash\"", "Hash N+347 \"Jardim de Burle Marx Hash\""],
+    // An unwrapped heading is unchanged.
+    ["Hash N+350 \"UNB Hash\"", "Hash N+350 \"UNB Hash\""],
+  ])("joins a hard-wrapped heading into the title: %j", (heading, title) => {
+    const body = `${heading}\n\n\nSunday, 22nd of November\n\nSome prose.`;
+    expect(parseBrasiliaPost(body, "2026-11-16T12:19:01-03:00", "https://brasiliah3.blogspot.com/x")?.title).toBe(title);
+  });
+
+  it.each([
+    // #3092: N+349, "📍 Start at" with the venue on the next line.
+    ["📍 Start at\nParque Ecológico in Asa Sul", "Parque Ecológico in Asa Sul"],
+    // N+350: inline "Starting Point:".
+    ["📍 Starting Point: Main parking lot at UnB", "Main parking lot at UnB"],
+    // N+348: "Starting point:" with the venue on the next line.
+    ["📍 Starting point:\nParking Lot 9, Parque da Cidade", "Parking Lot 9, Parque da Cidade"],
+    // N+351: the label itself hard-wrapped.
+    ["📍 Starting\nPoint: SQN 309, Bloco B, Asa Norte", "SQN 309, Bloco B, Asa Norte"],
+  ])("reads the venue from %j", (block, location) => {
+    const body = `Hash N+349 "Theme Hash"\nSunday, 22nd of November\n\n${block}\n\n⏰ Starting Time: 15:00 sharp-ish`;
+    expect(parseBrasiliaPost(body, "2026-11-16T12:19:01-03:00", "https://brasiliah3.blogspot.com/x")?.location).toBe(location);
+  });
+
   it("ignores a placeholder venue", () => {
     const body = "Hash N+301\nSunday, 26th of April\nStart Location: TBD";
     const parsed = parseBrasiliaPost(body, "2025-04-21T12:00:00-03:00", "https://brasiliah3.blogspot.com/x");

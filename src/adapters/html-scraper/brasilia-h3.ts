@@ -36,8 +36,17 @@ const DATE_RE = /(\d{1,2})(?:st|nd|rd|th)?\s+of\s+([A-Za-z]+)\b/;
  * quantifier shape Sonar S5852 flags as super-linear. Posts with neither form
  * leave `location` undefined (merge geocodes the kennel/region centroid).
  */
-const LOCATION_INLINE_RE = /^(?:📍\s*)?Start(?: Location)?:\s*(\S.*)/i;
-const LOCATION_HEADING_RE = /^(?:📍\s*)?Start(?: Location)?:?\s*$/i;
+const LOCATION_INLINE_RE = /^(?:📍\s*)?Start(?:ing)?(?: Location| Point)?:\s*(\S.*)/i;
+const LOCATION_HEADING_RE = /^(?:📍\s*)?Start(?:ing)?(?: Location| Point)?:?\s*$/i;
+/**
+ * `📍 Start at <venue>` / `📍 Start at` + venue on the next line (N+349, #3092).
+ * Only with the pin, so a prose line that happens to begin "Start at …" never
+ * counts as a label.
+ */
+const PIN_START_AT_RE = /^📍\s*Start(?:ing)? at(?:\s+(\S.*))?$/i;
+/** A label the blog's hard-wrap cut after "Starting" (`📍 Starting` / `Point: …`, N+351). */
+const WRAPPED_LABEL_HEAD_RE = /^(?:📍\s*)?Start(?:ing)?$/i;
+const WRAPPED_LABEL_TAIL_RE = /^(?:Point|Location)\b/i;
 
 /**
  * Conservative prose-location fallback (#1982). Recent posts bury the meeting
@@ -101,14 +110,31 @@ function cleanVenue(text: string): string | undefined {
   return venue;
 }
 
+/** Rejoin a venue label the hard-wrap split in two (`📍 Starting` + `Point: SQN 309`). */
+function joinWrappedLabels(lines: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const next = lines[i + 1];
+    if (next !== undefined && WRAPPED_LABEL_HEAD_RE.test(lines[i]) && WRAPPED_LABEL_TAIL_RE.test(next)) {
+      out.push(`${lines[i]} ${next}`);
+      i++;
+    } else {
+      out.push(lines[i]);
+    }
+  }
+  return out;
+}
+
 /**
- * Extract a clean venue: prefer a structured `Start`-labelled line (inline or
- * heading), then fall back to the conservative prose pattern (#1982). Returns
- * undefined when neither matches.
+ * Extract a clean venue: prefer a structured `Start`/`Starting Point`-labelled
+ * line (inline or heading, `📍 Start at`), then fall back to the conservative
+ * prose pattern (#1982). Returns undefined when neither matches.
  */
 function parseLocation(body: string): string | undefined {
-  const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+  const lines = joinWrappedLabels(body.split("\n").map((line) => line.trim()).filter(Boolean));
   for (let i = 0; i < lines.length; i++) {
+    const pinStartAt = PIN_START_AT_RE.exec(lines[i]);
+    if (pinStartAt) return cleanVenue(pinStartAt[1] ?? lines[i + 1] ?? "");
     const inline = LOCATION_INLINE_RE.exec(lines[i]);
     if (inline) return cleanVenue(inline[1]);
     if (LOCATION_HEADING_RE.test(lines[i]) && i + 1 < lines.length) {
@@ -170,13 +196,39 @@ export function parseBrasiliaPost(
   };
 }
 
+/** Lines a hard-wrapped heading may span. */
+const MAX_HEADING_LINES = 3;
+
+function quoteCount(text: string): number {
+  let count = 0;
+  for (const ch of text) if (ch === '"' || ch === "“" || ch === "”") count++;
+  return count;
+}
+
+/**
+ * The blog hard-wraps its HTML, so the heading's quoted theme can be cut
+ * (`Hash N+349 "Parque` / `Ecológico Hash"`) or start on the next line
+ * (`Hash N+347` / `"Jardim de Burle Marx Hash"`). Rejoin those lines (#3092).
+ */
+function joinWrappedHeading(lines: string[]): string {
+  let heading = lines[0] ?? "";
+  for (let i = 1; i < Math.min(lines.length, MAX_HEADING_LINES); i++) {
+    const quotes = quoteCount(heading);
+    const unclosed = quotes % 2 === 1;
+    const themeOnNextLine = quotes === 0 && quoteCount(lines[i].slice(0, 1)) === 1;
+    if (!unclosed && !themeOnNextLine) break;
+    heading = `${heading} ${lines[i]}`;
+  }
+  return heading;
+}
+
 /**
  * The run heading line is the source title (carries the quoted theme). Prefer
  * it; fall back to the Blogger post title if the heading is somehow malformed.
  * Length-guarded so a stray un-split body never becomes a runaway title.
  */
 function parseTitle(afterHeading: string, postTitle: string): string | undefined {
-  const headingLine = afterHeading.split("\n")[0].trim();
+  const headingLine = joinWrappedHeading(afterHeading.split("\n").map((line) => line.trim()).filter(Boolean));
   if (headingLine.includes("N+") && headingLine.length <= 120) return headingLine;
   const fallback = postTitle.trim();
   return fallback.length > 0 && fallback.length <= 120 ? fallback : undefined;
