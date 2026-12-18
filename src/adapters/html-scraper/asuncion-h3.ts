@@ -1,9 +1,10 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, PaginationOutcome } from "../types";
 import { hasAnyErrors } from "../types";
-import { stripHtmlTags, decodeEntities } from "../utils";
+import { stripHtmlTags, decodeEntities, filterEventsByWindow, extractHashRunNumber } from "../utils";
 import { extractHares } from "../hare-extraction";
 import { safeFetch } from "../safe-fetch";
+import { fetchWordPressComPage } from "../wordpress-api";
 import { isValidCoords } from "@/lib/geo";
 
 /**
@@ -22,16 +23,25 @@ import { isValidCoords } from "@/lib/geo";
  * Start coordinates come from the embedded Google Maps iframe (`pb=…!2d<lng>!3d<lat>`,
  * URL-encoded), which the shared extractCoordsFromMapsUrl does not parse.
  *
- * This adapter is future-only (emits date >= today); the 120-run archive
- * (#1 2021-12 → #120 2026-05) is loaded once via
- * scripts/backfill-asu-h3-history.ts, so the recurring scrape stays forward-looking.
+ * The kennel announces the NEXT run only on its homepage (the static front page,
+ * in the block under `<a name="NextRun">`). A "Run #N" post usually goes up a few
+ * days AFTER the run (#131 ran 10 Oct 2026, posted 14 Oct), so the scrape reads
+ * both: posts within the scrape window, past included, plus the homepage block.
+ * The 120-run archive (#1 2021-12 → #120 2026-05) was loaded once via
+ * scripts/backfill-asu-h3-history.ts.
  */
 
-const WPCOM_API = "https://public-api.wordpress.com/wp/v2/sites/asuncionh3.wordpress.com";
+const SITE_DOMAIN = "asuncionh3.wordpress.com";
+const WPCOM_API = `https://public-api.wordpress.com/wp/v2/sites/${SITE_DOMAIN}`;
 const KENNEL_TAG = "asu-h3";
-const KENNEL_TIMEZONE = "America/Asuncion";
 const PER_PAGE = 100; // WordPress.com REST max
-const MAX_PAGES = 3; // 3 × 100 = 300 posts; the blog currently holds 120 (page 3 → HTTP 400)
+const MAX_PAGES = 3; // 3 × 100 = 300 posts; the blog held 138 in Dec 2026
+const DEFAULT_DAYS = 365;
+// Slug of the static front page ("Home", page 27). Its NextRun block is the
+// only place the upcoming run is announced.
+const HOME_PAGE_SLUG = "about";
+const NEXT_RUN_URL = `https://${SITE_DOMAIN}/#NextRun`;
+const NEXT_RUN_ANCHOR = 'name="NextRun"';
 
 // "Run #120", "Run 120". \D{0,3} (not \s*#?\s*) avoids the whitespace-bracketed
 // quantifier shape SonarCloud flags as ReDoS (S5852). \d+ keeps pre-#100 runs.
@@ -44,6 +54,8 @@ const DMY_RE = /\b(\d{1,2})\s+([A-Za-zÀ-ÿ]{3,12})\s+(\d{4})\b/;
 // [^\n\d]{0,8} keeps the match on one logical token without crossing to the next time.
 const START_TIME_RE = /(\d{1,2}):(\d{2})[^\n\d]{0,8}(?:start|inicio)/i;
 const ANY_TIME_RE = /(\d{1,2}):(\d{2})/;
+// "??:00 meet for a ??:00 start of trail" — an announcement whose time is not set yet.
+const UNSET_TIME_RE = /\?\?:\d\d/;
 // Per-line field labels (English column wins by document order). Bounded middles
 // (no unbounded quantifier next to ":") keep these out of the ReDoS heuristics.
 // Hares are extracted via the shared extractHares helper (covers Hare:/Hares:/
@@ -136,6 +148,9 @@ export function parseStartTime(text: string): string | undefined {
   const region = text.slice(0, 600); // header block — avoids body prose times
   const start = START_TIME_RE.exec(region);
   if (start) return padTime(start[1], start[2]);
+  // A "??:00" start means the hares haven't set the time; don't fall back to
+  // some other time further down the announcement.
+  if (UNSET_TIME_RE.test(region)) return undefined;
   const any = ANY_TIME_RE.exec(region);
   return any ? padTime(any[1], any[2]) : undefined;
 }
@@ -166,15 +181,19 @@ export function extractStartCoords(html: string): { lat: number; lng: number } |
   return isValidCoords(lat, lng) ? { lat, lng } : undefined;
 }
 
-/** A "Run #N" post → one event, or null if no parseable in-body date. */
-export function postToEvent(post: WPComPost): RawEventData | null {
+/**
+ * A "Run #N" post → one event, or null if no parseable in-body date. The homepage
+ * block passes the same shape. A start still "TBD." is passed on as is: merge's
+ * sanitizeLocation drops it, which also clears a venue the hares took back.
+ */
+export function postToEvent(post: Pick<WPComPost, "title" | "content" | "link">): RawEventData | null {
   const text = flatten(post.content.rendered);
   const date = parseRunDate(text);
   if (!date) return null;
 
   const lines = text.split("\n");
-  // isRunPost (RUN_TITLE_RE) has already matched the title before postToEvent runs,
-  // so runFromTitle always resolves the "Run #N" number.
+  // Posts reach here only once isRunPost (RUN_TITLE_RE) has matched their title.
+  // The homepage block passes "Run #N" built from its heading, or "" without one.
   const runNumber = runFromTitle(post.title.rendered);
   const coords = extractStartCoords(post.content.rendered);
 
@@ -222,8 +241,8 @@ async function fetchPostsPage(page: number): Promise<PageResult> {
   try {
     const resp = await safeFetch(url, {
       headers: { "User-Agent": "HashTracks-Scraper", Accept: "application/json" },
-      // Direct-fetch path has no default timeout (only the residential-proxy
-      // branch does), so bound it explicitly or a hung connection blocks the scrape.
+      // Tighter than safeFetch's 45 s default: a full page is ~1.4 MB and
+      // normally arrives in about 3 s.
       signal: AbortSignal.timeout(30_000),
     });
     if (resp.status === 400 || resp.status === 404) return { kind: "end" };
@@ -247,11 +266,11 @@ function isRunPost(post: WPComPost): boolean {
 }
 
 /**
- * Fetch EVERY run post (all pages, not future-filtered), reusing the same
+ * Fetch EVERY run post (all pages, not window-filtered), reusing the same
  * pagination + run-filter as the recurring scrape so the WordPress.com request
  * params (per_page, _fields, the category-1 rule) have one source of truth.
  * Used by the one-shot history generator; the recurring fetch() below keeps its
- * own future-only loop with diagnostics.
+ * own loop with diagnostics.
  *
  * **Throws on a non-clean stop** (HTTP error, or a 400/404 on page 1 = site/API
  * unavailable) so a transient failure can't make the generator overwrite the
@@ -275,67 +294,164 @@ export async function fetchAllRunPosts(maxPages = MAX_PAGES + 2): Promise<WPComP
   return all;
 }
 
-/** Parse a page of posts into future-dated run events (the archive is backfilled separately). */
-function parseFuturePosts(posts: WPComPost[], today: string): RawEventData[] {
+/** Parse a page of posts into run events (the caller applies the date window). */
+function parseRunPosts(posts: WPComPost[]): RawEventData[] {
   const events: RawEventData[] = [];
   for (const post of posts) {
     if (!isRunPost(post)) continue;
     const event = postToEvent(post);
-    if (event && event.date >= today) events.push(event);
+    if (event) events.push(event);
   }
   return events;
+}
+
+type NextRunRead =
+  | { kind: "event"; event: RawEventData }
+  /** The block is there but carries no date yet: a normal state between runs. */
+  | { kind: "no-date" }
+  /** The homepage fetch failed ("fetch"), or its anchor or closing <hr> is gone ("parse"). */
+  | { kind: "error"; stage: "fetch" | "parse"; message: string; status?: number };
+
+/**
+ * Parse the homepage's "Next Run" block: everything from `<a name="NextRun">`
+ * up to the next `<hr>`. The block keeps the "Start Location" section (where the
+ * map embed goes once the start is known) and stops before "Upcoming Hashes",
+ * whose dated South American events must not be read as the run's date. The
+ * block has the same bilingual layout as a post, so postToEvent parses it.
+ */
+export function parseNextRunBlock(pageHtml: string): NextRunRead {
+  const anchor = pageHtml.indexOf(NEXT_RUN_ANCHOR);
+  if (anchor === -1) {
+    return { kind: "error", stage: "parse", message: "Asunción homepage has no NextRun anchor (layout changed?)" };
+  }
+  const blockStart = pageHtml.indexOf(">", anchor) + 1;
+  const blockEnd = pageHtml.indexOf("<hr", blockStart);
+  if (blockEnd === -1) {
+    return { kind: "error", stage: "parse", message: "Asunción homepage NextRun block has no closing <hr> (layout changed?)" };
+  }
+  const block = pageHtml.slice(blockStart, blockEnd);
+  // The heading reads "Run & Walk #139"; the run's post will be titled "Run #139".
+  const runNumber = extractHashRunNumber(flatten(block).split("\n").find((line) => line.trim() !== ""));
+  const event = postToEvent({
+    link: NEXT_RUN_URL,
+    // The post's title, so the title stays put when the post appears.
+    title: { rendered: runNumber ? `Run #${runNumber}` : "" },
+    content: { rendered: block },
+  });
+  return event ? { kind: "event", event } : { kind: "no-date" };
+}
+
+async function readNextRun(): Promise<NextRunRead> {
+  const { page, error } = await fetchWordPressComPage(SITE_DOMAIN, HOME_PAGE_SLUG);
+  if (!page) {
+    const message = `Asunción homepage fetch failed: ${error?.message ?? "no page"}`;
+    return { kind: "error", stage: "fetch", message, status: error?.status };
+  }
+  return parseNextRunBlock(page.content);
+}
+
+/** The homepage block describes a run some post already lists. */
+function listedInPosts(events: RawEventData[], next: RawEventData): boolean {
+  return events.some((e) =>
+    next.runNumber == null ? e.date === next.date : e.runNumber === next.runNumber,
+  );
+}
+
+/**
+ * Add the homepage's run to `events` unless a post already lists it (the post
+ * has its own URL; keep that row) or it falls outside the window. Returns the
+ * outcome for diagnosticContext.nextRun.
+ */
+function placeNextRun(next: RawEventData, events: RawEventData[], days: number): string {
+  if (listedInPosts(events, next)) return "listed-in-post";
+  if (filterEventsByWindow([next], days).length === 0) return "outside-window";
+  events.push(next);
+  return "added";
+}
+
+interface PostPagesRead {
+  events: RawEventData[];
+  /** null = every page read. Anything else marks a truncated scrape, which suppresses reconcile in scrape.ts. */
+  stopReason: string | null;
+  /** The page fetch that ended the read early. */
+  failure?: { url: string; status?: number; message: string };
+}
+
+/** Read the run posts page by page, parsed but not yet window-filtered. */
+async function readPostPages(): Promise<PostPagesRead> {
+  const events: RawEventData[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const result = await fetchPostsPage(page);
+    if (result.kind === "end") {
+      // WordPress.com returns 400/404 only for a page beyond the last, so this
+      // is a clean end — EXCEPT on page 1, where it means the site/API is gone
+      // or changed. Flag that as truncation so reconcile.ts doesn't read the
+      // empty scrape as authoritative and cancel upcoming events (a healthy
+      // "0 upcoming" scrape still returns posts on page 1, leaving this null).
+      if (page > 1) break;
+      const message = "WordPress.com API returned 400/404 for page 1 (site/API unavailable)";
+      return { events, stopReason: "first-page-unavailable", failure: { url: `${WPCOM_API}/posts?page=1`, message } };
+    }
+    if (result.kind === "error") {
+      const { url, status, message } = result;
+      return { events, stopReason: result.stopReason, failure: { url, status, message } };
+    }
+    const { posts } = result;
+    if (!Array.isArray(posts) || posts.length === 0) break; // empty page — clean end
+    events.push(...parseRunPosts(posts));
+    if (posts.length < PER_PAGE) break; // partial last page — clean end
+    if (page === MAX_PAGES) return { events, stopReason: "max-pages-hit" }; // full page left unfetched
+  }
+  return { events, stopReason: null };
 }
 
 export class AsuncionH3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
-  async fetch(_source: Source, _options?: { days?: number }): Promise<ScrapeResult> {
-    const events: RawEventData[] = [];
+  async fetch(_source: Source, options?: { days?: number }): Promise<ScrapeResult> {
+    const fetchStart = Date.now();
+    // The homepage doesn't depend on the posts, so read it alongside them.
+    const nextRunRead = readNextRun().catch(
+      (err): NextRunRead => ({ kind: "error", stage: "parse", message: `Asunción homepage parse failed: ${err}` }),
+    );
+    const postPages = await readPostPages();
+
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-    let kennelPageFetchErrors = 0;
-    // null = complete scrape (reconciliation may run). A non-null string marks a
-    // truncated scrape and suppresses stale-event reconciliation in scrape.ts.
-    let kennelPagesStopReason: string | null = null;
-
-    const fetchStart = Date.now();
-    // ISO YYYY-MM-DD in kennel-local time — bounds the future-only filter.
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: KENNEL_TIMEZONE }).format(new Date());
-
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const result = await fetchPostsPage(page);
-      if (result.kind === "end") {
-        // WordPress.com returns 400/404 only for a page beyond the last, so this
-        // is a clean end — EXCEPT on page 1, where it means the site/API is gone
-        // or changed. Flag that as truncation so reconcile.ts doesn't read the
-        // empty scrape as authoritative and cancel upcoming events (a healthy
-        // "0 upcoming" scrape still returns posts on page 1, leaving this null).
-        if (page === 1) {
-          const message = "WordPress.com API returned 400/404 for page 1 (site/API unavailable)";
-          errors.push(message);
-          errorDetails.fetch ??= [];
-          errorDetails.fetch.push({ url: `${WPCOM_API}/posts?page=1`, message });
-          kennelPageFetchErrors++;
-          kennelPagesStopReason = "first-page-unavailable";
-        }
-        break;
-      }
-      if (result.kind === "error") {
-        errors.push(result.message);
-        errorDetails.fetch ??= [];
-        errorDetails.fetch.push({ url: result.url, status: result.status, message: result.message });
-        kennelPageFetchErrors++;
-        kennelPagesStopReason = result.stopReason;
-        break;
-      }
-      const { posts } = result;
-      if (!Array.isArray(posts) || posts.length === 0) break; // empty page — clean end
-      events.push(...parseFuturePosts(posts, today));
-      if (posts.length < PER_PAGE) break; // partial last page — clean end
-      if (page === MAX_PAGES) kennelPagesStopReason = "max-pages-hit"; // full page left unfetched
+    if (postPages.failure) {
+      errors.push(postPages.failure.message);
+      errorDetails.fetch = [postPages.failure];
     }
 
-    const pagination: PaginationOutcome = { kennelPageFetchErrors, kennelPagesStopReason };
+    // Past runs inside the window are emitted too: their posts usually go up
+    // after the run. The source's upcomingOnly keeps reconcile off the past.
+    const days = options?.days ?? DEFAULT_DAYS;
+    const events = filterEventsByWindow(postPages.events, days);
+
+    // The upcoming run lives only on the homepage. A failed fetch or a changed
+    // layout goes into errors[], so reconcile skips this scrape instead of
+    // reading a missing announcement as a cancelled run.
+    const next = await nextRunRead;
+    let nextRun: string;
+    if (next.kind === "event") {
+      nextRun = placeNextRun(next.event, events, days);
+    } else if (next.kind === "no-date") {
+      nextRun = "no-date";
+    } else if (next.stage === "fetch") {
+      nextRun = "fetch-failed";
+      errors.push(next.message);
+      errorDetails.fetch ??= [];
+      errorDetails.fetch.push({ url: NEXT_RUN_URL, status: next.status, message: next.message });
+    } else {
+      nextRun = "layout-changed";
+      errors.push(next.message);
+      errorDetails.parse = [{ row: 0, section: "homepage-next-run", error: next.message }];
+    }
+
+    const pagination: PaginationOutcome = {
+      kennelPageFetchErrors: postPages.failure ? 1 : 0,
+      kennelPagesStopReason: postPages.stopReason,
+    };
 
     return {
       events,
@@ -345,6 +461,7 @@ export class AsuncionH3Adapter implements SourceAdapter {
       diagnosticContext: {
         fetchMethod: "wordpress-com-api",
         eventsParsed: events.length,
+        nextRun,
         ...pagination,
         fetchDurationMs: Date.now() - fetchStart,
       },

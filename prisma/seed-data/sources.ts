@@ -9311,10 +9311,12 @@ export const SOURCES = [
       trustLevel: 6,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      // Future-only adapter; the 120-run archive loads via the one-shot
+      // The adapter reads run posts inside scrapeDays (posts usually go up
+      // after the run) plus the homepage's NextRun block, the only place the
+      // upcoming run is announced. The 120-run archive loaded via the one-shot
       // scripts/backfill-asu-h3-history.ts insert. upcomingOnly restricts
       // reconciliation to future dates so past events are never false-cancelled
-      // when they age off the blog's first page (reconcile.ts timeMin guard).
+      // when they age out of the window (reconcile.ts timeMin guard).
       config: { upcomingOnly: true },
       kennelCodes: ["asu-h3"],
     },
