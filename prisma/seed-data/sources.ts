@@ -7627,7 +7627,8 @@ export const SOURCES = [
       url: "http://www.chiangmaihhh.com/cgh3-hareline/",
       type: "HTML_SCRAPER" as const,
       // Paused Dec 2026: the old page redirects to chiangmaih3.com, which has
-      // no CGH3 hareline. The chiangmaih3@gmail.com calendar lists CGH3 runs.
+      // no CGH3 hareline. Replaced by "Chiang Mai Hash Google Calendar"
+      // (replacedById set in the migration).
       enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -7644,7 +7645,7 @@ export const SOURCES = [
       type: "HTML_SCRAPER" as const,
       // Paused Dec 2026: the old page redirects to chiangmaih3.com, which has
       // no CH4 hareline (its CH4 menu links a finance spreadsheet). The
-      // chiangmaih3@gmail.com calendar lists CH4 runs.
+      // "Chiang Mai Hash Google Calendar" replaces it (replacedById set in the migration).
       enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -7677,6 +7678,46 @@ export const SOURCES = [
         // Fetch drops past runs; reconcile must not cancel them (Nov 2026 sweep).
         upcomingOnly: true, harelineKey: "cbh3" },
       kennelCodes: ["cbh3-cm"],
+    },
+    // --- Chiang Mai Hash Google Calendar (CH4 + CGH3) ---
+    {
+      // The kennels' shared calendar, embedded on the chiangmaih3.com home page.
+      // It replaces the CH4 and CGH3 harelines above, which the new site dropped.
+      // It lists CH3, CSH3, CBH3, CDH3 and CFMH3 too: CH3, CSH3 and CBH3 have their
+      // own hareline sources, and CDH3 and CFMH3 are not in HashTracks, so only CH4
+      // and CGH3 are routed and everything else is dropped (strictKennelRouting).
+      // Titles: "CH4 Run #1137 Hare:Wanksgiving", "CGH3 Run #266 - Cartoon",
+      // "Thursday 5th Nov - CH4 Run # 1129 - Pussy Whisperer & Tequila Slammer".
+      name: "Chiang Mai Hash Google Calendar",
+      url: "chiangmaih3@gmail.com",
+      type: "GOOGLE_CALENDAR" as const,
+      trustLevel: 7,
+      scrapeFreq: "daily",
+      scrapeDays: 365,
+      config: {
+        kennelPatterns: [
+          [String.raw`\bCH4\b`, "ch4-cm"],
+          [String.raw`\bCGH3\b`, "cgh3"],
+        ],
+        strictKennelRouting: true,
+        timezone: "Asia/Bangkok",
+        // "#18XX" / "# 16XX": runs pencilled in before they get a number.
+        // "CH4 - NEW YEARS EVE - NO RUN" (all-day today, so dropped anyway).
+        skipPatterns: [String.raw`#\s*\d*X{2,}\b`, String.raw`\bNO\s+RUN\b`],
+        titleHarePattern: [
+          String.raw`\bHares?\s*:\s*(\S.*)$`,
+          // "- <hares>" after the run number, unless it names a theme instead.
+          String.raw`\bRun\s*#\s*\d+\s*-\s*((?!.*\b(?:out\s*station|birthday|run|hash|crawl|party|christmas|new\s+year)\b)\S.*)$`,
+        ],
+        // The description repeats the hare ("Hare: Wanksgiving"): drop it from the title anyway.
+        alwaysStripTitleHareSpan: true,
+        // Keep only a theme ("ABB Birthday Run"); a bare "CH4 Run #1137" becomes
+        // empty and merge writes "Chiang Mai Happy H3 Trail #1137".
+        titleStripPatterns: [String.raw`^.*?\b(?:CH4|CGH3)\b\s*(?:Run\s*#\s*\d+)?\s*-?\s*`],
+        // The description's first line is a date ("Thursday 24th Dec"), not a title.
+        summaryIsCanonicalTitle: true,
+      },
+      kennelCodes: ["ch4-cm", "cgh3"],
     },
     // --- Pattaya H3 Hareline ---
     {
