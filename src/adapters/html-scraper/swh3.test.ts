@@ -52,6 +52,21 @@ describe("foldSameRunPosts (#3523)", () => {
     expect(foldSameRunPosts([trail, next])).toEqual([trail, next]);
   });
 
+  it("leaves two unnumbered posts on one date alone", () => {
+    const a = { ...trail, runNumber: undefined };
+    const b = { ...party, runNumber: undefined };
+    expect(foldSameRunPosts([a, b])).toEqual([a, b]);
+  });
+
+  it("with no hares or start time on either post, keeps the first by URL and notes the other's place", () => {
+    const a = { ...trail, hares: undefined, startTime: undefined };
+    const b = { ...party, startTime: undefined };
+    const [out] = foldSameRunPosts([b, a]);
+    // "…dec-11/" sorts before "…dec-12/", so the party post's URL wins the tie.
+    expect(out.sourceUrl).toBe(party.sourceUrl);
+    expect(out.description).toBe(`Also posted for this date: at ${trail.location}`);
+  });
+
   it("without hares on either post, keeps the earlier start", () => {
     const early = { ...trail, hares: undefined, description: "Theme" };
     const [out] = foldSameRunPosts([party, early]);
