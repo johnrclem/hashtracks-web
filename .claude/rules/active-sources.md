@@ -938,7 +938,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Chiang Mai CH3 Hareline** -> HTML_SCRAPER -> ch3-cm
 - **Chiang Mai CSH3 Hareline** -> HTML_SCRAPER -> csh3
 - **Chiang Mai CBH3 Hareline** -> HTML_SCRAPER -> cbh3-cm
-- **Chiang Mai Hash Google Calendar** -> GOOGLE_CALENDAR -> ch4-cm, cgh3
+- **Chiang Mai Hash Google Calendar** -> GOOGLE_CALENDAR -> ch4-cm, cgh3, cdh3-cm, cfmh3-cm
 - **Chiang Mai Hash Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> ch3-cm, ch4-cm, csh3, cbh3-cm
 
 ### Chiang Rai (1)

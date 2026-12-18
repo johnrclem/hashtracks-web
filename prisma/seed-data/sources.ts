@@ -7709,13 +7709,13 @@ export const SOURCES = [
         upcomingOnly: true, harelineKey: "cbh3" },
       kennelCodes: ["cbh3-cm"],
     },
-    // --- Chiang Mai Hash Google Calendar (CH4 + CGH3) ---
+    // --- Chiang Mai Hash Google Calendar (CH4, CGH3, CDH3, CFMH3) ---
     {
       // The kennels' shared calendar, embedded on the chiangmaih3.com home page.
       // It replaces the CH4 and CGH3 harelines above, which the new site dropped.
-      // It lists CH3, CSH3, CBH3, CDH3 and CFMH3 too: CH3, CSH3 and CBH3 have their
-      // own hareline sources, and CDH3 and CFMH3 are not in HashTracks, so only CH4
-      // and CGH3 are routed and everything else is dropped (strictKennelRouting).
+      // It lists CH3, CSH3 and CBH3 too, which have their own hareline sources, so
+      // only CH4, CGH3, CDH3 and CFMH3 are routed and everything else is dropped
+      // (strictKennelRouting).
       // Titles: "CH4 Run #1137 Hare:Wanksgiving", "CGH3 Run #266 - Cartoon",
       // "Thursday 5th Nov - CH4 Run # 1129 - Pussy Whisperer & Tequila Slammer".
       name: "Chiang Mai Hash Google Calendar",
@@ -7728,6 +7728,8 @@ export const SOURCES = [
         kennelPatterns: [
           [String.raw`\bCH4\b`, "ch4-cm"],
           [String.raw`\bCGH3\b`, "cgh3"],
+          [String.raw`\bCDH3\b`, "cdh3-cm"],
+          [String.raw`\bCFMH3\b`, "cfmh3-cm"],
         ],
         strictKennelRouting: true,
         timezone: "Asia/Bangkok",
@@ -7738,16 +7740,18 @@ export const SOURCES = [
           String.raw`\bHares?\s*:\s*(\S.*)$`,
           // "- <hares>" after the run number, unless it names a theme instead.
           String.raw`\bRun\s*#\s*\d+\s*-\s*((?!.*\b(?:out\s*station|birthday|run|hash|crawl|party|christmas|new\s+year)\b)\S.*)$`,
+          // CFMH3: "Run #12 Hare HRA", "Run #11 Wanksgiving and Thalidoskid".
+          String.raw`\bRun\s*#\s*\d+\s+(?:Hares?\s+)?((?!.*\b(?:out\s*station|birthday|run|hash|crawl|party|christmas|new\s+year)\b)[A-Z].*)$`,
         ],
         // The description repeats the hare ("Hare: Wanksgiving"): drop it from the title anyway.
         alwaysStripTitleHareSpan: true,
         // Keep only a theme ("ABB Birthday Run"); a bare "CH4 Run #1137" becomes
         // empty and merge writes "Chiang Mai Happy H3 Trail #1137".
-        titleStripPatterns: [String.raw`^.*?\b(?:CH4|CGH3)\b\s*(?:Run\s*#\s*\d+)?\s*-?\s*`],
+        titleStripPatterns: [String.raw`^.*?\b(?:CH4|CGH3|CDH3|CFMH3)\b\s*-?\s*(?:Run\s*#\s*\d+)?\s*-?\s*`],
         // The description's first line is a date ("Thursday 24th Dec"), not a title.
         summaryIsCanonicalTitle: true,
       },
-      kennelCodes: ["ch4-cm", "cgh3"],
+      kennelCodes: ["ch4-cm", "cgh3", "cdh3-cm", "cfmh3-cm"],
     },
     // --- Pattaya H3 Hareline ---
     {
