@@ -26,7 +26,7 @@ import {
 import { OPS_MARKER_PREFIX } from "@/lib/automation-registry";
 import { AUDIT_FIX_BRANCH_PREFIX } from "@/lib/agent-pr-labels";
 import { APPROVAL_LABEL, ownerGithubLogin } from "@/lib/backfill/approval-stamp";
-import { median as medianOf } from "@/lib/backfill/canonical";
+import { isoDay, median as medianOf } from "@/lib/backfill/canonical";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 import type { Prisma } from "@/generated/prisma/client";
 import { getTodayUtcNoon } from "@/lib/date";
@@ -567,15 +567,13 @@ export async function soft404Measure(fetchImpl: typeof fetch = fetch): Promise<V
 const GSC_IDS = ["o1_sitemap_read", "o1_hubs_indexed", "o1_impressions_28d"];
 const SITEMAP_FRESH_DAYS = 7;
 
-const ymdOf = (d: Date) => d.toISOString().slice(0, 10);
-
-/** Read by Google within {@link SITEMAP_FRESH_DAYS}, with no errors. */
-function readCleanly(s: SitemapStatus, now: Date): boolean {
-  return s.lastDownloaded !== null && now.getTime() - s.lastDownloaded.getTime() <= SITEMAP_FRESH_DAYS * DAY_MS && s.errors === 0;
+/** Submitted and read by Google within {@link SITEMAP_FRESH_DAYS}, with no errors. */
+function readCleanly(s: SitemapStatus | undefined, now: Date): s is SitemapStatus & { lastDownloaded: Date } {
+  return !!s?.lastDownloaded && now.getTime() - s.lastDownloaded.getTime() <= SITEMAP_FRESH_DAYS * DAY_MS && s.errors === 0;
 }
 
 function sitemapState(s: SitemapStatus): string {
-  const read = s.lastDownloaded ? `read ${ymdOf(s.lastDownloaded)}` : "never read";
+  const read = s.lastDownloaded ? `read ${isoDay(s.lastDownloaded)}` : "never read";
   return `${read}, ${s.errors} errors, ${s.warnings} warnings${s.isPending ? ", pending" : ""}`;
 }
 
@@ -591,21 +589,21 @@ export function sitemapReadValue(sitemaps: SitemapStatus[], now: Date): MeasureV
   const sections = SITEMAP_SECTIONS.map((section) => ({ section, status: find(sitemapSectionPath(section)) }));
   if (!index && sections.every((s) => !s.status)) return { value: 0, display: "no sitemap submitted" };
 
-  if (index && readCleanly(index, now)) {
+  if (readCleanly(index, now)) {
     return { value: 1, display: `yes: ${sitemapState(index)}`, note: `${index.path}; ${index.submitted} URLs submitted` };
   }
   const indexState = index ? `index ${sitemapState(index)}` : "index not submitted";
-  const unread = sections.filter((s) => !s.status || !readCleanly(s.status, now)).map((s) => s.section);
+  const unread = sections.filter((s) => !readCleanly(s.status, now)).map((s) => s.section);
   if (unread.length > 0) {
     return { value: 0, display: `no: ${indexState}; sections not read cleanly: ${unread.join(", ")}` };
   }
-  const read = sections.flatMap((s) => (s.status ? [s.status] : []));
-  const oldest = new Date(Math.min(...read.map((s) => s.lastDownloaded?.getTime() ?? 0)));
+  const read = sections.map((s) => s.status).filter((s) => readCleanly(s, now));
+  const oldest = new Date(Math.min(...read.map((s) => s.lastDownloaded.getTime())));
   const warnings = read.reduce((n, s) => n + s.warnings, 0);
   return {
     value: 1,
-    display: `yes: all ${read.length} section sitemaps read since ${ymdOf(oldest)}, 0 errors, ${warnings} warnings`,
-    note: `${indexState}; ${read.reduce((n, s) => n + s.submitted, 0)} URLs submitted`,
+    display: `yes: all ${read.length} section sitemaps read since ${isoDay(oldest)}, 0 errors, ${warnings} warnings; ${indexState}`,
+    note: `${read.reduce((n, s) => n + s.submitted, 0)} URLs submitted`,
   };
 }
 
@@ -620,7 +618,7 @@ export async function gscMeasures({ client: gsc, error }: GscSetup, now: Date, f
   const [sitemap, impressions, coverage] = await Promise.all([
     guarded(["o1_sitemap_read"], async () => ({ o1_sitemap_read: sitemapReadValue(await gsc.listSitemaps(), now) })),
     guarded(["o1_impressions_28d"], async () => {
-      const t = await gsc.searchTotals(ymdOf(new Date(now.getTime() - 28 * DAY_MS)), ymdOf(new Date(now.getTime() - DAY_MS)));
+      const t = await gsc.searchTotals(isoDay(new Date(now.getTime() - 28 * DAY_MS)), isoDay(new Date(now.getTime() - DAY_MS)));
       return { o1_impressions_28d: { value: t.impressions, note: `${t.clicks} clicks` } };
     }),
     guarded(["o1_hubs_indexed"], async () => {

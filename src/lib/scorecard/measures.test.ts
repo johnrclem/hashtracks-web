@@ -137,13 +137,13 @@ describe("sitemapReadValue (O1)", () => {
   it("passes when the index is stuck at \"Couldn't fetch\" but every section sitemap was read", () => {
     expect(sitemapReadValue([stuckIndex, ...sections({ kennels: { lastDownloaded: ago(100) } })], NOW)).toEqual({
       value: 1,
-      display: "yes: all 4 section sitemaps read since 2026-11-26, 0 errors, 0 warnings",
-      note: "index never read, 0 errors, 0 warnings, pending; 400 URLs submitted",
+      display: "yes: all 4 section sitemaps read since 2026-11-26, 0 errors, 0 warnings; index never read, 0 errors, 0 warnings, pending",
+      note: "400 URLs submitted",
     });
   });
 
   it("passes on the sections when the index was never submitted", () => {
-    expect(sitemapReadValue(sections(), NOW)).toMatchObject({ value: 1, note: "index not submitted; 400 URLs submitted" });
+    expect(sitemapReadValue(sections(), NOW)).toMatchObject({ value: 1, display: expect.stringMatching(/; index not submitted$/) });
   });
 
   it("fails while any section is missing, stale or has errors, naming them", () => {

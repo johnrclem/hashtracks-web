@@ -53,8 +53,12 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
 - **O7 dark-kennel dispositions and moves to live:** WS5's `docs/ops/dark-kennels-2026-11.md`.
 - **O9 handoff → live median:** pair merged `onboarding-handoff` PRs with the `onboarding-impl` PR
   for the same kennel.
-- **O1 (GSC) and O10 (Sentry):** only until the owner adds `GSC_SERVICE_ACCOUNT_JSON` (A7) and
-  `SENTRY_READ_TOKEN` (A8); read them in Search Console and Sentry meanwhile.
+- **O1 (GSC) and O10 (Sentry):** automated since 18 Dec 2026 (`GSC_SERVICE_ACCOUNT_JSON`, A7;
+  `SENTRY_READ_TOKEN`, A8). Read a row in Search Console or Sentry only when it says "not available".
+  The sitemap row passes when the `/sitemap.xml` index, or else every section sitemap
+  (`/sitemap-{static,kennels,regions,events}.xml`, each submitted as its own entry), was read in the
+  last 7 days with no errors: Search Console has left the index entry at "Couldn't fetch" since 27 Nov
+  while it reads the sections, so that status alone is not a failure.
 - **O10 scrape-route DB queries per trace** (target ≤30): always by hand, even with A8. In Sentry,
   take the last 7 days of `/api/cron/scrape/[sourceId]` transactions, count the `span.op:db` spans
   in each and report the median (with mean and p90). Traces are sampled whole at 10%, so the
