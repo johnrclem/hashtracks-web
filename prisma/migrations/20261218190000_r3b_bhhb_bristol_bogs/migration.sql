@@ -21,7 +21,7 @@ WHERE id = 'cmnw2rdur0039sxhntvw30mdb' AND name = 'Bangkok Bikers Website'
   AND NOT ("config" ? 'defaultStartTime');
 
 UPDATE "Source"
-SET "config" = "config" || '{"startTimeFromLocation": true, "cancelledIfMatches": ["^no\\s+(?:hash|run)\\b"]}'::jsonb,
+SET "config" = COALESCE("config", '{}'::jsonb) || '{"startTimeFromLocation": true, "cancelledIfMatches": ["^no\\s+(?:hash|run)\\b"]}'::jsonb,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmn3teki1000vdqm9z45mzezp' AND name = 'West of England Hash Run List'
   AND NOT ("config" ? 'startTimeFromLocation');

@@ -83,7 +83,9 @@ export function startTimeFromLocationText(text: string | undefined): string | un
   const m = text ? LOCATION_START_RE.exec(text) : null;
   if (!m) return undefined;
   if (/^(noon|midday)$/i.test(m[1])) return "12:00";
-  return parse12HourTime(m[1].replace(".", ":"));
+  // "7.30pm" → "7:30pm"; "7 p.m." → "7:00 pm" (parse12HourTime needs the minutes).
+  const time = m[1].replace(/(\d)\.(\d)/, "$1:$2").replaceAll(".", "");
+  return parse12HourTime(time.includes(":") ? time : time.replace(/^(\d+)/, "$1:00"));
 }
 
 /** Patterns compiled once per fetch; parseEventRow compiles them itself when called alone (tests). */

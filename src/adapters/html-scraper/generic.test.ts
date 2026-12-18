@@ -807,6 +807,7 @@ describe("GenericHtmlAdapter run-list options (BOGS, Bristol)", () => {
     expect(startTimeFromLocationText("The BH3 Christmas Party Hash! Noon start at The Knights Templar. Central Bristol route.")).toBe("12:00");
     expect(startTimeFromLocationText("7:00pm start — Short hash at 7:00pm")).toBe("19:00");
     expect(startTimeFromLocationText("Meet 7.30 pm start prompt")).toBe("19:30");
+    expect(startTimeFromLocationText("7 p.m. start at the pub")).toBe("19:00");
     expect(startTimeFromLocationText("The Angel Inn, Long Ashton, BS41 9LT")).toBeUndefined();
     expect(startTimeFromLocationText("Starts at 7pm, back by 9pm")).toBeUndefined();
   });
