@@ -3775,7 +3775,10 @@ export const SOURCES = [
       // forcing the sheet through the merge enrich branch (fill-NULL-only) — so a
       // stale `haresText` (the col-3 "Thursday" left by a pre-#2130 mapping) could
       // never be overwritten by the sheet's real col-4 hares.
-      trustLevel: 7,
+      // #3636: trust 8 (like SeaMon's sheet). At 7 the calendar's "PSH3 #? (NAGPU)"
+      // placeholders, scraped later, blanked the sheet's run numbers and put the theme
+      // in as hares. The calendar still fills the venue and time the sheet lacks.
+      trustLevel: 8,
       scrapeFreq: "daily",
       scrapeDays: 365,
       config: {
