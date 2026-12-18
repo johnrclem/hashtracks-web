@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
-import { buildDateWindow, extractHashRunNumber, normalizeDescriptionKey } from "../utils";
+import { buildDateWindow, extractHashRunNumber, isPlaceholder, normalizeDescriptionKey } from "../utils";
 import { fetchTribeEvents, type TribeEvent } from "../tribe-events";
 import { extractHares } from "../hare-extraction";
 
@@ -32,7 +32,9 @@ export interface TribeEventsConfig {
   defaultStartTime?: string;
   /**
    * Map Tribe "organizers" to `hares` (comma-joined, sorted). Opt-in: only for
-   * sites that file the trail's hares as event organizers (Dayton H3).
+   * sites that file the trail's hares as event organizers (Worthy Winchester; Dayton H3).
+   * A description hares line still wins when it names more people and no
+   * placeholder (#3431; see `organizerOrDescriptionHares`).
    */
   haresFromOrganizers?: boolean;
   /**
@@ -139,8 +141,15 @@ function stripTrailingHares(title: string | undefined, hares: string | null | un
 /** A trailing doubt about the hares: "Piggy Front & Herr Flick (possibly)". */
 const HARE_QUALIFIER_RE = /\s*\((?:possibly|maybe|probably|tbc|tbd|\?)\)\s*$/i;
 
-/** A name slot that isn't a person yet: "TBC", "TBA", "?". */
-const PLACEHOLDER_HARE_RE = /^(?:tba|tbc|tbd|\?+|needed|hares? needed)$/i;
+/**
+ * Hares named in the description ("Your hares will be …", #3036), without a
+ * trailing "(possibly)". `null` (extractHares' "clear the hares") passes through.
+ */
+function descriptionHares(description: string | undefined): string | null | undefined {
+  if (!description) return undefined;
+  const hares = extractHares(description);
+  return typeof hares === "string" ? hares.replace(HARE_QUALIFIER_RE, "") : hares;
+}
 
 /** The names in a hares string: "TK and Hoi Sin" and "Hoi Sin & Noodle" each name 2. */
 function hareNames(hares: string): string[] {
@@ -152,24 +161,21 @@ function hareNames(hares: string): string[] {
  * that names more people wins (#3431 Worthy: organizer "TimeKeeper", description
  * "Hares: TK and Hoi Sin"); otherwise the organizers, then the description.
  */
-function organizerOrDescriptionHares(organizers: string[], description: string | undefined): string | undefined {
+function organizerOrDescriptionHares(organizers: string[], fromDescription: string | null | undefined): string | null | undefined {
   const fromOrganizers = organizers.join(", ");
-  const fromDescription = description ? extractHares(description)?.replace(HARE_QUALIFIER_RE, "") : undefined;
   if (!fromOrganizers) return fromDescription;
   if (!fromDescription) return fromOrganizers;
   // "Piggy Front & TBC" names no one the organizers don't, so it never wins.
   const names = hareNames(fromDescription);
-  if (names.some((name) => PLACEHOLDER_HARE_RE.test(name))) return fromOrganizers;
+  if (names.some(isPlaceholder)) return fromOrganizers;
   return names.length > hareNames(fromOrganizers).length ? fromDescription : fromOrganizers;
 }
 
 /** Map one normalized Tribe event to RawEventData under the source's config. */
 function toRawEvent(e: TribeEvent, config: TribeEventsConfig, sourceUrl: string): RawEventData {
   const split = config.titleVenueSegment ? splitRunTitle(e) : { title: e.title, location: e.location || e.venue };
-  // #3036: otherwise the hares named in the description ("Your hares will be …").
-  const hares = config.haresFromOrganizers
-    ? organizerOrDescriptionHares(e.organizers, e.description)
-    : e.description ? extractHares(e.description) : undefined;
+  const fromDescription = descriptionHares(e.description);
+  const hares = config.haresFromOrganizers ? organizerOrDescriptionHares(e.organizers, fromDescription) : fromDescription;
   let runNumber: number | undefined;
   if (config.runNumberFromRunTitle) runNumber = extractRunTitleNumber(e.title);
   else if (config.runNumberFromTitle) runNumber = extractHashRunNumber(e.title);
