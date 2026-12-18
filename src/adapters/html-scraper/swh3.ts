@@ -284,6 +284,39 @@ function processPost(
 }
 
 /**
+ * #3523: SWH3 sometimes publishes two posts with the same title for one run, the
+ * trail and a party ("SWH3 #1823, Saturday, Dec. 12" twice). HashTracks keeps one
+ * run per kennel and day, so whichever post merged last won and the trail's time,
+ * place and hares were lost. Keep one row per date and run number: the post that
+ * names hares (else the earliest start), with the other posts' time and place
+ * added to its description.
+ */
+export function foldSameRunPosts(events: RawEventData[]): RawEventData[] {
+  const groups = new Map<string, RawEventData[]>();
+  for (const ev of events) {
+    const key = `${ev.date}|${ev.runNumber ?? ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), ev]);
+  }
+  return [...groups.values()].map((group) => {
+    if (group.length === 1) return group[0];
+    const [main, ...others] = [...group].sort(
+      (a, b) =>
+        Number(!a.hares) - Number(!b.hares) ||
+        (a.startTime ?? "99:99").localeCompare(b.startTime ?? "99:99") ||
+        (a.sourceUrl ?? "").localeCompare(b.sourceUrl ?? ""),
+    );
+    const notes = others.flatMap((o) => {
+      const at = [o.startTime && `from ${o.startTime}`, o.location && `at ${o.location}`]
+        .filter(Boolean)
+        .join(" ");
+      return at ? [`Also posted for this date: ${at}`] : [];
+    });
+    if (notes.length === 0) return main;
+    return { ...main, description: [main.description, ...notes].filter(Boolean).join("\n") };
+  });
+}
+
+/**
  * SWH3 (Sir Walter Hash House Harriers) WordPress.com Adapter
  *
  * Fetches trail announcements from swh3.wordpress.com via the WordPress.com
@@ -351,9 +384,10 @@ export class SWH3Adapter implements SourceAdapter {
       const event = processPost(posts[i], i, errors, errorDetails);
       if (event) events.push(event);
     }
+    const folded = foldSameRunPosts(events);
 
     return {
-      events,
+      events: folded,
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
       diagnosticContext: {

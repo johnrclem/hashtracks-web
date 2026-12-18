@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { parseSWH3Title, parseSWH3Body, cleanTrailingPunct, SWH3Adapter, trimProseAfterZip } from "./swh3";
+import { parseSWH3Title, parseSWH3Body, cleanTrailingPunct, SWH3Adapter, trimProseAfterZip, foldSameRunPosts } from "./swh3";
 
 describe("trimProseAfterZip (#2680)", () => {
   it("drops directions/phone prose after the ZIP", () => {
@@ -24,6 +24,41 @@ import { safeFetch } from "../safe-fetch";
 import type { Source } from "@/generated/prisma/client";
 
 vi.mock("../safe-fetch", () => ({ safeFetch: vi.fn() }));
+
+describe("foldSameRunPosts (#3523)", () => {
+  const trail = {
+    date: "2026-12-12", kennelTags: ["swh3"], runNumber: 1823, title: "SWH3 #1823",
+    hares: "Comfort and Frau Farter", startTime: "13:30",
+    location: "Forest Ridge Park: 2100 Old North Carolina 98 HWY, Wake Forest NC",
+    sourceUrl: "https://swh3.wordpress.com/2026/12/09/swh3-1823-saturday-dec-12/",
+  };
+  const party = {
+    date: "2026-12-12", kennelTags: ["swh3"], runNumber: 1823, title: "SWH3 #1823",
+    startTime: "16:00", location: "3120 Queensland Rd, Raleigh",
+    sourceUrl: "https://swh3.wordpress.com/2026/12/09/swh3-1823-saturday-dec-11/",
+  };
+
+  it("keeps the trail post and adds the party post's time and place", () => {
+    for (const input of [[trail, party], [party, trail]]) {
+      const out = foldSameRunPosts(input);
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatchObject({ hares: trail.hares, startTime: "13:30", location: trail.location, sourceUrl: trail.sourceUrl });
+      expect(out[0].description).toBe("Also posted for this date: from 16:00 at 3120 Queensland Rd, Raleigh");
+    }
+  });
+
+  it("leaves posts for different dates or runs alone", () => {
+    const next = { ...party, date: "2026-12-20", runNumber: 1824 };
+    expect(foldSameRunPosts([trail, next])).toEqual([trail, next]);
+  });
+
+  it("without hares on either post, keeps the earlier start", () => {
+    const early = { ...trail, hares: undefined, description: "Theme" };
+    const [out] = foldSameRunPosts([party, early]);
+    expect(out.startTime).toBe("13:30");
+    expect(out.description).toBe("Theme\nAlso posted for this date: from 16:00 at 3120 Queensland Rd, Raleigh");
+  });
+});
 
 describe("cleanTrailingPunct (#1647)", () => {
   it("strips trailing dash from 'SWH3 #1792-'", () => {
