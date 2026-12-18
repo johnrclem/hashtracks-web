@@ -357,89 +357,101 @@ function listedInPosts(events: RawEventData[], next: RawEventData): boolean {
   );
 }
 
+/**
+ * Add the homepage's run to `events` unless a post already lists it (the post
+ * has its own URL; keep that row) or it falls outside the window. Returns the
+ * outcome for diagnosticContext.nextRun.
+ */
+function placeNextRun(next: RawEventData, events: RawEventData[], days: number): string {
+  if (listedInPosts(events, next)) return "listed-in-post";
+  if (filterEventsByWindow([next], days).length === 0) return "outside-window";
+  events.push(next);
+  return "added";
+}
+
+interface PostPagesRead {
+  events: RawEventData[];
+  /** null = every page read. Anything else marks a truncated scrape, which suppresses reconcile in scrape.ts. */
+  stopReason: string | null;
+  /** The page fetch that ended the read early. */
+  failure?: { url: string; status?: number; message: string };
+}
+
+/** Read the run posts page by page, parsed but not yet window-filtered. */
+async function readPostPages(): Promise<PostPagesRead> {
+  const events: RawEventData[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const result = await fetchPostsPage(page);
+    if (result.kind === "end") {
+      // WordPress.com returns 400/404 only for a page beyond the last, so this
+      // is a clean end — EXCEPT on page 1, where it means the site/API is gone
+      // or changed. Flag that as truncation so reconcile.ts doesn't read the
+      // empty scrape as authoritative and cancel upcoming events (a healthy
+      // "0 upcoming" scrape still returns posts on page 1, leaving this null).
+      if (page > 1) break;
+      const message = "WordPress.com API returned 400/404 for page 1 (site/API unavailable)";
+      return { events, stopReason: "first-page-unavailable", failure: { url: `${WPCOM_API}/posts?page=1`, message } };
+    }
+    if (result.kind === "error") {
+      const { url, status, message } = result;
+      return { events, stopReason: result.stopReason, failure: { url, status, message } };
+    }
+    const { posts } = result;
+    if (!Array.isArray(posts) || posts.length === 0) break; // empty page — clean end
+    events.push(...parseRunPosts(posts));
+    if (posts.length < PER_PAGE) break; // partial last page — clean end
+    if (page === MAX_PAGES) return { events, stopReason: "max-pages-hit" }; // full page left unfetched
+  }
+  return { events, stopReason: null };
+}
+
 export class AsuncionH3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
   async fetch(_source: Source, options?: { days?: number }): Promise<ScrapeResult> {
-    const postEvents: RawEventData[] = [];
-    const errors: string[] = [];
-    const errorDetails: ErrorDetails = {};
-    let kennelPageFetchErrors = 0;
-    // null = complete scrape (reconciliation may run). A non-null string marks a
-    // truncated scrape and suppresses stale-event reconciliation in scrape.ts.
-    let kennelPagesStopReason: string | null = null;
-    const recordFetchError = (url: string, message: string, status?: number) => {
-      errors.push(message);
-      errorDetails.fetch ??= [];
-      errorDetails.fetch.push({ url, status, message });
-    };
-
     const fetchStart = Date.now();
     // The homepage doesn't depend on the posts, so read it alongside them.
     const nextRunRead = readNextRun().catch(
       (err): NextRunRead => ({ kind: "error", stage: "parse", message: `Asunción homepage parse failed: ${err}` }),
     );
+    const postPages = await readPostPages();
 
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const result = await fetchPostsPage(page);
-      if (result.kind === "end") {
-        // WordPress.com returns 400/404 only for a page beyond the last, so this
-        // is a clean end — EXCEPT on page 1, where it means the site/API is gone
-        // or changed. Flag that as truncation so reconcile.ts doesn't read the
-        // empty scrape as authoritative and cancel upcoming events (a healthy
-        // "0 upcoming" scrape still returns posts on page 1, leaving this null).
-        if (page === 1) {
-          recordFetchError(`${WPCOM_API}/posts?page=1`, "WordPress.com API returned 400/404 for page 1 (site/API unavailable)");
-          kennelPageFetchErrors++;
-          kennelPagesStopReason = "first-page-unavailable";
-        }
-        break;
-      }
-      if (result.kind === "error") {
-        recordFetchError(result.url, result.message, result.status);
-        kennelPageFetchErrors++;
-        kennelPagesStopReason = result.stopReason;
-        break;
-      }
-      const { posts } = result;
-      if (!Array.isArray(posts) || posts.length === 0) break; // empty page — clean end
-      postEvents.push(...parseRunPosts(posts));
-      if (posts.length < PER_PAGE) break; // partial last page — clean end
-      if (page === MAX_PAGES) kennelPagesStopReason = "max-pages-hit"; // full page left unfetched
+    const errors: string[] = [];
+    const errorDetails: ErrorDetails = {};
+    if (postPages.failure) {
+      errors.push(postPages.failure.message);
+      errorDetails.fetch = [postPages.failure];
     }
 
     // Past runs inside the window are emitted too: their posts usually go up
     // after the run. The source's upcomingOnly keeps reconcile off the past.
     const days = options?.days ?? DEFAULT_DAYS;
-    const events = filterEventsByWindow(postEvents, days);
+    const events = filterEventsByWindow(postPages.events, days);
 
     // The upcoming run lives only on the homepage. A failed fetch or a changed
     // layout goes into errors[], so reconcile skips this scrape instead of
     // reading a missing announcement as a cancelled run.
     const next = await nextRunRead;
-    let nextRun: string = next.kind;
-    if (next.kind === "error") {
-      if (next.stage === "fetch") {
-        nextRun = "fetch-failed";
-        recordFetchError(NEXT_RUN_URL, next.message, next.status);
-      } else {
-        nextRun = "layout-changed";
-        errors.push(next.message);
-        errorDetails.parse ??= [];
-        errorDetails.parse.push({ row: 0, section: "homepage-next-run", error: next.message });
-      }
-    } else if (next.kind === "event") {
-      if (listedInPosts(events, next.event)) {
-        nextRun = "listed-in-post"; // the post has its own URL; keep that row
-      } else if (filterEventsByWindow([next.event], days).length === 0) {
-        nextRun = "outside-window";
-      } else {
-        nextRun = "added";
-        events.push(next.event);
-      }
+    let nextRun: string;
+    if (next.kind === "event") {
+      nextRun = placeNextRun(next.event, events, days);
+    } else if (next.kind === "no-date") {
+      nextRun = "no-date";
+    } else if (next.stage === "fetch") {
+      nextRun = "fetch-failed";
+      errors.push(next.message);
+      errorDetails.fetch ??= [];
+      errorDetails.fetch.push({ url: NEXT_RUN_URL, status: next.status, message: next.message });
+    } else {
+      nextRun = "layout-changed";
+      errors.push(next.message);
+      errorDetails.parse = [{ row: 0, section: "homepage-next-run", error: next.message }];
     }
 
-    const pagination: PaginationOutcome = { kennelPageFetchErrors, kennelPagesStopReason };
+    const pagination: PaginationOutcome = {
+      kennelPageFetchErrors: postPages.failure ? 1 : 0,
+      kennelPagesStopReason: postPages.stopReason,
+    };
 
     return {
       events,
