@@ -252,8 +252,19 @@ export function parseRideOffTime(description: string | undefined): string | unde
   return formatAmPmTime(hours, minutes, `${m[3]}m`);
 }
 
-/** Turn a card plus its detail page into one event per ride day. */
-export function buildWeekendEvents(card: WeekendCard, detail: WeekendDetail, sourceUrl: string): RawEventData[] {
+const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * Turn a card plus its detail page into one event per ride day. `defaultStartTime`
+ * ("HH:MM", from the source config) is the first day's ride-off when the page states
+ * none: BHHB rides off at 12:30 "as always" (#3391).
+ */
+export function buildWeekendEvents(
+  card: WeekendCard,
+  detail: WeekendDetail,
+  sourceUrl: string,
+  defaultStartTime?: string,
+): RawEventData[] {
   const { dates } = detail;
   const runNumbers = (card.label.match(RUN_NO_RE) ?? []).map(Number);
   const prefix = card.label.replace(RUN_NO_RE, "").replace(/[/&,]/g, " ").replace(/\s+/g, " ").trim();
@@ -266,7 +277,7 @@ export function buildWeekendEvents(card: WeekendCard, detail: WeekendDetail, sou
   const hares = normalizeHaresField(splitHareList(card.hares));
   // The description states one ride-off time; on a two-day weekend it is the
   // first day's, so later days keep no time.
-  const rideOff = parseRideOffTime(detail.description);
+  const rideOff = parseRideOffTime(detail.description) ?? defaultStartTime;
 
   return dates.map((date, i) => ({
     date,
@@ -305,8 +316,12 @@ export class BangkokBikersAdapter implements SourceAdapter {
     const { minDate, maxDate } = buildDateWindow(days);
     const errors: string[] = [];
     const parseErrors: ParseError[] = [];
-    const config = (source.config ?? {}) as { useResidentialProxy?: unknown };
+    const config = (source.config ?? {}) as { useResidentialProxy?: unknown; defaultStartTime?: unknown };
     const fetchOptions = { useResidentialProxy: config.useResidentialProxy === true };
+    const defaultStartTime =
+      typeof config.defaultStartTime === "string" && HH_MM_RE.test(config.defaultStartTime)
+        ? config.defaultStartTime
+        : undefined;
 
     const upcomingUrl = `${baseUrl}/hash_weekends/upcoming`;
     const upcomingPage = await fetchHTMLPage(upcomingUrl, fetchOptions);
@@ -348,7 +363,7 @@ export class BangkokBikersAdapter implements SourceAdapter {
         errors.push(`BangkokBikers: weekend ${card.id}: ${detailPage.result.errors.join("; ")}`);
         continue;
       }
-      const cardEvents = buildWeekendEvents(card, parseWeekendDetail(detailPage.$), detailUrl);
+      const cardEvents = buildWeekendEvents(card, parseWeekendDetail(detailPage.$), detailUrl, defaultStartTime);
       if (cardEvents.length === 0) {
         const message = `BangkokBikers: no ride date on weekend ${card.id} (${card.month}/${card.year})`;
         // An unreadable upcoming weekend must block reconcile, or its run is cancelled.

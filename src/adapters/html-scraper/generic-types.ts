@@ -40,6 +40,9 @@ export interface GenericHtmlConfig {
   maxPastDays?: number;                    // skip events with dates more than N days in the past
   maxFutureDays?: number;                  // skip events with dates more than N days in the future — bounds a short rolling hareline so a stale source's future-dated rows can't become phantom runs (#1533)
   stopWhenRunNumberDecreases?: boolean;    // stop parsing when run number drops (e.g., Cape Fear receding hareline)
+  titleStripPatterns?: string[];           // regex strings removed from the title cell's text ("Hare wanted." inside the BOGS theme span, #3377); an empty result leaves no title
+  startTimeFromLocation?: boolean;         // read a per-run "Noon start" / "7:00pm start" from the location cell, over the default times (Bristol, BOGS — #3478, #3377)
+  cancelledIfMatches?: string[];           // regex strings tested on the location cell: a match reports the row as a cancelled run ("No hash this week.", #3376), matched on its date alone, so only for a source with one run per kennel and day
 }
 
 /** Type guard: does this config look like a GenericHtmlConfig? */

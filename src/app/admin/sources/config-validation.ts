@@ -535,6 +535,10 @@ function validateGenericHtmlConfig(obj: Record<string, unknown>, errors: string[
   }
 
   validateDefaultStartTimeByKennel(obj.defaultStartTimeByKennel, errors);
+  validatePatternArray(obj, "cancelledIfMatches", errors, { rejectBroad: true });
+  if (obj.startTimeFromLocation !== undefined && typeof obj.startTimeFromLocation !== "boolean") {
+    errors.push("Generic HTML config startTimeFromLocation must be true or false");
+  }
 
   if (
     obj.skipKennelTags !== undefined &&

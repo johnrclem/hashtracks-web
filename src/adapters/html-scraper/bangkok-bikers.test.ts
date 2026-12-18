@@ -284,6 +284,16 @@ describe("buildWeekendEvents", () => {
     expect(events[0].title).toBe("AGM: Petchaburi (698/699/700)");
   });
 
+  it("gives the first day the default start time when the page states no ride-off (#3391)", () => {
+    const events = buildWeekendEvents(card591, parseWeekendDetail(cheerio.load(DETAIL_591)), "u591", "12:30");
+    expect(events.map((e) => e.startTime)).toEqual(["12:30", undefined]);
+  });
+
+  it("prefers a ride-off time the page states over the default", () => {
+    const detail = { ...parseWeekendDetail(cheerio.load(DETAIL_590)), description: "ride off is at 1pm today" };
+    expect(buildWeekendEvents(card590, detail, "u590", "12:30")[0].startTime).toBe("13:00");
+  });
+
   it("emits nothing when the detail page has no date", () => {
     expect(buildWeekendEvents(card590, { dates: [] }, "u")).toEqual([]);
   });
