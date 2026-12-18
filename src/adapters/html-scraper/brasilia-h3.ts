@@ -44,9 +44,6 @@ const LOCATION_HEADING_RE = /^(?:📍\s*)?Start(?:ing)?(?: Location| Point)?:?\s
  * counts as a label.
  */
 const PIN_START_AT_RE = /^📍\s*Start(?:ing)? at(?:\s+(\S.*))?$/i;
-/** A label the blog's hard-wrap cut after "Starting" (`📍 Starting` / `Point: …`, N+351). */
-const WRAPPED_LABEL_HEAD_RE = /^(?:📍\s*)?Start(?:ing)?$/i;
-const WRAPPED_LABEL_TAIL_RE = /^(?:Point|Location)\b/i;
 
 /**
  * Conservative prose-location fallback (#1982). Recent posts bury the meeting
@@ -110,19 +107,19 @@ function cleanVenue(text: string): string | undefined {
   return venue;
 }
 
-/** Rejoin a venue label the hard-wrap split in two (`📍 Starting` + `Point: SQN 309`). */
-function joinWrappedLabels(lines: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const next = lines[i + 1];
-    if (next !== undefined && WRAPPED_LABEL_HEAD_RE.test(lines[i]) && WRAPPED_LABEL_TAIL_RE.test(next)) {
-      out.push(`${lines[i]} ${next}`);
-      i++;
-    } else {
-      out.push(lines[i]);
-    }
-  }
-  return out;
+/** Trimmed, non-blank lines of a post body. */
+function nonEmptyLines(text: string): string[] {
+  return text.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+/**
+ * Post HTML → body text, one line per `<br>`/block. The posts are pasted from
+ * Word with soft wraps as raw newlines inside text (`<b>Parque\nEcológico</b>`,
+ * `<b>Starting\nPoint: SQN</b>`, #3092); in HTML those are plain spaces, so
+ * they're collapsed before tags become line breaks. Exported for the tests.
+ */
+export function brasiliaBodyText(html: string): string {
+  return stripHtmlTags(html.replaceAll(/\r?\n/g, " "), "\n");
 }
 
 /**
@@ -131,7 +128,7 @@ function joinWrappedLabels(lines: string[]): string[] {
  * prose pattern (#1982). Returns undefined when neither matches.
  */
 function parseLocation(body: string): string | undefined {
-  const lines = joinWrappedLabels(body.split("\n").map((line) => line.trim()).filter(Boolean));
+  const lines = nonEmptyLines(body);
   for (let i = 0; i < lines.length; i++) {
     const pinStartAt = PIN_START_AT_RE.exec(lines[i]);
     if (pinStartAt) return cleanVenue(pinStartAt[1] ?? lines[i + 1] ?? "");
@@ -200,26 +197,26 @@ export function parseBrasiliaPost(
 const MAX_HEADING_LINES = 3;
 
 function quoteCount(text: string): number {
-  let count = 0;
-  for (const ch of text) if (ch === '"' || ch === "“" || ch === "”") count++;
-  return count;
+  return text.match(/["“”]/g)?.length ?? 0;
 }
 
 /**
- * The blog hard-wraps its HTML, so the heading's quoted theme can be cut
- * (`Hash N+349 "Parque` / `Ecológico Hash"`) or start on the next line
- * (`Hash N+347` / `"Jardim de Burle Marx Hash"`). Rejoin those lines (#3092).
+ * The heading's quoted theme can sit in the next block (`Hash N+347` /
+ * `"Jardim de Burle Marx Hash"`) or be cut by a `<br>`. Rejoin those lines (#3092).
  */
 function joinWrappedHeading(lines: string[]): string {
-  let heading = lines[0] ?? "";
+  const firstLine = lines[0] ?? "";
+  let heading = firstLine;
   for (let i = 1; i < Math.min(lines.length, MAX_HEADING_LINES); i++) {
     const quotes = quoteCount(heading);
     const unclosed = quotes % 2 === 1;
-    const themeOnNextLine = quotes === 0 && quoteCount(lines[i].slice(0, 1)) === 1;
+    const themeOnNextLine = quotes === 0 && /^["“”]/.test(lines[i]);
     if (!unclosed && !themeOnNextLine) break;
     heading = `${heading} ${lines[i]}`;
   }
-  return heading;
+  // Only a join that closes the quote is a wrapped heading; a heading whose
+  // closing quote is simply missing keeps its own line, not the date line after it.
+  return quoteCount(heading) % 2 === 0 ? heading : firstLine;
 }
 
 /**
@@ -228,7 +225,7 @@ function joinWrappedHeading(lines: string[]): string {
  * Length-guarded so a stray un-split body never becomes a runaway title.
  */
 function parseTitle(afterHeading: string, postTitle: string): string | undefined {
-  const headingLine = joinWrappedHeading(afterHeading.split("\n").map((line) => line.trim()).filter(Boolean));
+  const headingLine = joinWrappedHeading(nonEmptyLines(afterHeading));
   if (headingLine.includes("N+") && headingLine.length <= 120) return headingLine;
   const fallback = postTitle.trim();
   return fallback.length > 0 && fallback.length <= 120 ? fallback : undefined;
@@ -270,7 +267,7 @@ export class BrasiliaH3Adapter implements SourceAdapter {
     }
 
     for (const post of bloggerResult.posts) {
-      const body = stripHtmlTags(post.content, "\n");
+      const body = brasiliaBodyText(post.content);
       const parsed = parseBrasiliaPost(body, post.published, post.url, post.title);
       if (!parsed) continue;
       events.push({
