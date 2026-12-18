@@ -218,6 +218,19 @@ export interface GoogleSheetsConfig {
    */
   dayFirst?: boolean;
   /**
+   * #3407 DeMon H3: the sheet writes year-less "M/D" dates ("11/17", "1/4") and every
+   * run falls on this weekday (0 = Sunday … 6 = Saturday). Each date takes the one year
+   * in [this year − 3, this year + 1] where it lands on that weekday; a cell that fits
+   * no year there is reported as a parse error.
+   */
+  yearlessWeekday?: number;
+  /**
+   * #3407 DeMon H3: the sheet numbers weeks ahead before anyone hares them, so a row
+   * with neither a hare nor a title (after placeholders like "TBD" are dropped) is a
+   * projected slot, not a planned run. Skips it.
+   */
+  requireHareOrTitle?: boolean;
+  /**
    * #3035 Zagreb H4: a run number already used by an earlier-dated row of the same kennel
    * in this fetch is a typo; the later row keeps its date and hares but no run number.
    * Only rows inside the scrape window are compared: once the first row leaves it, the
@@ -339,6 +352,33 @@ function parseWeekdayPrefixedTriple(cleaned: string): string | null {
   return null;
 }
 
+const YEARLESS_MD_RE = /^(\d{1,2})\/(\d{1,2})$/;
+
+/**
+ * Year-less "M/D" read by weekday (`GoogleSheetsConfig.yearlessWeekday`): the one
+ * year in [today − 3, today + 1] where the date falls on `weekday`. A date's weekday
+ * moves one or two days a year, so across five years it never repeats: the match is
+ * unique. Null for an invalid date or one that is never that weekday in range.
+ */
+function parseYearlessByWeekday(cleaned: string, weekday: number, today: Date): string | null {
+  const match = YEARLESS_MD_RE.exec(cleaned);
+  if (!match) return null;
+  const month = Number.parseInt(match[1], 10);
+  const day = Number.parseInt(match[2], 10);
+  const thisYear = today.getUTCFullYear();
+  for (let year = thisYear - 3; year <= thisYear + 1; year++) {
+    const iso = formatValidDate(year, month, day);
+    if (!iso) return null;
+    if (new Date(`${iso}T12:00:00Z`).getUTCDay() === weekday) return iso;
+  }
+  return null;
+}
+
+/** Whether a date cell is the year-less "M/D" shape that `yearlessWeekday` reads. */
+export function isYearlessMonthDay(cell: string): boolean {
+  return YEARLESS_MD_RE.test(cell.trim());
+}
+
 /**
  * Parse dates in multiple formats found across hash kennel spreadsheets:
  * - "Mon 26-06-22" (weekday + two-digit triple, weekday-validated)
@@ -351,16 +391,20 @@ function parseWeekdayPrefixedTriple(cleaned: string): string | null {
  * - "2026/03/07 (Sat)" (YYYY/MM/DD with day-name suffix)
  * - "Thu 7 May" (Day-name DD MonthName, year inferred from `today`)
  * - "May-18" (Mon-DD, year inferred from `today`)
+ * - "11/17" (M/D, year read from `opts.yearlessWeekday`; null without it)
  *
  * `today` is injectable for testability; defaults to the current UTC date.
  */
 export function parseDate(
   dateStr: string,
   today: Date = new Date(),
-  opts: { dayFirst?: boolean } = {},
+  opts: { dayFirst?: boolean; yearlessWeekday?: number } = {},
 ): string | null {
   const trimmed = dateStr.trim();
   if (!trimmed) return null;
+  if (opts.yearlessWeekday !== undefined && isYearlessMonthDay(trimmed)) {
+    return parseYearlessByWeekday(trimmed, opts.yearlessWeekday, today);
+  }
 
   // Strip trailing day-name suffix: "2026/03/07 (Sat)" → "2026/03/07"
   const cleaned = trimmed.replace(/\s*\(.*\)\s*$/, "");
@@ -908,6 +952,7 @@ export function buildEventFromSheetRow(
   }
 
   if (!title) title = resolveTheme(row, config);
+  if (config.requireHareOrTitle && !hares && !title) return null;
 
   // Synthesize "Run #<N> w/ <hares>" when opted in and no title cell (#1973).
   // Takes precedence over defaultTitle; no-op when the row lacks a run number.
@@ -1234,8 +1279,16 @@ export class GoogleSheetsAdapter implements SourceAdapter {
         const dateCell = row[config.columns.date]?.trim();
         if (!dateCell) continue;
 
-        const dateStr = parseDate(dateCell, today, { dayFirst: config.dayFirst });
-        if (!dateStr) continue;
+        const { dayFirst, yearlessWeekday } = config;
+        const dateStr = parseDate(dateCell, today, { dayFirst, yearlessWeekday });
+        if (!dateStr) {
+          // A year-less cell that fits no year is a typo or a changed schedule:
+          // report it rather than drop the run without a trace.
+          if (yearlessWeekday !== undefined && isYearlessMonthDay(dateCell)) {
+            throw new Error(`Date "${dateCell}" is not a weekday-${yearlessWeekday} date in any recent year`);
+          }
+          continue;
+        }
 
         if (dateStr < minISO || dateStr > maxISO) continue;
         hasEventsInWindow = true;

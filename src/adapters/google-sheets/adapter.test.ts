@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
 import { parseDate, inferStartTime, parseCSV, buildEventFromSheetRow, parseSheetStartTimeCell, GoogleSheetsAdapter, normalizeGroupFilter, tokenizeGroupCell, cellMatchesFilter, extractEventLabelFromCell, dropRepeatedRunNumbers } from "./adapter";
 import type { GoogleSheetsConfig } from "./adapter";
@@ -2211,5 +2211,86 @@ describe("Fort Collins H3 hareline layout (#3249)", () => {
     expect(result.events[0]).toMatchObject({ runNumber: 287, hares: "A Hare" });
     expect(result.events[0].location).toBeUndefined();
     expect(result.events[0].description).toBeUndefined();
+  });
+});
+
+describe("DeMon H3 hareline layout: year-less M/D dates (#3407)", () => {
+  const TODAY = new Date("2026-12-18T12:00:00Z");
+  const MONDAY = 1;
+
+  it.each([
+    ["11/17", "2025-11-17"],
+    ["12/7", "2026-12-07"],
+    ["1/4", "2027-01-04"],
+    ["4/26", "2027-04-26"],
+  ])("reads %s as the Monday %s", (cell, expected) => {
+    expect(parseDate(cell, TODAY, { yearlessWeekday: MONDAY })).toBe(expected);
+  });
+
+  it.each([
+    ["2/30", "an invalid date"],
+    ["11/19", "a date that is never a Monday in 2023–2027"],
+  ])("rejects %s (%s)", (cell) => {
+    expect(parseDate(cell, TODAY, { yearlessWeekday: MONDAY })).toBeNull();
+  });
+
+  it("leaves M/D unread for a sheet that has not opted in", () => {
+    expect(parseDate("11/17", TODAY)).toBeNull();
+  });
+
+  const DEMON_CONFIG: GoogleSheetsConfig = {
+    sheetId: "anonymous",
+    csvUrl: "https://docs.google.com/spreadsheets/d/e/XXXXX/pub?gid=0&single=true&output=csv",
+    skipRows: 1,
+    columns: { date: 1, runNumber: 2, hares: 3, title: 4 },
+    columnHeaders: { runNumber: ["Run #"], title: ["Theme / Name"] },
+    kennelTagRules: { default: "demon-h3" },
+    yearlessWeekday: MONDAY,
+    requireRunNumber: true,
+    requireHareOrTitle: true,
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(TODAY);
+    mockedSafeFetch.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("reads the live layout: skips the cancelled week, the projected slots and TBD themes", async () => {
+    mockedSafeFetch.mockResolvedValueOnce(mockFetchResponse([
+      "0,,,,",
+      ",Date,Run #,Hare(s),Theme / Name",
+      ",11/17,1,Harry Squatter,The First One",
+      ",12/22,,No Trail,",
+      ",12/21,57,Hard to Blow & Hairy Tramp Stamp,TBD",
+      ",1/4,59,The Jugglenut,TBD",
+      ",2/15,65,,",
+    ].join("\n")));
+    const result = await new GoogleSheetsAdapter().fetch(
+      makeSource({ config: DEMON_CONFIG as unknown as null }),
+      { days: 800 },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => [e.date, e.runNumber, e.hares, e.title])).toEqual([
+      ["2025-11-17", 1, "Harry Squatter", "The First One"],
+      ["2026-12-21", 57, "Hard to Blow & Hairy Tramp Stamp", undefined],
+      ["2027-01-04", 59, "The Jugglenut", undefined],
+    ]);
+  });
+
+  it("reports a year-less date that is not a Monday instead of dropping it silently", async () => {
+    mockedSafeFetch.mockResolvedValueOnce(mockFetchResponse([
+      "0,,,,",
+      ",Date,Run #,Hare(s),Theme / Name",
+      ",11/19,60,Someone,A Theme",
+    ].join("\n")));
+    const result = await new GoogleSheetsAdapter().fetch(
+      makeSource({ config: DEMON_CONFIG as unknown as null }),
+      { days: 800 },
+    );
+    expect(result.events).toEqual([]);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain('"11/19"');
   });
 });
