@@ -1,5 +1,5 @@
 import { PAST_EVENTS_LIMIT } from "@/app/hareline/constants";
-import { appendOlderPage, dropFailedPages, shouldSearchOlder, storeFirstPage, type PastPages } from "./past-events";
+import { appendOlderPage, chipFallbackScopes, dropFailedPages, shouldSearchOlder, storeFirstPage, type PastPages } from "./past-events";
 import type { HarelineEvent } from "./EventCard";
 
 vi.mock("@/app/hareline/actions", () => ({ loadEventsForTimeMode: vi.fn(), loadMorePastEvents: vi.fn() }));
@@ -69,5 +69,18 @@ describe("shouldSearchOlder", () => {
   it("stops at the end of the archive, and before the first page is in", () => {
     expect(shouldSearchOlder(pagesOf(1, false))).toBe(false);
     expect(shouldSearchOlder(undefined)).toBe(false);
+  });
+});
+
+describe("chipFallbackScopes", () => {
+  const near = { lat: 42, lng: -87.5, distanceKm: 50 };
+  const scope = { regions: ["Chicago, IL"], kennelIds: ["ch3"], myKennelIds: [], near };
+
+  test("drops the regions first, then tries My Kennels, then drops Near me", () => {
+    expect(chipFallbackScopes(scope, ["ch3", "th3"])).toEqual([
+      { regions: [], kennelIds: ["ch3"], myKennelIds: [], near },
+      { regions: [], kennelIds: ["ch3"], myKennelIds: ["ch3", "th3"], near },
+      { regions: [], kennelIds: ["ch3"], myKennelIds: [], near: null },
+    ]);
   });
 });

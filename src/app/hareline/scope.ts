@@ -41,7 +41,11 @@ export function approximateArea({ lat, lng, distanceKm }: HarelineArea): Harelin
   return { lat: round(lat), lng: round(lng), distanceKm: offered };
 }
 
-/** A box holding every point within the distance of anyone in the area's square. */
+/**
+ * A box holding every point within the distance of anyone in the area's square.
+ * Its width comes from the square's middle, which the margin covers up to about
+ * 85° latitude at 250 km. No run is listed further north than 61°.
+ */
 export function areaBounds({ lat, lng, distanceKm }: HarelineArea): ReturnType<typeof boundingBoxForRadiusKm> {
   return boundingBoxForRadiusKm(lat, lng, distanceKm + AREA_MARGIN_KM);
 }

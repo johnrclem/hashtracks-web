@@ -26,7 +26,7 @@ import { EmptyState } from "./EmptyState";
 import { RegionQuickChips } from "./RegionQuickChips";
 import { CalendarView } from "./CalendarView";
 import { mergeEventsById, useCalendarMonths } from "./calendar-months";
-import { usePastEvents } from "./past-events";
+import { chipFallbackScopes, usePastEvents } from "./past-events";
 import { EventDetailPanel } from "./EventDetailPanel";
 import type { AttendanceData } from "@/components/logbook/CheckInButton";
 import { isLocationAllowed, useGeolocation } from "@/hooks/useGeolocation";
@@ -798,12 +798,11 @@ export function HarelineView({
   );
   const chipEvents = useMemo(() => {
     if (!isPast) return currentEvents;
-    return loadedPastEvents({ ...pastScope, regions: [] })
-      // Picking a region leaves My Kennels, so that may be the list they came from.
-      ?? loadedPastEvents({ ...pastScope, regions: [], myKennelIds: subscribedKennelIds })
-      // Turning on Near me with a region picked: the list from before either.
-      ?? loadedPastEvents({ ...pastScope, regions: [], near: null })
-      ?? currentEvents;
+    for (const fallback of chipFallbackScopes(pastScope, subscribedKennelIds)) {
+      const loaded = loadedPastEvents(fallback);
+      if (loaded) return loaded;
+    }
+    return currentEvents;
   }, [isPast, currentEvents, loadedPastEvents, pastScope, subscribedKennelIds]);
   const regionsByState = useMemo(() => groupRegionsByState(regionOptions), [regionOptions]);
   // Expand state-level region selections to metro names (stable ref via useMemo)
@@ -864,9 +863,10 @@ export function HarelineView({
     return currentEvents.some((event) => isWithinDistance(event, { nearMeDistance, userLat, userLng }));
   }, [currentEvents, nearMeDistance, filterContext]);
   const isSearchingNearby = isPast && pastScope.near !== null && !hasNearbyRun && past.canSearchOlder;
+  const { loadOlder } = past; // changes when a page or its status does, which re-runs the search
   useEffect(() => {
-    if (isSearchingNearby) void past.loadOlder(); // one at a time, and handles its own errors
-  }, [isSearchingNearby, past]);
+    if (isSearchingNearby) void loadOlder(); // one at a time, and handles its own errors
+  }, [isSearchingNearby, loadOlder]);
   const isListPending = currentLoading || isSearchingNearby;
 
   // Debounced screen-reader announcement when filtered count changes.
