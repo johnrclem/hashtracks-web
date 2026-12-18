@@ -3,6 +3,7 @@ import {
   computeBucketBoundary,
   computeNextRefreshMs,
   isWithinDistance,
+  passesListFilters,
   passesTimeFilter,
 } from "./HarelineView";
 
@@ -40,6 +41,12 @@ describe("computeBucketBoundary", () => {
   });
 });
 
+/** An event on `date`, ending on `endDate` when it spans several days. */
+const on = (date: number, endDate?: number) => ({
+  date: new Date(date).toISOString(),
+  endDate: endDate === undefined ? null : new Date(endDate).toISOString(),
+});
+
 describe("passesTimeFilter — upcoming bucket regression for yesterday-UTC events", () => {
   // Reproduce the bug from the user report: on Apr 26, 2026 (today), an
   // event for Sat Apr 25 (stored at UTC noon) was leaking into "All
@@ -52,15 +59,15 @@ describe("passesTimeFilter — upcoming bucket regression for yesterday-UTC even
     const nowMs = new Date("2026-04-26T23:00:00.000Z").getTime(); // 19:00 EDT
     const bucket = computeBucketBoundary(nowMs, true);
     const today = new Date("2026-04-26T12:00:00.000Z").getTime();
-    expect(passesTimeFilter(aprilTwentyFifthNoonUtc, "upcoming", today, bucket)).toBe(false);
-    expect(passesTimeFilter(aprilTwentyFifthNoonUtc, "past", today, bucket)).toBe(true);
+    expect(passesTimeFilter(on(aprilTwentyFifthNoonUtc), "upcoming", today, bucket)).toBe(false);
+    expect(passesTimeFilter(on(aprilTwentyFifthNoonUtc), "past", today, bucket)).toBe(true);
   });
 
   test("EDT viewer post-hydration: today-UTC-noon event stays in upcoming", () => {
     const nowMs = new Date("2026-04-26T23:00:00.000Z").getTime();
     const bucket = computeBucketBoundary(nowMs, true);
     const today = new Date("2026-04-26T12:00:00.000Z").getTime();
-    expect(passesTimeFilter(aprilTwentySixthNoonUtc, "upcoming", today, bucket)).toBe(true);
+    expect(passesTimeFilter(on(aprilTwentySixthNoonUtc), "upcoming", today, bucket)).toBe(true);
   });
 
   test("EDT viewer pre-hydration: yesterday-UTC-noon event leaks (matches SSR)", () => {
@@ -70,7 +77,7 @@ describe("passesTimeFilter — upcoming bucket regression for yesterday-UTC even
     const nowMs = new Date("2026-04-26T23:00:00.000Z").getTime();
     const bucket = computeBucketBoundary(nowMs, false);
     const today = new Date("2026-04-26T12:00:00.000Z").getTime();
-    expect(passesTimeFilter(aprilTwentyFifthNoonUtc, "upcoming", today, bucket)).toBe(true);
+    expect(passesTimeFilter(on(aprilTwentyFifthNoonUtc), "upcoming", today, bucket)).toBe(true);
   });
 
   test("post-hydration: rolling-window filter unaffected — 4w still includes today and forward", () => {
@@ -80,8 +87,8 @@ describe("passesTimeFilter — upcoming bucket regression for yesterday-UTC even
     const nowMs = new Date("2026-04-26T23:00:00.000Z").getTime();
     const today = new Date("2026-04-26T12:00:00.000Z").getTime();
     const bucket = computeBucketBoundary(nowMs, true);
-    expect(passesTimeFilter(aprilTwentySixthNoonUtc, "4w", today, bucket)).toBe(true);
-    expect(passesTimeFilter(aprilTwentyFifthNoonUtc, "4w", today, bucket)).toBe(false);
+    expect(passesTimeFilter(on(aprilTwentySixthNoonUtc), "4w", today, bucket)).toBe(true);
+    expect(passesTimeFilter(on(aprilTwentyFifthNoonUtc), "4w", today, bucket)).toBe(false);
   });
 });
 
@@ -125,20 +132,20 @@ describe("passesTimeFilter — multi-day events bucket on their end day (#2452)"
   const end = Date.UTC(2026, 5, 28, 12, 0, 0);
 
   it("keeps an in-progress weekend in Upcoming and out of Past", () => {
-    expect(passesTimeFilter(start, "upcoming", today, bucket, end)).toBe(true);
-    expect(passesTimeFilter(start, "past", today, bucket, end)).toBe(false);
-    expect(passesTimeFilter(start, "2w", today, bucket, end)).toBe(true);
+    expect(passesTimeFilter(on(start, end), "upcoming", today, bucket)).toBe(true);
+    expect(passesTimeFilter(on(start, end), "past", today, bucket)).toBe(false);
+    expect(passesTimeFilter(on(start, end), "2w", today, bucket)).toBe(true);
   });
 
   it("moves it to Past once its last day is over", () => {
     const monday = Date.UTC(2026, 5, 29, 0, 0, 0);
-    expect(passesTimeFilter(start, "upcoming", monday, monday, end)).toBe(false);
-    expect(passesTimeFilter(start, "past", monday, monday, end)).toBe(true);
+    expect(passesTimeFilter(on(start, end), "upcoming", monday, monday)).toBe(false);
+    expect(passesTimeFilter(on(start, end), "past", monday, monday)).toBe(true);
   });
 
   it("single-day events keep the old behaviour", () => {
-    expect(passesTimeFilter(start, "upcoming", today, bucket)).toBe(false);
-    expect(passesTimeFilter(start, "past", today, bucket)).toBe(true);
+    expect(passesTimeFilter(on(start), "upcoming", today, bucket)).toBe(false);
+    expect(passesTimeFilter(on(start), "past", today, bucket)).toBe(true);
   });
 });
 
@@ -166,5 +173,30 @@ describe("isWithinDistance", () => {
     const far = run(-31.95, 115.86, "Perth, WA");
     expect(isWithinDistance(far, { ...burlington, nearMeDistance: null })).toBe(true);
     expect(isWithinDistance(far, { nearMeDistance: 25, userLat: null, userLng: null })).toBe(true);
+  });
+});
+
+describe("passesListFilters — multi-day events on the list and map (#2452)", () => {
+  // NYCH3 5-Boro Pub Crawl: Fri Jun 26 – Sun Jun 28, viewed on Sat Jun 27.
+  const context = { todayUtc: Date.UTC(2026, 5, 27, 12), bucketBoundaryUtc: Date.UTC(2026, 5, 27) };
+  const weekend = {
+    date: "2026-06-26T12:00:00.000Z",
+    endDate: "2026-06-28T12:00:00.000Z",
+    latitude: 40.7128,
+    longitude: -74.006,
+    kennel: { region: "New York City, NY" },
+  } as HarelineEvent;
+
+  it("keeps a weekend that's under way in Upcoming and the rolling windows", () => {
+    expect(passesListFilters(weekend, "upcoming", context, null)).toBe(true);
+    expect(passesListFilters(weekend, "4w", context, null)).toBe(true);
+    expect(passesListFilters(weekend, "past", context, null)).toBe(false);
+  });
+
+  it("still applies the map area", () => {
+    const manhattan = { south: 40.7, north: 40.8, west: -74.1, east: -73.9 };
+    const london = { south: 51.4, north: 51.6, west: -0.3, east: 0.1 };
+    expect(passesListFilters(weekend, "upcoming", context, manhattan)).toBe(true);
+    expect(passesListFilters(weekend, "upcoming", context, london)).toBe(false);
   });
 });
