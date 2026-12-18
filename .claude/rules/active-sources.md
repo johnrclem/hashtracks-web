@@ -922,7 +922,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Taoyuan (1)
 - **Taoyuan Metro H3 Website** -> HTML_SCRAPER -> tymh3-tw
 
-## Thailand (21 sources)
+## Thailand (20 sources)
 
 ### Bangkok (8)
 - **BSSH3 Meetup** -> MEETUP -> bssh3
@@ -934,12 +934,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Bangkok H3 Website** -> HTML_SCRAPER -> bkk-h3
 - **Bangkok Bikers Website** -> HTML_SCRAPER -> bhhb
 
-### Chiang Mai (6)
+### Chiang Mai (5)
 - **Chiang Mai CH3 Hareline** -> HTML_SCRAPER -> ch3-cm
-- **Chiang Mai CGH3 Hareline** -> HTML_SCRAPER -> cgh3
-- **Chiang Mai CH4 Hareline** -> HTML_SCRAPER -> ch4-cm
 - **Chiang Mai CSH3 Hareline** -> HTML_SCRAPER -> csh3
 - **Chiang Mai CBH3 Hareline** -> HTML_SCRAPER -> cbh3-cm
+- **Chiang Mai Hash Google Calendar** -> GOOGLE_CALENDAR -> ch4-cm, cgh3
 - **Chiang Mai Hash Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> ch3-cm, ch4-cm, csh3, cbh3-cm
 
 ### Chiang Rai (1)
