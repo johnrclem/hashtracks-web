@@ -45,14 +45,8 @@ type SDH3Config = Parameters<typeof parseHistoryEvents>[1];
 
 const slotKey = (kennelCode: string, date: string) => `${kennelCode}|${date}`;
 
-async function buildPlan(config: SDH3Config, kennelCodes: string[]): Promise<RawEventData[]> {
-  const page = await fetchSDH3Page(HISTORY_URL);
-  if (!page.ok) throw new Error(`History fetch failed: ${page.result.errors.join("; ")}`);
-  const parsed = parseHistoryEvents(page.html, config);
-  const today = todayInTimezone("America/Los_Angeles");
-  const untitled = parsed.filter((e) => !e.title && e.date < today);
-  console.log(`  history rows ${parsed.length}, untitled past rows ${untitled.length}`);
-
+/** The (kennel, date) slots that already have an event, and each kennel's earliest stored date. */
+async function storedSlots(kennelCodes: string[]): Promise<{ taken: Set<string>; earliest: Map<string, string> }> {
   const stored = await prisma.event.findMany({
     where: { kennel: { kennelCode: { in: kennelCodes } } },
     select: { date: true, kennel: { select: { kennelCode: true } } },
@@ -65,6 +59,18 @@ async function buildPlan(config: SDH3Config, kennelCodes: string[]): Promise<Raw
     const first = earliest.get(e.kennel.kennelCode);
     if (!first || day < first) earliest.set(e.kennel.kennelCode, day);
   }
+  return { taken, earliest };
+}
+
+async function buildPlan(config: SDH3Config, kennelCodes: string[]): Promise<RawEventData[]> {
+  const page = await fetchSDH3Page(HISTORY_URL);
+  if (!page.ok) throw new Error(`History fetch failed: ${page.result.errors.join("; ")}`);
+  const parsed = parseHistoryEvents(page.html, config);
+  const today = todayInTimezone("America/Los_Angeles");
+  const untitled = parsed.filter((e) => !e.title && e.date < today);
+  console.log(`  history rows ${parsed.length}, untitled past rows ${untitled.length}`);
+
+  const { taken, earliest } = await storedSlots(kennelCodes);
 
   const seen = new Set<string>();
   const missing: RawEventData[] = [];
