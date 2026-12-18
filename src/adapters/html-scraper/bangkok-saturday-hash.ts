@@ -19,8 +19,8 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { filterEventsByWindow, stripPlaceholder } from "../utils";
-import { safeFetch } from "../safe-fetch";
+import { cleanLocationName, filterEventsByWindow } from "../utils";
+import { describeFetchError, safeFetch } from "../safe-fetch";
 
 const DEFAULT_URL = "https://bangkoksaturdayhash.com/api/get_runs.php";
 const DEFAULT_DAYS = 365;
@@ -32,7 +32,7 @@ const EVENTS_PAGE_URL = "https://bangkoksaturdayhash.com/events";
 const PLACEHOLDER_SITE_RE = /^(?:coming soon|announced\b.*)$/i;
 const OUTSTATION_RE = /outstation/i;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
-const HHMM_RE = /^(\d{2}):(\d{2})/;
+const HHMM_RE = /^\d{2}:\d{2}/;
 const RUN_NUMBER_RE = /^\d+$/;
 
 export interface BsshRun {
@@ -47,19 +47,12 @@ export interface BsshRun {
 
 /** The run site, or undefined for a blank or placeholder value. */
 function cleanSite(value: string | null): string | undefined {
-  const site = stripPlaceholder(value);
+  const site = cleanLocationName(value);
   return site && !PLACEHOLDER_SITE_RE.test(site) ? site : undefined;
 }
 
-function buildDescription(site: string | undefined, note: string | undefined): string | undefined {
-  const parts = [site ? `Run location: ${site}` : "", note ?? ""].filter(Boolean);
-  return parts.length > 0 ? parts.join("\n") : undefined;
-}
-
-export type BsshRunOutcome = { event: RawEventData } | { error: string };
-
 /** Map one feed row to a RawEvent. Exported for tests. */
-export function parseBsshRun(row: BsshRun): BsshRunOutcome {
+export function parseBsshRun(row: BsshRun): { event: RawEventData } | { error: string } {
   // Plain ISO and correct; never through `new Date()`, which shifts it a day west of UTC.
   const date = row.date?.trim() ?? "";
   if (!YMD_RE.test(date)) return { error: `row ${row.id}: bad date "${row.date ?? ""}"` };
@@ -77,8 +70,8 @@ export function parseBsshRun(row: BsshRun): BsshRunOutcome {
       date,
       kennelTags: [KENNEL_TAG],
       runNumber: Number.parseInt(runText, 10),
-      description: buildDescription(site, note),
-      startTime: time ? `${time[1]}:${time[2]}` : undefined,
+      description: [site && `Run location: ${site}`, note].filter(Boolean).join("\n") || undefined,
+      startTime: time?.[0],
       sourceUrl: EVENTS_PAGE_URL,
       externalLinks: site && mapsLink ? [{ url: mapsLink, label: `Run location: ${site}` }] : undefined,
     },
@@ -112,7 +105,7 @@ export class BangkokSaturdayHashAdapter implements SourceAdapter {
       const total = Number(body.totalItems);
       totalItems = Number.isFinite(total) ? total : undefined;
     } catch (err) {
-      const message = `BSSH3 feed: fetch failed: ${err instanceof Error ? err.message : String(err)}`;
+      const message = `BSSH3 feed: fetch failed: ${describeFetchError(err)}`;
       return { events: [], errors: [message], errorDetails: { fetch: [{ url, message }] } };
     }
 

@@ -1,7 +1,10 @@
 import type { Source } from "@/generated/prisma/client";
 import { BangkokSaturdayHashAdapter, parseBsshRun, type BsshRun } from "./bangkok-saturday-hash";
 
-vi.mock("../safe-fetch", () => ({ safeFetch: vi.fn() }));
+vi.mock("../safe-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../safe-fetch")>()),
+  safeFetch: vi.fn(),
+}));
 import { safeFetch } from "../safe-fetch";
 
 /** Rows from the live https://bangkoksaturdayhash.com/api/get_runs.php (2026-12-12/18), unused fields dropped. */
@@ -81,9 +84,10 @@ describe("parseBsshRun", () => {
 });
 
 describe("BangkokSaturdayHashAdapter.fetch", () => {
-  const source = { id: "src", url: "https://bangkoksaturdayhash.com/api/get_runs.php", scrapeDays: 365 } as Source;
+  const source = { id: "src", url: "https://bangkoksaturdayhash.com/api/get_runs.php" } as Source;
   const respond = (body: unknown, status = 200) =>
     vi.mocked(safeFetch).mockResolvedValueOnce(new Response(JSON.stringify(body), { status }) as never);
+  const run = () => new BangkokSaturdayHashAdapter().fetch(source);
   const ALL = [RUN_31, RUN_29, RUN_28, RUN_23, RUN_10];
 
   beforeEach(() => {
@@ -94,34 +98,34 @@ describe("BangkokSaturdayHashAdapter.fetch", () => {
 
   it("emits the runs inside the window", async () => {
     respond({ items: ALL, totalItems: ALL.length });
-    const result = await new BangkokSaturdayHashAdapter().fetch(source, { days: 365 });
+    const result = await run();
     expect(result.errors).toEqual([]);
     expect(result.pagination).toEqual({ kennelPageFetchErrors: 0, kennelPagesStopReason: null });
-    // RUN_10 (2025-05-31) is outside 365 days.
+    // RUN_10 (2025-05-31) is outside the default 365 days.
     expect(result.events.map((e) => e.runNumber)).toEqual([31, 29, 28, 23]);
   });
 
   it("fails loud on an empty or malformed payload", async () => {
     respond({ items: [], totalItems: 0 });
-    expect((await new BangkokSaturdayHashAdapter().fetch(source)).errors[0]).toMatch(/unexpected payload/);
+    expect((await run()).errors[0]).toMatch(/unexpected payload/);
     respond([RUN_28]);
-    expect((await new BangkokSaturdayHashAdapter().fetch(source)).errors[0]).toMatch(/unexpected payload/);
+    expect((await run()).errors[0]).toMatch(/unexpected payload/);
     respond({}, 500);
-    const failed = await new BangkokSaturdayHashAdapter().fetch(source);
+    const failed = await run();
     expect(failed.events).toEqual([]);
     expect(failed.errors[0]).toMatch(/HTTP 500/);
   });
 
   it("reports a truncated feed", async () => {
     respond({ items: [RUN_28], totalItems: 36 });
-    const result = await new BangkokSaturdayHashAdapter().fetch(source);
+    const result = await run();
     expect(result.pagination?.kennelPagesStopReason).toBe("feed truncated: 1 of 36 runs");
     expect(result.errors).toEqual(["BSSH3 feed: feed truncated: 1 of 36 runs"]);
   });
 
   it("reports one malformed row and keeps the rest", async () => {
     respond({ items: [RUN_28, { ...RUN_29, date: null }, "junk"], totalItems: 3 });
-    const result = await new BangkokSaturdayHashAdapter().fetch(source);
+    const result = await run();
     expect(result.events.map((e) => e.runNumber)).toEqual([28]);
     expect(result.errors).toHaveLength(2);
   });
