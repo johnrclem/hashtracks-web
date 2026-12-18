@@ -55,7 +55,8 @@ const MONTHS = new Map<string, number>([
 // "2nd of november", "07 november", "05 of december" (after normalization).
 const DAY_MONTH_RE = /\b(\d{1,2})(?:st|nd|rd|th)? (?:of )?([a-z]{3,9})\b/g;
 const RUN_HASH_RE = /(?:^|\s)#(\d{3,5})\b/;
-const RUN_WORD_RE = /\b(?:hash-run|run) no\.? ?(\d{1,5})\b|\(no (\d{1,5}) ?\)/i;
+// "Hash-run no. 1569", "Run no. : 1575" (#3086), "(no 199 )".
+const RUN_WORD_RE = /\b(?:hash-run|run) no\.? ?:? ?(\d{1,5})\b|\(no (\d{1,5}) ?\)/i;
 const TIME_RE = /\b(\d{1,2})[:.](\d{2}) ?(am|pm)?/i;
 const HARE_IS_RE = /\bhare is ["“]?([^"”!.\n]{2,60})/i;
 const IS_THE_HARE_RE = /(?:^|\n)([^\n]{2,60}?) is the hare/i;
@@ -90,14 +91,19 @@ export function announcementLines(rendered: string): string[] {
   return lines;
 }
 
-/** Normalize GM shorthand: "07 #, November" → "07 november", "o5#" → "05". */
+/**
+ * Normalize GM shorthand: "07 #, November" → "07 november", "o5#" → "05",
+ * "021#" → "21" and "19 th" → "19th" (#3086).
+ */
 function normalizeForDate(text: string): string {
   return text
     .toLowerCase()
     .replaceAll(/\bo(\d)/g, "0$1")
     .replaceAll("#", " ")
     .replaceAll(",", " ")
-    .replaceAll(/\s+/g, " ");
+    .replaceAll(/\s+/g, " ")
+    .replaceAll(/\b0(\d\d)\b/g, "$1")
+    .replaceAll(/(\d) (st|nd|rd|th)\b/g, "$1$2");
 }
 
 /**

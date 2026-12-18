@@ -15,6 +15,9 @@ describe("parseLaosDate", () => {
     ["This Monday, the 2nd of November, A2B 5:30", "2026-11-02"],
     ["Saturday 07 #, November, Hash-run no. 1569", "2026-11-07"],
     ["November (no 199 ) is postponed ! / shifted to the o5# of December", "2026-12-05"],
+    // #3086: a zero-padded day ("021#") and a spaced ordinal ("19 th").
+    ["Saturday  021#,  November Hash-run no. 1571", "2026-11-21"],
+    ["Saturday 19 th December Run no. : 1575 the hare is Batman", "2026-12-19"],
   ])("%s → %s", (text, expected) => {
     expect(parseLaosDate(text, modified)).toBe(expected);
   });
@@ -66,6 +69,17 @@ describe("parseLaosPage", () => {
       startTime: "09:30",
       hares: "SPUD",
       location: "JOMA Cafe near the Nam Phu Fountain",
+    });
+  });
+  it("VBH3 page with a spaced ordinal and 'Run no. :' (#3086)", () => {
+    // Announcement lines of the live page (WP REST, modified 2026-12-17), contact lines left out.
+    const rendered = `<p>Saturday 19 th December<br />Run no. : 1575<br />the hare is Batman<br />ATTENTION ATTENTION NEW STARTING TIME: be there at 4 pm., run start 4:30 pm.sharp !!</p>`;
+    expect(parseLaosPage(rendered, new Date("2026-12-17T04:59:27Z"), spec(22))).toMatchObject({
+      date: "2026-12-19",
+      kennelTags: ["vbh3-la"],
+      runNumber: 1575,
+      startTime: "16:30",
+      hares: "Batman",
     });
   });
   it("returns null when no date is stated", () => {
