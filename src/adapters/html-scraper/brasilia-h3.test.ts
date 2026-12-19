@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
-import { parseBrasiliaPost, BrasiliaH3Adapter } from "./brasilia-h3";
+import { brasiliaBodyText, parseBrasiliaPost, BrasiliaH3Adapter } from "./brasilia-h3";
 import { stripHtmlTags } from "../utils";
 import * as bloggerApi from "../blogger-api";
 
@@ -95,6 +95,41 @@ describe("parseBrasiliaPost", () => {
     const body = "Hash N+334 \"Richard Hash\"\nSunday, 15th of March\nWe start at the park at SQN 216, Bloco B, at the far end of Asa Norte.";
     const parsed = parseBrasiliaPost(body, "2026-03-10T12:00:00-03:00", "https://brasiliah3.blogspot.com/x");
     expect(parsed?.location).toBeUndefined();
+  });
+
+  it.each([
+    // #3092: run N+349's heading, hard-wrapped inside the quoted theme.
+    ["Hash N+349 \"Parque\nEcológico Hash\"", "Hash N+349 \"Parque Ecológico Hash\""],
+    // N+347: the quoted theme wrapped onto its own line.
+    ["Hash N+347\n\"Jardim de Burle Marx Hash\"", "Hash N+347 \"Jardim de Burle Marx Hash\""],
+    // An unwrapped heading is unchanged.
+    ["Hash N+350 \"UNB Hash\"", "Hash N+350 \"UNB Hash\""],
+    // A missing closing quote keeps the heading line; the date line is not joined.
+    ["Hash N+340 \"Praça Hash", "Hash N+340 \"Praça Hash"],
+  ])("joins a hard-wrapped heading into the title: %j", (heading, title) => {
+    const body = `${heading}\n\n\nSunday, 22nd of November\n\nSome prose.`;
+    expect(parseBrasiliaPost(body, "2026-11-16T12:19:01-03:00", "https://brasiliah3.blogspot.com/x")?.title).toBe(title);
+  });
+
+  it.each([
+    // #3092: N+349, "📍 Start at" with the venue on the next line.
+    ["📍 Start at\nParque Ecológico in Asa Sul", "Parque Ecológico in Asa Sul"],
+    // N+350: inline "Starting Point:".
+    ["📍 Starting Point: Main parking lot at UnB", "Main parking lot at UnB"],
+    // N+348: "Starting point:" with the venue on the next line.
+    ["📍 Starting point:\nParking Lot 9, Parque da Cidade", "Parking Lot 9, Parque da Cidade"],
+  ])("reads the venue from %j", (block, location) => {
+    const body = `Hash N+349 "Theme Hash"\nSunday, 22nd of November\n\n${block}\n\n⏰ Starting Time: 15:00 sharp-ish`;
+    expect(parseBrasiliaPost(body, "2026-11-16T12:19:01-03:00", "https://brasiliah3.blogspot.com/x")?.location).toBe(location);
+  });
+
+  it("collapses Word soft wraps inside the post HTML (#3092)", () => {
+    // N+349's heading and N+351's venue label, as the Blogger API returns them.
+    const html =
+      '<p><b>Hash N+349 "Parque\nEcológico Hash"</b></p><p>Sunday, 22nd of November</p>' +
+      "<p>📍 <b>Starting\nPoint: SQN</b> 309, Bloco B, Asa Norte<o:p></o:p></p>\n\n<p>⏰ Starting Time: 15:00</p>";
+    const parsed = parseBrasiliaPost(brasiliaBodyText(html), "2026-11-16T12:19:01-03:00", "https://brasiliah3.blogspot.com/x");
+    expect(parsed).toMatchObject({ title: 'Hash N+349 "Parque Ecológico Hash"', location: "SQN 309, Bloco B, Asa Norte" });
   });
 
   it("ignores a placeholder venue", () => {
