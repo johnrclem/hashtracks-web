@@ -46,7 +46,9 @@ import { buildCanonicalBlock } from "@/lib/audit-canonical";
 
 const FETCH_TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 100;
-const MAX_PAGES = 20; // safety cap; ~2000 issues
+// Safety cap: 6000 issues. The audit listing passed 2000 on 2026-12-17 (about 18 new a day) and
+// every sync failed until this was raised from 20 (#3819). A full sync of ~2000 took ~30 s.
+const MAX_PAGES = 60;
 
 // The sync upserts the *entire* audit corpus in one advisory-locked
 // transaction (the lock is xact-scoped, so the work can't be split). At
@@ -55,7 +57,7 @@ const MAX_PAGES = 20; // safety cap; ~2000 issues
 // GITHUB_TOKEN draining a multi-hundred-issue backlog) is heavier still.
 // Without generous headroom the *first* sync after any gap times out with
 // P2028 and the mirror stays frozen (#1958). Bounded by MAX_PAGES*PAGE_SIZE
-// (~2000 issues) and well under Vercel's 300 s function limit.
+// (6000 issues) and well under Vercel's 300 s function limit.
 const SYNC_TX_TIMEOUT_MS = 120_000;
 const SYNC_TX_MAX_WAIT_MS = 15_000;
 
