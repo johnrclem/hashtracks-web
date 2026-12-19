@@ -24,6 +24,13 @@ const WHAT3WORDS_RE = /(?:what3words|w3w):? ?\/{0,3}([a-z]+\.[a-z]+\.[a-z]+)/i;
 /** `Circle up 7:15 pm ` / `Circle up at 7.15pm ` prefix ahead of the venue. */
 const CIRCLE_UP_RE = /^circle up (?:at )?(?:\d{1,2}[:.]\d{2} ?(?:am|pm)? ?)?/i;
 
+/**
+ * `Circle up <lowercase filler> <time> ` lead-in: any lowercase words between
+ * "Circle up" and the time ("and on down", "promptly at"; #3082). Capitalised
+ * words stop it, so a venue written before the time is never swallowed.
+ */
+const CIRCLE_UP_LEAD_IN_RE = /^[Cc]ircle [Uu]p(?: [a-z&-]+){0,5} \d{1,2}[:.]\d{2} ?(?:[ap]m|[AP]M)? ?/;
+
 const RFC_WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
 /** Longest hare clause we accept; longer "with …" text is prose, not a name list. */
@@ -83,7 +90,8 @@ function onDownIndex(text: string): number {
  * text (where the hare clause lives).
  */
 function splitVenue(afterRunLine: string): { venue?: string; rest: string } {
-  let after = afterRunLine.replace(CIRCLE_UP_RE, "");
+  const leadIn = CIRCLE_UP_LEAD_IN_RE.exec(afterRunLine);
+  let after = leadIn ? afterRunLine.slice(leadIn[0].length) : afterRunLine.replace(CIRCLE_UP_RE, "");
   const lower = after.toLowerCase();
   if (lower.startsWith("sharp ")) after = after.slice(6);
   for (const marker of ["from ", "just out of ", "at "]) {
