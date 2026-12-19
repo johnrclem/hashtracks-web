@@ -3387,3 +3387,8 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - If the kennel runs on one weekday, the weekday fixes the year. Across any five consecutive years a given M/D falls on a given weekday at most once (it moves 1 day a year, 2 in a leap year). demonh3.com's own `config.js` does this (`trailWeekday`).
 - Kennel sites built on a sheet and a calendar often have a `config.js` naming every feed (hareline CSV, the main calendar, a "special events" calendar). Read it for siblings, but leave out the browser API key it may hold.
 - Rows with only a date and a projected run number (no hare, no theme) are slots, not runs. `skipUnplannedRows` doesn't drop them, because they have a run number.
+
+#### CvilleH3 addendum (2026-12-19) — full WordPress.com archive via REST v1.1 `order=ASC`
+- `public-api.wordpress.com/rest/v1.1/sites/<host>/posts/?number=100&page=N&order=ASC` walks the whole archive oldest-first (cvillehash.com: `found` 427, pages 1–5 = 100/100/100/100/27, back to 2009-12-13). A live adapter that reads only the newest 100 never sees most of it, which is why a frozen backfill is the route.
+- Pre-2017 hash posts often carry the date **only in the title** ("Hash #407. SATURDAY YES SATURDAY Feb. 12th") or a day without a month in the body ("When: Saturday 17th"), and spell months as puns ("FeBREWary", "OctoBEER", "NovemBEER"). A label-only parser skipped or errored on 152 of 336 posts. Read the title too, normalise the pun months, and pin chrono's reference to the publish date with `forwardDate`; then reject dates outside −3…+70 days of publishing.
+- Hash-time jokes ("12:69", "2:69 pee em") are common; drop a minute > 59 rather than guess.
