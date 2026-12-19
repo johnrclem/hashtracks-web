@@ -99,6 +99,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   CapitalH3Adapter: ["Capital H3 Website"],
   CebuHashAdapter: ["Cebu H3 Upcoming Events Widget"],
   Ch4DkAdapter: ["Copenhagen Howling H3 Runsheet"],
+  Ch3DkAdapter: ["Copenhagen H3 Runlist"],
   ChiangMaiHHHAdapter: [
     "Chiang Mai CBH3 Hareline",
     "Chiang Mai CH3 Hareline",
