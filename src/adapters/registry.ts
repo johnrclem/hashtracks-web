@@ -166,6 +166,7 @@ import { GrenadaHashAdapter } from "./html-scraper/grenada-hash";
 import { VictoriaH3Adapter } from "./html-scraper/victoria-h3";
 import { NurembergHashAdapter } from "./html-scraper/nuremberg-hash";
 import { Ch4DkAdapter } from "./html-scraper/ch4-dk";
+import { Ch3DkAdapter } from "./html-scraper/ch3-dk";
 import { MiteriHarelineAdapter } from "./html-scraper/miteri-hareline";
 import { AucklandHussiesAdapter } from "./html-scraper/auckland-hussies";
 import { CapitalH3Adapter } from "./html-scraper/capital-h3";
@@ -456,6 +457,7 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   // ── Colorado ──
   { pattern: onHost("boulderh3.com"), name: "BoulderH3Adapter", factory: () => new BoulderH3Adapter() },
   // ── Denmark ──
+  { pattern: onHost("ch3.dk"), name: "Ch3DkAdapter", factory: () => new Ch3DkAdapter() },
   { pattern: onHost("ch4.dk"), name: "Ch4DkAdapter", factory: () => new Ch4DkAdapter() },
   // ── New Zealand (Phase 1) ──
   // CHH3 deliberately not registered yet — see prisma/seed-data/sources.ts
