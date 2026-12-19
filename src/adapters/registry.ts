@@ -133,6 +133,7 @@ import { PattayaH3Adapter } from "./html-scraper/pattaya-h3";
 import { BangkokBikersAdapter } from "./html-scraper/bangkok-bikers";
 import { BangkokH3Adapter } from "./html-scraper/bangkok-h3";
 import { BangkokMondayHashAdapter } from "./html-scraper/bangkok-monday-hash";
+import { BangkokSaturdayHashAdapter } from "./html-scraper/bangkok-saturday-hash";
 import { TaipeiHashAdapter } from "./html-scraper/taipei-hash";
 import { NewTaipeiHashAdapter } from "./html-scraper/new-taipei-hash";
 import { KaohsiungHashAdapter } from "./html-scraper/kaohsiung-hash";
@@ -387,6 +388,8 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   { pattern: onHost("bangkokbikehash.org"), name: "BangkokBikersAdapter", factory: () => new BangkokBikersAdapter() },
   { pattern: onHost("bangkokhhh.org"), name: "BangkokH3Adapter", factory: () => new BangkokH3Adapter() },
   { pattern: onHost("bangkokmondayhhh.com"), name: "BangkokMondayHashAdapter", factory: () => new BangkokMondayHashAdapter() },
+  // BSSH3 — the site's JSON run feed (trail sites + schedule ~8 months ahead; #3264).
+  { pattern: onHost("bangkoksaturdayhash.com", { path: "/api/get_runs.php" }), name: "BangkokSaturdayHashAdapter", factory: () => new BangkokSaturdayHashAdapter() },
   // ── Taiwan ──
   // Taipei H3 is pinned to the apex and www.: New Taipei's Nov-2026 rebuild lives
   // on the nth3. subdomain of the same domain, so the default any-subdomain match
