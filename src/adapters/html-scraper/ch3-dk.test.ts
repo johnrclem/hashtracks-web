@@ -41,6 +41,12 @@ Location:<br>&nbsp;&nbsp;x
 Time:<br>&nbsp;&nbsp;14:30 (Saturday)<br>
 Hare:<br>&nbsp;&nbsp;<br>
 Location:<br>&nbsp;&nbsp;TBA
+<p><b>2027-03-06 CH3 2775</b><br>
+Time:<br>&nbsp;&nbsp;14:30 (Saturday)<br>
+Hare:<br>&nbsp;&nbsp;Biggles<br>
+Location:<br>&nbsp;&nbsp;
+<br>(<a href="http://maps.google.dk/maps?q=">Google</a>)
+<br>Bring a torch
 <p><b>2027-04-11 CH3 2780</b><br><xmp>?</xmp><b>2027-04-23 CH4 380 (Full moon)</b><br>
 Time:<br>&nbsp;&nbsp;20:00 (Friday)<br>
 Location:<br>&nbsp;&nbsp;Café Ellebo
@@ -65,9 +71,9 @@ describe("parseCh3Runlist", () => {
   const byDate = (d: string) => events.find((e) => e.date === d);
 
   it("keeps CH3 runs only, skipping CH4, RDH3 and Aarhus headings", () => {
-    expect(headings).toBe(10);
+    expect(headings).toBe(11);
     expect(error).toBeUndefined();
-    expect(events.map((e) => e.runNumber ?? e.title)).toEqual([2767, 2768, 2769, 2772, "Palindrome hash", 2780]);
+    expect(events.map((e) => e.runNumber ?? e.title)).toEqual([2767, 2768, 2769, 2772, "Palindrome hash", 2775, 2780]);
     expect(events.every((e) => e.kennelTags.length === 1 && e.kennelTags[0] === "ch3-dk")).toBe(true);
   });
 
@@ -97,6 +103,10 @@ describe("parseCh3Runlist", () => {
     expect(byDate("2027-01-09")).toMatchObject({ startTime: undefined, hares: undefined, location: undefined });
   });
 
+  it("leaves an empty value empty instead of taking the note below it", () => {
+    expect(byDate("2027-03-06")).toMatchObject({ hares: "Biggles", location: undefined, description: "Bring a torch" });
+  });
+
   it("treats 28xx as no run number and keeps the theme as the title", () => {
     expect(byDate("2027-02-27")).toMatchObject({
       runNumber: undefined,
@@ -118,7 +128,7 @@ describe("parseCh3Runlist", () => {
 });
 
 describe("Ch3DkAdapter.fetch", () => {
-  const source = { url: URL, scrapeDays: 365 } as unknown as Source;
+  const source = { url: URL } as unknown as Source;
 
   beforeEach(() => {
     vi.useFakeTimers({ now: new Date("2026-12-13T12:00:00Z"), toFake: ["Date"] });
@@ -134,8 +144,8 @@ describe("Ch3DkAdapter.fetch", () => {
     mockPage(`<html><body>${FIXTURE}</body></html>`);
     const result = await new Ch3DkAdapter().fetch(source, { days: 365 });
     expect(result.errors).toEqual([]);
-    expect(result.events).toHaveLength(6);
-    expect(result.diagnosticContext).toMatchObject({ headingsFound: 10, ch3Entries: 6, eventsParsed: 6 });
+    expect(result.events).toHaveLength(7);
+    expect(result.diagnosticContext).toMatchObject({ headingsFound: 11, ch3Entries: 7, eventsParsed: 7 });
   });
 
   it("errors with no events when div.Ch3Runlist is missing", async () => {

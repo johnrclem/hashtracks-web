@@ -22,7 +22,7 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { fetchHTMLPage, decodeEntities, stripHtmlTags, isPlaceholder, filterEventsByWindow } from "../utils";
+import { fetchHTMLPage, decodeEntities, stripHtmlTags, stripPlaceholder, filterEventsByWindow } from "../utils";
 
 const KENNEL_TAG = "ch3-dk";
 const DEFAULT_URL = "https://ch3.dk/?Runlist";
@@ -32,26 +32,27 @@ const RE_CH3_HEADING = /^(\d{4}-\d{2}-\d{2}) CH3 (\d{3,4}|\d{1,2}xx)\b(.*)$/i;
 const RE_THEME_PREFIX = /^\s*[-–—:]\s*/;
 const RE_ANCHOR = /<a\b[^>]*>[^<]*(?:<img\b[^>]*>)?[^<]*<\/a>/gi;
 const RE_XMP = /<xmp>[^<]*<\/xmp>/gi;
-const RE_BR = /<br\s*\/?>/gi;
 const RE_LABEL = /^(Time|Hares?|Location):\s*(.*)$/i;
 const RE_EMPTY_PARENS = /^\(\s*\)$/;
 const RE_LEADING_TIME = /^(\d{1,2})[:.]?(\d{2})(?!\d)/;
 const RE_EXTRA_PLACEHOLDER = /^(?:live hare|x+)$/i;
 
-/** Text of an entry's body, one trimmed line per `<br>`, links and `<xmp>` removed. */
+/**
+ * Text of an entry's body, one trimmed line per `<br>`, links and `<xmp>` removed. Blank lines
+ * are kept: a label's value is the line right after it, and an empty value must stay empty
+ * instead of taking the note below it.
+ */
 function bodyLines(html: string): string[] {
-  const text = html.replace(RE_ANCHOR, "").replace(RE_XMP, "").replace(RE_BR, "\n");
-  return decodeEntities(stripHtmlTags(text, " "))
-    .replaceAll("\u00a0", " ")
+  // stripHtmlTags turns `<br>` into the separator, decodes entities and folds `&nbsp;` into spaces.
+  return stripHtmlTags(html.replace(RE_ANCHOR, "").replace(RE_XMP, ""), "\n")
     .split("\n")
-    .map((line) => line.replaceAll(/\s+/g, " ").trim())
-    .filter((line) => line.length > 0 && !RE_EMPTY_PARENS.test(line));
+    .map((line) => line.trim())
+    .filter((line) => !RE_EMPTY_PARENS.test(line));
 }
 
 function cleanValue(value: string | undefined): string | undefined {
-  const v = value?.trim();
-  if (!v || isPlaceholder(v) || RE_EXTRA_PLACEHOLDER.test(v)) return undefined;
-  return v;
+  const v = stripPlaceholder(value);
+  return v && !RE_EXTRA_PLACEHOLDER.test(v) ? v : undefined;
 }
 
 /** A clean leading "14:30" / "14.30" / "1430"; prose ("Walkers 10:00, Runners 11:00") is undefined. */
@@ -65,7 +66,7 @@ export function parseCh3Time(value: string | undefined): string | undefined {
 }
 
 /** Parse one entry. Returns null for a heading that isn't a CH3 run. */
-export function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: string): RawEventData | null {
+function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: string): RawEventData | null {
   const h = RE_CH3_HEADING.exec(decodeEntities(heading).trim());
   if (!h) return null;
   const [, date, runToken, rest] = h;
@@ -79,10 +80,10 @@ export function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: stri
     const label = RE_LABEL.exec(lines[i]);
     if (!label) {
       // Free text only counts as the note once the labelled fields are done.
-      if (fields.location !== undefined) notes.push(lines[i]);
+      if (lines[i] && fields.location !== undefined) notes.push(lines[i]);
       continue;
     }
-    const key = label[1].toLowerCase().startsWith("hare") ? "hares" : label[1].toLowerCase();
+    const key = label[1].toLowerCase().replace(/s$/, "");
     let value = label[2];
     if (!value && i + 1 < lines.length && !RE_LABEL.test(lines[i + 1])) value = lines[++i];
     fields[key] = value;
@@ -94,7 +95,7 @@ export function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: stri
     runNumber,
     title: theme,
     startTime: parseCh3Time(fields.time),
-    hares: cleanValue(fields.hares),
+    hares: cleanValue(fields.hare),
     location: cleanValue(fields.location),
     description: notes.length ? notes.join("\n") : undefined,
     sourceUrl,
@@ -131,17 +132,9 @@ export class Ch3DkAdapter implements SourceAdapter {
     const { $, structureHash, fetchDurationMs } = page;
 
     const container = $("div.Ch3Runlist");
-    if (container.length === 0) {
-      return {
-        events: [],
-        errors: ["div.Ch3Runlist not found"],
-        structureHash,
-        errorDetails: { parse: [{ row: -1, section: "runlist", error: "div.Ch3Runlist not found" }] },
-        diagnosticContext: { headingsFound: 0, eventsParsed: 0, fetchDurationMs },
-      };
-    }
-
-    const parsed = parseCh3Runlist(container.html() ?? "", sourceUrl);
+    const parsed = container.length
+      ? parseCh3Runlist(container.html() ?? "", sourceUrl)
+      : { events: [], headings: 0, error: "div.Ch3Runlist not found" };
     const events = filterEventsByWindow(parsed.events, options?.days ?? 365);
     return {
       events,
