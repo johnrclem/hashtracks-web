@@ -905,9 +905,9 @@ values can't be read back, but every deployment decrypts them, so code in a buil
 can read any value scoped to that build's environment (4.1). With the live key, an agent could remove the owner's second factors through Clerk's Backend
 API, sign in as the owner with a sign-in token and enrol its own TOTP; the digest would still see TOTP
 and backup codes on. The Backend API can also mint a token for an existing session
-(`sessions.getToken`). Whether such a token carries `fva` hasn't been checked yet (Phase 0 checks it);
-if it does, one minted for the owner's phone session within its two minutes would pass, and the phone
-rule wouldn't stop it.
+(`sessions.getToken`). Such a token does carry `fva`: Phase 0 checked it on the development instance
+on 2026-12-19 (12.1). So one minted for the owner's phone session within its two minutes would pass,
+and the phone rule doesn't stop it; only keeping the live key from the tasks does (H2).
 The server itself must hold the live key, so a leak from Vercel reaches as far (4.1). H2 takes Vercel
 access off the scheduled tasks and keeps production secrets out of builds of code the owner hasn't
 approved (with H1's ruleset on `main`).
@@ -1074,6 +1074,13 @@ Phase 0 exit items in section 13 that need the owner (each touches Clerk's devel
 
 - A real TOTP step-up through the probe on the development instance: enable the authenticator app there, enrol a test admin, set `OWNER_CLERK_USER_ID` locally, run the probe from `/admin/backfills` on `npm run dev`.
 - The `fva` of a token minted through the Backend API: `npx tsx scripts/backfill/clerk-backend-token-fva.ts <sessionId>` with the development key, and record the output here.
+
+Results (2026-12-19, development instance, a test admin enrolled in TOTP from the owner's phone, `npm run dev` on `main` at 8e1308c9 against a local copy of prod):
+
+- **Probe, straight through:** passed, `fva [5,0]`.
+- **Probe, wait 70 s:** refused, `strict-mfa, second-factor-stale`.
+- **Probe, hold token 70 s:** refused, `session-mismatch, fva-missing, iat-missing`. Clerk session tokens expire 60 s after issue, so the held token no longer verified and every claim check failed with it. The server's own `iat` check (60 s) never had to decide this case; its refusal is covered by the unit tests.
+- **Backend-API token:** `sessions.getToken` for the test admin's session, about a minute after its last TOTP code, gave `fva [9,1]` and the checks' verdict `second-factor-stale`. A token minted this way carries the session's real `fva`, so one minted within a minute of the owner's code would pass (10.3, "What is left").
 
 End-to-end tests of plan, apply, crash-resume and undo run against a local copy of prod:
 `BACKFILL_E2E_DATABASE_URL=postgresql://<you>@localhost:5432/<db> npx vitest run src/lib/backfill/backfill.e2e.test.ts` (skipped in CI).
