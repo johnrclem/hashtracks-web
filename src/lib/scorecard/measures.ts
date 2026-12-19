@@ -6,7 +6,8 @@
  */
 import { prisma } from "@/lib/db";
 import { inspectHubCoverage, type HubCoverage } from "@/lib/gsc/coverage";
-import { GSC_KEY_ENV, type Gsc } from "@/lib/gsc/client";
+import { GSC_KEY_ENV, type Gsc, type SitemapStatus } from "@/lib/gsc/client";
+import { SITEMAP_SECTIONS, sitemapSectionPath } from "@/lib/sitemap";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import { LANE_LABELS } from "@/lib/audit-labels";
 import {
@@ -25,7 +26,7 @@ import {
 import { OPS_MARKER_PREFIX } from "@/lib/automation-registry";
 import { AUDIT_FIX_BRANCH_PREFIX } from "@/lib/agent-pr-labels";
 import { APPROVAL_LABEL, ownerGithubLogin } from "@/lib/backfill/approval-stamp";
-import { median as medianOf } from "@/lib/backfill/canonical";
+import { isoDay, median as medianOf } from "@/lib/backfill/canonical";
 import { DEFAULT_SITE_URL } from "@/lib/site-url";
 import type { Prisma } from "@/generated/prisma/client";
 import { getTodayUtcNoon } from "@/lib/date";
@@ -566,6 +567,46 @@ export async function soft404Measure(fetchImpl: typeof fetch = fetch): Promise<V
 const GSC_IDS = ["o1_sitemap_read", "o1_hubs_indexed", "o1_impressions_28d"];
 const SITEMAP_FRESH_DAYS = 7;
 
+/** Submitted and read by Google within {@link SITEMAP_FRESH_DAYS}, with no errors. */
+function readCleanly(s: SitemapStatus | undefined, now: Date): s is SitemapStatus & { lastDownloaded: Date } {
+  return !!s?.lastDownloaded && now.getTime() - s.lastDownloaded.getTime() <= SITEMAP_FRESH_DAYS * DAY_MS && s.errors === 0;
+}
+
+function sitemapState(s: SitemapStatus): string {
+  const read = s.lastDownloaded ? `read ${isoDay(s.lastDownloaded)}` : "never read";
+  return `${read}, ${s.errors} errors, ${s.warnings} warnings${s.isPending ? ", pending" : ""}`;
+}
+
+/**
+ * O1 "Google reads the sitemap": the `/sitemap.xml` index read cleanly within 7 days, or else every
+ * section sitemap it lists, submitted as its own entry, read cleanly. Search Console can leave the
+ * index entry at "Couldn't fetch" for weeks while it reads the same files submitted one by one
+ * (Dec 2026: the index stuck since 27 Nov; the four sections read within seconds of being submitted).
+ */
+export function sitemapReadValue(sitemaps: SitemapStatus[], now: Date): MeasureValue {
+  const find = (path: string) => sitemaps.find((s) => s.path.endsWith(path));
+  const index = find("/sitemap.xml");
+  const sections = SITEMAP_SECTIONS.map((section) => ({ section, status: find(sitemapSectionPath(section)) }));
+  if (!index && sections.every((s) => !s.status)) return { value: 0, display: "no sitemap submitted" };
+
+  if (readCleanly(index, now)) {
+    return { value: 1, display: `yes: ${sitemapState(index)}`, note: `${index.path}; ${index.submitted} URLs submitted` };
+  }
+  const indexState = index ? `index ${sitemapState(index)}` : "index not submitted";
+  const unread = sections.filter((s) => !readCleanly(s.status, now)).map((s) => s.section);
+  if (unread.length > 0) {
+    return { value: 0, display: `no: ${indexState}; sections not read cleanly: ${unread.join(", ")}` };
+  }
+  const read = sections.map((s) => s.status).filter((s) => readCleanly(s, now));
+  const oldest = new Date(Math.min(...read.map((s) => s.lastDownloaded.getTime())));
+  const warnings = read.reduce((n, s) => n + s.warnings, 0);
+  return {
+    value: 1,
+    display: `yes: all ${read.length} section sitemaps read since ${isoDay(oldest)}, 0 errors, ${warnings} warnings; ${indexState}`,
+    note: `${read.reduce((n, s) => n + s.submitted, 0)} URLs submitted`,
+  };
+}
+
 /** The GSC client, or why there is none (no key yet, or a key that can't be used). */
 export interface GscSetup {
   client: Gsc | null;
@@ -574,26 +615,10 @@ export interface GscSetup {
 
 export async function gscMeasures({ client: gsc, error }: GscSetup, now: Date, fetchImpl?: typeof fetch): Promise<Values> {
   if (!gsc) return unavailable(GSC_IDS, error ? `GSC key unusable: ${error}` : `no ${GSC_KEY_ENV} (owner action A7)`);
-  const ymd = (d: Date) => d.toISOString().slice(0, 10);
   const [sitemap, impressions, coverage] = await Promise.all([
-    guarded(["o1_sitemap_read"], async () => {
-      const sitemaps = await gsc.listSitemaps();
-      const main = sitemaps.find((s) => s.path.endsWith("/sitemap.xml")) ?? sitemaps[0];
-      if (!main) return { o1_sitemap_read: { value: 0, display: "no sitemap submitted" } };
-      const fresh = main.lastDownloaded !== null && now.getTime() - main.lastDownloaded.getTime() <= SITEMAP_FRESH_DAYS * DAY_MS;
-      const ok = fresh && main.errors === 0;
-      const read = main.lastDownloaded ? `read ${ymd(main.lastDownloaded)}` : "never read";
-      const pending = main.isPending ? ", pending" : "";
-      return {
-        o1_sitemap_read: {
-          value: ok ? 1 : 0,
-          display: `${ok ? "yes" : "no"}: ${read}, ${main.errors} errors, ${main.warnings} warnings${pending}`,
-          note: `${main.path}; ${main.submitted} URLs submitted`,
-        },
-      };
-    }),
+    guarded(["o1_sitemap_read"], async () => ({ o1_sitemap_read: sitemapReadValue(await gsc.listSitemaps(), now) })),
     guarded(["o1_impressions_28d"], async () => {
-      const t = await gsc.searchTotals(ymd(new Date(now.getTime() - 28 * DAY_MS)), ymd(new Date(now.getTime() - DAY_MS)));
+      const t = await gsc.searchTotals(isoDay(new Date(now.getTime() - 28 * DAY_MS)), isoDay(new Date(now.getTime() - DAY_MS)));
       return { o1_impressions_28d: { value: t.impressions, note: `${t.clicks} clicks` } };
     }),
     guarded(["o1_hubs_indexed"], async () => {

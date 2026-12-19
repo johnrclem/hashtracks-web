@@ -4,6 +4,7 @@ vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import { prisma } from "@/lib/db";
 import type { GhIssue, GhPull, OpsGithub } from "@/lib/ops-github";
+import type { SitemapStatus } from "@/lib/gsc/client";
 
 import { isAgentOrWorkstreamPr } from "@/lib/ops-github";
 
@@ -23,6 +24,7 @@ import {
   postGateCohortCheck,
   sqlMeasures,
   median,
+  sitemapReadValue,
   soft404Measure,
   unpostedShownBeyondHorizonWhere,
 } from "./measures";
@@ -113,6 +115,57 @@ describe("soft404Measure", () => {
     ) as unknown as typeof fetch;
     const v = await soft404Measure(fetchImpl);
     expect(v.o1_soft404_families).toEqual({ value: 2, note: "/kennels 200, /kennels/region 200, /hareline 404" });
+  });
+});
+
+describe("sitemapReadValue (O1)", () => {
+  const BASE = "https://www.hashtracks.xyz";
+  const sm = (path: string, o: Partial<SitemapStatus> = {}): SitemapStatus => ({
+    path: `${BASE}${path}`, lastSubmitted: ago(48), lastDownloaded: ago(48), isPending: false,
+    isSitemapsIndex: false, errors: 0, warnings: 0, submitted: 100, ...o,
+  });
+  const stuckIndex = sm("/sitemap.xml", { lastDownloaded: null, isPending: true, isSitemapsIndex: true, submitted: 0 });
+  const sections = (o: Record<string, Partial<SitemapStatus>> = {}) =>
+    ["static", "kennels", "regions", "events"].map((s) => sm(`/sitemap-${s}.xml`, o[s]));
+
+  it("passes on the index alone when Google read it cleanly this week", () => {
+    expect(sitemapReadValue([sm("/sitemap.xml", { isSitemapsIndex: true, submitted: 2291 })], NOW)).toEqual({
+      value: 1, display: "yes: read 2026-11-28, 0 errors, 0 warnings", note: `${BASE}/sitemap.xml; 2291 URLs submitted`,
+    });
+  });
+
+  it("passes when the index is stuck at \"Couldn't fetch\" but every section sitemap was read", () => {
+    expect(sitemapReadValue([stuckIndex, ...sections({ kennels: { lastDownloaded: ago(100) } })], NOW)).toEqual({
+      value: 1,
+      display: "yes: all 4 section sitemaps read since 2026-11-26, 0 errors, 0 warnings; index never read, 0 errors, 0 warnings, pending",
+      note: "400 URLs submitted",
+    });
+  });
+
+  it("passes on the sections when the index was never submitted", () => {
+    expect(sitemapReadValue(sections(), NOW)).toMatchObject({ value: 1, display: expect.stringMatching(/; index not submitted$/) });
+  });
+
+  it("fails while any section is missing, stale or has errors, naming them", () => {
+    const v = sitemapReadValue(
+      [stuckIndex, ...sections({ regions: { errors: 2 }, events: { lastDownloaded: ago(24 * 8) } }).filter((s) => !s.path.endsWith("-static.xml"))],
+      NOW,
+    );
+    expect(v).toEqual({
+      value: 0,
+      display: "no: index never read, 0 errors, 0 warnings, pending; sections not read cleanly: static, regions, events",
+    });
+  });
+
+  it("fails on an index read over 7 days ago with no sections submitted", () => {
+    expect(sitemapReadValue([sm("/sitemap.xml", { lastDownloaded: ago(24 * 8) })], NOW)).toMatchObject({
+      value: 0,
+      display: "no: index read 2026-11-22, 0 errors, 0 warnings; sections not read cleanly: static, kennels, regions, events",
+    });
+  });
+
+  it("says so when nothing is submitted", () => {
+    expect(sitemapReadValue([], NOW)).toEqual({ value: 0, display: "no sitemap submitted" });
   });
 });
 
