@@ -16,6 +16,16 @@
 -- 4.   March-April 2021: the calendar stored the Friday "Circle for CH3 #N" posts as runs
 --      #2416-#2421. The trails were the Saturdays before, which the history backfill adds with
 --      those numbers. Clear the circle posts' numbers so each number belongs to one run.
+-- 5.   2021-08-14 "Summerhouse weekend": migration 20261213200000 set it to #2441 from the calendar
+--      title. The kennel's Runlist has #2440 that Saturday and #2441 on Monday 2021-08-16, which the
+--      history backfill adds. Owner's call (2026-12-20): follow the Runlist, so this is #2440.
+-- 6.   Start times: the Runlist and the kennel's Meetup say 14:30 for 2026-10-31, 11-07 and 11-14;
+--      the calendar says 14:00. Owner's call (2026-12-20): follow the Runlist. Copenhagen is on
+--      CET (UTC+1) on all three dates, so 14:30 local is 13:30 UTC. Each row is guarded on the
+--      kennel, the date, the stored 14:00 and there being one ch3-dk event that day. As in step 3,
+--      an unchanged calendar entry keeps its fingerprint, so a plain re-scrape leaves these alone;
+--      an edit to one of those calendar entries would write 14:00 back. 2026-10-24 has no third
+--      source and is left as it is.
 --
 -- DATA-ONLY. Every statement is guarded on the values it replaces, so a re-run changes nothing.
 BEGIN;
@@ -91,5 +101,31 @@ WHERE e.id = t.id
   AND e.date::date = t.date
   AND e.title = t.stored_title
   AND e."runNumber" = t.stored_run;
+
+-- 5. #2441 -> #2440 on 2021-08-14 (id, date and the value migration 20261213200000 set).
+UPDATE "Event"
+SET "runNumber" = 2440, title = replace(title, 'run 2441', 'run 2440'),
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmof6dpmd017nfdhnnu6fpo1q'
+  AND date::date = DATE '2021-08-14'
+  AND "runNumber" = 2441;
+
+-- 6. Start times 14:00 -> 14:30 (date, dateUtc for 14:30 CET).
+UPDATE "Event" e
+SET "startTime" = '14:30', "dateUtc" = t.date_utc, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM "Kennel" k,
+  (VALUES
+    (DATE '2026-10-31', TIMESTAMP '2026-10-31 13:30:00'),
+    (DATE '2026-11-07', TIMESTAMP '2026-11-07 13:30:00'),
+    (DATE '2026-11-14', TIMESTAMP '2026-11-14 13:30:00')
+  ) AS t(date, date_utc)
+WHERE k."kennelCode" = 'ch3-dk'
+  AND e."kennelId" = k.id
+  AND e.date::date = t.date
+  AND e."startTime" = '14:00'
+  AND NOT EXISTS (
+    SELECT 1 FROM "Event" o
+    WHERE o."kennelId" = k.id AND o.date::date = t.date AND o.id <> e.id
+  );
 
 COMMIT;
