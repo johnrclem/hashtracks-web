@@ -220,6 +220,47 @@ describe("TribeEventsAdapter.fetch", () => {
     expect(res.events[0].hares).toBe("Lil John");
   });
 
+  describe("a description Hares line that names more people than the organizers (#3431 Worthy)", () => {
+    async function hares(description: string | undefined, organizers: string[]) {
+      mockedSafeFetch.mockResolvedValue(jsonResponse({
+        events: [{
+          id: 34, title: "Run 2166 &#8211; New Year Day Red Dress Run", description,
+          start_date: `${isoDate(7)} 11:00:00`, start_date_details: details(isoDate(7), "11", "00"),
+          organizer: organizers.map((organizer) => ({ organizer })),
+        }],
+        total: 1, total_pages: 1,
+      }));
+      const res = await new TribeEventsAdapter().fetch(
+        mkSource({ tribeEvents: true, kennelTag: "worthy-h3", upcomingOnly: true, haresFromOrganizers: true }), { days: 180 },
+      );
+      return res.events[0].hares;
+    }
+
+    it("takes the description's hares when they name more people (run 2166, live 18 Dec 2026)", async () => {
+      expect(await hares("<p>Hares: TK and Hoi Sin</p>", ["TimeKeeper"])).toBe("TK and Hoi Sin");
+    });
+
+    it("drops a trailing '(possibly)' qualifier (run 2164)", async () => {
+      expect(await hares("<p>Hares: Piggy Front &amp; Herr Flick (possibly)</p>", ["Piggy Front"]))
+        .toBe("Piggy Front & Herr Flick");
+    });
+
+    it("keeps the organizers when the description names no more people", async () => {
+      // One organizer entry can hold two people (run 2169, "Hoi Sin & Noodle").
+      expect(await hares("<p>Hares: Noodle</p>", ["Hoi Sin & Noodle"])).toBe("Hoi Sin & Noodle");
+      expect(await hares("<p>Meet at the pub.</p>", ["The MOGs"])).toBe("The MOGs");
+    });
+
+    it("keeps the organizers when the description's extra names are placeholders", async () => {
+      expect(await hares("<p>Hares: Piggy Front &amp; TBC</p>", ["Piggy Front"])).toBe("Piggy Front");
+      expect(await hares("<p>Hares: TBD &amp; TBD</p>", ["Piggy Front"])).toBe("Piggy Front");
+    });
+
+    it("leaves a hare-needed line out (runs 2167 and 2168)", async () => {
+      expect(await hares("<p>Hares Needed \u2013 speak to TK</p>", [])).toBeUndefined();
+    });
+  });
+
   it("carries a multi-day span through as RawEventData.endDate", async () => {
     const d = isoDate(20);
     const end = isoDate(22);
