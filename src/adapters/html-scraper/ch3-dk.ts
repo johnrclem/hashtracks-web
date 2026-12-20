@@ -30,7 +30,9 @@ const DEFAULT_URL = "https://ch3.dk/?Runlist";
 const RE_DATED_HEADING = /<b>(\d{4}-\d{2}-\d{2} [^<]*)<\/b>/gi;
 const RE_CH3_HEADING = /^(\d{4}-\d{2}-\d{2}) CH3 (\d{3,4}|\d{1,2}xx)\b(.*)$/i;
 const RE_THEME_PREFIX = /^\s*[-–—:]\s*/;
-const RE_ANCHOR = /<a\b[^>]*>[^<]*(?:<img\b[^>]*>)?[^<]*<\/a>/gi;
+// Images go first, so a linked image leaves a plain text anchor for RE_ANCHOR.
+const RE_IMG = /<img\b[^>]*>/gi;
+const RE_ANCHOR = /<a\b[^>]*>[^<]*<\/a>/gi;
 const RE_XMP = /<xmp>[^<]*<\/xmp>/gi;
 const RE_LABEL = /^(Time|Hares?|Location):\s*(.*)$/i;
 const RE_EMPTY_PARENS = /^\(\s*\)$/;
@@ -42,9 +44,9 @@ const RE_EXTRA_PLACEHOLDER = /^(?:live hare|x+)$/i;
  * are kept: a label's value is the line right after it, and an empty value must stay empty
  * instead of taking the note below it.
  */
-function bodyLines(html: string): string[] {
+function htmlToLines(html: string): string[] {
   // stripHtmlTags turns `<br>` into the separator, decodes entities and folds `&nbsp;` into spaces.
-  return stripHtmlTags(html.replace(RE_ANCHOR, "").replace(RE_XMP, ""), "\n")
+  return stripHtmlTags(html.replace(RE_IMG, "").replace(RE_ANCHOR, "").replace(RE_XMP, ""), "\n")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => !RE_EMPTY_PARENS.test(line));
@@ -73,20 +75,25 @@ function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: string): Ra
   const runNumber = /^\d+$/.test(runToken) ? Number(runToken) : undefined;
   const theme = cleanValue(rest.replace(RE_THEME_PREFIX, ""));
 
-  const fields: Record<string, string> = {};
+  const fields = new Map<string, string>();
   const notes: string[] = [];
-  const lines = bodyLines(bodyHtml);
+  const lines = htmlToLines(bodyHtml);
   for (let i = 0; i < lines.length; i++) {
-    const label = RE_LABEL.exec(lines[i]);
+    const line = lines.at(i) ?? "";
+    const label = RE_LABEL.exec(line);
     if (!label) {
       // Free text only counts as the note once the labelled fields are done.
-      if (lines[i] && fields.location !== undefined) notes.push(lines[i]);
+      if (line && fields.has("location")) notes.push(line);
       continue;
     }
     const key = label[1].toLowerCase().replace(/s$/, "");
     let value = label[2];
-    if (!value && i + 1 < lines.length && !RE_LABEL.test(lines[i + 1])) value = lines[++i];
-    fields[key] = value;
+    const next = lines.at(i + 1);
+    if (!value && next !== undefined && !RE_LABEL.test(next)) {
+      value = next;
+      i++;
+    }
+    fields.set(key, value);
   }
 
   return {
@@ -94,9 +101,9 @@ function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: string): Ra
     kennelTags: [KENNEL_TAG],
     runNumber,
     title: theme,
-    startTime: parseCh3Time(fields.time),
-    hares: cleanValue(fields.hare),
-    location: cleanValue(fields.location),
+    startTime: parseCh3Time(fields.get("time")),
+    hares: cleanValue(fields.get("hare")),
+    location: cleanValue(fields.get("location")),
     description: notes.length ? notes.join("\n") : undefined,
     sourceUrl,
   };
@@ -113,8 +120,8 @@ export function parseCh3Runlist(
   const events: RawEventData[] = [];
   matches.forEach((m, idx) => {
     const start = m.index + m[0].length;
-    const end = idx + 1 < matches.length ? matches[idx + 1].index : html.length;
-    const event = parseCh3Entry(m[1], html.slice(start, end), sourceUrl);
+    const next = matches.at(idx + 1);
+    const event = parseCh3Entry(m[1], html.slice(start, next?.index), sourceUrl);
     if (event) events.push(event);
   });
   // CH3 runs weekly: dated headings with no CH3 among them means the markup changed.
