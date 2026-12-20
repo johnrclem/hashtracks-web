@@ -68,7 +68,7 @@ export function parseCh3Time(value: string | undefined): string | undefined {
 }
 
 /** Parse one entry. Returns null for a heading that isn't a CH3 run. */
-function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: string): RawEventData | null {
+function parseCh3Entry(heading: string, body: string, sourceUrl: string): RawEventData | null {
   const h = RE_CH3_HEADING.exec(decodeEntities(heading).trim());
   if (!h) return null;
   const [, date, runToken, rest] = h;
@@ -77,7 +77,7 @@ function parseCh3Entry(heading: string, bodyHtml: string, sourceUrl: string): Ra
 
   const fields = new Map<string, string>();
   const notes: string[] = [];
-  const lines = htmlToLines(bodyHtml);
+  const lines = htmlToLines(body);
   for (let i = 0; i < lines.length; i++) {
     const line = lines.at(i) ?? "";
     const label = RE_LABEL.exec(line);
