@@ -74,6 +74,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   BangkokH3Adapter: ["Bangkok H3 Website"],
   BangkokHashAdapter: ["Bangkok Full Moon Hash", "Bangkok Thursday Hash", "Siam Sunday Hash"],
   BangkokMondayHashAdapter: ["Bangkok Monday H3 Hareline"],
+  BangkokSaturdayHashAdapter: ["BSSH3 Website"],
   BarnesHashAdapter: ["Barnes Hash Hare Line"],
   BerlinH3ApiAdapter: ["Berlin H3 Run API"],
   Bfh3Adapter: ["Blooming Fools H3 Website"],
