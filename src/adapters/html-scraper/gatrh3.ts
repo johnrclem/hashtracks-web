@@ -128,11 +128,15 @@ interface GatrBodyFields {
 }
 
 /** A time that names am/pm, with or without minutes: "5:15pm", "4pm". */
-const CLOCK_RE = /\b(\d{1,2})(:\d{2})?\s?([ap]m)\b/i;
+const CLOCK_RE = /\b(\d{1,2})(:\d{2,3})?\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
+/** What sits before the "6pm" of a "4-6pm" range. */
+const RANGE_START_RE = /\b\d{1,2}\s?[-–]\s?$/;
 
 function parseClockTime(text: string): string | undefined {
   const m = CLOCK_RE.exec(text);
-  return m ? parse12HourTime(`${m[1]}${m[2] ?? ":00"} ${m[3]}`) : undefined;
+  // A bare-hour range names only its end time with am/pm: no start time.
+  if (!m || (!m[2] && RANGE_START_RE.test(text.slice(0, m.index)))) return undefined;
+  return parse12HourTime(`${m[1]}${m[2] ?? ":00"} ${m[3]}`);
 }
 
 /** The text after "Label:" on the first line that starts with one of `labels`. */
@@ -144,6 +148,10 @@ function lineValue(lines: readonly string[], labels: RegExp): string | undefined
 const START_LINE_RE = /^Start\s?:/i;
 const SHOW_LINE_RE = /^Show\s?:/i;
 const ON_AFTER_LINE_RE = /^On[- ]After\s?:/i;
+/** A "Start:" value that is a time ("2:00pm", "Show 4:00"), not a venue. */
+const START_IS_TIME_RE = /^(?:(?:Show|Go)\s?:?\s?)?\d{1,2}(?::\d{2}|\s?[ap]m\b)/i;
+/** A theme or bring list typed after another field on the same line. */
+const INLINE_PROSE_LABEL_RE = /(?<!\bto)\s(?=(?:Theme|Bring|What to bring|Things to bring)\s?:)/i;
 
 /** Lines already carried by another field, or the RSVP form's lead-in. */
 const NOT_DESCRIPTION_RE =
@@ -152,9 +160,27 @@ const NOT_DESCRIPTION_RE =
 const CONTACT_RE = /[\w.+-]@[\w-]+\.\w|\d{3}[-. )]\s?\d{3}[-. ]\d{4}/;
 const DESCRIPTION_MAX_LENGTH = 2000;
 
+/** No label: no signal. A label with no publishable venue clears the stored one. */
+function parseOnAfter(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  const venue = cleanOnAfterText(value);
+  return venue && !CONTACT_RE.test(venue) ? venue : null;
+}
+
+/** A rating out of 10 ("3/10") has no place on the 1-5 scale. */
+function parseGatrShiggy(value: string | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  return /\/\s?10\b/.test(value) ? null : parseShiggy(value).difficulty;
+}
+
 /** The post's prose, theme, Show/Go and bring lines, in the order written. */
 function buildDescription(lines: readonly string[]): string | undefined {
-  const kept = lines.filter((l) => !NOT_DESCRIPTION_RE.test(l) && !CONTACT_RE.test(l));
+  const kept = lines
+    .flatMap((l) => l.split(INLINE_PROSE_LABEL_RE))
+    .filter((l) => {
+      const startTimeLine = START_LINE_RE.test(l) && START_IS_TIME_RE.test(lineValue([l], START_LINE_RE) ?? "");
+      return (startTimeLine || !NOT_DESCRIPTION_RE.test(l)) && !CONTACT_RE.test(l);
+    });
   return kept.join("\n").slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
 }
 
@@ -198,7 +224,11 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
   // Location may carry a trailing "; pin: <url>" — keep only the place name.
   // "Start:" counts only at the head of its line, never "Start Time:".
   const startLine = lineValue(lines, START_LINE_RE);
-  let location = grab("Location|Meet at|Where") ?? (startLine && !isPlaceholder(startLine) ? startLine : undefined);
+  const startVenue =
+    startLine && !isPlaceholder(startLine) && !START_IS_TIME_RE.test(startLine) && !CONTACT_RE.test(startLine)
+      ? startLine
+      : undefined;
+  let location = grab("Location|Meet at|Where") ?? startVenue;
   if (location) {
     location = location.split(/;\s*pin:/i)[0].replace(/;\s*$/, "").trim();
     if (/emailed after RSVP|after RSVP|details will be/i.test(location)) {
@@ -221,7 +251,7 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
     : { min: null, max: null };
 
   const shiggy = grab("Shiggy(?: level)?");
-  const onAfter = lineValue(lines, ON_AFTER_LINE_RE);
+  const onAfter = parseOnAfter(lineValue(lines, ON_AFTER_LINE_RE));
 
   return {
     hasWhenField,
@@ -233,8 +263,8 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
     trailLengthText,
     trailLengthMin: trailLengthText ? trailLengthMin : null,
     trailLengthMax: trailLengthText ? trailLengthMax : null,
-    difficulty: shiggy === undefined ? undefined : parseShiggy(shiggy).difficulty,
-    onAfter: onAfter === undefined ? undefined : cleanOnAfterText(onAfter) ?? null,
+    difficulty: parseGatrShiggy(shiggy),
+    onAfter,
     description: buildDescription(lines),
   };
 }

@@ -257,6 +257,38 @@ describe("parseGatrBody, current post shape", () => {
   });
 });
 
+describe("parseGatrBody, drifted lines", () => {
+  const parse = (...lines: string[]) =>
+    parseGatrBody(bodyHtml("When: Saturday, May 30, 2026", ...lines), "2026-05-25T21:25:27");
+
+  it("publishes no phone number from On After or Start", () => {
+    const b = parse("Start: call 352-555-0100 for the pin", "On After: Joe's Pub, call 352-555-0100");
+    expect(b.location).toBeUndefined();
+    expect(b.onAfter).toBeNull();
+    expect(b.description).toBeUndefined();
+  });
+
+  it("keeps a theme typed after another field", () => {
+    expect(parse("Hash Cash: $10 Theme: Island Time").description).toBe("Theme: Island Time");
+    expect(parse("What to bring: vessel").description).toBe("What to bring: vessel");
+  });
+
+  it.each(["2:00pm", "Show 4:00, Go 4:30"])("does not read 'Start: %s' as a venue", (value) => {
+    const b = parse(`Start: ${value}`);
+    expect(b.location).toBeUndefined();
+    expect(b.description).toBe(`Start: ${value}`);
+  });
+
+  it("reads joke minutes, and no start time from a bare-hour range", () => {
+    expect(parseGatrBody(bodyHtml("When: May 30, 2026, at 6:009pm"), "2026-05-25T21:25:27").startTime).toBe("18:09");
+    expect(parseGatrBody(bodyHtml("When: May 30, 2026, 4-6pm"), "2026-05-25T21:25:27").startTime).toBeUndefined();
+  });
+
+  it("stores no Shiggy level for a rating out of 10", () => {
+    expect(parse("Shiggy level: 3/10").difficulty).toBeNull();
+  });
+});
+
 describe("parseCancelledPost", () => {
   // The kennel's one cancelled post (live id 1512). Its run tag gave way to
   // "(cancelled)", but the link still carries it.
