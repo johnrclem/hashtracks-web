@@ -143,7 +143,8 @@ export function parseEventCell(
   const bodyText = body$.text().replaceAll(/[ \t]+/g, " ").trim();
 
   // --- Extract semi-structured fields ---
-  const runNumber = extractRunNumber(bodyText);
+  // #3109: the title's number wins, since body text can hold another "#N" ("Stair Exit #10").
+  const runNumber = extractRunNumber(title ?? "") ?? extractRunNumber(bodyText);
   // #3110: some posts name the hare only in prose ("join your hare, Tiny Two
   // Stroke at Yokohama Station", "LIVE HARES, Gerbil Stuffer and Just Jo").
   const hares = extractHare(bodyText) ?? extractHares(bodyText, PROSE_HARE_PATTERNS) ?? undefined;
