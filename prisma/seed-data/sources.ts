@@ -5682,6 +5682,20 @@ export const SOURCES = [
       kennelCodes: ["ch3-dk", "ch4-dk", "rdh3"],
     },
     {
+      // Kennel website runlist (#3303). Trust 6, below the GCal feed at 7: it only fills blanks
+      // (mostly hares) and adds CH3 runs the calendar skipped. The calendar keeps the fuller
+      // venues and later changes. CH4 and RDH3 entries on the page are skipped on purpose.
+      name: "Copenhagen H3 Runlist",
+      url: "https://ch3.dk/?Runlist",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 6,
+      scrapeFreq: "daily",
+      scrapeDays: 365,
+      // The page lists only today onward, so past runs age off it.
+      config: { upcomingOnly: true },
+      kennelCodes: ["ch3-dk"],
+    },
+    {
       // Enrichment source: trustLevel 6 (below the GCal feed at 7) so this
       // scraper only fills NULL fields (location, hares, startTime) on events
       // the calendar source already created. Avoids overwriting calendar
