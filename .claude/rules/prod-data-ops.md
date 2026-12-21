@@ -68,13 +68,15 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   `ScrapeLog.diagnosticContext.reconciliation.pastOutsideCoverage` counts the past runs the guard
   protected on each scrape.
 - **Deleting an entry after the run was held no longer cancels the run.** A kennel that deletes a repeating
-  Google Calendar entry deletes the runs already held with it (jHavelina and Dayton, Dec 2026). Reconcile keeps
-  a missing past run when an earlier unblocked pass, at least 24 h after the run's UTC-noon date, still left it
-  on (`wasListedAfterItsDay`); `reconciliation.keptPastListed` counts them on every scrape. It still cancels one
-  the scrape marks cancelled, moves, or re-posts (a run that day, or the same number within 30 days), and one
-  gone by the first pass after its day. STATIC_SCHEDULE sources are exempt: their dates are projections.
-  Consequence: past phantoms left by a fixed adapter bug stay on. Cancel them by migration, or scrape once with
-  `allowMassCancel`, which lifts this for every kennel on the source.
+  Google Calendar entry deletes the runs already held with it (jHavelina and Dayton, Dec 2026). Reconcile stamps
+  `Event.listedAfterDayAt` when a scrape still lists a run 24 h or more after its UTC-noon date, and keeps a
+  stamped run the source drops later (`wasListedAfterItsDay`); `reconciliation.keptPastListed` counts them on
+  every scrape. It still cancels one the scrape marks cancelled, moves or re-posts (`isRelisted`), one that
+  copies an earlier run's number and title (`isCopyOf`), and one gone before it could be stamped. Newly dropped
+  runs still count toward the mass-cancel breaker. STATIC_SCHEDULE sources are exempt: their dates are projections.
+  Consequence: past phantoms left by a fixed adapter bug, or by a run moved to another kennel, stay on. Cancel
+  them by migration, or scrape once with `allowMassCancel`, which lifts this for every kennel on the source.
+  A migration that restores such a run must set `listedAfterDayAt` too, or the next scrape cancels it again.
 - **Reconcile also keeps a kennel's upcoming runs when the scrape listed none for it.** With no row for
   the kennel dated today (until noon UTC) or later, nothing after its last listed run is cancelled
   (`hasNoUpcomingCoverage`), because an upcoming page that parses to nothing looks healthy when a
