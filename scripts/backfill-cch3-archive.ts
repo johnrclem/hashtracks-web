@@ -13,6 +13,7 @@
  * Three venue names differ from the handoff's data file so they geocode: "Union Square
  * Park" and "Crossbar" carry ", Baltimore, MD", and "Taco Fiesta, 618 S …" drops the
  * address it repeats from locationStreet.
+ * The 2020-11-07 row also drops its location, "Baltimore City, MD", which names no venue.
  *
  * Binds to "Charm City H3 iCal Feed". The newest row is far older than that source's
  * lookback, so no scrape can cancel these rows.
