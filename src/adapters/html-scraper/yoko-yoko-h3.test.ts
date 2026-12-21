@@ -247,7 +247,7 @@ describe("parseEventCell", () => {
     const event = parseEventCell(CELL_WITH_MAP, "https://y2h3.net/");
     expect(event).not.toBeNull();
     expect(event!.date).toBe("2026-01-23");
-    // Run number #74 is in the title span, not body text — extractRunNumber only checks body
+    expect(event!.runNumber).toBe(74);
     expect(event!.hares).toBe("Code Poo");
     expect(event!.locationUrl).toBe(
       "https://maps.app.goo.gl/1fZyK8ah4jbMhehj7?g_st=ic",
@@ -275,6 +275,22 @@ describe("parseEventCell", () => {
 ${body}<br /><br />
 `;
     expect(parseEventCell(cell, "https://y2h3.net/")!.hares).toBe(expected);
+  });
+
+  // #3109: the title carries the run number; the body's "#N" can be something else.
+  it.each([
+    ["Hash #83 Halloweenie", "Join your hare at Yokohama Station, Stair Exit #10.", 83],
+    ["Run #82 - GM Hashy Birthday!!!", "GM Birthday Run and cake!!!", 82],
+    ["Yoko Yoko #77 April2026 Ohanami (Cherry Blossom) Hash", "Bring headlights", 77],
+    ["Fxxk off and Drinking practice", "September Hash - Run Count #58", 58],
+    ["Y2H3 R*n #17.5 Drinking Practice", "No run today", undefined],
+  ])("reads the run number from the title before the body: %s", (title, body, expected) => {
+    const cell = `
+<span class="eventheader"><a href="https://www.facebook.com/events/1">${title}</a></span><br />
+<span class="eventdate">Friday, October 30, 2026 - 7:00 PM</span><br /><br />
+${body}<br /><br />
+`;
+    expect(parseEventCell(cell, "https://y2h3.net/")!.runNumber).toBe(expected);
   });
 
   it("returns null for cell with no date", () => {
