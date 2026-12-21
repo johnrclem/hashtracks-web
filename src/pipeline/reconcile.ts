@@ -519,7 +519,7 @@ async function heldByLastPass(sourceId: string): Promise<number> {
     take: 30,
     select: { diagnosticContext: true },
   });
-  return logs.map((log) => completedPass(log.diagnosticContext)).find((pass) => pass)?.keptPastListed ?? 0;
+  return logs.map((log) => completedPass(log.diagnosticContext)).find(Boolean)?.keptPastListed ?? 0;
 }
 
 const sortedUnique = (ids: string[]) => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
