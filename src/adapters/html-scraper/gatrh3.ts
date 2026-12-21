@@ -129,7 +129,7 @@ interface GatrBodyFields {
 }
 
 /** A time that names am/pm, with or without minutes: "5:15pm", "4pm". */
-const CLOCK_RE = /\b(\d{1,2})(:\d{2,3})?\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
+const CLOCK_RE = /\b(\d{1,2}):?(\d{2,3})?\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
 /** What sits before the "6pm" of a "4-6pm" range. */
 const RANGE_START_RE = /\b\d{1,2}\s?(?:[-–—]|to)\s?$/;
 
@@ -137,7 +137,7 @@ function parseClockTime(text: string): string | undefined {
   const m = CLOCK_RE.exec(text);
   // A bare-hour range names only its end time with am/pm: no start time.
   if (!m || (!m[2] && RANGE_START_RE.test(text.slice(0, m.index)))) return undefined;
-  return parse12HourTime(`${m[1]}${m[2] ?? ":00"} ${m[3]}`);
+  return parse12HourTime(`${m[1]}:${m[2] || "00"} ${m[3]}`);
 }
 
 /** The text after "Label:" on the first line that starts with one of `labels`. */
@@ -146,17 +146,12 @@ function lineValue(lines: readonly string[], labels: RegExp): string | undefined
   return line?.slice(line.indexOf(":") + 1).trim();
 }
 
-/** Labels that end the value before them when fields share a line. */
-const FIELD_LABELS =
-  "When|Location|Meet at|Where|Length|Shiggy(?: level)?|Hash Cash|Theme|What to bring|Things to bring|Bring|On[- ]After|pin";
-/** The next field on a "Start:" or "On After:" line, and everything after it. */
-const NEXT_FIELD_RE = new RegExp(String.raw`\b(?:${FIELD_LABELS}|Show)\s?:.*$`, "i");
-
 const START_LINE_RE = /^Start\s?:/i;
 const SHOW_LINE_RE = /^Show\s?:/i;
 const ON_AFTER_LINE_RE = /^On[- ]After\s?:/i;
-/** A "Start:" value that is a time ("2:00pm", "Show 4:00"), not a venue. */
-const START_IS_TIME_RE = /^(?:(?:Show|Go)\s?:?\s?)?\d{1,2}(?::\d{2}|\s?[ap]m\b)/i;
+/** "Show" or "Go" typed before the time on a "Start:" line. */
+const SHOW_GO_PREFIX_RE = /^(?:Show|Go)\b[\s:]*/i;
+const LEADING_TIME_RE = /^\d{1,2}(?::\d{2}|\s?[ap]m\b)/i;
 /** A theme or bring list typed after another field on the same line. */
 const INLINE_PROSE_LABEL_RE = /(?<!\bto)\s(?=(?:Theme|Bring|What to bring|Things to bring)\s?:)/i;
 
@@ -167,13 +162,22 @@ const NOT_DESCRIPTION_RE =
 const CONTACT_RE = /[\w.+-]@[\w-]+\.\w|\d{3}[-. )]\s?\d{3}[-. ]\d{4}/;
 const DESCRIPTION_MAX_LENGTH = 2000;
 
+/** A "Start:" value that is a time ("2:00pm", "Show 4:00"), not a venue. */
+function isTimeValue(value: string): boolean {
+  return LEADING_TIME_RE.test(value.replace(SHOW_GO_PREFIX_RE, ""));
+}
+
 function hasContact(text: string): boolean {
   return CONTACT_RE.test(text) || PHONE_NUMBER_RE.test(text);
 }
 
+/** The next field on a "Start:" or "On After:" line, when fields share it. */
+const NEXT_FIELD_RE =
+  /\b(?:When|Location|Meet at|Where|Length|Shiggy level|Shiggy|Hash Cash|Theme|What to bring|Things to bring|Bring|On After|On-After|pin|Show)\s?:/i;
+
 /** A venue line's own value, without any field typed after it. */
 function venueValue(lines: readonly string[], labels: RegExp): string | undefined {
-  return lineValue(lines, labels)?.replace(NEXT_FIELD_RE, "").trim();
+  return lineValue(lines, labels)?.split(NEXT_FIELD_RE)[0].trim();
 }
 
 /** No label: no signal. A label with no publishable venue clears the stored one. */
@@ -194,7 +198,7 @@ function buildDescription(lines: readonly string[]): string | undefined {
   const kept = lines
     .flatMap((l) => l.split(INLINE_PROSE_LABEL_RE))
     .filter((l) => {
-      const startTimeLine = START_LINE_RE.test(l) && START_IS_TIME_RE.test(l.replace(START_LINE_RE, "").trim());
+      const startTimeLine = START_LINE_RE.test(l) && isTimeValue(l.replace(START_LINE_RE, "").trim());
       return (startTimeLine || !NOT_DESCRIPTION_RE.test(l)) && !hasContact(l);
     });
   return kept.join("\n").slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
@@ -210,7 +214,7 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
 
   // Lookahead terminating a field value: newline, end, or the next known label.
-  const stop = String.raw`(?=\n|(?:${FIELD_LABELS})\s*:|$)`;
+  const stop = String.raw`(?=\n|(?:When|Location|Meet at|Where|Length|Shiggy(?: level)?|Hash Cash|Theme|What to bring|Things to bring|Bring|On[- ]After|pin)\s*:|$)`;
 
   const grab = (labels: string): string | undefined => {
     const re = new RegExp(String.raw`(?:${labels})\s*:\s*(.+?)${stop}`, "i");
@@ -241,7 +245,7 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
   // "Start:" counts only at the head of its line, never "Start Time:".
   const startLine = venueValue(lines, START_LINE_RE);
   const startVenue =
-    startLine && !isPlaceholder(startLine) && !START_IS_TIME_RE.test(startLine) && !hasContact(startLine)
+    startLine && !isPlaceholder(startLine) && !isTimeValue(startLine) && !hasContact(startLine)
       ? startLine
       : undefined;
   let location = grab("Location|Meet at|Where") ?? startVenue;
