@@ -129,7 +129,7 @@ interface GatrBodyFields {
 }
 
 /** A time that names am/pm, with or without minutes: "5:15pm", "4pm". */
-const CLOCK_RE = /\b(\d{1,2}):?(\d{2,3})?\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
+const CLOCK_RE = /\b(\d{1,2}):?(\d{0,3})\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
 /** What sits before the "6pm" of a "4-6pm" range. */
 const RANGE_START_RE = /\b\d{1,2}\s?(?:[-–—]|to)\s?$/;
 
