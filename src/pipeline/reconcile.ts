@@ -30,6 +30,12 @@ export interface ReconcileResult {
    */
   keptNoUpcomingRow: number;
   /**
+   * Number of past runs this pass kept although the scrape dropped them,
+   * because an earlier pass still found them listed after their day (see
+   * {@link wasListedAfterItsDay}). Present only when non-zero.
+   */
+  keptPastListed?: number;
+  /**
    * Sorted IDs of the kennels with a `keptNoUpcomingRow` event that is still
    * upcoming. Health alerts on these. A kept run that has gone by is counted
    * above but not here: it was probably held, so there is nothing to cancel.
@@ -90,12 +96,19 @@ export interface ReconcileResult {
 export interface ReconcileOptions {
   /**
    * Apply cancellations even when they trip the mass-cancel circuit breaker,
-   * or when the scrape listed no upcoming run for the kennel
-   * ({@link hasNoUpcomingCoverage}). Operator escape hatch for a genuine
+   * when the scrape listed no upcoming run for the kennel
+   * ({@link hasNoUpcomingCoverage}), or when a past run was dropped after it was
+   * held ({@link wasListedAfterItsDay}). Operator escape hatch for a genuine
    * removal (e.g. a kennel cancelled its season); scheduled scrapes never set
    * it. Past runs outside the scrape's coverage stay protected.
    */
   allowMassCancel?: boolean;
+  /**
+   * Keep a past run the source stopped listing only after it was held
+   * ({@link wasListedAfterItsDay}). Set for every source people post to; a
+   * STATIC_SCHEDULE only projects dates, so its listing proves nothing.
+   */
+  keepPastListed?: boolean;
   /**
    * Runs the source itself marks cancelled (`ScrapeResult.cancelledRuns`).
    * Each is evidence for that one run, so {@link hasNoUpcomingCoverage} doesn't
@@ -425,6 +438,39 @@ function isUpcomingRow(dateKey: string, now: Date): boolean {
   return parseUtcNoonDate(dateKey) >= now;
 }
 
+const DAY_MS = 86_400_000;
+/** How many finished scrapes {@link lastReconcilePass} looks back over. */
+const PASS_LOOKBACK = 10;
+
+/**
+ * True when reconcile already ran after `event`'s day was over (its UTC-noon
+ * date plus 24 h, past midnight in every zone west to Hawaii) and left it on.
+ * The source still listed the run then, so dropping it now is tidying up, not
+ * calling it off: deleting a repeating Google Calendar entry deletes the runs
+ * already held with it (jHavelina and Dayton, Dec 2026). A run called off
+ * before or on its day is gone by the first pass after it, and is cancelled.
+ */
+export function wasListedAfterItsDay(event: { date: Date }, lastPass: Date | null): boolean {
+  return lastPass !== null && lastPass.getTime() >= event.date.getTime() + DAY_MS;
+}
+
+/** Whether a scrape's log shows a reconcile pass that ran and wasn't blocked. */
+export function hasReconcilePass(diagnosticContext: unknown): boolean {
+  const pass = (diagnosticContext as { reconciliation?: Partial<ReconcileResult> } | null)?.reconciliation;
+  return !!pass && !pass.massCancelBlocked;
+}
+
+/** When this source's latest scrape with a completed reconcile pass started. */
+async function lastReconcilePass(sourceId: string): Promise<Date | null> {
+  const logs = await prisma.scrapeLog.findMany({
+    where: { sourceId, status: "SUCCESS" },
+    orderBy: { startedAt: "desc" },
+    take: PASS_LOOKBACK,
+    select: { startedAt: true, diagnosticContext: true },
+  });
+  return logs.find((log) => hasReconcilePass(log.diagnosticContext))?.startedAt ?? null;
+}
+
 const sortedUnique = (ids: string[]) => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 
 /** Scraped rows bucketed for reconcile; see {@link bucketScrapedRows}. */
@@ -523,10 +569,14 @@ async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: str
  *   or before its last listed run (`hasNoUpcomingCoverage`), unless the scrape
  *   lists the run on another date (`findMovedRuns`) or the source marks it
  *   cancelled (`findCancelledRuns`, `options.calledOffRuns`)
+ * - With `options.keepPastListed`: were not still listed after their day
+ *   (`wasListedAfterItsDay`), with the same two exceptions, and unless the
+ *   scrape lists a run that day, or the same run number on a nearby date (the
+ *   run may have been re-posted as a new entry)
  *
  * A pass that would cancel too many events at once is blocked by the
  * mass-cancel circuit breaker (`shouldBlockMassCancel`).
- * `options.allowMassCancel` lifts the breaker and the last condition.
+ * `options.allowMassCancel` lifts the breaker and the last two conditions.
  */
 export async function reconcileStaleEvents(
   sourceId: string,
@@ -806,7 +856,29 @@ export async function reconcileStaleEvents(
       eventsWithOtherSources = stillShielded;
     }
   }
-  const removed = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
+  const unshielded = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
+
+  // Keep past runs the source dropped only after they were held. They stay
+  // missing on every later scrape, so they are left out of the breaker below.
+  const listed = candidates.filter((c) => matchedCandidateIds.has(c.id));
+  const relisted = (old: (typeof candidates)[number]) =>
+    scrapedBySlot.has(`${old.kennelId}:${toIsoDateString(old.date)}`)
+    || (old.runNumber != null && listed.some((c) =>
+      c.kennelId === old.kennelId
+      && c.runNumber === old.runNumber
+      && c.eventLabel === old.eventLabel
+      && Math.abs(c.date.getTime() - old.date.getTime()) <= MOVED_RUN_WINDOW_MS));
+  const maybeHeld = options?.keepPastListed && !options.allowMassCancel
+    ? unshielded.filter((event) =>
+        event.date < now
+        && !moved.has(event.id)
+        && !markedCancelled.has(event.id)
+        && !relisted(event))
+    : [];
+  const lastPass = maybeHeld.length > 0 ? await lastReconcilePass(sourceId) : null;
+  const held = new Set(maybeHeld.filter((e) => wasListedAfterItsDay(e, lastPass)).map((e) => e.id));
+  const heldDiag = held.size > 0 ? { keptPastListed: held.size } : {};
+  const removed = unshielded.filter((event) => !held.has(event.id));
 
   // Keep the runs this scrape gives no evidence about. A moved run is an
   // exception (its new date is evidence), and so is one marked cancelled.
@@ -838,7 +910,7 @@ export async function reconcileStaleEvents(
   if (!options?.allowMassCancel && removed.length > MASS_CANCEL_MIN) {
     const ownBacked = await prisma.rawEvent.groupBy({
       by: ["eventId"],
-      where: { eventId: { in: cancellable.map((c) => c.id) }, sourceId },
+      where: { eventId: { in: cancellable.filter((c) => !held.has(c.id)).map((c) => c.id) }, sourceId },
     });
     const sourceCandidates = ownBacked.length;
     if (shouldBlockMassCancel(removed.length, sourceCandidates)) {
@@ -847,6 +919,7 @@ export async function reconcileStaleEvents(
         cancelledEventIds: [],
         multiSourcePreserved: eventsWithOtherSources.size,
         ...keptDiag,
+        ...heldDiag,
         ...baseDiag,
         ...movedDiag,
         ...cancelledElsewhereDiag,
@@ -871,6 +944,7 @@ export async function reconcileStaleEvents(
     cancelledEventIds,
     multiSourcePreserved: eventsWithOtherSources.size,
     ...keptDiag,
+    ...heldDiag,
     ...baseDiag,
     ...movedDiag,
     ...cancelledElsewhereDiag,

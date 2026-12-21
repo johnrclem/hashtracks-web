@@ -230,11 +230,21 @@ describe("scrapeSource", () => {
 
   it("passes allowMassCancel through to reconcile (defaults to false)", async () => {
     await scrapeSource("src_1");
-    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: false });
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ allowMassCancel: false });
 
     mockReconcile.mockClear();
     await scrapeSource("src_1", { allowMassCancel: true });
-    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: true });
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ allowMassCancel: true });
+  });
+
+  it("keeps past runs a source drops after they were held, except on a generated schedule", async () => {
+    await scrapeSource("src_1");
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ keepPastListed: true });
+
+    mockReconcile.mockClear();
+    mockSourceFind.mockResolvedValueOnce({ ...fakeSource, type: "STATIC_SCHEDULE" } as never);
+    await scrapeSource("src_1");
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ keepPastListed: false });
   });
 
   it("reconciles a zero-event scrape only when allowMassCancel is set", async () => {
@@ -248,7 +258,7 @@ describe("scrapeSource", () => {
 
     await scrapeSource("src_1", { allowMassCancel: true });
     expect(mockReconcile).toHaveBeenCalledTimes(1);
-    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: true });
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ allowMassCancel: true });
   });
 
   it("reconciles a zero-event scrape when the source marks a run cancelled", async () => {
@@ -262,7 +272,7 @@ describe("scrapeSource", () => {
 
     expect(mockReconcile).toHaveBeenCalledTimes(1);
     expect(mockReconcile.mock.calls[0][1]).toEqual([]);
-    expect(mockReconcile.mock.calls[0][5]).toEqual({ allowMassCancel: false, cancelledRuns });
+    expect(mockReconcile.mock.calls[0][5]).toMatchObject({ allowMassCancel: false, cancelledRuns });
     // That pass judged one run, so it must not clear the source's other alerts.
     expect(mockAnalyzeHealth.mock.calls[0][2]).toMatchObject({ reconcileEvaluated: false });
   });
@@ -783,7 +793,7 @@ describe("scrapeSource", () => {
         expect.any(Number),
         ["k_sch4"],
         false,
-        { allowMassCancel: false },
+        expect.objectContaining({ allowMassCancel: false }),
       );
     });
 

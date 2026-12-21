@@ -586,6 +586,7 @@ export async function scrapeSource(
         upcomingOnly,
         {
           allowMassCancel: options?.allowMassCancel === true, cancelledRuns,
+          keepPastListed: source.type !== "STATIC_SCHEDULE",
           calledOffRuns: mergeResult.calledOffRuns,
           listedRuns: mergeResult.listedRuns,
         },

@@ -8,7 +8,7 @@ vi.mock("@/lib/db", () => ({
     sourceKennel: { findMany: vi.fn() },
     event: { findMany: vi.fn(), updateMany: vi.fn() },
     rawEvent: { groupBy: vi.fn(), findMany: vi.fn() },
-    scrapeLog: { findFirst: vi.fn() },
+    scrapeLog: { findFirst: vi.fn(), findMany: vi.fn() },
   },
 }));
 
@@ -23,6 +23,8 @@ import {
   shouldBlockMassCancel,
   isPastOutsideCoverage,
   hasNoUpcomingCoverage,
+  hasReconcilePass,
+  wasListedAfterItsDay,
   protectedByOtherSources,
   findMovedRuns,
   sourcesThatFollowedMove,
@@ -1334,6 +1336,99 @@ describe("hasNoUpcomingCoverage", () => {
     expect(check("k_today", "2026-12-26", "2026-11-07T11:59:00Z")).toBe(false);
     expect(check("k_today", "2026-12-26", "2026-11-07T12:01:00Z")).toBe(true);
     expect(check("k_today", "2026-11-07", "2026-11-07T12:01:00Z")).toBe(false);
+  });
+});
+
+describe("past runs dropped after they were held", () => {
+  // jHavelina, Dec 2026: deleting the repeating entry on 12-21 took the runs already held with it.
+  const NOW = new Date("2026-12-21T21:00:00Z");
+  const pass = (startedAt: string, reconciliation: object | undefined = { cancelled: 0 }) =>
+    ({ startedAt: new Date(startedAt), diagnosticContext: { reconciliation } });
+  const mockPasses = (...logs: object[]) =>
+    vi.mocked(prisma.scrapeLog.findMany).mockResolvedValue(logs as never);
+  const season = [
+    mockEvent("listed_early", "kennel_1", "2026-11-14"),
+    mockEvent("held", "kennel_1", "2026-12-12", { runNumber: 2114 }),
+    mockEvent("held_saturday", "kennel_1", "2026-12-19", { runNumber: 2115 }),
+    mockEvent("upcoming_hold", "kennel_1", "2027-01-02"),
+    mockEvent("boxing_day", "kennel_1", "2026-12-26"),
+  ];
+  const row = (date: string, o: Partial<RawEventData> = {}) => buildRawEvent({ date, kennelTags: ["K"], ...o });
+  const listed = [row("2026-11-14"), row("2026-12-26")];
+  const run = (rows = listed, options: object = { keepPastListed: true }) =>
+    reconcileStaleEvents("src_1", rows, 90, undefined, false, options);
+
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+    mockEventFindMany.mockResolvedValue(season as never);
+    mockPasses(pass("2026-12-21T15:00:00Z"));
+  });
+
+  it("keeps them, and still cancels a dropped upcoming run", async () => {
+    const result = await run();
+    expect(result.cancelledEventIds).toEqual(["upcoming_hold"]);
+    expect(result.keptPastListed).toBe(2);
+  });
+
+  it("cancels a run that was already gone at the first pass after its day", async () => {
+    mockPasses(pass("2026-12-19T15:00:00Z"));
+    const result = await run();
+    expect(result.cancelledEventIds).toEqual(["held_saturday", "upcoming_hold"]);
+    expect(result.keptPastListed).toBe(1);
+  });
+
+  it("trusts only a pass that ran and wasn't blocked", async () => {
+    mockPasses(
+      pass("2026-12-21T15:00:00Z", { massCancelBlocked: { wouldCancel: 9, candidatesExamined: 10 } }),
+      { startedAt: new Date("2026-12-21T09:00:00Z"), diagnosticContext: null },
+    );
+    expect((await run()).cancelledEventIds).toEqual(["held", "held_saturday", "upcoming_hold"]);
+  });
+
+  it("cancels a held run the scrape lists on another date, calls off, or re-posts that day", async () => {
+    // A re-created calendar entry has its own URL, so findMovedRuns can't pair the two.
+    mockEventFindMany.mockResolvedValue([
+      ...season,
+      mockEvent("moved_to", "kennel_1", "2026-12-13", { runNumber: 2114, sourceUrl: "https://cal/new" }),
+    ] as never);
+    expect((await run([...listed, row("2026-12-13", { runNumber: 2114 })])).cancelledEventIds).toContain("held");
+
+    mockEventFindMany.mockResolvedValue(season as never);
+    const off = await run([...listed, row("2026-12-12", { calledOff: true })], {
+      keepPastListed: true, calledOffRuns: new Map([["held", "2026-12-12"]]),
+    });
+    expect(off.cancelledEventIds).toContain("held");
+
+    mockEventFindMany.mockResolvedValue(
+      [...season, mockEvent("reposted", "kennel_1", "2026-12-12", { startTime: "09:00" })] as never,
+    );
+    const reposted = await run([...listed, row("2026-12-12", { startTime: "09:00", sourceUrl: undefined })]);
+    expect(reposted.cancelledEventIds).toContain("held");
+  });
+
+  it("is off for a generated schedule, and lifted by allowMassCancel", async () => {
+    expect((await run(listed, {})).cancelledEventIds).toEqual(["held", "held_saturday", "upcoming_hold"]);
+    expect((await run(listed, { keepPastListed: true, allowMassCancel: true })).cancelledEventIds)
+      .toEqual(["held", "held_saturday", "upcoming_hold"]);
+    expect(prisma.scrapeLog.findMany).not.toHaveBeenCalled();
+  });
+
+  it("leaves kept runs out of the mass-cancel breaker", async () => {
+    mockEventFindMany.mockResolvedValue(
+      [...season, ...weeklyCandidates(12, "2026-12-01", 1, "old_")] as never,
+    );
+    const result = await run();
+    expect(result.massCancelBlocked).toBeUndefined();
+    expect(result.cancelledEventIds).toEqual(["upcoming_hold"]);
+  });
+
+  it("wasListedAfterItsDay waits until the day is over in Hawaii", () => {
+    const event = { date: new Date("2026-12-19T12:00:00Z") };
+    expect(wasListedAfterItsDay(event, new Date("2026-12-20T11:59:00Z"))).toBe(false);
+    expect(wasListedAfterItsDay(event, new Date("2026-12-20T12:00:00Z"))).toBe(true);
+    expect(wasListedAfterItsDay(event, null)).toBe(false);
+    expect(hasReconcilePass(null)).toBe(false);
+    expect(hasReconcilePass({ reconciliation: { cancelled: 0 } })).toBe(true);
   });
 });
 
