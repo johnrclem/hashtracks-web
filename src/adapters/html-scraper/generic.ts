@@ -216,7 +216,9 @@ export function parseEventRow(
     if (omit.length) {
       const trimmed = location.trim();
       if (omit.some((re) => re.test(trimmed))) {
-        location = undefined;
+        // The source says there is no venue ("T.B.A."): `null` clears a stored
+        // one, where `undefined` would keep it on the page (#3866).
+        location = null;
       }
     }
   }
