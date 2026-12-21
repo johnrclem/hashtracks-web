@@ -104,7 +104,7 @@ describe("parseGatrBody", () => {
     expect(b.trailLengthText).toBe("2.69 miles (walkers welcome)");
     expect(b.trailLengthMin).toBe(2.69);
     expect(b.trailLengthMax).toBe(2.69);
-    expect(b.themeProse).toMatch(/^Friday the 13th!/);
+    expect(b.description).toMatch(/Theme: Friday the 13th!/);
     expect(b.hasWhenField).toBe(true);
   });
 
@@ -196,6 +196,64 @@ describe("processPost", () => {
     const { event, errors } = run(broken);
     expect(event).toBeNull();
     expect(errors).toHaveLength(1);
+  });
+});
+
+// Current post shape, cut from live posts #352 and #354 (2026-12).
+function bodyHtml(...lines: string[]): string {
+  return lines.map((l) => `<p>${l}</p>`).join("\n\n");
+}
+
+const CURRENT_BODY = bodyHtml(
+  "When: <strong>Saturday, November 14, 2026</strong>",
+  "It&#8217;s our 352nd trail, area code 352 sound off!",
+  "Start: Thomas Center, 302 NE 6th Ave, Gainesville, FL 32601 (under the big oak tree, NW corner)<br>Show: 2:00pm, Go: 2:15pm<br>Length: 2.69 miles<br>Shiggy level: 1.69<br>Hash Cash: $10",
+  "Theme: Dress like a Gainesville local<br>Bring: ID, drinking vessel, whistle, water.",
+  "On After: Gator game starts at 6:15pm.",
+  "RSVP below so we can notify the organizers and update you.",
+);
+
+describe("parseGatrBody, current post shape", () => {
+  const b = parseGatrBody(CURRENT_BODY, "2026-11-08T20:44:49");
+
+  it("takes the start time from the Show line (#3826)", () => {
+    expect(b.startTime).toBe("14:00");
+  });
+
+  it.each([
+    ["at 4pm", "16:00"],
+    ["at 3pm EDT", "15:00"],
+    ["at 5:15pm EDT", "17:15"],
+  ])("reads a When time written '%s' (#3826)", (time, expected) => {
+    const html = bodyHtml(`When: Saturday, October 31, 2026, ${time}`, "Start Time: 4:30");
+    const body = parseGatrBody(html, "2026-10-28T22:28:37");
+    expect(body.startTime).toBe(expected);
+    expect(body.location).toBeUndefined(); // "Start Time:" is not a "Start:" venue
+  });
+
+  it("reads the venue from a Start: line (#3827)", () => {
+    expect(b.location).toBe(
+      "Thomas Center, 302 NE 6th Ave, Gainesville, FL 32601 (under the big oak tree, NW corner)",
+    );
+  });
+
+  it("reads the Shiggy level, rounded, and clears one below the scale (#3828)", () => {
+    expect(b.difficulty).toBe(2);
+    expect(parseGatrBody(bodyHtml("Shiggy: 3.69"), "2026-08-23T17:21:36").difficulty).toBe(4);
+    expect(parseGatrBody(bodyHtml("Shiggy level: 0.69"), "2026-08-23T17:21:36").difficulty).toBeNull();
+    expect(parseGatrBody(bodyHtml("Hash Cash: $10"), "2026-08-23T17:21:36").difficulty).toBeUndefined();
+  });
+
+  it("keeps the intro, theme, Show/Go and Bring lines, and reads On After (#3829)", () => {
+    expect(b.description).toBe(
+      [
+        "It\u2019s our 352nd trail, area code 352 sound off!",
+        "Show: 2:00pm, Go: 2:15pm",
+        "Theme: Dress like a Gainesville local",
+        "Bring: ID, drinking vessel, whistle, water.",
+      ].join("\n"),
+    );
+    expect(b.onAfter).toBe("Gator game starts at 6:15pm.");
   });
 });
 
