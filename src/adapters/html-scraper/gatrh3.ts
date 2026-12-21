@@ -178,7 +178,7 @@ function buildDescription(lines: readonly string[]): string | undefined {
   const kept = lines
     .flatMap((l) => l.split(INLINE_PROSE_LABEL_RE))
     .filter((l) => {
-      const startTimeLine = START_LINE_RE.test(l) && START_IS_TIME_RE.test(lineValue([l], START_LINE_RE) ?? "");
+      const startTimeLine = START_LINE_RE.test(l) && START_IS_TIME_RE.test(l.replace(START_LINE_RE, "").trim());
       return (startTimeLine || !NOT_DESCRIPTION_RE.test(l)) && !CONTACT_RE.test(l);
     });
   return kept.join("\n").slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
