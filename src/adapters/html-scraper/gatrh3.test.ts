@@ -284,6 +284,23 @@ describe("parseGatrBody, drifted lines", () => {
     expect(parseGatrBody(bodyHtml("When: May 30, 2026, 4-6pm"), "2026-05-25T21:25:27").startTime).toBeUndefined();
   });
 
+  it("publishes no phone number typed without separators", () => {
+    const b = parse("Questions? Text 3525550100", "Start: ask 3525550100", "On After: Joe's Pub 3525550100");
+    expect(b.description).toBeUndefined();
+    expect(b.location).toBeUndefined();
+    expect(b.onAfter).toBeNull();
+  });
+
+  it("ends a Start or On After value at the next label on the same line", () => {
+    const b = parse("Start: Thomas Center Length: 2.69 miles Hash Cash: $10", "On After: Joe's Pub Theme: Island Time");
+    expect(b.location).toBe("Thomas Center");
+    expect(b.onAfter).toBe("Joe's Pub");
+  });
+
+  it.each(["4 to 6pm", "4\u20146pm"])("reads no start time from the range '%s'", (range) => {
+    expect(parseGatrBody(bodyHtml(`When: May 30, 2026, ${range}`), "2026-05-25T21:25:27").startTime).toBeUndefined();
+  });
+
   it("stores no Shiggy level for a rating out of 10", () => {
     expect(parse("Shiggy level: 3/10").difficulty).toBeNull();
   });

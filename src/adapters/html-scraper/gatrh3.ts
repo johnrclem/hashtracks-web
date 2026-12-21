@@ -20,6 +20,7 @@ import {
 import { parseShiggy } from "../trail-metrics";
 import { cleanOnAfterText } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
+import { PHONE_NUMBER_RE } from "@/pipeline/audit-checks";
 
 /**
  * GATR H3 (Gainesville Area Trailmasters H3) WordPress.com adapter.
@@ -130,7 +131,7 @@ interface GatrBodyFields {
 /** A time that names am/pm, with or without minutes: "5:15pm", "4pm". */
 const CLOCK_RE = /\b(\d{1,2})(:\d{2,3})?\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
 /** What sits before the "6pm" of a "4-6pm" range. */
-const RANGE_START_RE = /\b\d{1,2}\s?[-–]\s?$/;
+const RANGE_START_RE = /\b\d{1,2}\s?(?:[-–—]|to)\s?$/;
 
 function parseClockTime(text: string): string | undefined {
   const m = CLOCK_RE.exec(text);
@@ -144,6 +145,12 @@ function lineValue(lines: readonly string[], labels: RegExp): string | undefined
   const line = lines.find((l) => labels.test(l));
   return line?.slice(line.indexOf(":") + 1).trim();
 }
+
+/** Labels that end the value before them when fields share a line. */
+const FIELD_LABELS =
+  "When|Location|Meet at|Where|Length|Shiggy(?: level)?|Hash Cash|Theme|What to bring|Things to bring|Bring|On[- ]After|pin";
+/** The next field on a "Start:" or "On After:" line, and everything after it. */
+const NEXT_FIELD_RE = new RegExp(String.raw`\b(?:${FIELD_LABELS}|Show)\s?:.*$`, "i");
 
 const START_LINE_RE = /^Start\s?:/i;
 const SHOW_LINE_RE = /^Show\s?:/i;
@@ -160,11 +167,20 @@ const NOT_DESCRIPTION_RE =
 const CONTACT_RE = /[\w.+-]@[\w-]+\.\w|\d{3}[-. )]\s?\d{3}[-. ]\d{4}/;
 const DESCRIPTION_MAX_LENGTH = 2000;
 
+function hasContact(text: string): boolean {
+  return CONTACT_RE.test(text) || PHONE_NUMBER_RE.test(text);
+}
+
+/** A venue line's own value, without any field typed after it. */
+function venueValue(lines: readonly string[], labels: RegExp): string | undefined {
+  return lineValue(lines, labels)?.replace(NEXT_FIELD_RE, "").trim();
+}
+
 /** No label: no signal. A label with no publishable venue clears the stored one. */
 function parseOnAfter(value: string | undefined): string | null | undefined {
   if (value === undefined) return undefined;
   const venue = cleanOnAfterText(value);
-  return venue && !CONTACT_RE.test(venue) ? venue : null;
+  return venue && !hasContact(venue) ? venue : null;
 }
 
 /** A rating out of 10 ("3/10") has no place on the 1-5 scale. */
@@ -179,7 +195,7 @@ function buildDescription(lines: readonly string[]): string | undefined {
     .flatMap((l) => l.split(INLINE_PROSE_LABEL_RE))
     .filter((l) => {
       const startTimeLine = START_LINE_RE.test(l) && START_IS_TIME_RE.test(l.replace(START_LINE_RE, "").trim());
-      return (startTimeLine || !NOT_DESCRIPTION_RE.test(l)) && !CONTACT_RE.test(l);
+      return (startTimeLine || !NOT_DESCRIPTION_RE.test(l)) && !hasContact(l);
     });
   return kept.join("\n").slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
 }
@@ -194,7 +210,7 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
 
   // Lookahead terminating a field value: newline, end, or the next known label.
-  const stop = String.raw`(?=\n|(?:When|Location|Meet at|Where|Length|Shiggy(?: level)?|Hash Cash|Theme|What to bring|Things to bring|Bring|On[- ]After|pin)\s*:|$)`;
+  const stop = String.raw`(?=\n|(?:${FIELD_LABELS})\s*:|$)`;
 
   const grab = (labels: string): string | undefined => {
     const re = new RegExp(String.raw`(?:${labels})\s*:\s*(.+?)${stop}`, "i");
@@ -223,9 +239,9 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
 
   // Location may carry a trailing "; pin: <url>" — keep only the place name.
   // "Start:" counts only at the head of its line, never "Start Time:".
-  const startLine = lineValue(lines, START_LINE_RE);
+  const startLine = venueValue(lines, START_LINE_RE);
   const startVenue =
-    startLine && !isPlaceholder(startLine) && !START_IS_TIME_RE.test(startLine) && !CONTACT_RE.test(startLine)
+    startLine && !isPlaceholder(startLine) && !START_IS_TIME_RE.test(startLine) && !hasContact(startLine)
       ? startLine
       : undefined;
   let location = grab("Location|Meet at|Where") ?? startVenue;
@@ -251,7 +267,7 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
     : { min: null, max: null };
 
   const shiggy = grab("Shiggy(?: level)?");
-  const onAfter = parseOnAfter(lineValue(lines, ON_AFTER_LINE_RE));
+  const onAfter = parseOnAfter(venueValue(lines, ON_AFTER_LINE_RE));
 
   return {
     hasWhenField,
