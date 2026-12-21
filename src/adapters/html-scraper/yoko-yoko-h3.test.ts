@@ -283,6 +283,7 @@ ${body}<br /><br />
     ["Run #82 - GM Hashy Birthday!!!", "GM Birthday Run and cake!!!", 82],
     ["Yoko Yoko #77 April2026 Ohanami (Cherry Blossom) Hash", "Bring headlights", 77],
     ["Fxxk off and Drinking practice", "September Hash - Run Count #58", 58],
+    ["Y2H3 R*n #17.5 Drinking Practice", "No run today", undefined],
   ])("reads the run number from the title before the body: %s", (title, body, expected) => {
     const cell = `
 <span class="eventheader"><a href="https://www.facebook.com/events/1">${title}</a></span><br />
