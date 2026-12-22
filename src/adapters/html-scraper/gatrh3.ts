@@ -20,7 +20,6 @@ import {
 import { parseShiggy } from "../trail-metrics";
 import { cleanOnAfterText } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
-import { PHONE_NUMBER_RE } from "@/pipeline/audit-checks";
 
 /**
  * GATR H3 (Gainesville Area Trailmasters H3) WordPress.com adapter.
@@ -160,8 +159,10 @@ const INLINE_PROSE_LABEL_RE = /(?<!\bto)\s(?=(?:Theme|Bring|What to bring|Things
 /** Lines already carried by another field, or the RSVP form's lead-in. */
 const NOT_DESCRIPTION_RE =
   /^(?:(?:When|Location|Meet at|Where|Start|Length|Shiggy(?: level)?|Hash Cash|On[- ]After)\s?:|RSVP\b)/i;
-/** An email address or a US phone number: never republished. */
-const CONTACT_RE = /[\w.+-]@[\w-]+\.\w|\d{3}\s?[-. )]\s?\d{3}\s?[-. ]\s?\d{4}/;
+/** An email address: never republished. */
+const EMAIL_RE = /[\w.+-]@[\w-]+\.\w/;
+/** Digits and the characters typed between them in a phone number. */
+const DIGIT_RUN_RE = /[\d\s().+\u2010-\u2015-]+/g;
 const DESCRIPTION_MAX_LENGTH = 2000;
 
 /** A "Start:" value that is a time ("2:00pm", "Show 4:00"), not a venue. */
@@ -170,7 +171,9 @@ function isTimeValue(value: string): boolean {
 }
 
 function hasContact(text: string): boolean {
-  return CONTACT_RE.test(text) || PHONE_NUMBER_RE.test(text);
+  // Ten or more digits in one run is a phone number, however it is spaced.
+  const runs = text.match(DIGIT_RUN_RE) ?? [];
+  return EMAIL_RE.test(text) || runs.some((run) => run.replace(/\D/g, "").length >= 10);
 }
 
 /** The next field on a "Start:" or "On After:" line, when fields share it. */
@@ -179,7 +182,8 @@ const NEXT_FIELD_RE =
 
 /** A venue line's own value, without any field typed after it. */
 function venueValue(lines: readonly string[], labels: RegExp): string | undefined {
-  return lineValue(lines, labels)?.split(NEXT_FIELD_RE)[0].trim();
+  // "Joe's Pub; pin: <url>" leaves a ";" behind once the pin is cut off.
+  return lineValue(lines, labels)?.split(NEXT_FIELD_RE)[0].trim().replace(/[;,]$/, "");
 }
 
 /** No label: no signal. A label with no publishable venue clears the stored one. */
@@ -192,7 +196,7 @@ function parseOnAfter(value: string | undefined): string | null | undefined {
 /** A rating out of 10 ("3/10") has no place on the 1-5 scale. */
 function parseGatrShiggy(value: string | undefined): number | null | undefined {
   if (value === undefined) return undefined;
-  return /\/\s?10\b/.test(value) ? null : parseShiggy(value).difficulty;
+  return /(?:\/|\bout of)\s?10\b/i.test(value) ? null : parseShiggy(value).difficulty;
 }
 
 /** The post's prose, theme, Show/Go and bring lines, in the order written. */

@@ -309,8 +309,24 @@ describe("parseGatrBody, drifted lines", () => {
     expect(parse("Text 352 - 555 - 0100").description).toBeUndefined();
   });
 
-  it("stores no Shiggy level for a rating out of 10", () => {
-    expect(parse("Shiggy level: 3/10").difficulty).toBeNull();
+  it.each(["+13525550100", "1-352-555-0100", "+1 (352) 555 0100", "352\u2013555\u20130100"])(
+    "publishes no phone number written '%s'",
+    (phone) => {
+      expect(parse(`Text ${phone} for info`).description).toBeUndefined();
+    },
+  );
+
+  it("keeps a venue address with a ZIP code", () => {
+    const address = "4500 Sherwood Trace Gainesville, FL 32605";
+    expect(parse(`Start: ${address}`).location).toBe(address);
+  });
+
+  it("leaves no semicolon before a pin on the On After line", () => {
+    expect(parse("On After: Joe's Pub; pin: https://maps.app.goo.gl/d").onAfter).toBe("Joe's Pub");
+  });
+
+  it.each(["3/10", "3 out of 10"])("stores no Shiggy level for '%s'", (rating) => {
+    expect(parse(`Shiggy level: ${rating}`).difficulty).toBeNull();
   });
 });
 
