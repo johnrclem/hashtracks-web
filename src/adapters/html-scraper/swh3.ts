@@ -80,6 +80,7 @@ export function parseSWH3Title(
  *   "1 PM" → "13:00"
  *   "2 pm gather, 2:30 pack off!" → "14:30"
  *   "at 1 pm (note earlier start time)" → "13:00"
+ *   "Meet 1403, Pack off 1436" → "14:36" (#3971)
  *
  * Tries parse12HourTime first (handles "1 PM" with explicit am/pm),
  * then looks for "X:XX start/pack" patterns (afternoon assumed if hour ≤ 6).
@@ -94,6 +95,13 @@ export function parseSWH3Time(timeText: string): string | undefined {
     if (hour <= 6) hour += 12; // Afternoon assumption for hash trails
     return `${String(hour).padStart(2, "0")}:${min}`;
   }
+
+  // Four digits without a colon are a time only next to the word that says so:
+  // the same field can hold a year ("20 December 2026").
+  const military =
+    /\bpack(?:ing)?[ -]?off (?:at )?([01]\d|2[0-3])([0-5]\d)\b/i.exec(timeText) ??
+    /\bmeet (?:at )?([01]\d|2[0-3])([0-5]\d)\b/i.exec(timeText);
+  if (military) return `${military[1]}:${military[2]}`;
 
   // Standard 12-hour parsing (catches "1 PM", "2:30 pm", "@2pm")
   const standard = parse12HourTime(timeText);
@@ -132,7 +140,8 @@ export function parseSWH3Time(timeText: string): string | undefined {
 /**
  * Parse structured fields from an SWH3 post body.
  *
- * Handles both `<strong>Label:</strong> value` and plain `Label: value` patterns.
+ * Handles both `<strong>Label:</strong> value` and plain `Label: value` patterns,
+ * and `When? value` / `Where? value` at the start of a line (#3971).
  * Fields: Time/When, Where, Hares, On-After, What's da Word (trail theme).
  */
 export function parseSWH3Body(html: string): {
@@ -157,12 +166,20 @@ export function parseSWH3Body(html: string): {
     "(?=\\n|(?:Time|When|Where|Hares?|The Hares?|On[ -]After|Notes|Hash Notes|Rego|Website|Next Week)\\s*:|$)";
 
   // Time / When — extract pack-off/start time from field like "Meet at 2:00 for a 2:30 start"
-  const timeMatch = text.match(new RegExp(`(?:Time|When)\\s*:\\s*(.+?)${stop}`, "i"));
+  const timeMatch =
+    text.match(new RegExp(`(?:Time|When)\\s*:\\s*(.+?)${stop}`, "i")) ?? /^\s*When\?[ \t]*(\S.*)$/im.exec(text);
   const whenText = timeMatch ? timeMatch[1].trim() : undefined;
-  const startTime = timeMatch ? parseSWH3Time(timeMatch[1]) : undefined;
+  // "When? <date>" can be followed by a line with only the times.
+  const afterWhen = timeMatch ? text.slice((timeMatch.index ?? 0) + timeMatch[0].length) : "";
+  const timesLine = /^\s*(meet\b.*)$/im.exec(afterWhen.trimStart().split("\n", 1)[0])?.[1];
+  const startTime = timeMatch
+    ? parseSWH3Time(timeMatch[1]) ?? (timesLine ? parseSWH3Time(timesLine) : undefined)
+    : undefined;
 
   // Where / Start location
-  const whereMatch = text.match(new RegExp(`(?:Where|Start location[^:]*)\\s*:\\s*(.+?)${stop}`, "i"));
+  const whereMatch =
+    text.match(new RegExp(`(?:Where|Start location[^:]*)\\s*:\\s*(.+?)${stop}`, "i")) ??
+    /^\s*Where\?[ \t]*(\S.*)$/im.exec(text);
   let location = whereMatch ? whereMatch[1].trim() : undefined;
   if (location) {
     // Clean multiline locations: remove "for the hash" suffixes, normalize whitespace
