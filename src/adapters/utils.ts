@@ -753,7 +753,7 @@ export async function fetchHTMLPage(
 ): Promise<FetchHTMLResult> {
   const fetchStart = Date.now();
   try {
-    const response = await safeFetch(url, {
+    let response = await safeFetch(url, {
       headers: {
         "User-Agent": options?.userAgent ?? "Mozilla/5.0 (compatible; HashTracks-Scraper)",
       },
@@ -767,13 +767,10 @@ export async function fetchHTMLPage(
       return { ok: false, result: { events: [], errors: [message], errorDetails } };
     }
     const capped = options?.maxBytes ? await readCapped(response, options.maxBytes) : undefined;
-    let html: string;
-    if (options?.charsetAware) {
-      const bytes = capped?.bytes ?? new Uint8Array(await response.arrayBuffer());
-      html = decodeHtmlBytes(bytes, response.headers.get("content-type"));
-    } else {
-      html = capped ? new TextDecoder().decode(capped.bytes) : await response.text();
-    }
+    if (capped) response = new Response(capped.bytes, { headers: response.headers });
+    const html = options?.charsetAware
+      ? decodeHtmlBytes(new Uint8Array(await response.arrayBuffer()), response.headers.get("content-type"))
+      : await response.text();
     return {
       ok: true,
       ...(capped?.truncated ? { truncated: true } : {}),

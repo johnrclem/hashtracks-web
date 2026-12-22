@@ -49,8 +49,6 @@ export interface ChiangMaiHarelineParse {
   events: RawEventData[];
   errors: string[];
   rowsFound: number;
-  /** The table reached its "Date Unknown" rows, so every dated run was read. */
-  reachedUndatedRows: boolean;
 }
 
 function hareCell(text: string): string | undefined {
@@ -68,7 +66,11 @@ function hareCell(text: string): string | undefined {
  */
 export function parseChiangMaiHareline(
   html: string,
-  opts: { hid: string; kennelTag: string; sourceUrl: string; windowStart: string; defaultTime: string },
+  opts: {
+    hid: string; kennelTag: string; sourceUrl: string; windowStart: string; defaultTime: string;
+    /** The page was cut at MAX_PAGE_BYTES. */
+    truncated?: boolean;
+  },
 ): ChiangMaiHarelineParse {
   const $ = cheerio.load(html);
   const errors: string[] = [];
@@ -82,7 +84,7 @@ export function parseChiangMaiHareline(
     errors.push(
       `ChiangMai hid=${opts.hid}: hareline table not found (page hid=${echoedHid ?? "none"}, header="${header.join("|")}")`,
     );
-    return { events: [], errors, rowsFound: 0, reachedUndatedRows: false };
+    return { events: [], errors, rowsFound: 0 };
   }
 
   let year = Number.parseInt(opts.windowStart.slice(0, 4), 10);
@@ -91,13 +93,14 @@ export function parseChiangMaiHareline(
   let rows = table.find("tr").slice(1);
   const dateCell = (tr: AnyNode) => $(tr).find("td").first().text().trim();
   const firstUndated = rows.toArray().findIndex((tr) => dateCell(tr) === UNDATED_ROW);
-  const reachedUndatedRows = firstUndated !== -1;
-  if (reachedUndatedRows) {
+  if (firstUndated !== -1) {
     // Without this error, reconcile could cancel a run listed below the gap.
     if (rows.toArray().slice(firstUndated).some((tr) => DATE_CELL_RE.test(dateCell(tr)))) {
       errors.push(`ChiangMai hid=${opts.hid}: a dated run follows a "${UNDATED_ROW}" row`);
     }
     rows = rows.slice(0, firstUndated);
+  } else if (opts.truncated) {
+    errors.push(`ChiangMai hid=${opts.hid}: page is over ${MAX_PAGE_BYTES} bytes and was cut inside its run list`);
   }
 
   rows.each((i, tr) => {
@@ -138,7 +141,7 @@ export function parseChiangMaiHareline(
     });
   });
 
-  return { events, errors, rowsFound: rows.length, reachedUndatedRows };
+  return { events, errors, rowsFound: rows.length };
 }
 
 /** YYYY-MM-DD of a UTC date. */
@@ -177,18 +180,16 @@ export class ChiangMaiHHHAdapter implements SourceAdapter {
     const page = await fetchHTMLPage(url.toString(), { maxBytes: MAX_PAGE_BYTES });
     if (!page.ok) return page.result;
 
-    const { events, errors, rowsFound, reachedUndatedRows } = parseChiangMaiHareline(page.html, {
+    const { events, errors, rowsFound } = parseChiangMaiHareline(page.html, {
       hid: pageConfig.hid,
       kennelTag: pageConfig.kennelTag,
       sourceUrl: source.url,
       windowStart,
       defaultTime: pageConfig.defaultTime,
+      truncated: page.truncated,
     });
     if (events.length === 0 && errors.length === 0) {
       errors.push(`ChiangMai ${harelineKey}: zero events parsed from hareline`);
-    }
-    if (page.truncated && !reachedUndatedRows) {
-      errors.push(`ChiangMai ${harelineKey}: page is over ${MAX_PAGE_BYTES} bytes and was cut inside its run list`);
     }
     // The looping page also leaves out runs it listed before, so a run missing
     // from it isn't cancelled: a stop reason keeps reconcile off this scrape.
