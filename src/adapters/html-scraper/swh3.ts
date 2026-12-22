@@ -166,22 +166,21 @@ export function parseSWH3Body(html: string): {
     "(?=\\n|(?:Time|When|Where|Hares?|The Hares?|On[ -]After|Notes|Hash Notes|Rego|Website|Next Week)\\s*:|$)";
 
   // Time / When — extract pack-off/start time from field like "Meet at 2:00 for a 2:30 start"
-  const timeMatch =
-    text.match(new RegExp(`(?:Time|When)\\s*:\\s*(.+?)${stop}`, "i")) ?? /^\s*When\?[ \t]*(\S.*)$/im.exec(text);
-  const whenText = timeMatch ? timeMatch[1].trim() : undefined;
+  const timeMatch = text.match(new RegExp(`(?:Time|When)\\s*:\\s*(.+?)${stop}`, "i"));
+  const when = timeMatch ?? /^\s*When\?[ \t]*(\S.*)$/im.exec(text);
+  const whenText = when ? when[1].trim() : undefined;
   // "When? <date>" can be followed by a line with only the times.
-  const timesLine = timeMatch
-    ? /^\s*(meet\b.*)/i.exec(text.slice((timeMatch.index ?? 0) + timeMatch[0].length))?.[1]
+  const timesLine = when
+    ? /^\s*(meet\b.*)/i.exec(text.slice((when.index ?? 0) + when[0].length))?.[1]
     : undefined;
-  const startTime = timeMatch
-    ? parseSWH3Time(timeMatch[1]) ?? parseSWH3Time(timesLine ?? "")
+  const startTime = when
+    ? parseSWH3Time(when[1]) ?? parseSWH3Time(timesLine ?? "")
     : undefined;
 
   // Where / Start location
-  const whereMatch =
-    text.match(new RegExp(`(?:Where|Start location[^:]*)\\s*:\\s*(.+?)${stop}`, "i")) ??
-    /^\s*Where\?[ \t]*(\S.*)$/im.exec(text);
-  let location = whereMatch ? whereMatch[1].trim() : undefined;
+  const whereMatch = text.match(new RegExp(`(?:Where|Start location[^:]*)\\s*:\\s*(.+?)${stop}`, "i"));
+  const where = whereMatch ?? /^\s*Where\?[ \t]*(\S.*)$/im.exec(text);
+  let location = where ? where[1].trim() : undefined;
   if (location) {
     // Clean multiline locations: remove "for the hash" suffixes, normalize whitespace
     location = location
