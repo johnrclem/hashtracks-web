@@ -376,8 +376,9 @@ export async function scrapeSource(
     force?: boolean;
     /**
      * Apply reconcile cancellations even if they trip the mass-cancel circuit
-     * breaker, or the scrape listed no upcoming run for the kennel (see
-     * `shouldBlockMassCancel` and `hasNoUpcomingCoverage` in reconcile.ts).
+     * breaker, the scrape listed no upcoming run for the kennel, or a past run
+     * was dropped only after it was held (see `shouldBlockMassCancel`,
+     * `hasNoUpcomingCoverage` and `wasListedAfterItsDay` in reconcile.ts).
      * Operator-only escape hatch for a genuine removal; cron scrapes never set it.
      * (`force` is unrelated — it skips reconcile entirely.)
      */
@@ -586,6 +587,7 @@ export async function scrapeSource(
         upcomingOnly,
         {
           allowMassCancel: options?.allowMassCancel === true, cancelledRuns,
+          keepPastListed: source.type !== "STATIC_SCHEDULE",
           calledOffRuns: mergeResult.calledOffRuns,
           listedRuns: mergeResult.listedRuns,
         },

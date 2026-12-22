@@ -67,6 +67,16 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   a featured past event) but drops the runs after it. That row makes the gap look covered.
   `ScrapeLog.diagnosticContext.reconciliation.pastOutsideCoverage` counts the past runs the guard
   protected on each scrape.
+- **Deleting an entry after the run was held no longer cancels the run.** A kennel that deletes a repeating
+  Google Calendar entry deletes the runs already held with it (jHavelina and Dayton, Dec 2026). Reconcile stamps
+  `Event.listedAfterDayAt` when a scrape still lists a run 24 h or more after its UTC-noon date, and keeps a
+  stamped run the source drops later (`wasListedAfterItsDay`); `reconciliation.keptPastListed` counts them on
+  every scrape. It still cancels one the scrape marks cancelled, moves or re-posts (`isRelisted`), one that
+  copies an earlier run's number and title (`isCopyOf`), and one gone before it could be stamped. Newly dropped
+  runs still count toward the mass-cancel breaker. STATIC_SCHEDULE sources are exempt: their dates are projections.
+  Consequence: past phantoms left by a fixed adapter bug, or by a run moved to another kennel, stay on. Cancel
+  them by migration, or scrape once with `allowMassCancel`, which lifts this for every kennel on the source.
+  A migration that restores such a run must set `listedAfterDayAt` too, or the next scrape cancels it again.
 - **Reconcile also keeps a kennel's upcoming runs when the scrape listed none for it.** With no row for
   the kennel dated today (until noon UTC) or later, nothing after its last listed run is cancelled
   (`hasNoUpcomingCoverage`), because an upcoming page that parses to nothing looks healthy when a

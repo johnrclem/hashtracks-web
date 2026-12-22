@@ -8,7 +8,8 @@ vi.mock("@/lib/db", () => ({
     sourceKennel: { findMany: vi.fn() },
     event: { findMany: vi.fn(), updateMany: vi.fn() },
     rawEvent: { groupBy: vi.fn(), findMany: vi.fn() },
-    scrapeLog: { findFirst: vi.fn() },
+    scrapeLog: { findFirst: vi.fn(), findMany: vi.fn() },
+    $executeRaw: vi.fn(),
   },
 }));
 
@@ -23,6 +24,7 @@ import {
   shouldBlockMassCancel,
   isPastOutsideCoverage,
   hasNoUpcomingCoverage,
+  wasListedAfterItsDay,
   protectedByOtherSources,
   findMovedRuns,
   sourcesThatFollowedMove,
@@ -1334,6 +1336,145 @@ describe("hasNoUpcomingCoverage", () => {
     expect(check("k_today", "2026-12-26", "2026-11-07T11:59:00Z")).toBe(false);
     expect(check("k_today", "2026-12-26", "2026-11-07T12:01:00Z")).toBe(true);
     expect(check("k_today", "2026-11-07", "2026-11-07T12:01:00Z")).toBe(false);
+  });
+});
+
+describe("past runs dropped after they were held", () => {
+  // jHavelina, Dec 2026: deleting the repeating entry on 12-21 took the runs already held with it.
+  const NOW = new Date("2026-12-21T21:00:00Z");
+  const STAMP = new Date("2026-12-21T15:00:00Z");
+  const POSTED_EARLY = new Date("2026-10-01T00:00:00Z");
+  const ev = (id: string, date: string, o: Record<string, unknown> = {}) =>
+    ({ ...mockEvent(id, "kennel_1", date), title: null, createdAt: POSTED_EARLY, listedAfterDayAt: null, ...o });
+  const season = [
+    ev("listed_early", "2026-11-14", { listedAfterDayAt: STAMP }),
+    ev("held", "2026-12-12", { runNumber: 2114, listedAfterDayAt: STAMP }),
+    ev("held_saturday", "2026-12-19", { runNumber: 2115, listedAfterDayAt: STAMP }),
+    ev("boxing_day", "2026-12-26"),
+    ev("upcoming_hold", "2027-01-02"),
+  ];
+  const row = (date: string, o: Partial<RawEventData> = {}) => buildRawEvent({ date, kennelTags: ["K"], ...o });
+  const listed = [row("2026-11-14"), row("2026-12-26")];
+  const run = (rows = listed, options: object = { keepPastListed: true }) =>
+    reconcileStaleEvents("src_1", rows, 90, undefined, false, options);
+  const withEvents = (...events: object[]) => mockEventFindMany.mockResolvedValue(events as never);
+  const stampedIds = () => vi.mocked(prisma.$executeRaw).mock.calls.map((call) => call[2]);
+
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+    vi.mocked(prisma.$executeRaw).mockClear();
+    vi.mocked(prisma.scrapeLog.findMany).mockResolvedValue([] as never);
+    withEvents(...season);
+  });
+
+  it("keeps them, and still cancels a dropped upcoming run", async () => {
+    const result = await run();
+    expect(result.cancelledEventIds).toEqual(["upcoming_hold"]);
+    expect(result.keptPastListed).toBe(2);
+  });
+
+  it("cancels a past run no scrape listed after its day", async () => {
+    // Deleted on the 17th, and kept on by hasNoUpcomingCoverage until the 21st.
+    withEvents(...season, ev("called_off", "2026-12-18"));
+    expect((await run()).cancelledEventIds).toEqual(["upcoming_hold", "called_off"]);
+  });
+
+  it("stamps each listed run once, after its day, and only for sources people post to", async () => {
+    const rows = [row("2026-11-14"), row("2026-12-19"), row("2026-12-20"), row("2026-12-26")];
+    withEvents(
+      ev("already", "2026-11-14", { listedAfterDayAt: STAMP }),
+      ev("fresh", "2026-12-19"),
+      ev("day_over", "2026-12-20"),
+      ev("upcoming", "2026-12-26"),
+    );
+    await run(rows);
+    expect(stampedIds()).toEqual([["fresh", "day_over"]]);
+
+    vi.mocked(prisma.$executeRaw).mockClear();
+    await run(rows, {});
+    expect(stampedIds()).toEqual([]);
+  });
+
+  it("cancels a held run the scrape lists under the same number on another date", async () => {
+    // A re-created calendar entry has its own URL, so findMovedRuns can't pair the two.
+    withEvents(...season, ev("moved_to", "2026-12-13", { runNumber: 2114, sourceUrl: "https://cal/new" }));
+    const result = await run([...listed, row("2026-12-13", { runNumber: 2114 })]);
+    expect(result.cancelledEventIds).toEqual(["held", "upcoming_hold"]);
+  });
+
+  it("cancels an unnumbered run whose date was corrected afterwards, not last week's run of that title", async () => {
+    const title = "Trail";
+    withEvents(
+      ev("last_week", "2026-12-05", { title, listedAfterDayAt: STAMP }),
+      ev("wrong_date", "2026-12-12", { title, listedAfterDayAt: STAMP }),
+      ev("corrected", "2026-12-13", { title, createdAt: new Date("2026-12-15T00:00:00Z") }),
+      ev("early", "2026-11-14"),
+      ev("boxing_day", "2026-12-26"),
+    );
+    const result = await run([...listed, row("2026-12-13")]);
+    expect(result.cancelledEventIds).toEqual(["wrong_date"]);
+    expect(result.keptPastListed).toBe(1);
+  });
+
+  it("keeps Dayton's #1653 and cancels its copies on later dates", async () => {
+    const run1653 = { runNumber: 1653, title: "Wearing of the Green", listedAfterDayAt: STAMP };
+    withEvents(
+      ev("first", "2026-03-07"),
+      ev("real_1653", "2026-03-14", run1653),
+      ev("real_1654", "2026-03-28", { ...run1653, runNumber: 1654, title: "Elite Eight" }),
+      ...["2026-04-11", "2026-07-04", "2026-07-18", "2026-08-29"].map((d) => ev(`copy_${d}`, d, run1653)),
+      ev("boxing_day", "2026-12-26"),
+    );
+    const result = await run([row("2026-03-07"), row("2026-12-26")]);
+    expect(result.cancelledEventIds).toEqual(
+      ["copy_2026-04-11", "copy_2026-07-04", "copy_2026-07-18", "copy_2026-08-29"],
+    );
+    expect(result.keptPastListed).toBe(2);
+  });
+
+  it("cancels a held run the source calls off, or posts again that day", async () => {
+    const off = await run([...listed, row("2026-12-12", { calledOff: true })], {
+      keepPastListed: true, calledOffRuns: new Map([["held", "2026-12-12"]]),
+    });
+    expect(off.cancelledEventIds).toContain("held");
+
+    withEvents(...season, ev("reposted", "2026-12-12", { startTime: "09:00" }));
+    const reposted = await run([...listed, row("2026-12-12", { startTime: "09:00", sourceUrl: undefined })]);
+    expect(reposted.cancelledEventIds).toContain("held");
+  });
+
+  it("is off for a generated schedule, and lifted by allowMassCancel", async () => {
+    const all = ["held", "held_saturday", "upcoming_hold"];
+    expect((await run(listed, {})).cancelledEventIds).toEqual(all);
+    expect((await run(listed, { keepPastListed: true, allowMassCancel: true })).cancelledEventIds).toEqual(all);
+  });
+
+  it("counts newly dropped held runs toward the breaker, and long-missing ones not", async () => {
+    const old = weeklyCandidates(12, "2026-12-01", 1, "old_")
+      .map((e) => ({ ...e, title: null, createdAt: POSTED_EARLY, listedAfterDayAt: STAMP }));
+    withEvents(ev("oldest", "2026-08-01"), ...season, ...old);
+    mockRawEventGroupBy.mockResolvedValue(
+      ["oldest", ...season.map((e) => e.id), ...old.map((e) => e.id)].map((eventId) => ({ eventId })) as never,
+    );
+    const rows = [row("2026-08-01"), ...listed];
+    const first = await run(rows);
+    expect(first.massCancelBlocked).toBeDefined();
+    expect(first.cancelledEventIds).toEqual([]);
+
+    vi.mocked(prisma.scrapeLog.findMany).mockResolvedValue([
+      { diagnosticContext: { reconciliation: { massCancelBlocked: { wouldCancel: 15 } } } },
+      { diagnosticContext: null },
+      { diagnosticContext: { reconciliation: { cancelled: 0, keptPastListed: 14 } } },
+    ] as never);
+    const later = await run(rows);
+    expect(later.massCancelBlocked).toBeUndefined();
+    expect(later.cancelledEventIds).toEqual(["upcoming_hold"]);
+  });
+
+  it("ignores a stamp older than the date merge moved the run to", () => {
+    const listedAfterDayAt = new Date("2026-12-14T00:00:00Z");
+    expect(wasListedAfterItsDay({ date: new Date("2026-12-12T12:00:00Z"), listedAfterDayAt })).toBe(true);
+    expect(wasListedAfterItsDay({ date: new Date("2026-12-19T12:00:00Z"), listedAfterDayAt })).toBe(false);
   });
 });
 

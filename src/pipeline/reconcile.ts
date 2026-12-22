@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { MS_PER_DAY } from "@/adapters/utils";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
 import type { CancelledRun, RawEventData } from "@/adapters/types";
 import { findCancelledRuns } from "./cancelled-runs";
@@ -29,6 +30,13 @@ export interface ReconcileResult {
    * and these runs were called off.
    */
   keptNoUpcomingRow: number;
+  /**
+   * Number of past runs this pass kept although the scrape dropped them,
+   * because an earlier scrape listed them after their day (see
+   * {@link wasListedAfterItsDay}). Present only when non-zero. The breaker reads
+   * the last completed pass's count to tell newly dropped runs from old ones.
+   */
+  keptPastListed?: number;
   /**
    * Sorted IDs of the kennels with a `keptNoUpcomingRow` event that is still
    * upcoming. Health alerts on these. A kept run that has gone by is counted
@@ -90,12 +98,19 @@ export interface ReconcileResult {
 export interface ReconcileOptions {
   /**
    * Apply cancellations even when they trip the mass-cancel circuit breaker,
-   * or when the scrape listed no upcoming run for the kennel
-   * ({@link hasNoUpcomingCoverage}). Operator escape hatch for a genuine
+   * when the scrape listed no upcoming run for the kennel
+   * ({@link hasNoUpcomingCoverage}), or when a past run was dropped after it was
+   * held ({@link wasListedAfterItsDay}). Operator escape hatch for a genuine
    * removal (e.g. a kennel cancelled its season); scheduled scrapes never set
    * it. Past runs outside the scrape's coverage stay protected.
    */
   allowMassCancel?: boolean;
+  /**
+   * Keep a past run the source stopped listing only after it was held
+   * ({@link wasListedAfterItsDay}). Set for every source people post to; a
+   * STATIC_SCHEDULE only projects dates, so its listing proves nothing.
+   */
+  keepPastListed?: boolean;
   /**
    * Runs the source itself marks cancelled (`ScrapeResult.cancelledRuns`).
    * Each is evidence for that one run, so {@link hasNoUpcomingCoverage} doesn't
@@ -185,6 +200,15 @@ function shieldsNothing(
 }
 
 /**
+ * The reconcile result in a scrape log's `diagnosticContext`, or null when the
+ * pass didn't run or was blocked by the mass-cancel breaker.
+ */
+function completedPass(diagnosticContext: unknown): Partial<ReconcileResult> | null {
+  const pass = (diagnosticContext as { reconciliation?: Partial<ReconcileResult> } | null)?.reconciliation;
+  return pass && !pass.massCancelBlocked ? pass : null;
+}
+
+/**
  * The event IDs a scrape's reconcile pass found marked cancelled, read from
  * its log's `diagnosticContext.reconciliation`. Empty when the pass didn't run
  * (failed, forced or empty scrape), found none, or was blocked by the
@@ -192,10 +216,7 @@ function shieldsNothing(
  * count against another source's runs either.
  */
 export function markedCancelledIn(diagnosticContext: unknown): string[] {
-  const reconciliation = (diagnosticContext as { reconciliation?: Record<string, unknown> } | null)
-    ?.reconciliation;
-  if (!reconciliation || reconciliation.massCancelBlocked) return [];
-  const ids = reconciliation.markedCancelledEventIds;
+  const ids: unknown = completedPass(diagnosticContext)?.markedCancelledEventIds;
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
@@ -425,6 +446,82 @@ function isUpcomingRow(dateKey: string, now: Date): boolean {
   return parseUtcNoonDate(dateKey) >= now;
 }
 
+/** When `event`'s day is over everywhere west to Hawaii: 24 h after its UTC-noon date. */
+const dayOver = (event: { date: Date }) => event.date.getTime() + MS_PER_DAY;
+
+/**
+ * True when a scrape listed `event` after its day was over
+ * (`Event.listedAfterDayAt`). Dropping it later is tidying up, not calling it
+ * off: deleting a repeating Google Calendar entry deletes the runs already held
+ * with it (jHavelina and Dayton, Dec 2026). The stamp is compared with the
+ * event's current date, because merge can move a run after it was stamped.
+ */
+export function wasListedAfterItsDay(event: { date: Date; listedAfterDayAt: Date | null }): boolean {
+  return !!event.listedAfterDayAt && event.listedAfterDayAt.getTime() >= dayOver(event);
+}
+
+/** Stamp the runs this scrape lists after their day. Raw SQL, so `updatedAt` doesn't move. */
+async function stampListedAfterDay(ids: string[], now: Date): Promise<void> {
+  if (ids.length === 0) return;
+  await prisma.$executeRaw`
+    UPDATE "Event" SET "listedAfterDayAt" = ${now.toISOString()}::timestamp
+    WHERE "id" = ANY(${ids}::text[])`;
+}
+
+/** How far apart a run without a number can be re-posted to correct its date. */
+const REPOSTED_WINDOW_MS = 7 * MS_PER_DAY;
+
+/** The canonical Event fields {@link isRelisted} compares. */
+type RelistFields = Pick<RunIdentity, "kennelId" | "date" | "runNumber" | "eventLabel"> & {
+  title: string | null;
+  createdAt: Date;
+};
+
+/**
+ * True when the scrape lists dropped run `old` as `listed`, another event of the
+ * same kennel: the same run number within 30 days, or, without a number, the
+ * same title within a week on an event first posted after its own day. The last
+ * condition keeps weekly runs that share a title apart.
+ */
+export function isRelisted(old: RelistFields, listed: RelistFields): boolean {
+  if (listed.kennelId !== old.kennelId) return false;
+  const apart = Math.abs(listed.date.getTime() - old.date.getTime());
+  if (old.runNumber != null && listed.runNumber != null) {
+    return listed.runNumber === old.runNumber
+      && listed.eventLabel === old.eventLabel
+      && apart <= MOVED_RUN_WINDOW_MS;
+  }
+  return !!old.title
+    && listed.title === old.title
+    && apart <= REPOSTED_WINDOW_MS
+    && listed.createdAt.getTime() >= dayOver(listed);
+}
+
+/**
+ * True when `event` repeats `other`: the same number and title on a later date.
+ * A kennel that types a run over a repeating calendar entry leaves it on every
+ * later occurrence (Dayton #1653, on five dates).
+ */
+export function isCopyOf(event: RelistFields, other: RelistFields): boolean {
+  return event.runNumber != null
+    && other.kennelId === event.kennelId
+    && other.runNumber === event.runNumber
+    && other.eventLabel === event.eventLabel
+    && other.title === event.title
+    && other.date.getTime() < event.date.getTime();
+}
+
+/** How many held runs this source's last completed pass kept: the ones already missing. */
+async function heldByLastPass(sourceId: string): Promise<number> {
+  const logs = await prisma.scrapeLog.findMany({
+    where: { sourceId, status: "SUCCESS" },
+    orderBy: { startedAt: "desc" },
+    take: 30,
+    select: { diagnosticContext: true },
+  });
+  return logs.map((log) => completedPass(log.diagnosticContext)).find(Boolean)?.keptPastListed ?? 0;
+}
+
 const sortedUnique = (ids: string[]) => [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 
 /** Scraped rows bucketed for reconcile; see {@link bucketScrapedRows}. */
@@ -523,10 +620,14 @@ async function resolveCancelledRuns(runs: readonly CancelledRun[], sourceId: str
  *   or before its last listed run (`hasNoUpcomingCoverage`), unless the scrape
  *   lists the run on another date (`findMovedRuns`) or the source marks it
  *   cancelled (`findCancelledRuns`, `options.calledOffRuns`)
+ * - With `options.keepPastListed`: were never listed after their day
+ *   (`wasListedAfterItsDay`), unless the source marks the run cancelled, lists a
+ *   run that day, lists this one on another date (`isRelisted`), or left it as
+ *   a copy of an earlier run (`isCopyOf`)
  *
  * A pass that would cancel too many events at once is blocked by the
  * mass-cancel circuit breaker (`shouldBlockMassCancel`).
- * `options.allowMassCancel` lifts the breaker and the last condition.
+ * `options.allowMassCancel` lifts the breaker and the last two conditions.
  */
 export async function reconcileStaleEvents(
   sourceId: string,
@@ -641,6 +742,8 @@ export async function reconcileStaleEvents(
       runNumber: true,
       eventLabel: true,
       parentEventId: true,
+      createdAt: true,
+      listedAfterDayAt: true,
     },
   });
 
@@ -728,6 +831,14 @@ export async function reconcileStaleEvents(
     }
   }
 
+  const listed = candidates.filter((c) => matchedCandidateIds.has(c.id));
+  if (options?.keepPastListed) {
+    await stampListedAfterDay(
+      listed.filter((c) => now.getTime() >= dayOver(c) && !wasListedAfterItsDay(c)).map((c) => c.id),
+      now,
+    );
+  }
+
   // Candidates this pass could cancel at all: matched ones are always covered,
   // so this is every candidate minus the protected past ones.
   const cancellable = candidates.filter(
@@ -806,7 +917,20 @@ export async function reconcileStaleEvents(
       eventsWithOtherSources = stillShielded;
     }
   }
-  const removed = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
+  const unshielded = orphaned.filter((event) => !eventsWithOtherSources.has(event.id));
+
+  // Keep past runs the source dropped only after they were held.
+  const held = new Set(options?.keepPastListed && !options.allowMassCancel
+    ? unshielded.filter((event) =>
+        wasListedAfterItsDay(event)
+        && !moved.has(event.id)
+        && !markedCancelled.has(event.id)
+        && !scrapedBySlot.has(`${event.kennelId}:${toIsoDateString(event.date)}`)
+        && !listed.some((other) => isRelisted(event, other))
+        && !candidates.some((other) => isCopyOf(event, other))).map((event) => event.id)
+    : []);
+  const heldDiag = held.size > 0 ? { keptPastListed: held.size } : {};
+  const removed = unshielded.filter((event) => !held.has(event.id));
 
   // Keep the runs this scrape gives no evidence about. A moved run is an
   // exception (its new date is evidence), and so is one marked cancelled.
@@ -835,23 +959,30 @@ export async function reconcileStaleEvents(
   // when the floor is exceeded, so ordinary passes pay nothing extra. Runs
   // kept above still count here: a source that lost more than the threshold
   // needs the blocked-cancellation alert, whichever check saved its runs.
-  if (!options?.allowMassCancel && removed.length > MASS_CANCEL_MIN) {
-    const ownBacked = await prisma.rawEvent.groupBy({
-      by: ["eventId"],
-      where: { eventId: { in: cancellable.map((c) => c.id) }, sourceId },
-    });
-    const sourceCandidates = ownBacked.length;
-    if (shouldBlockMassCancel(removed.length, sourceCandidates)) {
+  // Held runs count on the pass that first misses them, since a broken fetch
+  // drops those too, but not on later ones: they stay missing for good.
+  if (!options?.allowMassCancel && removed.length > 0 && unshielded.length > MASS_CANCEL_MIN) {
+    const knownHeld = held.size > 0 ? Math.min(held.size, await heldByLastPass(sourceId)) : 0;
+    const wouldCancel = unshielded.length - knownHeld;
+    const ownBacked = wouldCancel > MASS_CANCEL_MIN
+      ? await prisma.rawEvent.groupBy({
+          by: ["eventId"],
+          where: { eventId: { in: cancellable.map((c) => c.id) }, sourceId },
+        })
+      : [];
+    const sourceCandidates = ownBacked.length - knownHeld;
+    if (shouldBlockMassCancel(wouldCancel, sourceCandidates)) {
       return {
         cancelled: 0,
         cancelledEventIds: [],
         multiSourcePreserved: eventsWithOtherSources.size,
         ...keptDiag,
+        ...heldDiag,
         ...baseDiag,
         ...movedDiag,
         ...cancelledElsewhereDiag,
         massCancelBlocked: {
-          wouldCancel: removed.length,
+          wouldCancel,
           candidatesExamined: sourceCandidates,
         },
       };
@@ -871,6 +1002,7 @@ export async function reconcileStaleEvents(
     cancelledEventIds,
     multiSourcePreserved: eventsWithOtherSources.size,
     ...keptDiag,
+    ...heldDiag,
     ...baseDiag,
     ...movedDiag,
     ...cancelledElsewhereDiag,
