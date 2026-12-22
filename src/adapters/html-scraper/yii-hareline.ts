@@ -414,15 +414,12 @@ export class YiiHarelineAdapter implements SourceAdapter {
     const days = options?.days ?? source.scrapeDays ?? 180;
     const autoPagesFromEnd = Math.max(2, Math.ceil((days / 7) * 1.5 / 13));
     const pagesFromEnd = config.pagesFromEnd ?? autoPagesFromEnd;
-    const pagesToFetch = new Set<number>();
-    for (let i = 0; i < pagesFromEnd && maxPage - i >= 1; i++) {
-      pagesToFetch.add(maxPage - i);
-    }
+    const firstPage = Math.max(1, maxPage - pagesFromEnd + 1);
 
     const allEvents: RawEventData[] = [];
     const pagesFetched: number[] = [];
 
-    for (const pageNum of [...pagesToFetch].sort((a, b) => a - b)) {
+    for (let pageNum = firstPage; pageNum <= maxPage; pageNum++) {
       // The landing page is only known to be this page when it's the only one.
       let $: CheerioAPI;
       if (maxPage === 1) {
