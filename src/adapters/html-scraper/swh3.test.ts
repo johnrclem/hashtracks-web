@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { parseSWH3Title, parseSWH3Body, cleanTrailingPunct, SWH3Adapter, trimProseAfterZip, foldSameRunPosts } from "./swh3";
+import { parseSWH3Title, parseSWH3Time, parseSWH3Body, cleanTrailingPunct, SWH3Adapter, trimProseAfterZip, foldSameRunPosts } from "./swh3";
 
 describe("trimProseAfterZip (#2680)", () => {
   it("drops directions/phone prose after the ZIP", () => {
@@ -144,6 +144,18 @@ describe("parseSWH3Title", () => {
   });
 });
 
+describe("parseSWH3Time — four digits without a colon (#3971)", () => {
+  it.each([
+    ["Meet 1403, Pack off 1436", "14:36"],
+    ["Meet at 1400", "14:00"],
+    ["Sunday, 20 December 2026", undefined],
+    ["Sunday, 20 December 2026, meet 1400", "14:00"],
+    ["Meet up at Forest Ridge Park: 2100 Old North Carolina 98 HWY", undefined],
+  ])("%s → %s", (text, expected) => {
+    expect(parseSWH3Time(text)).toBe(expected);
+  });
+});
+
 describe("parseSWH3Body", () => {
   it("ignores the Next Week's Hare line (#3523)", () => {
     const html = `
@@ -281,6 +293,36 @@ describe("SWH3Adapter.fetch — date fallback (#2667)", () => {
     expect(result.events).toHaveLength(1);
     expect(result.events[0].date).toBe("2026-04-11");
     expect(result.events[0].runNumber).toBe(1786);
+  });
+
+  it("reads a post that labels its fields 'When?' and 'Where?' (#3971)", async () => {
+    const posts = [
+      {
+        id: 4155,
+        date: "2026-12-17T16:04:01",
+        link: "https://swh3.wordpress.com/2026/12/17/swh3-hash-1824/",
+        title: { rendered: "SWH3 Hash #1824" },
+        content: {
+          rendered:
+            '<p class="wp-block-paragraph">What’s the Word? Gift Exchange Hash</p>\n\n\n\n' +
+            '<p class="wp-block-paragraph">Hares: Santa Slapper, Mystery Elves</p>\n\n\n\n' +
+            '<p class="wp-block-paragraph">When? Sunday, 20 December 2026</p>\n\n\n\n' +
+            '<p class="wp-block-paragraph">Meet 1403, Pack off 1436</p>\n\n\n\n' +
+            '<p class="wp-block-paragraph">Where? Parkside Elementary School<br>332 Parkside Valley Dr, Morrisville, NC 27560</p>',
+        },
+      },
+    ];
+    vi.mocked(safeFetch).mockResolvedValue({ ok: true, status: 200, json: async () => posts } as unknown as Response);
+
+    const result = await new SWH3Adapter().fetch({} as Source, { days: 3650 });
+
+    expect(result.errors).toEqual([]);
+    expect(result.events).toEqual([
+      expect.objectContaining({
+        date: "2026-12-20", runNumber: 1824, startTime: "14:36",
+        location: "Parkside Elementary School", hares: "Santa Slapper, Mystery Elves",
+      }),
+    ]);
   });
 
   it("still fails loud when neither the title nor the When: field has a date", async () => {
