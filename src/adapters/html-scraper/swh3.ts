@@ -170,10 +170,11 @@ export function parseSWH3Body(html: string): {
     text.match(new RegExp(`(?:Time|When)\\s*:\\s*(.+?)${stop}`, "i")) ?? /^\s*When\?[ \t]*(\S.*)$/im.exec(text);
   const whenText = timeMatch ? timeMatch[1].trim() : undefined;
   // "When? <date>" can be followed by a line with only the times.
-  const afterWhen = timeMatch ? text.slice((timeMatch.index ?? 0) + timeMatch[0].length) : "";
-  const timesLine = /^\s*(meet\b.*)$/im.exec(afterWhen.trimStart().split("\n", 1)[0])?.[1];
+  const timesLine = timeMatch
+    ? /^\s*(meet\b.*)/i.exec(text.slice((timeMatch.index ?? 0) + timeMatch[0].length))?.[1]
+    : undefined;
   const startTime = timeMatch
-    ? parseSWH3Time(timeMatch[1]) ?? (timesLine ? parseSWH3Time(timesLine) : undefined)
+    ? parseSWH3Time(timeMatch[1]) ?? parseSWH3Time(timesLine ?? "")
     : undefined;
 
   // Where / Start location
