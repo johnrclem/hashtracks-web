@@ -231,7 +231,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // A blank upcoming tab is a quiet Page if the past tab, asked the same way,
     // does render events (#3960, #3965, #3969). The probe's events are not
     // returned: see the GATE note below.
-    const blank = isBlankListing(html, allEvents.length, filteredCounts);
+    const blank = isBlankListingHtml(html, allEvents.length, filteredCounts);
     const probe =
       config.includePastEvents && blank
         ? (await fetchPastEvents(config, usedProxy)).diagnostic
@@ -335,12 +335,12 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
  * True when a listing rendered but holds no event node of any kind, not even a
  * cancelled or filtered one: a Page with nothing coming up, or a soft block.
  */
-function isBlankListing(
-  html: string,
+function isBlankListingHtml(
+  page: string,
   allEventsCount: number,
   filteredCounts: Record<FbBagRejectReason, number>,
 ): boolean {
-  return allEventsCount === 0 && !looksLikeFbBlock(html) && Object.values(filteredCounts).every((n) => n === 0);
+  return allEventsCount === 0 && !looksLikeFbBlock(page) && Object.values(filteredCounts).every((n) => n === 0);
 }
 
 /**
