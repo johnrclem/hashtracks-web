@@ -4,6 +4,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     source: { findUnique: vi.fn(), update: vi.fn() },
     rawEvent: { deleteMany: vi.fn() },
+    event: { findFirst: vi.fn() },
     scrapeLog: { create: vi.fn(), update: vi.fn() },
     sourceKennel: { findMany: vi.fn() },
     kennelDiscovery: { findMany: vi.fn() },
@@ -130,6 +131,35 @@ beforeEach(() => {
   } as never);
   mockProcessRaw.mockResolvedValue(fakeMergeResult);
   mockRawEventDeleteMany.mockResolvedValue({} as never);
+});
+
+describe("scrapeSource: expectedZero", () => {
+  const scrapeEmpty = async (type: string, upcoming: { id: string } | null) => {
+    mockSourceFind.mockResolvedValue({ ...fakeSource, type } as never);
+    mockGetAdapter.mockReturnValue({
+      type,
+      fetch: vi.fn().mockResolvedValue({ events: [], errors: [], diagnosticContext: { expectedZero: true } }),
+    } as never);
+    vi.mocked(prisma.event.findFirst).mockResolvedValue(upcoming as never);
+    await scrapeSource("src_1");
+    return mockAnalyzeHealth.mock.calls[0][2].expectedZero;
+  };
+
+  it("believes a quiet Facebook Page when we list no upcoming run from it", async () => {
+    expect(await scrapeEmpty("FACEBOOK_HOSTED_EVENTS", null)).toBe(true);
+  });
+
+  it("keeps the zero-event alert when a run we still list is gone from the Page (#3960)", async () => {
+    expect(await scrapeEmpty("FACEBOOK_HOSTED_EVENTS", { id: "evt_1" })).toBe(false);
+    expect(vi.mocked(prisma.event.findFirst).mock.calls[0][0]?.where).toMatchObject({
+      status: "CONFIRMED", rawEvents: { some: { sourceId: "src_1" } },
+    });
+  });
+
+  it("takes other adapters at their word", async () => {
+    expect(await scrapeEmpty("STATIC_SCHEDULE", { id: "evt_1" })).toBe(true);
+    expect(prisma.event.findFirst).not.toHaveBeenCalled();
+  });
 });
 
 describe("scrapeSource", () => {

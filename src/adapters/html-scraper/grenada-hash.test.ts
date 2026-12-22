@@ -88,7 +88,7 @@ describe("GrenadaHashAdapter.fetch", () => {
     const result = await new GrenadaHashAdapter().fetch(source, { days: 180 });
     expect(result.errors).toEqual([]);
     expect(result.events).toHaveLength(6);
-    expect(vi.mocked(fetchHTMLPage).mock.calls[0][1]?.userAgent).toContain("Mozilla/5.0 (Macintosh");
+    expect(vi.mocked(fetchHTMLPage).mock.calls.map(([, o]) => o?.userAgent)).toEqual(["HashTracks-Scraper", "HashTracks-Scraper"]);
   });
 
   it("fails loud when the table is gone", async () => {

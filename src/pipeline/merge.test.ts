@@ -437,6 +437,61 @@ describe("processRawEvents", () => {
     expect(mockEventUpdate).toHaveBeenCalled();
   });
 
+  describe("a repeating calendar entry over a run another source posted (#3782)", () => {
+    const posted = {
+      id: "evt_posted", trustLevel: 5, status: "CONFIRMED", isCanonical: true, adminCancelledAt: null, date: new Date("2026-05-23T12:00:00Z"),
+      title: "Trail #2579", description: "Bring a vessel", startTime: "10:00", endTime: "13:00", haresText: null, cost: null,
+    };
+    const scheduleRow = (overrides?: Partial<RawEventData>) => buildRawEvent({
+      date: "2026-05-23", title: "FEH3 Trail", description: "Usual schedule", startTime: "15:00", endTime: "18:00", cost: "$5",
+      runNumber: undefined, hares: undefined, location: undefined, sourceUrl: undefined, recurringSeriesId: "series_1", ...overrides,
+    });
+    /** Merge `event` over `posted`; `others` are the other sources' posted-run rows the lookup finds. */
+    async function mergeOver(event: RawEventData, others: { id: string }[], row: Record<string, unknown> = posted) {
+      mockEventFindMany.mockResolvedValue([row] as never);
+      mockEventUpdate.mockResolvedValue({ ...row } as never);
+      vi.mocked(prisma.$queryRaw).mockResolvedValue(others as never);
+      await processRawEvents("src_1", [event]);
+      return mockEventUpdate.mock.calls.map(([args]) => args.data as Record<string, unknown>)
+        .filter((data) => !("isCanonical" in data));
+    }
+
+    it("only fills what is empty", async () => {
+      expect(await mergeOver(scheduleRow(), [{ id: "raw_meetup" }])).toEqual([{ cost: "$5" }]);
+    });
+
+    it("treats placeholder hares as none", async () => {
+      expect(await mergeOver(scheduleRow({ hares: "TBD" }), [{ id: "raw_meetup" }])).toEqual([{ cost: "$5" }]);
+    });
+
+    it("turns a cancelled run back on", async () => {
+      const updates = await mergeOver(scheduleRow(), [{ id: "raw_meetup" }], { ...posted, status: "CANCELLED", cost: "$5" });
+      expect(updates).toEqual([{ status: "CONFIRMED" }]);
+    });
+
+    it("still updates a run no other source has posted", async () => {
+      const [update] = await mergeOver(scheduleRow(), []);
+      expect(update).toMatchObject({ description: "Usual schedule", startTime: "15:00", endTime: "18:00" });
+    });
+
+    it.each([
+      ["names hares", { hares: "Cow Poke" }],
+      ["has a run number", { runNumber: 2579 }],
+      ["is not part of a series", { recurringSeriesId: undefined }],
+      ["is an override of a one-off entry", { recurringSeriesId: "" }],
+    ])("still updates, without a lookup, when the entry %s", async (_label, overrides) => {
+      const [update] = await mergeOver(scheduleRow(overrides), [{ id: "raw_meetup" }]);
+      expect(update).toMatchObject({ startTime: "15:00" });
+      const sql = vi.mocked(prisma.$queryRaw).mock.calls.map(([strings]) => (strings as TemplateStringsArray).join(""));
+      expect(sql.filter((q) => q.includes('r."sourceId" <>'))).toEqual([]);
+    });
+
+    it("still updates when its source has the higher trust", async () => {
+      const [update] = await mergeOver(scheduleRow(), [{ id: "raw_meetup" }], { ...posted, trustLevel: 4 });
+      expect(update).toMatchObject({ startTime: "15:00" });
+    });
+  });
+
   it("persists locationStreet on its own when adapter emits address-only (#1579 OKissMe)", async () => {
     // OKissMe H3 has rows where `Location` (col D) is blank but `Address`
     // (col E) is populated — and vice versa. The merge UPDATE path must
