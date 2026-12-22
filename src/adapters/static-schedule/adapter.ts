@@ -315,7 +315,7 @@ function windowOverlapsAnyMonth(windowStart: Date, windowEnd: Date, months: numb
 function clipsSeasonEdge(rule: ParsedRRule, window: ScrapeWindow, anchorDate: string | undefined): boolean {
   const { start, end, days } = window;
   const today = new Date(start.getTime() + days * 86_400_000);
-  if (!rule.byMonth?.length || rule.byMonth.includes(today.getUTCMonth() + 1)) return false;
+  if (rule.byMonth?.includes(today.getUTCMonth() + 1)) return false;
   const firstDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1, 12));
   const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0, 12));
   return generateOccurrences(rule, firstDay, lastDay, anchorDate).length > 0;
