@@ -21,27 +21,34 @@ type ProseFields = Pick<
 /** Only sentences about the trail count: "about 1/4 mile from Howzit" is parking. */
 const TRAIL_WORD_RE = /\b(?:trails?|options?|turkeys?|eagles?|hares?)\b/i;
 /** "a quarter mile", "3 miles from the station": a walk to the start, not the trail. */
-const DISTANCE_TO_RE = /^\s*(?:from|away|to the|of the)\b/i;
+const DISTANCE_TO_RE = /^\s*(?:from|away|to the|of the|north|south|east|west|past|outside)\b/i;
+/** "The beer check is at 3 miles": a point on the trail. */
+const POINT_ON_TRAIL_RE = /\bat\s?$/i;
 
 // One figure in miles with the words that qualify it. Single quantifiers over separate
 // classes, so nothing here can backtrack into a slow match.
 const QUALIFIER = String.raw`(?:less than |under |around |about |approximately |a little (?:over|more than) |over |up to )?`;
-const FIGURE = String.raw`\d+(?:\.\d+)?`;
+const FIGURE = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
 const MILES_RE = new RegExp(
-  String.raw`\b${QUALIFIER}(${FIGURE})\+?(?:\s?(?:-|–|to)\s?(${FIGURE}))?\+?(?:\s(?:DDT|Dicklomat|Senor Dicklomat))? miles\b`,
+  String.raw`(?<![\w.])${QUALIFIER}(${FIGURE})\+?(?:\s?(?:-|–|to)\s?(${FIGURE}))?\+?(?:\s(?:DDT|Dicklomat|Senor Dicklomat))? miles\b`,
   "gi",
 );
 const FRACTION_RE = /\d\s?[-–]?\s?\d\/\d/;
-const SHIGGY_LEVEL_RE = /\bshiggy level(?: of)? (\d(?:\.\d+)?)(?!\s?[-–]\s?\d)/gi;
+const SHIGGY_LEVEL_RE = /\bshiggy level(?: of)? (\d(?:\.\d+)?)(?!\d|\.\d|\s?[-–]\s?\d)/gi;
 /** The run is split into a short and a long trail, unless the sentence covers both. */
 const ONE_OF_TWO_RE = /\b(?:turkeys?|eagles?)\b/i;
 const COVERS_BOTH_RE = /\bboth\b|\bfor all\b/i;
 const DOG_YES_RE = /\bdog[- ]friendly\b|\bdoggable\b/i;
-const DOG_NO_RE = /\b(?:not|isn't|won't be|nor) (?:be )?(?:very )?(?:hash )?(?:dog[- ]friendly|doggable)\b/i;
+const NEGATION_RE = /\b(?:no|not|none|nor|neither|never)\b|n['’]t\b/i;
+/** "None of the trail is stroller-friendly, but it is dog-friendly": the negation stays in its clause. */
+const CLAUSE_BREAK_RE = /,|\bbut\b/i;
 
-interface Miles { text: string; min: number | null; max: number; oneOfTwo: boolean }
+interface Miles { text: string; min: number | null; max: number; oneOfTwo: boolean; trails: string[] }
 
 const isOneOfTwo = (sentence: string): boolean => ONE_OF_TWO_RE.test(sentence) && !COVERS_BOTH_RE.test(sentence);
+
+/** Which of the two trails a sentence names. */
+const trailsNamed = (sentence: string): string[] => ["turkey", "eagle"].filter((t) => sentence.toLowerCase().includes(t));
 
 /** An upper bound ("less than 3 miles") has no minimum. */
 const UPPER_BOUND_RE = /^(?:less than|under|up to)\b/i;
@@ -56,17 +63,20 @@ function milesIn(sentence: string): Miles[] {
   const found: Miles[] = [];
   for (const match of sentence.matchAll(MILES_RE)) {
     if (DISTANCE_TO_RE.test(sentence.slice(match.index + match[0].length))) continue;
+    if (POINT_ON_TRAIL_RE.test(sentence.slice(0, match.index))) continue;
     const first = Number.parseFloat(match[1]);
     const max = match[2] ? Number.parseFloat(match[2]) : first;
     if (max < first) continue;
-    found.push({ text: match[0], min: UPPER_BOUND_RE.test(match[0]) ? null : first, max, oneOfTwo: isOneOfTwo(sentence) });
+    found.push({ text: match[0], min: UPPER_BOUND_RE.test(match[0]) ? null : first, max, oneOfTwo: isOneOfTwo(sentence), trails: trailsNamed(sentence) });
   }
   return found;
 }
 
 /** Two options ("around 3 miles" / "approximately 3.69 miles") show both, with the range across them. */
 function lengthFrom(miles: Miles[]): ProseFields {
-  if (miles.length === 0 || (miles.length === 1 && miles[0].oneOfTwo)) return {};
+  if (miles.length === 0) return {};
+  // Figures for the eagles alone say nothing about the run, however many there are.
+  if (miles.every((m) => m.oneOfTwo) && (miles.length === 1 || new Set(miles.flatMap((m) => m.trails)).size < 2)) return {};
   const mins = miles.map((m) => m.min);
   return {
     trailLengthText: [...new Set(miles.map((m) => m.text))].join(" / "),
@@ -84,9 +94,14 @@ function shiggyFrom(text: string, trailCount: number): ProseFields {
 }
 
 function dogsFrom(sentences: string[]): ProseFields {
-  const about = sentences.filter((s) => !isOneOfTwo(s));
-  if (about.some((s) => DOG_NO_RE.test(s))) return { dogFriendly: false };
-  return about.some((s) => DOG_YES_RE.test(s)) ? { dogFriendly: true } : {};
+  const refused = sentences
+    .filter((s) => !isOneOfTwo(s))
+    .flatMap((s) => s.split(CLAUSE_BREAK_RE))
+    .flatMap((clause) => {
+      const at = clause.search(DOG_YES_RE);
+      return at < 0 ? [] : [NEGATION_RE.test(clause.slice(0, at))];
+    });
+  return refused.length === 0 ? {} : { dogFriendly: !refused.includes(true) };
 }
 
 /** Read trail length, shiggy level and dog-friendliness out of a description's sentences. */

@@ -318,7 +318,7 @@ export function extractTemplateFields(description: string): TemplateFields {
   if (shiggy) fields.difficulty = shiggyLevel(`shiggy ${shiggy[0]}`);
   const friendliness = lines.get("friendliness");
   if (friendliness) {
-    fields.difficulty = shiggyLevel(friendliness[0]);
+    if (!shiggy) fields.difficulty = shiggyLevel(friendliness[0]);
     // A verdict may be for just one of the two trails.
     fields.dogFriendly = TWO_TRAILS_RE.test(friendliness[0]) ? null : dogFriendlyFrom(friendliness[0]);
   }

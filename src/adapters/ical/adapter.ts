@@ -2,7 +2,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { toCancelledRun } from "../cancelled-run";
-import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, isVenueUndecided, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
+import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, stripHtmlTags, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, isVenueUndecided, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { stripTrailingCtas } from "../title-cta";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
@@ -749,14 +749,16 @@ function resolveLocationUrl(
 /** The HTML copy of the description (`X-ALT-DESC`), which node-ical keeps under its own name. */
 function altDescription(vevent: VEvent): string | undefined {
   const value = (vevent as unknown as Record<string, unknown>)["ALT-DESC"];
-  return paramValue(value as ParameterValue | undefined)?.trim() || undefined;
+  const html = paramValue(value as ParameterValue | undefined)?.trim();
+  // An empty HTML body must not hide the plain DESCRIPTION.
+  return html && stripHtmlTags(html).trim() ? html : undefined;
 }
 
 /** The trail type a source's `trailTypePatterns` find; no key when none matches. */
-function trailTypeFrom(description: string, patterns: RegExp[]): { trailType?: string } {
+function trailTypeFrom(description: string, patterns: RegExp[]): { trailType?: string | null } {
   for (const re of patterns) {
     const trailType = re.exec(description)?.[1]?.trim();
-    if (trailType) return { trailType };
+    if (trailType) return { trailType: isPlaceholder(trailType) ? null : trailType };
   }
   return {};
 }
@@ -880,7 +882,7 @@ function buildRawEventFromVEvent(
     if (rawDescLocation) {
       location = config?.cleanDescriptionLocation ? cleanLocationName(rawDescLocation) : rawDescLocation;
       // The description repeats the placeholder ("LOCATION: TBD") that LOCATION already had.
-      if (location && isPlaceholder(location) && vevent.location) location = null;
+      if (location && ((isPlaceholder(location) && vevent.location) || isVenueUndecided(location))) location = null;
     }
   }
 

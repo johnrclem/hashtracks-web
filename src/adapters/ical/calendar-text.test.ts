@@ -46,4 +46,20 @@ describe("iCal text settings", () => {
     expect(event.latitude).toBeUndefined();
     expect(event.trailType).toBe("A to A");
   });
+
+  it("does not store an undecided venue the description repeats", async () => {
+    const event = await fetchOne(["SUMMARY:X #1", "LOCATION:TBD (Memphis\\, TN)", "DESCRIPTION:Location: TBD (Memphis\\, TN)"]);
+    expect(event.location).toBeNull();
+    expect(event.locationUrl).toBeUndefined();
+  });
+
+  it("clears a placeholder trail type", async () => {
+    const event = await fetchOne(["SUMMARY:X #1", "DESCRIPTION:EXPECTATIONS: TBD"], { trailTypePatterns: ["^EXPECTATIONS: (.+)$"] });
+    expect(event.trailType).toBeNull();
+  });
+
+  it("falls back to DESCRIPTION when the HTML copy is empty", async () => {
+    const lines = ["SUMMARY:X #1", "DESCRIPTION:Hares: Bob Smith", "X-ALT-DESC;FMTTYPE=text/html:<html><body></body></html>"];
+    expect((await fetchOne(lines, { htmlDescription: true })).hares).toBe("Bob Smith");
+  });
 });
