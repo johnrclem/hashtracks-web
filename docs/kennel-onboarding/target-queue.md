@@ -23,7 +23,7 @@ Manneke Piss = `bmph3`).
 > Cooperative: John can reorder, add, or strike rows anytime. The daily run respects the current
 > top `queued` row.
 
-**Latest top-line (2026-12-20 — DFW Hash Calendar history backfill, Dallas-Fort Worth, TX):** ✅ handed off (`handoffs/2026-12-20-dfw-calendar-history.md`) from `onboarding-candidate` issues #3443, #3796 and #3824, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 1,475 runs, 2012-02-29 → 2024-04-27, for the live `dh3-tx`, `fwh3`, `duhhh`, `noduhhh` and `yakh3`. #3429 skipped (already in the frozen Worthy dataset). Queue unchanged: 0 `queued`, refill owed.
+**Latest top-line (2026-12-20 — DFW Hash Calendar history backfill, Dallas-Fort Worth, TX):** ✅ handed off (`handoffs/2026-12-20-dfw-calendar-history.md`) from `onboarding-candidate` issues #3443, #3796 and #3824, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 1,459 runs, 2012-02-29 → 2024-04-27, for the live `dh3-tx`, `fwh3`, `duhhh`, `noduhhh` and `yakh3`. #3429 skipped (already in the frozen Worthy dataset). Queue unchanged: 0 `queued`, refill owed.
 
 **Prior top-line (2026-12-15 — Ladies H4 history backfill, Hong Kong):** ✅ handed off (`handoffs/2026-12-15-lh4-hk-history.md`) from `onboarding-candidate` issue #3322, not from this queue. No new kennel, source or adapter: a frozen-JSON backfill of 121 runs, 2002-05-28 → 2024-07-30, for the live `lh4-hk`. Queue unchanged: 0 `queued`, refill owed.
 

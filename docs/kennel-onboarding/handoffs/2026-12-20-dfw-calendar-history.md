@@ -1,14 +1,14 @@
-# Onboarding Handoff — DFW Hash Calendar history backfill: Dallas H3, Fort Worth H3, DUHHH (+ NODUHHH, YakH3) — 1,475 runs, 2012–2024 — 2026-12-20
+# Onboarding Handoff — DFW Hash Calendar history backfill: Dallas H3, Fort Worth H3, DUHHH (+ NODUHHH, YakH3) — 1,459 runs, 2012–2024 — 2026-12-20
 
 > ## ▶ FOR CLAUDE CODE — implement this entire file, end to end
 > History backfill for **live** kennels `dh3-tx`, `fwh3`, `duhhh` (and, from the same calendar, `noduhhh`, `yakh3`). No new kennel, alias, region, source, adapter or migration. Put `Closes #3443`, `Closes #3796` and `Closes #3824` in the PR body.
 > 1. Branch off a clean `main`: `onboard/dfw-calendar-history-20261220`.
-> 2. Copy `docs/kennel-onboarding/handoffs/2026-12-20-dfw-calendar-history.data.json` to `scripts/data/dfw-calendar-history-2012-2024.json` (a compact JSON array of 1,475 `RawEventData` rows).
+> 2. Copy `docs/kennel-onboarding/handoffs/2026-12-20-dfw-calendar-history.data.json` to `scripts/data/dfw-calendar-history-2012-2024.json` (a compact JSON array of 1,459 `RawEventData` rows).
 > 3. Add the loader `scripts/backfill-dfw-calendar-history.ts` (below), bound to the existing source **"DFW Hash Calendar"**. Do **not** change `scripts/backfill-dfw-history.ts` (its window-walking mode stays for recent gaps).
 > 4. Query prod read-only for events of the five kennels dated before 2024-05-01. Per the issues, the oldest are Dallas 2024-05-11 and Fort Worth 2024-05-04; DUHHH starts about April 2024. Drop any JSON row whose kennel + date already exists in prod (set `EXPECTED_ROWS` to match).
-> 5. Decide on NODUHHH and YakH3 (not named in the issues; 227 + 54 rows). They come from the same grid and fill the same kind of gap. Default: keep them. If prod already holds them back to 2012, filter them out.
+> 5. Decide on NODUHHH and YakH3 (not named in the issues; 222 + 54 rows). They come from the same grid and fill the same kind of gap. Default: keep them. If prod already holds them back to 2012, filter them out.
 > 6. `eval "$(fnm env)" && fnm use 24 && npx tsc --noEmit && npm run lint && npm test`.
-> 7. Dry-run `npx tsx scripts/backfill-dfw-calendar-history.ts`. Expect `Total parsed: 1475` (minus step 4/5 drops), 0 skipped, dates 2012-02-29 → 2024-04-27.
+> 7. Dry-run `npx tsx scripts/backfill-dfw-calendar-history.ts`. Expect `Total parsed: 1459` (minus step 4/5 drops), 0 skipped, dates 2012-02-29 → 2024-04-27.
 > 8. Open the PR with the dry-run output and the apply command (`BACKFILL_APPLY=1`), label `backfill-pending`. **DO NOT apply or seed.**
 > 9. **After the owner applies:** check `blocked=0`; spot-check https://www.hashtracks.xyz/kennels/dallas-h3 (oldest 2012-03-17), `/kennels/fort-worth-h3` (2012-03-03) and `/kennels/duhhh` (2012-02-29).
 
@@ -27,7 +27,7 @@
 ## Live source verification ✅
 - **Source:** `http://www.dfwhhh.org/calendar/<YYYY>/$<MM>-<YYYY>.php` month grids, plus one `event.php?month=&day=&year=&no=N` page per run and `multi.php` pages for days with several events. All plain HTML over `curl` (HTTP 200, `text/html`); no JavaScript needed.
 - **Archive depth (walked, not guessed):** months 2009-08 → 2011-12 return **404** (29 months, matching the issue's note for May 2010/2011); 2012-01 loads but is an empty grid; the first run is 2012-02-29. Every month 2012-02 → 2024-06 loads (0 failed fetches over 1,496 events).
-- **Method:** a throwaway crawler (not committed) ran the repo's own `extractDFWEvents`, `extractDFWMultiEvents`, `parseDFWDetailPage` and `applyDetail` over each month, followed every multi-event day and every detail page, and kept the detail page's date over the grid date. 1,496 events came back; 1,475 kept (the other 21 fall after 2024-04-30 and overlap what the live adapter already holds).
+- **Method:** a throwaway crawler (not committed) ran the repo's own `extractDFWEvents`, `extractDFWMultiEvents`, `parseDFWDetailPage` and `applyDetail` over each month, followed every multi-event day and every detail page, and kept the detail page's date over the grid date. 1,496 events came back; 21 fall after 2024-04-30 and overlap what the live adapter already holds, and 16 were called off (below), so 1,459 are kept.
 - Sample rows (verbatim from the pages):
   1. 2012-03-17 dh3-tx, no run number — "St. Paddy's Day Parade" — 11:00
   2. 2016-03-02 duhhh #343 — "Texas Independence day!" — 19:00 — hares "Always the Bitch, Nekked Kenny" — "The NorthEastern-most corner of DART Mockingbird Station parking lot." — $7.00 (matches #3824's own sample, № 343)
@@ -39,27 +39,27 @@
 
   | kennelCode | rows | first → last | numbered | run-number range |
   |---|---|---|---|---|
-  | `duhhh` | 570 | 2012-02-29 → 2024-04-24 | 549 | #154 → #747 (after the fixes below) |
+  | `duhhh` | 564 | 2012-02-29 → 2024-04-24 | 545 | #154 → #747 (after the fixes below) |
   | `dh3-tx` | 315 | 2012-03-17 → 2024-04-20 | 283 | #851 → #1159 |
-  | `fwh3` | 309 | 2012-03-03 → 2024-04-27 | 285 | #698 → #1005 |
-  | `noduhhh` | 227 | 2012-03-12 → 2024-04-22 | 213 | #55 → #324 |
+  | `fwh3` | 304 | 2012-03-03 → 2024-04-27 | 281 | #698 → #1005 |
+  | `noduhhh` | 222 | 2012-03-12 → 2024-04-22 | 208 | #55 → #324 |
   | `yakh3` | 54 | 2021-03-14 → 2023-07-02 | 2 | #47, #69 |
 
-  Rows per year: 2012 93, 2013 104, 2014 94, 2015 110, 2016 122, 2017 124, 2018 117, 2019 128, 2020 111, 2021 140, 2022 156, 2023 135, 2024 (to Apr) 41.
+  Rows per year: 2012 93, 2013 104, 2014 94, 2015 110, 2016 122, 2017 124, 2018 117, 2019 128, 2020 103, 2021 138, 2022 154, 2023 131, 2024 (to Apr) 41.
 - Coord sanity: the source has no coordinates; no row carries `latitude`/`longitude`. End times: none (the event pages give a start time only); no multi-day `endDate` except the Pork Family campout days (listed one row per day).
-- **Field-fill assertion table** (all 1,475 rows):
+- **Field-fill assertion table** (all 1,459 rows):
 
-  | Field | n filled / 1475 | Plan if low |
+  | Field | n filled / 1459 | Plan if low |
   |---|---|---|
-  | `title` | 1289 | 186 rows whose title was only the kennel name ("Dallas Urban Hash" 68, "NODUH Hash" 60, "Fort Worth Hash" 32, "Dallas Hash" 26) were left unset so `merge.ts` synthesizes one |
-  | `startTime` | 1455 | the 20 without one are left unset |
+  | `title` | 1276 | 183 rows whose title was only the kennel name ("Dallas Urban Hash", "NODUH Hash", "Fort Worth Hash", "Dallas Hash") were left unset so `merge.ts` synthesizes one |
+  | `startTime` | 1439 | the 20 without one are left unset |
   | `endTime` | 0 | not in the source |
-  | `location` | 1356 | left unset, not synthesized |
+  | `location` | 1355 | left unset, not synthesized |
   | `locationStreet` / `locationUrl` | 0 | not in the source |
-  | `hares` | 1396 | |
-  | `cost` | 1427 | kennel default `hashCash` covers the rest |
-  | `description` | 1376 | |
-  | `runNumber` | 1332 | missing on one-off events, parades, campouts and most YakH3 trips |
+  | `hares` | 1391 | |
+  | `cost` | 1413 | kennel default `hashCash` covers the rest |
+  | `description` | 1370 | |
+  | `runNumber` | 1319 | missing on one-off events, parades, campouts and most YakH3 trips |
   | `coords` | 0 | not in the source |
 
 ## Cleaning applied to the frozen data (so the implementer can audit it)
@@ -68,14 +68,16 @@ Applied to the crawler output with a throwaway script, then frozen:
 - **Run numbers dropped as impossible:** `duhhh` and `fwh3` both read #457 on 2012-06-28 (template placeholder pages, no hares; neighbours are ~#150 and ~#698); the three Pork Family campout days (2022-10-07/08/09) all read #6969 (neighbours #1121 and #1123); and the "Christmas Party" row on 2016-12-17 repeats #814 from the "Prehashmas Party Trail" the same day.
 - **Run number corrected:** duhhh 2021-09-22 read #6121; its neighbours are #611 and #613, so it is set to **#612**.
 - **PII:** phone numbers and email addresses removed from `description` (97 rows), `location` (31), `cost` (76) and `hares` (3). Many `cost` strings carried a hash-cash email or PayPal link; those were cut, the amount kept. 0 residual matches for `@` or a phone pattern in any field. (`hares` "WhoTheF*%@isChip" is a hash name, not an email.)
-- Left as the source has them (flag, not fixed): `noduhhh` #276 on 2020-12-21 then #257 on 2021-05-31; `noduhhh` repeats #139 (2015-09-08, 2015-09-21) and #299 (2023-01-30, 2023-02-13); `fwh3` repeats #699 (2012-07-21, 2012-08-04) and #917 (2020-10-17, 2020-10-31); small order inversions (`dh3-tx` #881/#880 in 2013-06, #1126/#1125 in 2022-12, #1151/#1150 in 2023-12; `fwh3` #737/#736 in 2013-12). Five days carry two rows for the same kennel (dh3-tx 2012-03-17 and 2017-03-11; fwh3 2012-04-28, 2016-07-04, 2016-12-17); titles differ, so they stay distinct.
+- **16 called-off runs removed** (review of #3894). `runBackfillScript` stores every row as a confirmed run, and the source is `upcomingOnly`, so reconcile would never cancel them. Title, hares or description says cancelled: `duhhh` 2020-02-26, 2020-06-03, 2020-12-30, 2021-02-17, 2023-02-01, 2023-06-07; `fwh3` 2020-03-28, 2020-04-04, 2020-04-18, 2020-05-02, 2021-01-09; `noduhhh` 2020-05-25, 2022-11-07, 2022-11-21, 2023-01-30 ("POSTPONED or CANCELLED"; #299 ran on 2023-02-13), 2023-08-28. Kept, because people may still have met: `duhhh` 2022-11-09 ("Canceled?": meet at the brewery and decide), `noduhhh` 2023-08-14 (trivia night in place of a trail), `noduhhh` 2020-03-30 (no trail, maybe a virtual circle).
+- **Meeting credentials removed** from the descriptions of five virtual circles (`dh3-tx` 2020-04-11, 04-25, 05-09, 05-23, 06-06): join link, meeting ID, password and dial-in numbers. Three personal PayPal links were cut from descriptions too.
+- Left as the source has them (flag, not fixed): `noduhhh` #276 on 2020-12-21 then #257 on 2021-05-31; `noduhhh` repeats #139 (2015-09-08, 2015-09-21); `fwh3` repeats #699 (2012-07-21, 2012-08-04) and #917 (2020-10-17, 2020-10-31); small order inversions (`dh3-tx` #881/#880 in 2013-06, #1126/#1125 in 2022-12, #1151/#1150 in 2023-12; `fwh3` #737/#736 in 2013-12). Five days carry two rows for the same kennel (dh3-tx 2012-03-17 and 2017-03-11; fwh3 2012-04-28, 2016-07-04, 2016-12-17); titles differ, so they stay distinct.
 - Not done: the backfill script's phase 2 (probing Wednesday and Saturday `event.php` URLs for runs the grid forgot, e.g. DH3 #1203, DUHHH #846). Those cases sat in 2025–2026 and are not in this window, but a handful of 2012–2024 runs may be missing from the grid. A probe pass could add them later.
 
 ## Kennel metadata (deep-dive complete)
 No kennel profile change. All five kennels are seeded with `website: "http://www.dfwhhh.org"`; their existing `foundedYear` (Dallas H3 1978, DUHHH 2009, Fort Worth H3 1987, YakH3 2018) matches the issues. Nothing new to set.
 
 ## Historical backfill
-- Available: **1,475 rows**, 2012-02-29 → 2024-04-27; fields title, startTime, location, hares, cost, description, runNumber.
+- Available: **1,459 rows**, 2012-02-29 → 2024-04-27; fields title, startTime, location, hares, cost, description, runNumber.
 - Plan: frozen `scripts/data/dfw-calendar-history-2012-2024.json` + loader `scripts/backfill-dfw-calendar-history.ts`, routed through `runBackfillScript` so rows go through the merge pipeline (fingerprint dedup makes a re-run a no-op). The parser is **not** committed.
 - Coverage before 2012-02 is not recoverable from this source (404). The kennels are older (Dallas 1978, Fort Worth 1987, DUHHH 2009), so older runs would need another source.
 
@@ -91,7 +93,7 @@ import history from "./data/dfw-calendar-history-2012-2024.json";
 
 const SOURCE_NAME = "DFW Hash Calendar";
 const KENNEL_TIMEZONE = "America/Chicago";
-const EXPECTED_ROWS = 1475; // lower it by whatever step 4/5 drops
+const EXPECTED_ROWS = 1459; // lower it by whatever step 4/5 drops
 
 export function loadDfwCalendarHistory(): RawEventData[] {
   return history as RawEventData[];
@@ -121,7 +123,7 @@ Mirror `scripts/backfill-worthy-h3-history.ts` and its test for the loader shape
 ## Adapter notes
 No adapter work. `upcomingOnly: true` is already on the source, so reconcile will not cancel these frozen rows.
 
-**⚠️ Claude Code: verify before writing real code.** Confirm `runBackfillScript`'s current signature and that `RawEventData` carries `dogFriendly` (rows with TURD notes set it to `true`, written by `applyDetail`). Use `kennelTags` (array). Check `friendlyKennelName("YakH3", "Kayak Hash House Harriers")` and the `NODUHHH` short name for the 186 untitled rows; if the synthesized title is verbose, give those rows a plain title or fix the helper.
+**⚠️ Claude Code: verify before writing real code.** Confirm `runBackfillScript`'s current signature and that `RawEventData` carries `dogFriendly` (rows with TURD notes set it to `true`, written by `applyDetail`). Use `kennelTags` (array). Check `friendlyKennelName("YakH3", "Kayak Hash House Harriers")` and the `NODUHHH` short name for the 183 untitled rows; if the synthesized title is verbose, give those rows a plain title or fix the helper.
 
 ## Deep-dive checklist (nothing deferred)
 - [x] logo (no change)  [x] foundedYear (no change)  [x] socials (no change)  [x] schedule (no change)  [x] hashCash (per-run `cost` filled)
