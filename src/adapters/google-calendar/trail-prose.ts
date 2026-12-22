@@ -29,8 +29,8 @@ const POINT_ON_TRAIL_RE = /\bat\s?$/i;
 // quantifier sits inside another: unit joke, last figure, first figure of a range, qualifier.
 const MILES_WORD_RE = / miles\b/gi;
 const JOKE_UNIT_RE = / (?:DDT|Senor Dicklomat|Dicklomat)$/i;
-const LAST_FIGURE_RE = /(\d+\.\d+|\d+|\.\d+)\+?$/;
-const RANGE_START_RE = /(\d+\.\d+|\d+|\.\d+)\+?\s?(?:-|–|to)\s?$/;
+const LAST_FIGURE_RE = /(\d{1,3}\.\d{1,3}|\d{1,3}|\.\d{1,3})\+?$/;
+const RANGE_START_RE = /(\d{1,3}\.\d{1,3}|\d{1,3}|\.\d{1,3})\+?\s?(?:-|–|to)\s?$/;
 const QUALIFIER_RE = /\b(?:less than|under|around|about|approximately|a little over|a little more than|over|up to) $/i;
 const FRACTION_RE = /\d\s?[-–]?\s?\d\/\d/;
 const SHIGGY_LEVEL_RE = /\bshiggy level(?: of)? (\d\.\d+|\d)(?!\d|\.\d|\s?[-–]\s?\d)/gi;

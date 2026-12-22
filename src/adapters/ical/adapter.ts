@@ -487,7 +487,7 @@ export function extractLocationFromDescription(description: string, customPatter
 //   2. Slice to the first sibling label (Hares:/Hash Cash:) or newline.
 const ON_ON_LABEL_RE = /On[-\s]?On\s*:\s*/i;
 // "Hash Cash $4" (#3808) and "hash cash: $6" both end the venue.
-const ON_ON_TERMINATOR_RE = /\s*Hares?:|\s*Hash\s*Cash(?::|\s+\$)|\n/i;
+const ON_ON_TERMINATOR_RE = /Hares?:|Hash\s?Cash(?::|\s\$)|\n/i;
 // Guards against "On On On: Cozy Car" (after-run shorthand) false-positive.
 const PRECEDING_ON_RE = /\bOn[-\s]$/i;
 // Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times.
@@ -747,11 +747,11 @@ function resolveLocationUrl(
 }
 
 /** The HTML copy of the description (`X-ALT-DESC`), which node-ical keeps under its own name. */
-function altDescriptionHtml(vevent: VEvent): string | undefined {
+function altDescription(vevent: VEvent): string | undefined {
   const value = (vevent as unknown as Record<string, unknown>)["ALT-DESC"];
-  const html = paramValue(value as ParameterValue | undefined)?.trim();
+  const copy = paramValue(value as ParameterValue | undefined)?.trim();
   // An empty HTML body must not hide the plain DESCRIPTION.
-  return html && stripHtmlTags(html).trim() ? html : undefined;
+  return copy && stripHtmlTags(copy).trim() ? copy : undefined;
 }
 
 /** The trail type a source's `trailTypePatterns` find; no key when none matches. */
@@ -830,7 +830,7 @@ function buildRawEventFromVEvent(
   // Timely (Jacksonville H3) sends DESCRIPTION as HTML; read fields from, and
   // store, its text. Plain-text descriptions pass through unchanged.
   const rawIcsDescription = stripLineEndBackslashes(
-    (config?.htmlDescription ? altDescriptionHtml(vevent) : undefined) ?? paramValue(vevent.description),
+    (config?.htmlDescription ? altDescription(vevent) : undefined) ?? paramValue(vevent.description),
   );
   const description = stripHtmlIfTagged(rawIcsDescription);
   let hares = description ? extractHaresFromDescription(description, compiledHarePatterns) : undefined;

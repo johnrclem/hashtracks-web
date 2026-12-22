@@ -968,6 +968,11 @@ function eventLocation(venueLocation: string | undefined, desc: string | undefin
   return extractMeetupDescriptionLocation(desc) ?? venueLocation;
 }
 
+/** The template lines of a description, for a source that opted in. */
+function templateFieldsFor(desc: string | null | undefined, enabled: boolean | undefined): Partial<RawEventData> {
+  return enabled && desc ? extractTemplateFields(desc) : {};
+}
+
 /** Build a RawEventData from an Apollo event entry. */
 export function buildRawEventFromApollo(
   ev: ApolloEvent,
@@ -1062,7 +1067,7 @@ export function buildRawEventFromApollo(
     hares,
     cost,
     trailType,
-    ...(opts?.readTemplateFields && cleanedDesc ? extractTemplateFields(cleanedDesc) : {}),
+    ...templateFieldsFor(cleanedDesc, opts?.readTemplateFields),
     location,
     latitude: venueInfo.latitude,
     longitude: venueInfo.longitude,
