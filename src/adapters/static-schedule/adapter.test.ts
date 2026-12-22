@@ -9,6 +9,7 @@ import {
 import type { StaticScheduleConfig } from "./adapter";
 import type { RawEventData } from "../types";
 import type { Source } from "@/generated/prisma/client";
+import { SOURCES } from "../../../prisma/seed-data/sources";
 
 // ---------------------------------------------------------------------------
 // Shared constants & helpers to reduce test duplication
@@ -493,6 +494,51 @@ describe("StaticScheduleAdapter", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("window that clips the edge of the season (#3962)", () => {
+    const at = async (now: string, rrule: string) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(`${now}T12:00:00Z`));
+      try {
+        return await adapter.fetch(makeSource({ kennelTag: "TestKennel", rrule }), { days: 90 });
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+
+    it("is off-season when the lookback touches September but not its last occurrence", async () => {
+      // 21 Dec − 90 days = 22 Sep; the 3rd Sunday was 20 Sep.
+      const result = await at("2026-12-21", "FREQ=MONTHLY;BYDAY=3SU;BYMONTH=4,5,6,7,8,9");
+      expect(result.errors).toEqual([]);
+      expect(result.events).toEqual([]);
+      expect(result.diagnosticContext?.expectedZero).toBe(true);
+    });
+
+    it("still fails when the clipped months hold no occurrence either", async () => {
+      // September 2026 has no 5th Sunday.
+      const result = await at("2026-12-21", "FREQ=MONTHLY;BYDAY=5SU;BYMONTH=9");
+      expect(result.errors).toEqual([expect.stringContaining("generated 0 events")]);
+    });
+
+    it("never reports a seeded schedule as misconfigured, on any day of the year", async () => {
+      const seeded = SOURCES.filter((s) => s.type === "STATIC_SCHEDULE" && "rrule" in s.config);
+      expect(seeded.length).toBeGreaterThan(50);
+      const failures: string[] = [];
+      vi.useFakeTimers();
+      try {
+        for (let day = 0; day < 366; day++) {
+          vi.setSystemTime(new Date(Date.UTC(2027, 0, 1 + day, 12)));
+          for (const s of seeded) {
+            const result = await adapter.fetch(makeSource(s.config as never), { days: s.scrapeDays });
+            if (result.errors.length > 0) failures.push(`${s.name} on day ${day}: ${result.errors[0]}`);
+          }
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(failures.slice(0, 5)).toEqual([]);
+    });
   });
 
   it("still alerts when window overlaps a BYMONTH month but generates 0 events", async () => {
