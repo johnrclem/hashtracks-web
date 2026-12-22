@@ -1,5 +1,5 @@
 -- Repair past runs whose calendar text was misread, and which no scrape lists any more.
--- Refs #3782 #3783 #3801 #3802 #3873 #3886 #3887.
+-- Refs #3782 #3783 #3784 #3801 #3802 #3873 #3886 #3887.
 --
 -- DATA-ONLY. Every update is guarded on the value it replaces, so a re-run changes nothing.
 BEGIN;
@@ -149,6 +149,19 @@ SET "startTime" = '10:00', "dateUtc" = '2026-05-23 14:00:00', "updatedAt" = NOW(
 WHERE id = 'cmng7597602im04jsbpyioc5r'
   AND "startTime" = '15:00'
   AND "dateUtc" = '2026-05-23 19:00:00';
+
+-- 3b. Fort Eustis: trail facts from the Meetup posts of runs outside, or about to leave, the 90 days
+--     a scrape covers. "Shiggy: .69" is off the 1-5 scale, so it stays empty.
+UPDATE "Event" e
+SET "trailLengthText" = v.length, "trailLengthMinMiles" = v.lo, "trailLengthMaxMiles" = v.hi,
+    "trailType" = v.type, difficulty = v.shiggy, "onAfter" = v.after, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM (VALUES
+  ('cmng759ge02j204js4s770e9p', '~2.69 - 3milesish', 2.69, 3.0, NULL, NULL::int, 'Brickhouse Tavern'),
+  ('cmng759he02j404jsqa6af533', 'about 3.5', 3.5, 3.5, 'A - A', NULL, NULL),
+  ('cmng759ic02j604js5oviovzb', NULL, NULL, NULL, 'A - A', 3, NULL)
+) AS v(id, length, lo, hi, type, shiggy, after)
+WHERE e.id = v.id
+  AND e."trailLengthText" IS NULL AND e."trailType" IS NULL AND e.difficulty IS NULL AND e."onAfter" IS NULL;
 
 -- 4. Eugene: event names stored as hares (7 runs). The last is a Hashy Hour that took the campout's.
 UPDATE "Event" e
