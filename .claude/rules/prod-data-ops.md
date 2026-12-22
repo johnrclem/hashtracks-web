@@ -89,6 +89,10 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   kennel on the source, and it lifts the mass-cancel breaker too.
 - **One upcoming row lifts that guard**, so an adapter still has to report an error when its upcoming
   page returns no rows. Rows `silentlySkipPatterns` drops don't count as upcoming rows.
+- **A repeating calendar entry with nothing about the run doesn't overwrite a posted one.** An instance with
+  no run number and no hares, over an event another equal-trust source has posted, only fills empty fields
+  (`isScheduleRowOverPostedRun` in `src/pipeline/merge.ts`, #3782). Events it overwrote before Dec 2026 keep
+  the calendar's text until the posting source lists them again.
 - **A run the source marks cancelled is cancelled even when it was the only one listed.** The adapter
   reports it in `ScrapeResult.cancelledRuns`; reconcile lifts the guard for that run alone, and on an
   empty scrape looks at nothing else (`findCancelledRuns` in `src/pipeline/cancelled-runs.ts`). The run
