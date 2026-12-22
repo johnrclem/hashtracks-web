@@ -29,6 +29,18 @@ import {
 // eslint-disable-next-line -- security/detect-non-literal-regexp + security-node/non-literal-reg-expr (Codacy ESLint plugins not loaded locally); source is a hard-coded constant
 export const PHONE_TRAILING_RE = new RegExp(String.raw`\s*(?:${PHONE_NUMBER_RE.source})\s*$`); // NOSONAR nosemgrep
 
+// Natural-language form (#1584 Austin H3 #2278, #1615 mid-sentence follow-up):
+// "Hares are Smegma Balls and Dry Hose." Anchored to start-of-line OR after a
+// sentence terminator (period/exclam/question + whitespace) so forms like
+// "Birthday Hash! Hares are Smegma Balls..." also match. Explicit-uppercase
+// guard on the capture (`[A-Z*]`) keeps "The hares are bringing dogs" out;
+// `HARES_ARE_PROSE_FIRST_WORD_RE` catches "Hares are Needed/Welcome/...".
+// The `[Hh]ares?` literal label avoids /i (which would let `[A-Z*]` also
+// match lowercase). The lazy `.+?` plus a sentence-end lookahead bound the
+// capture so we stop at the next sentence terminator or newline.
+const HARES_ARE_PATTERN =
+  /(?:^|\n|(?<=[.!?]\s))[ \t]*[Hh]ares?\s+are\s+([A-Z*].+?)(?=[.!?](?:\s|$)|\n|$)/m; // NOSONAR — bounded non-greedy, anchored to sentence/line end
+
 /** Default hare extraction patterns for Google Calendar descriptions. */
 /* eslint-disable -- security/detect-unsafe-regex (Codacy ESLint plugin not loaded locally); patterns operate on trusted GCal description fields with bounded line slicing in extractHares */
 const DEFAULT_HARE_PATTERNS = [
@@ -44,16 +56,7 @@ const DEFAULT_HARE_PATTERNS = [
   // let [A-Z*] match lowercase, and "Hare says it is the easiest trail" (#3036) is prose.
   // "Hare Raiser: …" is a committee post (AGM nominations), not this run's hare.
   /(?:^|\n)[ \t]*(?:[Hh]are|HARE)[ \t]+(?!(?:Raiser|RAISER)\b)([A-Z*].+)/m,
-  // Natural-language form (#1584 Austin H3 #2278, #1615 mid-sentence follow-up):
-  // "Hares are Smegma Balls and Dry Hose." Anchored to start-of-line OR after a
-  // sentence terminator (period/exclam/question + whitespace) so forms like
-  // "Birthday Hash! Hares are Smegma Balls..." also match. Explicit-uppercase
-  // guard on the capture (`[A-Z*]`) keeps "The hares are bringing dogs" out;
-  // `HARES_ARE_PROSE_FIRST_WORD_RE` catches "Hares are Needed/Welcome/...".
-  // The `[Hh]ares?` literal label avoids /i (which would let `[A-Z*]` also
-  // match lowercase). The lazy `.+?` plus a sentence-end lookahead bound the
-  // capture so we stop at the next sentence terminator or newline.
-  /(?:^|\n|(?<=[.!?]\s))[ \t]*[Hh]ares?\s+are\s+([A-Z*].+?)(?=[.!?](?:\s|$)|\n|$)/m,  // NOSONAR — bounded non-greedy, anchored to sentence/line end
+  HARES_ARE_PATTERN,
   // Role-header template family (#1981 Brasilia, 6th cross-kennel instance).
   // Each REQUIRES a colon so prose ("the hare set a cracking trail") can never
   // match; the leading [^\nA-Za-z]{0,4} tolerates an emoji/symbol banner prefix
@@ -109,6 +112,8 @@ const LATE_HARE_PATTERNS = [
 const DEFAULT_AND_LATE_HARE_PATTERNS = [...DEFAULT_HARE_PATTERNS, ...LATE_HARE_PATTERNS];
 // "Dr. Strange", "Mr. Happy": the period of an honorific before a capitalised name.
 const HONORIFIC_PERIOD_RE = /\b(Dr|Mrs?|Ms|St)\.(?=[ \t]+[A-Z])/g;
+// Without "St.": after "Hares are", "Just Bob at Main St. Bring dogs" is a street.
+const TITLE_PERIOD_RE = /\b(Dr|Mrs?|Ms)\.(?=[ \t]+[A-Z])/g;
 const HONORIFIC_PERIOD_MASK = "\u2024"; // ONE DOT LEADER: not "." to the patterns
 
 const MAX_CONTINUATION_LINES = 6;
@@ -118,7 +123,8 @@ const MAX_HARES_LEN = 200;
 // hare. "All" counts only before an audience word or alone: "All Shaft, no Head"
 // and "All Balls" are hash names.
 // #3708 jHavelina: "IT COULD BE YOU" is the open-slot template text.
-const GENERIC_WHO_ANSWER_RE = /^(?:that be you|(?:it )?could be you\b|everyone|your(?:s|self|selves)?\b|all(?:\s+(?:are|the|you|of|us|hashers?|partners|invited|welcome|star)\b|[\s!.]*$))/i; // NOSONAR — anchored literal alternation
+// #3874 Eugene: "Who: Hounds, Hares and Half Minds of all persuasions".
+const GENERIC_WHO_ANSWER_RE = /^(?:that be you|hounds, hares\b|(?:it )?could be you\b|everyone|your(?:s|self|selves)?\b|all(?:\s+(?:are|the|you|of|us|hashers?|partners|invited|welcome|star)\b|[\s!.]*$))/i; // NOSONAR — anchored literal alternation
 // #3288 "Hares: Your dynamic duo — Blowhard & Fluffer", "Your favorite hare, Dick in
 // a Box", "Your Hare will be Red Rim Jim Job": a short "Your …" intro, then the
 // names after a dash, colon, comma, "!" or "is / are / will be". Case-sensitive so
@@ -453,10 +459,11 @@ function captureText(match: RegExpExecArray, text: string): string {
  */
 export function extractHares(description: string, customPatterns?: readonly string[] | readonly RegExp[]): string | null | undefined {
   const normalized = description.replaceAll(LABEL_COLON_REJOIN_RE, "$1:");
-  // The late patterns end a name at a period, so an honorific's period is masked
-  // for them ("Your hare is Dr. Strange." would give "Dr"). Same length, so match
+  // The late patterns and "Hares are X." end a name at a period, so an honorific's
+  // period is masked for them ("Hares are Dr. Strange Glove" gave "Dr", #3801). Same length, so match
   // indices still line up with `normalized`.
   const honorificsMasked = normalized.replaceAll(HONORIFIC_PERIOD_RE, `$1${HONORIFIC_PERIOD_MASK}`);
+  const titlesMasked = normalized.replaceAll(TITLE_PERIOD_RE, `$1${HONORIFIC_PERIOD_MASK}`);
   const patterns = selectPatterns(customPatterns);
 
   // Tri-state: a real hare string wins immediately. A recognized non-hare
@@ -466,7 +473,8 @@ export function extractHares(description: string, customPatterns?: readonly stri
   let sawRejection = false;
   for (const pattern of patterns) {
     const isLate = LATE_HARE_PATTERNS.includes(pattern);
-    const text = isLate ? honorificsMasked : normalized;
+    const plain = pattern === HARES_ARE_PATTERN ? titlesMasked : normalized;
+    const text = isLate ? honorificsMasked : plain;
     const match = pattern.exec(text);
     if (!match) continue;
 

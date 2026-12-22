@@ -5,6 +5,7 @@ import { hasAnyErrors } from "../types";
 import { toCancelledRun } from "../cancelled-run";
 import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, extractNumberFromPatterns, HARE_BOILERPLATE_RE, splitDescriptionBlocks, normalizeDescriptionKey, isPlaceholder, cleanLocationName } from "../utils";
 import { safeFetch } from "../safe-fetch";
+import { extractTemplateFields } from "../google-calendar/template-fields";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
 import { isDeparturePhraseTitle, isFarewellNotice } from "../skip-rules";
 import { stripTrailingCtas } from "../title-cta";
@@ -130,6 +131,12 @@ export interface MeetupConfig {
    * else — Savannah/Hogtown/Montreal still get their generic blurbs stripped.
    */
   keepRepeatedDescription?: boolean;
+  /**
+   * Fort Eustis H3 (#3784): read the description's `Length / Mileage / Shiggy / De-Trails /
+   * On After` lines into their fields. Opt-in, so no other group's fingerprints move. Rules in
+   * `../google-calendar/template-fields.ts`.
+   */
+  readTemplateFields?: boolean;
   /**
    * Opt-in: regexes (case-insensitive) matched against the title; a match
    * drops the event. For shared groups that also post other kennels' runs that
@@ -961,6 +968,11 @@ function eventLocation(venueLocation: string | undefined, desc: string | undefin
   return extractMeetupDescriptionLocation(desc) ?? venueLocation;
 }
 
+/** The template lines of a description, for a source that opted in. */
+function templateFieldsFor(desc: string | null | undefined, enabled: boolean | undefined): Partial<RawEventData> {
+  return enabled && desc ? extractTemplateFields(desc) : {};
+}
+
 /** Build a RawEventData from an Apollo event entry. */
 export function buildRawEventFromApollo(
   ev: ApolloEvent,
@@ -981,6 +993,7 @@ export function buildRawEventFromApollo(
     preCleaned?: { value: string | undefined };
     anchorTrail?: boolean;
     titleRunNumberPatterns?: readonly RegExp[];
+    readTemplateFields?: boolean;
   },
 ): RawEventData {
   const { date, startTime } = ev.dateTime
@@ -1054,6 +1067,7 @@ export function buildRawEventFromApollo(
     hares,
     cost,
     trailType,
+    ...templateFieldsFor(cleanedDesc, opts?.readTemplateFields),
     location,
     latitude: venueInfo.latitude,
     longitude: venueInfo.longitude,
@@ -1197,7 +1211,7 @@ export function apolloEventsToRawEvents(
       // Reuse the pre-pass cleaned value (index-aligned) so the builder
       // doesn't re-run the heavy cleanMeetupDescription/cheerio parse.
       const cleanedBefore = cleanedDescriptions[i];
-      const rawEvent = buildRawEventFromApollo(ev, mergedState, config.kennelTag, compiledPatterns, shouldExtractRunNumber, config.runNumberPrefix, { blocks: boilerplateBlocks, preCleaned: { value: cleanedBefore }, anchorTrail: anchorTrailRunNumber, titleRunNumberPatterns });
+      const rawEvent = buildRawEventFromApollo(ev, mergedState, config.kennelTag, compiledPatterns, shouldExtractRunNumber, config.runNumberPrefix, { blocks: boilerplateBlocks, preCleaned: { value: cleanedBefore }, anchorTrail: anchorTrailRunNumber, titleRunNumberPatterns, readTemplateFields: config.readTemplateFields === true });
       // Drop cancelled events at ingest. Meetup's Apollo payload exposes
       // `status: "CANCELLED"` for trails that were called off (e.g.
       // Charlotte H3 #1235, Jan 10 — weather cancellation, re-held later

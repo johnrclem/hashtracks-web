@@ -8,7 +8,8 @@
  *   2381 Aztec Rd NE
  *
  * ABQ H3 writes every Saturday trail like this (#3126). Opt-in per source with
- * `readTemplateFields: true`; no other calendar's fingerprints move.
+ * `readTemplateFields: true`; no other calendar's fingerprints move. The Meetup
+ * adapter reads the same lines under the same setting (Fort Eustis H3, #3784).
  *
  * Every field is tri-state, as the merge pipeline reads it: label absent →
  * key absent (the stored value is preserved); label present with a usable value
@@ -40,7 +41,7 @@ const ON_AFTER_MAX_FOLLOWING_LINES = 2;
 /** `Label: value` line. `:` followed by `//` is a link, not a label. */
 const LABEL_LINE_RE = /^([A-Za-z][A-Za-z' -]{0,23}):(?!\/\/)(.*)$/;
 
-type TemplateLabel = "type" | "trail" | "length" | "friendliness" | "dog" | "onAfter";
+type TemplateLabel = "type" | "trail" | "length" | "shiggy" | "friendliness" | "dog" | "onAfter";
 
 const TEMPLATE_LABELS = new Map<string, TemplateLabel>([
   ["type", "type"],
@@ -49,6 +50,10 @@ const TEMPLATE_LABELS = new Map<string, TemplateLabel>([
   ["trail", "trail"],
   ["length", "length"],
   ["trail length", "length"],
+  // #3784 Fort Eustis (Meetup): "Mileage : about 3.5", "De-Trails : A - A trail", "Shiggy: 2.69".
+  ["mileage", "length"],
+  ["de trails", "trail"],
+  ["shiggy", "shiggy"],
   ["friendliness", "friendliness"],
   // #3710 Whoreman "Dog friendly: Yes", #3780 Fort Collins "DOG FRIENDLY: yes".
   ["dog friendly", "dog"],
@@ -120,7 +125,7 @@ const LENGTH_QUALIFIER_RE = /^(?:~|(?:about|approx\.?|approximately|around|rough
 // quantifier sits inside another, so none of these can backtrack into a slow match.
 const NUMBER_RE = /^(\d+\.\d+|\d+)/;
 const FULL_NUMBER_RE = /^(?:\d+\.\d+|\d+)$/;
-const RANGE_RE = /^\s*[-–]\s*(\d+\.\d+|\d+)/;
+const RANGE_RE = /^\s*[-–~]\s*(\d+\.\d+|\d+)/;
 /** A figure in km, metres or time ("2 hrs", "90 minutes") is not miles. */
 const NOT_MILES_UNIT_RE = /^\s*(?:km|kms|kilomet|k\b|m\b|meter|metre|h(?:ou)?rs?\b|mins?\b|minutes?\b)/i;
 
@@ -284,6 +289,17 @@ function onAfterVenue(lines: string[]): string | null {
   return namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
 }
 
+/** The Type line, or a Trail line that starts with a type; undefined when neither says anything. */
+function trailTypeOf(lines: Map<TemplateLabel, string[]>): string | null | undefined {
+  const type = lines.get("type");
+  if (type) {
+    const value = sameLineValue(type[0]);
+    return value && CHOICE_MENU_RE.test(value) ? null : value;
+  }
+  const trail = lines.get("trail");
+  return trail ? trailLineType(trail[0]) : undefined;
+}
+
 // ---- Entry point ------------------------------------------------------------
 
 /**
@@ -295,22 +311,18 @@ export function extractTemplateFields(description: string): TemplateFields {
   const lines = readLabelledLines(description);
   const fields: TemplateFields = {};
 
-  const type = lines.get("type");
-  const trailLine = lines.get("trail");
-  if (type) {
-    const value = sameLineValue(type[0]);
-    fields.trailType = value && CHOICE_MENU_RE.test(value) ? null : value;
-  } else if (trailLine) {
-    const head = trailLineType(trailLine[0]);
-    if (head) fields.trailType = head;
-  }
+  const trailType = trailTypeOf(lines);
+  if (trailType !== undefined) fields.trailType = trailType;
 
   const length = lines.get("length");
   if (length) Object.assign(fields, lengthFields(length[0]));
 
+  // "Shiggy: 0.69" is off the 1–5 scale and "?" is no level: both clear the field.
+  const shiggy = lines.get("shiggy");
+  if (shiggy) fields.difficulty = shiggyLevel(`shiggy ${shiggy[0]}`);
   const friendliness = lines.get("friendliness");
   if (friendliness) {
-    fields.difficulty = shiggyLevel(friendliness[0]);
+    if (!shiggy) fields.difficulty = shiggyLevel(friendliness[0]);
     // A verdict may be for just one of the two trails.
     fields.dogFriendly = TWO_TRAILS_RE.test(friendliness[0]) ? null : dogFriendlyFrom(friendliness[0]);
   }

@@ -676,3 +676,13 @@ describe("extractHares — the no-colon 'Hare <Name>' line (#3036)", () => {
     );
   });
 });
+
+describe("calendar text round (Dec 2026)", () => {
+  it("keeps an honorific in \"Hares are Dr. …\" (#3801 Foothill)", () => {
+    expect(extractHares("Hares are Dr. Strange Glove and Cum Shui\n\nRun start is at the park")).toBe("Dr. Strange Glove and Cum Shui");
+  });
+
+  it("does not read the audience line as hares (#3874 Eugene)", () => {
+    expect(extractHares("Who: Hounds, Hares and Half Minds of all persuasions")).toBeUndefined();
+  });
+});

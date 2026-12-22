@@ -2,7 +2,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { toCancelledRun } from "../cancelled-run";
-import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
+import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, stripHtmlTags, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, isVenueUndecided, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { stripTrailingCtas } from "../title-cta";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
@@ -22,6 +22,8 @@ export interface ICalSourceConfig {
   runNumberPatterns?: string[];        // regex strings to extract run numbers from descriptions
   locationPatterns?: string[];         // regex strings to extract location from descriptions (overrides default LOCATION_PATTERNS)
   costPatterns?: string[];             // regex strings to extract cost from descriptions (e.g. wordpress-hash-event-api "Hash Cash: 5€")
+  trailTypePatterns?: string[];        // #3884 Jacksonville: regexes (case-insensitive, ^ at each line) whose capture is the trail type ("EXPECTATIONS: A to A")
+  htmlDescription?: boolean;           // #3808 Reading: read X-ALT-DESC, which keeps the line breaks Localendar flattens to spaces in DESCRIPTION
   titleHarePattern?: string;           // regex to extract hare names from SUMMARY when description has none
   descriptionSuffix?: string;          // static text appended to every event description
   enrichSFH3Details?: boolean;         // SFH3: move the feed's Prelube / On On On blocks into prelube / onAfter, and fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
@@ -484,7 +486,8 @@ export function extractLocationFromDescription(description: string, customPatter
 //   1. Find the 'On On:' label.
 //   2. Slice to the first sibling label (Hares:/Hash Cash:) or newline.
 const ON_ON_LABEL_RE = /On[-\s]?On\s*:\s*/i;
-const ON_ON_TERMINATOR_RE = /\s*Hares?:|\s*Hash\s*Cash:|\n/i;
+// "Hash Cash $4" (#3808) and "hash cash: $6" both end the venue.
+const ON_ON_TERMINATOR_RE = /Hares?:|Hash\s?Cash(?::|\s\$)|\n/i;
 // Guards against "On On On: Cozy Car" (after-run shorthand) false-positive.
 const PRECEDING_ON_RE = /\bOn[-\s]$/i;
 // Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times.
@@ -743,6 +746,23 @@ function resolveLocationUrl(
   return undefined;
 }
 
+/** The HTML copy of the description (`X-ALT-DESC`), which node-ical keeps under its own name. */
+function altDescription(vevent: VEvent): string | undefined {
+  const value = (vevent as unknown as Record<string, unknown>)["ALT-DESC"];
+  const copy = paramValue(value as ParameterValue | undefined)?.trim();
+  // An empty HTML body must not hide the plain DESCRIPTION.
+  return copy && stripHtmlTags(copy).trim() ? copy : undefined;
+}
+
+/** The trail type a source's `trailTypePatterns` find; no key when none matches. */
+function trailTypeFrom(description: string, patterns: RegExp[]): { trailType?: string | null } {
+  for (const re of patterns) {
+    const trailType = re.exec(description)?.[1]?.trim();
+    if (trailType) return { trailType: isPlaceholder(trailType) ? null : trailType };
+  }
+  return {};
+}
+
 /** Build a RawEventData from a VEvent. Returns null if the event should be skipped. */
 function buildRawEventFromVEvent(
   vevent: VEvent,
@@ -754,6 +774,7 @@ function buildRawEventFromVEvent(
   compiledCostPatterns?: RegExp[],
   compiledLocationOmit?: RegExp[],
   compiledDescriptionStrip?: RegExp[],
+  compiledTrailTypePatterns?: RegExp[],
 ): RawEventData | null {
   const summary = paramValue(vevent.summary);
   if (!summary) return null;
@@ -808,7 +829,9 @@ function buildRawEventFromVEvent(
   }
   // Timely (Jacksonville H3) sends DESCRIPTION as HTML; read fields from, and
   // store, its text. Plain-text descriptions pass through unchanged.
-  const rawIcsDescription = stripLineEndBackslashes(paramValue(vevent.description));
+  const rawIcsDescription = stripLineEndBackslashes(
+    (config?.htmlDescription ? altDescription(vevent) : undefined) ?? paramValue(vevent.description),
+  );
   const description = stripHtmlIfTagged(rawIcsDescription);
   let hares = description ? extractHaresFromDescription(description, compiledHarePatterns) : undefined;
   // Track whether the hare came from the SUMMARY (titleHarePattern) vs the
@@ -839,10 +862,10 @@ function buildRawEventFromVEvent(
   if (location && isPlaceholder(location)) {
     location = null;
   }
-  // A configured placeholder LOCATION ("TORCHLIT") was geocoded by the publisher
-  // into a meaningless pin, so the GEO goes with it.
+  // A placeholder LOCATION (a configured "TORCHLIT", or #3884 "TBD @ 123 Somplace Avenue")
+  // was geocoded by the publisher into a meaningless pin, so the GEO goes with it.
   let geo = vevent.geo;
-  if (location && compiledLocationOmit?.some((re) => re.test(location as string))) {
+  if (location && (isVenueUndecided(location) || compiledLocationOmit?.some((re) => re.test(location as string)))) {
     location = null;
     geo = undefined;
   }
@@ -858,6 +881,8 @@ function buildRawEventFromVEvent(
     // clear from a placeholder LOCATION, or `undefined` = preserve).
     if (rawDescLocation) {
       location = config?.cleanDescriptionLocation ? cleanLocationName(rawDescLocation) : rawDescLocation;
+      // The description repeats the placeholder ("LOCATION: TBD") that LOCATION already had.
+      if (location && ((isPlaceholder(location) && vevent.location) || isVenueUndecided(location))) location = null;
     }
   }
 
@@ -1001,6 +1026,7 @@ function buildRawEventFromVEvent(
     difficulty: config?.shiggyFromDescription && description
       ? extractShiggyFromDescription(description)
       : undefined,
+    ...(compiledTrailTypePatterns && description ? trailTypeFrom(description, compiledTrailTypePatterns) : {}),
     sourceUrl,
     endDate,
     ...(sfh3After ? { prelube: sfh3After.prelube, onAfter: sfh3After.onAfter } : {}),
@@ -1176,6 +1202,10 @@ export class ICalAdapter implements SourceAdapter {
       ? compilePatterns(config.descriptionStripPatterns, "i")
       : undefined;
 
+    const compiledTrailTypePatterns = config?.trailTypePatterns?.length
+      ? compilePatterns(config.trailTypePatterns, "im")
+      : undefined;
+
     let events: RawEventData[] = [];
     const cancelledRuns: CancelledRun[] = [];
     const errors: string[] = [];
@@ -1219,7 +1249,7 @@ export class ICalAdapter implements SourceAdapter {
           continue;
         }
 
-        const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip);
+        const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip, compiledTrailTypePatterns);
         if (!event) continue;
         if (vevent.status === "CANCELLED") {
           // Not a repeating entry: node-ical can leave one cancelled occurrence's

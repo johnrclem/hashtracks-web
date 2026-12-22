@@ -105,6 +105,13 @@ A single Source row often feeds multiple kennels (aggregator calendars, multi-ke
 
 **Joint-trail / co-host rows:** A row like `Group = "MH3 / BNH"` legitimately belongs to both kennels — `tokenizeGroupCell` keeps it under whichever filter is active. The merge pipeline records both via `EventKennel` rows when `RawEventData.kennelTags` carries both codes; see "kennelTags" in Required Conventions.
 
+## Calendar Text Settings (Dec 2026)
+Details written in an entry's text that the built-in labels miss are read per source, not by loosening a shared pattern:
+- **Google Calendar:** `locationPatterns` / `costPatterns` / `onAfterPatterns` (regexes, flags `im`, capture group 1), `proseHarePatterns` for hares named in a sentence, `descriptionMapLink: true` for a pasted map link, `readTrailProse: ["<kennelCode>"]` for length / shiggy / dogs in sentences (`google-calendar/trail-prose.ts`). "No fee" / "no cost" captures become "Free".
+- **iCal:** `htmlDescription: true` when a feed flattens DESCRIPTION but keeps the line breaks in `X-ALT-DESC` (Localendar), `trailTypePatterns`.
+- **Meetup:** `readTemplateFields: true` reads the same template lines as the Google Calendar setting.
+- `isVenueUndecided` (`utils.ts`) is the shared test for a venue that says it is still open ("TBD (Memphis, TN)", "Location is TBD for now"). Google Calendar and iCal send `location: null` for one.
+
 ## Testing Pattern
 - Test file lives next to source: `{adapter}.test.ts`
 - Save representative HTML as a string constant fixture
