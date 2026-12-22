@@ -16,7 +16,8 @@ import { analyzeHealth, persistAlerts, autoResolveCleared } from "./health";
 import { computeConfigHash } from "./config-hash";
 import { FREQ_INTERVALS } from "./schedule";
 import { attemptAiRecovery, isAiRecoveryAvailable } from "@/lib/ai/parse-recovery";
-import { validateSourceUrl } from "@/adapters/utils";
+import { MS_PER_DAY, validateSourceUrl } from "@/adapters/utils";
+import { CANONICAL_EVENT_WHERE } from "@/lib/event-filters";
 import { compileSilentSkipRules, matchSilentSkip } from "@/adapters/skip-rules";
 import { after } from "next/server";
 import { pingIndexNow } from "@/lib/indexnow";
@@ -205,8 +206,9 @@ async function isExpectedZero(source: { id: string; type: string }, scrapeResult
   if (source.type !== "FACEBOOK_HOSTED_EVENTS") return true;
   const stillListed = await prisma.event.findFirst({
     where: {
+      ...CANONICAL_EVENT_WHERE,
       status: "CONFIRMED",
-      date: { gt: new Date(Date.now() + 86_400_000) },
+      date: { gt: new Date(Date.now() + MS_PER_DAY) },
       rawEvents: { some: { sourceId: source.id } },
     },
     select: { id: true },
