@@ -29,7 +29,7 @@ FROM (VALUES
   -- Aloha H3 Google Calendar
   ('cmn6k231a000lggm9uwrx814b', '{}', '{"readTrailProse": ["h5-hi"], "costPatterns": ["\\bmanuwahi \\((no (?:cost|charge))\\)"]}'),
   -- Reading H3 Localendar
-  ('cmmrt6gkx001f4um985z5awif', '{}', '{"htmlDescription": true}'),
+  ('cmmrt6gkx001f4um985z5awif', '{}', '{"htmlDescription": true, "costPatterns": ["(?:^|\\n)\\s*Hash\\s*Cash:\\s*([^\\n]+)", "(?:^|\\n)\\s*Hash\\s*Cash\\s+(\\$[^\\n]+)"]}'),
   -- Jacksonville H3 Timely iCal
   ('cmss26pas000l3ehnndvs01zc', '{}', '{"trailTypePatterns": ["^EXPECTATIONS:[^\\n]*?\\b(A to [AB])\\b"]}'),
   -- Phoenix H3 Events

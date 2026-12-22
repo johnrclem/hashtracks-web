@@ -2065,6 +2065,11 @@ export const SOURCES = [
         titleStripPrefixAliases: ["RH3", "ReadingH3"],
         // #3808: DESCRIPTION loses the line breaks between hares, venue and fee; the HTML copy has them.
         htmlDescription: true,
+        // "Hash Cash $4" has no colon. These replace the built-in pattern, so it is repeated first.
+        costPatterns: [
+          String.raw`(?:^|\n)\s*Hash\s*Cash:\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*Hash\s*Cash\s+(\$[^\n]+)`,
+        ],
       },
       kennelCodes: ["rh3"],
     },
