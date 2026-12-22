@@ -25,16 +25,15 @@ const DISTANCE_TO_RE = /^\s*(?:from|away|to the|of the|north|south|east|west|pas
 /** "The beer check is at 3 miles": a point on the trail. */
 const POINT_ON_TRAIL_RE = /\bat\s?$/i;
 
-// One figure in miles with the words that qualify it. Single quantifiers over separate
-// classes, so nothing here can backtrack into a slow match.
-const QUALIFIER = String.raw`(?:less than |under |around |about |approximately |a little (?:over|more than) |over |up to )?`;
-const FIGURE = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
-const MILES_RE = new RegExp(
-  String.raw`(?<![\w.])${QUALIFIER}(${FIGURE})\+?(?:\s?(?:-|–|to)\s?(${FIGURE}))?\+?(?:\s(?:DDT|Dicklomat|Senor Dicklomat))? miles\b`,
-  "gi",
-);
+// A distance is read backwards from "miles", one small anchored pattern per part, so no
+// quantifier sits inside another: unit joke, last figure, first figure of a range, qualifier.
+const MILES_WORD_RE = / miles\b/gi;
+const JOKE_UNIT_RE = / (?:DDT|Senor Dicklomat|Dicklomat)$/i;
+const LAST_FIGURE_RE = /(\d+\.\d+|\d+|\.\d+)\+?$/;
+const RANGE_START_RE = /(\d+\.\d+|\d+|\.\d+)\+?\s?(?:-|–|to)\s?$/;
+const QUALIFIER_RE = /\b(?:less than|under|around|about|approximately|a little over|a little more than|over|up to) $/i;
 const FRACTION_RE = /\d\s?[-–]?\s?\d\/\d/;
-const SHIGGY_LEVEL_RE = /\bshiggy level(?: of)? (\d(?:\.\d+)?)(?!\d|\.\d|\s?[-–]\s?\d)/gi;
+const SHIGGY_LEVEL_RE = /\bshiggy level(?: of)? (\d\.\d+|\d)(?!\d|\.\d|\s?[-–]\s?\d)/gi;
 /** The run is split into a short and a long trail, unless the sentence covers both. */
 const ONE_OF_TWO_RE = /\b(?:turkeys?|eagles?)\b/i;
 const COVERS_BOTH_RE = /\bboth\b|\bfor all\b/i;
@@ -58,16 +57,37 @@ function sentencesOf(description: string): string[] {
   return description.split(/[!?\n;]|\.(?!\d)/);
 }
 
+/** The distance that ends right before a "miles" at `end`: "around 3", "3-4+", ".5". */
+function figureBefore(sentence: string, end: number): { start: number; first: number; max: number } | undefined {
+  let head = sentence.slice(0, end).replace(JOKE_UNIT_RE, "");
+  const last = LAST_FIGURE_RE.exec(head);
+  if (!last) return undefined;
+  head = head.slice(0, last.index);
+  const rangeStart = RANGE_START_RE.exec(head);
+  if (rangeStart) head = head.slice(0, rangeStart.index);
+  // "v3 miles" or "1.2.3 miles" is no figure.
+  if (/[\w.]$/.test(head)) return undefined;
+  const max = Number.parseFloat(last[1]);
+  const first = rangeStart ? Number.parseFloat(rangeStart[1]) : max;
+  return { start: QUALIFIER_RE.exec(head)?.index ?? head.length, first, max };
+}
+
 function milesIn(sentence: string): Miles[] {
   if (!TRAIL_WORD_RE.test(sentence) || FRACTION_RE.test(sentence)) return [];
   const found: Miles[] = [];
-  for (const match of sentence.matchAll(MILES_RE)) {
-    if (DISTANCE_TO_RE.test(sentence.slice(match.index + match[0].length))) continue;
-    if (POINT_ON_TRAIL_RE.test(sentence.slice(0, match.index))) continue;
-    const first = Number.parseFloat(match[1]);
-    const max = match[2] ? Number.parseFloat(match[2]) : first;
-    if (max < first) continue;
-    found.push({ text: match[0], min: UPPER_BOUND_RE.test(match[0]) ? null : first, max, oneOfTwo: isOneOfTwo(sentence), trails: trailsNamed(sentence) });
+  for (const word of sentence.matchAll(MILES_WORD_RE)) {
+    const end = word.index + word[0].length;
+    const figure = figureBefore(sentence, word.index);
+    if (!figure || figure.max < figure.first || DISTANCE_TO_RE.test(sentence.slice(end))) continue;
+    if (POINT_ON_TRAIL_RE.test(sentence.slice(0, figure.start))) continue;
+    const text = sentence.slice(figure.start, end);
+    found.push({
+      text,
+      min: UPPER_BOUND_RE.test(text) ? null : figure.first,
+      max: figure.max,
+      oneOfTwo: isOneOfTwo(sentence),
+      trails: trailsNamed(sentence),
+    });
   }
   return found;
 }

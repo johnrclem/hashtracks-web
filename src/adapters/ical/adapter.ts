@@ -747,7 +747,7 @@ function resolveLocationUrl(
 }
 
 /** The HTML copy of the description (`X-ALT-DESC`), which node-ical keeps under its own name. */
-function altDescription(vevent: VEvent): string | undefined {
+function altDescriptionHtml(vevent: VEvent): string | undefined {
   const value = (vevent as unknown as Record<string, unknown>)["ALT-DESC"];
   const html = paramValue(value as ParameterValue | undefined)?.trim();
   // An empty HTML body must not hide the plain DESCRIPTION.
@@ -830,7 +830,7 @@ function buildRawEventFromVEvent(
   // Timely (Jacksonville H3) sends DESCRIPTION as HTML; read fields from, and
   // store, its text. Plain-text descriptions pass through unchanged.
   const rawIcsDescription = stripLineEndBackslashes(
-    (config?.htmlDescription ? altDescription(vevent) : undefined) ?? paramValue(vevent.description),
+    (config?.htmlDescription ? altDescriptionHtml(vevent) : undefined) ?? paramValue(vevent.description),
   );
   const description = stripHtmlIfTagged(rawIcsDescription);
   let hares = description ? extractHaresFromDescription(description, compiledHarePatterns) : undefined;
