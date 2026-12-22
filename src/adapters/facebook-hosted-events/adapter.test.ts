@@ -1096,35 +1096,78 @@ describe("FacebookHostedEventsAdapter — past events (#1940)", () => {
     expect(result.diagnosticContext?.pastFetch).toMatchObject({ kept: 1 });
   });
 
-  it("does NOT fetch the past tab when the upcoming tab is empty (reconcile-safety gate)", async () => {
-    // A healthy-but-empty upcoming tab (envelope present, 0 events). Past
-    // events must NOT be appended — otherwise the combined array would be
-    // non-empty and flip scrape.ts's reconcile guard back on while zero future
-    // events were scraped, risking a false-cancel of dropped future canonicals.
-    const emptyUpcoming =
+  describe("blank upcoming tab (#3960, #3965, #3969)", () => {
+    // Envelope present, no event node of any kind: a quiet Page or a soft block.
+    const BLANK =
       `<html><body>` +
       `<script type="application/json">{"require":[["RelayPrefetchedStreamCache","next",[],[]]]}</script>` +
       `</body></html>`;
-    mockedFetch.mockResolvedValueOnce(htmlResponse(emptyUpcoming));
-    const adapter = new FacebookHostedEventsAdapter();
-    const result = await adapter.fetch(
-      makeSource({
-        kennelTag: "gsh3",
-        pageHandle: "GrandStrandHashing",
-        timezone: "America/New_York",
-        upcomingOnly: true,
-        includePastEvents: true,
-      }),
-      { days: 365 },
-    );
-    expect(result.events).toEqual([]);
-    expect(result.errors).toEqual([]);
-    expect(result.diagnosticContext?.pastFetch).toBeUndefined();
-    // Only the upcoming listing was fetched — the past tab was skipped.
-    expect(mockedFetch).toHaveBeenCalledTimes(1);
-    for (const call of mockedFetch.mock.calls) {
-      expect(call[0]).not.toContain("/past_hosted_events");
-    }
+    const scrape = (config: Record<string, unknown> = {}) =>
+      new FacebookHostedEventsAdapter().fetch(
+        makeSource({
+          kennelTag: "gsh3",
+          pageHandle: "GrandStrandHashing",
+          timezone: "America/New_York",
+          upcomingOnly: true,
+          includePastEvents: true,
+          ...config,
+        }),
+        { days: 365 },
+      );
+
+    it("reports a quiet Page when the past tab renders events, without returning them (reconcile-safety gate)", async () => {
+      // The past events must NOT come back: a non-empty result would turn
+      // reconcile on while zero future events were scraped, risking a
+      // false-cancel of future canonicals the tab only briefly dropped.
+      mockedFetch
+        .mockResolvedValueOnce(htmlResponse(BLANK))
+        .mockResolvedValueOnce(htmlResponse(fbListing("220000000000202", "Trail #202 - Hangover Trail", PAST_TS)));
+      const result = await scrape();
+      expect(mockedFetch.mock.calls[1][0]).toContain("/past_hosted_events");
+      expect(result.events).toEqual([]);
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext?.expectedZero).toBe(true);
+      expect(result.diagnosticContext?.quietPageProbe).toMatchObject({ parsed: 1 });
+    });
+
+    it("doesn't call a known-blocked Page soft-blocked when the past tab renders through the same proxy", async () => {
+      mockedFetch
+        .mockResolvedValueOnce(htmlResponse(BLANK))
+        .mockResolvedValueOnce(htmlResponse(fbListing("220000000000202", "Trail #202 - Hangover Trail", PAST_TS)));
+      const result = await scrape({ useResidentialProxy: true });
+      expect(mockedFetch.mock.calls.map(([, init]) => init?.useResidentialProxy)).toEqual([true, true]);
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext?.expectedZero).toBe(true);
+    });
+
+    it.each([
+      ["blank too", async () => htmlResponse(BLANK)],
+      ["a checkpoint wall", async () => htmlResponse(CHECKPOINT_HTML)],
+      ["unreachable", async () => { throw new Error("ECONNRESET"); }],
+    ])("fails as before for a known-blocked Page when the past tab is %s", async (_name, pastTab) => {
+      mockedFetch.mockResolvedValueOnce(htmlResponse(BLANK)).mockImplementation(pastTab);
+      const result = await scrape({ useResidentialProxy: true });
+      expect(result.events).toEqual([]);
+      expect(result.errors).toEqual([expect.stringContaining("probable soft-block")]);
+      expect(result.diagnosticContext?.expectedZero).toBeUndefined();
+    });
+
+    it("leaves the zero-event alert on for other Pages when the past tab is blank too", async () => {
+      mockedFetch.mockResolvedValue(htmlResponse(BLANK));
+      const result = await scrape();
+      expect(result.errors).toEqual([]);
+      expect(result.diagnosticContext?.expectedZero).toBeUndefined();
+    });
+
+    it("proves nothing when the past tab only rendered through another address", async () => {
+      mockedFetch
+        .mockResolvedValueOnce(htmlResponse(BLANK))
+        .mockResolvedValueOnce(htmlResponse(CHECKPOINT_HTML))
+        .mockResolvedValueOnce(htmlResponse(fbListing("220000000000202", "Trail #202 - Hangover Trail", PAST_TS)));
+      const result = await scrape();
+      expect(result.diagnosticContext?.quietPageProbe).toMatchObject({ parsed: 1, usedResidentialProxy: true });
+      expect(result.diagnosticContext?.expectedZero).toBeUndefined();
+    });
   });
 
   it("does not fetch the past tab when includePastEvents is unset", async () => {

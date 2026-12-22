@@ -228,18 +228,28 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     const allEvents = parseResult.events;
     const filteredCounts = parseResult.filtered;
 
+    // A blank upcoming tab is a quiet Page if the past tab, asked the same way,
+    // does render events (#3960, #3965, #3969). The probe's events are not
+    // returned: see the GATE note below.
+    const probe =
+      config.includePastEvents && isBlankListing(html, allEvents.length, filteredCounts)
+        ? (await fetchPastEvents(config, usedProxy)).diagnostic
+        : undefined;
+    const quietPage = (probe?.parsed ?? 0) > 0 && probe?.usedResidentialProxy === usedProxy;
+
     // Non-fatal block / coverage-gap signals (extracted to keep fetch() within
     // the cognitive-complexity budget — see buildListingSignalErrors). The
     // `useResidentialProxy` flag doubles as the "known datacenter-checkpoint-blocked
     // Page" signal (#2589): its 0-event-but-envelope-present responses are treated
-    // as soft-blocks rather than genuine emptiness.
+    // as soft-blocks rather than genuine emptiness, unless the probe above
+    // showed the Page is reachable.
     const errors = buildListingSignalErrors(
       html,
       allEvents.length,
       filteredCounts,
       usedProxy,
       proxyError,
-      config.useResidentialProxy === true,
+      config.useResidentialProxy === true && !quietPage,
     );
 
     // Honor options.days via the shared `applyDateWindow` so diagnostic
@@ -258,6 +268,9 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
           parserFiltered: filteredCounts,
           usedResidentialProxy: usedProxy,
           ...(proxyError ? { proxyError } : {}),
+          ...(probe ? { quietPageProbe: probe } : {}),
+          // Health-check signal: 0 events is the truth here, so no zero-event alert.
+          ...(quietPage ? { expectedZero: true } : {}),
         },
       },
       days,
@@ -314,6 +327,18 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
       },
     };
   }
+}
+
+/**
+ * True when a listing rendered but holds no event node of any kind, not even a
+ * cancelled or filtered one: a Page with nothing coming up, or a soft block.
+ */
+function isBlankListing(
+  html: string,
+  allEventsCount: number,
+  filteredCounts: Record<FbBagRejectReason, number>,
+): boolean {
+  return allEventsCount === 0 && !looksLikeFbBlock(html) && Object.values(filteredCounts).every((n) => n === 0);
 }
 
 /**
@@ -378,8 +403,7 @@ function buildListingSignalErrors(
   // no nodes at all. Emitting an error marks the scrape FAILED (reconcile is
   // already skipped at 0 events) so a SCRAPE_FAILURE fires instead of a misleading
   // "0 events" SUCCESS.
-  const anyCandidateFiltered = Object.values(filteredCounts).some((n) => n > 0);
-  if (knownBlocked && hasEnvelopeMarker && !anyCandidateFiltered) {
+  if (knownBlocked && hasEnvelopeMarker && isBlankListing(html, allEventsCount, filteredCounts)) {
     return [
       `FB hosted_events page returned ${html.length} chars with the SSR envelope present but parser found 0 events and 0 candidate event nodes of any kind. This Page is flagged useResidentialProxy (known datacenter-checkpoint-blocked); a 0-event envelope-present response with no candidate nodes is a probable soft-block (200 + envelope + no Event nodes) or a GraphQL shape change, not a genuinely-empty Page. Treating as a fetch failure so the scrape is FAILED (reconcile already skipped at 0 events), not a false SUCCESS-0${proxyRetrySuffix(usedProxy, proxyError)}.`,
     ];
@@ -664,7 +688,7 @@ async function fetchFbListing(url: string, opts: { forceProxy: boolean }): Promi
 
 interface PastEventsResult {
   events: RawEventData[];
-  diagnostic?: Record<string, unknown>;
+  diagnostic: { url: string; parsed?: number; usedResidentialProxy?: boolean } & Record<string, unknown>;
 }
 
 /**
