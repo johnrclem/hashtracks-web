@@ -148,6 +148,8 @@ function lineValue(lines: readonly string[], labels: RegExp): string | undefined
 
 const START_LINE_RE = /^Start\s?:/i;
 const SHOW_LINE_RE = /^Show\s?:/i;
+/** Where the Go time starts on a "Show: …, Go: …" line. */
+const GO_FIELD_RE = /\bGo\b/i;
 const ON_AFTER_LINE_RE = /^On[- ]After\s?:/i;
 /** "Show" or "Go" typed before the time on a "Start:" line. */
 const SHOW_GO_PREFIX_RE = /^(?:Show|Go)\b[\s:]*/i;
@@ -159,7 +161,7 @@ const INLINE_PROSE_LABEL_RE = /(?<!\bto)\s(?=(?:Theme|Bring|What to bring|Things
 const NOT_DESCRIPTION_RE =
   /^(?:(?:When|Location|Meet at|Where|Start|Length|Shiggy(?: level)?|Hash Cash|On[- ]After)\s?:|RSVP\b)/i;
 /** An email address or a US phone number: never republished. */
-const CONTACT_RE = /[\w.+-]@[\w-]+\.\w|\d{3}[-. )]\s?\d{3}[-. ]\d{4}/;
+const CONTACT_RE = /[\w.+-]@[\w-]+\.\w|\d{3}\s?[-. )]\s?\d{3}\s?[-. ]\s?\d{4}/;
 const DESCRIPTION_MAX_LENGTH = 2000;
 
 /** A "Start:" value that is a time ("2:00pm", "Show 4:00"), not a venue. */
@@ -237,8 +239,10 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
     ? chronoParseDate(whenText, "en-US", refDate) ?? undefined
     : undefined;
   // "When:" may carry no time; newer posts give it as "Show: 5:30pm, Go: 6:00pm".
+  // A Show time with no am/pm must not borrow the Go time.
+  const showTime = lineValue(lines, SHOW_LINE_RE)?.split(GO_FIELD_RE)[0] ?? "";
   const startTime = whenText
-    ? parseClockTime(whenText) ?? parseClockTime(lineValue(lines, SHOW_LINE_RE) ?? "")
+    ? parseClockTime(whenText) ?? parseClockTime(showTime)
     : undefined;
 
   // Location may carry a trailing "; pin: <url>" — keep only the place name.

@@ -301,6 +301,14 @@ describe("parseGatrBody, drifted lines", () => {
     expect(parseGatrBody(bodyHtml(`When: May 30, 2026, ${range}`), "2026-05-25T21:25:27").startTime).toBeUndefined();
   });
 
+  it("never takes the Go time for a Show time with no am/pm", () => {
+    expect(parse("Show: 5:30, Go: 6:00pm").startTime).toBeUndefined();
+  });
+
+  it("publishes no phone number written with spaced hyphens", () => {
+    expect(parse("Text 352 - 555 - 0100").description).toBeUndefined();
+  });
+
   it("stores no Shiggy level for a rating out of 10", () => {
     expect(parse("Shiggy level: 3/10").difficulty).toBeNull();
   });
