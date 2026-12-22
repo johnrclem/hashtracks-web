@@ -199,6 +199,9 @@ export function extractTotalPagesFromSummary(html: string): number | null {
   // is independent of the <b>…</b> markup Yii wraps the numbers in
   // ("Showing <b>1-13</b> of <b>1,160</b> items").
   const text = stripHtmlTags(html);
+  // The card layout says it outright: "Showing 13 of 1188 runs — Page 91 of 92" (#3970).
+  const cardPager = /\bPage\s+\d+\s+of\s+(\d+)/i.exec(text);
+  if (cardPager) return Number.parseInt(cardPager[1], 10);
   const m = /Showing\s+([\d,]+)\s*[-–]\s*([\d,]+)\s+of\s+([\d,]+)\s+items/i.exec(text);
   if (!m) return null;
   const toNum = (s: string) => Number.parseInt(s.replaceAll(",", ""), 10);
@@ -218,24 +221,17 @@ export function extractTotalPagesFromSummary(html: string): number | null {
   return Math.ceil(total / perPage);
 }
 
-/** The last page in the card layout's "Showing 13 of 1188 runs — Page 91 of 92" summary (#3970). */
-function extractLastPageFromCardSummary(html: string): number | null {
-  const m = /\bPage\s+\d+\s+of\s+(\d+)/i.exec(stripHtmlTags(html));
-  return m ? Number.parseInt(m[1], 10) : null;
-}
-
 /**
- * Discover the true last page of a Yii hareline from its landing page, taking
- * the larger of the visible `?page=N` links and the pager summary (the links
+ * Discover the true last page of a Yii hareline from page-1 HTML, taking the
+ * larger of the visible `?page=N` links and the pager summary (the links
  * alone can under-count — see `extractTotalPagesFromSummary`).
  *
  * Exported for unit testing + the historical backfill script.
  */
-export function discoverMaxYiiPage(landingHtml: string): number {
-  const fromLinks = extractMaxYiiPage(landingHtml);
-  const fromSummary = extractTotalPagesFromSummary(landingHtml) ?? 0;
-  const fromCards = extractLastPageFromCardSummary(landingHtml) ?? 0;
-  return Math.max(fromLinks, fromSummary, fromCards);
+export function discoverMaxYiiPage(page1Html: string): number {
+  const fromLinks = extractMaxYiiPage(page1Html);
+  const fromSummary = extractTotalPagesFromSummary(page1Html) ?? 0;
+  return Math.max(fromLinks, fromSummary);
 }
 
 /**
@@ -400,11 +396,12 @@ export class YiiHarelineAdapter implements SourceAdapter {
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
-    // Phase 1: fetch the landing page to discover the max page.
-    const landing = await fetchHTMLPage(baseUrl);
-    if (!landing.ok) return landing.result;
+    // Phase 1: fetch the base URL to discover the max page. Despite the name, it
+    // can open on a later page (#3970).
+    const page1 = await fetchHTMLPage(baseUrl);
+    if (!page1.ok) return page1.result;
 
-    const maxPage = discoverMaxYiiPage(landing.html);
+    const maxPage = discoverMaxYiiPage(page1.html);
     // Scale pages-to-fetch with the configured window. Yii GridView
     // pages default to 13 rows; weekly kennels produce ~1 run/week
     // so 180 days ≈ 26 runs ≈ 2 pages and 365 days ≈ 52 runs ≈ 4 pages.
@@ -420,10 +417,10 @@ export class YiiHarelineAdapter implements SourceAdapter {
     const pagesFetched: number[] = [];
 
     for (let pageNum = firstPage; pageNum <= maxPage; pageNum++) {
-      // The landing page is only known to be this page when it's the only one.
+      // The base URL's page is only known to be this page when it's the only one.
       let $: CheerioAPI;
       if (maxPage === 1) {
-        $ = landing.$;
+        $ = page1.$;
       } else {
         const pageResult = await fetchHTMLPage(buildYiiPageUrl(baseUrl, pageNum));
         if (!pageResult.ok) {
@@ -454,14 +451,14 @@ export class YiiHarelineAdapter implements SourceAdapter {
         events: deduped,
         errors,
         errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
-        structureHash: landing.structureHash,
+        structureHash: page1.structureHash,
         diagnosticContext: {
           fetchMethod: "yii-hareline",
           maxPage,
           pagesFetched,
           totalRowsParsed: allEvents.length,
           uniqueEvents: deduped.length,
-          fetchDurationMs: landing.fetchDurationMs,
+          fetchDurationMs: page1.fetchDurationMs,
         },
       },
       days,
