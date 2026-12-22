@@ -54,7 +54,7 @@ const MONTHS = new Map<string, number>([
 ]);
 // "2nd of november", "07 november", "05 of december" (after normalization), and
 // the GM's "021 november" and "19 th december" (#3086).
-const DAY_MONTH_RE = /\b(0?\d{1,2})(?: ?(?:st|nd|rd|th))? (?:of )?([a-z]{3,9})\b/g;
+const DAY_MONTH_RE = /\b(0?\d{1,2}) ?(?:st|nd|rd|th)? (?:of )?([a-z]{3,9})\b/g;
 const RUN_HASH_RE = /(?:^|\s)#(\d{3,5})\b/;
 // "Hash-run no. 1569", "Run no. : 1575" (#3086), "(no 199 )".
 const RUN_WORD_RE = /\b(?:hash-run|run) no\.? ?:? ?(\d{1,5})\b|\(no (\d{1,5}) ?\)/i;
