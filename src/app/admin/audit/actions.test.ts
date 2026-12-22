@@ -39,6 +39,7 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("@/generated/prisma/client", () => ({
   Prisma: {
+    sql: (strings: TemplateStringsArray) => strings.join("?"),
     PrismaClientKnownRequestError: class PrismaClientKnownRequestError extends Error {
       code: string;
       constructor(message: string, opts: { code: string }) {

@@ -1,5 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { parseNCH3Page } from "./nch3";
+import { describe, it, expect, vi } from "vitest";
+import type { Source } from "@/generated/prisma/client";
+import { NCH3Adapter, parseNCH3Page } from "./nch3";
+
+vi.mock("../safe-fetch", () => ({ safeFetch: vi.fn() }));
+import { safeFetch } from "../safe-fetch";
 
 // Captured from https://nch3.com/ on 2026-05-29. The B / On-After "Google Map"
 // links are real HTML comments on the live page — kept here so the test proves
@@ -65,5 +69,14 @@ describe("parseNCH3Page", () => {
 
   it("returns null when no date is present", () => {
     expect(parseNCH3Page("<html><body><p class='notes'>no run scheduled</p></body></html>")).toBeNull();
+  });
+});
+
+describe("NCH3Adapter.fetch", () => {
+  it("names our scraper instead of posing as a browser, which the host answers with 429 (#3968)", async () => {
+    vi.mocked(safeFetch).mockResolvedValue(new Response(FIXTURE));
+    await new NCH3Adapter().fetch({ url: "https://nch3.com/" } as Source, { days: 3650 });
+    const headers = vi.mocked(safeFetch).mock.calls[0][1]?.headers as Record<string, string>;
+    expect(headers["User-Agent"]).toBe("Mozilla/5.0 (compatible; HashTracks-Scraper)");
   });
 });

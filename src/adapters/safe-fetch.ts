@@ -12,6 +12,7 @@ import { validateSourceUrlWithDns } from "./ssrf-dns";
 
 // Re-export the sync variant for callers that imported it here historically.
 export { validateSourceUrl } from "./utils";
+export { describeFetchError } from "./fetch-error";
 
 const MAX_REDIRECTS = 5;
 /** Delay before the single retry of a transient network failure (see {@link fetchHop}). */
@@ -24,17 +25,6 @@ const TRANSIENT_RETRY_DELAY_MS = 2_000;
  */
 export function isTransientNetworkError(err: unknown): boolean {
   return err instanceof TypeError && err.message === "fetch failed";
-}
-
-/**
- * The error with its undici code, e.g. "TypeError: fetch failed
- * (UND_ERR_CONNECT_TIMEOUT)". A bare "fetch failed" doesn't say whether the
- * site refused, timed out or reset the connection.
- */
-export function describeFetchError(err: unknown): string {
-  if (!(err instanceof Error)) return String(err);
-  const code = (err.cause as { code?: unknown } | undefined)?.code;
-  return typeof code === "string" ? `${err.name}: ${err.message} (${code})` : `${err.name}: ${err.message}`;
 }
 
 /**

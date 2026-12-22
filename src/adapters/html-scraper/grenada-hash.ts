@@ -12,8 +12,8 @@
  *      `Date: 7th November 2026`, `Time: Please arrive by 3:00pm for 3:30pm On On`,
  *      `Hares: “Bling Ting”`. It wins over the (planned) table row for that run.
  *
- * Both pages are fetched with a browser User-Agent: the host resets connections
- * from the default scraper UA. The table rolls forward, so the source ships
+ * Both pages are fetched as plain "HashTracks-Scraper": the host resets
+ * connections from any "Mozilla/5.0 (…)" UA (#3964). The table rolls forward, so the source ships
  * `upcomingOnly: true`. The On On time moves with the season (4:00pm in
  * August, 3:30pm in November), so only the confirmed next run carries one.
  */
@@ -27,10 +27,9 @@ import { fetchHTMLPage, filterEventsByWindow } from "../utils";
 const KENNEL_TAG = "gh3-gd";
 const DEFAULT_URL = "https://grenadahash.com/schedule/";
 const NEXT_HASH_URL = "https://grenadahash.com/next-hash/";
-// grenadahash.com resets connections from the default "HashTracks-Scraper" UA
-// (Nov 2026); a plain browser UA is served normally.
-const BROWSER_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+// Without the "Mozilla/5.0 (compatible; …)" wrapper of the default UA, which
+// grenadahash.com refuses along with real browser UAs (#3964).
+const USER_AGENT = "HashTracks-Scraper";
 
 const MONTHS = new Map<string, number>([
   ["jan", 1], ["feb", 2], ["mar", 3], ["apr", 4], ["may", 5], ["jun", 6],
@@ -190,8 +189,8 @@ export class GrenadaHashAdapter implements SourceAdapter {
   async fetch(source: Source, options?: { days?: number }): Promise<ScrapeResult> {
     const url = source.url || DEFAULT_URL;
     const [schedule, nextHash] = await Promise.all([
-      fetchHTMLPage(url, { userAgent: BROWSER_UA }),
-      fetchHTMLPage(NEXT_HASH_URL, { userAgent: BROWSER_UA }),
+      fetchHTMLPage(url, { userAgent: USER_AGENT }),
+      fetchHTMLPage(NEXT_HASH_URL, { userAgent: USER_AGENT }),
     ]);
     if (!schedule.ok) return schedule.result;
 
