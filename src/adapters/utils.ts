@@ -13,6 +13,7 @@ import he from "he";
 import { buildUrlVariantCandidates } from "@/adapters/url-variants";
 import { toIsoDateString } from "@/lib/date";
 import { safeFetch } from "./safe-fetch";
+import { readCapped } from "./read-capped";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import type { ErrorDetails, ScrapeResult, RawEventData } from "./types";
 
@@ -691,6 +692,8 @@ export function chronoParseDate(
 export type FetchHTMLSuccess = {
   ok: true;
   html: string;
+  /** The page was longer than `maxBytes`; the rest was not read. */
+  truncated?: boolean;
   $: cheerio.CheerioAPI;
   structureHash: string;
   fetchDurationMs: number;
@@ -741,10 +744,12 @@ export function decodeHtmlBytes(
  * (e.g. bangkokhash.com) 403 the bot UA but allow a normal browser UA.
  * Pass `charsetAware: true` for non-UTF-8 pages: the body is decoded with the
  * charset its header / meta tag declares (see `decodeHtmlBytes`).
+ * Pass `maxBytes` for a page that may never end: the rest is not read, and the
+ * result says `truncated` (see `readCapped`).
  */
 export async function fetchHTMLPage(
   url: string,
-  options?: { useResidentialProxy?: boolean; userAgent?: string; charsetAware?: boolean },
+  options?: { useResidentialProxy?: boolean; userAgent?: string; charsetAware?: boolean; maxBytes?: number },
 ): Promise<FetchHTMLResult> {
   const fetchStart = Date.now();
   try {
@@ -761,11 +766,17 @@ export async function fetchHTMLPage(
       };
       return { ok: false, result: { events: [], errors: [message], errorDetails } };
     }
-    const html = options?.charsetAware
-      ? decodeHtmlBytes(new Uint8Array(await response.arrayBuffer()), response.headers.get("content-type"))
-      : await response.text();
+    const capped = options?.maxBytes ? await readCapped(response, options.maxBytes) : undefined;
+    let html: string;
+    if (options?.charsetAware) {
+      const bytes = capped?.bytes ?? new Uint8Array(await response.arrayBuffer());
+      html = decodeHtmlBytes(bytes, response.headers.get("content-type"));
+    } else {
+      html = capped ? new TextDecoder().decode(capped.bytes) : await response.text();
+    }
     return {
       ok: true,
+      ...(capped?.truncated ? { truncated: true } : {}),
       html,
       $: cheerio.load(html),
       structureHash: generateStructureHash(html),

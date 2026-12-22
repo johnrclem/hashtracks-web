@@ -169,10 +169,11 @@ describe("ChiangMaiHHHAdapter.fetch", () => {
     } as unknown as Source;
   }
 
-  function mockPage(html: string) {
+  function mockPage(html: string, truncated?: boolean) {
     return vi.spyOn(utils, "fetchHTMLPage").mockResolvedValue({
       ok: true,
       html,
+      truncated,
       $: cheerio.load(html),
       structureHash: "hash",
       fetchDurationMs: 5,
@@ -214,6 +215,42 @@ describe("ChiangMaiHHHAdapter.fetch", () => {
     const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
     expect(result.events).toEqual([]);
     expect(result.errors).toEqual(["ChiangMai csh3: zero events parsed from hareline"]);
+  });
+
+  describe("when the page never ends (#3963)", () => {
+    const UNDATED = row("Date Unknown", "1853", "Hare Unknown", "CoHare Unknown");
+    const cutPage = (rows: string) => harelinePage("1", rows).split("</table></body>")[0];
+
+    it("reads the dated runs, caps the read and keeps reconcile off", async () => {
+      const spy = mockPage(cutPage(CSH3_ROWS + UNDATED.repeat(50) + UNDATED.slice(0, 40)), true);
+      const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+      expect(spy.mock.calls[0][1]).toEqual({ maxBytes: 200_000 });
+      expect(result.errors).toEqual([]);
+      expect(result.events.map((e) => e.runNumber)).toEqual([1842, 1843, 1845, 1846, 1848, 1849, 1850]);
+      expect(result.pagination?.kennelPagesStopReason).toMatch(/never ends/);
+      expect(result.diagnosticContext?.kennelPagesStopReason).toMatch(/never ends/);
+      expect(result.structureHash).toBeUndefined();
+    });
+
+    it("errors when the cut falls inside the dated runs", async () => {
+      mockPage(cutPage(CSH3_ROWS), true);
+      const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+      expect(result.errors).toEqual([expect.stringContaining("cut inside its run list")]);
+    });
+
+    it("errors when the endless page has no dated run", async () => {
+      mockPage(cutPage(UNDATED.repeat(50)), true);
+      const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+      expect(result.errors).toEqual(["ChiangMai csh3: zero events parsed from hareline"]);
+    });
+
+    it("leaves reconcile on for a page that ends", async () => {
+      mockPage(harelinePage("1", CSH3_ROWS + UNDATED));
+      const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+      expect(result.events).toHaveLength(7);
+      expect(result.pagination?.kennelPagesStopReason).toBeNull();
+      expect(result.structureHash).toBe("hash");
+    });
   });
 
   it("errors for a harelineKey with no page on the new site (CH4, CGH3)", async () => {
