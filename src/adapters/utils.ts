@@ -1016,6 +1016,19 @@ export function isPlaceholder(value: string): boolean {
   return isPlaceholderText(value.trim());
 }
 
+const TBD_VENUE_RE = /^(?:(?:location|venue|details) ?:? ?)?tb[adc]\b\.? ?(?:$|[@(])/i;
+const LOCATION_IS_TBD_RE = /\blocation (?:is )?(?:still )?tb[adc]\b/i;
+/**
+ * A place that says it isn't one yet: "TBD (Memphis, TN)", "TBD @ 123 Somplace Avenue"
+ * (#3884), "Location TBD", "Somewhere in Downtown Detroit -- Location is TBD for now!"
+ * (#3885). A named venue with one open detail ("Cadover Bridge. O/D. TBC.", "TBA but will
+ * be near Rock n' Bowl") is still a place.
+ */
+export function isVenueUndecided(location: string): boolean {
+  const text = location.replaceAll(/\s+/g, " ").trim();
+  return TBD_VENUE_RE.test(text) || LOCATION_IS_TBD_RE.test(text);
+}
+
 /**
  * Copy `overlay` onto `base`, skipping fields the overlay doesn't know: `undefined`
  * and `null` both leave the base value alone. For a secondary block on a page, whose

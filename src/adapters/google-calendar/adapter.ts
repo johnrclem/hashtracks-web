@@ -1,13 +1,15 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun, SkippedAllDayRun } from "../types";
 import { hasAnyErrors } from "../types";
-import { trimEdgeChars, googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
+import { trimEdgeChars, googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, isVenueUndecided, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
 import { localDateTimeInZone } from "@/lib/timezone";
 import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares, stripLeadingHareLabel } from "../hare-extraction";
 import { extractTemplateFields } from "./template-fields";
+import { extractTrailProse } from "./trail-prose";
+import { namedOnAfterVenue } from "../on-after-text";
 import { isCancellationNotice } from "../cancelled-run";
 import { labelledTitleFromDescription } from "../labelled-title";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
@@ -588,6 +590,11 @@ const LOCATION_URL_RE = /\s*https?:\/\/\S+.*/i;
 // coords (KAW!H3 "30.29, -97.77, the corner of…") are untouched.
 const TRAILING_COORD_PAREN_RE = /\s*\(\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*\)\s*$/; // NOSONAR — anchored to `$`, single-class \s quantifiers, no alternation
 /** Google Maps short/full URL pattern — used to preserve Maps links as locationUrl for geocoding. */
+const MAPS_LINK_IN_TEXT_RE = /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[\w?=&;%-]+/i;
+/** The first short Google Maps link in a description, bare or in an `<a href>`. */
+function mapLinkIn(description: string | undefined): string | undefined {
+  return description ? MAPS_LINK_IN_TEXT_RE.exec(description)?.[0].replaceAll("&amp;", "&") : undefined;
+}
 const MAPS_URL_RE = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|google\.\w+\/maps)\//i;
 
 // Pre-compiled regex for extractTimeFromDescription
@@ -1192,12 +1199,22 @@ function timeFromAmPmMatch(match: RegExpExecArray | null): string | undefined {
  * "Hash Run 7:30pm". Returns 24-hour "HH:MM" or undefined.
  */
 export function extractTimeFromTitle(summary: string): string | undefined {
-  return timeFromAmPmMatch(TITLE_TIME_RE.exec(summary));
+  return timeFromAmPmMatch(TITLE_TIME_RE.exec(summary)) ?? hashTimeFromTitle(summary);
+}
+
+/** #3872 Eugene: "6:69 pm" is a joke for 7:09 pm. */
+const HASH_TIME_RE = /\b(\d{1,2}):6(\d)\s?pm\b/i;
+function hashTimeFromTitle(summary: string): string | undefined {
+  const match = HASH_TIME_RE.exec(summary);
+  const hour = Number(match?.[1]);
+  if (!match || hour < 1 || hour > 10) return undefined;
+  return `${hour + 13}:0${match[2]}`;
 }
 
 const COST_LABELS = new Set([
   "how much",
   "hash cash",
+  "hash cash/fee", // #3908 C2B3H4
   "what is the cost",
   "whatis the cost", // #3552 EPH3's template typo
   "cost",
@@ -1234,6 +1251,24 @@ export function extractCostFromDescription(description: string): string | undefi
     ?? HASH_CASH_NO_COLON_RE.exec(description)
     ?? HASH_CASH_IS_RE.exec(description))?.[1];
 }
+/** "no run fee", "no cost", "no charge": the run is free. */
+const NO_FEE_RE = /^no (?:run |hash )?(?:fee|cost|charge)$/i;
+/** The fee a source's own `costPatterns` find in prose. */
+function costFromPatterns(description: string, patterns: RegExp[] | undefined): string | undefined {
+  const value = firstCapture(description, patterns);
+  if (!value) return undefined;
+  return NO_FEE_RE.test(value) || value.toLowerCase() === "free" ? "Free" : normalizeCostSigil(value);
+}
+
+/** The first capture any of `patterns` makes in `text`, skipping placeholders ("TBD"). */
+function firstCapture(text: string, patterns: RegExp[] | undefined): string | undefined {
+  for (const re of patterns ?? []) {
+    const value = re.exec(text)?.[1]?.trim();
+    if (value && !isPlaceholder(value)) return value;
+  }
+  return undefined;
+}
+
 const HASH_CASH_IS_RE = /\bhash cash (?:is|will be)[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?!\d|\.\d|[ \t]?(?:[-–]|to)[ \t]?\$?\d|\/\()/i;
 const HASH_CASH_PROSE_RE = /(\$\d{1,3}(?:\.\d{2})?) hash cash\b/i;
 const HASH_CASH_NO_COLON_RE = /^[^\p{L}\n]*hash cash[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?![\d.])/imu;
@@ -1406,6 +1441,28 @@ interface CalendarSourceConfig {
    * other calendar's fingerprints move. Rules in `./template-fields.ts`.
    */
   readTemplateFields?: boolean;
+  /**
+   * Kennel codes whose trail length, shiggy level and dog-friendliness are read out of the
+   * description's sentences ("The turkey option will be around 3 miles", Honolulu H5 #3916).
+   * Rules in `./trail-prose.ts`.
+   */
+  readTrailProse?: string[];
+  /**
+   * Regexes (capture group = the value) for a venue, fee or on-after the built-in labels
+   * miss, matched against the description, case-insensitive with `^` at each line.
+   * `locationPatterns` go before the built-in labels and, like them, only fill a LOCATION
+   * that is empty or a bare link. `costPatterns` ("There is no run fee" → "Free") go after
+   * the built-in labels. A calendar has no built-in on-after reader without
+   * `readTemplateFields`.
+   */
+  locationPatterns?: string[];
+  costPatterns?: string[];
+  onAfterPatterns?: string[];
+  /**
+   * #3858 Chiang Mai: the first Google Maps link in the description is the start pin, with
+   * or without a venue name beside it.
+   */
+  descriptionMapLink?: boolean;
   /**
    * When true, the `titleHarePattern` span is stripped from the title even when
    * the canonical hare came from the description (#1884 MH3-Mpls: title
@@ -1759,6 +1816,9 @@ export interface BuildRawEventFromGCalItemOptions {
   compiledTitleHarePatterns?: RegExp[];
   compiledTitleLocationPatterns?: RegExp[];
   compiledTitleStripPatterns?: RegExp[];
+  compiledLocationPatterns?: RegExp[];
+  compiledCostPatterns?: RegExp[];
+  compiledOnAfterPatterns?: RegExp[];
   /** Pre-compiled kennelPatterns. Production fetch path passes this so
    *  we don't re-compile every event; tests can omit. */
   compiledKennelPatterns?: CompiledKennelPattern[];
@@ -1817,6 +1877,9 @@ export function buildRawEventFromGCalItem(
     compiledTitleHarePatterns,
     compiledTitleLocationPatterns,
     compiledTitleStripPatterns,
+    compiledLocationPatterns,
+    compiledCostPatterns,
+    compiledOnAfterPatterns,
     compiledKennelPatterns,
     suppressedICalUidSet,
     gcalIdMap,
@@ -2017,10 +2080,15 @@ export function buildRawEventFromGCalItem(
   // Read the description's venue once, and only when LOCATION is empty or just a
   // link (the #3157 block below reuses it).
   const descriptionLocation = rawDescription && (!location || URL_PREFIX_RE.test(location))
-    ? extractLocationFromDescription(rawDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
+    ? firstCapture(rawDescription, compiledLocationPatterns)
+      ?? extractLocationFromDescription(rawDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
     : undefined;
   location ||= descriptionLocation;
-  let locationUrlFromField: string | undefined;
+  // #3885: "Somewhere in Downtown Detroit -- Location is TBD for now!". An explicit clear,
+  // so a pin stored for the placeholder goes too.
+  const venueUndecided = location !== undefined && isVenueUndecided(location);
+  if (venueUndecided) location = undefined;
+  let locationUrlFromField = sourceConfig?.descriptionMapLink === true ? mapLinkIn(item.description) : undefined;
   const venueWithLink = location ? splitVenueMapsLink(location) : null;
   if (venueWithLink) {
     location = venueWithLink.venue;
@@ -2251,7 +2319,7 @@ export function buildRawEventFromGCalItem(
       const wHares = wMatch[1].trim();
       const wLocation = wMatch[2].trim();
       if (!hares && looksLikeHareName(wHares)) hares = wHares;
-      if (!location && !isPlaceholder(wLocation)) location = wLocation;
+      if (!location && !isPlaceholder(wLocation) && !isVenueUndecided(wLocation)) location = wLocation;
       title = title.slice(0, wMatch.index).trim();
     }
   }
@@ -2452,7 +2520,11 @@ export function buildRawEventFromGCalItem(
   // Any URL as location (Maps or otherwise) gets routed to locationUrl for geocoding,
   // not stored as display location. resolveCoords handles URL → address resolution.
   const locationIsUrl = location && URL_PREFIX_RE.test(location);
-  const cost = rawDescription ? extractCostFromDescription(rawDescription) : undefined;
+  const cost = rawDescription
+    ? extractCostFromDescription(rawDescription) ?? costFromPatterns(rawDescription, compiledCostPatterns)
+    : undefined;
+  const onAfter = rawDescription ? namedOnAfterVenue(firstCapture(rawDescription, compiledOnAfterPatterns)) : null;
+  const proseFields = rawDescription && kennelTags.some((tag) => sourceConfig?.readTrailProse?.includes(tag)) ? extractTrailProse(rawDescription) : undefined;
   const templateFields = sourceConfig?.readTemplateFields === true && rawDescription
     ? extractTemplateFields(rawDescription)
     : undefined;
@@ -2596,7 +2668,7 @@ export function buildRawEventFromGCalItem(
     title: finalTitle,
     description: appendDescriptionSuffix(description, sourceConfig?.descriptionSuffix),
     hares,
-    location: locationIsUrl ? undefined : location,
+    location: locationIsUrl ? undefined : location ?? (venueUndecided ? null : undefined),
     // Gated so events without a street keep their fingerprint.
     ...(locationStreet ? { locationStreet } : {}),
     locationUrl: locationUrlFromField ?? (location ? (locationIsUrl ? location : mapsUrl(location)) : undefined),
@@ -2612,6 +2684,8 @@ export function buildRawEventFromGCalItem(
     // Gated on the source opting in, and per label inside: a calendar that does not
     // read the template (or an event without these lines) keeps its fingerprint.
     ...templateFields,
+    ...proseFields,
+    ...(onAfter ? { onAfter } : {}),
     sourceUrl: item.htmlLink,
     // Gated so one-off events never carry the key (stable fingerprint + rawData).
     ...(item.recurringEventId ? { recurringSeriesId: item.recurringEventId } : {}),
@@ -2666,6 +2740,9 @@ export function compileSourceConfigPatterns(sourceConfig: CalendarSourceConfig |
     compiledTitleStripPatterns: sourceConfig?.titleStripPatterns?.length
       ? compilePatterns(sourceConfig.titleStripPatterns, "i")
       : undefined,
+    compiledLocationPatterns: compileMaybeArray(sourceConfig?.locationPatterns, "im"),
+    compiledCostPatterns: compileMaybeArray(sourceConfig?.costPatterns, "im"),
+    compiledOnAfterPatterns: compileMaybeArray(sourceConfig?.onAfterPatterns, "im"),
     compiledDescriptionKennelPatterns: sourceConfig?.descriptionKennelPatterns
       ? new Map(Object.entries(sourceConfig.descriptionKennelPatterns).map(([tag, patterns]) => [tag, compileKennelPatterns(patterns)]))
       : undefined,

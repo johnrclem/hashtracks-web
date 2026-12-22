@@ -612,6 +612,8 @@ export function validateSourceConfig(
   validatePatternArray(obj, "titleRunNumberPatterns", errors);
   validatePatternArray(obj, "locationPatterns", errors);
   validatePatternArray(obj, "costPatterns", errors);
+  validatePatternArray(obj, "onAfterPatterns", errors);
+  validatePatternArray(obj, "trailTypePatterns", errors);
   validatePatternArray(obj, "titleStripPatterns", errors);
   validatePatternArray(obj, "locationOmitIfMatches", errors, { rejectBroad: true });
   validateSilentlySkipPatterns(obj, errors);
