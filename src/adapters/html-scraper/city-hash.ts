@@ -6,50 +6,58 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import {
-  chronoParseDate,
-  parse12HourTime,
-  fetchBrowserRenderedPage,
-  isPlaceholder,
-  CTA_EMBEDDED_PATTERNS,
-} from "../utils";
+import { isPlaceholder, filterEventsByWindow, stripHtmlTags, CTA_EMBEDDED_PATTERNS, MS_PER_DAY } from "../utils";
+import { describeFetchError, safeFetch } from "../safe-fetch";
+import { localDateTimeInZone } from "@/lib/timezone";
+
+const DEFAULT_URL = "https://makesweat.com/cityhash#hashes";
+/** The public feed makesweat.com/cityhash fills its run cards from. */
+const FEED_URL = "https://makesweat.com/service/event_m.php";
+/** Makesweat's id for the City Hash House Harriers. */
+const CLUB_ID = "5";
+const DEFAULT_TIMEZONE = "Europe/London";
+const DEFAULT_DAYS = 90;
 
 // "Hare - Bottle Job" or "Hare: Sort Yourself out" (#3332).
 const HARE_LINE_RE = /\bHares?\s*[-–—:]\s*(\S[^\n]*)?/i;
 
-/** Extract Makesweat event ID from element class attribute. */
-export function extractMakesweatId(
-  $event: import("cheerio").Cheerio<import("domhandler").AnyNode>,
-): string | undefined {
-  const classAttr = $event.attr("class") || "";
-  const match = classAttr.match(/makesweatevent-(\d+)/);
-  return match ? match[1] : undefined;
+/** One run in the feed (the fields we read; it also carries attendees, which we leave alone). */
+export interface MakesweatEvent {
+  EventID: string;
+  Title: string;
+  /** "YYYY-MM-DD HH:MM:SS" in UTC: 18:00 in July is a 19:00 run. */
+  StartTime: string;
+  tz?: string | null;
+  /** HTML. */
+  Description?: string | null;
+  Venue?: string | null;
+  Address?: string | null;
+  Postcode?: string | null;
+  Ptransport?: string | null;
+  Vnotes?: string | null;
 }
 
-export function parseMakesweatEvent(
-  $: import("cheerio").CheerioAPI,
-  $event: import("cheerio").Cheerio<import("domhandler").AnyNode>,
-  sourceUrl: string,
-  makesweatId?: string,
-): RawEventData | null {
-  // Title: "City Hash R*n #1912 International Women's Day @ The Old Star"
-  const rawTitle = $event.find(".ms_eventtitle").first().text().trim();
-  if (!rawTitle) return null;
+function isMakesweatEvent(row: unknown): row is MakesweatEvent {
+  const r = row as Partial<MakesweatEvent> | null;
+  return (
+    typeof r === "object" && r !== null &&
+    typeof r.EventID === "string" && typeof r.Title === "string" && typeof r.StartTime === "string"
+  );
+}
+
+/** Turn a feed run into a RawEvent; null when its title or start time can't be read. */
+export function parseMakesweatEvent(run: MakesweatEvent, sourceUrl: string): RawEventData | null {
+  // Title: "City Hash R*n #1912 International Women's Day"
+  const rawTitle = run.Title.trim();
+  const start = localDateTimeInZone(new Date(`${run.StartTime.replace(" ", "T")}Z`), run.tz || DEFAULT_TIMEZONE);
+  if (!rawTitle || !start) return null;
+  const { date, time: startTime } = start;
 
   // Run number from #NNNN
   const runNumMatch = rawTitle.match(/#(\d+)/);
   const runNumber = runNumMatch ? parseInt(runNumMatch[1], 10) : undefined;
 
-  // Date from .ms_event_startdate — "Tue 10th Mar 26"
-  const dateText = $event.find(".ms_event_startdate").first().text().trim();
-  const date = dateText ? chronoParseDate(dateText, "en-GB") : null;
-  if (!date) return null;
-
-  // Start time from .ms_eventstart — "7:00pm"
-  const timeText = $event.find(".ms_eventstart").first().text().trim();
-  const startTime = timeText ? parse12HourTime(timeText) : "19:00";
-
-  // Hares from .ms_eventdescription — match "Hare(s) - Name". CTA-shaped values
+  // Hares from the description — match "Hare(s) - Name". CTA-shaped values
   // ("We need a Hare, Contact Full Load!", "Hare needed", etc.) flow through to
   // the merge pipeline's sanitizeHares which uses CTA_EMBEDDED_PATTERNS to
   // recognize them and write `haresText: null`. This is the only path that
@@ -58,7 +66,7 @@ export function parseMakesweatEvent(
   // hares field, so a value like "69 Virgins to Paradise" (#949) would persist
   // forever even after the source switched to a placeholder. See #963.
   let hares: string | null | undefined;
-  const descText = $event.find(".ms_eventdescription").first().text().trim();
+  const descText = stripHtmlTags(run.Description ?? "", "\n");
   if (descText) {
     const hareMatch = HARE_LINE_RE.exec(descText);
     if (hareMatch) {
@@ -75,11 +83,11 @@ export function parseMakesweatEvent(
   }
 
   // Venue fields
-  const venueName = $event.find(".ms_venue_name").first().text().trim();
-  const venueAddress = $event.find(".ms_venue_address").first().text().trim();
-  const venuePostcode = $event.find(".ms_venue_postcode").first().text().trim();
-  const venueStation = $event.find(".ms_venue_ptransport").first().text().trim();
-  const venueNotes = $event.find(".ms_venue_notes").first().text().trim();
+  const venueName = (run.Venue ?? "").trim();
+  const venueAddress = (run.Address ?? "").trim();
+  const venuePostcode = (run.Postcode ?? "").trim();
+  const venueStation = (run.Ptransport ?? "").trim();
+  const venueNotes = (run.Vnotes ?? "").trim();
 
   // Build composite location: "Pub Name, Street Address, Postcode"
   // Normalize UK postcodes jammed against venue name without separator
@@ -130,9 +138,7 @@ export function parseMakesweatEvent(
     : `City Hash Run #${runNumber}`;
 
   // External links
-  const externalLinks = makesweatId
-    ? [{ url: `https://makesweat.com/event.html?id=${makesweatId}`, label: "Makesweat" }]
-    : undefined;
+  const externalLinks = [{ url: `https://makesweat.com/event.html?id=${run.EventID}`, label: "Makesweat" }];
 
   return {
     date,
@@ -148,76 +154,72 @@ export function parseMakesweatEvent(
   };
 }
 
+/** The feed's query time format, in UTC. */
+function feedTime(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+}
+
 /**
  * City Hash (London) Makesweat Scraper
  *
- * Scrapes makesweat.com/cityhash for upcoming runs via the NAS headless browser
- * rendering service. Makesweat is a JS-rendered SPA with structured venue data
- * (name, address, postcode, transport) in clean CSS-class-based elements.
+ * makesweat.com/cityhash is a JavaScript page that draws its run cards from a
+ * public JSON feed; this reads the feed. The page itself can't be rendered any
+ * more: the site answers our headless browser with 403 (#3961).
  */
 export class CityHashAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
-  async fetch(
-    source: Source,
-    _options?: { days?: number },
-  ): Promise<ScrapeResult> {
-    const baseUrl = source.url || "https://makesweat.com/cityhash#hashes";
+  async fetch(source: Source, options?: { days?: number }): Promise<ScrapeResult> {
+    const sourceUrl = source.url || DEFAULT_URL;
+    const days = options?.days ?? DEFAULT_DAYS;
+    const url = new URL(FEED_URL);
+    url.searchParams.set("listevents", "1");
+    url.searchParams.set("clubid", CLUB_ID);
+    // From yesterday, as past runs aren't on the page either.
+    url.searchParams.set("start", feedTime(Date.now() - MS_PER_DAY));
+    url.searchParams.set("end", feedTime(Date.now() + days * MS_PER_DAY));
 
-    const page = await fetchBrowserRenderedPage(baseUrl, {
-      waitFor: ".ms_event",
-      timeout: 20000,
-    });
-    if (!page.ok) return page.result;
-    const { $, structureHash, fetchDurationMs } = page;
+    const fetchStart = Date.now();
+    let runs: unknown[];
+    try {
+      const res = await safeFetch(url.toString(), {
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)", Accept: "application/json" },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body: unknown = await res.json();
+      // The feed answers a wrong query with `[]`, so an empty list isn't "no runs".
+      if (!Array.isArray(body) || body.length === 0) throw new Error("unexpected payload (not a non-empty run list)");
+      runs = body;
+    } catch (err) {
+      const message = `City Hash feed fetch failed: ${describeFetchError(err)}`;
+      return { events: [], errors: [message], errorDetails: { fetch: [{ url: url.toString(), message }] } };
+    }
 
     const events: RawEventData[] = [];
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
-
-    // Track seen Makesweat IDs to dedup (each event appears twice in DOM)
-    const seenIds = new Set<string>();
-
-    const cards = $(".ms_event");
-    cards.each((i, el) => {
-      try {
-        // Dedup by Makesweat event ID
-        const makesweatId = extractMakesweatId($(el));
-        if (makesweatId) {
-          if (seenIds.has(makesweatId)) return;
-          seenIds.add(makesweatId);
-        }
-
-        const event = parseMakesweatEvent($, $(el), baseUrl, makesweatId);
-        if (event) {
-          events.push(event);
-        } else {
-          const titleText = $(el).find(".ms_eventtitle").text().trim();
-          errors.push(`Could not parse event ${i}: ${titleText}`);
-          (errorDetails.parse ??= []).push(
-            { row: i, section: "ms_event", field: "date", error: `Could not parse: ${titleText}`, rawText: $(el).text().trim().slice(0, 2000) },
-          );
-        }
-      } catch (err) {
-        errors.push(`Error parsing event ${i}: ${err}`);
-        (errorDetails.parse ??= []).push(
-          { row: i, section: "ms_event", error: String(err), rawText: $(el).text().trim().slice(0, 2000) },
-        );
+    for (const [i, run] of runs.entries()) {
+      const event = isMakesweatEvent(run) ? parseMakesweatEvent(run, sourceUrl) : null;
+      if (event) {
+        events.push(event);
+        continue;
       }
-    });
-
-    const hasErrorDetails = hasAnyErrors(errorDetails);
+      // Named fields only: a feed row also lists who is attending.
+      const { EventID, Title, StartTime } = (run ?? {}) as Partial<MakesweatEvent>;
+      const error = `Could not parse run ${i}: ${JSON.stringify({ EventID, Title, StartTime })}`;
+      errors.push(error);
+      (errorDetails.parse ??= []).push({ row: i, section: "feed", field: "date", error });
+    }
 
     return {
-      events,
+      events: filterEventsByWindow(events, days),
       errors,
-      structureHash,
-      errorDetails: hasErrorDetails ? errorDetails : undefined,
+      errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
       diagnosticContext: {
-        cardsFound: cards.length,
-        eventsDeduped: seenIds.size,
+        fetchMethod: "makesweat-feed",
+        runsFetched: runs.length,
         eventsParsed: events.length,
-        fetchDurationMs,
+        fetchDurationMs: Date.now() - fetchStart,
       },
     };
   }
