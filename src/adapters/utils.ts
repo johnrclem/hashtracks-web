@@ -12,6 +12,7 @@ import * as chrono from "chrono-node";
 import he from "he";
 import { buildUrlVariantCandidates } from "@/adapters/url-variants";
 import { toIsoDateString } from "@/lib/date";
+import { describeFetchError } from "./fetch-error";
 import { safeFetch } from "./safe-fetch";
 import { readCapped } from "./read-capped";
 import { generateStructureHash } from "@/pipeline/structure-hash";
@@ -780,7 +781,7 @@ export async function fetchHTMLPage(
       fetchDurationMs: Date.now() - fetchStart,
     };
   } catch (err) {
-    const message = `Fetch failed: ${err}`;
+    const message = `Fetch failed: ${describeFetchError(err)}`;
     const errorDetails: ErrorDetails = { fetch: [{ url, message }] };
     return { ok: false, result: { events: [], errors: [message], errorDetails } };
   }

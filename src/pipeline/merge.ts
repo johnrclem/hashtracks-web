@@ -16,6 +16,7 @@ import { levenshtein } from "@/lib/fuzzy";
 import { createEventWithKennel, type EventCreateScalars } from "@/lib/event-write";
 import { detectVenueWeekendEndDate } from "./venue-weekend";
 import { linkSameTitleConsecutiveClusters } from "./same-title-cluster";
+import { CURRENT_RAW_SQL, POSTED_RUN_RAW_SQL } from "./kennel-evidence";
 
 /**
  * Admin lock predicate: an event whose `adminCancelledAt` is non-null has been
@@ -2478,8 +2479,10 @@ async function upsertCanonicalEvent(
 
     // Auto-restore: if any source actively returns this event, it's not stale.
     const shouldRestore = shouldAutoRestore(existingEvent, event);
-    if (shouldRestore && ctx.trustLevel < existingEvent.trustLevel) {
-      // Lower-trust source can't update fields, but can still restore status
+    const fillsOnly = ctx.trustLevel < existingEvent.trustLevel
+      || await isScheduleRowOverPostedRun(event, existingEvent, ctx);
+    if (shouldRestore && fillsOnly) {
+      // A row that only fills can't update fields, but can still restore status
       await prisma.event.update({
         where: { id: existingEvent.id },
         data: { status: "CONFIRMED" },
@@ -2530,8 +2533,9 @@ async function upsertCanonicalEvent(
     }
 
     // Update only if our source trust level >= existing; lower-trust
-    // sources get the null-field enrichment path in the else branch.
-    if (ctx.trustLevel >= existingEvent.trustLevel) {
+    // sources, and a repeating calendar entry with nothing about this run (#3782),
+    // get the null-field enrichment path in the else branch.
+    if (!fillsOnly) {
       // A changed venue drops the cached pin like `dropCachedCoords`: geocode the
       // new venue, and clear the old pin + city if the new one doesn't resolve.
       const venueChanged = venueTextChanged(event, existingEvent);
@@ -3070,6 +3074,36 @@ async function upsertCanonicalEvent(
   }
 
   return targetEventId;
+}
+
+/**
+ * #3782 Fort Eustis: the calendar's repeating "FEH3 Trail" entry has the same trust as
+ * the Meetup group, so each time its text changed it wrote its usual start time and
+ * description over the run the kennel had posted there.
+ *
+ * True when `event` is an instance of a repeating Google Calendar entry with no run number
+ * and no hares (a schedule projection, see `POSTED_RUN_RAW_SQL`), its source has the same
+ * trust as the event, and another source's current row for that event is a posted run. Such
+ * a row then only fills what is empty. A calendar that is the only source for the run keeps
+ * updating it. The query runs only for detail-less instances over an equal-trust event.
+ */
+async function isScheduleRowOverPostedRun(
+  event: RawEventData,
+  existing: { id: string; trustLevel: number },
+  ctx: MergeContext,
+): Promise<boolean> {
+  if (ctx.trustLevel !== existing.trustLevel || !event.recurringSeriesId || event.runNumber != null) return false;
+  if (event.hares?.trim() && !isPlaceholder(event.hares)) return false;
+  const posted = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT r.id
+    FROM "RawEvent" r
+    JOIN "Source" s ON s.id = r."sourceId"
+    WHERE r."eventId" = ${existing.id}
+      AND r."sourceId" <> ${ctx.sourceId}
+      AND ${POSTED_RUN_RAW_SQL}
+      AND ${CURRENT_RAW_SQL}
+    LIMIT 1`;
+  return posted.length > 0;
 }
 
 /**
