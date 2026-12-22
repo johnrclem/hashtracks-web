@@ -244,6 +244,12 @@ describe("ChiangMaiHHHAdapter.fetch", () => {
       expect(result.errors).toEqual(["ChiangMai csh3: zero events parsed from hareline"]);
     });
 
+    it("errors when a dated run follows an undated row, instead of dropping it", async () => {
+      mockPage(harelinePage("1", CSH3_ROWS + UNDATED + row("Sat 13-Feb", "1854", "Skid Mark", "No CoHare")));
+      const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });
+      expect(result.errors).toEqual([expect.stringContaining("a dated run follows")]);
+    });
+
     it("leaves reconcile on for a page that ends", async () => {
       mockPage(harelinePage("1", CSH3_ROWS + UNDATED));
       const result = await new ChiangMaiHHHAdapter().fetch(source(), { days: 365 });

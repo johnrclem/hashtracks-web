@@ -41,7 +41,7 @@ const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const DATE_CELL_RE = /^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})$/;
 /** A normal hareline page is about 11 KB. */
 const MAX_PAGE_BYTES = 200_000;
-/** A row for a run number with no date; every row after it is one too. */
+/** A row for a run number with no date. They follow the last dated run. */
 const UNDATED_ROW = "Date Unknown";
 const NO_HARE_RE = /^(?:No\s+(?:Co-?)?Hare|Hare\s+Needed|TBA|TBD|\?+|-+)$/i;
 
@@ -92,7 +92,13 @@ export function parseChiangMaiHareline(
   const dateCell = (tr: AnyNode) => $(tr).find("td").first().text().trim();
   const firstUndated = rows.toArray().findIndex((tr) => dateCell(tr) === UNDATED_ROW);
   const reachedUndatedRows = firstUndated !== -1;
-  if (reachedUndatedRows) rows = rows.slice(0, firstUndated);
+  if (reachedUndatedRows) {
+    // Without this error, reconcile could cancel a run listed below the gap.
+    if (rows.toArray().slice(firstUndated).some((tr) => DATE_CELL_RE.test(dateCell(tr)))) {
+      errors.push(`ChiangMai hid=${opts.hid}: a dated run follows a "${UNDATED_ROW}" row`);
+    }
+    rows = rows.slice(0, firstUndated);
+  }
 
   rows.each((i, tr) => {
     const cells = $(tr).find("td").map((_, td) => $(td).text()).get();
