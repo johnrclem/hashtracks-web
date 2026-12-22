@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { parseMakesweatEvent, CityHashAdapter, type MakesweatEvent } from "./city-hash";
 
-vi.mock("../safe-fetch", () => ({ safeFetch: vi.fn() }));
+vi.mock("../safe-fetch", async (original) => ({ ...(await original<typeof import("../safe-fetch")>()), safeFetch: vi.fn() }));
 import { safeFetch } from "../safe-fetch";
 
 const SOURCE_URL = "https://makesweat.com/cityhash#hashes";

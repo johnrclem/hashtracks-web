@@ -6,10 +6,9 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { isPlaceholder, filterEventsByWindow, CTA_EMBEDDED_PATTERNS, MS_PER_DAY } from "../utils";
-import { safeFetch } from "../safe-fetch";
+import { isPlaceholder, filterEventsByWindow, stripHtmlTags, CTA_EMBEDDED_PATTERNS, MS_PER_DAY } from "../utils";
+import { describeFetchError, safeFetch } from "../safe-fetch";
 import { localDateTimeInZone } from "@/lib/timezone";
-import * as cheerio from "cheerio";
 
 const DEFAULT_URL = "https://makesweat.com/cityhash#hashes";
 /** The public feed makesweat.com/cityhash fills its run cards from. */
@@ -46,11 +45,6 @@ function isMakesweatEvent(row: unknown): row is MakesweatEvent {
   );
 }
 
-/** The description's text, one line per paragraph or `<br>`. */
-function descriptionText(html: string): string {
-  return cheerio.load(html.replace(/<br\b[^>]*>/gi, "\n")).text().trim();
-}
-
 /** Turn a feed run into a RawEvent; null when its title or start time can't be read. */
 export function parseMakesweatEvent(run: MakesweatEvent, sourceUrl: string): RawEventData | null {
   // Title: "City Hash R*n #1912 International Women's Day"
@@ -72,7 +66,7 @@ export function parseMakesweatEvent(run: MakesweatEvent, sourceUrl: string): Raw
   // hares field, so a value like "69 Virgins to Paradise" (#949) would persist
   // forever even after the source switched to a placeholder. See #963.
   let hares: string | null | undefined;
-  const descText = descriptionText(run.Description ?? "");
+  const descText = stripHtmlTags(run.Description ?? "", "\n");
   if (descText) {
     const hareMatch = HARE_LINE_RE.exec(descText);
     if (hareMatch) {
@@ -197,7 +191,7 @@ export class CityHashAdapter implements SourceAdapter {
       if (!Array.isArray(body) || body.length === 0) throw new Error("unexpected payload (not a non-empty run list)");
       runs = body;
     } catch (err) {
-      const message = `City Hash feed fetch failed: ${err instanceof Error ? err.message : String(err)}`;
+      const message = `City Hash feed fetch failed: ${describeFetchError(err)}`;
       return { events: [], errors: [message], errorDetails: { fetch: [{ url: url.toString(), message }] } };
     }
 
