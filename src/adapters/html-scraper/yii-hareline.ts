@@ -1,5 +1,5 @@
-import * as cheerio from "cheerio";
 import type { CheerioAPI } from "cheerio";
+import type { AnyNode } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { hasAnyErrors } from "../types";
@@ -16,13 +16,16 @@ import {
  * Shared Yii Framework hareline adapter — drives Petaling H3 (ph3.org) and
  * KL Full Moon H3 (klfullmoonhash.com). Both kennels run the same Yii-based
  * GridView template at `/index.php?r=site/hareline` with a single
- * `<table class="table ...">` containing one row per run.
+ * `<table class="table ...">` containing one row per run. ph3.org replaced its
+ * table with one `.timeline-item` card per run in Dec 2026 (#3970); both
+ * layouts are read.
  *
- * **Pagination model:** The Yii GridView defaults to page 1 = *oldest* data
- * (Run 1347 for PH3, 2003). The recurring adapter wants *upcoming* runs,
- * which live on the LAST page. Strategy:
- *   1. Fetch page 1 to discover the max page number from pagination links.
- *   2. Fetch that last page (and optionally the previous page for coverage).
+ * **Pagination model:** Page 1 holds the *oldest* data (Run 1347 for PH3,
+ * 2003). The recurring adapter wants *upcoming* runs, which live on the LAST
+ * page. Strategy:
+ *   1. Fetch the base URL to discover the max page number. Which page it opens
+ *      on varies: the table layout opened on page 1, the cards on today's page.
+ *   2. Fetch that last page (and the ones before it, to cover the window).
  *
  * **Config shape** (`source.config`):
  * ```ts
@@ -215,17 +218,24 @@ export function extractTotalPagesFromSummary(html: string): number | null {
   return Math.ceil(total / perPage);
 }
 
+/** The last page in the card layout's "Showing 13 of 1188 runs — Page 91 of 92" summary (#3970). */
+function extractLastPageFromCardSummary(html: string): number | null {
+  const m = /\bPage\s+\d+\s+of\s+(\d+)/i.exec(stripHtmlTags(html));
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
 /**
- * Discover the true last page of a Yii hareline from page-1 HTML, taking the
- * larger of the visible `?page=N` links and the item-count summary (the links
+ * Discover the true last page of a Yii hareline from its landing page, taking
+ * the larger of the visible `?page=N` links and the pager summary (the links
  * alone can under-count — see `extractTotalPagesFromSummary`).
  *
  * Exported for unit testing + the historical backfill script.
  */
-export function discoverMaxYiiPage(page1Html: string): number {
-  const fromLinks = extractMaxYiiPage(page1Html);
-  const fromSummary = extractTotalPagesFromSummary(page1Html) ?? 0;
-  return Math.max(fromLinks, fromSummary);
+export function discoverMaxYiiPage(landingHtml: string): number {
+  const fromLinks = extractMaxYiiPage(landingHtml);
+  const fromSummary = extractTotalPagesFromSummary(landingHtml) ?? 0;
+  const fromCards = extractLastPageFromCardSummary(landingHtml) ?? 0;
+  return Math.max(fromLinks, fromSummary, fromCards);
 }
 
 /**
@@ -280,10 +290,27 @@ export function parseYiiHarelineRow(
   };
 }
 
+/** A run card's fields, in `DEFAULT_COLUMN_MAP` order. A row the card leaves out is blank. */
+function yiiCardCells($: CheerioAPI, card: AnyNode): string[] {
+  const text = (selector: string) => $(card).find(selector).first().text();
+  const occasion = $(card)
+    .find(".tl-row")
+    .filter((_i, row) => /^occasion:?$/i.test($(row).find(".tl-label").text().trim()))
+    .first()
+    .find("span:not(.tl-label)")
+    .text();
+  return [
+    text(".tl-run-no"),
+    text(".tl-date-wrap > div"),
+    text(".tl-hare-name"),
+    text(".tl-venue"),
+    occasion,
+  ].map((cell) => cell.replace(/\s+/g, " ").trim());
+}
+
 /**
- * Parse the events out of a single Yii hareline page HTML blob. The Yii
- * GridView wraps rows in a `<table class="table ...">`; we grab the first
- * such table and iterate its `<tr>` elements.
+ * Parse the events out of a single Yii hareline page HTML blob: the run cards
+ * when the page has any, else the rows of its first `<table>` (the GridView).
  *
  * Exported for unit testing + the historical backfill script.
  */
@@ -293,6 +320,17 @@ export function parseYiiHarelinePage(
   sourceUrl: string,
 ): RawEventData[] {
   const events: RawEventData[] = [];
+  const cards = $(".timeline-item").toArray();
+  if (cards.length > 0) {
+    // `columnMap` describes table columns; card fields are found by class.
+    const cardConfig = { ...config, columnMap: undefined };
+    for (const card of cards) {
+      const event = parseYiiHarelineRow(yiiCardCells($, card), cardConfig, sourceUrl);
+      if (event) events.push(event);
+    }
+    return events;
+  }
+
   const table = $("table").first();
   if (!table.length) return events;
 
@@ -331,10 +369,10 @@ export function dedupeYiiEvents(events: RawEventData[]): RawEventData[] {
 /**
  * Build the paginated hareline URL for a given base URL + page number.
  * The base URL is expected to be the canonical hareline page
- * (e.g. `https://ph3.org/index.php?r=site/hareline`); we append `&page=N`.
+ * (e.g. `https://ph3.org/index.php?r=site/hareline`); we append `&page=N`,
+ * also for page 1: the base URL can open on a later page (#3970).
  */
 export function buildYiiPageUrl(baseUrl: string, page: number): string {
-  if (page <= 1) return baseUrl;
   const sep = baseUrl.includes("?") ? "&" : "?";
   return `${baseUrl}${sep}page=${page}`;
 }
@@ -362,11 +400,11 @@ export class YiiHarelineAdapter implements SourceAdapter {
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
-    // Phase 1: fetch page 1 to discover the max page.
-    const page1 = await fetchHTMLPage(baseUrl);
-    if (!page1.ok) return page1.result;
+    // Phase 1: fetch the landing page to discover the max page.
+    const landing = await fetchHTMLPage(baseUrl);
+    if (!landing.ok) return landing.result;
 
-    const maxPage = discoverMaxYiiPage(page1.html);
+    const maxPage = discoverMaxYiiPage(landing.html);
     // Scale pages-to-fetch with the configured window. Yii GridView
     // pages default to 13 rows; weekly kennels produce ~1 run/week
     // so 180 days ≈ 26 runs ≈ 2 pages and 365 days ≈ 52 runs ≈ 4 pages.
@@ -380,17 +418,15 @@ export class YiiHarelineAdapter implements SourceAdapter {
     for (let i = 0; i < pagesFromEnd && maxPage - i >= 1; i++) {
       pagesToFetch.add(maxPage - i);
     }
-    // page 1 is always useful when it's the only page (no pagination)
-    if (maxPage === 1) pagesToFetch.add(1);
 
     const allEvents: RawEventData[] = [];
     const pagesFetched: number[] = [];
 
     for (const pageNum of [...pagesToFetch].sort((a, b) => a - b)) {
-      // Re-use the already-loaded page 1 HTML when maxPage === 1
+      // The landing page is only known to be this page when it's the only one.
       let $: CheerioAPI;
-      if (pageNum === 1) {
-        $ = cheerio.load(page1.html);
+      if (maxPage === 1) {
+        $ = landing.$;
       } else {
         const pageResult = await fetchHTMLPage(buildYiiPageUrl(baseUrl, pageNum));
         if (!pageResult.ok) {
@@ -404,6 +440,12 @@ export class YiiHarelineAdapter implements SourceAdapter {
         $ = pageResult.$;
       }
       const pageEvents = parseYiiHarelinePage($, config, baseUrl);
+      // Every page lists runs, so none means the layout changed (#3970).
+      if (pageEvents.length === 0) {
+        const message = `Yii hareline page ${pageNum} has no readable runs: the page layout may have changed`;
+        errors.push(message);
+        (errorDetails.parse ??= []).push({ row: pageNum, section: "hareline", error: message });
+      }
       allEvents.push(...pageEvents);
       pagesFetched.push(pageNum);
     }
@@ -415,14 +457,14 @@ export class YiiHarelineAdapter implements SourceAdapter {
         events: deduped,
         errors,
         errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
-        structureHash: page1.structureHash,
+        structureHash: landing.structureHash,
         diagnosticContext: {
           fetchMethod: "yii-hareline",
           maxPage,
           pagesFetched,
           totalRowsParsed: allEvents.length,
           uniqueEvents: deduped.length,
-          fetchDurationMs: page1.fetchDurationMs,
+          fetchDurationMs: landing.fetchDurationMs,
         },
       },
       days,
