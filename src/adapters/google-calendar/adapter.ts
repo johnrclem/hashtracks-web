@@ -2679,6 +2679,7 @@ export function buildRawEventFromGCalItem(
     }
   }
 
+  const clearedVenue = venueUndecided ? null : undefined;
   const event: RawEventData = {
     date: dateISO,
     // Pass the full multi-kennel set (#1023): for single-tag patterns this
@@ -2688,7 +2689,7 @@ export function buildRawEventFromGCalItem(
     title: finalTitle,
     description: appendDescriptionSuffix(description, sourceConfig?.descriptionSuffix),
     hares,
-    location: locationIsUrl ? undefined : location ?? (venueUndecided ? null : undefined),
+    location: locationIsUrl ? undefined : location ?? clearedVenue,
     // Gated so events without a street keep their fingerprint.
     ...(locationStreet ? { locationStreet } : {}),
     locationUrl: locationUrlFromField ?? (location ? (locationIsUrl ? location : mapsUrl(location)) : undefined),

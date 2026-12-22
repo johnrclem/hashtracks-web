@@ -487,7 +487,7 @@ export function extractLocationFromDescription(description: string, customPatter
 //   2. Slice to the first sibling label (Hares:/Hash Cash:) or newline.
 const ON_ON_LABEL_RE = /On[-\s]?On\s*:\s*/i;
 // "Hash Cash $4" (#3808) and "hash cash: $6" both end the venue.
-const ON_ON_TERMINATOR_RE = /\s*Hares?:|\s*Hash\s*Cash(?::|\s+\$)|\n/i;
+const ON_ON_TERMINATOR_RE = /Hares?:|Hash\s?Cash(?::|\s\$)|\n/i;
 // Guards against "On On On: Cozy Car" (after-run shorthand) false-positive.
 const PRECEDING_ON_RE = /\bOn[-\s]$/i;
 // Accepts 12-hour ("6:15p", "6:15 pm") and 24-hour ("18:30") leading times.

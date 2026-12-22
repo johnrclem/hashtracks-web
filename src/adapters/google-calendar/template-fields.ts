@@ -289,6 +289,17 @@ function onAfterVenue(lines: string[]): string | null {
   return namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
 }
 
+/** The Type line, or a Trail line that starts with a type; undefined when neither says anything. */
+function trailTypeOf(lines: Map<TemplateLabel, string[]>): string | null | undefined {
+  const type = lines.get("type");
+  if (type) {
+    const value = sameLineValue(type[0]);
+    return value && CHOICE_MENU_RE.test(value) ? null : value;
+  }
+  const trail = lines.get("trail");
+  return trail ? trailLineType(trail[0]) : undefined;
+}
+
 // ---- Entry point ------------------------------------------------------------
 
 /**
@@ -300,15 +311,8 @@ export function extractTemplateFields(description: string): TemplateFields {
   const lines = readLabelledLines(description);
   const fields: TemplateFields = {};
 
-  const type = lines.get("type");
-  const trailLine = lines.get("trail");
-  if (type) {
-    const value = sameLineValue(type[0]);
-    fields.trailType = value && CHOICE_MENU_RE.test(value) ? null : value;
-  } else if (trailLine) {
-    const head = trailLineType(trailLine[0]);
-    if (head) fields.trailType = head;
-  }
+  const trailType = trailTypeOf(lines);
+  if (trailType !== undefined) fields.trailType = trailType;
 
   const length = lines.get("length");
   if (length) Object.assign(fields, lengthFields(length[0]));
