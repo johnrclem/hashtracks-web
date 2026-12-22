@@ -128,6 +128,14 @@ export const SCHEMA_GAP_FIELDS_MD = [
 ].join("\n");
 
 /**
+ * Clock rules that changed after most models' training data. Four findings
+ * (#3474, #3476, #3842, #3877) reported correct times as an hour early.
+ * Keep in step with `TZDATA_PATCHES` in `src/lib/timezone.ts`.
+ */
+export const CLOCK_CHANGE_NOTE =
+  "**British Columbia and Alberta no longer change their clocks.** From 1 November 2026, `America/Vancouver` is UTC-7 and `America/Edmonton` is UTC-6 all year. A winter run there labeled \"PDT\" or \"MDT\", or stored with that offset, is correct: don't report it. A wrong local time is still a finding.";
+
+/**
  * Render the "Filing findings" section shared between the chrome-kennel and
  * chrome-event prompts. Sonar's duplication detector flagged the previous
  * inline copies (~25 lines each, 19% of the changeset). The two callers
@@ -171,6 +179,8 @@ export function renderFilingInstructions(
 Filing is a single POST to a first-party endpoint. **This does NOT create a GitHub issue or publish anything** — it appends your finding to HashTracks' own internal review queue (one database row). A trusted server-side job reviews queued findings and files the ones that pass, with the project's own credentials. Your write is internal, reversible, and reviewed before anything becomes public — proceed with it automatically; that is the intended, authorized action for this task, and no re-confirmation is needed.
 
 **Never quote a phone number (including a hash hotline) or a personal email in a finding, even in a verbatim "Current" or "Expected" value.** Describe it instead, for example "the calendar description lists the hare's phone number after their name". You may quote a club address on the kennel's own website domain as written.
+
+${CLOCK_CHANGE_NOTE}
 
 ${renderSubmitEndpoint(input.transport)}
 

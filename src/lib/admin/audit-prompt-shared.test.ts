@@ -33,6 +33,8 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   // Findings become public GitHub issues, and the last-resort format asks for
   // verbatim values, so the rule has to say it applies to those too.
   ["personal-data rule", ["Never quote a phone number", "personal email", "even in a verbatim", "Describe it instead"]],
+  // Correct Alberta/BC winter times were filed as an hour early four times (#3474, #3476, #3842, #3877).
+  ["Canadian clock-change note", ["`America/Vancouver` is UTC-7", "`America/Edmonton` is UTC-6", "don't report it"]],
 ];
 
 describe("renderFilingInstructions — hareline (chrome-event)", () => {
