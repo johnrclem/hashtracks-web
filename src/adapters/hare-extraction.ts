@@ -112,6 +112,8 @@ const LATE_HARE_PATTERNS = [
 const DEFAULT_AND_LATE_HARE_PATTERNS = [...DEFAULT_HARE_PATTERNS, ...LATE_HARE_PATTERNS];
 // "Dr. Strange", "Mr. Happy": the period of an honorific before a capitalised name.
 const HONORIFIC_PERIOD_RE = /\b(Dr|Mrs?|Ms|St)\.(?=[ \t]+[A-Z])/g;
+// Without "St.": after "Hares are", "Just Bob at Main St. Bring dogs" is a street.
+const TITLE_PERIOD_RE = /\b(Dr|Mrs?|Ms)\.(?=[ \t]+[A-Z])/g;
 const HONORIFIC_PERIOD_MASK = "\u2024"; // ONE DOT LEADER: not "." to the patterns
 
 const MAX_CONTINUATION_LINES = 6;
@@ -461,6 +463,7 @@ export function extractHares(description: string, customPatterns?: readonly stri
   // period is masked for them ("Hares are Dr. Strange Glove" gave "Dr", #3801). Same length, so match
   // indices still line up with `normalized`.
   const honorificsMasked = normalized.replaceAll(HONORIFIC_PERIOD_RE, `$1${HONORIFIC_PERIOD_MASK}`);
+  const titlesMasked = normalized.replaceAll(TITLE_PERIOD_RE, `$1${HONORIFIC_PERIOD_MASK}`);
   const patterns = selectPatterns(customPatterns);
 
   // Tri-state: a real hare string wins immediately. A recognized non-hare
@@ -470,7 +473,8 @@ export function extractHares(description: string, customPatterns?: readonly stri
   let sawRejection = false;
   for (const pattern of patterns) {
     const isLate = LATE_HARE_PATTERNS.includes(pattern);
-    const text = isLate || pattern === HARES_ARE_PATTERN ? honorificsMasked : normalized;
+    const plain = pattern === HARES_ARE_PATTERN ? titlesMasked : normalized;
+    const text = isLate ? honorificsMasked : plain;
     const match = pattern.exec(text);
     if (!match) continue;
 

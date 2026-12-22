@@ -590,10 +590,11 @@ const LOCATION_URL_RE = /\s*https?:\/\/\S+.*/i;
 // coords (KAW!H3 "30.29, -97.77, the corner of…") are untouched.
 const TRAILING_COORD_PAREN_RE = /\s*\(\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*\)\s*$/; // NOSONAR — anchored to `$`, single-class \s quantifiers, no alternation
 /** Google Maps short/full URL pattern — used to preserve Maps links as locationUrl for geocoding. */
-const MAPS_LINK_IN_TEXT_RE = /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[\w?=&;%-]+/i;
+const MAPS_LINK_IN_TEXT_RE = /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[\w?=&%-]+/i;
 /** The first short Google Maps link in a description, bare or in an `<a href>`. */
 function mapLinkIn(description: string | undefined): string | undefined {
-  return description ? MAPS_LINK_IN_TEXT_RE.exec(description)?.[0].replaceAll("&amp;", "&") : undefined;
+  const text = description?.replaceAll("&nbsp;", " ").replaceAll("&amp;", "&");
+  return text ? MAPS_LINK_IN_TEXT_RE.exec(text)?.[0] : undefined;
 }
 const MAPS_URL_RE = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|google\.\w+\/maps)\//i;
 
@@ -1267,6 +1268,18 @@ function firstCapture(text: string, patterns: RegExp[] | undefined): string | un
     if (value && !isPlaceholder(value)) return value;
   }
   return undefined;
+}
+
+/** The venue `onAfterPatterns` find; null when a pattern matches but the venue is still open ("TBD"). */
+function onAfterFromPatterns(text: string, patterns: RegExp[] | undefined): string | null | undefined {
+  let onAfter: string | null | undefined;
+  for (const re of patterns ?? []) {
+    const match = re.exec(text);
+    if (!match) continue;
+    onAfter = namedOnAfterVenue(match[1]);
+    if (onAfter) break;
+  }
+  return onAfter;
 }
 
 const HASH_CASH_IS_RE = /\bhash cash (?:is|will be)[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?!\d|\.\d|[ \t]?(?:[-–]|to)[ \t]?\$?\d|\/\()/i;
@@ -2077,18 +2090,24 @@ export function buildRawEventFromGCalItem(
   if (location && !URL_PREFIX_RE.test(location)) {
     location = stripGluedDescriptionEcho(location, rawDescription) || undefined;
   }
+  // #3885: "Somewhere in Downtown Detroit -- Location is TBD for now!". An explicit clear,
+  // so a pin stored for the placeholder goes too, unless the description names the venue.
+  const fieldUndecided = location !== undefined && isVenueUndecided(location);
+  if (fieldUndecided) location = undefined;
   // Read the description's venue once, and only when LOCATION is empty or just a
   // link (the #3157 block below reuses it).
-  const descriptionLocation = rawDescription && (!location || URL_PREFIX_RE.test(location))
+  const describedVenue = rawDescription && (!location || URL_PREFIX_RE.test(location))
     ? firstCapture(rawDescription, compiledLocationPatterns)
       ?? extractLocationFromDescription(rawDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
     : undefined;
+  const describedUndecided = Boolean(describedVenue && isVenueUndecided(describedVenue));
+  const descriptionLocation = describedUndecided ? undefined : describedVenue;
   location ||= descriptionLocation;
-  // #3885: "Somewhere in Downtown Detroit -- Location is TBD for now!". An explicit clear,
-  // so a pin stored for the placeholder goes too.
-  const venueUndecided = location !== undefined && isVenueUndecided(location);
-  if (venueUndecided) location = undefined;
-  let locationUrlFromField = sourceConfig?.descriptionMapLink === true ? mapLinkIn(item.description) : undefined;
+  const venueUndecided = fieldUndecided || describedUndecided;
+  // A link in LOCATION is the kennel's own pin, and an undecided venue has none.
+  let locationUrlFromField = sourceConfig?.descriptionMapLink === true && !fieldUndecided && !/https?:\/\//i.test(item.location ?? "")
+    ? mapLinkIn(item.description)
+    : undefined;
   const venueWithLink = location ? splitVenueMapsLink(location) : null;
   if (venueWithLink) {
     location = venueWithLink.venue;
@@ -2523,8 +2542,9 @@ export function buildRawEventFromGCalItem(
   const cost = rawDescription
     ? extractCostFromDescription(rawDescription) ?? costFromPatterns(rawDescription, compiledCostPatterns)
     : undefined;
-  const onAfter = rawDescription ? namedOnAfterVenue(firstCapture(rawDescription, compiledOnAfterPatterns)) : null;
-  const proseFields = rawDescription && kennelTags.some((tag) => sourceConfig?.readTrailProse?.includes(tag)) ? extractTrailProse(rawDescription) : undefined;
+  const onAfter = rawDescription ? onAfterFromPatterns(rawDescription, compiledOnAfterPatterns) : undefined;
+  const proseKennels = Array.isArray(sourceConfig?.readTrailProse) ? sourceConfig.readTrailProse : [];
+  const proseFields = rawDescription && kennelTags.some((tag) => proseKennels.includes(tag)) ? extractTrailProse(rawDescription) : undefined;
   const templateFields = sourceConfig?.readTemplateFields === true && rawDescription
     ? extractTemplateFields(rawDescription)
     : undefined;
@@ -2685,7 +2705,7 @@ export function buildRawEventFromGCalItem(
     // read the template (or an event without these lines) keeps its fingerprint.
     ...templateFields,
     ...proseFields,
-    ...(onAfter ? { onAfter } : {}),
+    ...(onAfter === undefined ? {} : { onAfter }),
     sourceUrl: item.htmlLink,
     // Gated so one-off events never carry the key (stable fingerprint + rawData).
     ...(item.recurringEventId ? { recurringSeriesId: item.recurringEventId } : {}),

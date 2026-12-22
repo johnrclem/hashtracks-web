@@ -3,6 +3,7 @@ import { extractTrailProse } from "./trail-prose";
 import { extractTemplateFields } from "./template-fields";
 import { buildRawEventFromApollo } from "../meetup/adapter";
 import { isVenueUndecided } from "../utils";
+import { extractHares } from "../hare-extraction";
 
 type Config = NonNullable<Parameters<typeof buildRawEventFromGCalItem>[1]>;
 
@@ -77,11 +78,11 @@ describe("GCal opt-in text settings", () => {
     expect(build({ description: "Free trail\nHash Cash: $7" }, { costPatterns: ["^(Free) trail"] }).cost).toBe("$7");
   });
 
-  it("reads an on-after sentence, and nothing when the venue is open (#3802)", () => {
+  it("reads an on-after sentence, and clears it when the venue is open (#3802)", () => {
     const onAfterPatterns = [String.raw`^On after will be ([^.!\n]+?)(?= they have\b|[.!\n]|$)`];
     expect(build({ description: "On after will be Taco Rosa Newport Beach they have Happy Hour" }, { onAfterPatterns }).onAfter)
       .toBe("Taco Rosa Newport Beach");
-    expect(build({ description: "On after will be TBD" }, { onAfterPatterns })).not.toHaveProperty("onAfter");
+    expect(build({ description: "On after will be TBD" }, { onAfterPatterns }).onAfter).toBeNull();
   });
 
   it("uses the description's map link as the pin, with or without a venue (#3858)", () => {
@@ -148,5 +149,75 @@ describe("Fort Eustis template labels (#3784)", () => {
     expect(buildRawEventFromApollo(post, {}, "feh3")).not.toHaveProperty("trailLengthText");
     expect(buildRawEventFromApollo(post, {}, "feh3", undefined, false, undefined, { blocks: new Set(), readTemplateFields: true }))
       .toMatchObject({ trailLengthMinMiles: 3, trailLengthMaxMiles: 5 });
+  });
+});
+
+describe("calendar text edge cases found in review", () => {
+  it.each([
+    "Joe's Bar, 123 Main St, Detroit. On-after location TBD",
+    "Central Park, New York (exact location TBD)",
+    "TBC (The Brewing Company), 12 High St",
+  ])("keeps the named venue in %j", (text) => expect(isVenueUndecided(text)).toBe(false));
+
+  it("takes the description's venue when LOCATION is undecided", () => {
+    const event = build({ location: "TBD (Memphis, TN)", description: "Where: Overton Park, 1914 Poplar Ave" });
+    expect(event.location).toBe("Overton Park, 1914 Poplar Ave");
+  });
+
+  it("does not store an undecided venue from the description", () => {
+    const event = build({ location: "https://maps.app.goo.gl/abcDEF", description: "Where: TBD (Memphis, TN)" });
+    expect(event.location).not.toBe("TBD (Memphis, TN)");
+    expect(build({ description: "Where: TBD (Memphis, TN)" }).location).toBeNull();
+  });
+
+  it("reads a clean map link, and never over LOCATION's own", () => {
+    const config = { descriptionMapLink: true };
+    expect(build({ description: "Start: https://maps.app.goo.gl/AbC123&nbsp;<br>Bring beer" }, config).locationUrl).toBe("https://maps.app.goo.gl/AbC123");
+    const own = { location: "https://maps.app.goo.gl/START1", description: "On after: https://maps.app.goo.gl/PUB99" };
+    expect(build(own, config).locationUrl).toBe("https://maps.app.goo.gl/START1");
+    expect(build({ ...own, location: "TBD (Chiang Mai)" }, config).locationUrl).toBeUndefined();
+  });
+
+  it("clears the on-after when its line says TBD, and leaves it alone without one", () => {
+    const config = { onAfterPatterns: ["^on after: (.+)$"] };
+    expect(build({ description: "On After: TBD" }, config).onAfter).toBeNull();
+    expect(build({ description: "Bring beer" }, config)).not.toHaveProperty("onAfter");
+  });
+
+  it("survives a wrong-typed readTrailProse", () => {
+    expect(build({ description: "The trail is 3 miles." }, { readTrailProse: true } as never)).not.toHaveProperty("trailLengthText");
+  });
+
+  it("keeps the Shiggy line's level beside a Friendliness line", () => {
+    expect(extractTemplateFields("Shiggy: 3\nFriendliness: Dogs welcome")).toMatchObject({ difficulty: 3, dogFriendly: true });
+  });
+
+  it.each([
+    "The trail is not stroller or dog friendly.",
+    "None of the trail is dog-friendly.",
+    "Trails aren't dog friendly.",
+    "Trail is not stroller-friendly or dog-friendly",
+  ])("reads %j as no dogs", (text) => expect(extractTrailProse(text).dogFriendly).toBe(false));
+
+  it("keeps a negation in its own clause", () => {
+    const text = "None of the trail will be stroller-friendly, but trail is keiki (kids) and hash dog-friendly.";
+    expect(extractTrailProse(text).dogFriendly).toBe(true);
+  });
+
+  it("reads \".5 miles\" as half a mile", () => {
+    expect(extractTrailProse("The trail is about .5 miles.")).toMatchObject({ trailLengthMinMiles: 0.5, trailLengthMaxMiles: 0.5 });
+  });
+
+  it.each([
+    "Trail starts 30 miles north of Honolulu.",
+    "The eagle trail is 5 miles. The eagle beer check is at 3 miles.",
+  ])("reads no length from %j", (text) => expect(extractTrailProse(text)).not.toHaveProperty("trailLengthText"));
+
+  it("reads no level from a shiggy range", () => {
+    expect(extractTrailProse("The trail is shiggy level 2.5-3.5.")).not.toHaveProperty("difficulty");
+  });
+
+  it("ends hare names at a street", () => {
+    expect(extractHares("Hares are Just Bob at Main St. Bring dogs")).toBe("Just Bob at Main St");
   });
 });

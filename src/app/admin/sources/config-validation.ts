@@ -152,6 +152,9 @@ export function isPatternTooBroad(pattern: string): boolean {
 }
 
 /** Validate a named string[] config field where each entry must be a valid regex. */
+const isStringArray = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+
 function validatePatternArray(
   obj: Record<string, unknown>,
   fieldName: string,
@@ -614,6 +617,9 @@ export function validateSourceConfig(
   validatePatternArray(obj, "costPatterns", errors);
   validatePatternArray(obj, "onAfterPatterns", errors);
   validatePatternArray(obj, "trailTypePatterns", errors);
+  if (obj.readTrailProse !== undefined && !isStringArray(obj.readTrailProse)) {
+    errors.push("readTrailProse must be an array of kennel codes");
+  }
   validatePatternArray(obj, "titleStripPatterns", errors);
   validatePatternArray(obj, "locationOmitIfMatches", errors, { rejectBroad: true });
   validateSilentlySkipPatterns(obj, errors);
