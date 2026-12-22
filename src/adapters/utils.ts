@@ -1017,7 +1017,8 @@ export function isPlaceholder(value: string): boolean {
 }
 
 // "TBC (The Brewing Company)" can be a name, so only TBD and TBA may be followed by more text.
-const TBD_VENUE_RE = /^(?:(?:location|venue|details) ?:? ?)?(?:tb[adc]\.? ?$|tb[ad]\.? ?[@(])/i;
+const TBD_VENUE_RE = /^tb[adc]\.? ?$|^tb[ad]\.? ?[@(]/i;
+const VENUE_LABEL_RE = /^(?:location|venue|details) ?:? ?/i;
 /** "Location is TBD for now!"; a longer note may go on to name a place. */
 const UNDECIDED_NOTE_MAX_LENGTH = 30;
 const LOCATION_IS_TBD_RE = /\blocation (?:is )?(?:still )?tb[adc]\b/i;
@@ -1029,7 +1030,7 @@ const LOCATION_IS_TBD_RE = /\blocation (?:is )?(?:still )?tb[adc]\b/i;
  */
 export function isVenueUndecided(location: string): boolean {
   const text = location.replaceAll(/\s+/g, " ").trim();
-  if (TBD_VENUE_RE.test(text)) return true;
+  if (TBD_VENUE_RE.test(text.replace(VENUE_LABEL_RE, ""))) return true;
   // "Central Park (exact location TBD)" and "Joe's Bar, 123 Main St. On-after location TBD" name a
   // place, so the words count only on their own or after "Somewhere in …".
   const at = text.search(LOCATION_IS_TBD_RE);
