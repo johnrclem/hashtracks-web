@@ -231,8 +231,9 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // A blank upcoming tab is a quiet Page if the past tab, asked the same way,
     // does render events (#3960, #3965, #3969). The probe's events are not
     // returned: see the GATE note below.
+    const blank = isBlankListing(html, allEvents.length, filteredCounts);
     const probe =
-      config.includePastEvents && isBlankListing(html, allEvents.length, filteredCounts)
+      config.includePastEvents && blank
         ? (await fetchPastEvents(config, usedProxy)).diagnostic
         : undefined;
     const quietPage = (probe?.parsed ?? 0) > 0 && probe?.usedResidentialProxy === usedProxy;
@@ -249,7 +250,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
       filteredCounts,
       usedProxy,
       proxyError,
-      config.useResidentialProxy === true && !quietPage,
+      blank && config.useResidentialProxy === true && !quietPage,
     );
 
     // Honor options.days via the shared `applyDateWindow` so diagnostic
@@ -355,7 +356,7 @@ function buildListingSignalErrors(
   filteredCounts: Record<FbBagRejectReason, number>,
   usedProxy: boolean,
   proxyError: string | undefined,
-  knownBlocked: boolean,
+  softBlocked: boolean,
 ): string[] {
   if (allEventsCount > 0) return [];
 
@@ -404,7 +405,7 @@ function buildListingSignalErrors(
   // no nodes at all. Emitting an error marks the scrape FAILED (reconcile is
   // already skipped at 0 events) so a SCRAPE_FAILURE fires instead of a misleading
   // "0 events" SUCCESS.
-  if (knownBlocked && hasEnvelopeMarker && isBlankListing(html, allEventsCount, filteredCounts)) {
+  if (softBlocked) {
     return [
       `FB hosted_events page returned ${html.length} chars with the SSR envelope present but parser found 0 events and 0 candidate event nodes of any kind. This Page is flagged useResidentialProxy (known datacenter-checkpoint-blocked); a 0-event envelope-present response with no candidate nodes is a probable soft-block (200 + envelope + no Event nodes) or a GraphQL shape change, not a genuinely-empty Page. Treating as a fetch failure so the scrape is FAILED (reconcile already skipped at 0 events), not a false SUCCESS-0${proxyRetrySuffix(usedProxy, proxyError)}.`,
     ];
