@@ -33,7 +33,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { createScriptPool } from "./lib/db-pool";
 import {
   buildYiiPageUrl,
-  extractMaxYiiPage,
+  discoverMaxYiiPage,
   parseYiiHarelinePage,
   type YiiHarelineConfig,
 } from "@/adapters/html-scraper/yii-hareline";
@@ -100,7 +100,7 @@ async function main() {
   console.log(`Fetching ${BASE_URL} page 1 to discover pagination …`);
 
   const { events: page1Events, html: page1Html } = await fetchPage(1);
-  const maxPage = extractMaxYiiPage(page1Html);
+  const maxPage = discoverMaxYiiPage(page1Html);
   console.log(`Discovered maxPage = ${maxPage} (page 1 has ${page1Events.length} events)`);
 
   const allEvents: RawEventData[] = [...page1Events];

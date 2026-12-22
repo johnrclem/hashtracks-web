@@ -11,6 +11,11 @@ import {
   splitOccasion,
 } from "./yii-hareline";
 import type { RawEventData } from "../types";
+import type { Source } from "@/generated/prisma/client";
+import { YiiHarelineAdapter } from "./yii-hareline";
+
+vi.mock("../safe-fetch", () => ({ safeFetch: vi.fn() }));
+import { safeFetch } from "../safe-fetch";
 
 describe("parseYiiHarelineDate", () => {
   it("parses 04 Jan 2003", () => {
@@ -263,9 +268,9 @@ describe("dedupeYiiEvents", () => {
 });
 
 describe("buildYiiPageUrl", () => {
-  it("returns base URL as-is for page 1", () => {
+  it("asks for page 1 by number, as the base URL can open on a later page (#3970)", () => {
     expect(buildYiiPageUrl("https://ph3.org/index.php?r=site/hareline", 1))
-      .toBe("https://ph3.org/index.php?r=site/hareline");
+      .toBe("https://ph3.org/index.php?r=site/hareline&page=1");
   });
   it("appends &page=N when URL already has ?", () => {
     expect(buildYiiPageUrl("https://ph3.org/index.php?r=site/hareline", 88))
@@ -273,5 +278,85 @@ describe("buildYiiPageUrl", () => {
   });
   it("appends ?page=N when URL has no query", () => {
     expect(buildYiiPageUrl("https://example.com/path", 3)).toBe("https://example.com/path?page=3");
+  });
+});
+
+// Card markup from ph3.org, Dec 2026 (#3970).
+function card(run: string, date: string, hare: string, venue: string, rows: [string, string][] = []): string {
+  const labelled = rows
+    .map(([label, value]) => `<div class="tl-row"><span class="tl-label">${label}</span> <span>${value}</span></div>`)
+    .join("");
+  return `<div class="timeline-item"><div class="tl-card">
+    <div class="tl-header">
+      <div class="tl-run-no">
+        ${run}
+      </div>
+      <div class="tl-date-wrap"><div>${date}</div><div class="day">Saturday</div></div>
+    </div>
+    <div class="tl-body">
+      <div class="tl-hare"><img class="tl-avatar" src="pix/61.jpg" alt="${hare}"><div>
+        <div class="tl-hare-label">Hare</div><div class="tl-hare-name">${hare}</div></div></div>
+      <div class="tl-info">
+        <div class="tl-venue">${venue && `<a href="/index.php?r=site%2Fdisplay">${venue}</a>`}</div>
+        ${labelled}
+      </div>
+    </div></div></div>`;
+}
+const cardPage = (page: number, total: number, cards: string[]) =>
+  `<div class="pager-summary">Showing ${cards.length} of 1188 runs &mdash;
+      Page ${page} of ${total}</div><div class="timeline">${cards.join("")}</div>`;
+
+describe("run cards (#3970)", () => {
+  const config = { kennelTag: "ph3-my", startTime: "16:00", columnMap: { hare: 9 } };
+  const url = "https://ph3.org/index.php?r=site/hareline";
+  const parse = (html: string) => parseYiiHarelinePage(cheerio.load(html), config, url);
+
+  it("reads a full card and ignores the table column map", () => {
+    const [event] = parse(cardPage(91, 92, [
+      card('Run #2516 <span class="upcoming-badge">Upcoming</span>', "26 Dec 2026", "Jeff Khoo", "Sungai Buaya", [
+        ["Occasion:", "Boxing Day Run"], ["Co-hare:", "Kool &amp; The Gang"], ["Comic:", "Bee Leng"],
+      ]),
+    ]));
+    expect(event).toEqual({
+      date: "2026-12-26", kennelTags: ["ph3-my"], runNumber: 2516, hares: "Jeff Khoo", location: "Sungai Buaya",
+      title: "Boxing Day Run", description: null, startTime: "16:00", sourceUrl: url,
+    });
+  });
+
+  it("leaves venue and title empty when the card has neither, and doesn't take them from other rows", () => {
+    const [event] = parse(cardPage(91, 92, [card("Run #2519", "16 Jan 2027", "John Castleman", "", [["Comic:", "Nick Morss"]])]));
+    expect(event).toMatchObject({ runNumber: 2519, location: undefined, title: undefined, description: null });
+  });
+
+  it("reads the last page from 'Page X of Y'", () => {
+    expect(discoverMaxYiiPage(cardPage(91, 92, []) + '<a href="?r=site&amp;page=91">91</a>')).toBe(92);
+  });
+});
+
+describe("YiiHarelineAdapter.fetch", () => {
+  const url = "https://ph3.org/index.php?r=site/hareline";
+  const source = { url, config: { kennelTag: "ph3-my", startTime: "16:00" }, scrapeDays: 90 } as unknown as Source;
+  const inDays = (n: number) =>
+    new Date(Date.now() + n * 86_400_000)
+      .toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
+      .replace("Sept", "Sep");
+  const serve = (pages: Record<string, string>) =>
+    vi.mocked(safeFetch).mockImplementation(async (u) => new Response(pages[String(u)] ?? "", { status: pages[String(u)] ? 200 : 404 }));
+
+  it("fetches the last pages by number when the base URL opens on another page", async () => {
+    const first = cardPage(1, 2, [card("Run #2515", inDays(-3), "A", "X")]);
+    const last = cardPage(2, 2, [card("Run #2516", inDays(4), "B", "Y")]);
+    serve({ [url]: last, [`${url}&page=1`]: first, [`${url}&page=2`]: last });
+    const result = await new YiiHarelineAdapter().fetch(source, { days: 90 });
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.runNumber)).toEqual([2515, 2516]);
+  });
+
+  it("reports an error when a page has no readable runs", async () => {
+    serve({ [url]: "<p>New look!</p>" });
+    const result = await new YiiHarelineAdapter().fetch(source, { days: 90 });
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual([expect.stringContaining("no readable runs")]);
+    expect(result.errorDetails?.parse).toHaveLength(1);
   });
 });
