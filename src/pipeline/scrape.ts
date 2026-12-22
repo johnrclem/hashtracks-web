@@ -16,7 +16,8 @@ import { analyzeHealth, persistAlerts, autoResolveCleared } from "./health";
 import { computeConfigHash } from "./config-hash";
 import { FREQ_INTERVALS } from "./schedule";
 import { attemptAiRecovery, isAiRecoveryAvailable } from "@/lib/ai/parse-recovery";
-import { validateSourceUrl } from "@/adapters/utils";
+import { MS_PER_DAY, validateSourceUrl } from "@/adapters/utils";
+import { CANONICAL_EVENT_WHERE } from "@/lib/event-filters";
 import { compileSilentSkipRules, matchSilentSkip } from "@/adapters/skip-rules";
 import { after } from "next/server";
 import { pingIndexNow } from "@/lib/indexnow";
@@ -192,6 +193,27 @@ async function resolveHeldKennelIds(heldEvents: readonly HeldEvent[], sourceId: 
   const tags = [...new Set(heldEvents.flatMap((h) => h.kennelTags))];
   const resolved = await resolveKennelTags(tags, sourceId);
   return resolved.flatMap((r) => (r.kennelId ? [r.kennelId] : []));
+}
+
+/**
+ * Whether the adapter's "no events is right" can be believed. A Facebook Page
+ * with a blank upcoming tab is quiet only if we list no upcoming run from it:
+ * reconcile skips an empty scrape, so a run that vanished would otherwise stay
+ * on with no alert (#3960). A day's margin leaves out a run being held today.
+ */
+async function isExpectedZero(source: { id: string; type: string }, scrapeResult: ScrapeResult): Promise<boolean> {
+  if (scrapeResult.diagnosticContext?.expectedZero !== true) return false;
+  if (source.type !== "FACEBOOK_HOSTED_EVENTS") return true;
+  const stillListed = await prisma.event.findFirst({
+    where: {
+      ...CANONICAL_EVENT_WHERE,
+      status: "CONFIRMED",
+      date: { gt: new Date(Date.now() + MS_PER_DAY) },
+      rawEvents: { some: { sourceId: source.id } },
+    },
+    select: { id: true },
+  });
+  return stillListed === null;
 }
 
 /** Build the diagnostic context record, including AI recovery metrics. */
@@ -729,7 +751,7 @@ export async function scrapeSource(
       upcomingListedKennels,
       // Adapter-declared expected-empty scrape (e.g. seasonal STATIC_SCHEDULE
       // off-season window) — suppresses the zero-event anomaly alert (#2557).
-      expectedZero: scrapeResult.diagnosticContext?.expectedZero === true,
+      expectedZero: await isExpectedZero(source, scrapeResult),
       ...regimeContext,
     });
 

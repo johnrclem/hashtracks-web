@@ -229,18 +229,31 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     const filteredCounts = parseResult.filtered;
 
     // Non-fatal block / coverage-gap signals (extracted to keep fetch() within
-    // the cognitive-complexity budget — see buildListingSignalErrors). The
-    // `useResidentialProxy` flag doubles as the "known datacenter-checkpoint-blocked
-    // Page" signal (#2589): its 0-event-but-envelope-present responses are treated
-    // as soft-blocks rather than genuine emptiness.
+    // the cognitive-complexity budget — see buildListingSignalErrors).
     const errors = buildListingSignalErrors(
       html,
       allEvents.length,
       filteredCounts,
       usedProxy,
       proxyError,
-      config.useResidentialProxy === true,
     );
+
+    // Blank: the tab rendered but holds no event node of any kind, not even a
+    // cancelled or filtered one. That is a quiet Page or a soft block. It is quiet
+    // if the past tab, asked the same way, does render events (#3960, #3965,
+    // #3969). The probe's events are not returned: see the GATE note below.
+    const blank =
+      allEvents.length === 0 && errors.length === 0 && Object.values(filteredCounts).every((n) => n === 0);
+    const probe =
+      config.includePastEvents && blank
+        ? (await fetchPastEvents(config, usedProxy)).diagnostic
+        : undefined;
+    const quietPage = (probe?.parsed ?? 0) > 0 && probe?.usedResidentialProxy === usedProxy;
+    // `useResidentialProxy` doubles as the "known datacenter-checkpoint-blocked
+    // Page" signal (#2589).
+    if (blank && config.useResidentialProxy === true && !quietPage) {
+      errors.push(softBlockError(html.length, usedProxy, proxyError));
+    }
 
     // Honor options.days via the shared `applyDateWindow` so diagnostic
     // counts stay consistent with other adapters. Returns a new result
@@ -258,6 +271,10 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
           parserFiltered: filteredCounts,
           usedResidentialProxy: usedProxy,
           ...(proxyError ? { proxyError } : {}),
+          ...(probe ? { quietPageProbe: probe } : {}),
+          // Health-check signal: no zero-event alert, unless we still list an
+          // upcoming run from this Page (`isExpectedZero` in scrape.ts).
+          ...(quietPage ? { expectedZero: true } : {}),
         },
       },
       days,
@@ -329,7 +346,6 @@ function buildListingSignalErrors(
   filteredCounts: Record<FbBagRejectReason, number>,
   usedProxy: boolean,
   proxyError: string | undefined,
-  knownBlocked: boolean,
 ): string[] {
   if (allEventsCount > 0) return [];
 
@@ -360,31 +376,31 @@ function buildListingSignalErrors(
     ];
   }
 
-  // Soft-block / shape-break (#2589): 0 events, SSR envelope PRESENT, and the
-  // parser collected ZERO candidate nodes of ANY kind. FB serves a "soft block"
-  // from datacenter/residential IPs — HTTP 200 + a valid envelope + ZERO Event
-  // nodes — that is byte-for-byte structurally identical to a genuinely-empty Page
-  // (prod evidence: both ~610–630 KB, envelope present, no distinguishing marker).
-  // Since no HTML signal separates them, only fail loud for Pages FLAGGED
-  // known-blocked (`useResidentialProxy: true`, documented as "Pages known to be
-  // checkpoint-blocked from datacenter IPs"). Non-flagged Pages keep SUCCESS-0 so a
-  // genuinely-empty Page never false-fails (#2589 acceptance criterion).
-  //
-  // Require zero rejected candidates too: if the parser rejected ANY bag
-  // (cancelled / no-title / invalid-time / missing-half — the coverage-gap
-  // admin-notice/placeholder reasons already returned above), the events
-  // collection DID render, so it is not a block — a page whose sole upcoming event
-  // is cancelled must keep SUCCESS-0 (Codex P2 / CodeRabbit). A true soft-block has
-  // no nodes at all. Emitting an error marks the scrape FAILED (reconcile is
-  // already skipped at 0 events) so a SCRAPE_FAILURE fires instead of a misleading
-  // "0 events" SUCCESS.
-  const anyCandidateFiltered = Object.values(filteredCounts).some((n) => n > 0);
-  if (knownBlocked && hasEnvelopeMarker && !anyCandidateFiltered) {
-    return [
-      `FB hosted_events page returned ${html.length} chars with the SSR envelope present but parser found 0 events and 0 candidate event nodes of any kind. This Page is flagged useResidentialProxy (known datacenter-checkpoint-blocked); a 0-event envelope-present response with no candidate nodes is a probable soft-block (200 + envelope + no Event nodes) or a GraphQL shape change, not a genuinely-empty Page. Treating as a fetch failure so the scrape is FAILED (reconcile already skipped at 0 events), not a false SUCCESS-0${proxyRetrySuffix(usedProxy, proxyError)}.`,
-    ];
-  }
   return [];
+}
+
+/**
+ * Soft-block / shape-break (#2589): 0 events, SSR envelope PRESENT, and the
+ * parser collected ZERO candidate nodes of ANY kind. FB serves a "soft block"
+ * from datacenter/residential IPs — HTTP 200 + a valid envelope + ZERO Event
+ * nodes — that is byte-for-byte structurally identical to a genuinely-empty Page
+ * (prod evidence: both ~610–630 KB, envelope present, no distinguishing marker).
+ * Since no HTML signal separates them, only fail loud for Pages FLAGGED
+ * known-blocked (`useResidentialProxy: true`, documented as "Pages known to be
+ * checkpoint-blocked from datacenter IPs"). Non-flagged Pages keep SUCCESS-0 so a
+ * genuinely-empty Page never false-fails (#2589 acceptance criterion).
+ *
+ * Require zero rejected candidates too: if the parser rejected ANY bag
+ * (cancelled / no-title / invalid-time / missing-half — the coverage-gap
+ * admin-notice/placeholder reasons already returned above), the events
+ * collection DID render, so it is not a block — a page whose sole upcoming event
+ * is cancelled must keep SUCCESS-0 (Codex P2 / CodeRabbit). A true soft-block has
+ * no nodes at all. Emitting an error marks the scrape FAILED (reconcile is
+ * already skipped at 0 events) so a SCRAPE_FAILURE fires instead of a misleading
+ * "0 events" SUCCESS.
+ */
+function softBlockError(chars: number, usedProxy: boolean, proxyError: string | undefined): string {
+  return `FB hosted_events page returned ${chars} chars with the SSR envelope present but parser found 0 events and 0 candidate event nodes of any kind. This Page is flagged useResidentialProxy (known datacenter-checkpoint-blocked); a 0-event envelope-present response with no candidate nodes is a probable soft-block (200 + envelope + no Event nodes) or a GraphQL shape change, not a genuinely-empty Page. Treating as a fetch failure so the scrape is FAILED (reconcile already skipped at 0 events), not a false SUCCESS-0${proxyRetrySuffix(usedProxy, proxyError)}.`;
 }
 
 /** Describe the proxy-retry outcome for the checkpoint error message. An
@@ -664,7 +680,7 @@ async function fetchFbListing(url: string, opts: { forceProxy: boolean }): Promi
 
 interface PastEventsResult {
   events: RawEventData[];
-  diagnostic?: Record<string, unknown>;
+  diagnostic: { url: string; parsed?: number; usedResidentialProxy?: boolean } & Record<string, unknown>;
 }
 
 /**
