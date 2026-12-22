@@ -14,6 +14,7 @@ import { buildUrlVariantCandidates } from "@/adapters/url-variants";
 import { toIsoDateString } from "@/lib/date";
 import { describeFetchError } from "./fetch-error";
 import { safeFetch } from "./safe-fetch";
+import { readCapped } from "./read-capped";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import type { ErrorDetails, ScrapeResult, RawEventData } from "./types";
 
@@ -692,6 +693,8 @@ export function chronoParseDate(
 export type FetchHTMLSuccess = {
   ok: true;
   html: string;
+  /** The page was longer than `maxBytes`; the rest was not read. */
+  truncated?: boolean;
   $: cheerio.CheerioAPI;
   structureHash: string;
   fetchDurationMs: number;
@@ -742,14 +745,16 @@ export function decodeHtmlBytes(
  * (e.g. bangkokhash.com) 403 the bot UA but allow a normal browser UA.
  * Pass `charsetAware: true` for non-UTF-8 pages: the body is decoded with the
  * charset its header / meta tag declares (see `decodeHtmlBytes`).
+ * Pass `maxBytes` for a page that may never end: the rest is not read, and the
+ * result says `truncated` (see `readCapped`).
  */
 export async function fetchHTMLPage(
   url: string,
-  options?: { useResidentialProxy?: boolean; userAgent?: string; charsetAware?: boolean },
+  options?: { useResidentialProxy?: boolean; userAgent?: string; charsetAware?: boolean; maxBytes?: number },
 ): Promise<FetchHTMLResult> {
   const fetchStart = Date.now();
   try {
-    const response = await safeFetch(url, {
+    let response = await safeFetch(url, {
       headers: {
         "User-Agent": options?.userAgent ?? "Mozilla/5.0 (compatible; HashTracks-Scraper)",
       },
@@ -762,11 +767,14 @@ export async function fetchHTMLPage(
       };
       return { ok: false, result: { events: [], errors: [message], errorDetails } };
     }
+    const capped = options?.maxBytes ? await readCapped(response, options.maxBytes) : undefined;
+    if (capped) response = new Response(capped.bytes, { headers: response.headers });
     const html = options?.charsetAware
       ? decodeHtmlBytes(new Uint8Array(await response.arrayBuffer()), response.headers.get("content-type"))
       : await response.text();
     return {
       ok: true,
+      ...(capped?.truncated ? { truncated: true } : {}),
       html,
       $: cheerio.load(html),
       structureHash: generateStructureHash(html),

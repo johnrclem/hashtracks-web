@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
+import type { AnyNode } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
-import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import type { PaginationOutcome, SourceAdapter, RawEventData, ScrapeResult } from "../types";
 import { applyDateWindow, fetchHTMLPage, isoDate, MONTHS, MS_PER_DAY } from "../utils";
 
 /**
@@ -23,6 +24,10 @@ import { applyDateWindow, fetchHTMLPage, isoDate, MONTHS, MS_PER_DAY } from "../
  * the month goes backwards. The printed weekday must match the computed date.
  *
  * The site serves HTTPS (the old chiangmaihhh.com was HTTP-only).
+ *
+ * After its last run the CSH3 page can print "Date Unknown" rows without end:
+ * 155 MB in 8 seconds for a window reaching late January 2027 (#3963). So the
+ * read is capped and parsing stops at the first such row.
  */
 
 /** harelineKey (Source.config) → the site's `hid` and the kennel it feeds. */
@@ -34,6 +39,10 @@ const HARELINE_PAGES: Record<string, { hid: string; kennelTag: string; defaultTi
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const DATE_CELL_RE = /^([A-Za-z]{3})\s+(\d{1,2})-([A-Za-z]{3})$/;
+/** A normal hareline page is about 11 KB. */
+const MAX_PAGE_BYTES = 200_000;
+/** A row for a run number with no date. They follow the last dated run. */
+const UNDATED_ROW = "Date Unknown";
 const NO_HARE_RE = /^(?:No\s+(?:Co-?)?Hare|Hare\s+Needed|TBA|TBD|\?+|-+)$/i;
 
 export interface ChiangMaiHarelineParse {
@@ -57,7 +66,11 @@ function hareCell(text: string): string | undefined {
  */
 export function parseChiangMaiHareline(
   html: string,
-  opts: { hid: string; kennelTag: string; sourceUrl: string; windowStart: string; defaultTime: string },
+  opts: {
+    hid: string; kennelTag: string; sourceUrl: string; windowStart: string; defaultTime: string;
+    /** The page was cut at MAX_PAGE_BYTES. */
+    truncated?: boolean;
+  },
 ): ChiangMaiHarelineParse {
   const $ = cheerio.load(html);
   const errors: string[] = [];
@@ -77,7 +90,18 @@ export function parseChiangMaiHareline(
   let year = Number.parseInt(opts.windowStart.slice(0, 4), 10);
   let prevMonth = Number.parseInt(opts.windowStart.slice(5, 7), 10);
   const events: RawEventData[] = [];
-  const rows = table.find("tr").slice(1);
+  let rows = table.find("tr").slice(1);
+  const dateCell = (tr: AnyNode) => $(tr).find("td").first().text().trim();
+  const firstUndated = rows.toArray().findIndex((tr) => dateCell(tr) === UNDATED_ROW);
+  if (firstUndated !== -1) {
+    // Without this error, reconcile could cancel a run listed below the gap.
+    if (rows.toArray().slice(firstUndated).some((tr) => DATE_CELL_RE.test(dateCell(tr)))) {
+      errors.push(`ChiangMai hid=${opts.hid}: a dated run follows a "${UNDATED_ROW}" row`);
+    }
+    rows = rows.slice(0, firstUndated);
+  } else if (opts.truncated) {
+    errors.push(`ChiangMai hid=${opts.hid}: page is over ${MAX_PAGE_BYTES} bytes and was cut inside its run list`);
+  }
 
   rows.each((i, tr) => {
     const cells = $(tr).find("td").map((_, td) => $(td).text()).get();
@@ -153,7 +177,7 @@ export class ChiangMaiHHHAdapter implements SourceAdapter {
     url.searchParams.set("date1", windowStart);
     url.searchParams.set("date2", windowEnd);
 
-    const page = await fetchHTMLPage(url.toString());
+    const page = await fetchHTMLPage(url.toString(), { maxBytes: MAX_PAGE_BYTES });
     if (!page.ok) return page.result;
 
     const { events, errors, rowsFound } = parseChiangMaiHareline(page.html, {
@@ -162,17 +186,27 @@ export class ChiangMaiHHHAdapter implements SourceAdapter {
       sourceUrl: source.url,
       windowStart,
       defaultTime: pageConfig.defaultTime,
+      truncated: page.truncated,
     });
     if (events.length === 0 && errors.length === 0) {
       errors.push(`ChiangMai ${harelineKey}: zero events parsed from hareline`);
     }
+    // The looping page also leaves out runs it listed before, so a run missing
+    // from it isn't cancelled: a stop reason keeps reconcile off this scrape.
+    const pagination: PaginationOutcome = {
+      kennelPageFetchErrors: 0,
+      kennelPagesStopReason: page.truncated ? "hareline page never ends; read only its dated runs" : null,
+    };
 
     return applyDateWindow(
       {
         events,
         errors,
-        structureHash: page.structureHash,
+        // Where a cut page ends is chance, so its structure isn't comparable.
+        structureHash: page.truncated ? undefined : page.structureHash,
+        pagination,
         diagnosticContext: {
+          ...pagination,
           fetchMethod: "fetchHTMLPage",
           harelineKey,
           windowStart,
