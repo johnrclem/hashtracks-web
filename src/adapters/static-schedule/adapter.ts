@@ -305,6 +305,22 @@ function windowOverlapsAnyMonth(windowStart: Date, windowEnd: Date, months: numb
   return false;
 }
 
+/**
+ * True when a seasonal rule is out of season today and the window only clips
+ * the edge of a season month, past that month's last occurrence (or before its
+ * first): from late September, a 90-day lookback still touches September but not
+ * its 1st Sunday (#3962). The full months must hold an occurrence, so a rule
+ * that never yields a date is still reported.
+ */
+function clipsSeasonEdge(rule: ParsedRRule, window: ScrapeWindow, anchorDate: string | undefined): boolean {
+  const { start, end, days } = window;
+  const today = new Date(start.getTime() + days * 86_400_000);
+  if (rule.byMonth?.includes(today.getUTCMonth() + 1)) return false;
+  const firstDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1, 12));
+  const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0, 12));
+  return generateOccurrences(rule, firstDay, lastDay, anchorDate).length > 0;
+}
+
 /** Format a UTC date as YYYY-MM-DD. */
 function formatDateUTC(d: Date): string {
   const y = d.getUTCFullYear();
@@ -415,7 +431,7 @@ export class StaticScheduleAdapter implements SourceAdapter {
           forwardWindowDays: window.forwardDays,
           windowStart: window.start.toISOString(),
           windowEnd: window.end.toISOString(),
-          note: "off-season: window does not overlap any BYMONTH month",
+          note: "off-season: no BYMONTH occurrence falls in the window",
           // Health-check signal: this empty scrape is expected (seasonal dormancy),
           // so the zero-event anomaly alert is suppressed (#2557).
           expectedZero: true,
@@ -600,7 +616,7 @@ function computeRruleOccurrences(
   // Off-season for a seasonal rule is expected, not a misconfiguration.
   const seasonalOffSeason =
     rule.byMonth !== undefined && rule.byMonth.length > 0 &&
-    !windowOverlapsAnyMonth(window.start, window.end, rule.byMonth);
+    (!windowOverlapsAnyMonth(window.start, window.end, rule.byMonth) || clipsSeasonEdge(rule, window, anchorDate));
   if (seasonalOffSeason) return { kind: "off-season", diagnostic };
   return {
     kind: "error",
