@@ -269,7 +269,8 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
           usedResidentialProxy: usedProxy,
           ...(proxyError ? { proxyError } : {}),
           ...(probe ? { quietPageProbe: probe } : {}),
-          // Health-check signal: 0 events is the truth here, so no zero-event alert.
+          // Health-check signal: no zero-event alert, unless we still list an
+          // upcoming run from this Page (`isExpectedZero` in scrape.ts).
           ...(quietPage ? { expectedZero: true } : {}),
         },
       },
