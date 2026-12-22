@@ -43,7 +43,7 @@ const LOCATION_HEADING_RE = /^(?:📍\s*)?Start(?:ing)?(?: Location| Point)?:?\s
  * Only with the pin, so a prose line that happens to begin "Start at …" never
  * counts as a label.
  */
-const PIN_START_AT_RE = /^📍\s*Start(?:ing)? at(?:\s+(\S.*))?$/i;
+const PIN_START_AT_RE = /^📍\s*Start(?:ing)? at(?:\s|$)(.*)/i;
 
 /**
  * Conservative prose-location fallback (#1982). Recent posts bury the meeting
@@ -129,14 +129,13 @@ export function brasiliaBodyText(html: string): string {
  */
 function parseLocation(body: string): string | undefined {
   const lines = nonEmptyLines(body);
-  for (let i = 0; i < lines.length; i++) {
-    const pinStartAt = PIN_START_AT_RE.exec(lines[i]);
-    if (pinStartAt) return cleanVenue(pinStartAt[1] ?? lines[i + 1] ?? "");
-    const inline = LOCATION_INLINE_RE.exec(lines[i]);
+  for (const [i, line] of lines.entries()) {
+    const nextLine = lines.at(i + 1);
+    const pinStartAt = PIN_START_AT_RE.exec(line);
+    if (pinStartAt) return cleanVenue(pinStartAt[1] || (nextLine ?? ""));
+    const inline = LOCATION_INLINE_RE.exec(line);
     if (inline) return cleanVenue(inline[1]);
-    if (LOCATION_HEADING_RE.test(lines[i]) && i + 1 < lines.length) {
-      return cleanVenue(lines[i + 1]);
-    }
+    if (nextLine !== undefined && LOCATION_HEADING_RE.test(line)) return cleanVenue(nextLine);
   }
   const prose = PROSE_LOCATION_RE.exec(body);
   if (prose) return cleanVenue(prose[1]);
@@ -207,12 +206,12 @@ function quoteCount(text: string): number {
 function joinWrappedHeading(lines: string[]): string {
   const firstLine = lines[0] ?? "";
   let heading = firstLine;
-  for (let i = 1; i < Math.min(lines.length, MAX_HEADING_LINES); i++) {
+  for (const line of lines.slice(1, MAX_HEADING_LINES)) {
     const quotes = quoteCount(heading);
     const unclosed = quotes % 2 === 1;
-    const themeOnNextLine = quotes === 0 && /^["“”]/.test(lines[i]);
+    const themeOnNextLine = quotes === 0 && /^["“”]/.test(line);
     if (!unclosed && !themeOnNextLine) break;
-    heading = `${heading} ${lines[i]}`;
+    heading = `${heading} ${line}`;
   }
   // Only a join that closes the quote is a wrapped heading; a heading whose
   // closing quote is simply missing keeps its own line, not the date line after it.
