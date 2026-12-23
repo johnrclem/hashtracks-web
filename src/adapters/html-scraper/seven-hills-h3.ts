@@ -16,7 +16,7 @@ import {
   normalizeCostSigil,
 } from "../utils";
 import { parseShiggy } from "../trail-metrics";
-import { PHONE_NUMBER_RE } from "@/pipeline/audit-checks";
+import { HARE_PII_RES } from "../hare-pii";
 
 /**
  * Seven Hills Hash House Harriers (7H4) Google Sites adapter.
@@ -93,17 +93,12 @@ const BLOCK_END_RE = /[Hh][Aa][Rr][Ee]\s+[Ll][Ii][Nn][Ee]\s?[Uu][Pp]|ON-ON\b|Goo
 const DESCRIPTION_MAX_LENGTH = 600;
 /** A longer "Cost:" value has run on into the page. */
 const COST_MAX_LENGTH = 60;
-/** The page is public; neither is republished. */
-const PHONE_GLOBAL_RE = new RegExp(PHONE_NUMBER_RE.source, "g"); // NOSONAR nosemgrep
-const EMAIL_GLOBAL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-
 /** A field value without what follows the trail block, contact details or emoji. */
 function publishable(value: string): string {
-  return value
-    .split(BLOCK_END_RE)[0]
-    .replace(PHONE_GLOBAL_RE, "")
-    .replace(EMAIL_GLOBAL_RE, "")
-    .replaceAll(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
+  // The page is public: no phone number or email address is republished.
+  const block = value.split(BLOCK_END_RE)[0];
+  return HARE_PII_RES.reduce((text, re) => text.replace(re, ""), block)
+    .replaceAll(/[\p{Extended_Pictographic}\u200D\uFE0F]/gu, "")
     .replaceAll(/\s+/g, " ")
     .trim();
 }
