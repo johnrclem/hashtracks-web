@@ -3399,3 +3399,8 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - Source typos seen: a run number of 6121 for #612, a placeholder #457 on 2012-06-28 for both DUHHH and Fort Worth, #6969 on a three-day campout. Hash-cash text on event pages often carries an email or PayPal link; strip it and phone numbers in descriptions before freezing. Strip online-meeting details too (SonarCloud fails the PR on `pwd=`).
 - Runs that did not happen stay on the calendar: "CANCELLED", "SUSPENDED" or "ON HOLD" in the title, the hares or the description, or a page with nothing but a date. Leave them out of a frozen history: the backfill runner stores every row as a confirmed run.
 - The top-level `hashtracks.xyz/sitemap.xml` is now a sitemap index; kennel slugs are in `sitemap-kennels.xml` (536 slugs on 2026-12-20).
+
+## Hand-edited runsheets with history in comments (ch4.dk, 2026-12-23)
+- Old rows can survive as commented-out markup, sometimes with the tag itself inside the comment (`<!--- tr align="center">`). Split on that form as well as `<tr>`, or most years are missed.
+- The declared charset can be wrong for parts of the page. Decode UTF-8 first with a cp1252 fallback, then check for `\ufffd`.
+- `robots.txt` on `ebh3.com` and `sfh3.com` disallows `/runs` paths. Whether backfills may read them is an open owner question (run log, 2026-12-23, #3467).
