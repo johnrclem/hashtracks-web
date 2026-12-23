@@ -27,7 +27,7 @@ import type {
   ParseError,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { fetchHTMLPage, buildDateWindow } from "../utils";
+import { fetchHTMLPage, buildDateWindow, parse12HourTime } from "../utils";
 
 // ── Constants ──
 
@@ -47,8 +47,20 @@ const HASH_TITLE_RE = /Hash\s+\d{3,4}:?[ \t]+\d{2}\.\d{2}\.\d{2}[ \t]+([^\n]+)/i
 /** Match European date: DD.MM.YY */
 const DATE_RE = /(\d{2})\.(\d{2})\.(\d{2})/;
 
-/** Match hare line */
-const HARE_RE = /^Hare:\s*(.+)/im;
+/** Match the hare line; a blank one must not take the next line. */
+const HARE_RE = /^Hares?:[^\S\n]*(.*)/im;
+
+/** Phone numbers hares type beside their names: Belgian "0…" or international "+…". */
+const PHONE_RE = /(?:\+|\b0)\d(?:[\s./-]*\d){6,12}/g;
+
+/** "at 5pm" / "at 11.30am" in a block's header. */
+const AT_TIME_RE = /\bat\s+(\d{1,2})(?:[.:h](\d{2}))?\s*([ap]m)\b/i;
+/** "start 17.00" in a block's header. */
+const START_TIME_RE = /\bstart\s+(?:at\s+)?(\d{1,2})[.:h](\d{2})\b/i;
+/** "17.00 start" in a block's header. */
+const TIME_START_RE = /\b(\d{1,2})[.:h](\d{2})\s+start\b/i;
+/** A start-time note typed after the hare names: "Ed - Night Hash 17.00 start". */
+const HARE_TIME_NOTE_RE = /\s[-–—]\s*(?:night\s+hash\b.*|start\b.*|\d{1,2}[.:h]\d{2}\s+start\b.*)$/i;
 
 /** Match start/après location (both è and e variants) */
 const LOCATION_RE = /^Start\s+(?:&|and)\s+apr[èe]s:\s*(.+)/im;
@@ -89,6 +101,27 @@ export function parseEuropeanDate(text: string): string | null {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** The start time typed in a block's header, as "HH:MM". */
+function parseHeaderTime(header: string): string | undefined {
+  const at = AT_TIME_RE.exec(header);
+  if (at) return parse12HourTime(`${at[1]}:${at[2] ?? "00"} ${at[3]}`);
+  const start = START_TIME_RE.exec(header) ?? TIME_START_RE.exec(header);
+  if (!start || Number(start[1]) > 23 || Number(start[2]) > 59) return undefined;
+  return `${start[1].padStart(2, "0")}:${start[2]}`;
+}
+
+/** Hare names without the phone numbers or start-time note typed beside them. */
+function cleanHares(raw: string): string | undefined {
+  const names = raw
+    .replace(PHONE_RE, "")
+    .replace(HARE_TIME_NOTE_RE, "")
+    .replaceAll(/\(\s*\)/g, "")
+    .replaceAll(/:(?=\s*(?:and\b|&|,|$))/g, "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  return names || undefined;
+}
+
 /**
  * Parse a single event block (text between underscore dividers) into RawEventData.
  * Returns null if the block doesn't contain a valid Hash number + date.
@@ -108,11 +141,11 @@ export function parseEventBlock(
 
   // Extract hare(s)
   const hareMatch = HARE_RE.exec(text);
-  const hares = hareMatch ? hareMatch[1].trim() : undefined;
+  const hares = hareMatch ? cleanHares(hareMatch[1]) : undefined;
 
   // Extract event name from the first line (after date): "Hash 2341: 11.04.26 Wood Anemone Hash"
   const titleMatch = HASH_TITLE_RE.exec(text);
-  const eventName = titleMatch ? titleMatch[1].trim() : undefined;
+  const eventName = titleMatch ? titleMatch[1].replace(AT_TIME_RE, "").trim() : undefined;
 
   // Extract location — strip trailing ": lat, lng" GPS coordinates that
   // leave a dangling colon on the place name (e.g. "Kortenberg: 50.868, 4.562")
@@ -132,6 +165,10 @@ export function parseEventBlock(
     if (cleaned.length > 0) description = cleaned;
   }
 
+  // The header ends at the location line, so prose times are never read.
+  const headerEnd = locMatch?.index ?? (hareMatch ? hareMatch.index + hareMatch[0].length : text.indexOf("\n"));
+  const header = headerEnd < 0 ? text : text.slice(0, headerEnd);
+
   const title = eventName
     ? `BruH3 #${runNumber} — ${eventName}`
     : `BruH3 #${runNumber}`;
@@ -144,7 +181,7 @@ export function parseEventBlock(
     hares,
     location,
     description,
-    startTime: DEFAULT_START_TIME,
+    startTime: parseHeaderTime(header) ?? DEFAULT_START_TIME,
     sourceUrl,
   };
 }
