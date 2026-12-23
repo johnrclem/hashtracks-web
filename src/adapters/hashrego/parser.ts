@@ -829,12 +829,15 @@ function extractAddressFromDescription(text: string): { labeled?: string; loose?
   // "Where" heading so multi-address descriptions (e.g. a Parking block +
   // the actual start location — #806) don't pick the wrong one.
   const labelMatch = LOCATION_LABEL_RE.exec(text);
+  let later: string | undefined;
   if (labelMatch) {
     const afterLabel = text.slice(labelMatch.index + labelMatch[0].length);
-    const labeledAddr = ADDRESS_RE.exec(afterLabel);
-    if (labeledAddr) return { labeled: labeledAddr[1].trim() };
+    // Labelled means in the label's own paragraph (#3938).
+    const labeled = ADDRESS_RE.exec(afterLabel.split(/\n\s*\n/)[0]);
+    if (labeled) return { labeled: labeled[1].trim() };
+    later = ADDRESS_RE.exec(afterLabel)?.[1].trim();
   }
-  return { loose: ADDRESS_RE.exec(text)?.[1].trim() };
+  return { loose: later ?? ADDRESS_RE.exec(text)?.[1].trim() };
 }
 
 /** Generate all YYYY-MM-DD date strings in a range (inclusive). */
