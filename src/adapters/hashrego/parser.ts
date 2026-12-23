@@ -297,7 +297,12 @@ export function parseEventDetail(
   // Placeholders ("Start Location TBA") drop out so a real value, or another
   // source's, wins (plan section 5.6, PR A).
   const location = cleanHashRegoLocation(descLocation) || cleanHashRegoLocation(domLocation.venue);
-  const locationAddress = cleanHashRegoLocation(descAddress) || cleanHashRegoLocation(domLocation.address);
+  // An address the description labels wins, then the start block's. One found
+  // loose in the text may belong to another stop of the weekend (#3938).
+  const locationAddress =
+    cleanHashRegoLocation(descAddress.labeled) ||
+    cleanHashRegoLocation(domLocation.address) ||
+    cleanHashRegoLocation(descAddress.loose);
   const locationUrl = descLocationUrl || domLocation.mapsUrl;
 
   // Per-day `Schedule of Events` tabs from the page body (#875). Empty for the
@@ -809,14 +814,14 @@ function extractLocationFromDescription(text: string): string | undefined {
  *  after it. Gated by a leading street number and a trailing `STATE ZIP`
  *  pair — the street-suffix whitelist was a loose heuristic that both
  *  SonarCloud (S5843 complexity) and Codacy (non-literal RegExp) rejected. */
-const ADDRESS_RE = /(\d+\s+[\w\s.,]+?\s+[A-Z]{2}\s*\d{5})/i;
+const ADDRESS_RE = /((?<![\d:])\d+\s+[\w\s.,]+?\s+[A-Z]{2}\s*\d{5})/i;
 // Line-bound label so we don't match "Parking Location:" mid-prose, but
 // allows the address on the same line after the colon (inline) OR on the
 // next line. Strip the `[\r\n]`-required version missed `Location: 123 Main`.
 const LOCATION_LABEL_RE =
   /(?:^|[\r\n])\s*(?:Location\s+of\s+event|On-?On|Location|Where|Start\s+Location)\s*:?\s*/i;
 
-function extractAddressFromDescription(text: string): string | undefined {
+function extractAddressFromDescription(text: string): { labeled?: string; loose?: string } {
   // Prefer the address under a "Location of event" / "Location" / "On-On" /
   // "Where" heading so multi-address descriptions (e.g. a Parking block +
   // the actual start location — #806) don't pick the wrong one.
@@ -824,10 +829,9 @@ function extractAddressFromDescription(text: string): string | undefined {
   if (labelMatch) {
     const afterLabel = text.slice(labelMatch.index + labelMatch[0].length);
     const labeledAddr = ADDRESS_RE.exec(afterLabel);
-    if (labeledAddr) return labeledAddr[1].trim();
+    if (labeledAddr) return { labeled: labeledAddr[1].trim() };
   }
-  const addressMatch = ADDRESS_RE.exec(text);
-  return addressMatch ? addressMatch[1].trim() : undefined;
+  return { loose: ADDRESS_RE.exec(text)?.[1].trim() };
 }
 
 /** Generate all YYYY-MM-DD date strings in a range (inclusive). */

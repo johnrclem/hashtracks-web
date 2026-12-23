@@ -319,3 +319,28 @@ describe("start location under a label (#3554)", () => {
     expect(rawEvents({ location: tba })[0].location).toBeUndefined();
   });
 });
+
+describe("start address against the description's other addresses (#3938)", () => {
+  // Live "4th Anal Barbie Crawl" page: the Friday venue is in the itinerary.
+  const ogDescription =
+    "ITINERARY !!!\n\nFriday 1/15 - 7:30 pm Karaoke at Harry the Hats, 351 Lake Arrowhead Rd, Myrtle Beach, SC 29572\n\nSaturday 1/16";
+  const block = (address: string) => `<div class="col-sm-6 location"><h4><strong>Start Location Details</strong></h4>
+    <div class="tab-content"><div class="tab-pane active" id="location"><p>Kroger parking lot off Lake Arrowhead RD</p>${address}</div></div></div>`;
+
+  it("takes the address from the start location block", () => {
+    const location = block(
+      `<p><a href="//maps.google.com/maps?q=Kroger, 9610 North Kings Highway, Myrtle Beach SC 29572">Kroger, 9610 North Kings Highway, Myrtle Beach SC 29572</a></p>`,
+    );
+    const entry = indexEntry();
+    expect(parseEventDetail(page({ ogDescription, location }), entry.slug, entry)).toMatchObject({
+      location: "Kroger parking lot off Lake Arrowhead RD",
+      locationAddress: "Kroger, 9610 North Kings Highway, Myrtle Beach SC 29572",
+    });
+  });
+
+  it("never starts an address inside a time of day", () => {
+    const entry = indexEntry();
+    const parsed = parseEventDetail(page({ ogDescription, location: block("") }), entry.slug, entry);
+    expect(parsed.locationAddress).toBe("351 Lake Arrowhead Rd, Myrtle Beach, SC 29572");
+  });
+});
