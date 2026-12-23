@@ -128,14 +128,18 @@ interface GatrBodyFields {
 }
 
 /** A time that names am/pm, with or without minutes: "5:15pm", "4pm". */
-const CLOCK_RE = /\b(\d{1,2}):?(\d{0,3})\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
+const CLOCK_RE = /\b(\d{1,2})[:.]?(\d{0,3})\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
 /** What sits before the "6pm" of a "4-6pm" range. */
 const RANGE_START_RE = /\b\d{1,2}\s?(?:[-–—]|to)\s?$/;
+/** The same when both ends carry minutes: "4:00 - 6:00pm". */
+const TIMED_RANGE_START_RE = /\d[:.]\d{2}\s?(?:[-–—]|to)\s?$/;
 
 function parseClockTime(text: string): string | undefined {
   const m = CLOCK_RE.exec(text);
-  // A bare-hour range names only its end time with am/pm: no start time.
-  if (!m || (!m[2] && RANGE_START_RE.test(text.slice(0, m.index)))) return undefined;
+  // A range that names am/pm only on its end time gives no start time.
+  if (!m) return undefined;
+  const rangeStart = m[2] ? TIMED_RANGE_START_RE : RANGE_START_RE;
+  if (rangeStart.test(text.slice(0, m.index))) return undefined;
   return parse12HourTime(`${m[1]}:${m[2] || "00"} ${m[3]}`);
 }
 

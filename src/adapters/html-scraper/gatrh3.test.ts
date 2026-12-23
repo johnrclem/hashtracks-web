@@ -301,6 +301,21 @@ describe("parseGatrBody, drifted lines", () => {
     expect(parseGatrBody(bodyHtml(`When: May 30, 2026, ${range}`), "2026-05-25T21:25:27").startTime).toBeUndefined();
   });
 
+  it.each([
+    ["7.30pm", "19:30"],
+    ["5.15pm", "17:15"],
+  ])("reads a time written with a dot, '%s'", (time, expected) => {
+    expect(parseGatrBody(bodyHtml(`When: May 30, 2026, at ${time}`), "2026-05-25T21:25:27").startTime).toBe(expected);
+  });
+
+  it.each(["4:00 - 6:00pm", "4.00-6pm"])("never takes the end of the range '%s'", (range) => {
+    expect(parse(`Show: ${range}`).startTime).toBeUndefined();
+  });
+
+  it("reads a timed start after a dash that follows the date", () => {
+    expect(parseGatrBody(bodyHtml("When: May 30 - 6:00pm"), "2026-05-25T21:25:27").startTime).toBe("18:00");
+  });
+
   it("never takes the Go time for a Show time with no am/pm", () => {
     expect(parse("Show: 5:30, Go: 6:00pm").startTime).toBeUndefined();
   });
