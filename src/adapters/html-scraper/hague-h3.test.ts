@@ -1,27 +1,20 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import * as cheerio from "cheerio";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Source } from "@/generated/prisma/client";
 import {
-  parseEventBlock,
-  extractTextBlocks,
-  extractEvents,
+  parseNotes,
+  parseJsonRun,
   HagueH3Adapter,
 } from "./hague-h3";
 
-// Mock safeFetch (used by fetchHTMLPage)
 vi.mock("@/adapters/safe-fetch", () => ({
   safeFetch: vi.fn(),
-}));
-
-// Mock structure-hash
-vi.mock("@/pipeline/structure-hash", () => ({
-  generateStructureHash: vi.fn(() => "mock-hash-hague"),
 }));
 
 const { safeFetch } = await import("@/adapters/safe-fetch");
 const mockedSafeFetch = vi.mocked(safeFetch);
 
-const SOURCE_URL = "https://haguehash.nl/";
+const SOURCE_URL =
+  "https://haguehash-runs.jeffrey-r-evers.chatgpt.site/public-runs.json";
 
 function makeSource(overrides?: Partial<Source>): Source {
   return {
@@ -43,299 +36,132 @@ function makeSource(overrides?: Partial<Source>): Source {
   } as Source;
 }
 
-// ── Unit tests: parseEventBlock ──
-
-describe("parseEventBlock", () => {
-  // Freeze the clock at the fixtures' era so the windowed/year-inferred assertions never age out (#2066).
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-03-01T12:00:00Z"));
+describe("parseNotes", () => {
+  it("extracts on-after, cost, and description", () => {
+    const notes =
+      "The On On is at our place Den Burghstraat 9\nCost: non-members EUR 7.00\nInquiries? Contact: test@test.com";
+    const result = parseNotes(notes);
+    expect(result.onAfter).toBe("our place Den Burghstraat 9");
+    expect(result.cost).toBe("non-members EUR 7.00");
+    expect(result.description).toBeUndefined();
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
+  it("handles On After variant", () => {
+    const notes = "On After at The White Horse pub\nBring warm clothes";
+    const result = parseNotes(notes);
+    expect(result.onAfter).toBe("The White Horse pub");
+    expect(result.description).toBe("Bring warm clothes");
   });
 
-  it("parses a standard event block", () => {
-    const text = `Run 2412
-When: Sunday, March 29
-Time: 14:00 hr
-Where: Parallelweg crossing Houtrustweg by Sportcity, The Hague
-Hares: Balls on a Dyke
-Cost: non-members EUR 7.00 for a single run (includes beer and snacks)`;
+  it("handles On Inn variant", () => {
+    const notes = "On Inn is at The White Horse";
+    const result = parseNotes(notes);
+    expect(result.onAfter).toBe("The White Horse");
+  });
 
-    const event = parseEventBlock(text, SOURCE_URL);
+  it("returns empty for undefined/empty notes", () => {
+    expect(parseNotes(undefined)).toEqual({});
+    expect(parseNotes("")).toEqual({});
+    expect(parseNotes("  ")).toEqual({});
+  });
+
+  it("preserves lines that are not labeled", () => {
+    const notes = "Bring a torch!\nWear red";
+    const result = parseNotes(notes);
+    expect(result.description).toBe("Bring a torch!\nWear red");
+    expect(result.onAfter).toBeUndefined();
+    expect(result.cost).toBeUndefined();
+  });
+});
+
+describe("parseJsonRun", () => {
+  it("parses a complete run", () => {
+    const run = {
+      day: "2026-12-27",
+      time: "14:00",
+      num: "2452",
+      title: "Bye Bye 2026 Run",
+      hare: "DownDown/MyLady",
+      place: "Fonteynenburghlaan, Voorburg",
+      map: "https://maps.app.goo.gl/8oQy1PXMPv6wD3Di6",
+      notes:
+        "The On On is at our place Den Burghstraat 9\nCost: non-members EUR 7.00",
+      archived: false,
+      deleted: false,
+      id: "2026-12-27",
+    };
+    const event = parseJsonRun(run, SOURCE_URL);
     expect(event).not.toBeNull();
-    expect(event!.date).toBe("2026-03-29");
-    expect(event!.runNumber).toBe(2412);
-    expect(event!.hares).toBe("Balls on a Dyke");
+    expect(event!.date).toBe("2026-12-27");
     expect(event!.startTime).toBe("14:00");
-    expect(event!.location).toBe("Parallelweg crossing Houtrustweg by Sportcity, The Hague");
-    expect(event!.kennelTags[0]).toBe("hagueh3");
-    expect(event!.title).toBe("Hague H3 #2412");
-  });
-
-  it("parses event with parenthetical suffix in run number", () => {
-    const text = `Run 2411 (50+% run)
-When: Sunday, March 22
-Time: 14:00 hr
-Where: Station Voorburg under the viaduct
-Hare: XL`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.runNumber).toBe(2411);
-    // Schedule-modifier parentheticals (e.g. "50+% run") are surfaced as
-    // titles alongside theme parentheticals — every Hague H3 parenthetical
-    // is user-meaningful and beats the bare "Hague H3 #NNNN" placeholder.
-    expect(event!.title).toBe("Hague H3 #2411 — 50+% run");
-    expect(event!.hares).toBe("XL");
-  });
-
-  it("parses non-standard time with dot separator", () => {
-    const text = `Run 2410 (10.45 St Patrick's Day Run)
-When: Sunday, March 15
-Time: 10.45 hr (Different From Normal)
-Where: Stuyvesantplein Link
-Hares: RD aka Lazy`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.startTime).toBe("10:45");
-    expect(event!.location).toBe("Stuyvesantplein");
-  });
-
-  it("strips trailing Link from location", () => {
-    const text = `Run 2409
-When: Sunday, March 8
-Time: 14:00 hr
-Where: Rotterdamseweg near Vliet canal Link
-Hares: DW`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.location).toBe("Rotterdamseweg near Vliet canal");
-  });
-
-  it("strips trailing parenthesized (Link) anchor while keeping interior parens (#1729)", () => {
-    const text = `Run 2410
-When: Sunday, March 15
-Time: 14:00 hr
-Where: Parking Elsenburgerbos (Lange Kleiweg), Rijswijk (Link)
-Hares: DW`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.location).toBe(
-      "Parking Elsenburgerbos (Lange Kleiweg), Rijswijk",
+    expect(event!.runNumber).toBe(2452);
+    expect(event!.title).toBe("Hague H3 #2452 — Bye Bye 2026 Run");
+    expect(event!.hares).toBe("DownDown/MyLady");
+    expect(event!.location).toBe("Fonteynenburghlaan, Voorburg");
+    expect(event!.locationUrl).toBe(
+      "https://maps.app.goo.gl/8oQy1PXMPv6wD3Di6",
     );
+    expect(event!.onAfter).toBe("our place Den Burghstraat 9");
+    expect(event!.cost).toBe("non-members EUR 7.00");
+    expect(event!.kennelTags[0]).toBe("hagueh3");
   });
 
-  it("parses Hare(s) variant", () => {
-    const text = `Run 2406 (Layer takes requests run)
-When: Sunday Februari 22th
-Hare(s): Layer (and maybe our hashflash FaD)
-Time: 14:00 hr
-Where: Wijndaelerweg by the entrance golf course Ockenburgh`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.hares).toBe("Layer (and maybe our hashflash FaD)");
+  it("skips deleted runs", () => {
+    const run = { day: "2026-12-27", deleted: true, num: "2452" };
+    expect(parseJsonRun(run, SOURCE_URL)).toBeNull();
   });
 
-  it("parses event with title before run number", () => {
-    const text = `Windmill Poker Run
-When: Sunday February 15th
-Hare: Ironic Maiden
-Time: 14:00 hr
-Where: Zwembad Hillegersberg`;
+  it("skips runs without a valid date", () => {
+    expect(parseJsonRun({ num: "2452" }, SOURCE_URL)).toBeNull();
+    expect(parseJsonRun({ day: "invalid" }, SOURCE_URL)).toBeNull();
+  });
 
-    const event = parseEventBlock(text, SOURCE_URL);
+  it("handles missing optional fields", () => {
+    const run = { day: "2026-12-27" };
+    const event = parseJsonRun(run, SOURCE_URL);
     expect(event).not.toBeNull();
-    expect(event!.title).toBe("Hague H3 — Windmill Poker Run");
+    expect(event!.title).toBe("Hague H3");
     expect(event!.runNumber).toBeUndefined();
-    expect(event!.hares).toBe("Ironic Maiden");
-    expect(event!.location).toBe("Zwembad Hillegersberg");
+    expect(event!.hares).toBeUndefined();
+    expect(event!.location).toBeUndefined();
+    expect(event!.startTime).toBeUndefined();
   });
 
-  it("returns null if no When: line present", () => {
-    const text = `Run 2412
-No date info here
-Where: Some place`;
-
-    expect(parseEventBlock(text, SOURCE_URL)).toBeNull();
+  it("builds title with run number only", () => {
+    const run = { day: "2026-12-27", num: "2452" };
+    const event = parseJsonRun(run, SOURCE_URL);
+    expect(event!.title).toBe("Hague H3 #2452");
   });
 
-  it("extracts the colon run number and the theme line after it (#1888)", () => {
-    // Verbatim from live haguehash.nl (Run #2423): the site uses the "Run:"
-    // colon form and puts the theme on its own line after the run number.
-    const text = `Run: 2423
-Rotte Dam Loop 10k
-When: Wednesday, June 3
-Time: 19:00 hr
-Where: Zwembad Hillegersberg, Rotterdam
-Link
-Hare: Ironic Maiden
-Cost: non-members EUR 7.00 for a single run (includes beer and snacks)
-Inquiries?
-Contact: mismanagement@haguehash.nl`;
+  it("builds title with event name only", () => {
+    const run = { day: "2026-12-27", title: "Special Event" };
+    const event = parseJsonRun(run, SOURCE_URL);
+    expect(event!.title).toBe("Hague H3 — Special Event");
+  });
 
-    const event = parseEventBlock(text, SOURCE_URL);
+  it("validates time format", () => {
+    expect(parseJsonRun({ day: "2026-12-27", time: "14:00" }, SOURCE_URL)!.startTime).toBe("14:00");
+    expect(parseJsonRun({ day: "2026-12-27", time: "9:30" }, SOURCE_URL)!.startTime).toBe("09:30");
+    expect(parseJsonRun({ day: "2026-12-27", time: "invalid" }, SOURCE_URL)!.startTime).toBeUndefined();
+    expect(parseJsonRun({ day: "2026-12-27", time: "" }, SOURCE_URL)!.startTime).toBeUndefined();
+  });
+
+  it("handles archive runs the same as upcoming", () => {
+    const run = {
+      day: "2026-12-06",
+      num: "2249",
+      title: "goodbye sinterklaas",
+      hare: "Biggus dickus and Packer Shaker",
+      place: "Steenlaan 25, 2282 BA Oud Rijswijk",
+      archived: true,
+      deleted: false,
+    };
+    const event = parseJsonRun(run, SOURCE_URL);
     expect(event).not.toBeNull();
-    expect(event!.runNumber).toBe(2423);
-    expect(event!.title).toBe("Hague H3 #2423 — Rotte Dam Loop 10k");
-    expect(event!.hares).toBe("Ironic Maiden");
-    expect(event!.location).toBe("Zwembad Hillegersberg, Rotterdam");
-  });
-
-  it("synthesizes a title when the colon run number has no theme line (#1888)", () => {
-    // Live Run #2422 — colon form, no separate theme line. The metadata line
-    // immediately after "Run: 2422" must NOT be promoted to a title.
-    const text = `Run: 2422
-When: Wednesday, May 27
-Time: 19:00 hr
-Where: Parking Elsenburgerbos (Lange Kleiweg), Rijswijk (Link)
-Hare: Balls on a Dyke`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.runNumber).toBe(2422);
-    expect(event!.title).toBe("Hague H3 #2422");
-    expect(event!.location).toBe("Parking Elsenburgerbos (Lange Kleiweg), Rijswijk");
-  });
-
-  it("captures parenthetical theme as title and strips emoji from location (#1258)", () => {
-    // Verbatim from issue #1258 / live haguehash.nl source.
-    const text = `Run 2419 (How Original Run)
-When: Wednesday, May 6
-Time: 19:00 hr
-Where: Station Voorburg 👣 under the viaduct
-Hare: XL
-Cost: non-members EUR 7.00 for a single run (includes beer and snacks)`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.runNumber).toBe(2419);
-    expect(event!.title).toBe("Hague H3 #2419 — How Original Run");
-    expect(event!.location).toBe("Station Voorburg under the viaduct");
-    expect(event!.location).not.toMatch(/\p{Extended_Pictographic}/u);
-    expect(event!.hares).toBe("XL");
-  });
-
-  it("collapses internal whitespace inside parenthetical themes", () => {
-    // Multi-space / line-broken parentheticals come up when authors paste
-    // from a document — the title should still render cleanly.
-    const text = `Run 2425 (super  lazy
-  pld run)
-When: Sunday April 26
-Time: 14:00 hr
-Where: Test Location
-Hare: Tester`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.title).toBe("Hague H3 #2425 — super lazy pld run");
-  });
-
-  it("captures lowercase parenthetical theme (#1258, Run 2416)", () => {
-    const text = `Run 2416 (super lazy pld run)
-When: Wednesday April 22, 19:00 sharp
-Time: 19.00 hr
-Where: Duinenmarsplein free parking Kijkduin
-Hares: Layher & FaD`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.title).toBe("Hague H3 #2416 — super lazy pld run");
-  });
-
-  it("preserves non-emoji unicode in location", () => {
-    const text = `Run 2420
-When: Sunday April 26
-Time: 14:00 hr
-Where: Café Délice, 12 Rue de Béziers
-Hares: Speedy`;
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.location).toBe("Café Délice, 12 Rue de Béziers");
-  });
-
-  it("handles & in hare names", () => {
-    const text = `Run 2408
-When: Sunday, March 1
-Time: 14:00 hr
-Where: Station 't Loo
-Hares: DownDown & MyLady`;
-
-    const event = parseEventBlock(text, SOURCE_URL);
-    expect(event).not.toBeNull();
-    expect(event!.hares).toBe("DownDown & MyLady");
+    expect(event!.runNumber).toBe(2249);
+    expect(event!.hares).toBe("Biggus dickus and Packer Shaker");
   });
 });
-
-// ── Unit tests: extractTextBlocks ──
-
-describe("extractTextBlocks", () => {
-  it("extracts text from WPBakery sections", () => {
-    const html = `<html><body>
-<section class="l-section"><div class="l-section-h"><div class="g-cols"><div class="vc_col-sm-12 wpb_column"><div class="vc_column-inner"><div class="wpb_wrapper"><div class="wpb_text_column"><div class="wpb_wrapper">
-<p>Run 2412<br/>When: Sunday, March 29<br/>Time: 14:00 hr<br/>Where: The Hague<br/>Hares: Test Hare</p>
-<p>OnOn</p>
-</div></div></div></div></div></div></div></section>
-<section class="l-section"><div class="l-section-h"><div class="g-cols"><div class="vc_col-sm-12 wpb_column"><div class="vc_column-inner"><div class="wpb_wrapper"><div class="wpb_text_column"><div class="wpb_wrapper">
-<p>Run 2411<br/>When: Sunday, March 22<br/>Time: 14:00 hr<br/>Where: Voorburg<br/>Hare: XL</p>
-<p>OnOn</p>
-</div></div></div></div></div></div></div></section>
-</body></html>`;
-
-    const $ = cheerio.load(html);
-    const blocks = extractTextBlocks($);
-    expect(blocks.length).toBeGreaterThanOrEqual(2);
-    expect(blocks[0]).toContain("Run 2412");
-    expect(blocks[1]).toContain("Run 2411");
-  });
-
-  it("skips short blocks", () => {
-    const html = `<html><body>
-<section class="l-section"><div class="l-section-h"><div class="g-cols"><div class="vc_col-sm-12 wpb_column"><div class="vc_column-inner"><div class="wpb_wrapper"><div class="wpb_text_column"><div class="wpb_wrapper">
-<p>Short</p>
-</div></div></div></div></div></div></div></section>
-</body></html>`;
-
-    const $ = cheerio.load(html);
-    const blocks = extractTextBlocks($);
-    expect(blocks).toHaveLength(0);
-  });
-});
-
-// ── Unit tests: extractEvents ──
-
-describe("extractEvents", () => {
-  it("parses multiple event blocks", () => {
-    const blocks = [
-      `Run 2412\nWhen: Sunday, March 29\nTime: 14:00 hr\nWhere: The Hague\nHares: Balls on a Dyke`,
-      `Run 2411 (50+% run)\nWhen: Sunday, March 22\nTime: 14:00 hr\nWhere: Station Voorburg\nHare: XL`,
-    ];
-
-    const { events, errors } = extractEvents(blocks, SOURCE_URL);
-    expect(errors).toHaveLength(0);
-    expect(events).toHaveLength(2);
-    expect(events[0].runNumber).toBe(2412);
-    expect(events[1].runNumber).toBe(2411);
-  });
-
-  it("skips blocks without When: lines", () => {
-    const blocks = [
-      `Some random footer text about beer`,
-      `Run 2412\nWhen: Sunday, March 29\nTime: 14:00 hr\nWhere: The Hague\nHares: Test`,
-    ];
-
-    const { events } = extractEvents(blocks, SOURCE_URL);
-    expect(events).toHaveLength(1);
-  });
-});
-
-// ── Integration tests: HagueH3Adapter.fetch ──
 
 describe("HagueH3Adapter", () => {
   const adapter = new HagueH3Adapter();
@@ -344,31 +170,82 @@ describe("HagueH3Adapter", () => {
     vi.clearAllMocks();
   });
 
-  it("fetches and parses events from WPBakery page", async () => {
-    const html = `<html><body>
-<section class="l-section"><div class="l-section-h"><div class="g-cols"><div class="vc_col-sm-12 wpb_column"><div class="vc_column-inner"><div class="wpb_wrapper"><div class="wpb_text_column"><div class="wpb_wrapper">
-<p>Run 2412<br/>When: Sunday, March 29<br/>Time: 14:00 hr<br/>Where: Parallelweg crossing Houtrustweg, The Hague<br/>Hares: Balls on a Dyke<br/>Cost: non-members EUR 7.00</p>
-<p>OnOn</p>
-</div></div></div></div></div></div></div></section>
-<section class="l-section"><div class="l-section-h"><div class="g-cols"><div class="vc_col-sm-12 wpb_column"><div class="vc_column-inner"><div class="wpb_wrapper"><div class="wpb_text_column"><div class="wpb_wrapper">
-<p>Run 2411 (50+% run)<br/>When: Sunday, March 22<br/>Time: 14:00 hr<br/>Where: Station Voorburg<br/>Hare: XL<br/>Cost: non-members EUR 7.00</p>
-<p>OnOn</p>
-</div></div></div></div></div></div></div></section>
-</body></html>`;
+  it("fetches and parses events from JSON feed", async () => {
+    const feed = {
+      upcoming: [
+        {
+          day: "2027-01-03",
+          time: "15:00",
+          num: "2453",
+          title: "Happy New Year Run",
+          hare: "LayHer & FaD",
+          place: "Train Station Weesp",
+          map: "https://maps.app.goo.gl/xyz",
+          notes: "Cost: non-members EUR 7.00",
+          archived: false,
+          deleted: false,
+          id: "2027-01-03",
+        },
+      ],
+      archive: [
+        {
+          day: "2026-12-27",
+          time: "14:00",
+          num: "2452",
+          title: "Bye Bye 2026 Run",
+          hare: "DownDown/MyLady",
+          place: "Fonteynenburghlaan, Voorburg",
+          archived: true,
+          deleted: false,
+          id: "2026-12-27",
+        },
+      ],
+    };
 
     mockedSafeFetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
       statusText: "OK",
-      text: () => Promise.resolve(html),
-      headers: new Headers({ "content-type": "text/html" }),
-    } as Response);
+      json: () => Promise.resolve(feed),
+      headers: new Headers({ "content-type": "application/json" }),
+    } as unknown as Response);
 
-    const result = await adapter.fetch(makeSource());
+    const result = await adapter.fetch(makeSource(), { days: 365 });
     expect(result.errors).toHaveLength(0);
-    expect(result.events.length).toBeGreaterThanOrEqual(2);
-    expect(result.events[0].runNumber).toBe(2412);
-    expect(result.events[0].kennelTags[0]).toBe("hagueh3");
+    expect(result.events.length).toBe(2);
+
+    const upcoming = result.events.find((e) => e.runNumber === 2453);
+    expect(upcoming).toBeDefined();
+    expect(upcoming!.date).toBe("2027-01-03");
+    expect(upcoming!.startTime).toBe("15:00");
+    expect(upcoming!.hares).toBe("LayHer & FaD");
+    expect(upcoming!.cost).toBe("non-members EUR 7.00");
+
+    const archived = result.events.find((e) => e.runNumber === 2452);
+    expect(archived).toBeDefined();
+    expect(archived!.date).toBe("2026-12-27");
+  });
+
+  it("filters deleted events", async () => {
+    const feed = {
+      upcoming: [
+        { day: "2027-01-03", num: "2453", deleted: false },
+        { day: "2027-01-10", num: "2454", deleted: true },
+      ],
+      archive: [],
+    };
+
+    mockedSafeFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: () => Promise.resolve(feed),
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const result = await adapter.fetch(makeSource(), { days: 365 });
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0].runNumber).toBe(2453);
   });
 
   it("handles fetch failure gracefully", async () => {
@@ -376,12 +253,63 @@ describe("HagueH3Adapter", () => {
       ok: false,
       status: 503,
       statusText: "Service Unavailable",
-      text: () => Promise.resolve(""),
       headers: new Headers(),
     } as Response);
 
     const result = await adapter.fetch(makeSource());
     expect(result.events).toHaveLength(0);
     expect(result.errors.length).toBeGreaterThan(0);
+  });
+
+  it("handles invalid JSON response", async () => {
+    mockedSafeFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: () => Promise.reject(new Error("Unexpected token")),
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const result = await adapter.fetch(makeSource());
+    expect(result.events).toHaveLength(0);
+    expect(result.errors[0]).toContain("JSON parse error");
+  });
+
+  it("handles response with wrong shape", async () => {
+    mockedSafeFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: () => Promise.resolve({ data: "wrong shape" }),
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const result = await adapter.fetch(makeSource());
+    expect(result.events).toHaveLength(0);
+    expect(result.errors[0]).toContain("not a valid");
+  });
+
+  it("reports diagnostic context", async () => {
+    const feed = {
+      upcoming: [
+        { day: "2027-01-03", num: "2453", deleted: false },
+      ],
+      archive: [
+        { day: "2026-12-27", num: "2452", deleted: false },
+      ],
+    };
+
+    mockedSafeFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: () => Promise.resolve(feed),
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const result = await adapter.fetch(makeSource(), { days: 365 });
+    expect(result.diagnosticContext).toBeDefined();
+    expect(result.diagnosticContext!.upcomingCount).toBe(1);
+    expect(result.diagnosticContext!.archiveCount).toBe(1);
   });
 });

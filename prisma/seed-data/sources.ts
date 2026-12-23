@@ -5692,14 +5692,12 @@ export const SOURCES = [
     },
     {
       name: "The Hague H3 Website",
-      url: "https://haguehash.nl/",
+      url: "https://haguehash-runs.jeffrey-r-evers.chatgpt.site/public-runs.json",
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 365,
-      // "Next Run(s)" homepage block — older runs are removed when a new run
-      // is added. Reconciler must skip past events. (#1263)
-      config: { upcomingOnly: true },
+      config: {},
       kennelCodes: ["hagueh3"],
     },
 
