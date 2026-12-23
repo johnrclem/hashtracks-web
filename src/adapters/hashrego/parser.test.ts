@@ -343,4 +343,18 @@ describe("start address against the description's other addresses (#3938)", () =
     const parsed = parseEventDetail(page({ ogDescription, location: block("") }), entry.slug, entry);
     expect(parsed.locationAddress).toBe("351 Lake Arrowhead Rd, Myrtle Beach, SC 29572");
   });
+
+  it("does not let a note in the block replace a real address", () => {
+    const location = block(`<p><a href="//maps.google.com/maps?q=x">Provided upon paying rego</a></p>`);
+    const entry = indexEntry();
+    expect(parseEventDetail(page({ ogDescription, location }), entry.slug, entry).locationAddress).toBe(
+      "351 Lake Arrowhead Rd, Myrtle Beach, SC 29572",
+    );
+  });
+
+  it("still reads an address typed straight after a colon", () => {
+    const entry = indexEntry();
+    const parsed = parseEventDetail(page({ ogDescription: "Address:123 Main St, Ithaca, NY 14850" }), entry.slug, entry);
+    expect(parsed.locationAddress).toBe("123 Main St, Ithaca, NY 14850");
+  });
 });

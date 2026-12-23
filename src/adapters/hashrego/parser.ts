@@ -299,10 +299,13 @@ export function parseEventDetail(
   const location = cleanHashRegoLocation(descLocation) || cleanHashRegoLocation(domLocation.venue);
   // An address the description labels wins, then the start block's. One found
   // loose in the text may belong to another stop of the weekend (#3938).
+  const blockAddress = cleanHashRegoLocation(domLocation.address);
   const locationAddress =
     cleanHashRegoLocation(descAddress.labeled) ||
-    cleanHashRegoLocation(domLocation.address) ||
-    cleanHashRegoLocation(descAddress.loose);
+    // A note typed in the block's address line does not outrank a real address.
+    addressLike(blockAddress) ||
+    cleanHashRegoLocation(descAddress.loose) ||
+    blockAddress;
   const locationUrl = descLocationUrl || domLocation.mapsUrl;
 
   // Per-day `Schedule of Events` tabs from the page body (#875). Empty for the
@@ -814,7 +817,7 @@ function extractLocationFromDescription(text: string): string | undefined {
  *  after it. Gated by a leading street number and a trailing `STATE ZIP`
  *  pair — the street-suffix whitelist was a loose heuristic that both
  *  SonarCloud (S5843 complexity) and Codacy (non-literal RegExp) rejected. */
-const ADDRESS_RE = /((?<![\d:])\d+\s+[\w\s.,]+?\s+[A-Z]{2}\s*\d{5})/i;
+const ADDRESS_RE = /((?<!\d:?)\d+\s+[\w\s.,]+?\s+[A-Z]{2}\s*\d{5})/i;
 // Line-bound label so we don't match "Parking Location:" mid-prose, but
 // allows the address on the same line after the colon (inline) OR on the
 // next line. Strip the `[\r\n]`-required version missed `Location: 123 Main`.
