@@ -50,11 +50,24 @@ const DATE_RE = /(\d{2})\.(\d{2})\.(\d{2})/;
 /** Match the hare line; a blank one must not take the next line. */
 const HARE_RE = /^Hares?:[^\S\n]*(.*)/im;
 
-/** Phone numbers hares type beside their names: Belgian "0…" or international "+…". */
-const PHONE_RE = /(?:\+|\b0)\d(?:[\s./-]*\d){6,12}/g;
+/** Phone numbers hares type beside their names: Belgian "0…" or international "+…",
+ *  with any mix of spaces, dots, slashes, dashes and parentheses between digits. */
+const PHONE_RE = /(?:\+|\b0)\d(?:[\s().\/\u2010-\u2015-]*\d){6,12}/g;
 
-/** "at 5pm" / "at 11.30am" in a block's header. */
-const AT_TIME_RE = /\bat\s+(\d{1,2})(?:[.:h](\d{2}))?\s*([ap]m)\b/i;
+/** What a removed number leaves behind: its "GSM" label, empty parentheses, a
+ *  trailing colon or dash. */
+const PHONE_LEFTOVER_RES = [
+  /\b(?:gsm|tel|mobile)\b\.?:?/gi,
+  /\(\s*\)/g,
+  /(?::|\s[-–—])(?=\s*(?:and\b|&|,|$))/g,
+];
+
+/** "at 5pm" / "at 5 p.m." in a block's header. */
+const AT_TIME_RE = /\bat\s+(\d{1,2})(?:[.:h](\d{2}))?\s*([ap])\.?m\b/i;
+/** "at 17.00" in a block's header. */
+const AT_24H_RE = /\bat\s+(\d{1,2})[.:h](\d{2})\b/i;
+/** Either "at" form, with the dash before it, to keep it out of the title. */
+const TITLE_TIME_RE = /(?:\s*[-–—])?\s*\bat\s+\d{1,2}(?:[.:h]\d{2}(?:\s*[ap]\.?m\b\.?)?|\s*[ap]\.?m\b\.?)/i;
 /** "start 17.00" in a block's header. */
 const START_TIME_RE = /\bstart\s+(?:at\s+)?(\d{1,2})[.:h](\d{2})\b/i;
 /** "17.00 start" in a block's header. */
@@ -104,21 +117,19 @@ export function parseEuropeanDate(text: string): string | null {
 /** The start time typed in a block's header, as "HH:MM". */
 function parseHeaderTime(header: string): string | undefined {
   const at = AT_TIME_RE.exec(header);
-  if (at) return parse12HourTime(`${at[1]}:${at[2] ?? "00"} ${at[3]}`);
-  const start = START_TIME_RE.exec(header) ?? TIME_START_RE.exec(header);
+  if (at && Number(at[1]) <= 12) return parse12HourTime(`${at[1]}:${at[2] ?? "00"} ${at[3]}m`);
+  const start = START_TIME_RE.exec(header) ?? TIME_START_RE.exec(header) ?? AT_24H_RE.exec(header);
   if (!start || Number(start[1]) > 23 || Number(start[2]) > 59) return undefined;
   return `${start[1].padStart(2, "0")}:${start[2]}`;
 }
 
 /** Hare names without the phone numbers or start-time note typed beside them. */
 function cleanHares(raw: string): string | undefined {
-  const names = raw
-    .replace(PHONE_RE, "")
-    .replace(HARE_TIME_NOTE_RE, "")
-    .replaceAll(/\(\s*\)/g, "")
-    .replaceAll(/:(?=\s*(?:and\b|&|,|$))/g, "")
-    .replaceAll(/\s+/g, " ")
-    .trim();
+  let names = raw.replace(PHONE_RE, "").replace(HARE_TIME_NOTE_RE, "");
+  for (const re of PHONE_LEFTOVER_RES) names = names.replace(re, "");
+  // "(0400) 00 00 00" leaves its opening parenthesis behind.
+  if (names.split("(").length !== names.split(")").length) names = names.replaceAll(/[()]/g, "");
+  names = names.replaceAll(/\s+/g, " ").replaceAll(" ,", ",").trim();
   return names || undefined;
 }
 
@@ -145,7 +156,7 @@ export function parseEventBlock(
 
   // Extract event name from the first line (after date): "Hash 2341: 11.04.26 Wood Anemone Hash"
   const titleMatch = HASH_TITLE_RE.exec(text);
-  const eventName = titleMatch ? titleMatch[1].replace(AT_TIME_RE, "").trim() : undefined;
+  const eventName = titleMatch ? titleMatch[1].replace(TITLE_TIME_RE, "").trim() : undefined;
 
   // Extract location — strip trailing ": lat, lng" GPS coordinates that
   // leave a dangling colon on the place name (e.g. "Kortenberg: 50.868, 4.562")
