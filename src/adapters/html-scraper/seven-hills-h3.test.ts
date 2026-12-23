@@ -19,6 +19,9 @@ describe("parseSevenHillsPage", () => {
       startTime: "14:00",
       hares: "Frodo & Snatch",
       location: "442 S Five Forks Road Monroe, VA",
+      cost: "$5",
+      difficulty: null,
+      description: "Bring empty six pack carrier & Snack to share after!",
     });
   });
 
@@ -75,6 +78,49 @@ describe("parseSevenHillsPage", () => {
       "Start: Jojos Pizza";
     const result = parseSevenHillsPage(`<html><body>${body}</body></html>`);
     expect(result?.date).toMatch(/^\d{4}-08-12$/);
+  });
+
+  it("reads Cost, Shiggy Level, Dog Friendly and Special Instructions (#3123)", () => {
+    // Trail 2041 as the page showed it on 2026-12-22.
+    const html =
+      "<html><body><p>Trail 2041</p><p>When: Wednesday December 9, 2026 6:15pm meet 6:30pm away</p>" +
+      "<p>Hares: Hillary, Condoms &amp; Snatch</p><p>Where: Upper Parking Garage 910 Main Street Lynchburg, Va 24502</p>" +
+      "<p>Cost: FREE</p><p>Beermeister: No </p><p>Shiggy Level: Pavement Pounder</p><p>Dog Friendly? No</p>" +
+      "<p>Special Instructions: Bluff Walk Bright Lights Pub Crawl. Dead Hare trail. Wear something festive! " +
+      "Bring $$ and ID and get into the holiday spirit before Hashmas!</p><p>🐇🐾 HARE LINEUP 🐾🐇</p>" +
+      "<p>December 12 - Hashmas Party @5pm</p></body></html>";
+    expect(parseSevenHillsPage(html)).toMatchObject({
+      cost: "FREE",
+      difficulty: null,
+      dogFriendly: false,
+      description:
+        "Bluff Walk Bright Lights Pub Crawl. Dead Hare trail. Wear something festive! " +
+        "Bring $$ and ID and get into the holiday spirit before Hashmas!",
+    });
+  });
+
+  it("reads a numbered Shiggy level and instructions spread over lines (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2040</p><p>When: November 1, 2026 2:30pm</p><p>Cost: $5</p><p>Shiggy Level: 1.69</p>" +
+      "<p>Dog Friendly? Yes</p><p>Special Instructions: </p><p>*Its Pinks birthday! Bring a Dish to share on Sunday</p>" +
+      "<p>**2 Drink Stops</p><h2>HARE LINEUP</h2></body></html>";
+    expect(parseSevenHillsPage(html)).toMatchObject({
+      cost: "$5",
+      difficulty: 2,
+      dogFriendly: true,
+      description: "*Its Pinks birthday! Bring a Dish to share on Sunday **2 Drink Stops",
+    });
+  });
+
+  it("publishes no contact details and reads nothing from a blank label (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2042</p><p>When: December 30, 2026 6pm</p><p>Cost: </p><p>Beermeister: No</p>" +
+      "<p>Special Instructions: Text 434-555-0100 or hare@example.com for the pin.</p><p>ON-ON ---</p></body></html>";
+    const result = parseSevenHillsPage(html);
+    expect(result?.cost).toBeUndefined();
+    expect(result?.difficulty).toBeUndefined();
+    expect(result?.dogFriendly).toBeUndefined();
+    expect(result?.description).toBe("Text or for the pin.");
   });
 
   it("returns null when no TRAIL #N block is present", () => {

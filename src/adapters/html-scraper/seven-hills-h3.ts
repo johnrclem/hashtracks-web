@@ -7,7 +7,16 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { fetchHTMLPage, chronoParseDate, parse12HourTime, decodeEntities } from "../utils";
+import {
+  fetchHTMLPage,
+  chronoParseDate,
+  parse12HourTime,
+  decodeEntities,
+  stripPlaceholder,
+  normalizeCostSigil,
+} from "../utils";
+import { parseShiggy } from "../trail-metrics";
+import { PHONE_NUMBER_RE } from "@/pipeline/audit-checks";
 
 /**
  * Seven Hills Hash House Harriers (7H4) Google Sites adapter.
@@ -74,7 +83,53 @@ const HARES_RE = /Hares?:\s*([^\n]+)/i;
  *  label / EOD. */
 const START_RE = /(?:Start|Where):\s*([^\n]+)/i;
 
+/** Value lines of the remaining labels; a blank one must not take the next line (#3123). */
+const COST_RE = /Cost:[^\S\n]*([^\n]*)/i;
+const SHIGGY_RE = /Shiggy\s*Level:[^\S\n]*([^\n]*)/i;
+const DOG_FRIENDLY_RE = /Dog\s*Friendly\??:?[^\S\n]*([^\n]*)/i;
+/** Special Instructions runs over several paragraphs, so it is read up to what follows the block. */
+const INSTRUCTIONS_RE = /Special\s*Instructions:/i;
+const BLOCK_END_RE = /HARE\s+LINEUP|ON-ON\b|Google Sites|Report abuse|Upcoming Trails/;
+const DESCRIPTION_MAX_LENGTH = 600;
+/** The page is public; neither is republished. */
+const PHONE_GLOBAL_RE = new RegExp(PHONE_NUMBER_RE.source, "g"); // NOSONAR nosemgrep
+const EMAIL_GLOBAL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+
+function parseDogAnswer(value: string): boolean | null {
+  if (/^yes\b/i.test(value)) return true;
+  return /^no\b/i.test(value) ? false : null;
+}
+
+/** Cost, shiggy and dog fields: an absent label says nothing about the stored value. */
+function parseTrailDetails(trailBlock: string) {
+  const cost = stripPlaceholder(COST_RE.exec(trailBlock)?.[1]);
+  const shiggy = SHIGGY_RE.exec(trailBlock)?.[1]?.trim();
+  const dog = DOG_FRIENDLY_RE.exec(trailBlock)?.[1]?.trim();
+  return {
+    cost: cost ? normalizeCostSigil(cost) : undefined,
+    difficulty: shiggy ? parseShiggy(shiggy).difficulty : undefined,
+    dogFriendly: dog ? parseDogAnswer(dog) : undefined,
+  };
+}
+
+function parseInstructions(trailBlock: string): string | undefined {
+  const label = INSTRUCTIONS_RE.exec(trailBlock);
+  if (!label) return undefined;
+  const rest = trailBlock.slice(label.index + label[0].length).split(BLOCK_END_RE)[0];
+  const text = rest
+    .replace(PHONE_GLOBAL_RE, "")
+    .replace(EMAIL_GLOBAL_RE, "")
+    .replaceAll(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  return text.slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
+}
+
 interface ParsedTrail {
+  cost?: string;
+  difficulty?: number | null;
+  dogFriendly?: boolean | null;
+  description?: string;
   runNumber?: number;
   title?: string;
   date: string;
@@ -90,6 +145,10 @@ interface ParsedTrail {
  */
 export function parseSevenHillsPage(html: string): ParsedTrail | null {
   const $ = cheerio.load(html);
+  $("script, style").remove();
+  // Keep words apart where the page breaks a paragraph or line.
+  $("br").replaceWith(" ");
+  $("p, li, h1, h2, h3").append(" ");
   // Live page glues labeled fields together with no whitespace. Inject
   // newlines before known labels so single-line value regexes terminate.
   const bodyText = decodeEntities($("body").text())
@@ -192,7 +251,16 @@ export function parseSevenHillsPage(html: string): ParsedTrail | null {
     title = /[\p{L}\p{N}]/u.test(stripped) ? stripped : undefined;
   }
 
-  return { runNumber, title, date, startTime, hares, location };
+  return {
+    runNumber,
+    title,
+    date,
+    startTime,
+    hares,
+    location,
+    ...parseTrailDetails(trailBlock),
+    description: parseInstructions(trailBlock),
+  };
 }
 
 /**
@@ -231,6 +299,10 @@ export class SevenHillsH3Adapter implements SourceAdapter {
         hares: parsed.hares,
         location: parsed.location,
         startTime: parsed.startTime,
+        cost: parsed.cost,
+        difficulty: parsed.difficulty,
+        dogFriendly: parsed.dogFriendly,
+        description: parsed.description,
         sourceUrl: url,
       });
     }
