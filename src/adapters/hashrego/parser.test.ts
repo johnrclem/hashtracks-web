@@ -360,7 +360,7 @@ describe("start address against the description's other addresses (#3938)", () =
 
   it("does not count an address paragraphs after the word as labelled", () => {
     const location = block(`<p><a href="//maps.google.com/maps?q=x">943 Dryden Rd., Ithaca, NY 14850</a></p>`);
-    const description = "On-On after.\n\nCheck to 520 Warren Rd, Ithaca, NY 14850";
+    const description = "On-On after.\n\nCheck to 12 Example Way, Ithaca, NY 14850";
     const entry = indexEntry();
     expect(parseEventDetail(page({ ogDescription: description, location }), entry.slug, entry).locationAddress).toBe(
       "943 Dryden Rd., Ithaca, NY 14850",
