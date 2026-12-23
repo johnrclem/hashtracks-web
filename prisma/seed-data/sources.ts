@@ -1622,6 +1622,17 @@ export const SOURCES = [
         // A few runs are all-day entries (Galveston #303), among birthdays,
         // campout weekends and jokes: admit only the numbered ones.
         includeNumberedAllDayEvents: true,
+        // #3837 hares and #3838 fees that Galveston and its sister kennels write in sentences.
+        proseHarePatterns: [
+          String.raw`\b[Hh]ared by ([A-Z][^.!?\n]{1,60})`,
+          String.raw`\b[Yy](?:our|er) [Hh]ares?,?\s+([A-Z][^.!?,\n]{1,50}?)(?= will\b|, aka\b|$)`,
+        ],
+        costPatterns: [
+          String.raw`^(Free) (?:trail|hash)\b`,
+          String.raw`\bBYOB (\$0)(?!\d)`,
+          String.raw`\bcost for the hash is (free)\b`,
+          String.raw`\bit's only (\$\d+)`,
+        ],
       },
       kennelCodes: ["h4-tx", "bmh3-tx", "mosquito-h3", "moooouston-h3", "space-city-h3", "galh3"],
     },
@@ -2052,6 +2063,13 @@ export const SOURCES = [
         // redundant prefix. Non-RH3 rows on this regional feed ("Philadelphia
         // HHH") match no alias and are left untouched.
         titleStripPrefixAliases: ["RH3", "ReadingH3"],
+        // #3808: DESCRIPTION loses the line breaks between hares, venue and fee; the HTML copy has them.
+        htmlDescription: true,
+        // "Hash Cash $4" has no colon. These replace the built-in pattern, so it is repeated first.
+        costPatterns: [
+          String.raw`(?:^|\n)\s*Hash\s*Cash:\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*Hash\s*Cash\s+(\$[^\n]+)`,
+        ],
       },
       kennelCodes: ["rh3"],
     },
@@ -2065,6 +2083,10 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "h5-hash",
+        // #3896: "H5#???" is an open run number, not a title.
+        titleStripPatterns: [
+          String.raw`^H5#\?+\s*[—–-]\s*`,
+        ],
       },
       kennelCodes: ["h5-hash"],
     },
@@ -2178,6 +2200,12 @@ export const SOURCES = [
         groupUrlname: "FEH3-Hash", kennelTag: "feh3", upcomingOnly: true,
         // Titles carry the run: "Trail #2591 - …", "FEH3 Trail # 2587".
         extractRunNumber: true,
+        // #3784: "Length: 3~5 mi", "Shiggy: 2.69", "De-Trails : A - A trail", "On After: …".
+        // #3783: "Trail 2578" has no "#".
+        readTemplateFields: true,
+        titleRunNumberPatterns: [
+          String.raw`^Trail\s+(\d{4})\b`,
+        ],
       },
       kennelCodes: ["feh3"],
     },
@@ -3679,11 +3707,19 @@ export const SOURCES = [
         // so cards stay clean when the description carries the authoritative
         // hare and the title-tail is theme prose. Capture is greedy + adapter
         // trims — avoids the lazy + trailing-`\s*$` ReDoS shape.
-        titleHarePattern: String.raw`👣[\s:\-–—]*(\S.*)`,
+        // #3872: a Hashy Hour names its venue after the time ("🍺 6:69 pm- Wetlands").
+        // #3873: an event name after 👣 ("TCB's Birthday Hashtravaganza!") stays in the title, not the hares.
+        // #3874: "Where:" ends at the ZIP code.
+        titleHarePattern: String.raw`👣[\s:\-–—]*(?![^🍺]*\b(?:Exchange|Invihashional|Tutu|Memorial|Hashtravaganza)\b)(\S*[A-Za-z].*)`,
         titleStripPatterns: [
           String.raw`^🌲\s*`,
           String.raw`🍺.*`,
-          String.raw`👣.*`,
+          String.raw`👣(?![^🍺]*\b(?:Exchange|Invihashional|Tutu|Memorial|Hashtravaganza)\b).*`,
+          String.raw`👣\s*`,
+        ],
+        titleLocationPattern: String.raw`🍺\s*\d{1,2}:\d{2}\s*[ap]m\s*-\s*(\S.*)`,
+        locationPatterns: [
+          String.raw`^Where:\s*([^\n]*?,\s*OR\s+\d{5})\b`,
         ],
       },
       kennelCodes: ["eh3-or"],
@@ -4164,13 +4200,15 @@ export const SOURCES = [
         defaultKennelTag: "demon-h3",
         // #3120: besides "WHO (hares):", posts use "HARES:" / "🐰 Hares:" and,
         // on moon hashes, "Wolves - <names>".
-        harePatterns: [
-          String.raw`(?:^|\n)\s*WHO\s*\(?(?:hares?)?\)?\s*:?\s*(.+)`,
-          String.raw`(?:^|\n)[^\n\w]{0,8}(?:Hares?|Wolves)\s*[-–:]\s*(.+)`,
-        ],
         // #3407: before a run has a theme its title names the hares: "DeMon H3 #58 -
         // A Girl Named Steve Haring", "#62 - Never Forget Haring (Tentative)".
         titleHarePattern: String.raw`\s[-–]\s+(\S[^()]*?)\s+Haring\b(?:\s*\([^)]*\))?$`,
+        // #3883: "WHO: Welp, my cohare Got Off the Bucket, … aka Hard to Blow".
+        harePatterns: [
+          String.raw`(?:^|\n)\s*WHO(?: \(hares\))?:[^\n,]*,[^\n]*\baka\s+([^\n]+)`,
+          String.raw`(?:^|\n)\s*WHO\s*\(?(?:hares?)?\)?\s*:?\s*(.+)`,
+          String.raw`(?:^|\n)[^\n\w]{0,8}(?:Hares?|Wolves)\s*[-–:]\s*(.+)`,
+        ],
       },
       kennelCodes: ["demon-h3"],
     },
@@ -4228,6 +4266,17 @@ export const SOURCES = [
       config: {
         kennelPatterns: phoenixKennelPatterns,
         defaultKennelTag: "ph3-phx",
+        // #3886, #3887: FDTDD writes "With your Hare: …" and "Bring: $10, …". These replace the built-in
+        // patterns, so those are repeated first.
+        harePatterns: [
+          String.raw`(?:^|\n)\s*Hares?:\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*Hare\(s\):\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*With your Hares?(?:\(s\))?:\s*([^\n]+)`,
+        ],
+        costPatterns: [
+          String.raw`(?:^|\n)\s*Hash\s*Cash:\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*Bring:\s*(\$\d+)\s*,`,
+        ],
       },
       kennelCodes: phoenixKennelCodes,
     },
@@ -4364,6 +4413,11 @@ export const SOURCES = [
         // Campout runs are all-day entries (AH3 #1838), beside open "#18nn"
         // slots and the kennel's birthday: admit only the numbered ones.
         includeNumberedAllDayEvents: true,
+        // #3916: H5's length, shiggy, dogs and "manuwahi (no cost)", all in sentences.
+        readTrailProse: ["h5-hi"],
+        costPatterns: [
+          String.raw`\bmanuwahi \((no (?:cost|charge))\)`,
+        ],
       },
       kennelCodes: ["ah3-hi", "h5-hi", "phh-hi", "fool-moon-h3"],
     },
@@ -4374,7 +4428,14 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "every_6h",
       scrapeDays: 365,
-      config: { defaultKennelTag: "h5-hi" },
+      config: {
+        defaultKennelTag: "h5-hi",
+        // #3916: length, shiggy, dogs and "manuwahi (no cost)", all in sentences.
+        readTrailProse: ["h5-hi"],
+        costPatterns: [
+          String.raw`\bmanuwahi \((no (?:cost|charge))\)`,
+        ],
+      },
       kennelCodes: ["h5-hi"],
     },
     // ===== CALIFORNIA =====
@@ -4500,7 +4561,21 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "every_6h",
       scrapeDays: 90,
-      config: { defaultKennelTag: "fth3" },
+      config: {
+        defaultKennelTag: "fth3",
+        // #3801 hares and #3802 fee / on-after, written in sentences.
+        proseHarePatterns: [
+          String.raw`^[Hh]ares are ([a-z][^.!?\n]{2,60})$`,
+          String.raw`\bhared by ([A-Z][^.!?\n]{1,60})`,
+        ],
+        costPatterns: [
+          String.raw`\bhash cash of (\$\d+)`,
+          String.raw`\b(no fee) hash\b`,
+        ],
+        onAfterPatterns: [
+          String.raw`^On[- ]after will be ([^.!\n]+?)(?= they have\b|[.!\n]|$)`,
+        ],
+      },
       kennelCodes: ["fth3"],
     },
     {
@@ -6687,6 +6762,10 @@ export const SOURCES = [
       config: {
         calendarId: "gch3hash@gmail.com",
         defaultKennelTag: "gch3",
+        // #3937: "Where this shitty trail lurks: 9835 East Way Drive".
+        locationPatterns: [
+          String.raw`^Where this [^:\n]{0,30}trail lurks:\s*([^\n]+)`,
+        ],
       },
       kennelCodes: ["gch3"],
     },
@@ -7794,6 +7873,14 @@ export const SOURCES = [
         titleStripPatterns: [String.raw`^.*?\b(?:CH4|CGH3|CDH3|CFMH3)\b\s*-?\s*(?:Run\s*#\s*\d+)?\s*-?\s*`],
         // The description's first line is a date ("Thursday 24th Dec"), not a title.
         summaryIsCanonicalTitle: true,
+        // #3858: "Location - near Pong Horse Park" and a pasted map link. #3863: "There is no run fee".
+        locationPatterns: [
+          String.raw`^Location\s?[-,]\s*([^\n]+)`,
+        ],
+        costPatterns: [
+          String.raw`\b(no run fee)\b`,
+        ],
+        descriptionMapLink: true,
       },
       kennelCodes: ["ch4-cm", "cgh3", "cdh3-cm", "cfmh3-cm"],
     },
@@ -10634,6 +10721,10 @@ export const SOURCES = [
         titleStripPrefixAliases: ["Jax Urban H3", "Jax H3"],
         // NO upcomingOnly — full-archive feed (returns the ~9-month past
         // window on every scrape; nothing ages out for reconcile to false-cancel).
+        // #3884: "EXPECTATIONS: A to A".
+        trailTypePatterns: [
+          String.raw`^EXPECTATIONS:[^\n]*?\b(A to [AB])\b`,
+        ],
       },
       kennelCodes: ["jax-h3"],
     },
