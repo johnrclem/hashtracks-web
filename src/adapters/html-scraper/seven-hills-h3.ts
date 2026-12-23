@@ -89,7 +89,10 @@ const SHIGGY_RE = /Shiggy\s*Level:[^\S\n]*([^\n]*)/i;
 const DOG_FRIENDLY_RE = /Dog\s*Friendly\s*[?:]:?[^\S\n]*([^\n]*)/i;
 /** Special Instructions runs over several paragraphs, so it is read up to what follows the block. */
 const INSTRUCTIONS_RE = /Special\s*Instructions:/i;
-const BLOCK_END_RE = /[Hh][Aa][Rr][Ee]\s+[Ll][Ii][Nn][Ee]\s?[Uu][Pp]|ON-ON\b|Google Sites|Report abuse|Upcoming Trails/;
+/** "ON-ON" ends the block only as the sign-off ("ON-ON ---"); in a sentence it is prose. */
+const BLOCK_END_RE = /[Hh][Aa][Rr][Ee]\s+[Ll][Ii][Nn][Ee]\s?[Uu][Pp]|ON-ON\s*(?:-{2}|$)|Google Sites|Report abuse|Upcoming Trails/;
+/** A field listed after Special Instructions, on the line the label split gave it. */
+const NEXT_FIELD_RE = /\n(?:When:|Start:|Where:|Hares?:|Beer\s*[Mm]eister:|Cost:|Shiggy\s*Level:|Dog\s*Friendly\s*[?:])/;
 const DESCRIPTION_MAX_LENGTH = 600;
 /** A longer "Cost:" value has run on into the page. */
 const COST_MAX_LENGTH = 60;
@@ -127,7 +130,8 @@ function parseTrailDetails(trailBlock: string) {
 function parseInstructions(trailBlock: string): string | undefined {
   const label = INSTRUCTIONS_RE.exec(trailBlock);
   if (!label) return undefined;
-  const text = stripPlaceholder(publishable(trailBlock.slice(label.index + label[0].length)));
+  const [rest] = trailBlock.slice(label.index + label[0].length).split(NEXT_FIELD_RE);
+  const text = stripPlaceholder(publishable(rest));
   return text?.slice(0, DESCRIPTION_MAX_LENGTH);
 }
 

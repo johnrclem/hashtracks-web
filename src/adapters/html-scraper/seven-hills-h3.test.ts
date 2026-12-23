@@ -137,6 +137,17 @@ describe("parseSevenHillsPage", () => {
     expect(parseSevenHillsPage(html)?.description).toBeUndefined();
   });
 
+  it("ends Special Instructions at a later field label, not at an on-on in the prose (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2045</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    expect(trail("<p>Special Instructions: TBD</p><p>Cost: $5</p><p>Dog Friendly? Yes</p>")?.description).toBeUndefined();
+    expect(trail("<p>Special Instructions: Bring a torch.</p><p>Shiggy Level: 2</p>")?.description).toBe("Bring a torch.");
+    expect(trail("<p>Special Instructions: ON-ON at Joe's Bar.</p>")?.description).toBe("ON-ON at Joe's Bar.");
+    expect(trail("<p>Special Instructions: Bring a torch.</p><p>ON-ON ---/-/--> Trail called by the GM</p>")?.description).toBe(
+      "Bring a torch.",
+    );
+  });
+
   it("returns null when no TRAIL #N block is present", () => {
     const html = `<html><body>Welcome to the 7H4 home page. No trail announcement yet.</body></html>`;
     expect(parseSevenHillsPage(html)).toBeNull();
