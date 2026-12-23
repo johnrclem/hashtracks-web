@@ -98,7 +98,7 @@ function publishable(value: string): string {
   // The page is public: no phone number or email address is republished.
   const block = value.split(BLOCK_END_RE)[0];
   return HARE_PII_RES.reduce((text, re) => text.replace(re, ""), block)
-    .replaceAll(/[\p{Extended_Pictographic}\u200D\uFE0F]/gu, "")
+    .replaceAll(/\p{Extended_Pictographic}|\u200D|\uFE0F/gu, "")
     .replaceAll(/\s+/g, " ")
     .trim();
 }
