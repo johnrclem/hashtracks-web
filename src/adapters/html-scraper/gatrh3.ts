@@ -17,6 +17,8 @@ import {
   decodeEntities,
   extractHashRunNumber,
 } from "../utils";
+import { parseShiggy } from "../trail-metrics";
+import { cleanOnAfterText } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 
 /**
@@ -31,9 +33,12 @@ import { safeFetch } from "../safe-fetch";
  *
  * Post shape (verified live 2026-07):
  *   Title: "Gainesville Hash Trail (GATRH3 #343 AD) <theme>"
- *   Body:  When: <date>, at <time> ET
- *          Location: / Meet at: <place>[; pin: <maps url>]
- *          Length: <text>  Hash Cash: $N  Theme: <prose>
+ *   Body:  When: <date>[, at <time> ET]
+ *          <intro prose>
+ *          Location: / Meet at: / Where: / Start: <place>[; pin: <maps url>]
+ *          [Show: <time>, Go: <time>]
+ *          Length: <text>  Shiggy[ level]: <n>  Hash Cash: $N  Theme: <prose>
+ *          Bring: / What to bring: <list>  On After: <text>
  * Field labels and layout drift between posts (fields on one <br>-joined line,
  * bare "$5 hash cash", "pin:" anchor), so parsing is label-based and tolerant.
  */
@@ -117,7 +122,96 @@ interface GatrBodyFields {
   trailLengthText?: string;
   trailLengthMin: number | null;
   trailLengthMax: number | null;
-  themeProse?: string;
+  difficulty?: number | null;
+  onAfter?: string | null;
+  description?: string;
+}
+
+/** A time that names am/pm, with or without minutes: "5:15pm", "4pm". */
+const CLOCK_RE = /\b(\d{1,2})[:.]?(\d{0,3})\s?([ap]m)\b/i; // 3-digit minutes: "6:009pm"
+/** What sits before the "6pm" of a "4-6pm" range. */
+const RANGE_START_RE = /\b\d{1,2}\s?(?:[-–—]|to)\s?$/;
+/** The same when both ends carry minutes: "4:00 - 6:00pm". */
+const TIMED_RANGE_START_RE = /\d[:.]\d{2}\s?(?:[-–—]|to)\s?$/;
+
+function parseClockTime(text: string): string | undefined {
+  const m = CLOCK_RE.exec(text);
+  // A range that names am/pm only on its end time gives no start time.
+  if (!m) return undefined;
+  const rangeStart = m[2] ? TIMED_RANGE_START_RE : RANGE_START_RE;
+  if (rangeStart.test(text.slice(0, m.index))) return undefined;
+  return parse12HourTime(`${m[1]}:${m[2] || "00"} ${m[3]}`);
+}
+
+/** The text after "Label:" on the first line that starts with one of `labels`. */
+function lineValue(lines: readonly string[], labels: RegExp): string | undefined {
+  const line = lines.find((l) => labels.test(l));
+  return line?.slice(line.indexOf(":") + 1).trim();
+}
+
+const START_LINE_RE = /^Start\s?:/i;
+const SHOW_LINE_RE = /^Show\s?:/i;
+/** Where the Go time starts on a "Show: …, Go: …" line. */
+const GO_FIELD_RE = /\bGo\b/i;
+const ON_AFTER_LINE_RE = /^On[- ]After\s?:/i;
+/** "Show" or "Go" typed before the time on a "Start:" line. */
+const SHOW_GO_PREFIX_RE = /^(?:Show|Go)\b[\s:]*/i;
+const LEADING_TIME_RE = /^\d{1,2}(?::\d{2}|\s?[ap]m\b)/i;
+/** A theme or bring list typed after another field on the same line. */
+const INLINE_PROSE_LABEL_RE = /(?<!\bto)\s(?=(?:Theme|Bring|What to bring|Things to bring)\s?:)/i;
+
+/** Lines already carried by another field, or the RSVP form's lead-in. */
+const NOT_DESCRIPTION_RE =
+  /^(?:(?:When|Location|Meet at|Where|Start|Length|Shiggy(?: level)?|Hash Cash|On[- ]After)\s?:|RSVP\b)/i;
+/** An email address: never republished. */
+const EMAIL_RE = /[\w.+-]@[\w-]+\.\w/;
+/** Digits and the characters typed between them in a phone number. */
+const DIGIT_RUN_RE = /[\d\s().+\u2010-\u2015-]+/g;
+const DESCRIPTION_MAX_LENGTH = 2000;
+
+/** A "Start:" value that is a time ("2:00pm", "Show 4:00"), not a venue. */
+function isTimeValue(value: string): boolean {
+  return LEADING_TIME_RE.test(value.replace(SHOW_GO_PREFIX_RE, ""));
+}
+
+function hasContact(text: string): boolean {
+  // Ten or more digits in one run is a phone number, however it is spaced.
+  const runs = text.match(DIGIT_RUN_RE) ?? [];
+  return EMAIL_RE.test(text) || runs.some((run) => run.replace(/\D/g, "").length >= 10);
+}
+
+/** The next field on a "Start:" or "On After:" line, when fields share it. */
+const NEXT_FIELD_RE =
+  /\b(?:When|Location|Meet at|Where|Length|Shiggy level|Shiggy|Hash Cash|Theme|What to bring|Things to bring|Bring|On After|On-After|pin|Show)\s?:/i;
+
+/** A venue line's own value, without any field typed after it. */
+function venueValue(lines: readonly string[], labels: RegExp): string | undefined {
+  // "Joe's Pub; pin: <url>" leaves a ";" behind once the pin is cut off.
+  return lineValue(lines, labels)?.split(NEXT_FIELD_RE)[0].trim().replace(/[;,]$/, "");
+}
+
+/** No label: no signal. A label with no publishable venue clears the stored one. */
+function parseOnAfter(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  const venue = cleanOnAfterText(value);
+  return venue && !hasContact(venue) ? venue : null;
+}
+
+/** A rating out of 10 ("3/10") has no place on the 1-5 scale. */
+function parseGatrShiggy(value: string | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  return /(?:\/|\bout of)\s?10\b/i.test(value) ? null : parseShiggy(value).difficulty;
+}
+
+/** The post's prose, theme, Show/Go and bring lines, in the order written. */
+function buildDescription(lines: readonly string[]): string | undefined {
+  const kept = lines
+    .flatMap((l) => l.split(INLINE_PROSE_LABEL_RE))
+    .filter((l) => {
+      const startTimeLine = START_LINE_RE.test(l) && isTimeValue(l.replace(START_LINE_RE, "").trim());
+      return (startTimeLine || !NOT_DESCRIPTION_RE.test(l)) && !hasContact(l);
+    });
+  return kept.join("\n").slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
 }
 
 /**
@@ -127,9 +221,10 @@ interface GatrBodyFields {
 export function parseGatrBody(html: string, publishDate: string): GatrBodyFields {
   const pinUrl = extractPinUrl(html);
   const text = decodeEntities(stripHtmlTags(html, "\n"));
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
 
   // Lookahead terminating a field value: newline, end, or the next known label.
-  const stop = String.raw`(?=\n|(?:When|Location|Meet at|Where|Length|Shiggy|Hash Cash|Theme|What to bring|Things to bring|Bring|On[- ]After|pin)\s*:|$)`;
+  const stop = String.raw`(?=\n|(?:When|Location|Meet at|Where|Length|Shiggy(?: level)?|Hash Cash|Theme|What to bring|Things to bring|Bring|On[- ]After|pin)\s*:|$)`;
 
   const grab = (labels: string): string | undefined => {
     const re = new RegExp(String.raw`(?:${labels})\s*:\s*(.+?)${stop}`, "i");
@@ -151,10 +246,21 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
   const date = whenText
     ? chronoParseDate(whenText, "en-US", refDate) ?? undefined
     : undefined;
-  const startTime = whenText ? parse12HourTime(whenText) : undefined;
+  // "When:" may carry no time; newer posts give it as "Show: 5:30pm, Go: 6:00pm".
+  // A Show time with no am/pm must not borrow the Go time.
+  const showTime = lineValue(lines, SHOW_LINE_RE)?.split(GO_FIELD_RE)[0] ?? "";
+  const startTime = whenText
+    ? parseClockTime(whenText) ?? parseClockTime(showTime)
+    : undefined;
 
   // Location may carry a trailing "; pin: <url>" — keep only the place name.
-  let location = grab("Location|Meet at|Where");
+  // "Start:" counts only at the head of its line, never "Start Time:".
+  const startLine = venueValue(lines, START_LINE_RE);
+  const startVenue =
+    startLine && !isPlaceholder(startLine) && !isTimeValue(startLine) && !hasContact(startLine)
+      ? startLine
+      : undefined;
+  let location = grab("Location|Meet at|Where") ?? startVenue;
   if (location) {
     location = location.split(/;\s*pin:/i)[0].replace(/;\s*$/, "").trim();
     if (/emailed after RSVP|after RSVP|details will be/i.test(location)) {
@@ -176,7 +282,8 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
     ? parseTrailLength(trailLengthText)
     : { min: null, max: null };
 
-  const themeProse = grab("Theme");
+  const shiggy = grab("Shiggy(?: level)?");
+  const onAfter = parseOnAfter(venueValue(lines, ON_AFTER_LINE_RE));
 
   return {
     hasWhenField,
@@ -188,7 +295,9 @@ export function parseGatrBody(html: string, publishDate: string): GatrBodyFields
     trailLengthText,
     trailLengthMin: trailLengthText ? trailLengthMin : null,
     trailLengthMax: trailLengthText ? trailLengthMax : null,
-    themeProse,
+    difficulty: parseGatrShiggy(shiggy),
+    onAfter,
+    description: buildDescription(lines),
   };
 }
 
@@ -274,7 +383,9 @@ export function processPost(
     trailLengthText: body.trailLengthText ?? null,
     trailLengthMinMiles: body.trailLengthMin,
     trailLengthMaxMiles: body.trailLengthMax,
-    description: body.themeProse,
+    difficulty: body.difficulty,
+    onAfter: body.onAfter,
+    description: body.description,
     sourceUrl: post.link,
   };
 }

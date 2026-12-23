@@ -104,7 +104,7 @@ describe("parseGatrBody", () => {
     expect(b.trailLengthText).toBe("2.69 miles (walkers welcome)");
     expect(b.trailLengthMin).toBe(2.69);
     expect(b.trailLengthMax).toBe(2.69);
-    expect(b.themeProse).toMatch(/^Friday the 13th!/);
+    expect(b.description).toMatch(/Theme: Friday the 13th!/);
     expect(b.hasWhenField).toBe(true);
   });
 
@@ -196,6 +196,152 @@ describe("processPost", () => {
     const { event, errors } = run(broken);
     expect(event).toBeNull();
     expect(errors).toHaveLength(1);
+  });
+});
+
+// Current post shape, cut from live posts #352 and #354 (2026-12).
+function bodyHtml(...lines: string[]): string {
+  return lines.map((l) => `<p>${l}</p>`).join("\n\n");
+}
+
+const CURRENT_BODY = bodyHtml(
+  "When: <strong>Saturday, November 14, 2026</strong>",
+  "It&#8217;s our 352nd trail, area code 352 sound off!",
+  "Start: Thomas Center, 302 NE 6th Ave, Gainesville, FL 32601 (under the big oak tree, NW corner)<br>Show: 2:00pm, Go: 2:15pm<br>Length: 2.69 miles<br>Shiggy level: 1.69<br>Hash Cash: $10",
+  "Theme: Dress like a Gainesville local<br>Bring: ID, drinking vessel, whistle, water.",
+  "On After: Gator game starts at 6:15pm.",
+  "RSVP below so we can notify the organizers and update you.",
+);
+
+describe("parseGatrBody, current post shape", () => {
+  const b = parseGatrBody(CURRENT_BODY, "2026-11-08T20:44:49");
+
+  it("takes the start time from the Show line (#3826)", () => {
+    expect(b.startTime).toBe("14:00");
+  });
+
+  it.each([
+    ["at 4pm", "16:00"],
+    ["at 3pm EDT", "15:00"],
+    ["at 5:15pm EDT", "17:15"],
+  ])("reads a When time written '%s' (#3826)", (time, expected) => {
+    const html = bodyHtml(`When: Saturday, October 31, 2026, ${time}`, "Start Time: 4:30");
+    const body = parseGatrBody(html, "2026-10-28T22:28:37");
+    expect(body.startTime).toBe(expected);
+    expect(body.location).toBeUndefined(); // "Start Time:" is not a "Start:" venue
+  });
+
+  it("reads the venue from a Start: line (#3827)", () => {
+    expect(b.location).toBe(
+      "Thomas Center, 302 NE 6th Ave, Gainesville, FL 32601 (under the big oak tree, NW corner)",
+    );
+  });
+
+  it("reads the Shiggy level, rounded, and clears one below the scale (#3828)", () => {
+    expect(b.difficulty).toBe(2);
+    expect(parseGatrBody(bodyHtml("Shiggy: 3.69"), "2026-08-23T17:21:36").difficulty).toBe(4);
+    expect(parseGatrBody(bodyHtml("Shiggy level: 0.69"), "2026-08-23T17:21:36").difficulty).toBeNull();
+    expect(parseGatrBody(bodyHtml("Hash Cash: $10"), "2026-08-23T17:21:36").difficulty).toBeUndefined();
+  });
+
+  it("keeps the intro, theme, Show/Go and Bring lines, and reads On After (#3829)", () => {
+    expect(b.description).toBe(
+      [
+        "It\u2019s our 352nd trail, area code 352 sound off!",
+        "Show: 2:00pm, Go: 2:15pm",
+        "Theme: Dress like a Gainesville local",
+        "Bring: ID, drinking vessel, whistle, water.",
+      ].join("\n"),
+    );
+    expect(b.onAfter).toBe("Gator game starts at 6:15pm.");
+  });
+});
+
+describe("parseGatrBody, drifted lines", () => {
+  const parse = (...lines: string[]) =>
+    parseGatrBody(bodyHtml("When: Saturday, May 30, 2026", ...lines), "2026-05-25T21:25:27");
+
+  it("publishes no phone number from On After or Start", () => {
+    const b = parse("Start: call 352-555-0100 for the pin", "On After: Joe's Pub, call 352-555-0100");
+    expect(b.location).toBeUndefined();
+    expect(b.onAfter).toBeNull();
+    expect(b.description).toBeUndefined();
+  });
+
+  it("keeps a theme typed after another field", () => {
+    expect(parse("Hash Cash: $10 Theme: Island Time").description).toBe("Theme: Island Time");
+    expect(parse("What to bring: vessel").description).toBe("What to bring: vessel");
+  });
+
+  it.each(["2:00pm", "Show 4:00, Go 4:30"])("does not read 'Start: %s' as a venue", (value) => {
+    const b = parse(`Start: ${value}`);
+    expect(b.location).toBeUndefined();
+    expect(b.description).toBe(`Start: ${value}`);
+  });
+
+  it("reads joke minutes, and no start time from a bare-hour range", () => {
+    expect(parseGatrBody(bodyHtml("When: May 30, 2026, at 6:009pm"), "2026-05-25T21:25:27").startTime).toBe("18:09");
+    expect(parseGatrBody(bodyHtml("When: May 30, 2026, 4-6pm"), "2026-05-25T21:25:27").startTime).toBeUndefined();
+  });
+
+  it("publishes no phone number typed without separators", () => {
+    const b = parse("Questions? Text 3525550100", "Start: ask 3525550100", "On After: Joe's Pub 3525550100");
+    expect(b.description).toBeUndefined();
+    expect(b.location).toBeUndefined();
+    expect(b.onAfter).toBeNull();
+  });
+
+  it("ends a Start or On After value at the next label on the same line", () => {
+    const b = parse("Start: Thomas Center Length: 2.69 miles Hash Cash: $10", "On After: Joe's Pub Theme: Island Time");
+    expect(b.location).toBe("Thomas Center");
+    expect(b.onAfter).toBe("Joe's Pub");
+  });
+
+  it.each(["4 to 6pm", "4\u20146pm"])("reads no start time from the range '%s'", (range) => {
+    expect(parseGatrBody(bodyHtml(`When: May 30, 2026, ${range}`), "2026-05-25T21:25:27").startTime).toBeUndefined();
+  });
+
+  it.each([
+    ["7.30pm", "19:30"],
+    ["5.15pm", "17:15"],
+  ])("reads a time written with a dot, '%s'", (time, expected) => {
+    expect(parseGatrBody(bodyHtml(`When: May 30, 2026, at ${time}`), "2026-05-25T21:25:27").startTime).toBe(expected);
+  });
+
+  it.each(["4:00 - 6:00pm", "4.00-6pm"])("never takes the end of the range '%s'", (range) => {
+    expect(parse(`Show: ${range}`).startTime).toBeUndefined();
+  });
+
+  it("reads a timed start after a dash that follows the date", () => {
+    expect(parseGatrBody(bodyHtml("When: May 30 - 6:00pm"), "2026-05-25T21:25:27").startTime).toBe("18:00");
+  });
+
+  it("never takes the Go time for a Show time with no am/pm", () => {
+    expect(parse("Show: 5:30, Go: 6:00pm").startTime).toBeUndefined();
+  });
+
+  it("publishes no phone number written with spaced hyphens", () => {
+    expect(parse("Text 352 - 555 - 0100").description).toBeUndefined();
+  });
+
+  it.each(["+13525550100", "1-352-555-0100", "+1 (352) 555 0100", "352\u2013555\u20130100"])(
+    "publishes no phone number written '%s'",
+    (phone) => {
+      expect(parse(`Text ${phone} for info`).description).toBeUndefined();
+    },
+  );
+
+  it("keeps a venue address with a ZIP code", () => {
+    const address = "4500 Sherwood Trace Gainesville, FL 32605";
+    expect(parse(`Start: ${address}`).location).toBe(address);
+  });
+
+  it("leaves no semicolon before a pin on the On After line", () => {
+    expect(parse("On After: Joe's Pub; pin: https://maps.app.goo.gl/d").onAfter).toBe("Joe's Pub");
+  });
+
+  it.each(["3/10", "3 out of 10"])("stores no Shiggy level for '%s'", (rating) => {
+    expect(parse(`Shiggy level: ${rating}`).difficulty).toBeNull();
   });
 });
 
