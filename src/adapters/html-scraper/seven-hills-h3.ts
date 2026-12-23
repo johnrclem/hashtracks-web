@@ -86,14 +86,32 @@ const START_RE = /(?:Start|Where):\s*([^\n]+)/i;
 /** Value lines of the remaining labels; a blank one must not take the next line (#3123). */
 const COST_RE = /Cost:[^\S\n]*([^\n]*)/i;
 const SHIGGY_RE = /Shiggy\s*Level:[^\S\n]*([^\n]*)/i;
-const DOG_FRIENDLY_RE = /Dog\s*Friendly\??:?[^\S\n]*([^\n]*)/i;
+const DOG_FRIENDLY_RE = /Dog\s*Friendly\s*[?:]:?[^\S\n]*([^\n]*)/i;
 /** Special Instructions runs over several paragraphs, so it is read up to what follows the block. */
 const INSTRUCTIONS_RE = /Special\s*Instructions:/i;
-const BLOCK_END_RE = /HARE\s+LINEUP|ON-ON\b|Google Sites|Report abuse|Upcoming Trails/;
+const BLOCK_END_RE = /[Hh][Aa][Rr][Ee]\s+[Ll][Ii][Nn][Ee]\s?[Uu][Pp]|ON-ON\b|Google Sites|Report abuse|Upcoming Trails/;
 const DESCRIPTION_MAX_LENGTH = 600;
+/** A longer "Cost:" value has run on into the page. */
+const COST_MAX_LENGTH = 60;
 /** The page is public; neither is republished. */
 const PHONE_GLOBAL_RE = new RegExp(PHONE_NUMBER_RE.source, "g"); // NOSONAR nosemgrep
 const EMAIL_GLOBAL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+
+/** A field value without what follows the trail block, contact details or emoji. */
+function publishable(value: string): string {
+  return value
+    .split(BLOCK_END_RE)[0]
+    .replace(PHONE_GLOBAL_RE, "")
+    .replace(EMAIL_GLOBAL_RE, "")
+    .replaceAll(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+}
+
+function parseCost(value: string | undefined): string | undefined {
+  const cost = stripPlaceholder(publishable(value ?? ""));
+  return cost && cost.length <= COST_MAX_LENGTH ? normalizeCostSigil(cost) : undefined;
+}
 
 function parseDogAnswer(value: string): boolean | null {
   if (/^yes\b/i.test(value)) return true;
@@ -102,11 +120,10 @@ function parseDogAnswer(value: string): boolean | null {
 
 /** Cost, shiggy and dog fields: an absent label says nothing about the stored value. */
 function parseTrailDetails(trailBlock: string) {
-  const cost = stripPlaceholder(COST_RE.exec(trailBlock)?.[1]);
   const shiggy = SHIGGY_RE.exec(trailBlock)?.[1]?.trim();
   const dog = DOG_FRIENDLY_RE.exec(trailBlock)?.[1]?.trim();
   return {
-    cost: cost ? normalizeCostSigil(cost) : undefined,
+    cost: parseCost(COST_RE.exec(trailBlock)?.[1]),
     difficulty: shiggy ? parseShiggy(shiggy).difficulty : undefined,
     dogFriendly: dog ? parseDogAnswer(dog) : undefined,
   };
@@ -115,14 +132,8 @@ function parseTrailDetails(trailBlock: string) {
 function parseInstructions(trailBlock: string): string | undefined {
   const label = INSTRUCTIONS_RE.exec(trailBlock);
   if (!label) return undefined;
-  const rest = trailBlock.slice(label.index + label[0].length).split(BLOCK_END_RE)[0];
-  const text = rest
-    .replace(PHONE_GLOBAL_RE, "")
-    .replace(EMAIL_GLOBAL_RE, "")
-    .replaceAll(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
-    .replaceAll(/\s+/g, " ")
-    .trim();
-  return text.slice(0, DESCRIPTION_MAX_LENGTH) || undefined;
+  const text = stripPlaceholder(publishable(trailBlock.slice(label.index + label[0].length)));
+  return text?.slice(0, DESCRIPTION_MAX_LENGTH);
 }
 
 interface ParsedTrail {

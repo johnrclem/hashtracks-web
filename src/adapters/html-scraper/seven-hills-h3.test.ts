@@ -123,6 +123,20 @@ describe("parseSevenHillsPage", () => {
     expect(result?.description).toBe("Text or for the pin.");
   });
 
+  it("ends a last-field Cost at the lineup and ignores placeholders and prose (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2043 Dog Friendly Trail</p><p>When: January 6, 2027 6pm</p><p>Dog Friendly? Yes</p>" +
+      "<p>Special Instructions: TBD</p><p>Cost: $5 text 434-555-0100</p><h2>Hare Lineup</h2><p>January 13 - OPEN</p></body></html>";
+    const result = parseSevenHillsPage(html);
+    expect(result?.cost).toBe("$5 text");
+    expect(result?.dogFriendly).toBe(true);
+  });
+
+  it("stores no placeholder as the description (#3123)", () => {
+    const html = "<html><body><p>Trail 2044</p><p>When: January 6, 2027 6pm</p><p>Special Instructions: TBD</p></body></html>";
+    expect(parseSevenHillsPage(html)?.description).toBeUndefined();
+  });
+
   it("returns null when no TRAIL #N block is present", () => {
     const html = `<html><body>Welcome to the 7H4 home page. No trail announcement yet.</body></html>`;
     expect(parseSevenHillsPage(html)).toBeNull();
