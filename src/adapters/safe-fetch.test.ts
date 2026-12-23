@@ -273,6 +273,57 @@ describe("safeFetch transient network retry", () => {
   });
 });
 
+describe("safeFetch residential fallback for a host some of our addresses can't reach (#3967)", () => {
+  const LARRIKINS = "https://sydney.larrikins.org/runs/";
+  const timeout = () =>
+    new TypeError("fetch failed", { cause: Object.assign(new Error("timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+
+  beforeEach(() => {
+    vi.stubEnv("RESIDENTIAL_PROXY_URL", "https://residential.example");
+    vi.stubEnv("RESIDENTIAL_PROXY_KEY", "r".repeat(32));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("leaves the proxy alone while the direct fetch works, whatever the status", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 500 }));
+    expect((await safeFetch(LARRIKINS)).status).toBe(500);
+    expect(spy.mock.calls.map(([u]) => u)).toEqual([LARRIKINS]);
+  });
+
+  it("asks the proxy once when the direct connection fails", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(timeout()).mockResolvedValueOnce(new Response("runs"));
+    expect(await (await safeFetch(LARRIKINS)).text()).toBe("runs");
+    expect(spy.mock.calls.map(([u]) => u)).toEqual([LARRIKINS, "https://residential.example/proxy"]);
+    expect(JSON.parse(String(spy.mock.calls[1][1]?.body)).url).toBe(LARRIKINS);
+  });
+
+  it("names both causes when the proxy fails too", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(timeout()).mockResolvedValueOnce(new Response("down", { status: 502 }));
+    await expect(safeFetch(LARRIKINS)).rejects.toThrow(/UND_ERR_CONNECT_TIMEOUT.*residential proxy error \(502\)/);
+  });
+
+  it("retries directly, as for other hosts, when no proxy is configured", async () => {
+    vi.stubEnv("RESIDENTIAL_PROXY_URL", "");
+    vi.useFakeTimers();
+    const spy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(timeout()).mockResolvedValueOnce(new Response("runs"));
+    const p = safeFetch(LARRIKINS);
+    await vi.runAllTimersAsync();
+    expect((await p).status).toBe(200);
+    expect(spy.mock.calls.map(([u]) => u)).toEqual([LARRIKINS, LARRIKINS]);
+  });
+
+  it("never sends another host through the proxy", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(timeout());
+    await expect(safeFetch("https://example.com/", { retryTransient: false })).rejects.toThrow("fetch failed");
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("describeFetchError", () => {
   it("adds the cause's undici code when there is one", () => {
     const err = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
