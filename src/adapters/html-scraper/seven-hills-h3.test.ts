@@ -148,6 +148,13 @@ describe("parseSevenHillsPage", () => {
     );
   });
 
+  it("reads no Shiggy level from the lineup under a wordy last label (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2046</p><p>When: January 6, 2027 6pm</p><p>Shiggy Level: Pavement Pounder</p>" +
+      "<h2>HARE LINEUP</h2><p>January 3 - OPEN</p></body></html>";
+    expect(parseSevenHillsPage(html)?.difficulty).toBeNull();
+  });
+
   it("returns null when no TRAIL #N block is present", () => {
     const html = `<html><body>Welcome to the 7H4 home page. No trail announcement yet.</body></html>`;
     expect(parseSevenHillsPage(html)).toBeNull();

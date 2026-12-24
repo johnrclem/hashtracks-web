@@ -118,7 +118,8 @@ function parseDogAnswer(value: string): boolean | null {
 
 /** Cost, shiggy and dog fields: an absent label says nothing about the stored value. */
 function parseTrailDetails(trailBlock: string) {
-  const shiggy = SHIGGY_RE.exec(trailBlock)?.[1]?.trim();
+  // Cut at the block end too, or a wordy value picks up a date from the lineup.
+  const shiggy = publishable(SHIGGY_RE.exec(trailBlock)?.[1] ?? "");
   const dog = DOG_FRIENDLY_RE.exec(trailBlock)?.[1]?.trim();
   return {
     cost: parseCost(COST_RE.exec(trailBlock)?.[1]),
