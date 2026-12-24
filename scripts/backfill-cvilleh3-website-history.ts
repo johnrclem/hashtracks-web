@@ -10,9 +10,12 @@
  * Differences from the handoff's data file:
  * - The 2023-08-12 row is dropped. #3418 (open) says the Meetup row already on that
  *   date belongs to a Fredericksburg-area kennel, and the merge would fold the two.
+ * - 15 venue strings gain ", Charlottesville, VA": a test geocode put them in another town
+ *   or nowhere without it.
  * - Start times, venues and hares that the posts state but the data file left empty are
- *   filled in (times only where the post gives an am/pm or 24-hour time; a hash-time joke
- *   only where the real time is beside it). Venues known to be someone's home are not added.
+ *   filled in (a time with no am/pm on a weekend or afternoon trail is read as PM; a hash-time
+ *   joke only where the real time is beside it). Newly added venues leave out those the file
+ *   already identifies as someone's home.
  * - Eleven location strings lose a cut-off sentence, a note to hashers, a time, a map link
  *   remnant or a trailing comma.
  * - Two sourceUrls use the short `?p=<post id>` form: the date in the long slug reads as
