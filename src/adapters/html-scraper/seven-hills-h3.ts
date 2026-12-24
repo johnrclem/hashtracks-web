@@ -52,6 +52,9 @@ const FIELD_LABEL_SPLIT_RE = /(When:|Start:|Hares?:|Beer\s*[Mm]eister:|Cost:|Shi
  *  (S5843). Without these, "Hares: Jammer & Pink" ran straight into
  *  "Where: 1303 Gates Street…" and the address landed in `hares`. */
 const FIELD_LABEL_SPLIT_EXTRA_RE = /(Where:|Dog\s*Friendly\??)/g;
+/** Sentence-case spellings of the labels read for cost and details, so none of them ends up inside the
+ *  value before it. Lower-case prose ("dog friendly") is left alone: it takes a "?" or ":" to count. */
+const FIELD_LABEL_SPLIT_SENTENCE_CASE_RE = /(Shiggy\s*level:|Special\s*instructions:|Dog\s*friendly(?=\s*[?:]))/g;
 /** "August 12, 2026" (live layout as of #2663, verified 2026-08-13 — the
  *  site dropped the leading day-of-week the older "Saturday April 4, 2026"
  *  layout had). Matches ONLY the month/day/year — the optional leading
@@ -84,7 +87,9 @@ const HARES_RE = /Hares?:\s*([^\n]+)/i;
 const START_RE = /(?:Start|Where):\s*([^\n]+)/i;
 
 /** Value lines of the remaining labels; a blank one must not take the next line (#3123). */
-const COST_RE = /Cost:[^\S\n]*([^\n]*)/i;
+const COST_RE = /Cost:[^\S\n]*/i;
+/** Where a cost ends: any line break but the one DATE_SPLIT_RE puts before a day name. */
+const COST_END_RE = /\n(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)/;
 const SHIGGY_RE = /Shiggy\s*Level:[^\S\n]*([^\n]*)/i;
 const DOG_FRIENDLY_RE = /Dog\s*Friendly\s*[?:]:?[^\S\n]*([^\n]*)/i;
 /** Special Instructions runs over several paragraphs, so it is read up to what follows the block. */
@@ -92,7 +97,7 @@ const INSTRUCTIONS_RE = /Special\s*Instructions:/i;
 /** "ON-ON" ends the block only as the sign-off ("ON-ON ---"); in a sentence it is prose. */
 const BLOCK_END_RE = /[Hh][Aa][Rr][Ee]\s+[Ll][Ii][Nn][Ee]\s?[Uu][Pp]|ON-ON\s*(?:-{2}|$)|Google Sites|Report abuse|Upcoming Trails/;
 /** A field listed after Special Instructions, on the line the label split gave it. */
-const NEXT_FIELD_RE = /\n(?:When:|Start:|Where:|Hares?:|Beer\s*[Mm]eister:|Cost:|Shiggy\s*Level:|Dog\s*Friendly\s*[?:])/;
+const NEXT_FIELD_RE = /\n(?:When:|Start:|Where:|Hares?:|Beer\s*[Mm]eister:|Cost:|Shiggy\s*Level:|Dog\s*Friendly\s*[?:])/i;
 const DESCRIPTION_MAX_LENGTH = 600;
 /** A longer "Cost:" value has run on into the page. */
 const COST_MAX_LENGTH = 60;
@@ -106,8 +111,12 @@ function publishable(value: string): string {
     .trim();
 }
 
-function parseCost(value: string | undefined): string | undefined {
-  const cost = stripPlaceholder(publishable(value ?? ""));
+function parseCost(trailBlock: string): string | undefined {
+  const label = COST_RE.exec(trailBlock);
+  if (!label) return undefined;
+  const [value] = trailBlock.slice(label.index + label[0].length).split(COST_END_RE);
+  // A value that opens on a line break is a blank label followed by a day name.
+  const cost = stripPlaceholder(publishable(value.startsWith("\n") ? "" : value));
   return cost && cost.length <= COST_MAX_LENGTH ? normalizeCostSigil(cost) : undefined;
 }
 
@@ -122,7 +131,7 @@ function parseTrailDetails(trailBlock: string) {
   const shiggy = publishable(SHIGGY_RE.exec(trailBlock)?.[1] ?? "");
   const dog = DOG_FRIENDLY_RE.exec(trailBlock)?.[1]?.trim();
   return {
-    cost: parseCost(COST_RE.exec(trailBlock)?.[1]),
+    cost: parseCost(trailBlock),
     difficulty: shiggy ? parseShiggy(shiggy).difficulty : undefined,
     dogFriendly: dog ? parseDogAnswer(dog) : undefined,
   };
@@ -166,6 +175,7 @@ export function parseSevenHillsPage(html: string): ParsedTrail | null {
     .replaceAll(/\s+/g, " ")
     .replaceAll(FIELD_LABEL_SPLIT_RE, "\n$1")
     .replaceAll(FIELD_LABEL_SPLIT_EXTRA_RE, "\n$1")
+    .replaceAll(FIELD_LABEL_SPLIT_SENTENCE_CASE_RE, "\n$1")
     .replaceAll(DATE_SPLIT_RE, "\n$1")
     .trim();
 

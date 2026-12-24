@@ -155,6 +155,23 @@ describe("parseSevenHillsPage", () => {
     expect(parseSevenHillsPage(html)?.difficulty).toBeNull();
   });
 
+  it("keeps sentence-case labels out of the value before them (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2047</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    expect(trail("<p>Cost: </p><p>Dog friendly? No</p>")).toMatchObject({ cost: undefined, dogFriendly: false });
+    expect(trail("<p>Cost: $5</p><p>Shiggy level: 3</p>")).toMatchObject({ cost: "$5", difficulty: 3 });
+    expect(trail("<p>Special instructions: Bring a torch.</p><p>Dog friendly? No</p>")?.description).toBe("Bring a torch.");
+  });
+
+  it("reads a Cost that names a weekday in full (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2048</p><p>When: January 6, 2027 6pm</p>${fields}</body></html>`);
+    expect(trail("<p>Cost: $5, free for virgins on Saturday</p><p>Dog Friendly? Yes</p>")?.cost).toBe(
+      "$5, free for virgins on Saturday",
+    );
+    expect(trail("<p>Cost: </p><p>Saturday is the day</p>")?.cost).toBeUndefined();
+  });
+
   it("returns null when no TRAIL #N block is present", () => {
     const html = `<html><body>Welcome to the 7H4 home page. No trail announcement yet.</body></html>`;
     expect(parseSevenHillsPage(html)).toBeNull();
