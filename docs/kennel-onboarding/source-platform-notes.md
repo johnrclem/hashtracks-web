@@ -3404,3 +3404,9 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - Old rows can survive as commented-out markup, sometimes with the tag itself inside the comment (`<!--- tr align="center">`). Split on that form as well as `<tr>`, or most years are missed.
 - The declared charset can be wrong for parts of the page. Decode UTF-8 first with a cp1252 fallback, then check for `\ufffd`.
 - `robots.txt` on `ebh3.com` and `sfh3.com` disallows `/runs` paths. Whether backfills may read them is an open owner question (run log, 2026-12-23, #3467).
+
+## Old Google Calendar eras: check all-day entries and title tags before reaching for the wide-window scrape (2026-12-24, Boston Hash Calendar — verified with the Calendar API and a no-DB adapter run)
+- The adapter skips all-day entries unless `includeAllDayEvents` is set, and this calendar's entries from 2008-01-18 to 2008-08-27 are all all-day. A `backfill-gcal-history.ts` pass would silently miss them.
+- Early entries often carry no kennel tag, so `kennelPatterns` leave them unmatched; venue names can misroute ("the Beantown Pub" matched Beantown H3). Run the adapter once with `days: 9999` and tally `kennelTags` for the old window before choosing script or frozen JSON.
+- The kennel page's Past tab is the cheapest prod check: click it, then keep clicking "Show 20 more past events" (it disappears briefly while loading) until the listed count equals the tab's number.
+

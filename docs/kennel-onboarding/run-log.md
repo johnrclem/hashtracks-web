@@ -1945,3 +1945,9 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Target: **#3498** (CH4). Frozen JSON + loader bound to "Copenhagen Howling H3 Runsheet"; no adapter or seed change. Handoff: `handoffs/2026-12-23-ch4-dk-history.md`, data in `handoffs/2026-12-23-ch4-dk-history.data.json`.
 - Events verified: **182** runs, 2002-04-25 (#82) → 2025-12-05 (#363), from commented-out rows on ch4.dk.
 - Follow-ups: prod DB not queried. Stored 2015-07-03 event should be #242, not #243. Queue refill still owed (`queued` is 0), not attempted this run.
+
+## 2026-12-24 — Boston Moon + Boston H3 calendar history backfill, 2008–2009 (Boston, MA 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 4 (< 10), no no-op streak. Target: **#3503**, the oldest `onboarding-candidate` left without a handoff, deferral or skip (#1526, #2048, #2400, #2970, #3019, #3034, #3286, #3429 and #3467 were deferred, skipped or held earlier).
+- Source: the Boston Hash Calendar (API, 186 entries 2008-01-06 to 2009-11-08). Frozen JSON + loader bound to "Boston Hash Calendar"; no adapter or seed change. The generic gcal wide-window script would drop the all-day 2008 entries and misroute untagged titles. Handoff: `handoffs/2026-12-24-bos-moon-history.md`, data in `handoffs/2026-12-24-bos-moon-history.data.json`.
+- Events verified: **119** runs, 2008-01-06 → 2009-10-04 (`bos-moon` 17, `boh3` 102). 59 entries held out (other clubs, meetings, non-runs).
+- Follow-ups: prod DB not queried (public pages start 2009-10-07 and 2009-11-02). Stored Boston H3 history after that includes meetings and Cumbridge entries. #3443, #3796 and #3824 have no comment linking their 2026-12-20 handoff. Queue refill still owed (`queued` is 0), not attempted this run.
