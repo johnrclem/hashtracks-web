@@ -37,6 +37,9 @@
    "cvilleh3"
   ],
   "runNumber": 374,
+  "hares": "MOTORCOCK",
+  "startTime": "14:31",
+  "location": "Azalea Park",
   "sourceUrl": "https://cvillehash.com/2010/01/14/hash-374-sunday-11710/"
  },
  {
@@ -56,6 +59,8 @@
   ],
   "runNumber": 376,
   "hares": "MOTORCOCK",
+  "startTime": "14:32",
+  "location": "McIntire Park",
   "sourceUrl": "https://cvillehash.com/2010/01/27/hash-376-jan-31-2010/"
  },
  {
@@ -74,7 +79,8 @@
    "cvilleh3"
   ],
   "runNumber": 378,
-  "location": "St. Maarten’s cafe, 7pm",
+  "startTime": "19:00",
+  "location": "St. Maarten’s cafe",
   "sourceUrl": "https://cvillehash.com/2010/02/14/hash-378-monday-feb-15th/"
  },
  {
@@ -94,6 +100,7 @@
    "cvilleh3"
   ],
   "runNumber": 379,
+  "hares": "Stuff’d N Cuff’d and Kiddie Muncher",
   "startTime": "19:23",
   "location": "The Park (North Grounds) Massie Rd.",
   "sourceUrl": "https://cvillehash.com/2010/02/24/hash-380-friday-febrewary-26th/"
@@ -106,6 +113,7 @@
   "runNumber": 380,
   "hares": "Green Nuts & Ham",
   "startTime": "14:59",
+  "location": "O-Hill, McCormick Road",
   "sourceUrl": "https://cvillehash.com/2010/03/01/hash-380-sunday-march-7th/"
  },
  {
@@ -125,6 +133,7 @@
    "cvilleh3"
   ],
   "title": "St. Patty Day Pub Crawl",
+  "startTime": "18:35",
   "location": "Wild Wing Café",
   "sourceUrl": "https://cvillehash.com/2010/03/13/st-patty-day-pub-crawl-wednesday-march-17th/"
  },
@@ -155,6 +164,7 @@
    "cvilleh3"
   ],
   "title": "Hash Mile",
+  "startTime": "12:30",
   "sourceUrl": "https://cvillehash.com/2010/04/13/hash-mile-saturday-april-17th/"
  },
  {
@@ -164,6 +174,7 @@
   ],
   "runNumber": 386,
   "title": "Hash/Cookout",
+  "hares": "Stuff’d N Cuff’d",
   "location": "Zion Crossroads US Rt.15",
   "sourceUrl": "https://cvillehash.com/2010/04/19/hashcookout-386-saturday-april-24th/"
  },
@@ -184,6 +195,7 @@
   ],
   "title": "Full Moon Hash",
   "hares": "Green Nuts & Ham",
+  "startTime": "20:09",
   "location": "St. Maarten Cafe, 1400 Wertland Ave.",
   "sourceUrl": "https://cvillehash.com/2010/05/23/full-moon-hash-thursday-may-27th/"
  },
@@ -194,6 +206,8 @@
   ],
   "runNumber": 389,
   "title": "Sugar Hollow Hash",
+  "hares": "Stuff’d N Cuff’d",
+  "startTime": "14:09",
   "location": "Sugar Hallow (follow Garth Rd, Take Route 614 west)",
   "sourceUrl": "https://cvillehash.com/2010/07/08/389-sugar-hollow-hash-july-10th-209pm/"
  },
@@ -224,6 +238,7 @@
    "cvilleh3"
   ],
   "runNumber": 392,
+  "hares": "Saint Beat a Dick",
   "startTime": "18:30",
   "location": "1216 Oak Hill Drive (Saint’s house)",
   "sourceUrl": "https://cvillehash.com/2010/07/25/hash-392-wednesday-july-28th/"
@@ -274,6 +289,7 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "hares": "MotorCock",
   "sourceUrl": "https://cvillehash.com/2010/09/07/hash-397-wed-sept-8th-at-630pm/"
  },
  {
@@ -303,6 +319,7 @@
    "cvilleh3"
   ],
   "runNumber": 401,
+  "hares": "Stuff’d N Cuff’d",
   "startTime": "14:32",
   "location": "The Park (North Grounds) Massie Rd",
   "sourceUrl": "https://cvillehash.com/2010/11/23/hash-401-nov-28th/"
@@ -313,6 +330,9 @@
    "cvilleh3"
   ],
   "runNumber": 402,
+  "hares": "Captain Spewart and Hummer Wrecker",
+  "startTime": "13:00",
+  "location": "Melbourne Rd near Charlottesville High football field",
   "sourceUrl": "https://cvillehash.com/2010/12/01/402-dec-4th-2010/"
  },
  {
@@ -322,6 +342,7 @@
   ],
   "runNumber": 403,
   "title": "Annual Santa Pub Crawl",
+  "startTime": "19:30",
   "location": "Tap House",
   "sourceUrl": "https://cvillehash.com/2010/12/13/annual-santa-pub-crawl-dec-18th-403/"
  },
@@ -351,6 +372,9 @@
    "cvilleh3"
   ],
   "runNumber": 406,
+  "hares": "Kiddie Muncher",
+  "startTime": "13:12",
+  "location": "Pantops Food Lion parking lot",
   "sourceUrl": "https://cvillehash.com/2011/01/26/hash-406-sunday-jan-23rd/"
  },
  {
@@ -359,6 +383,9 @@
    "cvilleh3"
   ],
   "runNumber": 407,
+  "hares": "Captain Spewart",
+  "startTime": "13:22",
+  "location": "711 Locust Ave",
   "sourceUrl": "https://cvillehash.com/2011/02/10/hash-407-saturday-yes-saturday-feb-12th/"
  },
  {
@@ -368,6 +395,7 @@
   ],
   "title": "Full Moon Hash/Pub crawl",
   "startTime": "19:50",
+  "location": "St. Maarten Cafe",
   "sourceUrl": "https://cvillehash.com/2011/02/14/full-moon-hashpub-crawl-this-friday-eve/"
  },
  {
@@ -384,6 +412,9 @@
    "cvilleh3"
   ],
   "runNumber": 410,
+  "hares": "ZamBoneMe",
+  "startTime": "15:00",
+  "location": "Durty Nellys",
   "sourceUrl": "https://cvillehash.com/2011/03/25/hash-410-sunday-march-27th/"
  },
  {
@@ -404,6 +435,7 @@
   ],
   "runNumber": 412,
   "hares": "Zamboneme and Stuff’d",
+  "startTime": "15:10",
   "location": "Crozet/Afton",
   "sourceUrl": "https://cvillehash.com/2011/04/27/hash-may-1st-2011/"
  },
@@ -423,6 +455,7 @@
    "cvilleh3"
   ],
   "title": "Full Moon Hash, Forest Lakes",
+  "startTime": "19:45",
   "location": "Behind the Forest Lakes Food Lion off of Timberwood and 29.",
   "sourceUrl": "https://cvillehash.com/2011/05/13/466/"
  },
@@ -433,6 +466,7 @@
   ],
   "runNumber": 415,
   "hares": "Cum Do Skipper and Stuff’d",
+  "startTime": "18:45",
   "location": "Baja North (Thats 29N in the shops across from Wally World)",
   "sourceUrl": "https://cvillehash.com/2011/05/30/hash-415-wednesday-june-1st-645pm/"
  },
@@ -443,6 +477,7 @@
   ],
   "runNumber": 416,
   "hares": "Green nuts & ham",
+  "startTime": "18:45",
   "location": "McIntire park, pavilion 2 ( or whatever the second one from the road is called)",
   "sourceUrl": "https://cvillehash.com/2011/06/04/hash-416-tuesday-june-7th-645pm/"
  },
@@ -474,6 +509,7 @@
   ],
   "runNumber": 419,
   "hares": "Madame Flutterby",
+  "startTime": "18:45",
   "location": "Durty Nelly’s : 2200 Jefferson Park Avenue",
   "sourceUrl": "https://cvillehash.com/2011/06/26/hash-419-wed-june-29th-2011/"
  },
@@ -483,6 +519,9 @@
    "cvilleh3"
   ],
   "runNumber": 420,
+  "hares": "Captain Spewart",
+  "startTime": "18:45",
+  "location": "Parking lot on Free Bridge Ln. next to Darden Towe Park",
   "sourceUrl": "https://cvillehash.com/2011/07/02/420-wed-july-6th-2011/"
  },
  {
@@ -502,6 +541,8 @@
    "cvilleh3"
   ],
   "runNumber": 422,
+  "startTime": "19:32",
+  "location": "Mel’s Cafe on Main Street",
   "sourceUrl": "https://cvillehash.com/2011/07/19/hash-422-wednesday-july-20th/"
  },
  {
@@ -510,6 +551,8 @@
    "cvilleh3"
   ],
   "runNumber": 423,
+  "startTime": "19:22",
+  "location": "McGradys parking lot",
   "sourceUrl": "https://cvillehash.com/2011/07/26/hash-423-wednesday-july-27th-2011/"
  },
  {
@@ -518,8 +561,8 @@
    "cvilleh3"
   ],
   "runNumber": 424,
-  "startTime": "19:01",
   "hares": "Green Nuts and Ham",
+  "startTime": "19:01",
   "location": "Star Hill Park",
   "sourceUrl": "https://cvillehash.com/2011/08/02/hash-424/"
  },
@@ -529,6 +572,8 @@
    "cvilleh3"
   ],
   "runNumber": 425,
+  "startTime": "18:41",
+  "location": "Buffalo Wild Wings (Barracks Road Shopping Center)",
   "sourceUrl": "https://cvillehash.com/2011/08/08/hash-425-wednesday-aug-10th-2011/"
  },
  {
@@ -537,6 +582,9 @@
    "cvilleh3"
   ],
   "runNumber": 426,
+  "hares": "Hummer Wrecker",
+  "startTime": "18:43",
+  "location": "Sams Club parking lot",
   "sourceUrl": "https://cvillehash.com/2011/08/14/hash-426-wednesday-aug-17th/"
  },
  {
@@ -546,6 +594,7 @@
   ],
   "runNumber": 427,
   "hares": "Stuff’d N Cuff’d",
+  "startTime": "18:26",
   "location": "Riverview Park at the end of Chesapeake St.",
   "sourceUrl": "https://cvillehash.com/2011/08/22/hash-427-wednesday-aug-24th/"
  },
@@ -565,6 +614,9 @@
    "cvilleh3"
   ],
   "runNumber": 429,
+  "hares": "Motorcock and Do House pets Count",
+  "startTime": "15:01",
+  "location": "Rives Park",
   "sourceUrl": "https://cvillehash.com/2011/09/23/hash-429-sept-25th-2011/"
  },
  {
@@ -584,6 +636,8 @@
    "cvilleh3"
   ],
   "runNumber": 431,
+  "startTime": "11:19",
+  "location": "Lazy Parrot",
   "sourceUrl": "https://cvillehash.com/2011/10/14/hash-431-sunday-oct-16th/"
  },
  {
@@ -594,7 +648,7 @@
   "title": "Full mOOn / Camouflage Hash",
   "hares": "Skidmark & Green Nuts and Ham",
   "startTime": "19:59",
-  "location": "Zehmer Hall Parking Lot (UVA) (google map: http://g.co/maps/4qn7f)",
+  "location": "Zehmer Hall Parking Lot (UVA)",
   "sourceUrl": "https://cvillehash.com/2011/11/07/full-moon-camouflage-hash-thursday-november-10th/"
  },
  {
@@ -614,6 +668,9 @@
    "cvilleh3"
   ],
   "title": "Annual Santa Pub Crawl",
+  "hares": "Kiddie and Stuff’d",
+  "startTime": "20:17",
+  "location": "Wild Wing Cafe parking lot",
   "sourceUrl": "https://cvillehash.com/2011/12/08/dec-17th-annual-santa-pub-crawl/"
  },
  {
@@ -633,6 +690,9 @@
    "cvilleh3"
   ],
   "runNumber": 436,
+  "hares": "Kiddie",
+  "startTime": "12:49",
+  "location": "Saunders-Monticello Trail head, Rt 53",
   "sourceUrl": "https://cvillehash.com/2012/01/19/436-sunday-jan-22nd/"
  },
  {
@@ -641,6 +701,8 @@
    "cvilleh3"
   ],
   "runNumber": 437,
+  "hares": "Stuff’d N Cuff’d",
+  "location": "Greenleaf Park, Greenleaf Lane",
   "sourceUrl": "https://cvillehash.com/2012/01/31/hash-437-feb-4th-at-109pm/"
  },
  {
@@ -649,6 +711,9 @@
    "cvilleh3"
   ],
   "runNumber": 438,
+  "hares": "Kiddie and Stuff’d",
+  "startTime": "09:56",
+  "location": "Greenbrier Park at Brandywine and Greenbrier Dr",
   "sourceUrl": "https://cvillehash.com/2012/02/23/hash-438-saturday-feb-25th-2012/"
  },
  {
@@ -656,6 +721,9 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "hares": "Skipper and Kabooze",
+  "startTime": "10:56",
+  "location": "Gravel lot at Darden Towe Park",
   "sourceUrl": "https://cvillehash.com/2012/03/09/hash-saturday-march-10th/"
  },
  {
@@ -683,6 +751,9 @@
   ],
   "runNumber": 441,
   "title": "Full mOOn",
+  "hares": "Captain Spewart",
+  "startTime": "19:39",
+  "location": "Lexis Nexis garage, Market St. and Water St.",
   "sourceUrl": "https://cvillehash.com/2012/04/05/hash-441-full-moon-april-6th-2012/"
  },
  {
@@ -711,6 +782,7 @@
   ],
   "runNumber": 444,
   "title": "Hash Beer Mile",
+  "startTime": "11:30",
   "sourceUrl": "https://cvillehash.com/2012/05/30/hash-444-hash-beer-mile-june-9th/"
  },
  {
@@ -731,6 +803,7 @@
   "runNumber": 446,
   "hares": "Pussy Snorkel and Green Nuts & Ham",
   "startTime": "18:30",
+  "location": "Parking lot on the back side of Target in Forest Lakes",
   "sourceUrl": "https://cvillehash.com/2012/07/29/hash-wed-august-1st/"
  },
  {
@@ -760,6 +833,7 @@
   "runNumber": 449,
   "title": "2nd Annual Wolf Shirt Full mOOn Hash",
   "hares": "Ginger Snatch, Green Nuts & Ham",
+  "startTime": "19:09",
   "location": "Fridays After Five – Downtown Mall Pavilion (meet near the 3 presidents statue on the corner of city hall)",
   "sourceUrl": "https://cvillehash.com/2012/08/23/449-full-moon-hash-friday-august-31st/"
  },
@@ -849,6 +923,7 @@
   ],
   "title": "Santa Pub Crawl, 12 Bars of Xmas(maybe) lol",
   "hares": "Kiddie and Stuff’d",
+  "startTime": "19:34",
   "location": "Omni Hotel, outside on mall between ice rink",
   "sourceUrl": "https://cvillehash.com/2012/12/10/santa-pub-crawl-12-bars-of-xmasmaybe-lol/"
  },
@@ -858,6 +933,7 @@
    "cvilleh3"
   ],
   "runNumber": 459,
+  "startTime": "12:00",
   "sourceUrl": "https://cvillehash.com/2013/01/03/hash-459-sun-jan-6th/"
  },
  {
@@ -886,6 +962,8 @@
    "cvilleh3"
   ],
   "runNumber": 462,
+  "startTime": "14:00",
+  "location": "Riverview Park",
   "sourceUrl": "https://cvillehash.com/2013/02/15/hash-462-sunday-17th/"
  },
  {
@@ -918,6 +996,7 @@
   "runNumber": 465,
   "title": "St. Patty Slainte",
   "hares": "Stuff’d N Cuff’d and Kiddie Muncher",
+  "startTime": "15:17",
   "location": "Forest Hill Park; 1022 Forest Hills Avenue",
   "sourceUrl": "https://cvillehash.com/2013/03/09/st-patty-hash-465-317-slainte/"
  },
@@ -937,6 +1016,9 @@
    "cvilleh3"
   ],
   "title": "Render unto Caesar",
+  "hares": "BamBam Bottomfeeder and In God We Thrust",
+  "startTime": "12:34",
+  "location": "507A Shamrock Road, Charlottesville VA, 22903",
   "sourceUrl": "https://cvillehash.com/2013/04/17/hash-unday-41413-render-unto-caesar/"
  },
  {
@@ -953,6 +1035,8 @@
   ],
   "title": "Reclaiming Hash",
   "hares": "Stuff’d N Cuff’d & Kiddie Muncher",
+  "startTime": "12:19",
+  "location": "I-64 exit 99, Afton Mountain",
   "sourceUrl": "https://cvillehash.com/2013/05/19/reclaiming-hash-saturday-may-18th/"
  },
  {
@@ -961,6 +1045,7 @@
    "cvilleh3"
   ],
   "runNumber": 469,
+  "location": "Meadowbrook Shopping Centre, 1138 Emmet Street North",
   "sourceUrl": "https://cvillehash.com/2013/05/23/hash-469-june-2nd/"
  },
  {
@@ -969,6 +1054,8 @@
    "cvilleh3"
   ],
   "runNumber": 470,
+  "hares": "BallTease Falcon and Incumming",
+  "startTime": "18:30",
   "sourceUrl": "https://cvillehash.com/2013/06/07/hash-470-wednesday-12th/"
  },
  {
@@ -977,6 +1064,7 @@
    "cvilleh3"
   ],
   "runNumber": 471,
+  "startTime": "18:36",
   "location": "St. Maarten’s Cafe (corner of Wertland and 14th St.)",
   "sourceUrl": "https://cvillehash.com/2013/06/17/hash-471-wednesday-19th/"
  },
@@ -998,6 +1086,7 @@
   ],
   "runNumber": 473,
   "hares": "Seaman Service and Heavy Petting Zoo",
+  "startTime": "18:30",
   "sourceUrl": "https://cvillehash.com/2013/07/11/wednesday-717-hash-473/"
  },
  {
@@ -1006,6 +1095,7 @@
    "cvilleh3"
   ],
   "runNumber": 474,
+  "startTime": "11:30",
   "sourceUrl": "https://cvillehash.com/2013/07/11/hash-474-july-20th-2013/"
  },
  {
@@ -1034,6 +1124,7 @@
   ],
   "runNumber": 478,
   "hares": "Cougar Bait",
+  "startTime": "18:30",
   "location": "food lion off Avon St. Extended, 32 mill creek drive",
   "sourceUrl": "https://cvillehash.com/2013/08/18/hash-wednesday-21st/"
  },
@@ -1044,6 +1135,7 @@
   ],
   "title": "3rd analnual Jhorts/Wolf shirt/3 ring king sock full mOOn hash",
   "hares": "Heavy Petting Zoo and Peach Pocket Pussy",
+  "startTime": "19:09",
   "location": "Fridays After Five – Downtown Mall Pavilion (meet near the 3 presidents statue on the corner of city hall)",
   "sourceUrl": "https://cvillehash.com/2013/08/22/3rd-analnual-jhortswolf-shirt3-ring-king-sock-full-moon-hash/"
  },
@@ -1054,6 +1146,7 @@
   ],
   "runNumber": 480,
   "hares": "Louie Limp Nose and Green Nuts & Ham",
+  "startTime": "18:31",
   "location": "1002 Poplar St., Charlottesville (aka Louie’s Love Palace)",
   "sourceUrl": "https://cvillehash.com/2013/09/16/hash-480-wednesday-september-25th/"
  },
@@ -1064,6 +1157,7 @@
   ],
   "title": "Tidewater Invasion Hash",
   "hares": "Balltease Falcon",
+  "startTime": "14:59",
   "location": "Saunder-Monticello Trail bottom lot at corner of Rt 20 and 53",
   "sourceUrl": "https://cvillehash.com/2013/09/24/saturday-28th-tidewater-invasion-hash/"
  },
@@ -1084,6 +1178,7 @@
   ],
   "title": "Halloween Monster Mash Hash",
   "hares": "Green Nuts & Ham, Heavy Petting Zoo",
+  "startTime": "18:31",
   "location": "Starting from Three Notch’d Brewing Company http://threenotchdbrewing.com/location/",
   "sourceUrl": "https://cvillehash.com/2013/10/23/chhh-halloween-monster-mash-hash-october-31st%e2%80%8f/"
  },
@@ -1094,6 +1189,7 @@
   ],
   "runNumber": 484,
   "hares": "Stuff’d N Cuff’d",
+  "startTime": "14:32",
   "location": "1626 Richmond Rd, the parking lot of the closed Expresso Italian Restaurant",
   "sourceUrl": "https://cvillehash.com/2013/11/05/trail-sunday-nov-10th/"
  },
@@ -1103,6 +1199,9 @@
    "cvilleh3"
   ],
   "runNumber": 485,
+  "hares": "How I Pet Your Brother and Louie Limp Nose",
+  "startTime": "14:31",
+  "location": "Pen Park tennis courts",
   "sourceUrl": "https://cvillehash.com/2013/11/13/hash-485-nov-16th-2013/"
  },
  {
@@ -1120,6 +1219,8 @@
    "cvilleh3"
   ],
   "runNumber": 487,
+  "hares": "Heavy Petting Zoo and Louie Limpnose",
+  "startTime": "14:00",
   "location": "Durty Nelly’s Pub, 2200 Jefferson Park Ave, Charlottesville, VA",
   "sourceUrl": "https://cvillehash.com/2013/12/09/hash-487-saturday-december-14th/"
  },
@@ -1141,6 +1242,9 @@
   ],
   "runNumber": 489,
   "title": "Happy New Beer",
+  "hares": "Triple Penetration and Green Nuts & Ham",
+  "startTime": "14:00",
+  "location": "Corner of Whitewood Rd. & Hydraulic Ridge Rd.",
   "sourceUrl": "https://cvillehash.com/2013/12/30/hash-489-sunday-january-5th-happy-new-beer/"
  },
  {
@@ -1150,6 +1254,8 @@
   ],
   "runNumber": 490,
   "title": "Roller Hash",
+  "startTime": "18:00",
+  "location": "507A Shamrock",
   "sourceUrl": "https://cvillehash.com/2014/01/09/roller-hash-490-friday-jan-10th/"
  },
  {
@@ -1157,6 +1263,8 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "startTime": "13:45",
+  "location": "Jordan Park, Charlottesville",
   "sourceUrl": "https://cvillehash.com/2014/01/21/sunday-jan-26th/"
  },
  {
@@ -1165,6 +1273,8 @@
    "cvilleh3"
   ],
   "hares": "Heavy Petting Zoo and Fornicating-After-5",
+  "startTime": "13:30",
+  "location": "Durty Nellies pub",
   "sourceUrl": "https://cvillehash.com/2014/01/28/hash-sunday-2214/"
  },
  {
@@ -1205,6 +1315,7 @@
   ],
   "hares": "Rambo",
   "startTime": "15:00",
+  "location": "Preddy Creek Horse Trails Park parking lot",
   "sourceUrl": "https://cvillehash.com/2014/03/03/hash-sunday-9th/"
  },
  {
@@ -1225,6 +1336,8 @@
    "cvilleh3"
   ],
   "runNumber": 498,
+  "hares": "Heavy Petting Zoo and BearBack FannyPacked",
+  "startTime": "15:00",
   "location": "Rives Park, cHARLOTtesville (its off Rives St, which runs between Monticello Rd. and Nassau St.",
   "sourceUrl": "https://cvillehash.com/2014/03/25/498-hash-sunday/"
  },
@@ -1245,6 +1358,8 @@
    "cvilleh3"
   ],
   "runNumber": 503,
+  "startTime": "17:43",
+  "location": "Mount View Baptist Church, St. Clair Ave",
   "sourceUrl": "https://cvillehash.com/2014/05/22/hash-505-saturday-may-31st/"
  },
  {
@@ -1264,6 +1379,7 @@
   "title": "Friday the 13th",
   "hares": "Stuff’d N Cuff’d & Kiddie Muncher",
   "startTime": "18:30",
+  "location": "Fridays After Five – Downtown Mall Pavilion",
   "sourceUrl": "https://cvillehash.com/2014/06/10/friday-the-13th/"
  },
  {
@@ -1272,6 +1388,9 @@
    "cvilleh3"
   ],
   "runNumber": 506,
+  "hares": "Chicken Run",
+  "startTime": "15:09",
+  "location": "Azalea Park",
   "sourceUrl": "https://cvillehash.com/2014/06/19/hash-506-sunday-june-22nd/"
  },
  {
@@ -1280,6 +1399,7 @@
    "cvilleh3"
   ],
   "runNumber": 507,
+  "hares": "Heavy Petting Zoo",
   "location": "Meet at Waffle House, 1162 5th St SW, Charlottesville",
   "sourceUrl": "https://cvillehash.com/2014/07/08/507-wednesday-july-9th/"
  },
@@ -1291,6 +1411,7 @@
   "runNumber": 508,
   "hares": "Stuff’d N Cuff’d & Captain Spewart",
   "startTime": "18:29",
+  "location": "The Creek, Rt. 15 N, Zion Crossroads",
   "sourceUrl": "https://cvillehash.com/2014/07/11/716-the-507th/"
  },
  {
@@ -1307,6 +1428,7 @@
    "cvilleh3"
   ],
   "runNumber": 510,
+  "startTime": "15:09",
   "location": "Sugar Hallow Reservoir",
   "sourceUrl": "https://cvillehash.com/2014/07/30/hash-510-saturday-82/"
  },
@@ -1315,6 +1437,8 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "startTime": "18:10",
+  "location": "Greenbrier Park",
   "sourceUrl": "https://cvillehash.com/2014/08/03/wednesday-8614/"
  },
  {
@@ -1323,6 +1447,7 @@
    "cvilleh3"
   ],
   "title": "Hash Mile",
+  "startTime": "11:30",
   "sourceUrl": "https://cvillehash.com/2014/08/13/hash-mile-saturday-aug-23rd-2014/"
  },
  {
@@ -1331,6 +1456,8 @@
    "cvilleh3"
   ],
   "runNumber": 512,
+  "hares": "Heavy Petting Zoo and Atlantic Pity",
+  "startTime": "18:30",
   "location": "C’ville-ian Brewing Company 705 W Main St, Charlottesville, VA 22903",
   "sourceUrl": "https://cvillehash.com/2014/08/25/hash-512-wednesday-82714/"
  },
@@ -1351,6 +1478,7 @@
   ],
   "hares": "Rambo",
   "startTime": "15:00",
+  "location": "Ruckersville Elementary School soccer field",
   "sourceUrl": "https://cvillehash.com/2014/09/09/trail-sunday-91414/"
  },
  {
@@ -1378,6 +1506,8 @@
    "cvilleh3"
   ],
   "title": "Pre Turkey Day Trail",
+  "startTime": "12:00",
+  "location": "Behind the Taco Bell on 5th Street SW",
   "sourceUrl": "https://cvillehash.com/2014/11/18/hash-11-23-14-pre-turkey-day-trail/"
  },
  {
@@ -1387,6 +1517,7 @@
   ],
   "runNumber": 518,
   "hares": "Bear Back Fanny Packed and Heavy Petting Zoo",
+  "startTime": "13:00",
   "location": "Start at the parking lot at 1819 E Market St, Charlottesville, VA 22902",
   "sourceUrl": "https://cvillehash.com/2014/12/09/trail-518-saturday-december-13th/"
  },
@@ -1407,6 +1538,7 @@
    "cvilleh3"
   ],
   "hares": "Seaman Service and Heavy Petting Zoo",
+  "startTime": "14:00",
   "location": "Meet at Charlottesville Fashion Square Mall",
   "sourceUrl": "https://cvillehash.com/2015/01/01/hash-521/"
  },
@@ -1418,6 +1550,7 @@
   "runNumber": 521,
   "hares": "Skid Mark and Rock My Wiener Schnitzel",
   "startTime": "13:00",
+  "location": "Durty Nellies Pub – 2200 Jefferson Park Avenue",
   "sourceUrl": "https://cvillehash.com/2015/01/19/hash-521-2/"
  },
  {
@@ -1434,6 +1567,9 @@
    "cvilleh3"
   ],
   "runNumber": 523,
+  "hares": "Green Nuts & Ham, Something Something Loose Nuts",
+  "startTime": "14:45",
+  "location": "Parking lot at Whitewood Rd. & Hydraulic Ridge Road",
   "sourceUrl": "https://cvillehash.com/2015/02/02/hash-523/"
  },
  {
@@ -1443,6 +1579,8 @@
   ],
   "runNumber": 524,
   "title": "How I Pet Your Brother",
+  "startTime": "14:09",
+  "location": "Tractor Supply parking lot (921 River Rd.)",
   "sourceUrl": "https://cvillehash.com/2015/02/09/hash-524-how-i-pet-your-brother-sunday-feb-15th/"
  },
  {
@@ -1461,6 +1599,7 @@
    "cvilleh3"
   ],
   "runNumber": 525,
+  "startTime": "14:30",
   "location": "Tin Whistle Pub, 609 E Market St, Charlottesville, VA 22902",
   "sourceUrl": "https://cvillehash.com/2015/03/02/hash-525-march-8th/"
  },
@@ -1470,6 +1609,8 @@
    "cvilleh3"
   ],
   "title": "Jameson and a Pickleback hash",
+  "hares": "Stuff’d N Cuff’d and Kiddie Muncher",
+  "startTime": "18:32",
   "location": "Lee Park; 101 East Market St.",
   "sourceUrl": "https://cvillehash.com/2015/03/04/jamison-and-a-pickleback-hash-march-17th/"
  },
@@ -1481,6 +1622,7 @@
   "runNumber": 527,
   "title": "March TuTu",
   "hares": "Plan B and Green Nuts & Ham",
+  "startTime": "15:09",
   "location": "McIntire Park, Picnic shelter #2, look for the assholes in tutus.",
   "sourceUrl": "https://cvillehash.com/2015/03/19/hash-527-march-tutu-22nd/"
  },
@@ -1490,6 +1632,7 @@
    "cvilleh3"
   ],
   "runNumber": 528,
+  "hares": "Plan B and Heavy Petting Zoo",
   "location": "Quarry Park, on Quarry Rd. off of Route 20, Charlottesville, VA",
   "sourceUrl": "https://cvillehash.com/2015/03/25/hash-528-sunday-march-29/"
  },
@@ -1512,6 +1655,7 @@
   "runNumber": 530,
   "title": "Tidewater Charity Invasion",
   "startTime": "13:00",
+  "location": "Great Neck Recreation Center",
   "sourceUrl": "https://cvillehash.com/2015/03/30/hash-530-tidewater-charity-invasion/"
  },
  {
@@ -1521,6 +1665,7 @@
   ],
   "runNumber": 534,
   "title": "Dirty Dog Hash",
+  "hares": "How I Pet Your Brother",
   "startTime": "15:00",
   "location": "at Darden Towe dog park",
   "sourceUrl": "https://cvillehash.com/2015/04/26/hash-534-dirty-dog-hash/"
@@ -1532,6 +1677,7 @@
   ],
   "runNumber": 535,
   "title": "Classic Hash",
+  "hares": "Mustank Sally",
   "startTime": "14:00",
   "location": "The Hare’s humble abode, 1002 Poplar street, Charlottesville",
   "sourceUrl": "https://cvillehash.com/2015/05/01/hash-535-classic-hash-sunday-may-3rd/"
@@ -1544,6 +1690,7 @@
   "runNumber": 537,
   "title": "Hashing to the Beer Festival",
   "hares": "Bear Back Fanny Packed",
+  "startTime": "12:00",
   "sourceUrl": "https://cvillehash.com/2015/05/06/hash-537-hashing-to-the-beer-festival/"
  },
  {
@@ -1553,6 +1700,7 @@
   ],
   "runNumber": 536,
   "hares": "Booty and the Beef and Heavy Petting Zoo",
+  "startTime": "16:00",
   "location": "Heavy Petting Zoo’s house: 108 Clarke Ct Apt 2. Park in the lot behind her building",
   "sourceUrl": "https://cvillehash.com/2015/05/05/hash-536-sunday-may-10th/"
  },
@@ -1563,6 +1711,8 @@
   ],
   "runNumber": 538,
   "hares": "Green Nuts & Ham",
+  "startTime": "16:00",
+  "location": "400 Ray C Hunt Dr, Charlottesville VA 22903",
   "sourceUrl": "https://cvillehash.com/2015/05/13/hash-538-sunday-may-17th-2/"
  },
  {
@@ -1572,6 +1722,7 @@
   ],
   "runNumber": 539,
   "hares": "Yolks on You",
+  "startTime": "16:00",
   "location": "Start is Tractor Supply Parking lot at 921 River Road at 4PM.",
   "sourceUrl": "https://cvillehash.com/2015/06/05/trail-539-sunday-june-7th/"
  },
@@ -1592,6 +1743,7 @@
    "cvilleh3"
   ],
   "runNumber": 541,
+  "startTime": "18:30",
   "location": "Meet at 507 Shamrock, Charlottesville VA. Trail is A to A",
   "sourceUrl": "https://cvillehash.com/2015/06/15/trail-541-wednesday-june-17th/"
  },
@@ -1601,6 +1753,7 @@
    "cvilleh3"
   ],
   "runNumber": 542,
+  "startTime": "12:00",
   "sourceUrl": "https://cvillehash.com/2015/06/10/trail-541-saturday-june-20th/"
  },
  {
@@ -1610,6 +1763,7 @@
   ],
   "runNumber": 543,
   "hares": "Stuff’d N Cuff’d and Kiddie Muncher",
+  "startTime": "18:39",
   "location": "1710 Monticello Rd, 22902",
   "sourceUrl": "https://cvillehash.com/2015/07/06/trail-543-wednesday-july-8th/"
  },
@@ -1629,6 +1783,7 @@
    "cvilleh3"
   ],
   "runNumber": 545,
+  "hares": "Vladamir Putitin",
   "sourceUrl": "https://cvillehash.com/2015/07/16/trail-545/"
  },
  {
@@ -1639,6 +1794,7 @@
   "runNumber": 546,
   "title": "Beefier the Better",
   "hares": "Booty and the Beef",
+  "startTime": "15:00",
   "location": "1801 Pireus Row Charlottesville, VA. Park behind the building so our tomfoolery is less noticeable.",
   "sourceUrl": "https://cvillehash.com/2015/07/23/trail-546-beefier-the-better/"
  },
@@ -1700,6 +1856,8 @@
   ],
   "runNumber": 554,
   "hares": "Aunt Mildred Eater and Handy Snaxxx",
+  "startTime": "15:00",
+  "location": "560 Ray C Hunt Dr, Fontaine Research Park",
   "sourceUrl": "https://cvillehash.com/2015/11/02/hash-554-november-8th/"
  },
  {
@@ -1717,6 +1875,7 @@
    "cvilleh3"
   ],
   "title": "Santa Hash for Charity",
+  "hares": "Kiddie Muncher and Stuff’d N Cuff’d",
   "startTime": "20:00",
   "location": "221 Carlton Rd. #10",
   "sourceUrl": "https://cvillehash.com/2015/12/06/santa-hash-for-charity-121215/"
@@ -1728,6 +1887,7 @@
   ],
   "title": "Brunch Baby New Year Trail",
   "hares": "Green Nuts & Ham and Plan B",
+  "startTime": "11:00",
   "location": "St. Maarten Cafe, 1400 Wertland St.",
   "sourceUrl": "https://cvillehash.com/2016/01/01/brunch-baby-new-year-trail-sunday-january-3rd/"
  },
@@ -1737,6 +1897,7 @@
    "cvilleh3"
   ],
   "title": "Mustank Sally On Out",
+  "startTime": "14:00",
   "sourceUrl": "https://cvillehash.com/2016/01/07/mustank-sally-on-out-1916/"
  },
  {
@@ -1747,6 +1908,7 @@
   "title": "Turtle Neck trail",
   "hares": "Plan B and Bear Back Fanny Packed",
   "startTime": "15:00",
+  "location": "IX Art Park lot, 522 2nd Street SE",
   "sourceUrl": "https://cvillehash.com/2016/01/07/turtle-neck-trail-12316/"
  },
  {
@@ -1776,6 +1938,7 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "hares": "Vladamir put it in and Ass Juices",
   "location": "Crozet",
   "sourceUrl": "https://cvillehash.com/2016/02/25/trail-sunday-feb-28th/"
  },
@@ -1784,6 +1947,7 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "startTime": "14:30",
   "location": "1430 Rolkin Ct, 22911",
   "sourceUrl": "https://cvillehash.com/2016/03/01/trail-sunday-march-6th/"
  },
@@ -1804,6 +1968,7 @@
   ],
   "runNumber": 569,
   "hares": "Heavy Petting Zoo and Saran Dipity from RH3",
+  "startTime": "14:30",
   "location": "Holly’s Deli and Pub, 1221 E Market St, Charlottesville, VA 22902",
   "sourceUrl": "https://cvillehash.com/2016/04/06/trail-569-saturday-april-16th/"
  },
@@ -1822,6 +1987,8 @@
    "cvilleh3"
   ],
   "title": "Wife Beater Hash",
+  "hares": "HPZ and TGear",
+  "startTime": "14:30",
   "sourceUrl": "https://cvillehash.com/2016/05/02/trail-sunday-may-15th-wife-beater-hash/"
  },
  {
@@ -1841,6 +2008,7 @@
    "cvilleh3"
   ],
   "title": "FUN WITH INFLATABLES",
+  "startTime": "11:00",
   "location": "Riverview Park in Charlottesville. Corner of Riverside Ave. and Chesapeake St.",
   "sourceUrl": "https://cvillehash.com/2016/06/03/fun-with-inflatables-june-18th/"
  },
@@ -1862,6 +2030,7 @@
   "runNumber": 575,
   "hares": "Green Nuts and Skiddy",
   "startTime": "18:30",
+  "location": "West Park Plaza, Corner of Rio Road and Four Seasons Drive",
   "sourceUrl": "https://cvillehash.com/2016/06/29/hash-wednesday-july-6th/"
  },
  {
@@ -1872,6 +2041,7 @@
   "runNumber": 576,
   "hares": "Ass Juices and Green Nuts & Ham",
   "startTime": "19:00",
+  "location": "Jefferson School Parking Garage, 233 4th St NW",
   "sourceUrl": "https://cvillehash.com/2016/07/14/trail-576-wednesday-july-20th/"
  },
  {
@@ -1881,6 +2051,7 @@
   ],
   "runNumber": 577,
   "hares": "Bear Back Fanny Packed and Ass Juices",
+  "startTime": "14:30",
   "location": "995 Research Park Blvd Charlottesville, VA 22911",
   "sourceUrl": "https://cvillehash.com/2016/07/21/trail-577-sunday-july-31st/"
  },
@@ -1903,6 +2074,7 @@
   ],
   "title": "Do the Dew",
   "hares": "Mountain Dew Me and Bear Back Fanny Packed",
+  "location": "958 North Milton Road, Charlottesville, VA 22911",
   "sourceUrl": "https://cvillehash.com/2016/08/13/trail-wed-aug-17th-do-the-dew/"
  },
  {
@@ -1943,6 +2115,7 @@
   ],
   "runNumber": 583,
   "hares": "Rambo",
+  "startTime": "14:30",
   "location": "Preddy Creek Trail Park, 3690 Burnley Station Road, Barboursville, Virginia (38.174536, -78.367979)",
   "sourceUrl": "https://cvillehash.com/2016/10/27/trail-583-sunday-octobeer-30th/"
  },
@@ -1964,6 +2137,7 @@
    "cvilleh3"
   ],
   "hares": "Dew Me and BBQ",
+  "startTime": "14:00",
   "location": "McIntire Park, meeting up at 2 pee em, HARES AWAY AT 2:30 PEE EM",
   "sourceUrl": "https://cvillehash.com/2016/11/17/trail-sunday-nov-20th/"
  },
@@ -1986,6 +2160,8 @@
   ],
   "runNumber": 587,
   "title": "12th annual Hashmas Trail",
+  "hares": "Stuff’d N Cuff’d and Kiddie Muncher",
+  "startTime": "19:21",
   "location": "Star Hill Park; the corner of 7th Street N.W. and Elsom Street",
   "sourceUrl": "https://cvillehash.com/2016/12/13/12th-annual-hashmas-trail-dec-16th/"
  },
@@ -2031,6 +2207,7 @@
   ],
   "runNumber": 591,
   "title": "Handy’s Hashy Beerday",
+  "hares": "Handy Snaxxx and Kibbles",
   "startTime": "14:30",
   "location": "Three Notch’d Brewing Company",
   "sourceUrl": "https://cvillehash.com/2017/01/19/trail-591-handys-hashy-beerday/"
@@ -2042,6 +2219,7 @@
   ],
   "runNumber": 592,
   "title": "Groundhog Day",
+  "hares": "Chicken",
   "startTime": "19:09",
   "location": "507 A Shamrock Rd. Charlottesville, VA",
   "sourceUrl": "https://cvillehash.com/2017/02/01/trail-592-groundhog-day/"
@@ -2053,6 +2231,7 @@
   ],
   "runNumber": 593,
   "title": "Fanny’s Superbowl Trail/Social and Plan B’s Analversary",
+  "startTime": "14:30",
   "sourceUrl": "https://cvillehash.com/2017/02/01/trail-593-fannys-superbowl-trailsocial-and-plan-bs-analversary/"
  },
  {
@@ -2084,6 +2263,7 @@
   ],
   "title": "Annual St. Patty’s Day Pub Crawl",
   "hares": "Kiddie Muncher and Stuff’d N Cuff’d",
+  "startTime": "18:45",
   "location": "Under the big covered wagon on the downtown mall",
   "sourceUrl": "https://cvillehash.com/2017/03/06/annual-st-pattys-day-pub-crawl/"
  },
@@ -2095,6 +2275,7 @@
   "runNumber": 596,
   "title": "Princess Laya and Handy Solo",
   "hares": "Lay a Dykema and Handy Snaxxx",
+  "startTime": "14:30",
   "location": "Pen Park",
   "sourceUrl": "https://cvillehash.com/2017/03/14/trail-596-princess-laya-and-handy-solo/"
  },
@@ -2131,6 +2312,7 @@
   "title": "Handy",
   "hares": "Handy Snaxxx",
   "startTime": "15:00",
+  "location": "Darden Towe Park",
   "sourceUrl": "https://cvillehash.com/2017/05/15/trail-603-handy/"
  },
  {
@@ -2174,6 +2356,7 @@
    "cvilleh3"
   ],
   "title": "C.L.I.T. (O.R./I.S.)",
+  "startTime": "11:00",
   "location": "Riverview Park; 298 Riverside Avenue, Charlottesville, Virginia 22902",
   "sourceUrl": "https://cvillehash.com/2017/07/05/c-l-i-t-o-r-i-s/"
  },
@@ -2186,6 +2369,7 @@
   "title": "Bar Crawl",
   "hares": "Brazilian Box Queen  and Mountain Dew Me",
   "startTime": "18:00",
+  "location": "Three Notch’d Brewing Co, 946 Grady Ave",
   "sourceUrl": "https://cvillehash.com/2017/07/13/trail-608-wednesday-bar-crawl/"
  },
  {
@@ -2195,6 +2379,7 @@
   ],
   "runNumber": 609,
   "hares": "laya dykema",
+  "startTime": "15:00",
   "location": "a-to-a at durty nellys (2200 Jefferson Park Ave, Charlottesville, Virginia 22902)",
   "sourceUrl": "https://cvillehash.com/2017/09/15/trail-609/"
  },
@@ -2214,6 +2399,7 @@
    "cvilleh3"
   ],
   "title": "First Trail of 2018…Finally",
+  "startTime": "12:00",
   "location": "1005 Ashby Pl, C’ville, 22901",
   "sourceUrl": "https://cvillehash.com/2018/01/14/first-trail-of-2018-finally-sunday-jan-21st/"
  },
@@ -2238,6 +2424,7 @@
   "title": "The Return of the Incredibles",
   "hares": "Heavy Petting Zoo and Mountain Dew Me",
   "startTime": "14:00",
+  "location": "Fontaine Research Park Parking Lot",
   "sourceUrl": "https://cvillehash.com/2018/04/11/trail-613-the-return-of-the-incredibles/"
  },
  {
@@ -2247,6 +2434,7 @@
   ],
   "runNumber": 614,
   "title": "Old Nuts",
+  "startTime": "18:00",
   "sourceUrl": "https://cvillehash.com/2018/05/23/trail-614-old-nuts-tuesday-june-5th/"
  },
  {
@@ -2276,6 +2464,7 @@
   "runNumber": 617,
   "title": "A Hashwarming",
   "hares": "Lay a Dykema",
+  "startTime": "18:00",
   "location": "803 Henry Ave",
   "sourceUrl": "https://cvillehash.com/2018/07/12/trail-617-wednesday-july-18th-a-hashwarming/"
  },
@@ -2347,6 +2536,8 @@
    "cvilleh3"
   ],
   "title": "Red Hot July Run",
+  "startTime": "18:30",
+  "location": "McIntire Park",
   "sourceUrl": "https://cvillehash.com/2019/07/16/hash-next-tuesday-red-hot-july-run-july-23rd/"
  },
  {
@@ -2355,6 +2546,8 @@
    "cvilleh3"
   ],
   "title": "Pen Park",
+  "startTime": "18:00",
+  "location": "Pen Park",
   "sourceUrl": "https://cvillehash.com/2019/08/09/trail-tuesday-august-27th/"
  },
  {
@@ -2363,6 +2556,7 @@
    "cvilleh3"
   ],
   "title": "Harlot Beer Mile + Bonfire",
+  "startTime": "16:30",
   "sourceUrl": "https://cvillehash.com/2019/09/19/9-29-harlot-beer-mile-bonfire/"
  },
  {
@@ -2373,6 +2567,7 @@
   "title": "Basic Bitch Trail",
   "hares": "Mountain Dew Me",
   "startTime": "13:30",
+  "location": "Fontaine Research Park",
   "sourceUrl": "https://cvillehash.com/2019/11/04/trail-nov-10-basic-bitch-trail/"
  },
  {
@@ -2381,6 +2576,8 @@
    "cvilleh3"
   ],
   "title": "Hashy Holiday Trail",
+  "startTime": "14:30",
+  "location": "Parking lot between Wegmans and Dick’s Sporting Goods",
   "sourceUrl": "https://cvillehash.com/2019/12/18/hashy-holiday-trail-22-december/"
  },
  {
@@ -2390,6 +2587,7 @@
   ],
   "runNumber": 629,
   "title": "Happy New Beer",
+  "hares": "Green Nuts & Ham and Stuff’d N Cuff’d",
   "sourceUrl": "https://cvillehash.com/2020/01/04/trail-629-happy-new-beer-sunday-january-12th/"
  },
  {
@@ -2398,6 +2596,7 @@
    "cvilleh3"
   ],
   "title": "Superb Owl Trail",
+  "startTime": "12:30",
   "location": "House of Green B – 1005 Ashby Place, Cville.",
   "sourceUrl": "https://cvillehash.com/2020/01/22/superb-owl-trail-febrewary-2nd/"
  },
@@ -2460,6 +2659,7 @@
   "title": "Tis the Season",
   "hares": "Green Nuts & Ham and Plan B",
   "startTime": "15:00",
+  "location": "McIntire Park",
   "sourceUrl": "https://cvillehash.com/2020/12/06/trail-634-saturday-december-12th-tis-the-season/"
  },
  {
@@ -2470,6 +2670,7 @@
   "runNumber": 635,
   "title": "The “Too Lazy to Lay a Trail” Trail",
   "startTime": "14:00",
+  "location": "Parking lot behind Target, close to Bonefish Grill",
   "sourceUrl": "https://cvillehash.com/2021/01/31/635-the-too-lazy-to-lay-a-trail-trail-sat-feb-6th/"
  },
  {
@@ -2511,6 +2712,7 @@
    "cvilleh3"
   ],
   "hares": "Love Child, Just Sherry",
+  "startTime": "18:00",
   "location": "Decipher Parking Lot",
   "sourceUrl": "https://cvillehash.com/2022/08/07/trail-18-august/"
  },
@@ -2529,6 +2731,7 @@
   "kennelTags": [
    "cvilleh3"
   ],
+  "hares": "Green Nuts & Ham",
   "startTime": "18:00",
   "location": "Three Notch’d Brewery, 520 2nd St SE, Charlottesville, VA 22902",
   "sourceUrl": "https://cvillehash.com/2022/10/16/trail-thursday-october-20th/"
@@ -2572,6 +2775,7 @@
   ],
   "title": "Halloweiner Trail",
   "hares": "Bear Back Fanny Packed and Hotel California",
+  "startTime": "13:30",
   "location": "Saunders Monticello Trail Dairy Barn Rd Charlottesville VA 22902",
   "sourceUrl": "https://cvillehash.com/2023/10/22/halloweiner-trail-sunday-october-29th/"
  },
@@ -2581,6 +2785,7 @@
    "cvilleh3"
   ],
   "title": "Old Farts Hash",
+  "startTime": "15:00",
   "sourceUrl": "https://cvillehash.com/2024/03/02/old-farts-hash-saturday-march-9th/"
  }
 ]

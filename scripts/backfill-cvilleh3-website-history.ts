@@ -10,7 +10,11 @@
  * Differences from the handoff's data file:
  * - The 2023-08-12 row is dropped. #3418 (open) says the Meetup row already on that
  *   date belongs to a Fredericksburg-area kennel, and the merge would fold the two.
- * - Nine location strings lose a cut-off sentence, a note to hashers or a trailing comma.
+ * - Start times, venues and hares that the posts state but the data file left empty are
+ *   filled in (times only where the post gives an am/pm or 24-hour time; a hash-time joke
+ *   only where the real time is beside it). Venues known to be someone's home are not added.
+ * - Eleven location strings lose a cut-off sentence, a note to hashers, a time, a map link
+ *   remnant or a trailing comma.
  * - Two sourceUrls use the short `?p=<post id>` form: the date in the long slug reads as
  *   a phone number to the archive PII scanner, which has no allowlist.
  *
