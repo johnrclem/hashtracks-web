@@ -3,11 +3,14 @@ import history from "./data/cvilleh3-website-2009-2024.json";
 import { checkRowDates, checkRowRouting, checkRowShape } from "@/lib/backfill/guards";
 import { scanArchiveForPii } from "@/lib/backfill/pii";
 
+// The first run already on HashTracks from the live source; every frozen row predates it.
+const LIVE_ADAPTER_START = "2024-04-13";
+
 describe("cvilleh3 website history", () => {
   it("has 265 well-formed cvilleh3 rows in strictly increasing date order", () => {
     expect(history).toHaveLength(265);
     expect(checkRowRouting(history, "cvilleh3")).toEqual([]);
-    expect(checkRowDates(history, "2024-04-13", "2024-04-13")).toEqual([]);
+    expect(checkRowDates(history, LIVE_ADAPTER_START, LIVE_ADAPTER_START)).toEqual([]);
     expect(checkRowShape(history)).toEqual([]);
     for (let i = 1; i < history.length; i++) expect(history[i].date > history[i - 1].date).toBe(true);
   });
