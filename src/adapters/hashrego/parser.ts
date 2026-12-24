@@ -303,11 +303,16 @@ export function parseEventDetail(
   // An address the description labels wins, then the start block's. One found
   // loose in the text may belong to another stop of the weekend (#3938).
   const blockAddress = cleanHashRegoLocation(domLocation.address);
+  // "Start Location TBA" in the block means the start isn't announced, so an
+  // address found loose in the text (a mailing address for payment, say) is
+  // not the start either.
+  const startUnannounced =
+    domLocation.venue !== undefined && !cleanHashRegoLocation(domLocation.venue) && !addressLike(blockAddress);
   const locationAddress =
     cleanHashRegoLocation(descAddress.labeled) ||
     // A note typed in the block's address line does not outrank a real address.
     addressLike(blockAddress) ||
-    cleanHashRegoLocation(descAddress.loose) ||
+    (startUnannounced ? undefined : cleanHashRegoLocation(descAddress.loose)) ||
     blockAddress;
   const locationUrl = descLocationUrl || domLocation.mapsUrl;
 
