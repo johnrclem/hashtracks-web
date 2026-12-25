@@ -87,11 +87,11 @@ const HARES_RE = /Hares?:\s*([^\n]+)/i;
 const START_RE = /(?:Start|Where):\s*([^\n]+)/i;
 
 /** Value lines of the remaining labels; a blank one must not take the next line (#3123). */
-const COST_RE = /Cost:[^\S\n]*/i;
+const COST_RE = /Cost:[^\S\n]*/;
 /** Where a cost ends: any line break but the one DATE_SPLIT_RE puts before a day name. */
 const COST_END_RE = /\n(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)/;
 const SHIGGY_RE = /Shiggy\s*Level:[^\S\n]*([^\n]*)/i;
-const DOG_FRIENDLY_RE = /Dog\s*Friendly\s*[?:]:?[^\S\n]*([^\n]*)/i;
+const DOG_FRIENDLY_RE = /Dog\s*[Ff]riendly\s*[?:]:?[^\S\n]*([^\n]*)/;
 /** Special Instructions runs over several paragraphs, so it is read up to what follows the block. */
 const INSTRUCTIONS_RE = /Special\s*Instructions:/i;
 /** "ON-ON" ends the block only as the sign-off ("ON-ON ---"); in a sentence it is prose. */
@@ -101,11 +101,14 @@ const NEXT_FIELD_RE = /\n(?:When:|Start:|Where:|Hares?:|Beer\s*[Mm]eister:|Cost:
 const DESCRIPTION_MAX_LENGTH = 600;
 /** A longer "Cost:" value has run on into the page. */
 const COST_MAX_LENGTH = 60;
+/** Phone spellings in free text that the shared patterns miss: spaced or slashed, and local numbers. */
+const SPACED_PHONE_RE = /(?<!\d)(?:\(\d{3}\)|\d{3} ?[-./]) ?\d{3} ?[-./] ?\d{4}(?!\d)/g;
+const LOCAL_PHONE_RE = /(?<![\d-])\d{3}[-.]\d{4}(?![\d-])/g;
 /** A field value without what follows the trail block, contact details or emoji. */
 function publishable(value: string): string {
   // The page is public: no phone number or email address is republished.
   const block = value.split(BLOCK_END_RE)[0];
-  return HARE_PII_RES.reduce((text, re) => text.replace(re, ""), block)
+  return [...HARE_PII_RES, SPACED_PHONE_RE, LOCAL_PHONE_RE].reduce((text, re) => text.replace(re, ""), block)
     .replaceAll(/\p{Extended_Pictographic}|\u200D|\uFE0F/gu, "")
     .replaceAll(/\s+/g, " ")
     .trim();

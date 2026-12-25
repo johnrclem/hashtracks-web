@@ -179,6 +179,18 @@ describe("parseSevenHillsPage", () => {
     expect(trail("<p>Cost: </p><p>Saturday is the day</p>")?.cost).toBeUndefined();
   });
 
+  it("removes spaced, slashed and local phone numbers, and reads no field from prose (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2050</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    // Made-up numbers.
+    expect(
+      trail("<p>Special Instructions: Call (434) 555 - 0100, 434/555/0101 or 555-0102.</p>")?.description,
+    ).toBe("Call , or .");
+    const prose = trail("<p>Special Instructions: Is your dog friendly? Bring him. Bus cost: $10</p>");
+    expect(prose?.dogFriendly).toBeUndefined();
+    expect(prose?.cost).toBeUndefined();
+  });
+
   it("returns null when no TRAIL #N block is present", () => {
     const html = `<html><body>Welcome to the 7H4 home page. No trail announcement yet.</body></html>`;
     expect(parseSevenHillsPage(html)).toBeNull();
