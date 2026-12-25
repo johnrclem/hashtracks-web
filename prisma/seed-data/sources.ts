@@ -7360,6 +7360,9 @@ export const SOURCES = [
       name: "HK H3 Homepage",
       url: "https://hkhash.com/",
       type: "HTML_SCRAPER" as const,
+      // Off since Dec 2026 (#3966): the page has shown run #2988 since 1 Sep. To turn it
+      // back on, check that the page is current and re-baseline the anchor below.
+      enabled: false,
       trustLevel: 8,
       scrapeFreq: "daily",
       scrapeDays: 30,

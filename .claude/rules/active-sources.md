@@ -7,7 +7,7 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (483)
+# Active Sources (482)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
@@ -623,10 +623,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Guam (1)
 - **Agana H3 Static Schedule** -> STATIC_SCHEDULE -> ah3-gu
 
-## Hong Kong (14 sources)
+## Hong Kong (13 sources)
 
-### Hong Kong (14)
-- **HK H3 Homepage** -> HTML_SCRAPER -> hkh3
+### Hong Kong (13)
 - **HK H3 Static Schedule** -> STATIC_SCHEDULE -> hkh3
 - **N2TH3 WordPress Blog** -> HTML_SCRAPER -> n2th3
 - **N2TH3 Static Schedule** -> STATIC_SCHEDULE -> n2th3
