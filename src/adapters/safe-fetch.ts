@@ -8,11 +8,19 @@
  * hostname and re-validates every A/AAAA record against private ranges.
  */
 import type { Dispatcher } from "undici";
+import { describeFetchError } from "./fetch-error";
 import { validateSourceUrlWithDns } from "./ssrf-dns";
 
 // Re-export the sync variant for callers that imported it here historically.
 export { validateSourceUrl } from "./utils";
 export { describeFetchError } from "./fetch-error";
+
+/**
+ * Hosts that can't be reached from some of our cloud addresses: most days a
+ * direct fetch works, on others it times out connecting (#3967). When it does, a
+ * GET gets one try through the residential proxy instead of a second direct one.
+ */
+const RESIDENTIAL_FALLBACK_HOSTS = new Set(["sydney.larrikins.org"]);
 
 const MAX_REDIRECTS = 5;
 /** Delay before the single retry of a transient network failure (see {@link fetchHop}). */
@@ -219,6 +227,34 @@ export async function safeFetch(
   if (!urlValidated) {
     await validateSourceUrlWithDns(url);
   }
+  if (!canFallBackToResidential(url, init)) return fetchDirect(url, init);
+  try {
+    return await fetchDirect(url, { ...init, retryTransient: false });
+  } catch (err) {
+    if (!isTransientNetworkError(err)) throw err;
+    const direct = describeFetchError(err);
+    console.warn(`[safeFetch] ${direct} for ${new URL(url).hostname}: trying the residential proxy`);
+    try {
+      return await safeFetch(url, { ...init, egress: "residential" });
+    } catch (proxyErr) {
+      throw new Error(`direct (${direct}) and residential proxy (${describeFetchError(proxyErr)}) both failed`, {
+        cause: proxyErr,
+      });
+    }
+  }
+}
+
+function canFallBackToResidential(url: string, init: SafeFetchOptions | undefined): boolean {
+  const { proxyUrl, proxyKey } = resolveProxyEgress("residential");
+  return (
+    RESIDENTIAL_FALLBACK_HOSTS.has(new URL(url).hostname) &&
+    (init?.method ?? "GET").toUpperCase() === "GET" &&
+    Boolean(proxyUrl && proxyKey)
+  );
+}
+
+/** Fetch an already validated URL from our own address, validating each redirect. */
+async function fetchDirect(url: string, init: SafeFetchOptions | undefined): Promise<Response> {
   let currentUrl = url;
   let redirectCount = 0;
 
