@@ -237,7 +237,9 @@ export async function safeFetch(
     try {
       return await safeFetch(url, { ...init, egress: "residential" });
     } catch (proxyErr) {
-      throw new Error(`direct (${direct}) and residential proxy (${describeFetchError(proxyErr)}) both failed`);
+      throw new Error(`direct (${direct}) and residential proxy (${describeFetchError(proxyErr)}) both failed`, {
+        cause: proxyErr,
+      });
     }
   }
 }

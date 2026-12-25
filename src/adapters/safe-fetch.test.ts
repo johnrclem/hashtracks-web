@@ -317,6 +317,12 @@ describe("safeFetch residential fallback for a host some of our addresses can't 
     expect(spy.mock.calls.map(([u]) => u)).toEqual([LARRIKINS, LARRIKINS]);
   });
 
+  it("never repeats a POST through the proxy", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(timeout());
+    await expect(safeFetch(LARRIKINS, { method: "POST", body: "{}" })).rejects.toThrow("fetch failed");
+    expect(spy.mock.calls.map(([u]) => u)).toEqual([LARRIKINS]);
+  });
+
   it("never sends another host through the proxy", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(timeout());
     await expect(safeFetch("https://example.com/", { retryTransient: false })).rejects.toThrow("fetch failed");
