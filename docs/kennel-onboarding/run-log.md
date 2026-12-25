@@ -1951,3 +1951,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Source: the Boston Hash Calendar (API, 186 entries 2008-01-06 to 2009-11-08). Frozen JSON + loader bound to "Boston Hash Calendar"; no adapter or seed change. The generic gcal wide-window script would drop the all-day 2008 entries and misroute untagged titles. Handoff: `handoffs/2026-12-24-bos-moon-history.md`, data in `handoffs/2026-12-24-bos-moon-history.data.json`.
 - Events verified: **119** runs, 2008-01-06 → 2009-10-04 (`bos-moon` 17, `boh3` 102). 59 entries held out (other clubs, meetings, non-runs).
 - Follow-ups: prod DB not queried (public pages start 2009-10-07 and 2009-11-02). Stored Boston H3 history after that includes meetings and Cumbridge entries. #3443, #3796 and #3824 have no comment linking their 2026-12-20 handoff. Queue refill still owed (`queued` is 0), not attempted this run.
+
+## 2026-12-25 — DST H3 archive history backfill, 2009–2014 (Stuttgart, Germany) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 4 (< 10), no no-op streak. Target: **#3515**, the oldest `onboarding-candidate` left without a handoff, deferral or skip (#1526, #2048, #2400, #2970, #3019, #3034, #3286, #3429 and #3467 were deferred, skipped or held earlier).
+- #3508 (CLH3) outcome: skipped, no handoff. PR #3859 (merged 2026-12-18) already loaded 910 CLH3 runs from SDH3 history; commented the link on the issue.
+- Source: the kennel's yearly trail pages on `dsth3.gotothehash.net` (plain `curl`, Windows-1252; `robots.txt` 404). Frozen JSON + loader bound to "Stuttgart H3 Google Calendar"; no adapter or seed change. Handoff: `handoffs/2026-12-25-dst-h3-history.md`, data in `handoffs/2026-12-25-dst-h3-history.data.json`.
+- Events verified: **188** runs, 2009-04-07 (#1) → 2014-08-12 (#261), all with venue and hare. #311 held out (already stored two days earlier).
+- Follow-ups: prod DB not queried. Stored numbers for 2018-11-27 and 2018-12-11 → 2019-03-05 disagree with the archive. Queue refill still owed (`queued` is 0), not attempted this run.

@@ -3410,3 +3410,8 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - Early entries often carry no kennel tag, so `kennelPatterns` leave them unmatched; venue names can misroute ("the Beantown Pub" matched Beantown H3). Run the adapter once with `days: 9999` and tally `kennelTags` for the old window before choosing script or frozen JSON.
 - The kennel page's Past tab is the cheapest prod check: click it, then keep clicking "Show 20 more past events" (it disappears briefly while loading) until the listed count equals the tab's number.
 
+
+## DST (Stuttgart) yearly trail tables on dsth3.gotothehash.net (2026-12-25)
+
+- The kennel keeps hand-edited yearly pages (`dsth3.gotothehash.net/trails<YYYY>.html`) with a run table: number, `D Mon` (year from the page), venue, hares. Windows-1252. Run labels can be `99.1` or `499a`, so do not require an integer when parsing, or rows vanish silently.
+- Listing what HashTracks already has from a kennel's Past tab: in the built-in browser, click "Show 10 more past events" in a loop with a ~200 ms wait, and stop only after the button has been gone for several ticks. A loop that quits on the first miss stops early (20 of 720 rows here).
