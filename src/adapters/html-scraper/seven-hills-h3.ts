@@ -129,10 +129,12 @@ function parseDogAnswer(value: string): boolean | null {
 function parseTrailDetails(trailBlock: string) {
   // Cut at the block end too, or a wordy value picks up a date from the lineup.
   const shiggy = publishable(SHIGGY_RE.exec(trailBlock)?.[1] ?? "");
-  const dog = DOG_FRIENDLY_RE.exec(trailBlock)?.[1]?.trim();
+  const dog = publishable(DOG_FRIENDLY_RE.exec(trailBlock)?.[1] ?? "");
+  // The value can run on into an unlabelled paragraph, so only a number it opens with counts.
+  const level = /^\d/.test(shiggy) ? parseShiggy(shiggy).difficulty : null;
   return {
     cost: parseCost(trailBlock),
-    difficulty: shiggy ? parseShiggy(shiggy).difficulty : undefined,
+    difficulty: shiggy ? level : undefined,
     dogFriendly: dog ? parseDogAnswer(dog) : undefined,
   };
 }

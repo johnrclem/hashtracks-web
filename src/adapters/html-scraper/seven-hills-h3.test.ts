@@ -155,6 +155,13 @@ describe("parseSevenHillsPage", () => {
     expect(parseSevenHillsPage(html)?.difficulty).toBeNull();
   });
 
+  it("reads a Shiggy level and dog answer only from the start of the value (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2049</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    expect(trail("<p>Shiggy Level: Pavement Pounder</p><p>*2 Drink Stops</p>")?.difficulty).toBeNull();
+    expect(trail("<p>Dog Friendly? \u{1F415} Yes</p>")?.dogFriendly).toBe(true);
+  });
+
   it("keeps sentence-case labels out of the value before them (#3123)", () => {
     const trail = (fields: string) =>
       parseSevenHillsPage(`<html><body><p>Trail 2047</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
