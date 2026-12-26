@@ -1958,3 +1958,9 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Source: the kennel's yearly trail pages on `dsth3.gotothehash.net` (plain `curl`, Windows-1252; `robots.txt` 404). Frozen JSON + loader bound to "Stuttgart H3 Google Calendar"; no adapter or seed change. Handoff: `handoffs/2026-12-25-dst-h3-history.md`, data in `handoffs/2026-12-25-dst-h3-history.data.json`.
 - Events verified: **188** runs, 2009-04-07 (#1) → 2014-08-12 (#261), all with venue and hare. #311 held out (already stored two days earlier).
 - Follow-ups: prod DB not queried. Stored numbers for 2018-11-27 and 2018-12-11 → 2019-03-05 disagree with the archive. Queue refill still owed (`queued` is 0), not attempted this run.
+
+## 2026-12-26 — DCH4 WordPress history backfill, 2016–2026 (Washington, DC 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 5 (< 10), no no-op streak. Target: **#3544**, the oldest `onboarding-candidate` left without a handoff, deferral or skip.
+- Source: `dch4.org` WordPress API (468 posts, `robots.txt` open). Frozen JSON + loader bound to "DCH4 WordPress Trail Posts"; no adapter or seed change. Handoff: `handoffs/2026-12-26-dch4-history.md`, data in `handoffs/2026-12-26-dch4-history.data.json`.
+- Events verified: **370** runs, 2016-06-25 → 2026-02-14. Nine numbered posts state no date and are held out, as is the postponed 2024-08-03 #2242.
+- Follow-ups: prod DB not queried; loader not run. #3443, #3796 and #3824 still have no comment linking their 2026-12-20 handoff. Past tab skips numbers after 2026-02-21 (e.g. #2314–#2321), not investigated. Queue refill still owed (`queued` is 0), not attempted this run.

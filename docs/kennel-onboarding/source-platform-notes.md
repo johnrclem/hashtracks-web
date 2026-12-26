@@ -3415,3 +3415,13 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 
 - The kennel keeps hand-edited yearly pages (`dsth3.gotothehash.net/trails<YYYY>.html`) with a run table: number, `D Mon` (year from the page), venue, hares. Windows-1252. Run labels can be `99.1` or `499a`, so do not require an integer when parsing, or rows vanish silently.
 - Listing what HashTracks already has from a kennel's Past tab: in the built-in browser, click "Show 10 more past events" in a loop with a ~200 ms wait, and stop only after the button has been gone for several ticks. A loop that quits on the first miss stops early (20 of 720 rows here).
+
+## WordPress weekly-announcement archives: DCH4 (dch4.org, 2026-12-26, verified with curl)
+
+- `http://dch4.org/wp-json/wp/v2/posts?per_page=100&page=N` serves the whole archive (468 posts). The https certificate is for another host.
+- Posts are not all runs: "No trail this week", drinking practice and "invasion" posts share the feed. Classify before counting.
+- 2016 titles often carry no date; read `When:` / `Date:` lines in the body. A few posts state none, so hold them out.
+- Explicit years in titles are sometimes wrong (a 2019 post dated "1/12/18"); check against the publish date.
+- Running `parseDch4Body` from the adapter over old bodies fills hares, location, cost and on-after well back to 2016.
+- A postponed run can be posted twice with the same number and text two weeks apart (#2242).
+- UNVERIFIED: `/trash/` and `/past-trails/` look like paged listings of the same posts (page links only). The linked 1979–1996 Drive folder returned 404 to a signed-out `curl`.
