@@ -7360,9 +7360,6 @@ export const SOURCES = [
       name: "HK H3 Homepage",
       url: "https://hkhash.com/",
       type: "HTML_SCRAPER" as const,
-      // Off since Dec 2026 (#3966): the page has shown run #2988 since 1 Sep. To turn it
-      // back on, check that the page is current and re-baseline the anchor below.
-      enabled: false,
       trustLevel: 8,
       scrapeFreq: "daily",
       scrapeDays: 30,
@@ -7373,7 +7370,10 @@ export const SOURCES = [
       // RE-BASELINE this anchor (to any current run # and its Monday) if the club
       // ever skips or doubles a number: the check is exact, so a lagging anchor
       // would suppress every page. A page >13 weeks behind fails the scrape loudly.
-      config: { runNumberAnchor: { runNumber: 2988, date: "2026-09-07" } },
+      // dormantRunNumber (#3966): the page has been stuck on #2988 since 1 Sep 2026. The
+      // source stays quiet while it shows that run and fails loudly if it moves on to another
+      // run behind the anchor; then re-baseline the anchor and remove dormantRunNumber.
+      config: { runNumberAnchor: { runNumber: 2988, date: "2026-09-07" }, dormantRunNumber: 2988 },
       kennelCodes: ["hkh3"],
     },
     // --- HK H3 (STATIC_SCHEDULE — recurring slot for advance visibility) ---

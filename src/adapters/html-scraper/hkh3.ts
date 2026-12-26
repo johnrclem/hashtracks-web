@@ -121,19 +121,33 @@ interface Staleness {
  * the calendar). The check is exact, so a club that skips a number would
  * suppress every later page; past a quarter behind, report an error — either the
  * homepage is dead or the anchor needs re-baselining (see the seed comment).
+ *
+ * `Source.config.dormantRunNumber` names an old run we know the page is stuck on
+ * (#3966): no error while it still shows that run, however old. Once it shows a
+ * different run that is behind the anchor, the page is active again but its numbers
+ * have slipped, so report that at once.
  */
-export function checkStaleness(event: RawEventData | null, rawAnchor: unknown): Staleness {
-  const anchor = parseRunNumberAnchor(rawAnchor);
+export function checkStaleness(event: RawEventData | null, config: Record<string, unknown> | null): Staleness {
+  const anchor = parseRunNumberAnchor(config?.runNumberAnchor);
   const runNumber = typeof event?.runNumber === "number" ? event.runNumber : undefined;
   if (!event || runNumber === undefined || !anchor) return { stale: false, weeksBehind: 0 };
   const expected = expectedRunNumber(event.date, anchor);
   const weeksBehind = Math.max(0, expected - runNumber);
-  const error =
-    weeksBehind > STALE_ALERT_WEEKS
-      ? `HK H3 homepage shows run #${runNumber}, ${weeksBehind} weeks behind the expected #${expected} — ` +
-        "re-baseline Source.config.runNumberAnchor if the club skipped numbers, else the page is abandoned"
-      : undefined;
-  return { stale: weeksBehind > 0, expected, weeksBehind, error };
+  const stale = weeksBehind > 0;
+  const dormantRun = typeof config?.dormantRunNumber === "number" ? config.dormantRunNumber : undefined;
+  let error: string | undefined;
+  if (stale && dormantRun !== undefined) {
+    if (runNumber !== dormantRun) {
+      error =
+        `HK H3 homepage now shows run #${runNumber} instead of #${dormantRun}: the page is active again — ` +
+        "re-baseline Source.config.runNumberAnchor to this run and its Monday, and remove dormantRunNumber";
+    }
+  } else if (weeksBehind > STALE_ALERT_WEEKS) {
+    error =
+      `HK H3 homepage shows run #${runNumber}, ${weeksBehind} weeks behind the expected #${expected} — ` +
+      "re-baseline Source.config.runNumberAnchor if the club skipped numbers, else the page is abandoned";
+  }
+  return { stale, expected, weeksBehind, error };
 }
 
 /** Labels we know to terminate the previous value (so a multi-line tag-stripped
@@ -297,7 +311,7 @@ export class Hkh3Adapter implements SourceAdapter {
       errors.push(message);
     }
 
-    const staleness = checkStaleness(event, (source.config as Record<string, unknown> | null)?.runNumberAnchor);
+    const staleness = checkStaleness(event, source.config as Record<string, unknown> | null);
     if (staleness.error) errors.push(staleness.error);
     const { stale, expected, weeksBehind } = staleness;
 
