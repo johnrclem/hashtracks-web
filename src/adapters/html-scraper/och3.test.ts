@@ -907,7 +907,7 @@ describe("OCH3 dates without a year (#3238)", () => {
       "<html><body><main><p>Upcoming Runs:</p>" +
       "<p>Sunday 13th December - The Fox - 11am What better way to start</p>" +
       "<p>Monday 28th December - The Plough</p>" +
-      "<p>Sunday 3rd January - The Crown</p></main></body></html>";
+      "<p>Sunday 3rd January - The Crown</p><p>Come along after our trip on 6th February too</p></main></body></html>";
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(runList, { status: 200 }))
       .mockResolvedValueOnce(new Response("<html><body></body></html>", { status: 200 }))
@@ -916,5 +916,6 @@ describe("OCH3 dates without a year (#3238)", () => {
     const result = await new OCH3Adapter().fetch({ id: "test", url: "https://www.och3.org.uk/upcoming-run-list.html" } as never);
 
     expect(result.events.map((e) => e.date)).toEqual(["2026-12-13", "2026-12-28", "2027-01-03"]);
+    expect(result.events[0].title).toBe("The Fox");
   });
 });

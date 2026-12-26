@@ -10,28 +10,6 @@ import { chronoParseDate, fetchHTMLPage, isPlaceholder, stripHtmlTags, stripZero
 
 const DAYS_OF_WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
-/** A year written beside the date: "22nd February 2026", "22 February 26", "22/02/2026". */
-const WRITTEN_YEAR_RE =
-  /\d{1,2}(?:st|nd|rd|th)?[ \t]+[A-Za-z]{3,9},?[ \t]+(?:\d{4}\b|\d{2}\b(?![:.]\d|[ \t]*[ap]m))|\d{1,2}\/\d{1,2}\/\d{2,4}/i;
-
-/** The "MM-DD" date in whichever year puts it closest to `anchor`. */
-function closestToAnchor(monthDay: string, anchor: Date): string | null {
-  const year = anchor.getUTCFullYear();
-  let best: string | null = null;
-  let bestGap = Infinity;
-  for (const candidate of [year - 1, year, year + 1].map((y) => `${y}-${monthDay}`)) {
-    const time = new Date(`${candidate}T12:00:00Z`);
-    // Skips 29 February in a common year, which Date would roll into March.
-    if (!time.toISOString().startsWith(candidate)) continue;
-    const gap = Math.abs(time.getTime() - anchor.getTime());
-    if (gap < bestGap) {
-      best = candidate;
-      bestGap = gap;
-    }
-  }
-  return best;
-}
-
 /**
  * Parse a UK-format date from OCH3 run list text using chrono-node.
  * Handles: "Sunday 22nd February 2026", "22/02/2026", "22 February 2026", etc.
@@ -40,10 +18,15 @@ function closestToAnchor(monthDay: string, anchor: Date): string | null {
  * land correctly. Without an anchor it returns null.
  */
 export function parseOCH3Date(text: string, anchor?: Date): string | null {
+  // chrono gives a date without a year the year closest to its reference date.
   const result = chronoParseDate(text, "en-GB", anchor);
   if (!result) return null;
-  if (WRITTEN_YEAR_RE.test(text)) return result;
-  return anchor ? closestToAnchor(result.slice(5), anchor) : null;
+  // Without an anchor a year-less date stays unread.
+  // Checks: 4-digit year ("2026"), slash-form ("22/02/26"), or text-form 2-digit year ("February 26")
+  if (!anchor && !/\b\d{4}\b/.test(text) && !/\d{1,2}\/\d{1,2}\/\d{2,4}/.test(text) && !/[a-z]\s+\d{2}\b/i.test(text)) {
+    return null;
+  }
+  return result;
 }
 
 /**
@@ -491,9 +474,12 @@ function stripNavBleed(title: string | undefined): string | undefined {
  */
 const SECTION_DATE_PREFIX_RE = /^\d{1,2}[a-z]{0,2}\s+[A-Z][a-z]+(?:\s+\d{4})?/;
 const LEADING_DASH_RE = /^\s*-\s*/;
-/** A section must open on a real month, or "11am What better way…" reads as a date. */
-const SECTION_MONTH_RE =
-  /^\d{1,2}[a-z]{0,2}\s+(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|ust|t|tember|ober|ember)?\b/;
+/**
+ * A run entry opens "{day} {month} [year] -". Without the month and the dash,
+ * "11am What better way…" or a date mentioned in prose reads as a run.
+ */
+const RUN_ENTRY_RE =
+  /^\d{1,2}[a-z]{0,2}\s+(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|ust|t|tember|ober|ember)?(?:\s+\d{2,4})?\s*-/;
 
 /**
  * Parse a single run entry section into a RawEventData. The list is
@@ -504,7 +490,7 @@ function parseRunEntry(
   previousDate: string | undefined,
   baseUrl: string,
 ): RawEventData | null {
-  if (!SECTION_MONTH_RE.test(section)) return null;
+  if (!RUN_ENTRY_RE.test(section)) return null;
 
   const anchor = previousDate ? new Date(`${previousDate}T12:00:00Z`) : new Date();
   const date = parseOCH3Date(section, anchor);
@@ -514,11 +500,13 @@ function parseRunEntry(
     .replace(SECTION_DATE_PREFIX_RE, "")
     .replace(LEADING_DASH_RE, "")
     .trim();
+  // A false boundary ("- 11am What") can leave the dash before the time behind.
+  const body = withoutDatePrefix.endsWith("-") ? withoutDatePrefix.slice(0, -1).trimEnd() : withoutDatePrefix;
   // Section text is already whitespace-normalized by normalizeOCH3Text
   // (collapses all runs of whitespace to a single space), so a literal
   // " - " split is safe and side-steps Sonar's regex heuristic on
   // \s+-\s+ patterns.
-  const segments = withoutDatePrefix
+  const segments = body
     .split(" - ")
     .map((s) => s.trim())
     .filter(Boolean);
