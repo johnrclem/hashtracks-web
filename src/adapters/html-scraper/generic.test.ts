@@ -900,3 +900,46 @@ describe("fixYearMonotonicity", () => {
     expect(fixed[2].date).toBe("2026-04-04");
   });
 });
+
+describe("parseEventRow directions (#3867)", () => {
+  const config: GenericHtmlConfig = {
+    containerSelector: "table",
+    rowSelector: "tr",
+    columns: { date: "td:nth-child(1)", location: "td:nth-child(2)" },
+    defaultKennelTag: "grey",
+    dateLocale: "en-GB",
+    locationTruncateAfter: "uk-postcode",
+    locationOmitIfMatches: [String.raw`^t\.?b\.?[ad]\.?$`],
+    directions: {
+      afterComment: "hpageEND",
+      skipSelector: 'span[style*="color:blue"]',
+      gridRefSelector: "td:nth-child(3)",
+    },
+  };
+  const parse = (venue: string, gridRef = "") => {
+    const $ = cheerio.load(`<table><tr><td>29/12/26</td><td>${venue}</td><td>${gridRef}</td></tr></table>`);
+    return parseEventRow($, $("tr"), config, "https://example.com");
+  };
+  const theme = '<span style="font-family:comic sans MS;color:blue">National Bacon Day</span>';
+
+  it("keeps the notes after the marker and the grid ref, without the theme day", () => {
+    const row = parse(`The Village Inn BS34 6FG<!--hpageEND--> Off the A38. <i>Park on road.</i> <!--hpageEND-->${theme}`, "ST606803");
+    expect(row?.location).toBe("The Village Inn BS34 6FG");
+    expect(row?.description).toBe("Off the A38. Park on road. OS ref: ST606803");
+  });
+
+  it("clears the description when the row has no notes or grid ref", () => {
+    expect(parse(`T.B.A. <!--hpageEND-->${theme}`)?.description).toBeNull();
+    expect(parse("The Nova Scotia BS1 6XJ")?.description).toBeNull();
+  });
+
+  it("publishes no phone number from the notes", () => {
+    // Made-up number.
+    expect(parse("Pub BS1 6XJ<!--hpageEND--> Lost? Ring 01632 960123.")?.description).toBe("Lost? Ring .");
+  });
+
+  it("leaves the description alone without the option", () => {
+    const $ = cheerio.load("<table><tr><td>29/12/26</td><td>Pub<!--hpageEND--> Notes</td></tr></table>");
+    expect(parseEventRow($, $("tr"), { ...config, directions: undefined }, "https://example.com")).not.toHaveProperty("description");
+  });
+});

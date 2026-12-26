@@ -39,6 +39,11 @@ export interface GenericHtmlConfig {
   forwardDate?: boolean;                   // resolve year-less dates to next future occurrence
   maxPastDays?: number;                    // skip events with dates more than N days in the past
   maxFutureDays?: number;                  // skip events with dates more than N days in the future — bounds a short rolling hareline so a stale source's future-dated rows can't become phantom runs (#1533)
+  directions?: {                           // description = the venue-cell notes after an HTML comment marker, plus a grid reference (#3867)
+    afterComment: string;                  // comment text that opens the notes; a second one closes them
+    skipSelector?: string;                 // elements among the notes that aren't directions
+    gridRefSelector?: string;              // cell holding a map grid reference
+  };
   stopWhenRunNumberDecreases?: boolean;    // stop parsing when run number drops (e.g., Cape Fear receding hareline)
   titleStripPatterns?: string[];           // regex strings removed from the title cell's text ("Hare wanted." inside the BOGS theme span, #3377); an empty result leaves no title
   startTimeFromLocation?: boolean;         // read a per-run "Noon start" / "7:00pm start" from the location cell, over the default times (Bristol, BOGS — #3478, #3377)
