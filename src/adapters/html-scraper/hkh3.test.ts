@@ -172,13 +172,13 @@ describe("runNumberAnchor stale-homepage guard (G7)", () => {
     expect(parseRunNumberAnchor(anchor)).toEqual(anchor);
   });
 
-  const fetchWith = async (now: string, config: unknown) => {
+  const fetchWith = async (now: string, config: unknown, shownRun = 2988) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(now));
     vi.mocked(safeFetchModule.safeFetch).mockResolvedValueOnce({
       ok: true,
       status: 200,
-      text: async () => FIXTURE.replace("Run Number 2969", "Run Number 2988"),
+      text: async () => FIXTURE.replace("Run Number 2969", `Run Number ${shownRun}`),
     } as never);
     return new Hkh3Adapter().fetch({ id: "s", url: "https://hkhash.com/", config } as never);
   };
@@ -202,6 +202,36 @@ describe("runNumberAnchor stale-homepage guard (G7)", () => {
   it("emits the run on the next Monday when the page is current", async () => {
     const r = await fetchWith("2026-09-03T04:00:00Z", { runNumberAnchor: anchor });
     expect(r.events.map((e) => [e.date, e.runNumber])).toEqual([["2026-09-07", 2988]]);
+  });
+
+  describe("dormantRunNumber (#3966)", () => {
+    const config = { runNumberAnchor: anchor, dormantRunNumber: 2988 };
+
+    it("stays quiet while the page shows the known old run, however old", async () => {
+      const r = await fetchWith("2027-06-03T04:00:00Z", config);
+      expect(r.events).toEqual([]);
+      expect(r.errors).toEqual([]);
+      expect(r.diagnosticContext).toMatchObject({ staleHomepage: true, expectedZero: true });
+    });
+
+    // Next Monday 2027-01-11 expects #3006. A club back from a break resumes at
+    // #2989 (17 behind); #3000 is behind by less than the 13-week limit.
+    it.each([2989, 3000])("fails loud when the page moves on to #%i, behind the anchor", async (shown) => {
+      const r = await fetchWith("2027-01-07T04:00:00Z", config, shown);
+      expect(r.events).toEqual([]);
+      expect(r.errors[0]).toMatch(new RegExp(`now shows run #${shown}.*active again`));
+    });
+
+    it("emits the run when the page comes back on the expected number", async () => {
+      const r = await fetchWith("2027-01-07T04:00:00Z", config, 3006);
+      expect(r.errors).toEqual([]);
+      expect(r.events.map((e) => [e.date, e.runNumber])).toEqual([["2027-01-11", 3006]]);
+    });
+
+    it("ignores a malformed value", async () => {
+      const r = await fetchWith("2027-01-07T04:00:00Z", { ...config, dormantRunNumber: "2988" });
+      expect(r.errors[0]).toMatch(/18 weeks behind/);
+    });
   });
 
   it("keeps the old behavior when no anchor is configured", async () => {
