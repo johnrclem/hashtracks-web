@@ -938,6 +938,21 @@ describe("parseEventRow directions (#3867)", () => {
     expect(parse("Pub BS1 6XJ<!--hpageEND--> Lost? Ring 01632 960123.")?.description).toBe("Lost? Ring .");
   });
 
+  it.each([
+    "07700&nbsp;900123",
+    "07700 <b>900123</b>",
+    "07700\n900123",
+    "(0117) 496 0123",
+    "(01632) 960 123",
+    "07700.900123",
+  ])("removes the made-up number written as %j", (number) => {
+    expect(parse(`Pub BS1 6XJ<!--hpageEND--> Ring ${number} now`)?.description).toBe("Ring now");
+  });
+
+  it("drops a theme day nested inside the notes", () => {
+    expect(parse(`Pub BS1 6XJ<!--hpageEND--> <i>Park here. ${theme}</i>`)?.description).toBe("Park here.");
+  });
+
   it("leaves the description alone without the option", () => {
     const $ = cheerio.load("<table><tr><td>29/12/26</td><td>Pub<!--hpageEND--> Notes</td></tr></table>");
     expect(parseEventRow($, $("tr"), { ...config, directions: undefined }, "https://example.com")).not.toHaveProperty("description");

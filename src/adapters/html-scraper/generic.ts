@@ -96,7 +96,7 @@ export interface GenericRowPatterns {
 }
 
 /** UK phone numbers, which the shared patterns don't all cover. */
-const UK_PHONE_RE = /(?<![\dA-Za-z])0\d(?:[ -]?\d){8,9}(?!\d)/g;
+const UK_PHONE_RE = /(?<![\dA-Za-z])\(?0\d(?:[ ().-]*\d){8,9}(?!\d)/g;
 
 /** The notes that follow the marker comment in the venue cell, plus the grid reference. */
 function extractDirections(
@@ -114,12 +114,13 @@ function extractDirections(
     const end = rest.findIndex(isMarker);
     notes = rest
       .slice(0, end < 0 ? undefined : end)
-      .filter((node) => node.type !== "comment" && !(skipSelector && $(node).is(skipSelector)))
-      .map((node) => $(node).text())
+      .filter((node) => !(skipSelector && $(node).is(skipSelector)))
+      .map((node) => (skipSelector ? $(node).clone().find(skipSelector).remove().end() : $(node)).text())
       .join(" ");
   }
+  // Collapse first: a non-breaking space or line break must not hide a number.
   notes = [...HARE_PII_RES, UK_PHONE_RE]
-    .reduce((text, re) => text.replace(re, ""), notes)
+    .reduce((text, re) => text.replace(re, ""), notes.replaceAll(/\s+/g, " "))
     .replaceAll(/\s+/g, " ")
     .trim();
   const gridRef = extractText($, $row, gridRefSelector);
