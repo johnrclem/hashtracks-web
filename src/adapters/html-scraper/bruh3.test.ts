@@ -614,3 +614,60 @@ describe("BruH3Adapter", () => {
     expect(result.errors.length).toBeGreaterThan(0);
   });
 });
+
+// ── Header lines of a hash block (#3189). Names are as on the site; numbers are made up. ──
+
+describe("parseEventBlock header: start time and hares", () => {
+  const parse = (...lines: string[]) => parseEventBlock(lines.join("\n"), SOURCE_URL)!;
+  const start = "Start and Après: \t1970 Wezembeek-Oppem";
+
+  it("reads 'at 5pm' on the Hash line and keeps it out of the title", () => {
+    const event = parse("Hash 2369\t\t05.12.26 at 5pm", "Hares: \t\t\tEd and Rory", start);
+    expect(event).toMatchObject({ startTime: "17:00", title: "BruH3 #2369", hares: "Ed and Rory" });
+  });
+
+  it.each([
+    ["Hash 2369: 05.12.26\nNIGHT HASH start 17.00\nHare: Ed"],
+    ["Hash 2369: 05.12.26\nHare: Ed - Night Hash 17.00 start"],
+  ])("reads a night-hash start time written %j", (header) => {
+    expect(parse(header, start)).toMatchObject({ startTime: "17:00", hares: "Ed" });
+  });
+
+  it("keeps an event name that precedes the time", () => {
+    const event = parse("Hash 2341: 11.04.26 Wood Anemone Hash at 11.30am", "Hare: Ed", start);
+    expect(event).toMatchObject({ startTime: "11:30", title: "BruH3 #2341 — Wood Anemone Hash" });
+  });
+
+  it.each([
+    ["at 17.00", "17:00", "BruH3 #2372"],
+    ["- at 5pm", "17:00", "BruH3 #2372"],
+    ["Night Hash at 5 p.m.", "17:00", "BruH3 #2372 — Night Hash"],
+    ["at 17pm", "15:00", "BruH3 #2372"],
+  ])("reads a Hash line ending '%s'", (tail, startTime, title) => {
+    expect(parse(`Hash 2372: 02.01.27 ${tail}`, "Hare: Ed", start)).toMatchObject({ startTime, title });
+  });
+
+  it("ignores times in the text after the location", () => {
+    const event = parse("Hash 2369: 05.12.26", "Hare: Ed", start, "We will start at 18.30 sharp next year, at 6pm.");
+    expect(event.startTime).toBe("15:00");
+  });
+
+  it.each([
+    ["Harriet (0400 00 00 00) and Christian", "Harriet and Christian"],
+    ["Peter: 0400 00 00 00 and Barbara: 0400 00 00 00", "Peter and Barbara"],
+    ["Alison S. (+32 400 00 00 00) and Peter Sk.", "Alison S. and Peter Sk."],
+    ["Sue B 0400/00.00.00", "Sue B"],
+    ["Peter +32 (0)400 00 00 00 and Ann", "Peter and Ann"],
+    ["Peter (0400) 00 00 00", "Peter"],
+    ["Peter 0400\u201300 00 00", "Peter"],
+    ["Peter - 0400 00 00 00", "Peter"],
+    ["Peter (GSM 0400 00 00 00), Ann", "Peter, Ann"],
+    ["Ed +1 friend", "Ed +1 friend"],
+  ])("publishes no phone number from 'Hares: %s'", (line, expected) => {
+    expect(parse("Hash 2372: 02.01.27", `Hares: \t\t${line}`, start).hares).toBe(expected);
+  });
+
+  it("does not take the next line for a blank hares label", () => {
+    expect(parse("Hash 2372: 02.01.27", "Hares:", start).hares).toBeUndefined();
+  });
+});
