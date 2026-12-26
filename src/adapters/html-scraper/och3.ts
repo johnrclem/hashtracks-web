@@ -10,24 +10,40 @@ import { chronoParseDate, fetchHTMLPage, isPlaceholder, stripHtmlTags, stripZero
 
 const DAYS_OF_WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
+/** A year written beside the date: "22nd February 2026", "22 February 26", "22/02/2026". */
+const WRITTEN_YEAR_RE =
+  /\d{1,2}(?:st|nd|rd|th)?[ \t]+[A-Za-z]{3,9},?[ \t]+(?:\d{4}\b|\d{2}\b(?![:.]\d|[ \t]*[ap]m))|\d{1,2}\/\d{1,2}\/\d{2,4}/i;
+
+/** The "MM-DD" date in whichever year puts it closest to `anchor`. */
+function closestToAnchor(monthDay: string, anchor: Date): string | null {
+  const year = anchor.getUTCFullYear();
+  let best: string | null = null;
+  let bestGap = Infinity;
+  for (const candidate of [year - 1, year, year + 1].map((y) => `${y}-${monthDay}`)) {
+    const time = new Date(`${candidate}T12:00:00Z`);
+    // Skips 29 February in a common year, which Date would roll into March.
+    if (!time.toISOString().startsWith(candidate)) continue;
+    const gap = Math.abs(time.getTime() - anchor.getTime());
+    if (gap < bestGap) {
+      best = candidate;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
 /**
  * Parse a UK-format date from OCH3 run list text using chrono-node.
  * Handles: "Sunday 22nd February 2026", "22/02/2026", "22 February 2026", etc.
- * Year-less dates require a fallbackYear to produce a result.
+ * A date without a year takes the year closest to `anchor` (#3238), so a
+ * December page read in January and a January run listed in December both
+ * land correctly. Without an anchor it returns null.
  */
-export function parseOCH3Date(text: string, fallbackYear?: number): string | null {
-  const ref = fallbackYear
-    ? new Date(Date.UTC(fallbackYear, 0, 1)) // Jan 1 of fallback year
-    : undefined;
-  const result = chronoParseDate(text, "en-GB", ref);
+export function parseOCH3Date(text: string, anchor?: Date): string | null {
+  const result = chronoParseDate(text, "en-GB", anchor);
   if (!result) return null;
-  // If text has no explicit year and no fallbackYear was provided, return null.
-  // This preserves behavior: year-less dates require context from earlier entries.
-  // Checks: 4-digit year ("2026"), slash-form ("22/02/26"), or text-form 2-digit year ("February 26")
-  if (!fallbackYear && !/\b\d{4}\b/.test(text) && !/\d{1,2}\/\d{1,2}\/\d{2,4}/.test(text) && !/[a-z]\s+\d{2}\b/i.test(text)) {
-    return null;
-  }
-  return result;
+  if (WRITTEN_YEAR_RE.test(text)) return result;
+  return anchor ? closestToAnchor(result.slice(5), anchor) : null;
 }
 
 /**
@@ -133,9 +149,7 @@ export function parseDetailPage($: cheerio.CheerioAPI, detailUrl: string): Detai
   const runMatch = /Run\s+(\d+)/i.exec(fullText);
   const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
 
-  // Date: use parseOCH3Date with current year as fallback
-  const currentYear = new Date().getFullYear();
-  const date = parseOCH3Date(fullText, currentYear);
+  const date = parseOCH3Date(fullText, new Date());
 
   // Time: dot notation "19.30" or "11.00"
   const startTime = parseDotTime(fullText);
@@ -244,7 +258,7 @@ export function mergeDetailIntoEvent(event: RawEventData, detail: DetailPageData
 export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
   const $ = cheerioLoad(html);
   const events: RawEventData[] = [];
-  const currentYear = new Date().getFullYear();
+  const today = new Date();
 
   // Only scrape the "OCH3 Events" paragraph — skip "Links to local hashes"
   // and "Events from other Hashes" sections whose <li> items contain day-of-week
@@ -260,7 +274,7 @@ export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
     if (!fullText) return;
 
     // Extract date from start of text
-    const date = parseOCH3Date(fullText, currentYear);
+    const date = parseOCH3Date(fullText, today);
     if (!date) return;
 
     // Strip the date prefix to get remaining content
@@ -273,7 +287,7 @@ export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
     let title = segments[0]?.replace(/\.\s*$/, "").trim() || undefined;
     // Belt-and-suspenders (#1814): if the only "title" text is itself a date,
     // the row had no discrete title — never synthesize one from the date cell.
-    if (title && /^\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+/.test(title) && parseOCH3Date(title, currentYear)) {
+    if (title && /^\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+/.test(title) && parseOCH3Date(title, today)) {
       title = undefined;
     }
 
@@ -477,26 +491,24 @@ function stripNavBleed(title: string | undefined): string | undefined {
  */
 const SECTION_DATE_PREFIX_RE = /^\d{1,2}[a-z]{0,2}\s+[A-Z][a-z]+(?:\s+\d{4})?/;
 const LEADING_DASH_RE = /^\s*-\s*/;
+/** A section must open on a real month, or "11am What better way…" reads as a date. */
+const SECTION_MONTH_RE =
+  /^\d{1,2}[a-z]{0,2}\s+(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|ust|t|tember|ober|ember)?\b/;
 
-/** Parse a single run entry section into a RawEventData. */
+/**
+ * Parse a single run entry section into a RawEventData. The list is
+ * chronological, so a date without a year is read against the entry before it.
+ */
 function parseRunEntry(
   section: string,
-  inferredYear: number | undefined,
+  previousDate: string | undefined,
   baseUrl: string,
-): { entry: RawEventData | null; year: number | undefined } {
-  if (!section || /^upcoming runs:?$/i.test(section)) {
-    return { entry: null, year: inferredYear };
-  }
+): RawEventData | null {
+  if (!SECTION_MONTH_RE.test(section)) return null;
 
-  const explicitYearMatch = /\b(20\d{2})\b/.exec(section);
-  if (explicitYearMatch) inferredYear = parseInt(explicitYearMatch[1], 10);
-
-  const date = parseOCH3Date(section, inferredYear);
-  if (!date) return { entry: null, year: inferredYear };
-
-  if (!inferredYear) {
-    inferredYear = parseInt(date.slice(0, 4), 10);
-  }
+  const anchor = previousDate ? new Date(`${previousDate}T12:00:00Z`) : new Date();
+  const date = parseOCH3Date(section, anchor);
+  if (!date) return null;
 
   const withoutDatePrefix = section
     .replace(SECTION_DATE_PREFIX_RE, "")
@@ -532,17 +544,14 @@ function parseRunEntry(
   const runNumber = milestoneMatch ? Number.parseInt(milestoneMatch[1], 10) : null;
 
   return {
-    entry: {
-      date,
-      kennelTags: ["och3"],
-      runNumber,
-      title,
-      location,
-      hares,
-      startTime: getStartTimeForDay(extractDayOfWeek(section) ?? inferDayFromDate(date)),
-      sourceUrl: baseUrl,
-    },
-    year: inferredYear,
+    date,
+    kennelTags: ["och3"],
+    runNumber,
+    title,
+    location,
+    hares,
+    startTime: getStartTimeForDay(extractDayOfWeek(section) ?? inferDayFromDate(date)),
+    sourceUrl: baseUrl,
   };
 }
 
@@ -575,8 +584,6 @@ function parseOCH3EntriesFromText(text: string, baseUrl: string): RawEventData[]
   }
 
   const entries: RawEventData[] = [];
-  let inferredYear: number | undefined;
-
   for (let i = 0; i < matches.length; i++) {
     const start = matches[i].index ?? -1;
     if (start < 0) continue;
@@ -586,8 +593,7 @@ function parseOCH3EntriesFromText(text: string, baseUrl: string): RawEventData[]
       : normalizedText.length;
 
     const section = normalizedText.slice(start, end).trim();
-    const { entry, year } = parseRunEntry(section, inferredYear, baseUrl);
-    inferredYear = year;
+    const entry = parseRunEntry(section, entries.at(-1)?.date, baseUrl);
     if (entry) entries.push(entry);
   }
 
