@@ -7,7 +7,16 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { fetchHTMLPage, chronoParseDate, parse12HourTime, decodeEntities } from "../utils";
+import {
+  fetchHTMLPage,
+  chronoParseDate,
+  parse12HourTime,
+  decodeEntities,
+  stripPlaceholder,
+  normalizeCostSigil,
+} from "../utils";
+import { parseShiggy } from "../trail-metrics";
+import { HARE_PII_RES } from "../hare-pii";
 
 /**
  * Seven Hills Hash House Harriers (7H4) Google Sites adapter.
@@ -43,6 +52,9 @@ const FIELD_LABEL_SPLIT_RE = /(When:|Start:|Hares?:|Beer\s*[Mm]eister:|Cost:|Shi
  *  (S5843). Without these, "Hares: Jammer & Pink" ran straight into
  *  "Where: 1303 Gates Street…" and the address landed in `hares`. */
 const FIELD_LABEL_SPLIT_EXTRA_RE = /(Where:|Dog\s*Friendly\??)/g;
+/** Sentence-case spellings of the labels read for cost and details, so none of them ends up inside the
+ *  value before it. Lower-case prose ("dog friendly") is left alone: it takes a "?" or ":" to count. */
+const FIELD_LABEL_SPLIT_SENTENCE_CASE_RE = /(Shiggy\s*level:|Special\s*instructions:|Dog\s*friendly(?=\s*[?:]))/g;
 /** "August 12, 2026" (live layout as of #2663, verified 2026-08-13 — the
  *  site dropped the leading day-of-week the older "Saturday April 4, 2026"
  *  layout had). Matches ONLY the month/day/year — the optional leading
@@ -74,7 +86,81 @@ const HARES_RE = /Hares?:\s*([^\n]+)/i;
  *  label / EOD. */
 const START_RE = /(?:Start|Where):\s*([^\n]+)/i;
 
+/** Value lines of the remaining labels; a blank one must not take the next line (#3123). */
+const COST_RE = /Cost:[^\S\n]*/;
+/** Where a cost ends: any line break but the one DATE_SPLIT_RE puts before a day name. */
+const COST_END_RE = /\n(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)/;
+const SHIGGY_RE = /Shiggy\s*Level:[^\S\n]*([^\n]*)/i;
+const DOG_FRIENDLY_RE = /Dog\s*[Ff]riendly\s*[?:]:?[^\S\n]*([^\n]*)/;
+/** Special Instructions runs over several paragraphs, so it is read up to what follows the block. */
+const INSTRUCTIONS_RE = /Special\s*Instructions:/i;
+/** "ON-ON" ends the block only as the sign-off ("ON-ON ---"); in a sentence it is prose. */
+const BLOCK_END_RE = /[Hh][Aa][Rr][Ee]\s+[Ll][Ii][Nn][Ee]\s?[Uu][Pp]|ON-ON\s*(?:-{2}|$)|Google Sites|Report abuse|Upcoming Trails/;
+/** A field listed after Special Instructions, on the line the label split gave it. */
+const NEXT_FIELD_RE = /\n(?:When:|Start:|Where:|Hares?:|Beer\s*[Mm]eister:|Cost:|Shiggy\s*Level:|Dog\s*Friendly\s*[?:])/i;
+const DESCRIPTION_MAX_LENGTH = 600;
+/** A longer "Cost:" value has run on into the page. */
+const COST_MAX_LENGTH = 60;
+/** Phone spellings in free text that the shared patterns miss: spaced or slashed, and local numbers. */
+const SPACED_PHONE_RE = /(?<!\d)(?:\(\d{3}\)|\d{3} ?[-./]) ?\d{3} ?[-./] ?\d{4}(?!\d)/g;
+const LOCAL_PHONE_RE = /(?<![\d-])\d{3}[-.]\d{4}(?![\d-])/g;
+/** A non-ASCII dash between digits, which would hide a phone number from the patterns. */
+const DIGIT_DASH_RE = /(?<=[\d)] ?)[\u2010-\u2015\u2212](?= ?\d)/g;
+/** A field value without what follows the trail block, contact details or emoji. */
+function publishable(value: string): string {
+  // The page is public: no phone number or email address is republished.
+  const block = value.split(BLOCK_END_RE)[0].replaceAll(DIGIT_DASH_RE, "-");
+  return [...HARE_PII_RES, SPACED_PHONE_RE, LOCAL_PHONE_RE].reduce((text, re) => text.replace(re, ""), block)
+    .replaceAll(/\p{Extended_Pictographic}|\u200D|\uFE0F/gu, "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+}
+
+function parseCost(trailBlock: string): string | undefined {
+  const label = COST_RE.exec(trailBlock);
+  if (!label) return undefined;
+  const [value] = trailBlock.slice(label.index + label[0].length).split(COST_END_RE);
+  // A value that opens on a line break is a blank label followed by a day name.
+  const cost = stripPlaceholder(publishable(value.startsWith("\n") ? "" : value));
+  return cost && cost.length <= COST_MAX_LENGTH ? normalizeCostSigil(cost) : undefined;
+}
+
+function parseDogAnswer(value: string): boolean | null {
+  if (/^yes\b/i.test(value)) return true;
+  return /^no\b/i.test(value) ? false : null;
+}
+
+/** Cost, shiggy and dog fields: an absent label says nothing about the stored value. */
+function parseTrailDetails(trailBlock: string) {
+  // Cut at the block end too, or a wordy value picks up a date from the lineup.
+  const shiggyRaw = SHIGGY_RE.exec(trailBlock)?.[1] ?? "";
+  const dogRaw = DOG_FRIENDLY_RE.exec(trailBlock)?.[1] ?? "";
+  const shiggy = publishable(shiggyRaw);
+  const dog = publishable(dogRaw);
+  // An answer of only emoji is unreadable, not blank, so it clears the stored value.
+  const answered = (raw: string) => raw.split(BLOCK_END_RE)[0].trim() !== "";
+  // The value can run on into an unlabelled paragraph, so only a number it opens with counts.
+  const level = /^\d/.test(shiggy) ? parseShiggy(shiggy).difficulty : null;
+  return {
+    cost: parseCost(trailBlock),
+    difficulty: answered(shiggyRaw) ? level : undefined,
+    dogFriendly: answered(dogRaw) ? parseDogAnswer(dog) : undefined,
+  };
+}
+
+function parseInstructions(trailBlock: string): string | undefined {
+  const label = INSTRUCTIONS_RE.exec(trailBlock);
+  if (!label) return undefined;
+  const [rest] = trailBlock.slice(label.index + label[0].length).split(NEXT_FIELD_RE);
+  const text = stripPlaceholder(publishable(rest));
+  return text?.slice(0, DESCRIPTION_MAX_LENGTH);
+}
+
 interface ParsedTrail {
+  cost?: string;
+  difficulty?: number | null;
+  dogFriendly?: boolean | null;
+  description?: string;
   runNumber?: number;
   title?: string;
   date: string;
@@ -90,12 +176,17 @@ interface ParsedTrail {
  */
 export function parseSevenHillsPage(html: string): ParsedTrail | null {
   const $ = cheerio.load(html);
+  $("script, style").remove();
+  // Keep words apart where the page breaks a paragraph or line.
+  $("br").replaceWith(" ");
+  $("p, li, h1, h2, h3").append(" ");
   // Live page glues labeled fields together with no whitespace. Inject
   // newlines before known labels so single-line value regexes terminate.
   const bodyText = decodeEntities($("body").text())
     .replaceAll(/\s+/g, " ")
     .replaceAll(FIELD_LABEL_SPLIT_RE, "\n$1")
     .replaceAll(FIELD_LABEL_SPLIT_EXTRA_RE, "\n$1")
+    .replaceAll(FIELD_LABEL_SPLIT_SENTENCE_CASE_RE, "\n$1")
     .replaceAll(DATE_SPLIT_RE, "\n$1")
     .trim();
 
@@ -192,7 +283,16 @@ export function parseSevenHillsPage(html: string): ParsedTrail | null {
     title = /[\p{L}\p{N}]/u.test(stripped) ? stripped : undefined;
   }
 
-  return { runNumber, title, date, startTime, hares, location };
+  return {
+    runNumber,
+    title,
+    date,
+    startTime,
+    hares,
+    location,
+    ...parseTrailDetails(trailBlock),
+    description: parseInstructions(trailBlock),
+  };
 }
 
 /**
@@ -231,6 +331,10 @@ export class SevenHillsH3Adapter implements SourceAdapter {
         hares: parsed.hares,
         location: parsed.location,
         startTime: parsed.startTime,
+        cost: parsed.cost,
+        difficulty: parsed.difficulty,
+        dogFriendly: parsed.dogFriendly,
+        description: parsed.description,
         sourceUrl: url,
       });
     }

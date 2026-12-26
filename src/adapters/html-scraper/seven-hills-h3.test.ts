@@ -19,6 +19,9 @@ describe("parseSevenHillsPage", () => {
       startTime: "14:00",
       hares: "Frodo & Snatch",
       location: "442 S Five Forks Road Monroe, VA",
+      cost: "$5",
+      difficulty: null,
+      description: "Bring empty six pack carrier & Snack to share after!",
     });
   });
 
@@ -75,6 +78,132 @@ describe("parseSevenHillsPage", () => {
       "Start: Jojos Pizza";
     const result = parseSevenHillsPage(`<html><body>${body}</body></html>`);
     expect(result?.date).toMatch(/^\d{4}-08-12$/);
+  });
+
+  it("reads Cost, Shiggy Level, Dog Friendly and Special Instructions (#3123)", () => {
+    // Trail 2041 as the page showed it on 2026-12-22.
+    const html =
+      "<html><body><p>Trail 2041</p><p>When: Wednesday December 9, 2026 6:15pm meet 6:30pm away</p>" +
+      "<p>Hares: Hillary, Condoms &amp; Snatch</p><p>Where: Upper Parking Garage 910 Main Street Lynchburg, Va 24502</p>" +
+      "<p>Cost: FREE</p><p>Beermeister: No </p><p>Shiggy Level: Pavement Pounder</p><p>Dog Friendly? No</p>" +
+      "<p>Special Instructions: Bluff Walk Bright Lights Pub Crawl. Dead Hare trail. Wear something festive! " +
+      "Bring $$ and ID and get into the holiday spirit before Hashmas!</p><p>🐇🐾 HARE LINEUP 🐾🐇</p>" +
+      "<p>December 12 - Hashmas Party @5pm</p></body></html>";
+    expect(parseSevenHillsPage(html)).toMatchObject({
+      cost: "FREE",
+      difficulty: null,
+      dogFriendly: false,
+      description:
+        "Bluff Walk Bright Lights Pub Crawl. Dead Hare trail. Wear something festive! " +
+        "Bring $$ and ID and get into the holiday spirit before Hashmas!",
+    });
+  });
+
+  it("reads a numbered Shiggy level and instructions spread over lines (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2040</p><p>When: November 1, 2026 2:30pm</p><p>Cost: $5</p><p>Shiggy Level: 1.69</p>" +
+      "<p>Dog Friendly? Yes</p><p>Special Instructions: </p><p>*Its Pinks birthday! Bring a Dish to share on Sunday</p>" +
+      "<p>**2 Drink Stops</p><h2>HARE LINEUP</h2></body></html>";
+    expect(parseSevenHillsPage(html)).toMatchObject({
+      cost: "$5",
+      difficulty: 2,
+      dogFriendly: true,
+      description: "*Its Pinks birthday! Bring a Dish to share on Sunday **2 Drink Stops",
+    });
+  });
+
+  it("publishes no contact details and reads nothing from a blank label (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2042</p><p>When: December 30, 2026 6pm</p><p>Cost: </p><p>Beermeister: No</p>" +
+      "<p>Special Instructions: Text 434-555-0100 or hare@example.com for the pin.</p><p>ON-ON ---</p></body></html>";
+    const result = parseSevenHillsPage(html);
+    expect(result?.cost).toBeUndefined();
+    expect(result?.difficulty).toBeUndefined();
+    expect(result?.dogFriendly).toBeUndefined();
+    expect(result?.description).toBe("Text or for the pin.");
+  });
+
+  it("ends a last-field Cost at the lineup and ignores placeholders and prose (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2043 Dog Friendly Trail</p><p>When: January 6, 2027 6pm</p><p>Dog Friendly? Yes</p>" +
+      "<p>Special Instructions: TBD</p><p>Cost: $5 text 434-555-0100</p><h2>Hare Lineup</h2><p>January 13 - OPEN</p></body></html>";
+    const result = parseSevenHillsPage(html);
+    expect(result?.cost).toBe("$5 text");
+    expect(result?.dogFriendly).toBe(true);
+  });
+
+  it("stores no placeholder as the description (#3123)", () => {
+    const html = "<html><body><p>Trail 2044</p><p>When: January 6, 2027 6pm</p><p>Special Instructions: TBD</p></body></html>";
+    expect(parseSevenHillsPage(html)?.description).toBeUndefined();
+  });
+
+  it("ends Special Instructions at a later field label, not at an on-on in the prose (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2045</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    expect(trail("<p>Special Instructions: TBD</p><p>Cost: $5</p><p>Dog Friendly? Yes</p>")?.description).toBeUndefined();
+    expect(trail("<p>Special Instructions: Bring a torch.</p><p>Shiggy Level: 2</p>")?.description).toBe("Bring a torch.");
+    expect(trail("<p>Special Instructions: ON-ON at Joe's Bar.</p>")?.description).toBe("ON-ON at Joe's Bar.");
+    expect(trail("<p>Special Instructions: Bring a torch.</p><p>ON-ON ---/-/--> Trail called by the GM</p>")?.description).toBe(
+      "Bring a torch.",
+    );
+  });
+
+  it("reads no Shiggy level from the lineup under a wordy last label (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2046</p><p>When: January 6, 2027 6pm</p><p>Shiggy Level: Pavement Pounder</p>" +
+      "<h2>HARE LINEUP</h2><p>January 3 - OPEN</p></body></html>";
+    expect(parseSevenHillsPage(html)?.difficulty).toBeNull();
+  });
+
+  it("reads a Shiggy level and dog answer only from the start of the value (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2049</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    expect(trail("<p>Shiggy Level: Pavement Pounder</p><p>*2 Drink Stops</p>")?.difficulty).toBeNull();
+    expect(trail("<p>Dog Friendly? \u{1F415} Yes</p>")?.dogFriendly).toBe(true);
+  });
+
+  it("keeps sentence-case labels out of the value before them (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2047</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    expect(trail("<p>Cost: </p><p>Dog friendly? No</p>")).toMatchObject({ cost: undefined, dogFriendly: false });
+    expect(trail("<p>Cost: $5</p><p>Shiggy level: 3</p>")).toMatchObject({ cost: "$5", difficulty: 3 });
+    expect(trail("<p>Special instructions: Bring a torch.</p><p>Dog friendly? No</p>")?.description).toBe("Bring a torch.");
+  });
+
+  it("reads a Cost that names a weekday in full (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2048</p><p>When: January 6, 2027 6pm</p>${fields}</body></html>`);
+    expect(trail("<p>Cost: $5, free for virgins on Saturday</p><p>Dog Friendly? Yes</p>")?.cost).toBe(
+      "$5, free for virgins on Saturday",
+    );
+    expect(trail("<p>Cost: </p><p>Saturday is the day</p>")?.cost).toBeUndefined();
+  });
+
+  it("removes spaced, slashed and local phone numbers, and reads no field from prose (#3123)", () => {
+    const trail = (fields: string) =>
+      parseSevenHillsPage(`<html><body><p>Trail 2050</p><p>When: January 6, 2027 6pm</p>${fields}<p>HARE LINEUP</p></body></html>`);
+    // Made-up numbers.
+    expect(
+      trail("<p>Special Instructions: Call (434) 555 - 0100, 434/555/0101 or 555-0102.</p>")?.description,
+    ).toBe("Call , or .");
+    const prose = trail("<p>Special Instructions: Is your dog friendly? Bring him. Bus cost: $10</p>");
+    expect(prose?.dogFriendly).toBeUndefined();
+    expect(prose?.cost).toBeUndefined();
+  });
+
+  it("removes phone numbers typed with Unicode dashes (#3123)", () => {
+    // Made-up numbers.
+    const html =
+      "<html><body><p>Trail 2051</p><p>When: January 6, 2027 6pm</p>" +
+      "<p>Special Instructions: Call 434\u2011555\u20110100 or 434 \u2013 555 \u2013 0101.</p><p>HARE LINEUP</p></body></html>";
+    expect(parseSevenHillsPage(html)?.description).toBe("Call or .");
+  });
+
+  it("clears Shiggy and dog values that are only emoji (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2052</p><p>When: January 6, 2027 6pm</p><p>Shiggy Level: \u{1F33F}\u{1F33F}</p>" +
+      "<p>Dog Friendly? \u{1F415}</p><p>HARE LINEUP</p></body></html>";
+    expect(parseSevenHillsPage(html)).toMatchObject({ difficulty: null, dogFriendly: null });
   });
 
   it("returns null when no TRAIL #N block is present", () => {
