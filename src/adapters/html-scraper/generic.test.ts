@@ -366,8 +366,9 @@ describe("parseEventRow", () => {
       "Hare needed!",
       "Sign up to hare!",
       "sign up to hare",
-    ])("drops placeholder location %s", (placeholder) => {
-      expect(parseLocation(placeholder)).toBeUndefined();
+    ])("clears the location for placeholder %s", (placeholder) => {
+      // #3866: `null`, not `undefined`, so merge drops a venue the source has withdrawn.
+      expect(parseLocation(placeholder)).toBeNull();
     });
 
     it("preserves real venue strings", () => {
@@ -387,7 +388,7 @@ describe("parseEventRow", () => {
         parseLocation("T.B.A.", {
           locationOmitIfMatches: ["[invalid(", String.raw`^t\.?b\.?[ad]\.?$`],
         }),
-      ).toBeUndefined();
+      ).toBeNull();
     });
 
     it("runs after locationTruncateAfter — truncated result no longer matches", () => {
