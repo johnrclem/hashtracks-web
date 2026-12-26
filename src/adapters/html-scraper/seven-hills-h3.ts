@@ -104,10 +104,12 @@ const COST_MAX_LENGTH = 60;
 /** Phone spellings in free text that the shared patterns miss: spaced or slashed, and local numbers. */
 const SPACED_PHONE_RE = /(?<!\d)(?:\(\d{3}\)|\d{3} ?[-./]) ?\d{3} ?[-./] ?\d{4}(?!\d)/g;
 const LOCAL_PHONE_RE = /(?<![\d-])\d{3}[-.]\d{4}(?![\d-])/g;
+/** A non-ASCII dash between digits, which would hide a phone number from the patterns. */
+const DIGIT_DASH_RE = /(?<=[\d)] ?)[\u2010-\u2015\u2212](?= ?\d)/g;
 /** A field value without what follows the trail block, contact details or emoji. */
 function publishable(value: string): string {
   // The page is public: no phone number or email address is republished.
-  const block = value.split(BLOCK_END_RE)[0];
+  const block = value.split(BLOCK_END_RE)[0].replaceAll(DIGIT_DASH_RE, "-");
   return [...HARE_PII_RES, SPACED_PHONE_RE, LOCAL_PHONE_RE].reduce((text, re) => text.replace(re, ""), block)
     .replaceAll(/\p{Extended_Pictographic}|\u200D|\uFE0F/gu, "")
     .replaceAll(/\s+/g, " ")
@@ -131,14 +133,18 @@ function parseDogAnswer(value: string): boolean | null {
 /** Cost, shiggy and dog fields: an absent label says nothing about the stored value. */
 function parseTrailDetails(trailBlock: string) {
   // Cut at the block end too, or a wordy value picks up a date from the lineup.
-  const shiggy = publishable(SHIGGY_RE.exec(trailBlock)?.[1] ?? "");
-  const dog = publishable(DOG_FRIENDLY_RE.exec(trailBlock)?.[1] ?? "");
+  const shiggyRaw = SHIGGY_RE.exec(trailBlock)?.[1] ?? "";
+  const dogRaw = DOG_FRIENDLY_RE.exec(trailBlock)?.[1] ?? "";
+  const shiggy = publishable(shiggyRaw);
+  const dog = publishable(dogRaw);
+  // An answer of only emoji is unreadable, not blank, so it clears the stored value.
+  const answered = (raw: string) => raw.split(BLOCK_END_RE)[0].trim() !== "";
   // The value can run on into an unlabelled paragraph, so only a number it opens with counts.
   const level = /^\d/.test(shiggy) ? parseShiggy(shiggy).difficulty : null;
   return {
     cost: parseCost(trailBlock),
-    difficulty: shiggy ? level : undefined,
-    dogFriendly: dog ? parseDogAnswer(dog) : undefined,
+    difficulty: answered(shiggyRaw) ? level : undefined,
+    dogFriendly: answered(dogRaw) ? parseDogAnswer(dog) : undefined,
   };
 }
 

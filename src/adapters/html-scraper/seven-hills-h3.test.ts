@@ -191,6 +191,21 @@ describe("parseSevenHillsPage", () => {
     expect(prose?.cost).toBeUndefined();
   });
 
+  it("removes phone numbers typed with Unicode dashes (#3123)", () => {
+    // Made-up numbers.
+    const html =
+      "<html><body><p>Trail 2051</p><p>When: January 6, 2027 6pm</p>" +
+      "<p>Special Instructions: Call 434\u2011555\u20110100 or 434 \u2013 555 \u2013 0101.</p><p>HARE LINEUP</p></body></html>";
+    expect(parseSevenHillsPage(html)?.description).toBe("Call or .");
+  });
+
+  it("clears Shiggy and dog values that are only emoji (#3123)", () => {
+    const html =
+      "<html><body><p>Trail 2052</p><p>When: January 6, 2027 6pm</p><p>Shiggy Level: \u{1F33F}\u{1F33F}</p>" +
+      "<p>Dog Friendly? \u{1F415}</p><p>HARE LINEUP</p></body></html>";
+    expect(parseSevenHillsPage(html)).toMatchObject({ difficulty: null, dogFriendly: null });
+  });
+
   it("returns null when no TRAIL #N block is present", () => {
     const html = `<html><body>Welcome to the 7H4 home page. No trail announcement yet.</body></html>`;
     expect(parseSevenHillsPage(html)).toBeNull();
