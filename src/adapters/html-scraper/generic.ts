@@ -25,6 +25,7 @@ import {
   parse12HourTime,
   validateSourceConfig,
 } from "../utils";
+import { HARE_PII_RES } from "../hare-pii";
 import type { CheerioAPI, Cheerio } from "cheerio";
 import type { AnyNode } from "domhandler";
 
@@ -92,6 +93,38 @@ export function startTimeFromLocationText(text: string | undefined): string | un
 export interface GenericRowPatterns {
   omit?: RegExp[];
   titleStrip?: RegExp[];
+}
+
+/** UK phone numbers, which the shared patterns don't all cover. */
+const UK_PHONE_RE = /(?<![\dA-Za-z])\(?0\d(?:[ ().-]*\d){8,9}(?!\d)/g;
+
+/** The notes that follow the marker comment in the venue cell, plus the grid reference. */
+function extractDirections(
+  $: CheerioAPI,
+  $row: Cheerio<AnyNode>,
+  selector: string | undefined,
+  { afterComment, skipSelector, gridRefSelector }: NonNullable<GenericHtmlConfig["directions"]>,
+): string | null {
+  const nodes = selector ? $row.find(selector).contents().toArray() : [];
+  const isMarker = (node: AnyNode) => node.type === "comment" && node.data.trim() === afterComment;
+  const start = nodes.findIndex(isMarker);
+  let notes = "";
+  if (start >= 0) {
+    const rest = nodes.slice(start + 1);
+    const end = rest.findIndex(isMarker);
+    notes = rest
+      .slice(0, end < 0 ? undefined : end)
+      .filter((node) => !(skipSelector && $(node).is(skipSelector)))
+      .map((node) => (skipSelector ? $(node).clone().find(skipSelector).remove().end() : $(node)).text())
+      .join(" ");
+  }
+  // Collapse first: a non-breaking space or line break must not hide a number.
+  notes = [...HARE_PII_RES, UK_PHONE_RE]
+    .reduce((text, re) => text.replace(re, ""), notes.replaceAll(/\s+/g, " "))
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  const gridRef = extractText($, $row, gridRefSelector);
+  return [notes, gridRef && `OS ref: ${gridRef}`].filter(Boolean).join(" ") || null;
 }
 
 const SIX_MONTHS_MS = 6 * 30 * 24 * 60 * 60 * 1000;
@@ -247,6 +280,9 @@ export function parseEventRow(
     startTime,
     runNumber,
     sourceUrl: sourceEventUrl || sourceUrl,
+    ...(config.directions && {
+      description: extractDirections($, $row, columns.location, config.directions),
+    }),
   };
 }
 

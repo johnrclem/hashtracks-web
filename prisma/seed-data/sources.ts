@@ -990,6 +990,13 @@ export const SOURCES = [
         // "Noon start at The Knights Templar" overrides the legend time (#3478).
         startTimeFromLocation: true,
         cancelledIfMatches: BRISTOL_CANCELLED,
+        // #3867: directions follow an `<!--hpageEND-->` marker in the venue cell;
+        // the blue and grey spans there are "National X Day" themes and CTAs.
+        directions: {
+          afterComment: "hpageEND",
+          skipSelector: 'span[style*="color:blue"], span[style*="#c0c0c0"]',
+          gridRefSelector: "td:nth-child(4)",
+        },
       },
       // Issue #1004: bogs-h3 split off into its own bogsruns.php source below
       // so we capture run numbers + start times allprint.php drops.
