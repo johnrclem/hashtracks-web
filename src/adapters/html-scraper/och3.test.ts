@@ -48,7 +48,7 @@ describe("parseOCH3Date", () => {
 
   it("returns null for invalid month", () => {
     expect(parseOCH3Date("22nd Flob 2026")).toBeNull();
-    expect(parseOCH3Date("9th March", 2026)).toBe("2026-03-09");
+    expect(parseOCH3Date("9th March", new Date("2026-02-01T12:00:00Z"))).toBe("2026-03-09");
   });
 
   it("returns null for empty string", () => {
@@ -867,5 +867,55 @@ describe("OCH3Adapter.fetch", () => {
     expect(apr6).toBeDefined();
     expect(apr6!.startTime).toBe("19:30");
     vi.restoreAllMocks();
+  });
+});
+
+describe("OCH3 dates without a year (#3238)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const at = (day: string) => new Date(`${day}T12:00:00Z`);
+
+  it.each([
+    ["2026-12-26", "Sunday 20th December", "2026-12-20"],
+    ["2026-12-26", "Friday 1st January", "2027-01-01"],
+    ["2027-01-02", "Sunday 27th December", "2026-12-27"],
+    ["2026-11-16", "Sunday 22nd November", "2026-11-22"],
+  ])("on %s reads '%s' as %s", (today, text, expected) => {
+    expect(parseOCH3Date(text, at(today))).toBe(expected);
+  });
+
+  it("keeps a written year", () => {
+    expect(parseOCH3Date("Sunday 21st December 2025", at("2026-12-26"))).toBe("2025-12-21");
+    expect(parseOCH3Date("22/02/2025", at("2026-12-26"))).toBe("2025-02-22");
+  });
+
+  it("dates the detail page's run in the current year, not from 'Run 2032'", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at("2026-12-26"));
+    const $ = cheerio.load(
+      '<div class="paragraph">Run 2032 - Sunday 20th December<br>Venue - Village Hall - 10:45am</div>',
+    );
+    expect(parseDetailPage($, "https://test.com/next-run-details.html")?.date).toBe("2026-12-20");
+  });
+
+  it("rolls a year-less run list into January and ignores times that look like dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at("2026-12-10"));
+    const runList =
+      "<html><body><main><p>Upcoming Runs:</p>" +
+      "<p>Sunday 13th December - The Fox - 11am What better way to start</p>" +
+      "<p>Monday 28th December - The Plough</p>" +
+      "<p>Sunday 3rd January - The Crown</p><p>Come along after our trip on 6th February too</p></main></body></html>";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(runList, { status: 200 }))
+      .mockResolvedValueOnce(new Response("<html><body></body></html>", { status: 200 }))
+      .mockResolvedValueOnce(new Response("<html><body></body></html>", { status: 200 }));
+
+    const result = await new OCH3Adapter().fetch({ id: "test", url: "https://www.och3.org.uk/upcoming-run-list.html" } as never);
+
+    expect(result.events.map((e) => e.date)).toEqual(["2026-12-13", "2026-12-28", "2027-01-03"]);
+    expect(result.events[0].title).toBe("The Fox");
   });
 });
