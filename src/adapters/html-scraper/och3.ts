@@ -6,7 +6,15 @@ import type {
   RawEventData,
   ScrapeResult,
 } from "../types";
-import { chronoParseDate, fetchHTMLPage, isPlaceholder, stripHtmlTags, stripZeroWidth } from "../utils";
+import {
+  chronoParseDate,
+  fetchHTMLPage,
+  isPlaceholder,
+  MONTHS,
+  stripHtmlTags,
+  stripZeroWidth,
+  trimEdgeChars,
+} from "../utils";
 
 const DAYS_OF_WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
@@ -15,18 +23,10 @@ const DAYS_OF_WEEK = ["sunday", "monday", "tuesday", "wednesday", "thursday", "f
  * Handles: "Sunday 22nd February 2026", "22/02/2026", "22 February 2026", etc.
  * A date without a year takes the year closest to `anchor` (#3238), so a
  * December page read in January and a January run listed in December both
- * land correctly. Without an anchor it returns null.
+ * land correctly.
  */
-export function parseOCH3Date(text: string, anchor?: Date): string | null {
-  // chrono gives a date without a year the year closest to its reference date.
-  const result = chronoParseDate(text, "en-GB", anchor);
-  if (!result) return null;
-  // Without an anchor a year-less date stays unread.
-  // Checks: 4-digit year ("2026"), slash-form ("22/02/26"), or text-form 2-digit year ("February 26")
-  if (!anchor && !/\b\d{4}\b/.test(text) && !/\d{1,2}\/\d{1,2}\/\d{2,4}/.test(text) && !/[a-z]\s+\d{2}\b/i.test(text)) {
-    return null;
-  }
-  return result;
+export function parseOCH3Date(text: string, anchor: Date = new Date()): string | null {
+  return chronoParseDate(text, "en-GB", anchor);
 }
 
 /**
@@ -132,7 +132,7 @@ export function parseDetailPage($: cheerio.CheerioAPI, detailUrl: string): Detai
   const runMatch = /Run\s+(\d+)/i.exec(fullText);
   const runNumber = runMatch ? parseInt(runMatch[1], 10) : undefined;
 
-  const date = parseOCH3Date(fullText, new Date());
+  const date = parseOCH3Date(fullText);
 
   // Time: dot notation "19.30" or "11.00"
   const startTime = parseDotTime(fullText);
@@ -241,7 +241,6 @@ export function mergeDetailIntoEvent(event: RawEventData, detail: DetailPageData
 export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
   const $ = cheerioLoad(html);
   const events: RawEventData[] = [];
-  const today = new Date();
 
   // Only scrape the "OCH3 Events" paragraph — skip "Links to local hashes"
   // and "Events from other Hashes" sections whose <li> items contain day-of-week
@@ -257,7 +256,7 @@ export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
     if (!fullText) return;
 
     // Extract date from start of text
-    const date = parseOCH3Date(fullText, today);
+    const date = parseOCH3Date(fullText);
     if (!date) return;
 
     // Strip the date prefix to get remaining content
@@ -270,7 +269,7 @@ export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
     let title = segments[0]?.replace(/\.\s*$/, "").trim() || undefined;
     // Belt-and-suspenders (#1814): if the only "title" text is itself a date,
     // the row had no discrete title — never synthesize one from the date cell.
-    if (title && /^\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+/.test(title) && parseOCH3Date(title, today)) {
+    if (title && /^\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+/.test(title) && parseOCH3Date(title)) {
       title = undefined;
     }
 
@@ -314,7 +313,7 @@ export function parseEventsPage(html: string, baseUrl: string): RawEventData[] {
 function normalizeOCH3Text(text: string): string {
   // Strip zero-width chars FIRST: Weebly injects U+200B which JS `\s` does not
   // match, so a leading zero-width space defeats the anchored
-  // SECTION_DATE_PREFIX_RE and leaks the date cell through as a title (#1814).
+  // RUN_ENTRY_RE and drops the row or leaks its date cell as a title (#1814).
   return stripZeroWidth(text)
     .replace(/\r/g, "")
     .replace(/[–—]/g, "-")
@@ -459,27 +458,12 @@ function stripNavBleed(title: string | undefined): string | undefined {
 }
 
 /**
- * Strip the leading date off a section so the remainder is the
- * dash-delimited content. Sections enter this function already starting
- * at the date because the boundary scan in parseOCH3EntriesFromText
- * matches at the digit run, never at a day-of-week prefix. The shape is:
- *
- *   "23rd May 2026"        — month name, optional ordinal
- *   "1st June 2026"
- *   "9th March"            — year-less form
- *
- * The trailing " - " separator (if any) is stripped in a second pass so
- * the regex stays trivially bounded (no nested alternation, no compound
- * quantifier overlap — Sonar S5852 friendly).
+ * A run entry opens "{day} {month} [year] -"; the month word is group 1. Without
+ * a real month and the dash, "11am What better way…" or a date mentioned in
+ * prose reads as a run. The day-of-week sits before the boundary scan's match,
+ * so it never appears here. Bounded quantifiers only (Sonar S5852).
  */
-const SECTION_DATE_PREFIX_RE = /^\d{1,2}[a-z]{0,2}\s+[A-Z][a-z]+(?:\s+\d{4})?/;
-const LEADING_DASH_RE = /^\s*-\s*/;
-/**
- * A run entry opens "{day} {month} [year] -". Without the month and the dash,
- * "11am What better way…" or a date mentioned in prose reads as a run.
- */
-const RUN_ENTRY_RE =
-  /^\d{1,2}[a-z]{0,2}\s+(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|ust|t|tember|ober|ember)?(?:\s+\d{2,4})?\s*-/;
+const RUN_ENTRY_RE = /^\d{1,2}[a-z]{0,2}\s+([A-Za-z]+)(?:\s+\d{2,4})?\s*-/;
 
 /**
  * Parse a single run entry section into a RawEventData. The list is
@@ -490,18 +474,16 @@ function parseRunEntry(
   previousDate: string | undefined,
   baseUrl: string,
 ): RawEventData | null {
-  if (!RUN_ENTRY_RE.test(section)) return null;
+  const head = RUN_ENTRY_RE.exec(section);
+  const month = head?.[1].toLowerCase();
+  if (!head || !month || !MONTHS[month === "sept" ? "sep" : month]) return null;
 
   const anchor = previousDate ? new Date(`${previousDate}T12:00:00Z`) : new Date();
   const date = parseOCH3Date(section, anchor);
   if (!date) return null;
 
-  const withoutDatePrefix = section
-    .replace(SECTION_DATE_PREFIX_RE, "")
-    .replace(LEADING_DASH_RE, "")
-    .trim();
   // A false boundary ("- 11am What") can leave the dash before the time behind.
-  const body = withoutDatePrefix.endsWith("-") ? withoutDatePrefix.slice(0, -1).trimEnd() : withoutDatePrefix;
+  const body = trimEdgeChars(section.slice(head[0].length), " -");
   // Section text is already whitespace-normalized by normalizeOCH3Text
   // (collapses all runs of whitespace to a single space), so a literal
   // " - " split is safe and side-steps Sonar's regex heuristic on
