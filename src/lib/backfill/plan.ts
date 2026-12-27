@@ -183,7 +183,9 @@ async function expectedScheduleOnly(rows: ReadonlyArray<{ i: number; d: RawEvent
   if (rows.length === 0) return new Map();
   const result = await prisma.$queryRaw<Array<{ idx: number; posted: boolean }>>`
     WITH input AS MATERIALIZED (
-      SELECT (x->>'i')::int AS id, 'archive' AS "sourceId", x->'d' AS "rawData", now() AS "scrapedAt"
+      SELECT (x->>'i')::int AS id, 'archive' AS "sourceId", x->'d' AS "rawData",
+        -- In the order the run writes them, so two rows on one date rank as they will in the database.
+        now() + (x->>'i')::int * interval '1 millisecond' AS "scrapedAt"
       FROM jsonb_array_elements(${JSON.stringify(rows)}::jsonb) AS x
     ),
     own_venue AS MATERIALIZED (${ownVenueRowsSql(Prisma.sql`SELECT * FROM input`)})

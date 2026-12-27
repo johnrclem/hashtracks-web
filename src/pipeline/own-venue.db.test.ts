@@ -71,8 +71,21 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "c", location: "Location: TBA" },
       { id: "d", location: "To be determined" },
       { id: "e", location: "TBA Tavern" },
+      { id: "f", location: "Location is TBD for now!" },
+      { id: "g", location: "TBD, Memphis" },
+      { id: "h", location: "https://www.plymptonh3.org/sundaydiary.html" },
+      { id: "i", location: "https://maps.app.goo.gl/two" },
     );
-    expect(await ownVenue(rows)).toEqual(["a", "e"]);
+    expect(await ownVenue(rows)).toEqual(["a", "e", "i"]);
+  });
+
+  it("leaves out the usual place on a date whose neighbours are elsewhere", async () => {
+    const statue = "Selena statue";
+    const rows = series(
+      { id: "a", location: statue }, { id: "b", location: statue }, { id: "c", location: "Bar" },
+      { id: "d", location: statue }, { id: "e", location: "Park" }, { id: "f", location: statue },
+    );
+    expect(await ownVenue(rows)).toEqual(["c", "e"]);
   });
 
   it("compares within one series, and takes an older row's series from its link", async () => {
@@ -85,6 +98,24 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "override", date: "2025-02-08", location: "Pub", recurringSeriesId: "", sourceUrl: link("x_20250208") },
     ];
     expect(await ownVenue(rows)).toEqual(["c"]);
+  });
+
+  it("keeps a series together across a 'this and following events' edit", async () => {
+    const rows = series(
+      { id: "a", location: "Pub" },
+      { id: "b", location: "Pub", recurringSeriesId: "s1_R20270208T083000" },
+      { id: "c", location: "Bar", recurringSeriesId: "s1_R20270308" },
+    );
+    expect(await ownVenue(rows)).toEqual(["c"]);
+  });
+
+  it("doesn't compare a moved run with its own old copy", async () => {
+    const sourceUrl = "https://www.google.com/calendar/event?eid=abc";
+    const rows = series(
+      { id: "old", location: "Cherryhurst Park", sourceUrl, scrapedAt: "2026-11-01" },
+      { id: "moved", location: "Cherryhurst Park", sourceUrl },
+    );
+    expect(await ownVenue(rows)).toEqual(["moved"]);
   });
 
   it("compares the newest row of each date", async () => {

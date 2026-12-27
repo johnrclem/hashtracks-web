@@ -86,28 +86,41 @@ export const POSTED_RUN_RAW_SQL = Prisma.sql`(
   )
 )`;
 
-/** The repeating entry a Google Calendar RawEvent is an instance of: the stored marker, else the link's. */
-const SERIES_SQL = Prisma.sql`(CASE
+/**
+ * The repeating entry a Google Calendar RawEvent is an instance of: the stored marker, else the
+ * link's. "This and following events" edits start a new entry named "<id>_R<date>", which is
+ * still the same series.
+ */
+const SERIES_SQL = Prisma.sql`regexp_replace(CASE
   WHEN r."rawData"->'recurringSeriesId' IS NULL
     THEN substring(${GCAL_EVENT_ID_SQL} from '^([^ ]+)_[0-9]{8}(?:T[0-9]{6}Z)? ')
   ELSE NULLIF(r."rawData"->>'recurringSeriesId', '')
+END, '_R[0-9]{8}(T[0-9]{6}Z?)?$', '')`;
+
+/** One calendar instance, whatever date it is on now. Rows with no event link each stand alone. */
+const INSTANCE_SQL = Prisma.sql`(CASE
+  WHEN r."rawData"->>'sourceUrl' ~ '[?&]eid=' THEN r."rawData"->>'sourceUrl'
+  ELSE r.id::text
 END)`;
 
 /**
  * Where a RawEvent says the run is, for comparing two of them: the location, else
- * the map link. Empty when it names no place, or only a place still to come ("TBD (Memphis, TN)").
+ * the map link. Empty when it names no place, only a place still to come ("TBD (Memphis, TN)"),
+ * or a web page (a link to the kennel's hareline).
  */
-const VENUE_SQL = Prisma.sql`regexp_replace(lower(btrim(regexp_replace(
+const VENUE_SQL = Prisma.sql`regexp_replace(regexp_replace(lower(btrim(regexp_replace(
   COALESCE(NULLIF(btrim(r."rawData"->>'location'), ''), r."rawData"->>'locationUrl', ''),
   '[[:space:]]+', ' ', 'g'))),
-  '^((location|venue|details) ?:? ?(is )?)?(tb[adc]|to be (determined|announced|decided))[.]? ?($|[@(-].*)', '')`;
+  '^((location|venue|details) ?:? ?(is )?)?(tb[adc]|to be (determined|announced|decided))[.!]* ?($|for now|[@(,-]).*$', ''),
+  '^https?://(?!([a-z0-9-]+[.])*(goo[.]gl|google[.][a-z.]+|apple[.]com|waze[.]com|what3words[.]com|w3w[.]co|openstreetmap[.]org)/)[^ ]*$', '')`;
 
 /**
  * The ids of the RawEvents that are an instance of a repeating Google Calendar entry
  * with a place of its own on that date: one that neither the entry's date before nor
  * its date after has. A place next to itself belongs to the series ("Running & Riding
- * The Ho'" at the same park every week). Comparing neighbours, not the whole series,
- * still holds when the series once met at another regular place.
+ * The Ho'" at the same park every week). Comparing neighbours still holds when the series
+ * once met at another regular place. So does a place on more than half of the series'
+ * dates that name one (three at least), when the dates around one of them happen to be elsewhere.
  *
  * Owner's decision, 27 Dec 2026 (#3909, #4097, #4141): a place set for one date makes a
  * repeating entry a posted run, the place of the whole series doesn't, and an entry with
@@ -119,18 +132,26 @@ const VENUE_SQL = Prisma.sql`regexp_replace(lower(btrim(regexp_replace(
 export function ownVenueRowsSql(rows: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`
     WITH instance AS MATERIALIZED (
-      SELECT r.id, r."sourceId", r."scrapedAt",
+      SELECT r.id, r."sourceId", r."scrapedAt", ${INSTANCE_SQL} AS instance,
         ${SERIES_SQL} AS series, r."rawData"->>'date' AS date, ${VENUE_SQL} AS venue
       FROM (${rows}) r
     ),
-    newest AS (
-      SELECT DISTINCT ON ("sourceId", series, date) "sourceId", series, date, venue
+    -- A run moved to another date leaves its old copy behind: only the newest one counts.
+    unmoved AS (
+      SELECT DISTINCT ON ("sourceId", instance) *
       FROM instance
       WHERE series IS NOT NULL
+      ORDER BY "sourceId", instance, "scrapedAt" DESC
+    ),
+    newest AS (
+      SELECT DISTINCT ON ("sourceId", series, date) "sourceId", series, date, venue
+      FROM unmoved
       ORDER BY "sourceId", series, date, "scrapedAt" DESC
     ),
     neighbours AS (
-      SELECT *, lag(venue) OVER per_series AS "venueBefore", lead(venue) OVER per_series AS "venueAfter"
+      SELECT *, lag(venue) OVER per_series AS "venueBefore", lead(venue) OVER per_series AS "venueAfter",
+        count(NULLIF(venue, '')) OVER (PARTITION BY "sourceId", series) AS "datesPlaced",
+        count(*) OVER (PARTITION BY "sourceId", series, venue) AS "datesHere"
       FROM newest
       WINDOW per_series AS (PARTITION BY "sourceId", series ORDER BY date)
     )
@@ -139,7 +160,8 @@ export function ownVenueRowsSql(rows: Prisma.Sql): Prisma.Sql {
     JOIN neighbours n USING ("sourceId", series, date, venue)
     WHERE n.venue <> ''
       AND n.venue IS DISTINCT FROM n."venueBefore"
-      AND n.venue IS DISTINCT FROM n."venueAfter"`;
+      AND n.venue IS DISTINCT FROM n."venueAfter"
+      AND NOT (n."datesHere" >= 3 AND n."datesHere" * 2 > n."datesPlaced")`;
 }
 
 /**
