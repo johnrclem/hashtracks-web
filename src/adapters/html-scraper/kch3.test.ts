@@ -65,6 +65,21 @@ describe("parseKCH3Time", () => {
     expect(parseKCH3Time(input)).toBe(expected);
   });
 
+  it.each([
+    ["10-10:35 a.m.", "10:00"], // #4081: the marker of the range covers its start
+    ["11:30-1 p.m.", "11:30"],
+    ["10:00.", "10:00"], // "a short a.m. donut stroll"
+    ["1400 or 2pm for the nerds at Rochester Brewing, 2129 Washington St", "14:00"],
+    ["0900", "09:00"],
+    ["6", "18:00"],
+    ["@ 6pm.", "18:00"],
+    ["12 noon", "12:00"],
+    ["1p – Pack out 1:30", "13:00"],
+    ["Stockyards Brewing Co at 10310 Mastin St, Overland Park, KS 66212", "14:00"], // no time at all
+  ])("reads '%s' as %s", (input, expected) => {
+    expect(parseKCH3Time(input)).toBe(expected);
+  });
+
   it("honors an explicit AM marker (sunrise event)", () => {
     expect(parseKCH3Time("7:00 a.m.")).toBe("07:00");
   });
@@ -143,7 +158,7 @@ Short-ish trail with possible Bar Audibles
       "Meetup: 10:00 a.m. Just outside The Dub KC 105 W 9th St, Kansas City, MO 64105\n" +
       "Hare(s): Black to the Cooter and HoMo\n" +
       "The first PN trail of 2026 and just in time for the start of the winter Olympics!!! Come dressed as your favorite Olympian";
-    expect(parseKCH3Body(body).location).toBeUndefined();
+    expect(parseKCH3Body(body).location).toBe("Just outside The Dub KC 105 W 9th St, Kansas City, MO 64105");
   });
 
   it("prefers a real WHERE: line over a prose 'start' later in the body (Drinksgiving)", () => {
@@ -179,6 +194,64 @@ Short-ish trail with possible Bar Audibles
     ["Start Location: Hidden Valley Park, 4029 Bellaire Ave, KC, MO", "Hidden Valley Park, 4029 Bellaire Ave, KC, MO", "Start Location: prefix"],
   ])("captures the venue from '%s' (%s)", (body, expected) => {
     expect(parseKCH3Body(body).location).toBe(expected);
+  });
+});
+
+describe("parseKCH3Body: lines without the usual label", () => {
+  // #4084
+  it.each([
+    ["Meetup: 9 a.m. at C. Lee Kenagy Park 79th Street & Raytown Road, Raytown, MO 64138\nPack Away: 9:30 a.m.", "C. Lee Kenagy Park 79th Street & Raytown Road, Raytown, MO 64138"],
+    ["Meet up at 2:00\nPack away at 2:30\nParking lot at W 3rd St and Elm St. behind Third Space Coffee 226 Oak St, Bonner Springs, KS 66012", "Parking lot at W 3rd St and Elm St. behind Third Space Coffee 226 Oak St, Bonner Springs, KS 66012"],
+    ["Meet up: 1400 or 2pm for the nerds at Rochester Brewing and Coffee, 2129 Washington St", "Rochester Brewing and Coffee, 2129 Washington St"],
+    ["Venue: Foster's Tavern – 473 US-69, Kansas City, MO 64119", "Foster's Tavern – 473 US-69, Kansas City, MO 64119"],
+    ["Starting Location: Boulevard Beer Hall", "Boulevard Beer Hall"],
+    ["Start Location Details: Missie B's", "Missie B's"],
+  ])("finds the venue in '%s'", (body, expected) => {
+    expect(parseKCH3Body(body).location).toBe(expected);
+  });
+
+  it.each([
+    "Meetup: 2pm\nOn-After: The Thirsty Gnome 5044 NE Parvin Rd, Kansas City, MO 64117",
+    "Meetup: early as you want, they have food and beer",
+  ])("names no venue in '%s'", (body) => {
+    expect(parseKCH3Body(body).location).toBeUndefined();
+  });
+
+  it.each([
+    ["We will meet at 6:30 a.m. at Snooze A.M. Eatery on Broadway in Westport.", "06:30"],
+    ["10:00 a.m. start in beautiful Raytown.", "10:00"],
+    ["Meet-up: 6 p.m.\nChalk Talk: 6:15ish p.m.", "18:00"],
+    ["Meet up/check in: 10-10:35 a.m.\nChalk talk: 10:45 a.m.", "10:00"],
+  ])("finds the time in '%s'", (body, expected) => {
+    expect(parseKCH3Time(parseKCH3Body(body).time)).toBe(expected);
+  });
+
+  it.each([
+    ["Hares away at 11:59 a.m.", undefined],
+    ["some cum out ready to hare with a friend on a wild adventure through the Crossroads District!", undefined],
+    ["Bring a shot to share with your friends and enjoy trail for free.", undefined],
+    ["Bonfire https://share.google/cEt2SxdPB2WCT4DIR", undefined],
+    ["Hares Buzz and TC Jerk", "Buzz and TC Jerk"],
+    ["Ye Captain Hares: I Is EZ and Odor Eater", "I Is EZ and Odor Eater"],
+    ["Hare(s): Black to the Cooter and HoMo", "Black to the Cooter and HoMo"],
+  ])("hares in '%s'", (body, expected) => {
+    expect(parseKCH3Body(body).hares).toBe(expected);
+  });
+
+  it.each([
+    ["On-After at Los Corrals 408 W 9th St", { onAfter: "Los Corrals 408 W 9th St" }],
+    ["On-After-After: Let's get funky together", { onAfter: undefined }],
+    ["ON-AFTER IS A CASH-ONLY BAR", { onAfter: undefined }],
+    ["Show up early for pre-lube at The Limit!", { prelube: "The Limit" }],
+    ["Prelube: Callsign Brewing – 1340 Burlington St", { prelube: "Callsign Brewing – 1340 Burlington St" }],
+    ["Distance:1-2 miles for Turkeys and 3-4 miles for Eagles.", { trail: { trailLengthText: "1-2 miles / 3-4 miles", trailLengthMinMiles: 1, trailLengthMaxMiles: 4 } }],
+    ["Trail length: 3.69\nDog Friendly: Hells yeah\nShiggy: 3.69", { trail: { trailLengthText: "3.69", trailLengthMinMiles: 3.69, trailLengthMaxMiles: 3.69, difficulty: 4, dogFriendly: true } }],
+    ["Google says 2 miles out to the turn-around point.\nShiggy: yes", { trail: { difficulty: null } }],
+    ["T.U.R.D. friendly", { trail: { dogFriendly: true } }],
+    ["TURDs: yes\nShiggy: 1-2.", { trail: { dogFriendly: true, difficulty: null } }],
+    ["Dog Friendly? We don't have a fenced yard. Must always be on a leash.", { trail: {} }],
+  ])("reads the fields of '%s'", (body, expected) => {
+    expect(parseKCH3Body(body)).toMatchObject(expected);
   });
 });
 
@@ -264,13 +337,61 @@ describe("processKCH3Post", () => {
     expect(result).toBeNull();
   });
 
-  it("includes hash cash in description", () => {
-    const title = "7 March 2026 Trail";
-    const body = "Hash Cash $5\nHare PMS";
-    const result = processKCH3Post(title, body, "https://x.com");
+  // #4082 — the whole post is the description, and labelled lines fill their fields.
+  it("keeps the post as the description and fills the fields it names", () => {
+    const body = [
+      "LOCATION: Private Home at 2204 N 88th St, Kansas City, KS",
+      "Meetup: 2pm",
+      "",
+      "Hash\u00a0Cash: $5",
+      "Hares: I IZ EZ and Odor Eater",
+      "Expect: a holiday recuperating length of 2.5 miles – shot stop – BRING $$ FOR A BAR STOP",
+      "On-After: at Casa de EZ Odor immediately after trail",
+      "Not dog friendly",
+    ].join("\n");
+    expect(processKCH3Post("26 December Post-Christmas Trail", body, "https://x.com", "2026-12-23T10:00:00")).toEqual({
+      date: "2026-12-26",
+      kennelTags: ["kch3"],
+      title: "Post-Christmas Trail",
+      hares: "I IZ EZ and Odor Eater",
+      location: "Private Home at 2204 N 88th St, Kansas City, KS",
+      startTime: "14:00",
+      cost: "$5",
+      onAfter: "Casa de EZ Odor immediately after trail",
+      trailLengthText: "2.5 miles",
+      trailLengthMinMiles: 2.5,
+      trailLengthMaxMiles: 2.5,
+      dogFriendly: false,
+      sourceUrl: "https://x.com",
+      description: body.replace("\n\n", "\n").replace("\u00a0", " "),
+    });
+  });
 
-    expect(result).not.toBeNull();
-    expect(result!.description).toBe("Hash Cash: $5");
+  it("leaves out the fields a post doesn't name", () => {
+    const event = processKCH3Post("7 March 2026 Trail", "Meetup 2 p.m.", "https://x.com");
+    for (const field of ["onAfter", "prelube", "trailLengthText", "difficulty", "dogFriendly"]) {
+      expect(event).not.toHaveProperty(field);
+    }
+    expect(event).toMatchObject({ hares: undefined, cost: undefined, description: "Meetup 2 p.m." });
+  });
+
+  // #4080 / #4083 — only the date a title opens with counts, and it leaves no remnant.
+  it.each([
+    ["19 December 5th Annual Chili Cookoff", "2026-12-18", "2026-12-19", "5th Annual Chili Cookoff"],
+    ["29 August 10th Annual Pink 'n Purple Dress Charity Run", "2026-08-06", "2026-08-29", "10th Annual Pink 'n Purple Dress Charity Run"],
+    ["16 April First Wednesday Trail?", "2025-04-15", "2025-04-16", "First Wednesday Trail?"],
+    ["21 November 2026 – Buzzy Trail", "2026-11-21", "2026-11-21", "Buzzy Trail"],
+    ["22 November, 2025 Drinksgiving Trail and On-After", "2025-11-19", "2025-11-22", "Drinksgiving Trail and On-After"],
+    ["2-22-2025 Bring a Towel and Tu-Tu To Trail", "2025-02-15", "2025-02-22", "Bring a Towel and Tu-Tu To Trail"],
+    ["3 January Hundreds of Beavers Trail", "2025-12-30", "2026-01-03", "Hundreds of Beavers Trail"],
+    ["Trail on March 14, 2026", "2026-03-11", "2026-03-14", "Trail on March 14, 2026"],
+  ])("reads %s", (title, posted, date, name) => {
+    expect(processKCH3Post(title, "", "https://x.com", `${posted}T10:00:00`)).toMatchObject({ date, title: name });
+  });
+
+  it("shortens a Hash Cash story to its price", () => {
+    const cash = "$5 and/or bring your own 4 Beers to do the beer mile (or mimosas or whisky, vodka, lager)";
+    expect(processKCH3Post("1 August 2026 BEER MILE!", `Hash Cash: ${cash}`, "https://x.com")?.cost).toBe("$5");
   });
 
   // ── #1368 — When the title omits the year, anchor on the WordPress post
