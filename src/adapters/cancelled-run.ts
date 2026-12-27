@@ -21,6 +21,11 @@ export function isMarkedCancelled(values: readonly string[], notes: readonly str
 // `cance?l+e?d` also covers the "CANCLED" typo.
 const OPENING_MARKER_RE = /(?:^|[-–—:|()[\]*!#/,])\s*cance?l+e?d\b/i;
 const CLOSING_MARKER_RE = /\bcance?l+e?d\s*(?:$|[-–—:|()[\]*!#/,])/i;
+/**
+ * A title that says nothing but "NO HASH TODAY" (#4145 Stuttgart). With anything else in
+ * it the entry can still be an event: "RCH3 Analversary - No Trail", "PorMeH3 - No-No Hash".
+ */
+const NO_RUN_TITLE_RE = /^\W*no (?:hash|run|trail)(?: (?:today|tonight|this week|this weekend))?\W*$/i;
 /** A description that says nothing but "Cancelled" (#3291 Cherry City). */
 const CANCEL_ONLY_DESCRIPTION_RE = /^[\W_]*cance?l+e?d[\W_]*$/i;
 
@@ -34,6 +39,7 @@ const UNCANCELLED_RE = /\bun-cance?l+e?d\b/i;
 export function isCancellationNotice(summary: string, rawDescription?: string): boolean {
   if (NEGATED_CANCEL_RE.test(summary) || UNCANCELLED_RE.test(summary)) return false;
   if (OPENING_MARKER_RE.test(summary) || CLOSING_MARKER_RE.test(summary)) return true;
+  if (NO_RUN_TITLE_RE.test(summary.replaceAll(/\s+/g, " "))) return true;
   return !!rawDescription && CANCEL_ONLY_DESCRIPTION_RE.test(rawDescription.trim());
 }
 

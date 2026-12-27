@@ -11,6 +11,10 @@
  * Supports the RFC 5545 subset: FREQ (WEEKLY | MONTHLY), BYDAY (with optional
  * nth prefix), INTERVAL, BYMONTHDAY, BYMONTH (comma list of 1–12). Rejects
  * BYSETPOS (#1390 — silent-ignore bit Hebe H3 once already).
+ *
+ * One extension: `X-SKIP-NTH=1` on a WEEKLY rule leaves out that weekday's first
+ * occurrence of each month (comma list of 1–5), for a kennel that runs every
+ * Wednesday except the first (#3097 W3H3). RFC 5545 has no short form for it.
  */
 
 const SUPPORTED_FREQS = new Set(["WEEKLY", "MONTHLY"]);
@@ -32,6 +36,8 @@ export interface ParsedRRule {
   byDay?: { day: number; nth?: number };
   byMonthDay?: number;
   byMonth?: number[];
+  /** Occurrences of the weekday within a month (1–5) that a WEEKLY rule leaves out. */
+  skipNth?: number[];
 }
 
 /**
@@ -105,9 +111,24 @@ function parseByMonth(parts: Record<string, string>): number[] | undefined {
 }
 
 /**
+ * Parse X-SKIP-NTH from RRULE parts. Returns undefined if not present.
+ * @throws {Error} If the rule isn't WEEKLY or a value isn't an integer 1-5.
+ */
+function parseSkipNth(parts: Record<string, string>): number[] | undefined {
+  const raw = parts["X-SKIP-NTH"];
+  if (!raw) return undefined;
+  if (parts.FREQ !== "WEEKLY") throw new Error("X-SKIP-NTH requires FREQ=WEEKLY");
+  const tokens = raw.split(",").map((t) => t.trim());
+  if (tokens.some((t) => !/^[1-5]$/.test(t))) {
+    throw new Error(`Invalid X-SKIP-NTH: ${raw} (must be a comma-separated list of 1-5)`);
+  }
+  return tokens.map(Number);
+}
+
+/**
  * Parse an RRULE string into structured parts.
  * Supports: FREQ (WEEKLY|MONTHLY), BYDAY (with optional nth prefix), INTERVAL,
- * BYMONTHDAY, BYMONTH (comma-separated 1–12). Whitespace around semicolons +
+ * BYMONTHDAY, BYMONTH (comma-separated 1–12), X-SKIP-NTH. Whitespace around semicolons +
  * equals signs is trimmed.
  *
  * @throws {Error} On missing FREQ, unsupported FREQ, invalid INTERVAL /
@@ -145,10 +166,11 @@ export function parseRRule(rrule: string): ParsedRRule {
   const byDay = parseByDay(parts);
   const byMonthDay = parseByMonthDay(parts);
   const byMonth = parseByMonth(parts);
+  const skipNth = parseSkipNth(parts);
 
   if (freq === "WEEKLY" && !byDay) {
     throw new Error("WEEKLY RRULE requires BYDAY");
   }
 
-  return { freq, interval, byDay, byMonthDay, byMonth };
+  return { freq, interval, byDay, byMonthDay, byMonth, ...(skipNth && { skipNth }) };
 }

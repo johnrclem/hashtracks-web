@@ -14,6 +14,7 @@ import {
   normalizeHaresField,
   cleanLocationName,
 } from "../utils";
+import { findClockTime } from "../clock-time";
 
 const DEFAULT_URL = "http://www.aucklandhashhouseharriers.co.nz/";
 const KENNEL_TAG = "ah3-nz";
@@ -31,8 +32,16 @@ const DATE_START_RE = /^\d{1,2}-[A-Za-z]{3}-\d{2}\b/;
 /** Hare placeholder for an unassigned trail — emit no hare, no title. */
 const HARE_WANTED_RE = /^hare\s+wanted$/i;
 
-/** A bare clock time with an am/pm marker, e.g. `4pm Start` → 16:00. */
-const TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i;
+/** A hare cell that names an event instead: "RAT Run". */
+const EVENT_NAME_RE = /\brun$/i;
+
+/** The venue cell of a row whose details stand in a block of their own. */
+const SEE_BELOW_RE = /^see details below\b/i;
+const MEETING_POINT_RE = /^Meeting Point:(.*)$/im;
+/** "Waitemata Station (Downtown)  - BEFORE 10:00 am" */
+const BEFORE_TIME_RE = /[\s-]*\bbefore\s*$/i;
+/** Where the notes start that some rows add after the venue: "BYOB (…) $5 towards the kitty". */
+const VENUE_NOTES_RE = /\s(?:BYOB\b|\$\d)/i;
 
 /**
  * Locate the "Upcoming Runs" text. The homepage is a Rocketspark site whose
@@ -85,21 +94,40 @@ export function groupRunRows(text: string): string[] {
   return rows;
 }
 
-/**
- * Parse a stated start time from the venue/notes tail. Defaults to 6:30 PM
- * when no `am`/`pm` marker is present (street numbers like "7 Litten" won't
- * match — the meridiem marker is required). Flat regex (Sonar-safe).
- */
+/** Parse a stated start time from the venue/notes tail. Defaults to 6:30 PM. */
 export function parseStartTime(notes: string): string {
-  const match = TIME_RE.exec(notes);
-  if (!match) return DEFAULT_START_TIME;
-  let hour = Number.parseInt(match[1], 10);
-  const minute = match[2] ? Number.parseInt(match[2], 10) : 0;
-  const meridiem = match[3].toLowerCase();
-  if (meridiem === "pm" && hour !== 12) hour += 12;
-  if (meridiem === "am" && hour === 12) hour = 0;
-  if (hour > 23 || minute > 59) return DEFAULT_START_TIME;
-  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return findClockTime(notes)?.time ?? DEFAULT_START_TIME;
+}
+
+/** True for what the kennel types before a special start time: "26 December (Boxing day), ". */
+function isDayLabel(text: string): boolean {
+  return text
+    .split(/[,()]/)
+    .map((part) => part.trim())
+    .every((part) => part === "" || /^\d{1,2} [a-z]+$/i.test(part) || /day$/i.test(part));
+}
+
+/**
+ * The venue without the day and time typed in front of it: "26 December (Boxing day),
+ * 4pm Chelsea Sugar works" (#3632), "King's Birthday, 4pm Start. Pakuranga Sailing Club".
+ * A closing "- BEFORE 10:00 am" goes as well.
+ */
+function withoutDayAndTime(venue: string): string {
+  const time = findClockTime(venue);
+  if (!time) return venue;
+  const lead = venue.slice(0, time.start);
+  if (BEFORE_TIME_RE.test(lead)) return lead.replace(BEFORE_TIME_RE, "");
+  if (!isDayLabel(lead)) return venue;
+  return venue.slice(time.end).replace(/^[\s,.]*start\b/i, "").replace(/^[\s,.:-]+/, "");
+}
+
+/** The block under a "See Details Below:" row, up to the next dated row. */
+export function detailsBelow(text: string, row: string): string {
+  const at = text.indexOf(row);
+  if (at < 0) return "";
+  const lines = text.slice(at + row.length).split(/\r?\n/);
+  const next = lines.findIndex((line) => DATE_START_RE.test(line.trim()));
+  return lines.slice(0, next < 0 ? undefined : next).join("\n");
 }
 
 /**
@@ -126,6 +154,7 @@ export function parseRunLine(
   row: string,
   referenceDate = new Date(),
   sourceUrl = DEFAULT_URL,
+  details = "",
 ): RawEventData | null {
   // Fields are normally tab-delimited, but the source is hand-edited and some
   // rows separate fields with runs of spaces instead of tabs (#2558: the
@@ -157,16 +186,25 @@ export function parseRunLine(
   if (parts.length < 3) return null;
 
   const hareRaw = parts[1] ?? "";
-  const hares = HARE_WANTED_RE.test(hareRaw)
-    ? undefined
-    : normalizeHaresField(hareRaw);
 
   // Some rows keep a stray dash in front of the venue ("\t- 49 Sprott Rd.").
-  const venue = parts.slice(2).join(" ").replaceAll(/\s+/g, " ").trim().replace(/^-\s*/, "");
+  let venue = parts.slice(2).join(" ").replaceAll(/\s+/g, " ").trim().replace(/^-\s*/, "");
+  const noHareYet = HARE_WANTED_RE.test(venue);
+  // The second cell names an event, not a hare, in "RAT Run" and in "Auckland
+  // Anniversary Day - Hare Wanted".
+  const occasion = noHareYet || EVENT_NAME_RE.test(hareRaw) ? hareRaw : undefined;
+  let hares: string | null | undefined;
+  if (occasion) hares = null;
+  else if (!HARE_WANTED_RE.test(hareRaw)) hares = normalizeHaresField(hareRaw);
+
+  if (noHareYet) venue = "";
+  if (SEE_BELOW_RE.test(venue)) venue = MEETING_POINT_RE.exec(details)?.[1].trim() ?? "";
+  const place = withoutDayAndTime(venue);
+  const notesAt = place.search(VENUE_NOTES_RE);
   // cleanLocationName returns null for placeholders ("Venue TBC"), CTA copy,
   // and empties — the source always provides the venue field, so null is the
   // correct explicit-clear (not undefined). Real venues pass through verbatim.
-  const location = cleanLocationName(venue);
+  const location = cleanLocationName(notesAt < 0 ? place : place.slice(0, notesAt));
 
   return {
     date,
@@ -175,10 +213,11 @@ export function parseRunLine(
     // from the hare ("Run w/ Loose Change"). When the hare is a placeholder
     // ("Hare Wanted"), leave title undefined so merge falls back to the kennel
     // default ("Auckland H3 Trail").
-    title: hares ? `Run w/ ${hares}` : undefined,
+    title: occasion ?? (hares ? `Run w/ ${hares}` : undefined),
     hares,
     location,
     startTime: parseStartTime(venue),
+    ...(notesAt >= 0 && { description: place.slice(notesAt).trim() }),
     sourceUrl,
   };
 }
@@ -229,7 +268,7 @@ export class AucklandHashAdapter implements SourceAdapter {
 
     rows.forEach((row, i) => {
       try {
-        const event = parseRunLine(row, referenceDate, url);
+        const event = parseRunLine(row, referenceDate, url, detailsBelow(upcomingText, row));
         if (event) {
           events.push(event);
         } else {

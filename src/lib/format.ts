@@ -424,6 +424,7 @@ function describeRruleDay(rrule: string): string | null {
     // INTERVAL=2 is a fortnightly kennel; without this it read as weekly (#2998).
     if (parsed.interval === 2) return `Every other ${day}`;
     if (parsed.interval > 2) return `Every ${parsed.interval} weeks on ${day}s`;
+    if (parsed.skipNth) return `${day}s except the ${parsed.skipNth.map(ordinal).join(" and ")} ${day} of the month`;
     return `${day}s`;
   }
   if (parsed.freq === "MONTHLY" && parsed.byDay) {

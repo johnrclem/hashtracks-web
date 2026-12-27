@@ -253,6 +253,12 @@ export function generateOccurrences(
     dates = dates.filter((d) => allowed.has(Number.parseInt(d.slice(5, 7), 10)));
   }
 
+  if (rule.skipNth) {
+    const skipped = new Set(rule.skipNth);
+    // Days 1-7 hold a weekday's 1st occurrence of the month, 8-14 its 2nd, and so on.
+    dates = dates.filter((d) => !skipped.has(Math.ceil(Number.parseInt(d.slice(8, 10), 10) / 7)));
+  }
+
   return dates;
 }
 

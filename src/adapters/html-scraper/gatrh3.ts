@@ -1,3 +1,4 @@
+import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type {
   SourceAdapter,
@@ -16,7 +17,9 @@ import {
   isPlaceholder,
   decodeEntities,
   extractHashRunNumber,
+  MONTHS,
 } from "../utils";
+import { inferYearClosestToPublish } from "../year-inference";
 import { parseShiggy } from "../trail-metrics";
 import { cleanOnAfterText } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
@@ -50,6 +53,7 @@ const WPCOM_API =
 interface WPComPost {
   id: number;
   date: string; // ISO 8601 publish date
+  modified?: string; // ISO 8601 date of the last edit
   link: string;
   title: { rendered: string };
   content: { rendered: string };
@@ -390,6 +394,86 @@ export function processPost(
   };
 }
 
+const UPCOMING_LIST_TITLE_RE = /^UPCOMING\b/i;
+/** "December 19, 2026" and "January 15-17, 2026": month, day, last day, year. */
+const LIST_DATE_RE = /\b([A-Z][a-z]{2,8}) (\d\d?)\s?[-–]?\s?(\d?\d?), (20\d\d)\b/;
+const WEEKDAY_RE = /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*day\b/i;
+const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** A part of a list line that only says where the details will be. */
+const LIST_POINTER_RE = /\b(?:details|RSVP|TB[ACD]|see next post)\b/i;
+
+/** A trail's name without GATR's own label: "GATRH3 Trail #350" has none, "Trail #354 Jingle Balls" does. */
+function listTitle(name: string): string | undefined {
+  const own = name.replace(/^GATR\s?H3 (?=Trail\b)/i, "").replace(/^Trail(?= #\d|$)/i, "").trim();
+  return own.replace(/^#\d+/, "").trim() || undefined;
+}
+
+/**
+ * The date of a list line. The kennel keeps typing the old year for January ("Saturday,
+ * January 9, 2026" on a list edited in December 2026), so a date before the last edit
+ * moves to the year closest to it that fits the weekday. A line for a trail just held
+ * stays where it is.
+ */
+function parseListDate(line: string, editedIso: string): { date: string; endDate?: string } | null {
+  const m = LIST_DATE_RE.exec(line);
+  const month = m ? MONTHS[m[1].toLowerCase()] : undefined;
+  if (!m || !month) return null;
+  const day = Number.parseInt(m[2], 10);
+  const stated = new Date(Date.UTC(Number.parseInt(m[4], 10), month - 1, day, 12));
+  if (stated.getUTCDate() !== day) return null;
+  const iso = stated.toISOString().slice(0, 10);
+  const weekday = WEEKDAY_RE.exec(line)?.[1].toLowerCase();
+  const date = iso < editedIso.slice(0, 10)
+    ? inferYearClosestToPublish(day, month, editedIso, weekday ? WEEKDAYS.indexOf(weekday) : undefined)
+    : iso;
+  if (!date) return null;
+  const lastDay = m[3] ? Number.parseInt(m[3], 10) : 0;
+  return { date, ...(lastDay > day && { endDate: `${date.slice(0, 8)}${m[3].padStart(2, "0")}` }) };
+}
+
+/**
+ * The trails announced on the kennel's "UPCOMING Gainesville Hash Trails" list, which
+ * names some of them weeks before they get a post of their own (#3150), and pub crawls
+ * that never do. A line without a day ("October TBD") is no run yet.
+ */
+export function parseUpcomingList(post: WPComPost): RawEventData[] {
+  const edited = post.modified ?? post.date;
+  const editedIso = edited.endsWith("Z") ? edited : `${edited}Z`;
+  const events: RawEventData[] = [];
+  const $ = cheerio.load(post.content.rendered);
+  for (const item of $("li").toArray()) {
+    const line = $(item).text().replaceAll(/\s+/g, " ").trim();
+    const when = parseListDate(line, editedIso);
+    if (!when) continue;
+    const [head, ...rest] = line.split(/\s[-–—]\s/);
+    const name = rest.filter((part) => !LIST_POINTER_RE.test(part)).join(" – ");
+    const isGuest = /^Guest\b/i.test(name);
+    events.push({
+      ...when,
+      kennelTags: ["gatr-h3"],
+      runNumber: isGuest ? null : extractHashRunNumber(rest.join(" ")),
+      title: listTitle(name),
+      startTime: parseClockTime(head),
+      sourceUrl: post.link,
+    });
+  }
+  return events;
+}
+
+/** The API's JSON is cast, not checked, so a field it leaves out is caught here. */
+function isUpcomingList(post: Partial<WPComPost> | null): post is WPComPost {
+  return typeof post?.date === "string" &&
+    typeof post.content?.rendered === "string" &&
+    UPCOMING_LIST_TITLE_RE.test(post.title?.rendered ?? "");
+}
+
+/** The newest list: the kennel starts a new post for it now and then and leaves the old one up. */
+function findUpcomingList(posts: readonly WPComPost[]): WPComPost | undefined {
+  return posts
+    .filter((p) => isUpcomingList(p))
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+}
+
 /**
  * GATR H3 WordPress.com Adapter.
  *
@@ -411,7 +495,7 @@ export class GATRH3Adapter implements SourceAdapter {
     const errorDetails: ErrorDetails = {};
     const fetchStart = Date.now();
 
-    const url = `${WPCOM_API}/posts?per_page=20&orderby=date&order=desc&_fields=id,date,link,title,content`;
+    const url = `${WPCOM_API}/posts?per_page=20&orderby=date&order=desc&_fields=id,date,modified,link,title,content`;
 
     let resp: Response;
     try {
@@ -452,15 +536,24 @@ export class GATRH3Adapter implements SourceAdapter {
       if (event) events.push(event);
     }
 
+    const cancelledRuns = posts.map(parseCancelledPost).filter((run) => run !== null);
+    // A trail's own post says more than its line on the list, and a cancelled one is off.
+    const posted = [...events, ...cancelledRuns];
+    const list = findUpcomingList(posts);
+    const listed = (list ? parseUpcomingList(list) : []).filter((line) =>
+      !posted.some((run) => run.date === line.date || (run.runNumber && run.runNumber === line.runNumber)));
+    events.push(...listed);
+
     return {
       events,
-      cancelledRuns: posts.map(parseCancelledPost).filter((run) => run !== null),
+      cancelledRuns,
       errors,
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
       diagnosticContext: {
         fetchMethod: "wpcom-api",
         postsFound: posts.length,
         eventsParsed: events.length,
+        listedOnly: listed.length,
         fetchDurationMs: Date.now() - fetchStart,
       },
     };

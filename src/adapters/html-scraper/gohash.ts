@@ -39,8 +39,9 @@ import { safeFetch } from "../safe-fetch";
  * appended to `source.url`.
  *
  * A tenant whose hareline page renders client-side (no `runs` in the SSR
- * state, or no state at all) is read through goHash's site API instead; see
- * `fetchGoHashApiRuns`.
+ * state, or no state at all) is read through goHash's site API instead. Special
+ * events ("55th Anniversary Run") are a list of their own on the hareline page and
+ * only the site API carries them, so that list is read for every tenant (#3954).
  *
  * Used by: Mother Hash (motherhash.org), KL Full Moon (klfullmoonhash.com),
  * Penang H3 (penanghash3.org, 1965, 7th-oldest in the world) and Hash House
@@ -80,6 +81,20 @@ export interface GoHashRun {
   // lives on Kennel.hashCash — see parseGoHashRun). Typed for completeness.
   run_type_pricing?: GoHashRunPricing[] | null;
   pricing_currency?: string | null;
+}
+
+/** A special event: listed beside the runs, usually without a run number. */
+export interface GoHashSpecialEvent {
+  slug?: string;
+  title?: string | null;
+  run_number?: number | null;
+  /** "YYYY-MM-DD" */
+  starts_at?: string;
+  ends_at?: string | null;
+  /** "17:00", or null when the club has set none. */
+  display_time?: string | null;
+  venue_name?: string | null;
+  venue_maps_url?: string | null;
 }
 
 interface GoHashInitialState {
@@ -152,6 +167,21 @@ export function extractInitialState(html: string): GoHashInitialState | null {
   }
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const isoDateOrNull = (value: unknown): string | null => {
+  const text = typeof value === "string" ? value.trim() : "";
+  return ISO_DATE_RE.test(text) ? text : null;
+};
+
+/**
+ * A field the site leaves empty is cleared on our side too: when the club inserts
+ * a run, hares and venues move down a row, and the row above would otherwise keep
+ * the old ones (#3956). A field missing from the payload says nothing.
+ */
+const textOrClear = (value: string | null | undefined): string | null | undefined =>
+  value === undefined ? undefined : value?.trim() || null;
+
 /**
  * Convert a single goHash `runs[]` entry into a RawEventData. Returns null
  * when `run_date` is missing or unparseable — those are always fatal
@@ -164,15 +194,14 @@ export function parseGoHashRun(
   config: GoHashConfig,
   sourceUrl: string,
 ): RawEventData | null {
-  const rawDate = typeof run.run_date === "string" ? run.run_date.trim() : undefined;
-  if (!rawDate) return null;
-  // Expect ISO date "YYYY-MM-DD" — validate strictly
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDate);
-  if (!m) return null;
+  const date = isoDateOrNull(run.run_date);
+  if (!date) return null;
 
-  const hares = normalizeHaresField(run.hare);
+  // A run without a named hare can be a group's: the site shows "by Indians" (#3955).
+  const group = run.run_group_label?.trim() || undefined;
+  const hares = normalizeHaresField(run.hare) ?? group ?? (run.hare === undefined ? undefined : null);
 
-  const location = run.location?.trim() || undefined;
+  const location = textOrClear(run.location);
   const locationUrl = run.location_url?.trim() || undefined;
 
   const externalLinks: { url: string; label: string }[] = [];
@@ -192,9 +221,7 @@ export function parseGoHashRun(
   // `run_group_label` are human-readable. Never let the UUID become a title;
   // when both are empty, leave title undefined so merge.ts synthesizes
   // "<Kennel> Trail #N".
-  const title = [run.run_name, run.run_group_label]
-    .find((s) => typeof s === "string" && s.trim().length > 0)
-    ?.trim();
+  const title = run.run_name?.trim() || group;
 
   const description = run.notes?.trim() || undefined;
 
@@ -205,7 +232,7 @@ export function parseGoHashRun(
   // here only if a source starts varying the fee by run.
 
   return {
-    date: rawDate,
+    date,
     kennelTags: [config.kennelTag],
     runNumber: Number.isFinite(run.run_number) ? (run.run_number as number) : undefined,
     title,
@@ -230,23 +257,76 @@ async function fetchJson(url: string): Promise<unknown> {
   return res.json();
 }
 
+/** The tenant's kennel slug, which goHash's site API (the one the SPA itself calls) is keyed on. */
+async function fetchGoHashSlug(origin: string): Promise<string> {
+  const body = (await fetchJson(`${origin}/api/site/kennel`)) as { kennel?: { slug?: unknown } } | null;
+  const slug = body?.kennel?.slug;
+  if (typeof slug !== "string" || !slug) throw new Error("no kennel slug in /api/site/kennel");
+  return slug;
+}
+
 /**
- * Upcoming runs from goHash's site API, which the SPA itself calls:
- * `/api/site/kennel` names the tenant's kennel slug, and
- * `/api/site/kennels/{slug}/runs?direction=upcoming` lists its runs in the same
- * shape as `__INITIAL_STATE__.runs.runs`. Used when a tenant's hareline page
+ * An upcoming list from the site API. `runs` has the shape of
+ * `__INITIAL_STATE__.runs.runs` and stands in for it when a tenant's hareline page
  * renders client-side (Harriets Penang, 2026-11: the SSR state holds only
  * `detection`). Throws on any unexpected payload.
  */
-async function fetchGoHashApiRuns(origin: string): Promise<GoHashRun[]> {
-  const kennelBody = (await fetchJson(`${origin}/api/site/kennel`)) as { kennel?: { slug?: unknown } } | null;
-  const slug = kennelBody?.kennel?.slug;
-  if (typeof slug !== "string" || !slug) throw new Error("no kennel slug in /api/site/kennel");
-  const runsBody = (await fetchJson(
-    `${origin}/api/site/kennels/${encodeURIComponent(slug)}/runs?direction=upcoming`,
-  )) as { runs?: unknown } | null;
-  if (!Array.isArray(runsBody?.runs)) throw new Error(`no runs array from the ${slug} runs API`);
-  return runsBody.runs.filter((r): r is GoHashRun => typeof r === "object" && r !== null);
+async function fetchGoHashList<T>(origin: string, slug: string, list: "runs" | "events"): Promise<T[]> {
+  const body = (await fetchJson(
+    `${origin}/api/site/kennels/${encodeURIComponent(slug)}/${list}?direction=upcoming`,
+  )) as Record<string, unknown> | null;
+  const rows = new Map(Object.entries(body ?? {})).get(list);
+  if (!Array.isArray(rows)) throw new Error(`no ${list} array from the ${slug} ${list} API`);
+  return rows.filter((row) => typeof row === "object" && row !== null) as T[];
+}
+
+/**
+ * Convert a special event. Its start time is only what the event states: the
+ * kennel's usual time is for the weekly run. Null without a title or a date.
+ *
+ * Exported for unit testing.
+ */
+export function parseGoHashSpecialEvent(
+  special: GoHashSpecialEvent,
+  config: GoHashConfig,
+  origin: string,
+): RawEventData | null {
+  const date = isoDateOrNull(special.starts_at);
+  const title = special.title?.trim();
+  if (!date || !title) return null;
+  const endDate = isoDateOrNull(special.ends_at);
+  const time = special.display_time?.trim() ?? "";
+  return {
+    date,
+    ...(endDate && endDate > date && { endDate }),
+    kennelTags: [config.kennelTag],
+    runNumber: special.run_number ?? undefined,
+    title,
+    location: textOrClear(special.venue_name),
+    locationUrl: special.venue_maps_url?.trim() || undefined,
+    startTime: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : undefined,
+    sourceUrl: special.slug ? `${origin}/event/${encodeURIComponent(special.slug)}` : `${origin}/hareline/upcoming`,
+  };
+}
+
+/**
+ * Add the special events to the runs. One that is also in the run list (same number
+ * or same day) only fills what the run leaves open, so the day gets no second entry.
+ */
+function addSpecialEvents(runs: RawEventData[], specials: RawEventData[]): RawEventData[] {
+  const added = specials.filter((special) => {
+    const run = runs.find(
+      (r) => r.date === special.date || (special.runNumber !== undefined && r.runNumber === special.runNumber),
+    );
+    if (!run) return true;
+    run.title ??= special.title;
+    if (!run.location && special.location) {
+      run.location = special.location;
+      run.locationUrl = special.locationUrl;
+    }
+    return false;
+  });
+  return [...runs, ...added];
 }
 
 /** Resolve the full hareline URL the adapter should fetch. */
@@ -282,41 +362,50 @@ export class GoHashAdapter implements SourceAdapter {
     // An SSR page carries the runs (an empty array is a real empty hareline). A
     // client-rendered one carries no `runs`, or no state at all, so read the
     // site API instead and fail loud if that breaks too, rather than report a
-    // silent 0 events.
+    // silent 0 events. Special events unread are an error as well: it keeps
+    // reconcile from cancelling the stored ones.
+    const origin = new URL(url).origin;
     let rawRuns = extractInitialState(page.html)?.runs?.runs;
     let fetchMethod = "gohash-initial-state";
-    if (!Array.isArray(rawRuns)) {
-      try {
-        rawRuns = await fetchGoHashApiRuns(new URL(url).origin);
+    let rawSpecials: GoHashSpecialEvent[] = [];
+    const errors: string[] = [];
+    try {
+      const slug = await fetchGoHashSlug(origin);
+      if (!Array.isArray(rawRuns)) {
+        rawRuns = await fetchGoHashList<GoHashRun>(origin, slug, "runs");
         fetchMethod = "gohash-site-api";
-      } catch (err) {
-        const message = `GoHashAdapter: no runs in the page state and the site API failed: ${
-          err instanceof Error ? err.message : String(err)
-        }`;
-        const errorDetails: ErrorDetails = {
-          parse: [{ row: 0, error: message, rawText: page.html.slice(0, 500) }],
-        };
-        return { events: [], errors: [message], errorDetails };
       }
+      rawSpecials = await fetchGoHashList<GoHashSpecialEvent>(origin, slug, "events");
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      errors.push(
+        Array.isArray(rawRuns)
+          ? `GoHashAdapter: special events not read: ${reason}`
+          : `GoHashAdapter: no runs in the page state and the site API failed: ${reason}`,
+      );
     }
-    const events: RawEventData[] = [];
-    let skipped = 0;
-    for (const run of rawRuns) {
-      const event = parseGoHashRun(run, config, url);
-      if (event) events.push(event);
-      else skipped++;
+    if (!Array.isArray(rawRuns)) {
+      const errorDetails: ErrorDetails = {
+        parse: [{ row: 0, error: errors[0], rawText: page.html.slice(0, 500) }],
+      };
+      return { events: [], errors, errorDetails };
     }
+
+    const runs = rawRuns.map((run) => parseGoHashRun(run, config, url)).filter((e) => e !== null);
+    const specials = rawSpecials.map((s) => parseGoHashSpecialEvent(s, config, origin)).filter((e) => e !== null);
+    const events = addSpecialEvents(runs, specials);
 
     const days = options?.days ?? source.scrapeDays ?? 180;
     return applyDateWindow(
       {
         events,
-        errors: [],
+        errors,
         structureHash: page.structureHash,
         diagnosticContext: {
           fetchMethod,
           runsFound: rawRuns.length,
-          runsSkipped: skipped,
+          runsSkipped: rawRuns.length - runs.length,
+          specialEventsFound: rawSpecials.length,
           eventsParsed: events.length,
           fetchDurationMs: page.fetchDurationMs,
         },

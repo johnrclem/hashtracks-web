@@ -21,7 +21,11 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
+import { findClockTime } from "../clock-time";
 import { chronoParseDate, fetchHTMLPage, buildDateWindow } from "../utils";
+
+/** "All runs start at 7pm unless stated in the table below". */
+const DEFAULT_START_TIME = "19:00";
 
 /**
  * Parse a single row from the Glasgow H3 hareline table.
@@ -89,7 +93,8 @@ export function parseGlasgowRow(
     location,
     locationUrl,
     description,
-    startTime: "19:00", // "All runs start at 7pm unless stated"
+    // Daytime runs carry their own: "Sunday 13 December @ 12:30pm" (#3839).
+    startTime: findClockTime(dateText)?.time ?? DEFAULT_START_TIME,
     runNumber,
     sourceUrl,
   };
