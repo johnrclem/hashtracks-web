@@ -1964,3 +1964,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Source: `dch4.org` WordPress API (468 posts, `robots.txt` open). Frozen JSON + loader bound to "DCH4 WordPress Trail Posts"; no adapter or seed change. Handoff: `handoffs/2026-12-26-dch4-history.md`, data in `handoffs/2026-12-26-dch4-history.data.json`.
 - Events verified: **370** runs, 2016-06-25 → 2026-02-14. Nine numbered posts state no date and are held out, as is the postponed 2024-08-03 #2242.
 - Follow-ups: prod DB not queried; loader not run. #3443, #3796 and #3824 still have no comment linking their 2026-12-20 handoff. Past tab skips numbers after 2026-02-21 (e.g. #2314–#2321), not investigated. Queue refill still owed (`queued` is 0), not attempted this run.
+
+## 2026-12-27 — El Paso H3 calendar history backfill, 2018–2022 (El Paso, TX 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 6 (< 10), no no-op streak. Target: **#3550**, the oldest `onboarding-candidate` left without a handoff, deferral or skip (#1526, #2048, #2400, #2970, #3019, #3034, #3286, #3429 and #3467 were deferred, skipped or held earlier; #3443 is covered by the 2026-12-20 `dfw-calendar-history` handoff).
+- Source: the kennel's Google Calendar (API, 264 entries 2018-04-01 to 2022-03-18). Frozen JSON + loader bound to "El Paso Hash House Harriers GCal"; no adapter or seed change. Handoff: `handoffs/2026-12-27-eph3-history.md`, data in `handoffs/2026-12-27-eph3-history.data.json`.
+- Events verified: **257** runs, 2018-04-01 (#2104) → 2022-03-18 (#2360), no gaps or repeats in the numbering. 7 entries held out (2 cancelled, 1 Border Jumpers trail, 4 non-runs).
+- Follow-ups: prod DB not queried; loader not run. Adapter returned no hares for "1/4 MILE" values (cause not investigated). Queue refill still owed (`queued` is 0), not attempted this run: Step 1 still has untriaged `onboarding-candidate` issues to draw on.
+
