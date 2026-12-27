@@ -3425,3 +3425,8 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - Running `parseDch4Body` from the adapter over old bodies fills hares, location, cost and on-after well back to 2016.
 - A postponed run can be posted twice with the same number and text two weeks apart (#2242).
 - UNVERIFIED: `/trash/` and `/past-trails/` look like paged listings of the same posts (page links only). The linked 1979–1996 Drive folder returned 404 to a signed-out `curl`.
+
+## Google Calendar history: check run numbers against the count and hares against the text (2026-12-27, El Paso H3 — verified with the Calendar API and a no-DB adapter run)
+- A numbered kennel gives a cheap completeness test: after removing non-runs, rows should equal `last - first + 1` with no repeats (257 rows, #2104–#2360).
+- The adapter returned no run number for "HASH 2123" (no `#`), "HASH *2257" (asterisk) and "Hash 2273".
+- The adapter returned no hares for values containing "1/4 MILE" or under the label "WHO ARE THEHARES". Cause UNVERIFIED: not investigated, confirm at implementation time.
