@@ -460,14 +460,17 @@ export function parseUpcomingList(post: WPComPost): RawEventData[] {
   return events;
 }
 
+/** The API's JSON is cast, not checked, so a field it leaves out is caught here. */
+function isUpcomingList(post: Partial<WPComPost> | null): post is WPComPost {
+  return typeof post?.date === "string" &&
+    typeof post.content?.rendered === "string" &&
+    UPCOMING_LIST_TITLE_RE.test(post.title?.rendered ?? "");
+}
+
 /** The newest list: the kennel starts a new post for it now and then and leaves the old one up. */
 function findUpcomingList(posts: readonly WPComPost[]): WPComPost | undefined {
   return posts
-    .filter((p) =>
-      typeof p?.title?.rendered === "string" &&
-      typeof p.content?.rendered === "string" &&
-      typeof p.date === "string" &&
-      UPCOMING_LIST_TITLE_RE.test(p.title.rendered))
+    .filter((p) => isUpcomingList(p))
     .sort((a, b) => b.date.localeCompare(a.date))[0];
 }
 
