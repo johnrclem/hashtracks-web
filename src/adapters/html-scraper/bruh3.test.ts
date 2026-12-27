@@ -288,6 +288,24 @@ May 09 - reserved
     expect(events[1].hares).toBeNull();
   });
 
+  it.each(["to be discussed", "no interest so far…", "TBD", "no volunteer yet!", "reserved", "?"])(
+    "reads '%s' as no hare yet (#3190)",
+    (slot) => {
+      expect(parseFutureDates(`2026\nDecember 26 - ${slot}`, "http://x.com")).toEqual([
+        expect.objectContaining({ date: "2026-12-26", hares: null, startTime: "15:00" }),
+      ]);
+    },
+  );
+
+  it.each(["Noah", "No Interest & Ed", "Available Andy", "Party Animal"])("keeps the hare '%s'", (hare) => {
+    expect(parseFutureDates(`2026\nDecember 26 - ${hare}`, "http://x.com")[0].hares).toBe(hare);
+  });
+
+  it("titles a social by its name, without a hare or a run time (#3190)", () => {
+    const [lunch] = parseFutureDates("2026\nDecember 13 - Christmas Lunch - British Womens Club", "http://x.com");
+    expect(lunch).toMatchObject({ title: "Christmas Lunch", hares: null, location: "British Womens Club", startTime: null });
+  });
+
   it("treats 'available' availability status as no hare, not a hare name (#2064)", () => {
     // "available" / "available!!!" is the site's slot-status for a date with no
     // volunteer yet — it must not leak into haresText. The date is still a real
