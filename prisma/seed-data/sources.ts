@@ -195,6 +195,17 @@ function staticScheduleSource(params: {
 
 // ── SOURCE DATA (PRD Section 8) ──
 
+/**
+ * #3786: runs of the kennels around Fort Eustis, by title: "TH3 - Turkey Bowl", "Carpool To
+ * RH3 Green Dress", "Tuesday Tuesday Tuesday Trail #979". They have their own sources, or no
+ * page here. A run Fort Eustis shares stays: its title names FEH3, or has a number before the
+ * other kennel's name ("Trail #2599 with T3H3").
+ */
+const FEH3_NEIGHBOUR_RUNS = [
+  { pattern: String.raw`^(?!.*\b(?:FEH3|Fort Eustis)\b)[^#\d]*\b(?:TH3|T3H3|RH3|TMFMH3|VBFMH3|BDSM|BDSMH3|STFU|STFUH3|Clam ?H3|HOBO|Fool Moon)\b` },
+  { pattern: String.raw`^(?!.*\b(?:FEH3|Fort Eustis)\b).*\bTuesday,? Tuesday\b` },
+];
+
 export const SOURCES = [
     {
       // hashnyc.com relaunched (2026) on a new "hash-attendance" app; the old
@@ -2179,6 +2190,7 @@ export const SOURCES = [
       kennelCodes: ["rvah3", "bibh3", "tmfmh3", "chain-gang-hhh"],
     },
     // --- Fort Eustis (Calendar + Meetup) ---
+    // Both also post neighbouring kennels' runs (see FEH3_NEIGHBOUR_RUNS).
     {
       name: "Fort Eustis H3 Google Calendar",
       url: "ft.eustish3@gmail.com",
@@ -2186,7 +2198,19 @@ export const SOURCES = [
       trustLevel: 7,
       scrapeFreq: "every_6h",
       scrapeDays: 365,
-      config: { defaultKennelTag: "feh3" },
+      config: {
+        defaultKennelTag: "feh3",
+        silentlySkipPatterns: [
+          ...FEH3_NEIGHBOUR_RUNS,
+          { pattern: String.raw`^\s*Nearby Event\s*$`, field: "description" },
+        ],
+        // #3787: three personal appointments, not runs.
+        suppressICalUids: [
+          "cpi30e1kchi66b9j6oo34b9k75h68bb161j66bb269h36c1pchijcc9kco@google.com",
+          "ccqj8p31c5i3gbb16gr3gb9kclhj4bb1cgpjabb16ss32phm6os62d9p70@google.com",
+          "cko30dhmccs64b9icoqjab9k70ojab9o6opm4b9m6ssj4c1kc4o62chlc4@google.com",
+        ],
+      },
       kennelCodes: ["feh3"],
     },
     {
@@ -2203,6 +2227,7 @@ export const SOURCES = [
         // #3784: "Length: 3~5 mi", "Shiggy: 2.69", "De-Trails : A - A trail", "On After: …".
         // #3783: "Trail 2578" has no "#".
         readTemplateFields: true,
+        silentlySkipPatterns: FEH3_NEIGHBOUR_RUNS,
         titleRunNumberPatterns: [
           String.raw`^Trail\s+(\d{4})\b`,
         ],
@@ -2515,8 +2540,15 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "kwh3",
-        // #3705: the calendar also holds private guest stays ("<Name> family in <unit>").
-        skipPatterns: ["\\bfamily\\s+in\\s+(?:unit\\s+|#\\s*)?\\d+\\b"],
+        // #4092: Fantasy Fest, Conch Republic Days and the like are all-day entries.
+        includeAllDayEvents: true,
+        skipPatterns: [
+          // #3705: the calendar also holds private guest stays ("<Name> family in <unit>").
+          "\\bfamily\\s+in\\s+(?:unit\\s+|#\\s*)?\\d+\\b",
+          "\\bbirthday$",
+          // Members' trips and other kennels' events abroad, not Key West runs.
+          "\\b(?:Phuket|Suriname|PanSoAm|Greece (?:Hash Cat|Sunsail)|Alaska Interhash|Tour through the Balkans|Eurohash|Croatia Sunsail|Pan Asia|Maldives)\\b",
+        ],
       },
       kennelCodes: ["kwh3"],
     },
@@ -2867,12 +2899,13 @@ export const SOURCES = [
       scrapeDays: 90,
       config: {
         kennelTag: "w3h3-ga",
-        rrule: "FREQ=WEEKLY;BYDAY=WE",
+        // #3097: "every Wednesday except for the first Wednesday of the month" (mgh4.com/page/kennels).
+        rrule: "FREQ=WEEKLY;BYDAY=WE;X-SKIP-NTH=1",
         anchorDate: "2026-03-04",
         startTime: "18:30",
         defaultTitle: "W3H3 Weekly Run",
         defaultLocation: "Macon, GA",
-        defaultDescription: "Weekly Wednesday evening trail. Check Facebook for start location.",
+        defaultDescription: "Wednesday evening trail, except the first Wednesday of the month (drinking practice). Check Facebook for start location.",
       },
       kennelCodes: ["w3h3-ga"],
     },
@@ -3769,7 +3802,8 @@ export const SOURCES = [
           ["Taint", "taint-h3"],
           ["Giggity", "giggity-h3"],
           ["South End|^SEH3|^SEH5", "seh3-wa"],
-          ["HSWTF", "hswtf-h3"],
+          // #4155: also "HS!WTF? #120", "HS!WTF?H3 #225".
+          ["HS!?WTF", "hswtf-h3"],
           ["Leap Year", "leapyear-h3"],
         ],
         defaultKennelTag: "sh3-wa",
@@ -4078,7 +4112,8 @@ export const SOURCES = [
       config: {
         kennelPatterns: [
           ["^PPH4|Pikes Peak", "pph4"],
-          ["^Kimchi", "kimchi-h3"],
+          // #4119: also mid-title ("OLYMPICKS 2026 - PE Class! - KIMCHI #618").
+          [String.raw`\bKimchi\b`, "kimchi-h3"],
           ["^DIM", "dim-h3"],
         ],
         defaultKennelTag: "pph4",
@@ -4251,7 +4286,13 @@ export const SOURCES = [
       // #1738 — 90 → 365 so the recurring scrape covers GLH3's ongoing calendar
       // from its own source (deep 2020→2024 history backfilled out-of-band).
       scrapeDays: 365,
-      config: { defaultKennelTag: "glh3" },
+      config: {
+        defaultKennelTag: "glh3",
+        // #3898: runs without a start time yet are all-day entries ("Trail #1079 - TBA",
+        // "Red Dress Run 2027"). The calendar's other all-day entries are members' birthdays.
+        includeAllDayEvents: true,
+        skipPatterns: [String.raw`\bbirthday$`],
+      },
       kennelCodes: ["glh3"],
     },
     // ===== ARIZONA =====
@@ -4429,6 +4470,15 @@ export const SOURCES = [
       scrapeFreq: "every_6h",
       scrapeDays: 365,
       config: {
+        // #3915: the calendar also carries its sibling kennels' runs. As on the Aloha
+        // calendar, "Full Moon" alone can be the theme of an H5 run, and H5 comes first:
+        // "Honolulu (H5) Run #1802 - The AH3 25th…", "H5 Hash Run#2308 - The DHL Birthday/Full Moon Hash".
+        kennelPatterns: [
+          [String.raw`\bPHH\b|Pau Hana Hui\b`, "phh-hi"],
+          [String.raw`\bH5\b|Honolulu H[345]`, "h5-hi"],
+          [String.raw`Fool Moon|H?FMH3|Hawai.i Full Moon|Full Moon (?:H[34]|Hash|Run|#\s*\d)`, "fool-moon-h3"],
+          [String.raw`^AH3\b`, "ah3-hi"],
+        ],
         defaultKennelTag: "h5-hi",
         // #3916: length, shiggy, dogs and "manuwahi (no cost)", all in sentences.
         readTrailProse: ["h5-hi"],
@@ -4436,7 +4486,7 @@ export const SOURCES = [
           String.raw`\bmanuwahi \((no (?:cost|charge))\)`,
         ],
       },
-      kennelCodes: ["h5-hi"],
+      kennelCodes: ["h5-hi", "fool-moon-h3", "phh-hi", "ah3-hi"],
     },
     // ===== CALIFORNIA =====
     // --- Santa Cruz (Google Calendar) ---
@@ -6762,6 +6812,12 @@ export const SOURCES = [
       config: {
         calendarId: "gch3hash@gmail.com",
         defaultKennelTag: "gch3",
+        // #3934: most runs are all-day entries ("Joe Cain Day", "Scavenger hunt").
+        includeAllDayEvents: true,
+        // Two other kennels' runs on one day.
+        skipPatterns: [String.raw`^Low key \(Ocean Springs\) & Survivor`],
+        // The first of two entries for the Red Dress water stop on 12 Jan 2025.
+        suppressICalUids: ["35pt0nk9gvksv4s5nfdjga8ofb@google.com"],
         // #3937: "Where this shitty trail lurks: 9835 East Way Drive".
         locationPatterns: [
           String.raw`^Where this [^:\n]{0,30}trail lurks:\s*([^\n]+)`,
@@ -7309,7 +7365,9 @@ export const SOURCES = [
     },
     {
       name: "Butterworth H3 Static Schedule",
-      url: "https://www.malaysiahash.com/#butterworth",
+      // #3469: malaysiahash.com, where the schedule came from, is gone (NXDOMAIN, Dec 2026).
+      // The kennel's own page replaces it; the Wednesday 6 pm schedule can't be re-checked there without an account.
+      url: "https://www.facebook.com/butterworth.hashhouseharriers",
       type: "STATIC_SCHEDULE" as const,
       trustLevel: 3,
       scrapeFreq: "weekly",
@@ -7323,7 +7381,7 @@ export const SOURCES = [
         startTime: "18:00",
         defaultTitle: "Butterworth H3 Weekly Hash",
         defaultLocation: "Butterworth, Penang, Malaysia",
-        defaultDescription: "Weekly Wednesday evening trail on mainland Penang. Founded 1980. Check the malaysiahash.com directory for contact details.",
+        defaultDescription: "Weekly Wednesday evening trail on mainland Penang. Founded 1980. Check the kennel's Facebook page for trail details.",
       },
       kennelCodes: ["butterworth-h3"],
     },
@@ -7839,9 +7897,9 @@ export const SOURCES = [
     {
       // The kennels' shared calendar, embedded on the chiangmaih3.com home page.
       // It replaces the CH4 and CGH3 harelines above, which the new site dropped.
-      // It lists CH3, CSH3 and CBH3 too, which have their own hareline sources, so
-      // only CH4, CGH3, CDH3 and CFMH3 are routed and everything else is dropped
-      // (strictKennelRouting).
+      // CH3 and CSH3 have their own hareline sources; the calendar adds the venue to
+      // those runs. CBH3 has a hareline too and isn't routed, so its entries are
+      // dropped (strictKennelRouting).
       // Titles: "CH4 Run #1137 Hare:Wanksgiving", "CGH3 Run #266 - Cartoon",
       // "Thursday 5th Nov - CH4 Run # 1129 - Pussy Whisperer & Tequila Slammer".
       name: "Chiang Mai Hash Google Calendar",
@@ -7856,6 +7914,9 @@ export const SOURCES = [
           [String.raw`\bCGH3\b`, "cgh3"],
           [String.raw`\bCDH3\b`, "cdh3-cm"],
           [String.raw`\bCFMH3\b`, "cfmh3-cm"],
+          // #4075, #4076: the venue and map link their hareline pages leave out.
+          [String.raw`\bCSH3\b`, "csh3"],
+          [String.raw`\bCH3\b`, "ch3-cm"],
         ],
         strictKennelRouting: true,
         timezone: "Asia/Bangkok",
@@ -7868,24 +7929,39 @@ export const SOURCES = [
           String.raw`\bRun\s*#\s*\d+\s*-\s*((?!.*\b(?:out\s*station|birthday|run|hash|crawl|party|christmas|new\s+year)\b)\S.*)$`,
           // CFMH3: "Run #12 Hare HRA", "Run #11 Wanksgiving and Thalidoskid".
           String.raw`\bRun\s*#\s*\d+\s+(?:Hares?\s+)?((?!.*\b(?:out\s*station|birthday|run|hash|crawl|party|christmas|new\s+year)\b)[A-Z].*)$`,
+          // "CH3 # Run 1662 Dog Shit"
+          String.raw`#\s*Run\s*\d+\s+((?!.*\b(?:birthday|run|hash|crawl|party|christmas)\b)[A-Z].*)$`,
         ],
         // The description repeats the hare ("Hare: Wanksgiving"): drop it from the title anyway.
         alwaysStripTitleHareSpan: true,
         // Keep only a theme ("ABB Birthday Run"); a bare "CH4 Run #1137" becomes
         // empty and merge writes "Chiang Mai Happy H3 Trail #1137".
-        titleStripPatterns: [String.raw`^.*?\b(?:CH4|CGH3|CDH3|CFMH3)\b\s*-?\s*(?:Run\s*#\s*\d+)?\s*-?\s*`],
+        titleStripPatterns: [
+          String.raw`^.*?\b(?:CH4|CGH3|CDH3|CFMH3|CSH3|CH3)\b\s*-?\s*(?:Run\s*#\s*\d+|#\s*Run\s*\d+)?\s*-?\s*`,
+          String.raw`^Run\s*#\s*\d+\s*$`,
+        ],
+        // "CSH3 # Run 1846".
+        summaryRunNumberPatterns: [String.raw`#\s*Run\s+(\d+)`],
+        suppressICalUids: [
+          // CSH3 on 17 Jan 2027 says #1850; the hareline has #1849 that day.
+          "114h5d5jrmnosn6khq3jkqonjk@google.com",
+          // Imported copies with a midnight start.
+          "2026-10-19-28@chiangmaihhh-export", "2026-10-24-31@chiangmaihhh-export",
+          // The hare's name is cut short in the title.
+          "tok6fpflbt7etsc0qnn1tqlvmo@google.com",
+        ],
         // The description's first line is a date ("Thursday 24th Dec"), not a title.
         summaryIsCanonicalTitle: true,
         // #3858: "Location - near Pong Horse Park" and a pasted map link. #3863: "There is no run fee".
         locationPatterns: [
-          String.raw`^Location\s?[-,]\s*([^\n]+)`,
+          String.raw`^Location\s?[-,:]\s*([^\n]+)`,
         ],
         costPatterns: [
           String.raw`\b(no run fee)\b`,
         ],
         descriptionMapLink: true,
       },
-      kennelCodes: ["ch4-cm", "cgh3", "cdh3-cm", "cfmh3-cm"],
+      kennelCodes: ["ch4-cm", "cgh3", "cdh3-cm", "cfmh3-cm", "csh3", "ch3-cm"],
     },
     // --- Pattaya H3 Hareline ---
     {
@@ -10556,6 +10632,8 @@ export const SOURCES = [
         // "Isca H3 - " placeholder rows carry only "Website: www.iscah3.uk" in
         // DESCRIPTION; never promote it to the title.
         summaryIsCanonicalTitle: true,
+        // #4145: two weeks without a run, March and April 2020.
+        skipPatterns: [String.raw`^Isca H3\s*-\s*No trail$`],
       },
       kennelCodes: ["isca-h3"],
     },
