@@ -119,6 +119,8 @@ export const KENNEL_PAGE_EVENTS_PAGE_SIZE = 20;
 
 const KENNEL_PAGE_INDEX_SELECT = {
   id: true,
+  /** The run's own kennel; a co-host sees the event with the host's id here. */
+  kennelId: true,
   date: true,
   endDate: true,
   parentEventId: true,
@@ -174,6 +176,26 @@ export function buildKennelPageEventIndex(
       r.latitude != null && r.longitude != null ? [{ lat: r.latitude, lng: r.longitude }] : [],
     ),
   };
+}
+
+/** How many of a kennel's latest past runs `latestRunNumber` looks at. */
+const RECENT_PAST_FOR_RUN = 12;
+
+/**
+ * The page's "Latest Run": the highest run number among the kennel's most recent completed runs.
+ *
+ * - Past only (#2385): kennels like T3H3 pre-populate weekly placeholders far into the future
+ *   ("#500 - Hare TBD" in 2027).
+ * - The highest of a recent window, not the last run's own (#2184): a low-numbered side series
+ *   ("Sloppy Trail #46") can't stand in for the main sequence ("Trail 802").
+ * - The kennel's own runs only (#4138): a co-hosted run carries the host's number.
+ */
+export function latestRunNumber(index: Pick<KennelPageEventIndex, "past">, kennelId: string): number | null {
+  const numbers = index.past
+    .filter((e) => e.kennelId === kennelId)
+    .slice(0, RECENT_PAST_FOR_RUN)
+    .flatMap((e) => e.runNumber ?? []);
+  return numbers.length > 0 ? Math.max(...numbers) : null;
 }
 
 /** The page's event index: the same events `getKennelPageEvents` returns, light rows only. */

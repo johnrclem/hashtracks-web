@@ -1,5 +1,5 @@
 /**
- * Takes a run's details off an event once its calendar entry is emptied (#3616).
+ * Takes a run's details off an event once its calendar entry is emptied (#3616) or drops one of them (#4110).
  *
  * Clubs reuse a repeating entry: the 21 September slot was "DIM #400" with a
  * venue and a description, then became a bare "DIM #". Merge reads a missing
@@ -12,6 +12,10 @@
  * - an earlier version of that entry stated the value, and
  * - no other entry or source on the event states one.
  *
+ * An entry that keeps its run but drops one detail (the hares, the price) loses only that one, and only
+ * while the event still shows what the entry used to say and the entry's text no longer mentions it: a
+ * detail that is still written there was missed by the adapter, not dropped by the club.
+ *
  * Only upcoming events: clubs also blank old entries, and that history stays.
  * It works from what is listed now, not from what changed, so it also puts the
  * details back when the entry returns with its old text. Merge skips that row,
@@ -22,7 +26,7 @@ import type { RawEventData } from "@/adapters/types";
 import type { Prisma, SourceType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
-import { rebuiltEventData, sanitizeHares, sanitizeLocation, sanitizeTitle } from "./merge";
+import { isSameValue, rebuiltEventData, sanitizeHares, sanitizeLocation, sanitizeTitle } from "./merge";
 import { MASS_CANCEL_FRACTION, MASS_CANCEL_MIN } from "./reconcile";
 
 export interface EmptiedEntriesArgs {
@@ -59,8 +63,6 @@ const DETAILS = [
   read: (row: RawEventData) => unknown;
 }>;
 
-const ALL_COLUMNS: string[] = DETAILS.flatMap(({ columns }) => [...columns]);
-
 /** Run number, description, hares and venue: what makes an entry a posted run. With none of them it is blank. */
 const RUN_DETAILS = DETAILS.slice(0, 4);
 
@@ -81,6 +83,20 @@ const isBlank = (row: RawEventData) => !RUN_DETAILS.some(({ read }) => states(re
 const showsNoRun = (event: StoredEvent) =>
   event.runNumber == null && !event.description && !event.haresText && !event.locationName;
 
+const plain = (text: string) => text.toLowerCase().replaceAll(/\s+/g, " ").trim();
+
+/**
+ * Whether the entry's title or text still has the shown value in it. A yes or no (dogs allowed) is there
+ * if dogs are, and the hares if one of them is: the text may join their names in another way.
+ */
+function mentions(entry: RawEventData, column: string, value: unknown): boolean {
+  const text = plain(`${entry.title ?? ""} ${entry.description ?? ""}`);
+  if (typeof value === "boolean") return text.includes("dog");
+  const shown = plain(String(value));
+  const parts = column === "haresText" ? shown.split(/,|&| and /) : [shown];
+  return parts.map((part) => part.trim()).some((part) => part !== "" && text.includes(part));
+}
+
 /** The scraped rows that are one calendar entry each, by URL. */
 function entriesByUrl(rows: RawEventData[]): Map<string, RawEventData> {
   const entries = new Map<string, RawEventData>();
@@ -94,16 +110,11 @@ function entriesByUrl(rows: RawEventData[]): Map<string, RawEventData> {
   return entries;
 }
 
-/**
- * The upcoming events this source has reported and may rewrite: those showing a
- * run on a date with a blank entry, and those showing none on a date with a filled one.
- */
+/** The upcoming events this source has reported and may rewrite, on the dates it has an entry for. */
 function loadCandidates(sourceId: string, trustLevel: number, entries: RawEventData[]) {
-  const datesOf = (rows: RawEventData[]) => [...new Set(rows.map((row) => row.date))].map(parseUtcNoonDate);
-  const showsNothing = { runNumber: null, description: null, haresText: null, locationName: null };
   return prisma.event.findMany({
     where: {
-      date: { gte: new Date() },
+      date: { gte: new Date(), in: [...new Set(entries.map((row) => row.date))].map(parseUtcNoonDate) },
       status: "CONFIRMED",
       isCanonical: true,
       isManualEntry: false,
@@ -112,10 +123,6 @@ function loadCandidates(sourceId: string, trustLevel: number, entries: RawEventD
       parentEventId: null,
       trustLevel: { lte: trustLevel },
       rawEvents: { some: { sourceId } },
-      OR: [
-        { date: { in: datesOf(entries.filter(isBlank)) }, NOT: showsNothing },
-        { date: { in: datesOf(entries.filter((row) => !isBlank(row))) }, ...showsNothing },
-      ],
     },
     select: EVENT_SELECT,
   });
@@ -131,6 +138,26 @@ function columnsToClear(event: StoredEvent, entry: RawEventData, earlier: RawEve
     columns.push("title");
   }
   return columns;
+}
+
+/** The columns of each detail a filled entry has dropped while the event still shows it. */
+function columnsDropped(event: StoredEvent, entry: RawEventData, earlier: RawEventData[], others: RawEventData[]): string[] {
+  return DETAILS
+    .filter(({ columns, read }) => {
+      const shown = event[columns[0]];
+      return states(shown) && !states(read(entry)) && !mentions(entry, columns[0], shown)
+        && earlier.some((row) => isSameValue(read(row), shown)) && !others.some((row) => states(read(row)));
+    })
+    .flatMap(({ columns }) => [...columns]);
+}
+
+/** The empty columns of each detail an entry has again after a version without it. */
+function columnsReturned(event: StoredEvent, entry: RawEventData, earlier: RawEventData[]): string[] {
+  const empty = new Set(Object.entries(event).filter(([, value]) => value == null).map(([column]) => column));
+  return DETAILS
+    .filter(({ columns, read }) =>
+      empty.has(columns[0]) && states(read(entry)) && earlier.some((row) => !states(read(row))))
+    .flatMap(({ columns }) => columns.filter((column) => empty.has(column)));
 }
 
 interface EventWrite {
@@ -156,7 +183,7 @@ function findEntry(event: StoredEvent, entries: Map<string, RawEventData>, sourc
   };
 }
 
-/** What to write to an event whose entry was emptied or filled in again, or null to leave it alone. */
+/** What to write to an event whose entry lost or regained details, or null to leave it alone. */
 async function planWrite(
   event: StoredEvent,
   entries: Map<string, RawEventData>,
@@ -170,21 +197,22 @@ async function planWrite(
     kennelId: event.kennelId, row: { ...row }, trustLevel, sourceType, stored: event,
   });
 
-  const blank = earlier.findLast(isBlank);
-  let kind: EventWrite["kind"];
+  let kind: EventWrite["kind"] = "cleared";
   let columns: string[];
   if (isBlank(entry)) {
-    kind = "cleared";
+    // Nothing but its title left: not worth a rewrite.
+    if (showsNoRun(event)) return null;
     columns = columnsToClear(event, entry, earlier, others);
-  } else if (showsNoRun(event) && blank) {
-    kind = "restored";
-    // Fill gaps only: another source may have supplied the cost.
-    columns = ALL_COLUMNS.filter((column) => current[column] == null);
-    // The title only if it is the blank entry's: another source may have given it.
-    const replaceable = event.title == null || event.title === (await rebuild(blank)).title;
-    if (replaceable && sanitizeTitle(entry.title)) columns.push("title");
   } else {
-    return null;
+    const returned = columnsReturned(event, entry, earlier);
+    const dropped = columnsDropped(event, entry, earlier, others);
+    if (dropped.length === 0) kind = "restored";
+    columns = [...dropped, ...returned];
+    // The title only if it is the blank entry's: another source may have given it.
+    const blank = returned.length > 0 ? earlier.findLast(isBlank) : undefined;
+    if (blank && sanitizeTitle(entry.title) && (event.title == null || event.title === (await rebuild(blank)).title)) {
+      columns.push("title");
+    }
   }
   if (columns.length === 0) return null;
 
@@ -197,8 +225,8 @@ async function planWrite(
 }
 
 /**
- * Clear the details of entries this scrape lists as blank, and put back those of
- * entries filled in again. Call it only after a clean scrape.
+ * Clear the details that entries in this scrape have dropped, and put back those
+ * they have again. Call it only after a clean scrape.
  */
 export async function settleEmptiedEntries(args: EmptiedEntriesArgs): Promise<EmptiedEntriesResult> {
   const result: EmptiedEntriesResult = { cleared: 0, restored: 0 };
