@@ -91,6 +91,7 @@ import { AH3Adapter } from "./html-scraper/ah3";
 import { Eh3EdmontonAdapter } from "./html-scraper/eh3-edmonton";
 import { TrueTrailH3Adapter } from "./html-scraper/true-trail-h3";
 import { HagueH3Adapter } from "./html-scraper/hague-h3";
+import { ChristchurchH3Adapter } from "./html-scraper/christchurch-h3";
 import { F3H3Adapter } from "./html-scraper/f3h3";
 import { SumoH3Adapter } from "./html-scraper/sumo-h3";
 import { YokoYokoH3Adapter } from "./html-scraper/yoko-yoko-h3";
@@ -472,6 +473,7 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   // sporty.co.nz CMS subsites — Cloudflare Bot Fight Mode is cleared
   // transparently by the stealth-upgraded NAS browser-render service
   // (see infra/browser-render/server.js + docs/browser-render-spec.md).
+  { pattern: onHost("christchurchhash.net.nz"), name: "ChristchurchH3Adapter", factory: () => new ChristchurchH3Adapter() },
   { pattern: onHost("sporty.co.nz", { path: "/capitalh3" }), name: "CapitalH3Adapter", factory: () => new CapitalH3Adapter() },
   { pattern: onHost("sporty.co.nz", { path: "/mooloohhh" }), name: "MoolooHhhAdapter", factory: () => new MoolooHhhAdapter() },
   { pattern: onHost("sporty.co.nz", { path: "/geriatrixhhh" }), name: "GeriatrixH3Adapter", factory: () => new GeriatrixH3Adapter() },
