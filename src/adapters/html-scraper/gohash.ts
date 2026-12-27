@@ -275,7 +275,7 @@ async function fetchGoHashList<T>(origin: string, slug: string, list: "runs" | "
   const body = (await fetchJson(
     `${origin}/api/site/kennels/${encodeURIComponent(slug)}/${list}?direction=upcoming`,
   )) as Record<string, unknown> | null;
-  const rows = body?.[list];
+  const rows = new Map(Object.entries(body ?? {})).get(list);
   if (!Array.isArray(rows)) throw new Error(`no ${list} array from the ${slug} ${list} API`);
   return rows.filter((row) => typeof row === "object" && row !== null) as T[];
 }
