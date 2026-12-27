@@ -23,8 +23,6 @@ const BODY = `Missing profile facts the kennel deep dives found, one comment per
 
 A profile value that is *wrong*, not missing, has its own issue.`;
 
-const issueUrl = (number: number) => `https://github.com/${getValidatedRepo()}/issues/${number}`;
-
 /** The open list's number, null when none is open. Throws when GitHub can't answer. */
 async function findOpenList(): Promise<number | null> {
   const github = opsGithubFromEnv();
@@ -58,7 +56,7 @@ export function createProfileList(actions: Pick<FilerActions, "createIssue" | "p
       const { title, bodyMarkdown } = await redactFindingInput(rawInput);
       const posted = await actions.postComment(list, `### ${title} (\`${rawInput.kennelCode}\`)\n\n${bodyMarkdown}`);
       if (!posted) return { action: "error", reason: "comment-failed-github" };
-      return { action: "created", issueNumber: list, htmlUrl: issueUrl(list) };
+      return { action: "created", issueNumber: list, htmlUrl: `https://github.com/${getValidatedRepo()}/issues/${list}` };
     },
   };
 }
