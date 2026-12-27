@@ -27,7 +27,8 @@ export interface LeftDetail {
 async function detailsLeftInText(): Promise<LeftDetail[]> {
   const labels = COUNTED_DETAILS.map((d) => d.label);
   const columns = COUNTED_DETAILS.map((d) => d.column);
-  const patterns = COUNTED_DETAILS.map((d) => postgresPattern(d.pattern));
+  const patterns = COUNTED_DETAILS.map((d) => postgresPattern(d.patterns));
+  const unfilled = COUNTED_DETAILS.map((d) => (d.unfilled ? postgresPattern(d.unfilled) : null));
   const rows = await prisma.$queryRaw<Array<{ field: string; source: string; n: bigint }>>`
     WITH runs AS MATERIALIZED (
       SELECT e.id, e.description, to_jsonb(e) AS row
@@ -37,8 +38,11 @@ async function detailsLeftInText(): Promise<LeftDetail[]> {
     ), missing AS MATERIALIZED (
       SELECT r.id, d.field
       FROM runs r
-      CROSS JOIN unnest(${labels}::text[], ${columns}::text[], ${patterns}::text[]) AS d(field, col, pattern)
-      WHERE r.row->>d.col IS NULL AND r.description ~* d.pattern
+      CROSS JOIN unnest(${labels}::text[], ${columns}::text[], ${patterns}::text[], ${unfilled}::text[])
+        AS d(field, col, pattern, unfilled)
+      WHERE r.row->>d.col IS NULL
+        -- With no unfilled values the replacement is null, and the text is read as it is.
+        AND coalesce(regexp_replace(r.description, d.unfilled, ' ', 'gi'), r.description) ~* d.pattern
     )
     SELECT m.field, coalesce(src.name, 'no source') AS source, count(*) AS n
     FROM missing m

@@ -2,7 +2,12 @@ import { VISIBLE_EVENT_FIELDS } from "@/lib/admin/audit-prompt-shared";
 
 import { COUNTED_DETAILS, postgresPattern } from "./counted-details";
 
-const matches = (label: string, text: string) => COUNTED_DETAILS.find((d) => d.label === label)?.pattern.test(text);
+/** What the scorecard's query does, in JavaScript. */
+function matches(label: string, text: string): boolean {
+  const detail = COUNTED_DETAILS.find((d) => d.label === label);
+  const filled = (detail?.unfilled ?? []).reduce((t, p) => t.replaceAll(p, " "), text);
+  return detail?.patterns.some((p) => p.test(filled)) ?? false;
+}
 
 describe("COUNTED_DETAILS", () => {
   it.each([
@@ -27,6 +32,8 @@ describe("COUNTED_DETAILS", () => {
     // Hash names that only start like an open slot.
     ["Hares", "Hares: Open Sesame"],
     ["Hares", "Hares: Needle"],
+    // An open slot elsewhere doesn't hide a named hare.
+    ["Hares", "Hares: needed\nHare: Hurry Curry"],
   ])("%s: counts %j", (label, text) => {
     expect(matches(label, `Come run!\n${text}\nBring a whistle.`)).toBe(true);
   });
@@ -63,9 +70,13 @@ describe("COUNTED_DETAILS", () => {
 
 describe("postgresPattern", () => {
   it("turns JavaScript's word boundary into Postgres's, where \\b is a backspace", () => {
-    for (const { pattern } of COUNTED_DETAILS) {
-      expect(postgresPattern(pattern)).not.toContain(String.raw`\b`);
-      expect(postgresPattern(pattern)).toContain(String.raw`\y`);
+    for (const { patterns, unfilled = [] } of COUNTED_DETAILS) {
+      expect(postgresPattern([...patterns, ...unfilled])).not.toContain(String.raw`\b`);
+      expect(postgresPattern(patterns)).toContain(String.raw`\y`);
     }
+  });
+
+  it("joins several patterns, so any one of them matches", () => {
+    expect(postgresPattern([/\bfee/i, /cost\b/i])).toBe(String.raw`\yfee|cost\y`);
   });
 });
