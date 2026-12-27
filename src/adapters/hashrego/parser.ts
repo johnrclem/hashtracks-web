@@ -1,6 +1,7 @@
 import * as cheerio from "cheerio";
 import isSafeRegex from "safe-regex2";
 import type { RawEventData } from "../types";
+import { dogFriendlyFrom } from "../google-calendar/template-fields";
 import { bumpYearIfBefore, MS_PER_DAY, normalizeCostSigil, parse12HourTime, stripHtmlTags } from "../utils";
 import { detectVenueWeekendEndDate } from "@/pipeline/venue-weekend";
 import {
@@ -33,6 +34,8 @@ export interface ParsedEvent {
   locationUrl?: string;
   hares?: string;
   description?: string;
+  /** Set only when the description says whether the event is dog-friendly (#4061). */
+  dogFriendly?: boolean;
   cost?: string;
   kennelSlug: string;
   /** Display name of the host kennel from the detail page (e.g. "Tidewater H3").
@@ -345,6 +348,7 @@ export function parseEventDetail(
     locationUrl,
     hares,
     description,
+    dogFriendly: dogFriendlyStatement(description),
     cost,
     kennelSlug,
     hostKennelName,
@@ -602,6 +606,11 @@ export function splitToRawEvents(
   // the global resolver matches through aliases.
   const hostKennelTag = hostKennelCode ?? (parsed.hostKennelName || parsed.kennelSlug);
   const externalLinks = [{ url: hashRegoUrl, label: "Hash Rego" }];
+  /** What the page says once and means for every day. */
+  const wholeEvent = {
+    description: parsed.description,
+    ...(parsed.dogFriendly !== undefined && { dogFriendly: parsed.dogFriendly }),
+  };
 
   if (!parsed.isMultiDay || parsed.dates.length <= 1) {
     // Single-day event — or a venue-weekend campout that registers as ONE
@@ -618,7 +627,7 @@ export function splitToRawEvents(
         date,
         kennelTags: [hostKennelTag],
         title: parsed.title,
-        description: parsed.description,
+        ...wholeEvent,
         // #1126 — Hash Rego publishes a per-event registration cost ("$10");
         // surface it onto Event.cost (merge maps RawEventData.cost). undefined
         // when the source has no cost (tri-state: preserve existing).
@@ -682,7 +691,7 @@ export function splitToRawEvents(
       date,
       kennelTags: [perDayCode ?? hostKennelTag],
       title: childTitle,
-      description: parsed.description,
+      ...wholeEvent,
       // #1126 — cost is a single registration fee for the whole series, so it
       // lives on the parent/umbrella row only, NOT repeated onto each day
       // (which would read as "$N per day").
@@ -707,7 +716,7 @@ export function splitToRawEvents(
       date: parsed.dates[0],
       kennelTags: [hostKennelTag],
       title: parsed.title,
-      description: parsed.description,
+      ...wholeEvent,
       cost: parsed.cost, // #1126 — umbrella registration cost on the parent
       sourceUrl: hashRegoUrl,
       externalLinks,
@@ -729,7 +738,7 @@ export function splitToRawEvents(
         date,
         kennelTags: [hostKennelTag],
         title: parsed.title,
-        description: parsed.description,
+        ...wholeEvent,
         cost: parsed.cost, // #1126 — registration cost on the Day-1 parent
         hares,
         location,
@@ -748,6 +757,25 @@ export function splitToRawEvents(
 }
 
 // ── Internal helpers ──
+
+/** A sentence with its closing mark, so a question can be told from an answer. */
+const SENTENCE_RE = /[^.!?\n]+[.!?]?/g;
+
+/**
+ * "Sorry, but this is not a dog-friendly event." or "Dog Friendly: Yes" (#4061).
+ * Only a statement that uses the words counts: a question ("Dog friendly?") and
+ * talk about dogs ("As much as we love pups, …") answer nothing, and statements
+ * that disagree leave it open.
+ */
+function dogFriendlyStatement(description: string | undefined): boolean | undefined {
+  const verdicts = new Set(
+    (description?.match(SENTENCE_RE) ?? [])
+      .filter((sentence) => /\bdog[- ]friendly\b/i.test(sentence) && !sentence.endsWith("?"))
+      .map((sentence) => dogFriendlyFrom(sentence)),
+  );
+  const [verdict] = verdicts;
+  return verdicts.size === 1 && verdict !== null ? verdict : undefined;
+}
 
 /**
  * Strip a doubled kennel-slug prefix from a title (#1669).

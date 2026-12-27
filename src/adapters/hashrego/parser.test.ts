@@ -367,3 +367,25 @@ describe("start address against the description's other addresses (#3938)", () =
     );
   });
 });
+
+describe("dog-friendly statement (#4061)", () => {
+  it.each([
+    ["Sorry, but this is not a dog-friendly event. As much as we love pups, please leave them home.", false],
+    ["Hares: Someone\nDog Friendly: Yes\nBring a torch", true],
+    ["The trail is dog friendly!", true],
+    ["Is it dog friendly? Ask the hares.", undefined],
+    ["3) Can I bring my dog? As much as we love pups, no.", undefined],
+    ["Friday is dog-friendly. Saturday is not dog-friendly.", undefined],
+    ["Bring a torch", undefined],
+  ])("%s", (ogDescription, expected) => {
+    const events = rawEvents({ ogDescription });
+    expect(new Set(events.map((e) => e.dogFriendly))).toEqual(new Set([expected]));
+    if (expected === undefined) expect(events.some((e) => "dogFriendly" in e)).toBe(false);
+  });
+
+  it("covers every day of a weekend", () => {
+    const events = rawEvents({ ogDescription: "Not a dog-friendly weekend.", tabs: CLH3_TABS });
+    expect(events.length).toBeGreaterThan(1);
+    expect(events.every((e) => e.dogFriendly === false)).toBe(true);
+  });
+});
