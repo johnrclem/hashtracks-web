@@ -68,7 +68,7 @@ function findMeetupTime(text: string): TimeMention | undefined {
 
   for (const m of line.matchAll(HOUR_RE)) {
     const hour = Number.parseInt(m[1], 10);
-    const minutes = m[2] ?? "00";
+    const minutes = m[2] || "00";
     if (hour > 23 || Number.parseInt(minutes, 10) > 59) continue;
     const afterHour = m.index + m[0].length;
     const range = RANGE_END_RE.exec(line.slice(afterHour));
