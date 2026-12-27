@@ -1,5 +1,5 @@
 import { safeFetch } from "@/adapters/safe-fetch";
-import { GoHashAdapter, extractInitialState, parseGoHashRun } from "./gohash";
+import { GoHashAdapter, extractInitialState, parseGoHashRun, parseGoHashSpecialEvent } from "./gohash";
 import type { GoHashRun } from "./gohash";
 
 vi.mock("@/adapters/safe-fetch", () => ({ safeFetch: vi.fn() }));
@@ -136,16 +136,59 @@ describe("parseGoHashRun", () => {
     expect(event?.title).toBe(expected);
   });
 
-  it("treats an explicit null location as undefined (archive Run #1 shape)", () => {
-    // Real Run #1 (1965-04-10): null hare + null location, run_name "First Run".
+  it("clears a hare and a venue the site has emptied (#3956)", () => {
+    // 2026-04-15: a run was inserted and the venues moved down a row.
     const event = parseGoHashRun(
-      { run_number: 1, run_date: "1965-04-10", run_name: "First Run", hare: null, location: null },
+      { run_number: 2745, run_date: "2026-05-21", run_name: null, hare: null, location: null },
       config,
       "x",
     );
-    expect(event?.title).toBe("First Run");
-    expect(event?.location).toBeUndefined();
-    expect(event?.hares).toBeUndefined();
+    expect(event).toMatchObject({ hares: null, location: null });
+    expect(event?.title).toBeUndefined();
+  });
+
+  it.each<[string, GoHashRun, string | null | undefined]>([
+    ["the group when no hare is named", { run_name: "Deepavali Run", run_group_label: "Indians", hare: null }, "Indians"],
+    ["the named hare before the group", { run_name: "CNY Run", run_group_label: "Chinese", hare: "Backdoor Jo" }, "Backdoor Jo"],
+    ["the named hare of a titled run", { run_name: "Birthday Run", run_group_label: null, hare: "Biking Sheila" }, "Biking Sheila"],
+  ])("hares: %s (#3955)", (_label, run, expected) => {
+    const event = parseGoHashRun({ run_number: 1, run_date: "2026-11-19", ...run }, config, "x");
+    expect(event?.hares).toBe(expected);
+    expect(event?.title).toBe(run.run_name);
+  });
+});
+
+describe("parseGoHashSpecialEvent (#3954)", () => {
+  const config = { kennelTag: "penangh3", startTime: "17:30" };
+  const special = {
+    run_number: null, slug: "55th-anniversary-run", title: "55th Anniversary Run", starts_at: "2027-02-27",
+    ends_at: null, display_time: null, venue_name: "Che Hoon Khor Moral Uplifting Society",
+    venue_maps_url: "https://maps.app.goo.gl/1jKoE5N8JopbiAw4A",
+  };
+  const parse = (over = {}) => parseGoHashSpecialEvent({ ...special, ...over }, config, "https://www.example.org");
+
+  it("reads an event without a run number or a time", () => {
+    expect(parse()).toEqual({
+      date: "2027-02-27",
+      kennelTags: ["penangh3"],
+      runNumber: undefined,
+      title: "55th Anniversary Run",
+      location: "Che Hoon Khor Moral Uplifting Society",
+      locationUrl: "https://maps.app.goo.gl/1jKoE5N8JopbiAw4A",
+      startTime: undefined,
+      sourceUrl: "https://www.example.org/event/55th-anniversary-run",
+    });
+  });
+
+  it("reads the time, the last day and a cleared venue", () => {
+    expect(parse({ display_time: "17:00", ends_at: "2027-03-01", venue_name: null })).toMatchObject({
+      startTime: "17:00", endDate: "2027-03-01", location: null,
+    });
+    expect(parse({ ends_at: "2027-02-27" })).not.toHaveProperty("endDate");
+  });
+
+  it.each([{ title: " " }, { starts_at: "TBA" }])("skips %o", (over) => {
+    expect(parse(over)).toBeNull();
   });
 });
 
@@ -171,7 +214,7 @@ const CSR_SHELL_HTML = `<html><body><div id="root"></div><script>
 </body></html>`;
 const API_RUNS = {
   runs: [
-    { run_number: 2771, run_date: "2026-11-19", run_name: "Deepavali Run", hare: null, co_hares: [], location: "Yew Bee Estate Temple", location_url: "https://share.google/a0voaLFjvT2DiaUDO", location_links: [] },
+    { run_number: 2771, run_date: "2026-11-19", run_name: "Deepavali Run", run_group_label: "Indians", hare: null, co_hares: [], location: "Yew Bee Estate Temple", location_url: "https://share.google/a0voaLFjvT2DiaUDO", location_links: [] },
     { run_number: 2772, run_date: "2026-11-26", run_name: null, hare: "Jangle Balls", co_hares: [], location: "Charlie Market", location_url: null, location_links: [] },
   ],
   meta: { direction: "upcoming", limit: null },
@@ -185,20 +228,56 @@ describe("GoHashAdapter.fetch", () => {
 
   beforeEach(() => mockSafeFetch.mockReset());
 
-  it("reads SSR runs without calling the site API (Penang H3)", async () => {
-    mockSafeFetch.mockResolvedValueOnce(new Response(SAMPLE_HTML, { status: 200 }));
+  const slugReply = () => json({ kennel: { slug: "hhhp" } });
+  const specials = (...events: object[]) => json({ direction: "upcoming", events });
+
+  it("reads SSR runs, and only the special events from the site API (Penang H3)", async () => {
+    mockSafeFetch
+      .mockResolvedValueOnce(new Response(SAMPLE_HTML, { status: 200 }))
+      .mockResolvedValueOnce(json({ kennel: { slug: "ph3" } }))
+      .mockResolvedValueOnce(specials());
     const result = await new GoHashAdapter().fetch(source("https://www.penanghash3.org", "penangh3"));
     expect(result.errors).toEqual([]);
     expect(result.events.map((e) => e.runNumber)).toEqual([3176, 3177]);
     expect(result.diagnosticContext?.fetchMethod).toBe("gohash-initial-state");
-    expect(mockSafeFetch).toHaveBeenCalledTimes(1);
+    expect(mockSafeFetch.mock.calls.slice(1).map((c) => String(c[0]))).toEqual([
+      "https://www.penanghash3.org/api/site/kennel",
+      "https://www.penanghash3.org/api/site/kennels/ph3/events?direction=upcoming",
+    ]);
+  });
+
+  it("adds a special event, and folds one that is also a run into that run", async () => {
+    mockSafeFetch
+      .mockResolvedValueOnce(new Response(SAMPLE_HTML, { status: 200 }))
+      .mockResolvedValueOnce(json({ kennel: { slug: "ph3" } }))
+      .mockResolvedValueOnce(specials(
+        { slug: "club-weekend", title: "Club Weekend", starts_at: "2026-06-20", venue_name: "Batu Maung Camping" },
+        { slug: "crawl", title: "Pub Crawl", starts_at: "2026-06-22", run_number: 3177, venue_name: "Pickle Deli" },
+      ));
+    const { events } = await new GoHashAdapter().fetch(source("https://www.penanghash3.org", "penangh3"));
+    expect(events.map((e) => [e.date, e.runNumber, e.title, e.location])).toEqual([
+      ["2026-06-15", 3176, undefined, "Kali Corner"],
+      ["2026-06-22", 3177, "Pub Crawl", "Bukit Jambul"],
+      ["2026-06-20", undefined, "Club Weekend", "Batu Maung Camping"],
+    ]);
+  });
+
+  it("keeps the runs but reports an error when the special events can't be read", async () => {
+    mockSafeFetch
+      .mockResolvedValueOnce(new Response(SAMPLE_HTML, { status: 200 }))
+      .mockResolvedValueOnce(slugReply())
+      .mockResolvedValueOnce(json({ error: "nope" }, 500));
+    const result = await new GoHashAdapter().fetch(source("https://www.penanghash3.org", "penangh3"));
+    expect(result.events).toHaveLength(2);
+    expect(result.errors).toEqual([expect.stringContaining("special events not read")]);
   });
 
   it("falls back to the site API when the page renders client-side (Harriets)", async () => {
     mockSafeFetch
       .mockResolvedValueOnce(new Response(CSR_SHELL_HTML, { status: 200 }))
       .mockResolvedValueOnce(json({ kennel: { id: 7, slug: "hhhp", type: "kennel" } }))
-      .mockResolvedValueOnce(json(API_RUNS));
+      .mockResolvedValueOnce(json(API_RUNS))
+      .mockResolvedValueOnce(specials());
     const result = await new GoHashAdapter().fetch(source("https://www.hashhouseharrietspenang.com", "hhhpenang"));
     expect(result.errors).toEqual([]);
     expect(result.diagnosticContext?.fetchMethod).toBe("gohash-site-api");
@@ -206,9 +285,10 @@ describe("GoHashAdapter.fetch", () => {
       "https://www.hashhouseharrietspenang.com/hareline/upcoming",
       "https://www.hashhouseharrietspenang.com/api/site/kennel",
       "https://www.hashhouseharrietspenang.com/api/site/kennels/hhhp/runs?direction=upcoming",
+      "https://www.hashhouseharrietspenang.com/api/site/kennels/hhhp/events?direction=upcoming",
     ]);
     expect(result.events).toEqual([
-      expect.objectContaining({ runNumber: 2771, title: "Deepavali Run", hares: undefined, location: "Yew Bee Estate Temple", kennelTags: ["hhhpenang"] }),
+      expect.objectContaining({ runNumber: 2771, title: "Deepavali Run", hares: "Indians", location: "Yew Bee Estate Temple", kennelTags: ["hhhpenang"] }),
       expect.objectContaining({ runNumber: 2772, hares: "Jangle Balls", startTime: "17:30" }),
     ]);
   });
@@ -226,18 +306,22 @@ describe("GoHashAdapter.fetch", () => {
     mockSafeFetch
       .mockResolvedValueOnce(new Response(`<html><body><div id="root"></div></body></html>`, { status: 200 }))
       .mockResolvedValueOnce(json({ kennel: { slug: "hhhp" } }))
-      .mockResolvedValueOnce(json(API_RUNS));
+      .mockResolvedValueOnce(json(API_RUNS))
+      .mockResolvedValueOnce(specials());
     const result = await new GoHashAdapter().fetch(source("https://www.hashhouseharrietspenang.com", "hhhpenang"));
     expect(result.errors).toEqual([]);
     expect(result.events).toHaveLength(2);
   });
 
-  it("keeps a real empty SSR hareline as zero events, with no API call", async () => {
+  it("keeps a real empty SSR hareline as zero events, without asking the API for runs", async () => {
     const empty = `<script>window.__INITIAL_STATE__ = {"runs":{"runs":[]}};</script>`;
-    mockSafeFetch.mockResolvedValueOnce(new Response(empty, { status: 200 }));
+    mockSafeFetch
+      .mockResolvedValueOnce(new Response(empty, { status: 200 }))
+      .mockResolvedValueOnce(slugReply())
+      .mockResolvedValueOnce(specials());
     const result = await new GoHashAdapter().fetch(source("https://www.penanghash3.org", "penangh3"));
     expect(result.errors).toEqual([]);
     expect(result.events).toEqual([]);
-    expect(mockSafeFetch).toHaveBeenCalledTimes(1);
+    expect(mockSafeFetch.mock.calls.some((c) => String(c[0]).includes("/runs?"))).toBe(false);
   });
 });
