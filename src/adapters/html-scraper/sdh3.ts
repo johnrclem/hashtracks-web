@@ -18,11 +18,13 @@ import type { AnyNode } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type {
   SourceAdapter,
+  CancelledRun,
   RawEventData,
   ScrapeResult,
   ErrorDetails,
   ParseError,
 } from "../types";
+import { flagCalledOff, isCancellationNotice, toCancelledRun } from "../cancelled-run";
 import { safeFetch } from "../safe-fetch";
 import {
   type FetchHTMLResult,
@@ -105,7 +107,8 @@ export async function fetchSDH3Page(url: string): Promise<FetchHTMLResult> {
 export function parseDogFriendly(v: string): boolean | null {
   const t = v.toLowerCase().trim();
   if (!t) return null;
-  if (/^(yes|y|true|sometimes|usually|welcome|always)\b/.test(t)) return true;
+  // "Trail Only": dogs run, but the bar won't have them (#4001).
+  if (/^(yes|y|true|sometimes|usually|welcome|always|trail only)\b/.test(t)) return true;
   if (/^(no|nope|never|false)\b/.test(t)) return false;
   return null;
 }
@@ -194,13 +197,29 @@ function isFieldLabelLine(line: string): boolean {
 }
 
 /**
+ * The lines from `start` up to the next labelled field. Prose under a label has colons
+ * of its own ("SDH3 PRESENTS: OOPS, WRONG HOLIDAY!", "Dress: Lederhosen"), so only a real
+ * field label ends it (#3317, #3506).
+ */
+function linesUntilLabel(lines: string[], start: number): string[] {
+  const end = lines.findIndex((line, i) => i >= start && isFieldLabelLine(line.trim()));
+  return lines.slice(start, end < 0 ? undefined : end).map((line) => line.trim()).filter(Boolean);
+}
+
+/** "This Hash Run has been Cancelled!!!": the whole sentence is about this run being off. */
+const RUN_IS_OFF_RE = /^(?:this|the)\b[^.!?]*\b(?:is|has been) cancell?ed\W*$/i;
+
+/**
  * Parse structured "Label: Value" fields from HTML containing
  * <strong>Label:</strong> value<br /> patterns.
  * Shared by hareline event parsing and individual event page enrichment.
  *
  * Issue #1316: cost / trailType / dogFriendly / prelube are returned as
- * discrete fields rather than smashed into description. `On after:` and
- * `Notes:` continue to flow into description (no schema column requested).
+ * discrete fields rather than smashed into description. `Directions:`, `On after:`
+ * and `Notes:` flow into description (no schema column requested).
+ *
+ * `cancelled`: the hares typed "The Run has been Cancelled!!!" over the address, or open
+ * the notes with it (#4126). The address is then no venue.
  */
 export function parseEventFields(fieldsText: string): {
   hares?: string;
@@ -211,7 +230,9 @@ export function parseEventFields(fieldsText: string): {
   trailType?: string | null;
   dogFriendly?: boolean | null;
   prelube?: string | null;
+  cancelled?: true;
 } {
+  let cancelled: true | undefined;
   let hares: string | undefined;
   let location: string | undefined;
   let locationStreet: string | undefined;
@@ -228,27 +249,12 @@ export function parseEventFields(fieldsText: string): {
 
     const label = labelMatch[1].trim().toLowerCase();
     let value = labelMatch[2].trim();
-    // #1068: Notes is rendered as `<strong>Notes:</strong><br />body` so after
-    // <br>→\n the value is empty on the same line and the actual Notes body
-    // sits on the following non-label line(s). Pull it forward before the
-    // empty-value bail. A single blank line is treated as a paragraph break
-    // (joined with " "), so multi-paragraph Notes blocks survive intact; only
-    // the next labeled line terminates the capture.
-    if (!value && label === "notes") {
-      const continuation: string[] = [];
-      for (let k = i + 1; k < lines.length; k++) {
-        const next = lines[k].trim();
-        // Stop only at a real field label: Notes prose has colons of its own
-        // ("SDH3 PRESENTS: OOPS, WRONG HOLIDAY!", "Dress: Lederhosen") (#3317, #3506).
-        if (isFieldLabelLine(next)) break;
-        if (!next && continuation.length === 0) continue;
-        continuation.push(next);
-      }
-      // Drop trailing blank lines so we don't render dangling whitespace.
-      while (continuation.length > 0 && !continuation.at(-1)) {
-        continuation.pop();
-      }
-      if (continuation.length > 0) value = continuation.join(" ").replaceAll(/\s{2,}/g, " ").trim();
+    // Free text runs on over the following lines. #1068: Notes is rendered as
+    // `<strong>Notes:</strong><br />body`, so its own line is empty.
+    if (label === "directions" || (label === "notes" && !value)) {
+      const textLines = [value, ...linesUntilLabel(lines, i + 1)].filter(Boolean);
+      if (label === "notes" && RUN_IS_OFF_RE.test(textLines[0] ?? "")) cancelled = true;
+      value = textLines.join(" ").replaceAll(/\s{2,}/g, " ");
     }
     if (!value) continue;
 
@@ -259,6 +265,10 @@ export function parseEventFields(fieldsText: string): {
         hares = value;
         break;
       case "address": {
+        if (isCancellationNotice(value)) {
+          cancelled = true;
+          break;
+        }
         // Strip trail-type prefixes: "A": ..., "B": ..., "A Prime": ...
         location = value.replace(/^"[A-Za-z](?:\s+[A-Za-z]+)*"\s*:\s*/, "");
         // Raw GPS coords (e.g. "(32.7201, -117.118)") are not a useful venue name — drop them.
@@ -290,10 +300,16 @@ export function parseEventFields(fieldsText: string): {
         break;
       case "dog friendly":
         dogFriendly = parseDogFriendly(value);
+        // The yes/no column can't say that the bar is not for dogs.
+        if (/^trail only\b/i.test(value)) descParts.push(`Dog friendly: ${value}`);
         break;
       case "pre-lube":
       case "prelube":
         prelube = value;
+        break;
+      case "directions":
+        // Some hares type the label again.
+        descParts.push(`Directions: ${value.replace(/^Directions:\s*/i, "")}`);
         break;
       case "on after":
         descParts.push(`On After: ${value}`);
@@ -313,6 +329,7 @@ export function parseEventFields(fieldsText: string): {
     trailType,
     dogFriendly,
     prelube,
+    ...(cancelled && { cancelled }),
   };
 }
 
@@ -361,6 +378,8 @@ function kennelTagsFromName(name: string, nameMap: Record<string, string>): stri
 
 interface Hareline {
   events: RawEventData[];
+  /** Runs still on the page, but marked cancelled. */
+  cancelled: RawEventData[];
   /** Each run of a mapped kennel that should have given an event but didn't. */
   unreadRuns: string[];
   /** "class: kennel name" of each run skipped because neither gives a kennel we map. */
@@ -380,6 +399,7 @@ function readHareline(
   baseUrl: string,
 ): Hareline {
   const events: RawEventData[] = [];
+  const cancelledRuns: RawEventData[] = [];
   const unreadRuns: string[] = [];
   const unmappedRuns: string[] = [];
 
@@ -424,6 +444,7 @@ function readHareline(
       trailType,
       dogFriendly,
       prelube,
+      cancelled,
     } = parseEventFields(fieldsText);
 
     const locationUrl = extractMapLink(fieldsDiv, $);
@@ -441,7 +462,7 @@ function readHareline(
       break;
     }
 
-    events.push({
+    (cancelled ? cancelledRuns : events).push({
       date: parsed.date,
       kennelTags,
       startTime: parsed.startTime,
@@ -459,7 +480,7 @@ function readHareline(
     });
   });
 
-  return { events, unreadRuns, unmappedRuns };
+  return { events, cancelled: cancelledRuns, unreadRuns, unmappedRuns };
 }
 
 /** Parse hareline page HTML into RawEventData[]. */
@@ -479,13 +500,13 @@ export function parseHarelineEvents(
  */
 function unreadableHarelineReason(
   $: cheerio.CheerioAPI,
-  { events, unreadRuns }: Hareline,
+  { events, cancelled, unreadRuns }: Hareline,
 ): string | null {
   if (unreadRuns.length > 0) {
-    const total = events.length + unreadRuns.length;
+    const total = events.length + cancelled.length + unreadRuns.length;
     return `could not read ${unreadRuns.length} of ${total} runs listed (${unreadRuns.join(", ")})`;
   }
-  if (events.length > 0) return null;
+  if (events.length + cancelled.length > 0) return null;
   const list = $("dl#events");
   if (list.length === 0) return "no events list found";
   const hasRuns = list.find('dt.hashEvent, a[href*="/e/event-"]').length > 0;
@@ -595,15 +616,18 @@ export function parseDetailDom($: cheerio.CheerioAPI): {
  * Enrich events by fetching individual event detail pages. Used for both:
  *  - history entries that only have date/title/kennel from the index page
  *  - hareline entries that are missing the trail title (some events render only labeled fields)
+ *
+ * `cancelled` lists the events whose page says the run is off; they are left as they were.
  */
 export async function enrichEventsFromDetail(
   events: RawEventData[],
-): Promise<{ enriched: number; errors: string[] }> {
+): Promise<{ enriched: number; cancelled: RawEventData[]; errors: string[] }> {
   const errors: string[] = [];
+  const cancelled: RawEventData[] = [];
   let enriched = 0;
 
   const toEnrich = events.filter(shouldEnrichEvent);
-  if (toEnrich.length === 0) return { enriched: 0, errors: [] };
+  if (toEnrich.length === 0) return { enriched: 0, cancelled, errors };
 
   const BATCH_SIZE = 5;
   for (let b = 0; b < toEnrich.length; b += BATCH_SIZE) {
@@ -629,6 +653,10 @@ export async function enrichEventsFromDetail(
       const { html, event } = result.value;
       const $ = cheerio.load(html);
       const { fields, fieldsText, mapLink } = parseDetailDom($);
+      if (fields.cancelled) {
+        cancelled.push(event);
+        continue;
+      }
 
       let wasEnriched = false;
       if (!event.title) {
@@ -649,7 +677,7 @@ export async function enrichEventsFromDetail(
     }
   }
 
-  return { enriched, errors };
+  return { enriched, cancelled, errors };
 }
 
 // ── Adapter class ──
@@ -689,7 +717,7 @@ export class SDH3Adapter implements SourceAdapter {
       config.includeHistory ? fetchSDH3Page(historyUrl) : null,
     ]);
 
-    let hareline: Hareline = { events: [], unreadRuns: [], unmappedRuns: [] };
+    let hareline: Hareline = { events: [], cancelled: [], unreadRuns: [], unmappedRuns: [] };
     let structureHash: string | undefined;
 
     if (harelinePage.ok) {
@@ -720,7 +748,8 @@ export class SDH3Adapter implements SourceAdapter {
       }
     }
 
-    const harelineEvents = hareline.events;
+    let harelineEvents = hareline.events;
+    const cancelled = [...hareline.cancelled];
 
     // ── Step 2: Process history results ──
     let historyEvents: RawEventData[] = [];
@@ -756,6 +785,8 @@ export class SDH3Adapter implements SourceAdapter {
       const windowedHistory = historyEvents.filter(isInWindow);
       const enrichResult = await enrichEventsFromDetail(windowedHistory);
       historyEnriched = enrichResult.enriched;
+      cancelled.push(...enrichResult.cancelled);
+      historyEvents = historyEvents.filter((e) => !enrichResult.cancelled.includes(e));
       if (enrichResult.errors.length > 0) {
         console.warn("[sdh3] history enrichment errors:", enrichResult.errors.slice(0, 3));
       }
@@ -766,6 +797,8 @@ export class SDH3Adapter implements SourceAdapter {
     );
     if (harelineNeedingEnrichment.length > 0) {
       const enrichResult = await enrichEventsFromDetail(harelineNeedingEnrichment);
+      cancelled.push(...enrichResult.cancelled);
+      harelineEvents = harelineEvents.filter((e) => !enrichResult.cancelled.includes(e));
       if (enrichResult.errors.length > 0) {
         console.warn("[sdh3] hareline enrichment errors:", enrichResult.errors.slice(0, 3));
       }
@@ -783,7 +816,10 @@ export class SDH3Adapter implements SourceAdapter {
     const allEvents = [...harelineEvents, ...dedupedHistory];
 
     // ── Step 4: Filter by date window ──
-    const filteredEvents = allEvents.filter(isInWindow);
+    const filteredEvents = allEvents.filter(isInWindow).map(flagCalledOff);
+    const cancelledRuns: CancelledRun[] = cancelled
+      .filter(isInWindow)
+      .map((run) => toCancelledRun(run, { ownPage: true }));
 
     if (parseErrors.length > 0) {
       errorDetails.parse = parseErrors;
@@ -791,6 +827,7 @@ export class SDH3Adapter implements SourceAdapter {
 
     return {
       events: filteredEvents,
+      cancelledRuns,
       errors: allErrors,
       structureHash,
       errorDetails: Object.keys(errorDetails).length > 0 ? errorDetails : undefined,
