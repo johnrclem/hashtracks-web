@@ -5,8 +5,8 @@
 -- them. Each new value is one the source states: in a stored RawEvent (immutable), or on its page as read
 -- on 2026-12-27. The shared causes are fixed in src/pipeline/merge.ts and emptied-entries.ts.
 --
--- DATA-ONLY. Every row is guarded on id and old value and skips admin-locked and manual events; a run is
--- cancelled only while it has no attendance. A re-run changes nothing.
+-- DATA-ONLY. Every row is guarded on its old value, so a re-run changes nothing. A run is cancelled only while
+-- it has no attendance and no linked hares, and isn't admin-locked or entered by hand.
 -- Expected: 20 titles, 2 Gold Coast, 1 Iron City, 3 Hogtown + 1, 1 GyNO, 2 Bangkok, 3 KAW, 2 Hollyweird;
 -- 3 + 4 runs cancelled; 1 RawEvent, 1 Event and 1 EventKennel added.
 BEGIN;
@@ -124,7 +124,8 @@ FROM (VALUES
 WHERE e.id = v.id AND k.id = e."kennelId" AND k."kennelCode" = v.kennel_code AND e.date::date = v.run_date
   AND e."runNumber" = v.run AND e.status = 'CONFIRMED' AND e."adminCancelledAt" IS NULL AND NOT e."isManualEntry"
   AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)
-  AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" ka WHERE ka."eventId" = e.id);
+  AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" ka WHERE ka."eventId" = e.id)
+  AND NOT EXISTS (SELECT 1 FROM "EventHare" h WHERE h."eventId" = e.id);
 
 --    Hollyweird, 23 and 30 October and 11 December 2026 (#4012): Facebook moved these posts to other dates, or
 --    dropped them. The kennel's "every Friday" schedule source lists the dates for 90 days and would turn the
@@ -140,17 +141,20 @@ FROM (VALUES
 WHERE e.id = v.id AND k.id = e."kennelId" AND k."kennelCode" = 'h6' AND e.date::date = v.run_date
   AND e.status = 'CONFIRMED' AND e."adminCancelledAt" IS NULL AND NOT e."isManualEntry"
   AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)
-  AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" ka WHERE ka."eventId" = e.id);
+  AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" ka WHERE ka."eventId" = e.id)
+  AND NOT EXISTS (SELECT 1 FROM "EventHare" h WHERE h."eventId" = e.id);
 
 -- 10. IndyScent #1148, 21 November 2026 (#4066): moved to a past date, so the upcoming page never showed it.
---     The rows are what merge makes of https://indyhhh.com/hashes/hash-1148-thicc-moon/ (10:00 EST = 15:00 UTC).
+--     The values are those of https://indyhhh.com/hashes/hash-1148-thicc-moon/ (10:00 EST = 15:00 UTC), as the
+--     adapter reads them. It is an event of its own beside #1146 (15:00 that day). listedAfterDayAt: the page
+--     still lists the run, so reconcile keeps it.
 INSERT INTO "Event" (id, "kennelId", date, "dateUtc", timezone, "runNumber", title, description, "haresText",
-                     "startTime", "sourceUrl", "trustLevel", status, "createdAt", "updatedAt")
+                     "startTime", "sourceUrl", "trustLevel", status, "listedAfterDayAt", "createdAt", "updatedAt")
 SELECT 'evt_indyh3_1148_20261121', k.id, TIMESTAMP '2026-11-21 12:00:00', TIMESTAMP '2026-11-21 15:00:00',
        'America/Indiana/Indianapolis', 1148, 'Concreting Camo''s Pool',
        'Stealing this trail from the THICC Moon which never happened, to commemorate Concreting Camo’s Pool',
        'Camo Tow, Jacoochie', '10:00', 'https://indyhhh.com/hashes/hash-1148-thicc-moon/', 7, 'CONFIRMED',
-       NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
+       NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
 FROM "Kennel" k
 WHERE k."kennelCode" = 'indyh3'
   AND NOT EXISTS (SELECT 1 FROM "Event" x WHERE x."kennelId" = k.id AND x."runNumber" = 1148)
