@@ -153,10 +153,11 @@ function columnsDropped(event: StoredEvent, entry: RawEventData, earlier: RawEve
 
 /** The empty columns of each detail an entry has again after a version without it. */
 function columnsReturned(event: StoredEvent, entry: RawEventData, earlier: RawEventData[]): string[] {
+  const empty = new Set(Object.entries(event).filter(([, value]) => value == null).map(([column]) => column));
   return DETAILS
     .filter(({ columns, read }) =>
-      event[columns[0]] == null && states(read(entry)) && earlier.some((row) => !states(read(row))))
-    .flatMap(({ columns }) => columns.filter((column) => event[column] == null));
+      empty.has(columns[0]) && states(read(entry)) && earlier.some((row) => !states(read(row))))
+    .flatMap(({ columns }) => columns.filter((column) => empty.has(column)));
 }
 
 interface EventWrite {
