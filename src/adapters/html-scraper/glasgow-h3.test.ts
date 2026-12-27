@@ -40,6 +40,18 @@ describe("parseGlasgowRow", () => {
     expect(event!.title).toBe("Glasgow H3 #2206");
   });
 
+  it.each([
+    ["Sunday 13 December @ 12:30pm", "12:30"],
+    ["Sunday 13 December @ 12pm", "12:00"],
+    ["Saturday 2 January @ 11.30am", "11:30"],
+    ["Monday 14 December", "19:00"],
+  ])("reads the start time of '%s' (#3839)", (when, startTime) => {
+    expect(parseGlasgowRow(["2249", when, "Babbity Bowster", "Glaury Hole"], [], "https://x.com")).toMatchObject({
+      date: expect.stringMatching(/^20\d\d-(?:12-1[34]|01-02)$/),
+      startTime,
+    });
+  });
+
   it("extracts Google Maps locationUrl", () => {
     const cells = ["2207", "Monday 30 March", "The Tavern, Hamilton", "Bob"];
     const hrefs = [undefined, undefined, "https://maps.app.goo.gl/abc123", undefined];

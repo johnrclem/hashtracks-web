@@ -1,11 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
+  GATRH3Adapter,
+  parseUpcomingList,
   parseGatrTitle,
   parseGatrBody,
   processPost,
   parseCancelledPost,
 } from "./gatrh3";
 import type { ErrorDetails } from "../types";
+import { safeFetch } from "../safe-fetch";
+
+vi.mock("../safe-fetch", () => ({ safeFetch: vi.fn() }));
 
 // Real content.rendered captured live from gatrh3.wordpress.com (2026-07).
 const POST_343 = {
@@ -376,5 +381,90 @@ describe("parseCancelledPost", () => {
     expect(parseCancelledPost(POST_343)).toBeNull();
     expect(parseCancelledPost({ ...CANCELLED_POST, content: { rendered: "<p>See you next month.</p>" } })).toBeNull();
     expect(parseCancelledPost({ id: 1 } as unknown as typeof CANCELLED_POST)).toBeNull();
+  });
+});
+
+describe("the UPCOMING list (#3150)", () => {
+  const list = (items: string[], modified = "2026-12-15T12:35:22", date = "2026-09-19T15:21:04") => ({
+    id: 1618,
+    date,
+    modified,
+    link: "https://gatrh3.wordpress.com/2026/09/19/upcoming-gainesville-hash-trails/",
+    title: { rendered: "UPCOMING Gainesville Hash&nbsp;Trails" },
+    content: { rendered: `<p>Upcoming Trails:</p><ul class="wp-block-list">\n${items.map((i) => `<li>${i}</li>`).join("\n\n")}</ul>` },
+  });
+  // The live lists of 2026-12-27, and of 2025-09-12 as last edited in September 2026.
+  const CURRENT = list([
+    "Saturday, December 19, 2026 &#8211; Trail #354 Jingle Balls &#8211; see next post for details!",
+    "Saturday, January 9, 2026 &#8211; details TBD",
+    "January 15-17, 2026 &#8211; Crazy Hat Weekend",
+  ]);
+  const OLD = list(
+    [
+      "Saturday, September 19, 2026 @ 6PM &#8211; GATRH3 Pool Trail #349 &#8211; RSVP for details",
+      "Sunday, October 4, 2026 @ 2PM &#8211; Guest Trail BOPH3 #749 BASH Bicycle Trail",
+      "Saturday, October 10, 2026 &#8211; GATRH3 Trail #350 &#8211; details TBD",
+      "October TBD &#8211; GATRH3 Zombie Trail",
+      "Saturday, November 14, 2026 &#8211; GATRH3 Veteran&#8217;s Day Trail",
+    ],
+    "2026-09-19T15:21:45",
+    "2025-09-12T23:00:34",
+  );
+
+  it("reads the dated lines, and moves January out of the year just past", () => {
+    expect(parseUpcomingList(CURRENT)).toEqual([
+      expect.objectContaining({ date: "2026-12-19", runNumber: 354, title: "Jingle Balls" }),
+      expect.objectContaining({ date: "2027-01-09", runNumber: undefined, title: undefined }),
+      expect.objectContaining({ date: "2027-01-15", endDate: "2027-01-17", title: "Crazy Hat Weekend" }),
+    ]);
+  });
+
+  it("reads times, numbers and names, and no other kennel's number", () => {
+    const lines = parseUpcomingList(OLD).map((e) => [e.date, e.startTime, e.runNumber, e.title]);
+    expect(lines).toEqual([
+      ["2026-09-19", "18:00", 349, "GATRH3 Pool Trail #349"],
+      ["2026-10-04", "14:00", null, "Guest Trail BOPH3 #749 BASH Bicycle Trail"],
+      ["2026-10-10", undefined, 350, undefined],
+      ["2026-11-14", undefined, undefined, "GATRH3 Veteran’s Day Trail"],
+    ]);
+  });
+
+  it("leaves a trail just held where it is", () => {
+    const [event] = parseUpcomingList(list(["Friday, November 27, 2026 &#8211; Gainesville Bartender Adventure Pub Crawl"]));
+    expect(event).toMatchObject({ date: "2026-11-27", title: "Gainesville Bartender Adventure Pub Crawl" });
+  });
+
+  async function scrape(posts: unknown[]) {
+    vi.mocked(safeFetch).mockResolvedValue(new Response(JSON.stringify(posts)));
+    return new GATRH3Adapter().fetch({} as never);
+  }
+
+  it("adds the trails without a post, from the newest list only", async () => {
+    const jingleBalls = {
+      ...POST_343,
+      date: "2026-12-15T12:31:15",
+      title: { rendered: "Gainesville Hash Trail (GATRH3 #354 AD) Jingle&nbsp;Balls" },
+      content: { rendered: "<p>When: Saturday, December 19, 2026, at 5:30pm</p>" },
+    };
+    const result = await scrape([OLD, jingleBalls, CURRENT]);
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => [e.date, e.startTime])).toEqual([
+      ["2026-12-19", "17:30"],
+      ["2027-01-09", undefined],
+      ["2027-01-15", undefined],
+    ]);
+    expect(result.diagnosticContext).toMatchObject({ listedOnly: 2 });
+  });
+
+  it("never brings back a trail whose post says it is cancelled", async () => {
+    const cancelled = {
+      ...POST_343,
+      title: { rendered: "Gainesville Hash Trail (cancelled) New Year" },
+      content: { rendered: "<p>When: Saturday, January 9, 2027</p>" },
+      date: "2026-12-20T12:00:00",
+    };
+    const result = await scrape([cancelled, CURRENT]);
+    expect(result.events.map((e) => e.date)).toEqual(["2026-12-19", "2027-01-15"]);
+    expect(result.cancelledRuns).toHaveLength(1);
   });
 });
