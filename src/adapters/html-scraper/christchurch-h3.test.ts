@@ -1,15 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
-import { GenericHtmlAdapter } from "./generic";
+import { ChristchurchH3Adapter, parseHareCell, parseVenueLines } from "./christchurch-h3";
 import type { GenericHtmlConfig } from "./generic";
 import type { Source } from "@/generated/prisma/client";
 
-// CHH3 (christchurch-h3) routes to the config-driven GenericHtmlAdapter — no
-// bespoke adapter. This test pins the "Receding Hareline" homepage <table>
-// shape (#1533) so a future markup change surfaces as a failing test rather
-// than silent data loss. The clock is frozen because the source dates are
-// year-less (DD/MM) and resolve relative to "now" — without a fixed clock the
-// fixture would age out of the window and the suite would go red on a date.
+// Pins the "Receding Hareline" homepage <table> (#1533) and the paragraph that
+// announces the next run (#4146). The clock is frozen because the source dates
+// are year-less and resolve relative to "now".
 
 vi.mock("../utils", async () => {
   const actual = await vi.importActual("../utils");
@@ -22,8 +19,7 @@ const mockFetchHTMLPage = vi.mocked(fetchHTMLPage);
 // Verbatim from christchurchhash.net.nz/ (the only <table> on the page). The
 // header row, the two "Hare Needed" placeholder hares, and the "Winter Camp"
 // / "TBA" placeholder addresses are all real source shapes the config must
-// handle. The current-run free-text <p> block above this table is
-// deliberately NOT scraped (free-text parse would be flaky — see #1533).
+// handle.
 const RECEDING_HARELINE_HTML = `
 <html><body>
 <p><strong>Receding Hareline (Upcumming Runs)</strong></p>
@@ -66,19 +62,19 @@ const source = {
   config: CHH3_CONFIG,
 } as unknown as Source;
 
-function mockPage() {
-  const $ = cheerio.load(RECEDING_HARELINE_HTML);
+function mockPage(html = RECEDING_HARELINE_HTML) {
+  const $ = cheerio.load(html);
   mockFetchHTMLPage.mockResolvedValue({
     ok: true,
-    html: RECEDING_HARELINE_HTML,
+    html,
     $,
     structureHash: "chh3hash",
     fetchDurationMs: 10,
   });
 }
 
-describe("CHH3 receding hareline (GenericHtmlAdapter)", () => {
-  const adapter = new GenericHtmlAdapter();
+describe("CHH3 receding hareline", () => {
+  const adapter = new ChristchurchH3Adapter();
 
   // Freeze the clock inside the hareline's active window so the year-less
   // DD/MM rows resolve to deterministic 2026 dates.
@@ -150,5 +146,105 @@ describe("CHH3 receding hareline (GenericHtmlAdapter)", () => {
     mockPage();
     const result = await adapter.fetch(source);
     expect(result.events).toHaveLength(0);
+  });
+});
+
+/** The homepage in December 2026: the next run in a paragraph, the one after it in the table. */
+const nextRunPage = (nextRun: string, rows: string) => `
+<html><body>
+<p>We are a mixed hash and run every Monday at 6.30pm from different locations around the city.</p>
+<p><strong><span>Run Number: <span>2667</span><br />${nextRun}</p>
+<p><strong>Please Bring: </strong><br /><em>&#8211; A pannikin </em></p>
+<figure class="wp-block-table alignleft"><table><tbody>
+<tr><td><strong>Run #</strong></td><td><strong>Date:</strong></td><td><strong>Hare:</strong></td><td><strong>Address:</strong></td></tr>
+${rows}
+</tbody></table></figure>
+</body></html>`;
+
+const NEXT_RUN = `Date:</span> <span>28th December<br /><span>Time:</span> 3 p.m.<br /><span>Hare:</span></span> <span>007</span></strong><br /><strong><span>Location:</span> 89 Loburn Kowai Rd</strong>`;
+const JANUARY_ROW = `<tr><td>GC</td><td>5/1</td><td>Dogs Bollocks</td><td>Carpark on the corner of Breezes Rd and Avondale Rd<br>On on at 4 Example Place</td></tr>`;
+
+describe("CHH3 next run", () => {
+  const adapter = new ChristchurchH3Adapter();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T12:00:00Z"));
+    mockFetchHTMLPage.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("adds the announced run, with its own start time, to the table's (#4146)", async () => {
+    mockPage(nextRunPage(NEXT_RUN, JANUARY_ROW));
+    const result = await adapter.fetch(source, { days: 365 });
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(2);
+    expect(result.events.find((e) => e.date === "2026-12-28")).toMatchObject({
+      runNumber: 2667,
+      startTime: "15:00",
+      hares: "007",
+      location: "89 Loburn Kowai Rd",
+    });
+    expect(result.events.find((e) => e.date === "2027-01-05")).toMatchObject({
+      startTime: "18:30",
+      hares: "Dogs Bollocks",
+      location: "Carpark on the corner of Breezes Rd and Avondale Rd",
+      onAfter: "4 Example Place",
+    });
+  });
+
+  it("lists a run that is in both places once, with the paragraph's details", async () => {
+    const row = `<tr><td>2667</td><td>28/12</td><td>007<br>3pm start</td><td>TBA</td></tr>`;
+    mockPage(nextRunPage(NEXT_RUN, row));
+    const result = await adapter.fetch(source, { days: 365 });
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({ runNumber: 2667, startTime: "15:00", location: "89 Loburn Kowai Rd" });
+  });
+
+  it("drops an announcement that is still up long after the run", async () => {
+    vi.setSystemTime(new Date("2027-02-01T12:00:00Z"));
+    mockPage(nextRunPage(NEXT_RUN, ""));
+    const result = await adapter.fetch(source, { days: 365 });
+    expect(result.events).toEqual([]);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("reports an announced run whose date it can't read", async () => {
+    mockPage(nextRunPage("Date:</span> see below</strong>", JANUARY_ROW));
+    const result = await adapter.fetch(source, { days: 365 });
+    expect(result.errors).toEqual([expect.stringContaining("2667")]);
+    expect(result.events).toHaveLength(1);
+  });
+
+  it("keeps an occasion typed as the hare out of the hares (#3438)", async () => {
+    mockPage(nextRunPage(NEXT_RUN, `<tr><td>2669</td><td>9/1</td><td>Beach Run</td><td>The Old Pier Hotel</td></tr>`));
+    const result = await adapter.fetch(source, { days: 365 });
+    expect(result.events.find((e) => e.runNumber === 2669)).toMatchObject({
+      hares: null,
+      title: "Beach Run",
+      location: "The Old Pier Hotel",
+    });
+  });
+});
+
+describe("parseHareCell", () => {
+  it.each([
+    ["007 3pm start", { hares: "007", startTime: "15:00" }],
+    ["Christmas Run", { hares: null, title: "Christmas Run" }],
+    ["Lone Ranger/GNK", { hares: "Lone Ranger/GNK" }],
+    ["Cut & Run", { hares: "Cut & Run" }],
+    ["Hare Needed", {}],
+    ["TBA", {}],
+  ])("%s", (cell, expected) => {
+    expect(parseHareCell(cell)).toEqual(expected);
+  });
+});
+
+describe("parseVenueLines", () => {
+  it("joins the lines of a venue and has no on-after when none is named", () => {
+    expect(parseVenueLines(["The Old Pier Hotel", "Main Rd"])).toEqual({ location: "The Old Pier Hotel, Main Rd" });
   });
 });

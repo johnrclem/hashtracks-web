@@ -49,6 +49,9 @@ const NAMED_ROUTE_OVER_GENERIC_CONFIG: Readonly<Record<string, string>> = {
   // The custom GlasgowH3Adapter (8faf27fa) replaced the original GenericHtml
   // config; the leftover selectors in the seed row are ignored.
   "Glasgow H3 Hareline": "GlasgowH3Adapter",
+  // ChristchurchH3Adapter reads the table with this config and adds the next run,
+  // which the page announces in a paragraph of its own.
+  "Christchurch H3 Website Hareline": "ChristchurchH3Adapter",
 };
 
 /**
@@ -98,6 +101,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   CapeFearH3Adapter: ["Cape Fear H3 Website"],
   CvilleH3Adapter: ["cHARLOTtesville H3 Website"],
   CapitalH3Adapter: ["Capital H3 Website"],
+  ChristchurchH3Adapter: ["Christchurch H3 Website Hareline"],
   CebuHashAdapter: ["Cebu H3 Upcoming Events Widget"],
   Ch4DkAdapter: ["Copenhagen Howling H3 Runsheet"],
   Ch3DkAdapter: ["Copenhagen H3 Runlist"],
