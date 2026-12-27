@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import type { EventStatus, SourceType } from "@/generated/prisma/client";
 import type { RawEventData, MergeResult } from "@/adapters/types";
-import { parseUtcNoonDate } from "@/lib/date";
+import { parseUtcNoonDate, toIsoDateString } from "@/lib/date";
 import { regionTimezone, getLabelForUrl, stripUrlsFromText, timeToMinutes } from "@/lib/format";
 import { composeUtcStart } from "@/lib/timezone";
 import { isRecordNotFound, isUniqueConstraintViolation } from "@/lib/prisma-errors";
@@ -489,6 +489,9 @@ interface MergeContext {
   /** Events this batch has written through the non-duplicate path. Their
    *  snapshots may be stale, so `refreshExistingEvent` re-reads them. */
   eventsWrittenInBatch: Set<string>;
+  /** Events with an unlisted earlier version of their one listed row
+   *  (`findReturnedRow`), by event id. Read the first time an unchanged upcoming row turns up. */
+  withdrawnVersions?: Map<string, { event: EventRow; versions: RawEventData[] }>;
   /** Per-kennel event-cache + write buffers driving the #1287 batching
    *  (one `event.findMany` per kennel touched, one `kennel.updateMany` per
    *  kennel after the loop). Lazily populated by `ensureKennelEventCache`;
@@ -553,6 +556,8 @@ interface EventBatchState {
   rowsByRun: Map<string, RawEventData[]>;
   /** The batch's rows with a page of their own, and their fingerprints, by `entryDayKey` (`otherRunsOn`). */
   entriesByDay: EntriesByDay;
+  /** How many rows the batch has for a kennel's day, by `entryDayKey`. */
+  rowCountByDay: Map<string, number>;
 }
 
 type EntriesByDay = Map<string, Map<RawEventData, string>>;
@@ -1002,6 +1007,146 @@ async function handleDuplicateFingerprint(
   return existing.eventId;
 }
 
+const mapStated = <T, R>(value: T | undefined, clean: (value: T) => R) => (value === undefined ? undefined : clean(value));
+
+/**
+ * What a row states about its run, as merge would store it, and what the event shows for it.
+ * `undefined` means the row makes no claim, which includes one merge would not act on.
+ */
+const VERSION_FIELDS: ReadonlyArray<{
+  stated: (row: RawEventData, kennel: KennelCacheEntry) => unknown;
+  shown: (event: EventRow) => unknown;
+}> = [
+  { stated: (row) => row.date, shown: (event) => toIsoDateString(event.date) },
+  {
+    stated: (row, kennel) => {
+      const title = sanitizeTitle(row.title);
+      return title && !isReplaceableDefaultTitle(title, kennel) ? title : undefined;
+    },
+    shown: (event) => event.title,
+  },
+  { stated: (row) => row.runNumber, shown: (event) => event.runNumber },
+  { stated: (row) => row.description, shown: (event) => event.description },
+  { stated: (row) => row.eventLabel, shown: (event) => event.eventLabel },
+  { stated: (row) => mapStated(row.hares, sanitizeHares), shown: (event) => event.haresText },
+  {
+    // A non-English venue is stored as the geocoder's address, so the texts never match.
+    stated: (row) => (row.location && NON_ENGLISH_GEO_RE.test(row.location) ? undefined : mapStated(row.location, sanitizeLocation)),
+    shown: (event) => event.locationName,
+  },
+  { stated: (row) => row.locationStreet, shown: (event) => event.locationStreet },
+  { stated: (row) => mapStated(row.locationUrl, sanitizeLocationUrl), shown: (event) => event.locationAddress },
+  { stated: (row) => row.startTime, shown: (event) => event.startTime },
+  {
+    stated: (row) => (isImplausibleEndTime(row.startTime, row.endTime, row) ? undefined : row.endTime),
+    shown: (event) => event.endTime,
+  },
+  { stated: (row) => row.cost, shown: (event) => event.cost },
+  { stated: (row) => row.trailLengthText, shown: (event) => event.trailLengthText },
+  { stated: (row) => row.difficulty, shown: (event) => event.difficulty },
+  { stated: (row) => row.trailType, shown: (event) => event.trailType },
+  { stated: (row) => row.dogFriendly, shown: (event) => event.dogFriendly },
+  { stated: (row) => row.prelube, shown: (event) => event.prelube },
+  { stated: (row) => row.onAfter, shown: (event) => event.onAfter },
+];
+
+/** Whether two values read the same: missing and empty are alike, and surrounding space doesn't count. */
+export const isSameValue = (a: unknown, b: unknown): boolean => String(a ?? "").trim() === String(b ?? "").trim();
+
+/**
+ * What the other enabled sources say about an event: the last version of each page's row. An older version
+ * is one the source has replaced. A STATIC_SCHEDULE only projects its usual details, so it doesn't count.
+ */
+async function currentRowsOfOtherSources(eventId: string, ctx: MergeContext): Promise<RawEventData[]> {
+  const raws = await prisma.rawEvent.findMany({
+    where: { eventId, sourceId: { not: ctx.sourceId }, source: { enabled: true, type: { not: "STATIC_SCHEDULE" } } },
+    select: { sourceId: true, rawData: true },
+    orderBy: { scrapedAt: "asc" },
+  });
+  const byPage = new Map<string, RawEventData>();
+  for (const { sourceId, rawData } of raws) {
+    const row = rawData as unknown as RawEventData;
+    byPage.set(`${sourceId}|${row.sourceUrl ?? ""}`, row);
+  }
+  return [...byPage.values()];
+}
+
+/** A run can go back to an upcoming date after its other date has passed, so look at recent events too. */
+const RETURNED_ROW_LOOKBACK_MS = 60 * 86_400_000;
+
+/**
+ * The source's recent and upcoming events that its batch lists in one row, with the versions of that
+ * row (same page) it no longer lists.
+ */
+async function loadWithdrawnVersions(ctx: MergeContext): Promise<NonNullable<MergeContext["withdrawnVersions"]>> {
+  const events = await prisma.event.findMany({
+    where: {
+      date: { gte: new Date(Date.now() - RETURNED_ROW_LOOKBACK_MS) },
+      isManualEntry: false,
+      adminCancelledAt: null,
+      trustLevel: { lte: ctx.trustLevel },
+      rawEvents: { some: { sourceId: ctx.sourceId } },
+    },
+    select: {
+      ...EVENT_CACHE_SELECT,
+      rawEvents: { where: { sourceId: ctx.sourceId }, select: { fingerprint: true, rawData: true } },
+    },
+  });
+  const byEvent: NonNullable<MergeContext["withdrawnVersions"]> = new Map();
+  for (const { rawEvents, ...event } of events) {
+    const listed = rawEvents.filter((raw) => ctx.existingByFingerprint.has(raw.fingerprint));
+    if (listed.length !== 1) continue;
+    const page = (raw: { rawData: unknown }) => (raw.rawData as RawEventData).sourceUrl ?? null;
+    const versions = rawEvents
+      .filter((raw) => raw !== listed[0] && page(raw) === page(listed[0]))
+      .map((raw) => raw.rawData as unknown as RawEventData);
+    if (versions.length > 0) byEvent.set(event.id, { event, versions });
+  }
+  return byEvent;
+}
+
+/**
+ * The stored RawEvent of an unchanged row that has to be merged again, or null.
+ *
+ * A source can go back to an earlier version of a row: A, then B, then A. A's fingerprint is
+ * stored, so merge used to skip it and the event went on showing B (#3797, #3902, #4050, #4109).
+ * If B had another date, reconcile then hid a run the source lists.
+ *
+ * It looks at what the event shows, not at which version came last: a value the row now states
+ * otherwise, which only a version the source no longer lists gives. Once merged the event shows
+ * the row's own value, so the next scrape finds nothing to do, and a value another source
+ * also gives is left alone. A field the row leaves out is no claim, as everywhere in merge.
+ */
+async function findReturnedRow(
+  event: RawEventData,
+  fingerprint: string,
+  ctx: MergeContext,
+): Promise<ExistingRawEventEntry | null> {
+  const stored = ctx.existingByFingerprint.get(fingerprint);
+  if (!stored?.processed || !stored.eventId || event.calledOff) return null;
+  if (event.date < toIsoDateString(new Date())) return null;
+  // Two rows that day may be two runs on one event; an event this batch wrote waits for the next scrape.
+  if (ctx.eventBatch.rowCountByDay.get(entryDayKey(event)) !== 1 || ctx.eventsWrittenInBatch.has(stored.eventId)) return null;
+
+  ctx.withdrawnVersions ??= await loadWithdrawnVersions(ctx);
+  const withdrawn = ctx.withdrawnVersions.get(stored.eventId);
+  if (!withdrawn) return null;
+  const kennel = await resolveKennelData(withdrawn.event.kennelId, ctx);
+  const stale = VERSION_FIELDS.flatMap(({ stated, shown }) => {
+    const now = stated(event, kennel);
+    const value = shown(withdrawn.event);
+    if (now === undefined || value == null || value === "" || isSameValue(now, value)) return [];
+    const says = (row: RawEventData) => isSameValue(stated(row, kennel), value);
+    return withdrawn.versions.some(says) ? [says] : [];
+  });
+  if (stale.length === 0) return null;
+
+  const others = await currentRowsOfOtherSources(stored.eventId, ctx);
+  if (stale.every((says) => others.some(says))) return null;
+  console.info(`[merge] source ${ctx.sourceId} went back to an earlier version of event ${stored.eventId}`);
+  return stored;
+}
+
 /**
  * Resolve kennel tag and apply source-kennel guard.
  * Returns the kennelId if resolution succeeds and the kennel is linked,
@@ -1336,6 +1481,35 @@ function normalizeAddr(s: string): string {
   return normalized.replaceAll(/[.\s]+/g, " ").trim();
 }
 
+/** A venue text that says the place isn't settled: "Memphis, TN (TBD)", "TBD, but definitely TTC accessible". */
+const OPEN_VENUE_RE = /(?<![\p{L}\p{N}])(?:tb[acd]|t\.b\.[acd]|to be (?:announced|confirmed|decided|determined))(?![\p{L}\p{N}])/iu;
+
+/**
+ * Wider than the adapters' `isVenueUndecided`, which decides whether the text is stored at all. Such a
+ * text is still worth showing, but any other source's settled venue is better (#4039, #4132).
+ */
+const isOpenVenue = (location: string | null | undefined): boolean => !!location && OPEN_VENUE_RE.test(location);
+
+/** Every column that belongs to the venue. A venue is replaced whole, so its name, pin and city agree. */
+const NO_VENUE = {
+  locationName: null, locationStreet: null, locationAddress: null,
+  locationCity: null, latitude: null, longitude: null,
+} as const;
+
+const isWordChar = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
+
+/**
+ * Whether `whole` says `part` again, from the start of a word: "bismarckplatz" repeats "bismarckpl",
+ * but "there and every where" doesn't repeat "here" (#4016). A part of up to three characters
+ * ("wa", "9") has to be a whole word, or "Wisconsin Dells, WI" would lose its state.
+ */
+function repeatsAddressPart(whole: string, part: string): boolean {
+  for (let at = whole.indexOf(part); at !== -1; at = whole.indexOf(part, at + 1)) {
+    if (!isWordChar(whole[at - 1]) && (part.length > 3 || !isWordChar(whole[at + part.length]))) return true;
+  }
+  return false;
+}
+
 /**
  * Deduplicate abbreviated address prefixes in Google Calendar locations.
  * E.g., "North San Miguel Road & Barcelona Place, N San Miguel Rd & Barcelona Pl, Walnut, CA"
@@ -1346,7 +1520,7 @@ function deduplicateAddressPrefix(location: string): string {
   if (parts.length < 3) return location;
   const norm0 = normalizeAddr(parts[0]);
   const norm1 = normalizeAddr(parts[1]);
-  if (norm0 && norm1 && (norm0 === norm1 || norm0.includes(norm1) || norm1.includes(norm0))) {
+  if (norm0 && norm1 && (repeatsAddressPart(norm0, norm1) || repeatsAddressPart(norm1, norm0))) {
     const keepFirst = parts[0].length >= parts[1].length;
     return keepFirst
       ? [parts[0], ...parts.slice(2)].join(", ")
@@ -1381,6 +1555,41 @@ function unwrapLocationLinks(location: string): string {
     // loses its coords once the trailing " (" is gone, and then leaves another.
     .replace(DANGLING_PAREN_RE, "")
     .trim();
+}
+
+const DANGLING_TAIL_CHARS = new Set(" \t\n\r\u00A0\u200E,:;=|/@&(<-–—");
+/** Labels in front of a link or coordinates. A longer label comes before one it ends with. */
+const DANGLING_LABELS = [
+  "gps coordinates", "gps coords", "gps cords", "gps", "coordinates", "coords",
+  "google maps", "google map", "map link", "map", "link", "what3words", "w3w",
+];
+/** What is left of a venue that was only a label: "Location:", "Start location:", "TRAIL:". */
+const LABEL_ONLY_RE = /^(?:(?:start|updated|new|run|meeting)[ -])?(?:location|address|venue|where|trail|start|bring)$/i;
+
+/**
+ * Drop the punctuation and the label a removed link or removed coordinates leave at the end:
+ * "Memorial Park -" (#4100), "Bahnhof Steinwenden GPS:". A label counts only with its colon,
+ * so "The Link" stays. Returns "" when nothing but a label was there.
+ */
+function trimDanglingTail(location: string): string {
+  let text = location;
+  for (;;) {
+    let end = text.length;
+    let labelled = false;
+    while (end > 0 && DANGLING_TAIL_CHARS.has(text[end - 1])) {
+      end--;
+      if (text[end] === ":" || text[end] === "=") labelled = true;
+    }
+    text = text.slice(0, end);
+    if (labelled && LABEL_ONLY_RE.test(text)) return "";
+    const lower = text.toLowerCase();
+    const label = labelled
+      ? DANGLING_LABELS.find((l) => lower.endsWith(l) && !isWordChar(text.at(-l.length - 1)))
+      : undefined;
+    // sanitizeLocation has already taken a closing period; this one was in front of the tail.
+    if (!label) return text !== location && text.endsWith(".") ? text.slice(0, -1) : text;
+    text = text.slice(0, -label.length);
+  }
 }
 
 /**
@@ -1429,9 +1638,9 @@ export function sanitizeLocation(location: string | null | undefined): string | 
   // geocodable (#829). Applied after prefix strip so "Maps, Inquire..." hits too.
   if (LOCATION_EMAIL_CTA_RE.test(stripped)) return null;
   // Clean up embedded URLs, double commas, extra whitespace, normalize state abbrev
-  let cleaned = stripUrlsFromText(stripped)
+  let cleaned = trimDanglingTail(stripUrlsFromText(stripped))
     .replace(/,\s*,/g, ",")
-    .replace(/^,+|,+$/g, "")
+    .replace(/^,+/, "")
     .trim()
     .replace(/,\s*([a-z]{2})$/i, (_, st: string) => `, ${st.toUpperCase()}`);
   if (!cleaned || isPlaceholder(cleaned) || isLocationPlaceholder(cleaned)) return null;
@@ -2536,6 +2745,7 @@ async function upsertCanonicalEvent(
     // sources, and a repeating calendar entry with nothing about this run (#3782),
     // get the null-field enrichment path in the else branch.
     if (!fillsOnly) {
+      if (await reopensNamedVenue(event, existingEvent, ctx)) event = withoutVenue(event);
       // A changed venue drops the cached pin like `dropCachedCoords`: geocode the
       // new venue, and clear the old pin + city if the new one doesn't resolve.
       const venueChanged = venueTextChanged(event, existingEvent);
@@ -2745,7 +2955,11 @@ async function upsertCanonicalEvent(
     // The only dateUtc write here is the recompose when this branch fills a
     // missing startTime (#1654, below); the event keeps its date.
     else {
-      const enrichData: Record<string, unknown> = {};
+      // A settled venue replaces one that is still open, name, pin and city together.
+      const settlesVenue = ctx.trustLevel < existingEvent.trustLevel && ctx.sourceType !== "STATIC_SCHEDULE"
+        && isOpenVenue(existingEvent.locationName) && !!sanitizeLocation(event.location) && !isOpenVenue(event.location);
+      const storedVenue = settlesVenue ? NO_VENUE : existingEvent;
+      const enrichData: Record<string, unknown> = settlesVenue ? { ...NO_VENUE } : {};
       if (!existingEvent.description && event.description) {
         enrichData.description = event.description;
       }
@@ -2789,14 +3003,14 @@ async function upsertCanonicalEvent(
         const sanitized = sanitizeHares(event.hares);
         if (sanitized) enrichData.haresText = sanitized;
       }
-      if (!existingEvent.locationName && event.location) {
+      if (!storedVenue.locationName && event.location) {
         const sanitized = sanitizeLocation(event.location);
         if (sanitized) enrichData.locationName = sanitized;
       }
       // #1579 — locationStreet enriches independently (sources like OKissMe
       // split venue from street across separate columns; an address-only
       // secondary source must be able to backfill the street).
-      if (!existingEvent.locationStreet && event.locationStreet) {
+      if (!storedVenue.locationStreet && event.locationStreet) {
         enrichData.locationStreet = event.locationStreet;
       }
       // Coords + map URL enrich like locationName: a lower-trust source can carry
@@ -2818,19 +3032,19 @@ async function upsertCanonicalEvent(
       const streetConflict =
         !event.location &&
         !!event.locationStreet &&
-        existingEvent.locationStreet != null &&
-        addrKey(event.locationStreet) !== addrKey(existingEvent.locationStreet);
+        storedVenue.locationStreet != null &&
+        addrKey(event.locationStreet) !== addrKey(storedVenue.locationStreet);
       const venueCompatible =
         !streetConflict &&
-        (existingEvent.locationName == null ||
-          (event.location != null && sanitizeLocation(event.location) === existingEvent.locationName));
+        (storedVenue.locationName == null ||
+          (event.location != null && sanitizeLocation(event.location) === storedVenue.locationName));
       // Only resolve when the canonical lacks coords AND this source carries a
       // coord signal (direct lat/lng, a maps URL, or a venue to geocode) — skip
       // the otherwise no-op async call. `existingCoords` is omitted: the null
       // guard means there's nothing cached to preserve.
       const eventHasCoordSignal =
         event.latitude != null || event.longitude != null || !!event.locationUrl || hasGeocodableVenue(event);
-      if (venueCompatible && existingEvent.latitude == null && existingEvent.longitude == null && eventHasCoordSignal) {
+      if (venueCompatible && storedVenue.latitude == null && storedVenue.longitude == null && eventHasCoordSignal) {
         const coords = await resolveCoords(
           event,
           undefined,
@@ -2843,9 +3057,9 @@ async function upsertCanonicalEvent(
           enrichData.longitude = coords.longitude;
           // Reverse-geocode the city to match the full-update path: skip for
           // canonical-location source types, and only when not already set.
-          if (!shouldSkipReverseGeocode(ctx.sourceType) && !existingEvent.locationCity) {
+          if (!shouldSkipReverseGeocode(ctx.sourceType) && !storedVenue.locationCity) {
             const city = suppressRedundantCity(
-              (enrichData.locationName as string | null | undefined) ?? existingEvent.locationName,
+              (enrichData.locationName as string | null | undefined) ?? storedVenue.locationName,
               await reverseGeocode(coords.latitude, coords.longitude, ctx.geocodeCache),
             );
             if (city) enrichData.locationCity = city;
@@ -2855,7 +3069,7 @@ async function upsertCanonicalEvent(
       // Map URL backfill — independent of coords (a source may carry a maps link
       // the canonical lacks even when coords don't resolve), but same venue gate:
       // the URL is effectively the pin too, so don't attach a mismatched one.
-      if (venueCompatible && !existingEvent.locationAddress && event.locationUrl) {
+      if (venueCompatible && !storedVenue.locationAddress && event.locationUrl) {
         enrichData.locationAddress = sanitizeLocationUrl(event.locationUrl);
       }
       if (!existingEvent.startTime && event.startTime) {
@@ -3074,6 +3288,27 @@ async function upsertCanonicalEvent(
   }
 
   return targetEventId;
+}
+
+/** The row without its venue, so merge keeps the one stored. */
+function withoutVenue(event: RawEventData): RawEventData {
+  return {
+    ...event,
+    location: undefined, locationStreet: undefined, locationUrl: undefined,
+    latitude: undefined, longitude: undefined, dropCachedCoords: undefined,
+  };
+}
+
+/**
+ * True when the row says its venue is still open while the event shows one that another source
+ * names. Without this, each edit of the more trusted "TBD" page would take the venue away again,
+ * and the other source's unchanged row is skipped, so it would not come back.
+ */
+async function reopensNamedVenue(event: RawEventData, existing: EventRow, ctx: MergeContext): Promise<boolean> {
+  const venue = existing.locationName;
+  if (!isOpenVenue(event.location) || !venue || isOpenVenue(venue)) return false;
+  const others = await currentRowsOfOtherSources(existing.id, ctx);
+  return others.some((row) => sanitizeLocation(row.location) === venue);
 }
 
 /**
@@ -3430,6 +3665,16 @@ async function processNewRawEvent(
     }
   }
 
+  return mergeStoredRow(event, fingerprint, rawEvent.id, ctx);
+}
+
+/** Merge a row whose RawEvent is stored into its canonical Event. Returns the Event's id, or null if blocked. */
+async function mergeStoredRow(
+  event: RawEventData,
+  fingerprint: string,
+  rawEventId: string,
+  ctx: MergeContext,
+): Promise<string | null> {
   const kennelId = await resolveAndGuardKennel(event, ctx);
   if (!kennelId) return null;
 
@@ -3437,7 +3682,7 @@ async function processNewRawEvent(
   // Must happen AFTER kennel resolution so we have access to shortName/fullName.
   applyKennelTitle(event, await resolveKennelData(kennelId, ctx));
 
-  const targetEventId = await upsertCanonicalEvent(event, kennelId, rawEvent.id, ctx);
+  const targetEventId = await upsertCanonicalEvent(event, kennelId, rawEventId, ctx);
   // Mirror DB state into the dedup map *immediately* after upsertCanonicalEvent
   // marks the RawEvent processed. If a later side-effect (queueEventLinks, the
   // kennel cache update) throws, the per-event try/catch records the error but
@@ -3445,7 +3690,7 @@ async function processNewRawEvent(
   // means a later in-batch duplicate still takes the existing-Event branch
   // instead of being re-processed as new.
   ctx.existingByFingerprint.set(fingerprint, {
-    id: rawEvent.id,
+    id: rawEventId,
     fingerprint,
     processed: true,
     eventId: targetEventId,
@@ -4226,6 +4471,7 @@ async function processBackfillBatch(
     sourceUrlCounts: new Map(),
     rowsByRun: new Map(),
     entriesByDay: new Map(),
+    rowCountByDay: new Map(),
     archive: await loadArchiveGuard(true, linkedKennelIds, batchDates),
     createOnly: true,
     result,
@@ -4338,6 +4584,12 @@ function groupEntriesByDay(
   return byDay;
 }
 
+function countRowsByDay(events: RawEventData[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const event of events) counts.set(entryDayKey(event), (counts.get(entryDayKey(event)) ?? 0) + 1);
+  return counts;
+}
+
 function createMergeContext(args: {
   sourceId: string;
   trustLevel: number;
@@ -4348,6 +4600,7 @@ function createMergeContext(args: {
   sourceUrlCounts: Map<string, number>;
   rowsByRun: Map<string, RawEventData[]>;
   entriesByDay: EntriesByDay;
+  rowCountByDay: Map<string, number>;
   archive: ArchiveGuard;
   createOnly: boolean;
   result: MergeResult;
@@ -4375,6 +4628,7 @@ function createMergeContext(args: {
       sourceUrlCounts: args.sourceUrlCounts,
       rowsByRun: args.rowsByRun,
       entriesByDay: args.entriesByDay,
+      rowCountByDay: args.rowCountByDay,
     },
     archive: args.archive,
     createOnly: args.createOnly,
@@ -4481,6 +4735,7 @@ export async function processRawEvents(
     sourceUrlCounts,
     rowsByRun: groupRowsByRun(events.filter((e) => fingerprintByEvent.has(e))),
     entriesByDay: groupEntriesByDay(fingerprintByEvent, sourceUrlCounts),
+    rowCountByDay: countRowsByDay(events),
     archive: await loadArchiveGuard(source?.archiveOnly ?? false, linkedKennelIds, batchDates),
     createOnly: false,
     result,
@@ -4517,7 +4772,8 @@ export async function processRawEvents(
         continue;
       }
 
-      const dupResult = await handleDuplicateFingerprint(event, fingerprint, ctx);
+      const returned = await findReturnedRow(event, fingerprint, ctx);
+      const dupResult = returned ? false : await handleDuplicateFingerprint(event, fingerprint, ctx);
       if (dupResult !== false) {
         if (dupResult) {
           queueEventLinks(dupResult, event.externalLinks, ctx);
@@ -4530,7 +4786,9 @@ export async function processRawEvents(
         continue;
       }
 
-      const targetEventId = await processNewRawEvent(event, fingerprint, sourceId, ctx);
+      const targetEventId = returned
+        ? await mergeStoredRow(event, fingerprint, returned.id, ctx)
+        : await processNewRawEvent(event, fingerprint, sourceId, ctx);
       if (targetEventId) {
         ctx.eventsWrittenInBatch.add(targetEventId);
         addSeriesMember(seriesGroups, event, targetEventId);

@@ -12,6 +12,7 @@ import {
   getKennelPageTab,
   KENNEL_PAGE_EVENTS_PAGE_SIZE,
   kennelPageEventWhere,
+  latestRunNumber,
   type KennelPageIndexRow,
 } from "./kennel-page-events";
 import { HIDE_STOPPED_SCHEDULE_RUNS } from "./event-filters";
@@ -44,6 +45,7 @@ describe("countKennelPageEvents", () => {
 const noon = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const row = (id: string, iso: string, extra: Partial<KennelPageIndexRow> = {}): KennelPageIndexRow => ({
   id,
+  kennelId: "k1",
   date: noon(iso),
   endDate: null,
   parentEventId: null,
@@ -52,6 +54,26 @@ const row = (id: string, iso: string, extra: Partial<KennelPageIndexRow> = {}): 
   latitude: null,
   longitude: null,
   ...extra,
+});
+
+describe("latestRunNumber", () => {
+  const past = (...rows: Partial<KennelPageIndexRow>[]) => ({ past: rows.map((over, i) => row(`e${i}`, "2026-11-01", over)) });
+
+  it("leaves out the host's number on a co-hosted run (#4138)", () => {
+    // DCFMH3 numbers none of its runs; White House H3's #2229 is on its page as a co-host.
+    expect(latestRunNumber(past({ kennelId: "wh4", runNumber: 2229 }, {}), "k1")).toBeNull();
+    expect(latestRunNumber(past({ kennelId: "host", runNumber: 247 }, { runNumber: 74 }), "k1")).toBe(74);
+  });
+
+  it("takes the highest recent number, so a side series can't stand in for the main one (#2184)", () => {
+    expect(latestRunNumber(past({ runNumber: 46 }, { runNumber: 802 }), "k1")).toBe(802);
+  });
+
+  it("looks at the kennel's own last 12 runs", () => {
+    const quiet = Array.from({ length: 12 }, () => ({}));
+    expect(latestRunNumber(past(...quiet, { runNumber: 9 }), "k1")).toBeNull();
+    expect(latestRunNumber(past(...quiet.map(() => ({ kennelId: "host" })), { runNumber: 9 }), "k1")).toBe(9);
+  });
 });
 
 describe("buildKennelPageEventIndex", () => {

@@ -1078,6 +1078,11 @@ function trailingParenContent(s: string): string | null {
   return open === -1 ? null : s.slice(open + 1, -1);
 }
 
+/** More words than this before the "#?" are a name, not a kennel: "Return To Gender might or might not hare H6#?" (#4016). */
+const MAX_KENNEL_NAME_WORDS = 5;
+/** Words any kennel's title can have, so they don't count: "Colorado Springs Hash House Harriers Run #TBD". */
+const COMMON_KENNEL_WORDS = new Set(["hash", "house", "harriers", "harriettes", "h3", "run", "trail"]);
+
 /**
  * True when a title is a pure placeholder shell: it carries a placeholder run
  * marker ("#?", "#TBD") AND its theme (the trailing parenthetical, else whatever
@@ -1105,7 +1110,10 @@ export function isThemelessPlaceholderTitle(title: string): boolean {
   let theme: string;
   if (paren === null) {
     const hashIdx = trimmed.lastIndexOf("#");
-    const afterHash = hashIdx === -1 ? trimmed : trimmed.slice(hashIdx + 1);
+    const beforeHash = trimmed.slice(0, Math.max(hashIdx, 0)).trim();
+    const nameWords = beforeHash.split(/\s+/).filter((word) => !COMMON_KENNEL_WORDS.has(word.toLowerCase()));
+    if (nameWords.length > MAX_KENNEL_NAME_WORDS) return false;
+    const afterHash = trimmed.slice(hashIdx + 1);
     theme = afterHash.replace(LEADING_PLACEHOLDER_TOKEN_RE, "");
   } else {
     theme = paren;

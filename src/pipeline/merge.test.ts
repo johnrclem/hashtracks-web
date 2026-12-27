@@ -4360,6 +4360,40 @@ describe("resolveUpdatedTitle", () => {
 // ── sanitizeLocation ──
 
 describe("sanitizeLocation", () => {
+  it.each([
+    ["Memorial Park - Picnic Lane - https://maps.app.goo.gl/d73XCCKkK4H9KTuTA", "Memorial Park - Picnic Lane"], // #4100
+    ["Laurelwood Park - ", "Laurelwood Park"], // #4111
+    ["Back parking lot of cubberly community center : 37.416526, -122.108345", "Back parking lot of cubberly community center"], // #4112
+    ["Inman Park, 299 Leupp Lane, Somerset, NJ 08873\nGPS: 40.5123, -74.5123", "Inman Park, 299 Leupp Lane, Somerset, NJ 08873"],
+    ["Bahnhof Steinwenden GPS: 49.454321, 7.531234", "Bahnhof Steinwenden"],
+    ["Parkplatz, Kaiserslautern Link : https://maps.app.goo.gl/x", "Parkplatz, Kaiserslautern"],
+    ["Hamlin Park- East parking lot (google maps: https://maps.app.goo.gl/x", "Hamlin Park- East parking lot"],
+    ["701 Laurel Street, Menlo Park, CA 94025, USA @", "701 Laurel Street, Menlo Park, CA 94025, USA"],
+    ["Spotts Park;", "Spotts Park"],
+    ["Pony Boy's Pool! 1329 S Rolling Rd, Catonsville, MD 21228|", "Pony Boy's Pool! 1329 S Rolling Rd, Catonsville, MD 21228"],
+  ])("drops what is left dangling after a link or coordinates go: %s", (raw, clean) => {
+    expect(sanitizeLocation(raw)).toBe(clean);
+    expect(sanitizeLocation(clean)).toBe(clean);
+  });
+
+  it.each(["Location:", "Start location: https://maps.app.goo.gl/x", "W3W:", "GPS: 40.5123, -74.5123", "TBD -", "@", "TRAIL:"])(
+    "stores no venue for a label with nothing after it: %s",
+    (raw) => expect(sanitizeLocation(raw)).toBeNull(),
+  );
+
+  it.each(["The Link", "Treasure Map", "Trail Head Cafe", "Co-Op", "Location Cafe", "St. James's Gate (rear)", "Trail"])(
+    "keeps a name that only looks like a label: %s",
+    (name) => expect(sanitizeLocation(name)).toBe(name),
+  );
+
+  it("#4016: drops a repeated address part only where a word starts", () => {
+    expect(sanitizeLocation("Bismarckplatz, Bismarckpl., 70197 Stuttgart, Germany")).toBe("Bismarckplatz, 70197 Stuttgart, Germany");
+    expect(sanitizeLocation("Wisconsin Dells, WI, USA")).toBe("Wisconsin Dells, WI, USA");
+    expect(sanitizeLocation("Here, There and Every Where, Hollywood, FL")).toBe("Here, There and Every Where, Hollywood, FL");
+    expect(sanitizeLocation("North San Miguel Road & Barcelona Place, N San Miguel Rd & Barcelona Pl, Walnut, CA"))
+      .toBe("North San Miguel Road & Barcelona Place, Walnut, CA");
+  });
+
   it("#3124: drops a link in parentheses or markdown, keeping the place", () => {
     expect(sanitizeLocation("Montgomery Park (https://maps.app.goo.gl/KT3Ku8dFiBg54tuc8)")).toBe("Montgomery Park");
     expect(sanitizeLocation("Vessel NOLA, [3835 Iberville St New Orleans, LA](https://maps.google.com/x)"))
@@ -7108,6 +7142,10 @@ describe("isReplaceableDefaultTitle (#2130 / #2145)", () => {
     expect(isReplaceableDefaultTitle("   ", rcKennel)).toBe(true);
     // Themeless placeholder shell (kennel-independent).
     expect(isReplaceableDefaultTitle("PSH3 #? (TBD)", rcKennel)).toBe(true);
+    // #4016: a sentence that ends in the run marker is a name.
+    expect(isReplaceableDefaultTitle("Return To Gender might or might not hare H6#?", rcKennel)).toBe(false);
+    // The words every kennel name has don't make it a sentence.
+    expect(isReplaceableDefaultTitle("Colorado Springs Hash House Harriers Run #TBD", rcKennel)).toBe(true);
     // Synthesized "<Kennel> Trail [#N]" default.
     expect(isReplaceableDefaultTitle("Rain City H3 Trail", rcKennel)).toBe(true);
     expect(isReplaceableDefaultTitle("Rain City H3 Trail #371", rcKennel)).toBe(true);
@@ -8279,5 +8317,151 @@ describe("simulation matches apply on the run's own earlier rows", () => {
       buildRawEvent({ date: SAT, runNumber: 2100, sourceUrl: "https://sheet/x" }),
     ]);
     expect(sim.rows.map((r) => r.outcome === "MATCH" ? r.path : r.outcome)).toEqual(["CREATE", "date-correction"]);
+  });
+});
+
+describe("a source that goes back to an earlier version of a row", () => {
+  // Fort Worth's 24 April entry: "Ft Worth Hash", then "… ZEROS event", then "Ft Worth Hash" again (#3797).
+  const DAY = "2099-04-24";
+  const a = buildRawEvent({ date: DAY, title: "Ft Worth Hash", runNumber: undefined, hares: undefined, sourceUrl: "https://dfw.example/1" });
+  const b: RawEventData = { ...a, title: "ZEROS event" };
+  const showsB = {
+    id: "evt_1", kennelId: "kennel_1", date: new Date(`${DAY}T12:00:00Z`), trustLevel: 5, status: "CONFIRMED", isCanonical: true,
+    title: "ZEROS event", description: a.description, locationName: a.location, startTime: a.startTime, sourceUrl: a.sourceUrl,
+  };
+  type StoredRow = { fingerprint: string; rawData: RawEventData };
+
+  /** The batch lists `row` (stored as `fp_a`); the event has `rows` from this source and `others` from other ones. */
+  function given(over: Record<string, unknown>, rows: StoredRow[], others: RawEventData[] = []) {
+    const event = { ...showsB, ...over };
+    mockFingerprint.mockImplementation((row) => rows.find((r) => r.rawData === row)?.fingerprint ?? "fp_a");
+    vi.mocked(prisma.rawEvent.findMany).mockImplementation((({ where }: { where: { eventId?: string; fingerprint?: { in: string[] } } }) => Promise.resolve(
+      where.eventId ? others.map((rawData) => ({ rawData })) : rows
+        .filter(({ fingerprint }) => where.fingerprint?.in.includes(fingerprint))
+        .map(({ fingerprint }) => ({ id: `raw_${fingerprint}`, fingerprint, processed: true, eventId: "evt_1" })),
+    )) as never);
+    mockEventFindMany.mockImplementation((({ where }: { where: Record<string, unknown> }) =>
+      Promise.resolve(where.rawEvents ? [{ ...event, rawEvents: rows }] : [event])) as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValue(event as never);
+    mockEventUpdate.mockResolvedValue(eventRow("evt_1"));
+  }
+  const versions = (rowA: RawEventData, rowB: RawEventData) => [{ fingerprint: "fp_a", rawData: rowA }, { fingerprint: "fp_b", rawData: rowB }];
+  const titleWrites = () => mockEventUpdate.mock.calls.map(([call]) => (call.data as Record<string, unknown>).title).filter((t) => t !== undefined);
+
+  it("shows the version the source lists again, without a second RawEvent", async () => {
+    given({}, versions(a, b));
+    const result = await processRawEvents("src_1", [a]);
+    expect(result).toMatchObject({ updated: 1, created: 0, skipped: 0 });
+    expect(titleWrites()).toEqual(["Ft Worth Hash"]);
+    expect(mockRawEventCreate).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing once the event shows it", async () => {
+    given({ title: "Ft Worth Hash" }, versions(a, b));
+    expect(await processRawEvents("src_1", [a])).toMatchObject({ updated: 0, skipped: 1 });
+    expect(titleWrites()).toEqual([]);
+  });
+
+  it("clears a value the row now says is empty, but not one it leaves out", async () => {
+    const cleared: RawEventData = { ...a, title: "ZEROS event", cost: null as never, onAfter: undefined };
+    given({ cost: "$5", onAfter: "The pub" }, versions(cleared, { ...b, cost: "$5", onAfter: "The pub" }));
+    await processRawEvents("src_1", [cleared]);
+    expect(mockEventUpdate.mock.calls.some(([call]) => (call.data as Record<string, unknown>).cost === null)).toBe(true);
+
+    const silent = { ...a, title: "ZEROS event" };
+    given({ onAfter: "The pub" }, versions(silent, { ...b, onAfter: "The pub" }));
+    expect(await processRawEvents("src_1", [silent])).toMatchObject({ updated: 0, skipped: 1 });
+  });
+
+  it.each<[string, () => void, RawEventData[]?]>([
+    ["another source gives the value the event shows", () => given({}, versions(a, b), [{ ...b, sourceUrl: "https://other.example" }])],
+    ["no version of the row gave it", () => given({ title: "Set by hand" }, versions(a, b))],
+    ["the other version is another page's", () => given({}, versions(a, { ...b, sourceUrl: "https://dfw.example/2" }))],
+    ["the source still lists both versions", () => given({}, versions(a, b)), [a, b]],
+    ["the row's title is only a default one", () => given({}, versions({ ...a, title: undefined }, b)), [{ ...a, title: undefined }]],
+    ["the row says the run is off", () => given({}, versions(a, b)), [{ ...a, calledOff: true }]],
+  ])("leaves the event alone when %s", async (_, setUp, batch = [a]) => {
+    setUp();
+    await processRawEvents("src_1", batch);
+    expect(titleWrites()).toEqual([]);
+  });
+
+  it("puts a run back on its upcoming date when its other date has passed", async () => {
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    given({ date: new Date(`${lastWeek}T12:00:00Z`), title: a.title }, versions(a, { ...a, date: lastWeek }));
+    mockEventCreate.mockResolvedValue(eventRow("evt_2", { kennelId: "kennel_1" }));
+    const result = await processRawEvents("src_1", [a]);
+    expect(result.skipped).toBe(0);
+    expect(result.created + result.updated).toBe(1);
+  });
+
+  it("asks only for recent events this source may write to, and once per batch", async () => {
+    given({}, versions(a, b));
+    await processRawEvents("src_1", [a, buildRawEvent({ date: "2099-05-01" })]);
+    const asked = mockEventFindMany.mock.calls.filter(([args]) => args?.where?.rawEvents);
+    expect(asked).toHaveLength(1);
+    expect(asked[0][0]?.where).toMatchObject({
+      date: { gte: expect.any(Date) }, isManualEntry: false, adminCancelledAt: null, trustLevel: { lte: 5 },
+    });
+  });
+
+  it("asks nothing for a past row", async () => {
+    given({}, versions(a, b));
+    await processRawEvents("src_1", [{ ...a, date: "2026-02-14" }]);
+    expect(mockEventFindMany.mock.calls.some(([args]) => args?.where?.rawEvents)).toBe(false);
+  });
+});
+
+describe("a venue that is still open", () => {
+  const TBD = "Memphis, TN (TBD)";
+  const NAMED = "Spoken For, 477 S Main St, Memphis, TN";
+  const onEvent = (over: Record<string, unknown> = {}) => ({
+    id: "evt_1", trustLevel: 8, status: "CONFIRMED", title: "Trail", sourceUrl: "https://hashnyc.com", runNumber: 2100, startTime: "14:00",
+    locationName: TBD, locationCity: "Memphis, TN", latitude: 35.1, longitude: -90, ...over,
+  });
+  const venueWrite = () => mockEventUpdate.mock.calls.map(([call]) => call.data as Record<string, unknown>).find((d) => "locationName" in d);
+  const source = (trustLevel: number, type = "GOOGLE_CALENDAR") => mockSourceFind.mockResolvedValue(sourceRow({
+    trustLevel, type, kennels: [{ kennelId: "kennel_1", kennel: { kennelCode: "kennel_1" } }],
+  }));
+
+  it("gives way to one a less trusted source names, with the old pin and city (#4132)", async () => {
+    source(7);
+    mockEventFindMany.mockResolvedValue([onEvent()] as never);
+    await processRawEvents("src_gcal", [buildRawEvent({ location: NAMED })]);
+    expect(venueWrite()).toMatchObject({ locationName: NAMED, locationCity: null, latitude: null, longitude: null });
+  });
+
+  it.each<[string, Record<string, unknown>, string, string?]>([
+    ["the stored venue is settled", { locationName: "The Green Room" }, NAMED],
+    ["the other source is open too", {}, "TBA"],
+    ["a word only contains the letters", { locationName: "TBDome Arena" }, NAMED],
+    ["the venue is a fixed schedule's", {}, NAMED, "STATIC_SCHEDULE"],
+  ])("keeps the stored venue when %s", async (_, over, location, type) => {
+    source(7, type);
+    mockEventFindMany.mockResolvedValue([onEvent(over)] as never);
+    await processRawEvents("src_gcal", [buildRawEvent({ location })]);
+    expect(venueWrite()).toBeUndefined();
+  });
+
+  it("doesn't count a fixed schedule's default place as naming the venue", async () => {
+    source(8, "FACEBOOK_HOSTED_EVENTS");
+    mockEventFindMany.mockResolvedValue([onEvent({ locationName: NAMED })] as never);
+    await processRawEvents("src_fb", [buildRawEvent({ location: TBD, description: "Edited" })]);
+    expect(vi.mocked(prisma.rawEvent.findMany).mock.calls.map(([args]) => args?.where).filter((where) => where?.eventId))
+      .toEqual([expect.objectContaining({ source: { enabled: true, type: { not: "STATIC_SCHEDULE" } } })]);
+  });
+
+  it.each([
+    ["keeps the venue the other source still names", [NAMED], undefined],
+    ["reopens it when no source names it", [], TBD],
+    ["reopens it once the other source has withdrawn it", [NAMED, "TBD"], TBD],
+  ])("%s when the trusted page is edited and still says TBD", async (_, others, expected) => {
+    source(8, "FACEBOOK_HOSTED_EVENTS");
+    mockEventFindMany.mockResolvedValue([onEvent({ locationName: NAMED })] as never);
+    vi.mocked(prisma.rawEvent.findMany).mockImplementation((({ where }: { where: Record<string, unknown> }) =>
+      Promise.resolve(where.eventId ? others.map((location) => ({ rawData: { location } })) : [])) as never);
+    await processRawEvents("src_fb", [buildRawEvent({ location: TBD, description: "Edited" })]);
+    expect(mockEventUpdate.mock.calls.some(([call]) => (call.data as Record<string, unknown>).description === "Edited")).toBe(true);
+    expect(venueWrite()?.locationName).toBe(expected);
   });
 });
