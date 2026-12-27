@@ -10,7 +10,7 @@ import { prisma } from "@/lib/db";
 import { formatYmdInTimezone } from "@/lib/timezone";
 import { kennelPageEventWhere } from "@/lib/kennel-page-events";
 import { prepareRowForMerge, simulateBackfillMerge } from "@/pipeline/merge";
-import { CURRENT_RAW_SQL, POSTED_RUN_RAW_SQL } from "@/pipeline/kennel-evidence";
+import { CURRENT_RAW_SQL, POSTED_RUN_RAW_SQL, ownVenueRowsSql } from "@/pipeline/kennel-evidence";
 import { canonicalJson, isoDay, sha256 } from "./canonical";
 import { checkDeclaredFields, compareManifest, orderedIndexes, parseArchive, type BackfillManifest, type ExpectedGap } from "./manifest";
 import { scanArchiveForPii } from "./pii";
@@ -45,7 +45,7 @@ export interface PlannedRow {
   fingerprint: string;
   date: string;
   runNumber: number | null;
-  /** Expected Event.isScheduleOnly, from POSTED_RUN_RAW_SQL evaluated in the database (9.2 step 5). */
+  /** Expected Event.isScheduleOnly, from the posted-run rule evaluated in the database (9.2 step 5). */
   scheduleOnly: boolean;
 }
 
@@ -174,15 +174,21 @@ export async function findSplitDate(kennelId: string, originId: string, today: s
   return rows[0]?.c ? isoDay(rows[0].c) : null;
 }
 
-/** 9.2 step 5: each row's expected isScheduleOnly, evaluated by POSTED_RUN_RAW_SQL itself. */
+/**
+ * 9.2 step 5: each row's expected isScheduleOnly, evaluated by the rule's own SQL
+ * (`refreshScheduleOnlyFlags`). `rows` is all the run writes, so a repeating entry's
+ * dates are compared with the neighbours they will have in the database.
+ */
 async function expectedScheduleOnly(rows: ReadonlyArray<{ i: number; d: RawEventData }>, type: SourceType): Promise<Map<number, boolean>> {
   if (rows.length === 0) return new Map();
   const result = await prisma.$queryRaw<Array<{ idx: number; posted: boolean }>>`
-    SELECT r.idx, ${POSTED_RUN_RAW_SQL} AS posted
-    FROM (
-      SELECT (x->>'i')::int AS idx, x->'d' AS "rawData"
+    WITH input AS MATERIALIZED (
+      SELECT (x->>'i')::int AS id, 'archive' AS "sourceId", x->'d' AS "rawData", now() AS "scrapedAt"
       FROM jsonb_array_elements(${JSON.stringify(rows)}::jsonb) AS x
-    ) r
+    ),
+    own_venue AS MATERIALIZED (${ownVenueRowsSql(Prisma.sql`SELECT * FROM input`)})
+    SELECT r.id AS idx, (${POSTED_RUN_RAW_SQL} OR r.id IN (SELECT id FROM own_venue)) AS posted
+    FROM input r
     CROSS JOIN (SELECT ${type}::"SourceType" AS type) s
   `;
   return new Map(result.map((r) => [Number(r.idx), !r.posted]));
