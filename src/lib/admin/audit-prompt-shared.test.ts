@@ -1,3 +1,5 @@
+import { COUNTED_DETAILS } from "@/lib/counted-details";
+
 import {
   renderAuthorizationPreamble,
   renderFilingInstructions,
@@ -25,6 +27,8 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   ["submit endpoint + non-publishing framing", ["/api/audit/submit-finding", "internal review queue", "does NOT create a GitHub issue"]],
   // The deduped no-op response so the agent doesn't resubmit.
   ["queued + deduped response shapes", ["\"queued\": true", "\"deduped\"", "Don't resubmit."]],
+  // The labels come from the list the weekly count uses, so the two can't drift apart.
+  ["counted details left out of filing", COUNTED_DETAILS.map((d) => d.label)],
   // JSON body carries the finding kind + stream + kennel slot.
   ["finding payload shape", ["\"kind\": \"finding\"", "\"stream\": \"CHROME_EVENT\"", "\"kennelCode\": \"{KENNEL_CODE}\""]],
   // Server applies the labels at promotion time; the agent may only ask for the decision lane.

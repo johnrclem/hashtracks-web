@@ -33,6 +33,7 @@ import {
   soft404Measure,
   sqlMeasures,
 } from "./measures";
+import { repeatFindingMeasures } from "./repeat-findings";
 
 export const SCORECARD_AUTOMATION = "cron:weekly-scorecard";
 const MARKER_PREFIX = "<!-- scorecard:";
@@ -186,6 +187,7 @@ export async function buildScorecard(
     soft404Measure(deps.fetchImpl),
     gscMeasures(deps.gsc, now, deps.fetchImpl),
     sentryMeasures(deps.fetchImpl),
+    repeatFindingMeasures(github),
   ]).then((parts): Values => Object.assign({}, MANUAL_MEASURES, ...parts));
   // Last week's values and the SQL-only dated checks don't wait for the (slow) measures.
   const [measured, previous, datedChecks] = await Promise.all([values, loadPrevious(now), runDatedChecks(cp, values, now)]);

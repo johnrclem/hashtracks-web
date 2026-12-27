@@ -46,6 +46,15 @@ back to the labels used today (below).
   `lane:coverage`; until then every coverage filing carries it); `schema-gap` → `lane:decision`; anything else →
   `lane:defect`. Escalation meta-issues (`audit:needs-decision`) → `lane:decision`. Rule drift →
   `lane:defect`. In-app user feedback → `lane:decision`.
+- **Two kinds of finding don't get an issue per kennel** (owner, 27 Dec 2026):
+  - **Missing profile facts** (rule `profile-bundle` and its synonyms) go on one open issue labelled
+    `profile-list`, a comment per kennel with the values and where they were read
+    (`src/pipeline/audit-profile-list.ts`). A session fills them all in one migration and closes the
+    issue; the next finding opens a new list. A profile value that is wrong still gets its own issue.
+  - **Labelled details left in the description** ("Hash Cash: $7" with no Hash Cash) aren't filed at
+    all. The weekly scorecard counts them by field and source (`r1_details_left_in_text`), and that
+    count picks the next reader change. When a source's number jumps, look at that source.
+    `src/lib/counted-details.ts` holds the fields and patterns, for the count and the audit prompts.
 - **Agents request `lane:decision`, and nothing else,** with `"labels": ["lane:decision"]` on a
   finding, putting the question on the body's first line. The submit endpoint rejects any other
   label (400).

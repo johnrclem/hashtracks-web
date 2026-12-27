@@ -930,7 +930,7 @@ async function lookUpKennelWebsite(kennelCode: string): Promise<string | null> {
  * only pass through here. Later steps use only this redacted copy, so a fresh
  * issue and a recurrence comment are both covered.
  */
-async function redactFindingInput(input: FileFindingInput): Promise<FileFindingInput> {
+export async function redactFindingInput(input: FileFindingInput): Promise<FileFindingInput> {
   const kennelWebsite = await lookUpKennelWebsite(input.kennelCode);
   const redacted = redactFinding(input, kennelWebsite);
   const { bodyMarkdown, redactions } = redacted;

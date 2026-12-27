@@ -31,6 +31,7 @@ import {
   soft404Measure,
   unpostedShownBeyondHorizonWhere,
 } from "./measures";
+import { repeatFindingMeasures } from "./repeat-findings";
 
 const NOW = new Date("2026-11-30T06:00:00Z");
 const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000);
@@ -325,6 +326,7 @@ describe("MANUAL_MEASURES", () => {
     const parts = await Promise.all([
       sqlMeasures(undefined), darkKennelMeasures(), githubMeasures(null, NOW), autonomyMeasures(null, NOW),
       coverageMeasures(null, NOW), soft404Measure(answer404), gscMeasures({ client: null }, NOW), sentryMeasures(answer404),
+      repeatFindingMeasures(null),
     ]);
     vi.unstubAllEnvs();
     const filled = new Set([MANUAL_MEASURES, ...parts].flatMap((p) => Object.keys(p)));

@@ -1,5 +1,6 @@
 import type { DeepDiveCandidate } from "./deep-dive-queue";
 import {
+  MISSING_VALUE_RULE,
   SCHEMA_GAP_FIELDS_MD,
   VISIBLE_EVENT_FIELDS,
   renderAuthorizationPreamble,
@@ -72,7 +73,7 @@ Before flagging anything, open this list — kennel+rule combos here are accepte
    - **Logo / branding** — does the source page expose a direct logo URL we can embed? Look for a \`<meta property="og:image">\` tag, the favicon in \`<link rel="icon">\`, or any \`<img>\` in the site header. Paste the **full URL** (not a description of what the logo looks like) so we can set \`Kennel.logoUrl\` without a round-trip. Prefer stable, publicly fetchable URLs. **Avoid Facebook CDN links** (\`fbcdn.net\`) and other URLs that contain expiring session tokens — they'll 404 within hours.
    - **Description / "about us"** — short paragraph capturing the kennel's vibe
 2. **Source accuracy** — visit each source URL and compare what it shows to the HashTracks kennel page. Are all visible events also on HashTracks? Are dates/times/locations correct?
-3. **Missing event fields** — does the source provide event details that HashTracks isn't capturing? **Important:** a HashTracks event page shows these fields, each only when it has a value: ${VISIBLE_EVENT_FIELDS}. A source value missing from one of them is an extraction bug. The fields below do **not** have a column on the Event model, and a **schema gap** finding routes to a PRD decision instead of an adapter PR:
+3. **Missing event fields** — does the source provide event details that HashTracks isn't capturing? **Important:** a HashTracks event page shows these fields, each only when it has a value: ${VISIBLE_EVENT_FIELDS}. ${MISSING_VALUE_RULE} The fields below do **not** have a column on the Event model, and a **schema gap** finding routes to a PRD decision instead of an adapter PR:
 ${SCHEMA_GAP_FIELDS_MD}
 4. **Historical events** — does the source list past events that aren't in HashTracks? The right path depends on the source type:
    - **For API-backed sources that enumerate a complete window** (\`GOOGLE_CALENDAR\`, \`ICAL_FEED\`, \`MEETUP\`, \`HARRIER_CENTRAL\`, \`HASHREGO\`): note the event count and date range, and an admin can trigger a wide-window scrape via the per-source cron endpoint to pull them through the normal merge pipeline. Don't try to run the cron yourself — it's auth-protected.
@@ -93,7 +94,7 @@ Findings filed with \`source-coverage-gap\` or \`historical-events-gap\` go to t
 
 ## Filing findings — bundle by root cause, not by symptom
 
-**Profile bundle rule:** if you find ≥2 missing kennel-profile fields (founded year, logo, social links, hash cash, etc.), file ONE issue titled \`${kennel.shortName} — Profile bundle: <comma-separated fields>\`. Don't open separate issues per field — recent rounds (PR #1116, PR #974, issues #1029/#1019/#1011) consolidated 5–7 micro-issues into single bundles, so file in the bundled shape from the start.
+**Profile bundle rule:** put every kennel-profile fact HashTracks lacks (founded year, logo, social links, hash cash, founder, etc.) in ONE finding titled \`${kennel.shortName} — Profile bundle: <comma-separated fields>\`, with ruleSlug \`profile-bundle\`, even when it is a single field. Don't file one per field. Give each value with the page you read it on: HashTracks adds the finding to one shared list, and a later session fills the values in from it. A profile value that is **wrong** (schedule, website, founded year, active or dead) doesn't go in the bundle: file it by itself with its own slug, such as \`schedule-wrong\` or \`founded-year-wrong\`.
 
 **Root-cause bundle rule:** if the same artifact (trailing-dash title, leaked CTA text, mis-extracted field) shows up across N events, file ONE issue with a sample event link plus a count — not N issues. Examples to mirror: #756 (Moooouston trailing-dash, 1 issue covered all events), #1060 (Space City trailing-colon).
 

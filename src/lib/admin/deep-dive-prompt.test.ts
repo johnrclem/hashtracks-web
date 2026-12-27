@@ -62,8 +62,10 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   ["completion marker submit (no admin-UI click)", ["\"kind\": \"completion\"", "\"kennelCode\": \"nych3\"", "findingsCount"]],
   // Suppressions endpoint reference so deep dives don't re-flag globally-suppressed rules.
   ["live suppressions endpoint reference", ["https://hashtracks.xyz/api/audit/suppressions", "Active suppressions"]],
-  // Profile-bundle steering — file ONE bundled issue rather than 5–7 micro-issues per field (PR #1116, PR #974, issue #1029).
-  ["profile-bundle steering for ≥2 missing fields", ["Profile bundle rule", "≥2 missing", "NYCH3 — Profile bundle:", "Don't open separate issues per field"]],
+  // Missing profile facts: one finding per kennel with the fixed slug the promoter routes to the shared list; wrong values stay findings.
+  ["profile bundle with its fixed slug", ["Profile bundle rule", "in ONE finding", "NYCH3 — Profile bundle:", "ruleSlug `profile-bundle`", "even when it is a single field", "that is **wrong**", "`founded-year-wrong`"]],
+  // Details the weekly count covers aren't filed per kennel; what it can't see still is.
+  ["counted details and what to still file", ["Don't file a labelled detail that is already in the HashTracks description", "except a labelled detail", "Still file:", "shows nowhere, not even in the description"]],
   // Root-cause bundling — same artifact across N events → ONE issue.
   ["root-cause bundling across N events", ["Root-cause bundle rule", "sample event link", "not N issues"]],
   // Shown fields are extraction bugs; only column-less fields may be schema gaps.

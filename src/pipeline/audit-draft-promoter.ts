@@ -15,14 +15,18 @@
  *     and recurrence. We hand every non-suppressed draft to the filer and let
  *     it decide created-vs-recurred — the promoter never pre-dedupes by title
  *     or fingerprint (that would lose recurrence history).
+ *
+ * Missing profile facts skip the filer: they go on one shared list issue, a comment
+ * per kennel (`audit-profile-list.ts`), unless the agent asked for the owner's decision.
  */
 
 import { prisma } from "@/lib/db";
 import { fileAuditFinding, type FilerActions } from "./audit-filer";
+import { createProfileList } from "./audit-profile-list";
 import { GITHUB_MIN_WRITE_GAP_MS, buildCronActions } from "./audit-issue";
 import { loadSuppressions } from "./audit-runner";
 import { buildCanonicalBlock } from "@/lib/audit-canonical";
-import { auditIssueLabels } from "@/lib/audit-labels";
+import { auditIssueLabels, isProfileFactRule } from "@/lib/audit-labels";
 import type { AuditStream } from "@/lib/audit-stream-meta";
 import { withAdvisoryXactLock } from "@/lib/advisory-lock";
 
@@ -122,6 +126,7 @@ async function promoteUnderLock(): Promise<PromotionSummary> {
   // mutating requests sent less than a second apart.
   const actions = buildCronActions({ minWriteGapMs: GITHUB_MIN_WRITE_GAP_MS });
   const suppressions = await loadSuppressions();
+  const profileList = createProfileList(actions);
 
   const drafts = (await prisma.auditFindingDraft.findMany({
     where: {
@@ -165,7 +170,7 @@ async function promoteUnderLock(): Promise<PromotionSummary> {
       continue;
     }
     try {
-      const kind = await promoteOneDraft(draft, actions, suppressions, processedKeys);
+      const kind = await promoteOneDraft(draft, actions, profileList, suppressions, processedKeys);
       if (kind === "github-unavailable") {
         gitHubUnavailable = true;
         summary.deferred += 1;
@@ -213,6 +218,7 @@ type PromotionOutcomeKind =
 async function promoteOneDraft(
   draft: PromotableDraft,
   actions: FilerActions,
+  profileList: ReturnType<typeof createProfileList>,
   suppressions: Set<string>,
   processedKeys: Set<string>,
 ): Promise<PromotionOutcomeKind> {
@@ -264,17 +270,18 @@ async function promoteOneDraft(
     ruleSlug: draft.ruleSlug,
     requestedLabels: draft.labels,
   });
-  const outcome = await fileAuditFinding(
-    {
-      stream: draft.stream,
-      kennelCode: draft.kennelCode,
-      ruleSlug: draft.ruleSlug,
-      title: draft.title,
-      bodyMarkdown: draft.bodyMarkdown,
-      labels,
-    },
-    actions,
-  );
+  const finding = {
+    stream: draft.stream,
+    kennelCode: draft.kennelCode,
+    ruleSlug: draft.ruleSlug,
+    title: draft.title,
+    bodyMarkdown: draft.bodyMarkdown,
+    labels,
+  };
+  const outcome =
+    isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0
+      ? await profileList.add(finding)
+      : await fileAuditFinding(finding, actions);
 
   if (outcome.action === "created") {
     processedKeys.add(dedupKey);

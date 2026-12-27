@@ -53,12 +53,12 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 export const median = (xs: number[]): number | null => (xs.length ? medianOf(xs) : null);
 
 /** Fill `ids` with "not available" and the reason. */
-function unavailable(ids: string[], note: string): Values {
+export function unavailable(ids: string[], note: string): Values {
   return Object.fromEntries(ids.map((id) => [id, na(note)]));
 }
 
 /** Run one source's measures; on failure each of `ids` becomes "not available" with the error. */
-async function guarded(ids: string[], compute: () => Promise<Values>): Promise<Values> {
+export async function guarded(ids: string[], compute: () => Promise<Values>): Promise<Values> {
   try {
     return await compute();
   } catch (err) {
