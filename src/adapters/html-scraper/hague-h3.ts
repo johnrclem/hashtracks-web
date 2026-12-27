@@ -31,7 +31,7 @@ const FEED_HEADERS = {
 };
 
 /** The feed's lists. `schedule` holds every upcoming run, so without it the feed is unreadable. */
-const FEED_LISTS = ["schedule", "upcoming", "special", "archive"] as const;
+type HagueFeed = Partial<Record<"schedule" | "upcoming" | "special" | "archive", unknown>>;
 
 const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -81,12 +81,11 @@ export function parseHagueRun(run: HagueRun, sourceUrl: string): RawEventData | 
 
 /** Every row of the feed once, in feed order. Throws when the feed has no schedule list. */
 export function collectHagueRuns(feed: unknown): HagueRun[] {
-  const lists = (feed ?? {}) as Partial<Record<(typeof FEED_LISTS)[number], unknown>>;
-  if (!Array.isArray(lists.schedule)) throw new Error("the feed has no schedule list");
+  const { schedule, upcoming, special, archive } = (feed ?? {}) as HagueFeed;
+  if (!Array.isArray(schedule)) throw new Error("the feed has no schedule list");
   const seen = new Set<string>();
   const runs: HagueRun[] = [];
-  for (const list of FEED_LISTS) {
-    const rows: unknown = lists[list];
+  for (const rows of [schedule, upcoming, special, archive]) {
     if (!Array.isArray(rows)) continue;
     for (const row of rows as unknown[]) {
       if (typeof row !== "object" || row === null) continue;

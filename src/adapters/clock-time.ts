@@ -5,8 +5,8 @@
  */
 import { formatAmPmTime } from "./utils";
 
-const MERIDIEM_TIME_RE = /(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?\s?([ap])\.?\s?m\b\.?/i;
-const NOON_RE = /\b(?:12\s?)?(?:noon|midday)\b/i;
+const MERIDIEM_TIME_RE = /(?<![\d:.])(\d{1,2})(?:[:.](\d\d))?\s?([ap])\.?\s?m\b\.?/i;
+const NOON_RE = /\b(?:12\s|12)?(?:noon|midday)\b/i;
 
 export interface ClockMention {
   /** "HH:MM", 24-hour. */
