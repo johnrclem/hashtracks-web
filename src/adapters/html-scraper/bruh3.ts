@@ -27,7 +27,7 @@ import type {
   ParseError,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { fetchHTMLPage, buildDateWindow } from "../utils";
+import { fetchHTMLPage, buildDateWindow, isPlaceholder, parse12HourTime } from "../utils";
 
 // ── Constants ──
 
@@ -47,8 +47,33 @@ const HASH_TITLE_RE = /Hash\s+\d{3,4}:?[ \t]+\d{2}\.\d{2}\.\d{2}[ \t]+([^\n]+)/i
 /** Match European date: DD.MM.YY */
 const DATE_RE = /(\d{2})\.(\d{2})\.(\d{2})/;
 
-/** Match hare line */
-const HARE_RE = /^Hare:\s*(.+)/im;
+/** Match the hare line; a blank one must not take the next line. */
+const HARE_RE = /^Hares?:[^\S\n]*(.*)/im;
+
+/** Digits with any mix of spaces, dots, slashes, dashes and parentheses between them.
+ *  Belgian "0…" and international "+…" ones of 8 digits or more are the phone numbers
+ *  hares type beside their names. */
+const DIGIT_RUN_RE = /\+?\d[\d\s().\/\u2010-\u2015-]*/g;
+const PHONE_MIN_DIGITS = 8;
+
+/** What a removed number leaves behind: its "GSM" label, empty parentheses, a
+ *  trailing colon or dash. */
+const PHONE_LEFTOVER_RES = [
+  /\b(?:gsm|tel|mobile)\b\.?:?/gi,
+  /\(\s*\)/g,
+  /(?::|\s[-–—])(?=\s*(?:and\b|&|,|$))/g,
+];
+
+/** "at 5pm" / "at 5 p.m." in a block's header. */
+const AT_TIME_RE = /\bat\s+(\d\d?)[.:h]?(\d?\d?)\s*([ap])\.?m\b/i;
+/** "at 17.00" in a block's header. */
+const AT_24H_RE = /\bat\s+(\d{1,2})[.:h](\d{2})\b/i;
+/** "start 17.00" in a block's header. */
+const START_TIME_RE = /\bstart(?: at)?\s+(\d\d?)[.:h](\d\d)\b/i;
+/** "17.00 start" in a block's header. */
+const TIME_START_RE = /\b(\d{1,2})[.:h](\d{2})\s+start\b/i;
+/** A start-time note typed after the hare names: "Ed - Night Hash 17.00 start". */
+const HARE_TIME_NOTE_RE = /\s[-–—]\s*(?:night\s+hash\b.*|start\b.*|\d{1,2}[.:h]\d{2}\s+start\b.*)$/i;
 
 /** Match start/après location (both è and e variants) */
 const LOCATION_RE = /^Start\s+(?:&|and)\s+apr[èe]s:\s*(.+)/im;
@@ -61,6 +86,15 @@ const FUTURE_DATES_RE = /Future\s+Dates:/i;
 
 /** Future date line: "April 11 - Ed" or "May 02 - reserved" */
 const FUTURE_DATE_LINE_RE = /^([A-Z][a-z]+\s+\d{1,2})\s*[-–—]\s*(.+)$/;
+
+/** What stands for the hare while a date has none: "reserved" (claimed), "available!!!"
+ *  (#2064), "to be discussed", "no interest so far…" (#3190). Anchored at both ends, so
+ *  a hare called "Available Andy" stays. */
+const NO_HARE_YET_RE =
+  /^(?:reserved|available|to be (?:discussed|decided|confirmed|announced)|(?:no interest|no volunteer|no hare)\b[^,&]*)[!?.…\s]*$/i;
+
+/** A gathering without a trail: "Christmas Lunch - British Womens Club" (#3190). */
+const SOCIAL_RE = /\b(?:lunch|brunch|dinner|party)$/i;
 
 // ── Exported helpers (for unit testing) ──
 
@@ -89,6 +123,41 @@ export function parseEuropeanDate(text: string): string | null {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** The start time typed in a block's header, as "HH:MM". */
+function parseHeaderTime(header: string): string | undefined {
+  const at = AT_TIME_RE.exec(header);
+  if (at && Number(at[1]) <= 12) return parse12HourTime(`${at[1]}:${at[2] || "00"} ${at[3]}m`);
+  const start = START_TIME_RE.exec(header) ?? TIME_START_RE.exec(header) ?? AT_24H_RE.exec(header);
+  if (!start || Number(start[1]) > 23 || Number(start[2]) > 59) return undefined;
+  return `${start[1].padStart(2, "0")}:${start[2]}`;
+}
+
+/** An event name without its "– at 5pm" or "at 17.00", or undefined when that was all. */
+function withoutTime(name: string): string | undefined {
+  const time = AT_TIME_RE.exec(name) ?? AT_24H_RE.exec(name);
+  if (!time) return name.trim() || undefined;
+  const before = name.slice(0, time.index).replace(/[\s–—-]+$/, "");
+  return (before + name.slice(time.index + time[0].length).replace(/^\./, "")).trim() || undefined;
+}
+
+/** `text` without its phone numbers; what follows the last digit ("(0400 …) and") stays. */
+function withoutPhones(text: string): string {
+  return text.replace(DIGIT_RUN_RE, (run) => {
+    const isPhone = /^[+0]/.test(run) && run.replace(/\D/g, "").length >= PHONE_MIN_DIGITS;
+    return isPhone ? (/\D*$/.exec(run)?.[0] ?? "") : run;
+  });
+}
+
+/** Hare names without the phone numbers or start-time note typed beside them. */
+function cleanHares(raw: string): string | undefined {
+  let names = withoutPhones(raw).replace(HARE_TIME_NOTE_RE, "");
+  for (const re of PHONE_LEFTOVER_RES) names = names.replace(re, "");
+  // "(0400) 00 00 00" leaves its opening parenthesis behind.
+  if (names.split("(").length !== names.split(")").length) names = names.replaceAll(/[()]/g, "");
+  names = names.replaceAll(/\s+/g, " ").replaceAll(" ,", ",").trim();
+  return names || undefined;
+}
+
 /**
  * Parse a single event block (text between underscore dividers) into RawEventData.
  * Returns null if the block doesn't contain a valid Hash number + date.
@@ -108,11 +177,11 @@ export function parseEventBlock(
 
   // Extract hare(s)
   const hareMatch = HARE_RE.exec(text);
-  const hares = hareMatch ? hareMatch[1].trim() : undefined;
+  const hares = hareMatch ? cleanHares(hareMatch[1]) : undefined;
 
   // Extract event name from the first line (after date): "Hash 2341: 11.04.26 Wood Anemone Hash"
   const titleMatch = HASH_TITLE_RE.exec(text);
-  const eventName = titleMatch ? titleMatch[1].trim() : undefined;
+  const eventName = titleMatch ? withoutTime(titleMatch[1]) : undefined;
 
   // Extract location — strip trailing ": lat, lng" GPS coordinates that
   // leave a dangling colon on the place name (e.g. "Kortenberg: 50.868, 4.562")
@@ -132,6 +201,10 @@ export function parseEventBlock(
     if (cleaned.length > 0) description = cleaned;
   }
 
+  // The header ends at the location line, so prose times are never read.
+  const headerEnd = locMatch?.index ?? (hareMatch ? hareMatch.index + hareMatch[0].length : text.indexOf("\n"));
+  const header = headerEnd < 0 ? text : text.slice(0, headerEnd);
+
   const title = eventName
     ? `BruH3 #${runNumber} — ${eventName}`
     : `BruH3 #${runNumber}`;
@@ -144,7 +217,7 @@ export function parseEventBlock(
     hares,
     location,
     description,
-    startTime: DEFAULT_START_TIME,
+    startTime: parseHeaderTime(header) ?? DEFAULT_START_TIME,
     sourceUrl,
   };
 }
@@ -198,20 +271,30 @@ export function parseFutureDates(
     // Use the currentYear from the page context, not chrono's inferred year
     const date = `${currentYear}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 
-    // Drop availability-status placeholders — these are date-slot states, not
-    // hare names. "reserved" = a volunteer claimed the date; "available" (often
-    // "available!!!") = no volunteer yet (#2064). Anchored to end-of-string
-    // (optional trailing ! / whitespace) so a real hare that merely starts with
-    // the word — "Available Andy" — is NOT dropped. Emit `null`, not `undefined`:
-    // the merge tri-state treats null as an explicit clear, wiping any stale hare
-    // stored for this date from an earlier scrape; undefined would preserve it.
-    const isPlaceholderHare = /^(?:reserved|available)[!\s]*$/i.test(hare);
+    // A social has a name and a venue, but no hare and no run time.
+    const [occasion, ...venue] = hare.split(/\s[-–—]\s/);
+    if (SOCIAL_RE.test(occasion)) {
+      events.push({
+        date,
+        kennelTags: [KENNEL_TAG],
+        title: occasion,
+        hares: null,
+        location: venue.join(" - ") || undefined,
+        startTime: null,
+        sourceUrl,
+      });
+      continue;
+    }
+
+    // Emit `null`, not `undefined`: the merge tri-state treats null as an explicit
+    // clear, wiping any stale hare stored for this date from an earlier scrape.
+    const hasNoHare = NO_HARE_YET_RE.test(hare) || isPlaceholder(hare);
 
     events.push({
       date,
       kennelTags: [KENNEL_TAG],
       title: `BruH3 — ${dateStr}`,
-      hares: isPlaceholderHare ? null : hare,
+      hares: hasNoHare ? null : hare,
       startTime: DEFAULT_START_TIME,
       sourceUrl,
     });
