@@ -145,6 +145,9 @@ describe("parseRRule", () => {
     ["FREQ=YEARLY;BYDAY=SA", "Unsupported FREQ"],
     ["FREQ=WEEKLY", "WEEKLY RRULE requires BYDAY"],
     ["FREQ=WEEKLY;BYDAY=TH;BYMONTH=0", "Invalid BYMONTH"],
+    ["FREQ=WEEKLY;BYDAY=WE;X-SKIP-NTH=0", "Invalid X-SKIP-NTH"],
+    ["FREQ=WEEKLY;BYDAY=WE;X-SKIP-NTH=1,", "Invalid X-SKIP-NTH"],
+    ["FREQ=MONTHLY;BYDAY=2WE;X-SKIP-NTH=1", "X-SKIP-NTH requires FREQ=WEEKLY"],
     ["FREQ=WEEKLY;BYDAY=TH;BYMONTH=13", "Invalid BYMONTH"],
     ["FREQ=WEEKLY;BYDAY=TH;BYMONTH=foo", "Invalid BYMONTH"],
     ["FREQ=WEEKLY;BYDAY=TH;BYMONTH=5.5", "Invalid BYMONTH"],
@@ -276,6 +279,17 @@ describe("generateOccurrences", () => {
     for (let m = 1; m <= 12; m++) {
       expect(monthsCovered.has(m)).toBe(true);
     }
+  });
+
+  it("leaves out the first Wednesday of each month with X-SKIP-NTH=1 (#3097 W3H3)", () => {
+    const rule = parseRRule("FREQ=WEEKLY;BYDAY=WE;X-SKIP-NTH=1");
+    const dates = generateOccurrences(rule, new Date("2026-12-01T12:00:00Z"), new Date("2027-02-28T12:00:00Z"));
+    // Left out: 2 December, 6 January, 3 February.
+    expect(dates).toEqual([
+      "2026-12-09", "2026-12-16", "2026-12-23", "2026-12-30",
+      "2027-01-13", "2027-01-20", "2027-01-27",
+      "2027-02-10", "2027-02-17", "2027-02-24",
+    ]);
   });
 
   it("supports BYMONTH on monthly rules (annual occurrence pattern)", () => {

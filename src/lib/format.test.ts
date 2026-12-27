@@ -251,6 +251,12 @@ describe("formatSchedule", () => {
       ).toBe("Wednesdays at 6:30 PM (Summer)");
     });
 
+    it("names the week a kennel doesn't run (#3097)", () => {
+      expect(
+        formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=WE;X-SKIP-NTH=1", startTime: "18:30" }] }),
+      ).toBe("Wednesdays except the 1st Wednesday of the month at 6:30 PM");
+    });
+
     it("says 'Every other' for a fortnightly rule (#2998)", () => {
       expect(
         formatSchedule({ scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", startTime: "19:30" }] }),
