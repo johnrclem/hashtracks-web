@@ -42,7 +42,8 @@ describe("refreshScheduleOnlyFlags", () => {
     await refreshScheduleOnlyFlags("all");
     const query = lastQuery();
     const sql = sqlText(query);
-    const postedRun = sql.slice(sql.indexOf("s.type <> 'STATIC_SCHEDULE'"), sql.indexOf("NOT EXISTS ( SELECT 1 FROM \"RawEvent\" newer"));
+    const from = sql.indexOf("s.type <> 'STATIC_SCHEDULE'");
+    const postedRun = sql.slice(from, sql.indexOf("NOT EXISTS ( SELECT 1 FROM \"RawEvent\" newer", from));
     // Hares or a run number make it a posted run; otherwise either signal makes it
     // a repeating instance, and the costly link check runs last.
     expect(postedRun).toMatch(
@@ -54,7 +55,7 @@ describe("refreshScheduleOnlyFlags", () => {
     // The `eid` is base64url of "<event id> <calendar>"; an instance id ends _YYYYMMDD or _YYYYMMDDTHHMMSSZ.
     // Whole 4-character groups only: always valid base64, so one bad link can't fail the refresh.
     expect(postedRun).toContain(`substring(r."rawData"->>'sourceUrl' from '[?&]eid=((?:[A-Za-z0-9_-]{4})+)')`);
-    expect(postedRun).toContain(`'-_', '+/'), 'base64'), 'escape') ~ '^[^ ]+_[0-9]{8}(T[0-9]{6}Z)? ' ) IS TRUE`);
+    expect(postedRun).toContain(`'-_', '+/'), 'base64'), 'escape') ~ '^[^ ]+_[0-9]{8}(T[0-9]{6}Z)? ') IS TRUE`);
     expect(query.values).toEqual([]);
   });
 
@@ -74,6 +75,22 @@ describe("refreshScheduleOnlyFlags", () => {
       `${trimmed} ~* '^(hares?[[:space:]]+(needed|required|wanted)|needs?[[:space:]]+(a[[:space:]]+)?hares?)[[:>:]]'`,
     );
     // The patterns are SQL constants, not bind parameters.
+    expect(query.values).toEqual([]);
+  });
+
+  // What the rule decides is tested on real rows in own-venue.db.test.ts (local database only).
+  it("counts a repeating instance with a place its neighbours don't have as a posted run", async () => {
+    await refreshScheduleOnlyFlags("all");
+    const query = lastQuery();
+    const sql = sqlText(query);
+    // The dates before and after are compared within one source's series.
+    expect(sql).toContain(`WINDOW per_series AS (PARTITION BY "sourceId", series ORDER BY date)`);
+    expect(sql).toContain(`n.venue <> '' AND n.venue IS DISTINCT FROM n."venueBefore" AND n.venue IS DISTINCT FROM n."venueAfter"`);
+    // Only a current RawEvent's place counts, looked up once per event: per RawEvent it took minutes.
+    const event = sql.slice(sql.indexOf("own_venue_event AS MATERIALIZED"), sql.indexOf(`UPDATE "Event"`));
+    expect(event).toContain(`JOIN own_venue v ON v.id = r.id WHERE NOT EXISTS ( SELECT 1 FROM "RawEvent" newer`);
+    expect(sql).toContain("LEFT JOIN own_venue_event o ON o.id = ev.id");
+    expect(sql).toContain("o.id IS NULL AND EXISTS (");
     expect(query.values).toEqual([]);
   });
 
