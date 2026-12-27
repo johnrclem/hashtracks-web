@@ -6814,7 +6814,8 @@ export const SOURCES = [
         defaultKennelTag: "gch3",
         // #3934: most runs are all-day entries ("Joe Cain Day", "Scavenger hunt").
         includeAllDayEvents: true,
-        // Two other kennels' runs on one day.
+        // Survivor H3's runs stay here too while its own page is hidden. This entry names two
+        // other kennels' runs, in two towns.
         skipPatterns: [String.raw`^Low key \(Ocean Springs\) & Survivor`],
         // The first of two entries for the Red Dress water stop on 12 Jan 2025.
         suppressICalUids: ["35pt0nk9gvksv4s5nfdjga8ofb@google.com"],
