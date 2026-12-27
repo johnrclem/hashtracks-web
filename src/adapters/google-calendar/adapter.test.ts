@@ -1226,28 +1226,57 @@ function testGCalEvent(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("CTA placeholder event skip", () => {
+describe("entries that ask for a hare", () => {
+  const build = (summary: string, item: Record<string, unknown> = {}, config: Record<string, unknown> = {}) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary, ...item }), { defaultKennelTag: "ewh3", ...config });
+  const weekly = { recurringEventId: "series" };
+  const shared = { kennelPatterns: [["^XYZ", "x"]] };
+
   it.each([
-    "Hares needed!",
+    "Hares needed! Email the Hare Razor <razor@example.com>!",
     "Hare wanted",
     "Hares Required",
     "Looking for a hare",
     "Need a hare for Friday",
     "Hare volunteers needed",
-  ])("skips event with CTA-only title: %s", (summary) => {
-    const result = buildRawEventFromGCalItem(
-      testGCalEvent({ summary }),
-      { defaultKennelTag: "ewh3" },
-    );
-    expect(result).toBeNull();
+    "FCH3 Hare needed",
+    "SH3 # Hare wanted - Monthly special",
+    "No hash this week, hares needed",
+  ])("drops the repeating reminder %j", (summary) => {
+    expect(build(summary, weekly)).toBeNull();
+  });
+
+  // #4096, #4104: the runs these kennels list weeks ahead, waiting for a hare.
+  it.each<[string, number | null, string]>([
+    ["KAW!H3 #663 - NEED A HARE", 663, "KAW!H3 #663"],
+    ["Hash #2272: HARES NEEDED!!", 2272, "Hash #2272"],
+    ["TMI#319 — Full Wolf Moon HARES NEEDED", 319, "TMI#319 — Full Wolf Moon"],
+    ["N2H3 #814 - No Name Analversary (Hare needed?)", 814, "N2H3 #814 - No Name Analversary (Hare needed?)"],
+    ["H4 Run #25XX— NEED HARES", null, "H4 Run #25XX"],
+    ["H5#??? — HARES NEEDED", null, ""],
+  ])("keeps the run %j, repeating or not", (summary, runNumber, title) => {
+    for (const item of [weekly, {}]) {
+      for (const config of [{}, shared]) {
+        const event = build(summary, item, config);
+        expect(event).toMatchObject({ runNumber, title });
+        expect(event?.hares).toBeUndefined();
+      }
+    }
+  });
+
+  it("keeps an unnumbered one posted for one date", () => {
+    expect(build("Hares needed!")).toMatchObject({ kennelTags: ["ewh3"], title: "" });
+  });
+
+  it("wants a name in front of it when several kennels share the calendar", () => {
+    const description = "It's a Hash, on bikes.\n\nThe Trail: 12-15 miles";
+    expect(build("Cychohash - Need Hares", { description }, shared)?.title).toBe("Cychohash");
+    expect(build("Hares needed!", {}, shared)).toBeNull();
+    expect(build("Hares Needed for August!", {}, shared)).toBeNull();
   });
 
   it("preserves legitimate run titles that happen to mention hares", () => {
-    const result = buildRawEventFromGCalItem(
-      testGCalEvent({ summary: "EWH3 Run #1234 - Hare: Fluffy" }),
-      { defaultKennelTag: "ewh3" },
-    );
-    expect(result).not.toBeNull();
+    expect(build("EWH3 Run #1234 - Hare: Fluffy", weekly)).not.toBeNull();
   });
 });
 
@@ -3291,8 +3320,10 @@ describe("No Name H3 all-day runs", () => {
     expect(build(summary, description)?.title).toBe(summary);
   });
 
-  it.each(["N2H3 #809 - Hare Needed", "N2H3 #814 - No Name Analversary (Hare needed?)"])("skips %j", (summary) => {
-    expect(build(summary)).toBeNull();
+  it.each(["N2H3 #809 - Hare Needed", "N2H3 #814 - No Name Analversary (Hare needed?)"])("reads no hare from %j", (summary) => {
+    const event = build(summary);
+    expect(event).not.toBeNull();
+    expect(event?.hares).toBeUndefined();
   });
 });
 
@@ -4112,10 +4143,6 @@ describe("buildRawEventFromGCalItem — parenthetical hare extraction", () => {
       { defaultKennelTag: "flour-city" },
     );
     expect(event).not.toBeNull();
-    expect(buildRawEventFromGCalItem(
-      { summary: "FCH3 Hare needed", start: { dateTime: "2027-01-10T11:00:00-05:00" }, status: "confirmed" },
-      { kennelPatterns: [["^XYZ", "x"]], defaultKennelTag: "flour-city" },
-    )).toBeNull();
   });
 
   // Acronym + status-word parentheticals never extract as hares.
@@ -4336,17 +4363,6 @@ describe("buildRawEventFromGCalItem — dash-separated hare/location extraction"
     expect(event).not.toBeNull();
     expect(event!.title).toBe("OC Hump");
     expect(event!.location).toBe("11385 Pioneer Road, Tustin, CA");
-  });
-
-  it("skips CTA placeholder events (title is 'Hares needed')", () => {
-    const item = {
-      summary: "Hares needed! Email the Hare Razor <ewh3harerazor@gmail.com>!",
-      start: { dateTime: "2026-04-23T18:30:00-04:00" },
-      status: "confirmed",
-    };
-    const config = { defaultKennelTag: "EWH3" };
-    const event = buildRawEventFromGCalItem(item, config);
-    expect(event).toBeNull();
   });
 
   it("strips known location suffix from title", () => {
@@ -8057,17 +8073,18 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
     const result = await fetchWith({});
 
     expect(result.events.map((e) => e.runNumber)).toEqual([2272]);
-    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 9, allDayRunsSkipped: 1 });
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 9, allDayRunsSkipped: 2 });
     expect(result.skippedAllDayRuns).toEqual([
       { date: "2027-01-17", title: "Hash #2270: Cosmo", runNumber: 2270, kennelTag: "ah3" },
+      { date: "2027-01-10", title: "NEED A HARE !! AH3# 2311", runNumber: 2311, kennelTag: "ah3" },
     ]);
   });
 
   it("admits only the posted runs with includeNumberedAllDayEvents", async () => {
     const result = await fetchWith({ includeNumberedAllDayEvents: true });
 
-    expect(result.events.map((e) => e.runNumber).sort()).toEqual([2270, 2272]);
-    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 8, allDayRunsSkipped: 0 });
+    expect(result.events.map((e) => e.runNumber).sort()).toEqual([2270, 2272, 2311]);
+    expect(result.diagnosticContext).toMatchObject({ allDaySkipped: 7, allDayRunsSkipped: 0 });
     expect(result.skippedAllDayRuns).toEqual([]);
   });
 

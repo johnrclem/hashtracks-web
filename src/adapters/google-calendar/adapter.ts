@@ -12,6 +12,7 @@ import { extractTrailProse } from "./trail-prose";
 import { namedOnAfterVenue } from "../on-after-text";
 import { isCancellationNotice } from "../cancelled-run";
 import { labelledTitleFromDescription } from "../labelled-title";
+import { stripTrailingCtas } from "../title-cta";
 import { MEDICAL_SKIP_RES } from "../skip-rules";
 
 /**
@@ -2028,12 +2029,11 @@ export function buildRawEventFromGCalItem(
   // are written to EventKennel rows by the merge pipeline.
   const kennelTag = kennelTags[0];
   // CTA recruitment-placeholder filter (#1233). Drop calendar-wide reminders
-  // ("Hares needed for July") with no kennel signal, but keep kennel-attributed
-  // placeholders ("C2B3H4 - HARE NEEDED") — those are real runs awaiting a hare,
-  // and merge.ts's `isAdminTitle` path will synthesize a clean title.
-  if (!matchedPattern && CTA_EMBEDDED_PATTERNS.some((re) => re.test(summary))) {
-    return null;
-  }
+  // ("Hares needed! Email the Hare Razor"), but keep a run that only lacks a
+  // hare: one a kennel pattern names ("C2B3H4 - HARE NEEDED"), or one posted as
+  // a run (`isPostedHareCall`). merge.ts's `isAdminTitle` path gives it a clean title.
+  const unroutedHareCall = !matchedPattern && isHareCall(summary);
+  if (unroutedHareCall && !isPostedHareCall(item, summary, sourceConfig, options)) return null;
   // Location: prefer item.location (unless placeholder or instruction text), fall back to description extraction.
   // #743: strip trailing phone numbers and contact-CTA parentheticals from the
   // raw GCal location field. Trailing only — a bare "1 800 ..." in the middle
@@ -2138,6 +2138,7 @@ export function buildRawEventFromGCalItem(
   // CTA-bearing summaries pass through verbatim so merge.ts's `isAdminTitle`
   // path can preserve any theme prefix ("C2B3H4 #5 Turkey Trot - Hares Needed"
   // → "Turkey Trot") rather than the adapter making a duplicate strip (#1233).
+  // One kept by `isPostedHareCall` loses a trailing call further down.
   let title = useFullTitle ? summary : extractTitle(summary);
   title = stripDatePrefix(title);
   // Strip a trailing dash/delimiter (#756 "Moooouston H3 Trail -" /
@@ -2230,6 +2231,11 @@ export function buildRawEventFromGCalItem(
       }
     }
   }
+  // "TMI#319 — Full Wolf Moon HARES NEEDED": without this, merge drops the whole
+  // title, or keeps a stored one that belongs to another run. After the description
+  // fallbacks, so what is left ("Cychohash") isn't swapped for a line of prose.
+  // "H5#??? — HARES NEEDED" leaves only "H5#", which names nothing.
+  if (unroutedHareCall) title = stripTrailingCtas(title).replace(/^\S*#$/, "");
   // #1691 — title is kebab-case AND matches the kennel tag after
   // normalization. That's the URL-slug shape (Flour City May 28: SUMMARY
   // was literally "flour-city"). Empty the title so the defaultTitle
@@ -2957,7 +2963,36 @@ const OPEN_SLOT_WORD_RE = /\b(?:vacant|claim\s+this\s+date)\b/i;
 const OPEN_SLOT_TRAILING_RE = /(?:^|\s[-–—]|[:|]|#\s*\d+\s*[-–—]?|\bhares?\b)\s*(?:open|tbd|tba|tbc)(?:\s+(?:date|slot|trail))?[\s!?.]*$/i; // NOSONAR — anchored at the end, no nested quantifiers
 
 function isOpenSlotTitle(summary: string): boolean {
-  return [OPEN_SLOT_WORD_RE, OPEN_SLOT_TRAILING_RE, ...CTA_EMBEDDED_PATTERNS].some((re) => re.test(summary));
+  return [OPEN_SLOT_WORD_RE, OPEN_SLOT_TRAILING_RE].some((re) => re.test(summary));
+}
+
+/** The title asks for a hare: "KAW!H3 #663 - NEED A HARE". */
+function isHareCall(summary: string): boolean {
+  return CTA_EMBEDDED_PATTERNS.some((re) => re.test(summary));
+}
+
+/**
+ * Whether an entry that asks for a hare is a run on the calendar rather than a
+ * reminder (#4096, #4104). It is when the title has a run number, or a place for
+ * one ("H4 Run #25XX— NEED HARES"). Without either it has to be posted for that
+ * one date, and on a calendar several kennels share it also has to name
+ * something: "Cychohash - Need Hares", not "Hares Needed for August!" (#1233).
+ *
+ * `fetch` offers entries its first pass dropped a second time as orphan
+ * overrides, so an override without a number counts as repeating here.
+ */
+function isPostedHareCall(
+  item: GCalEvent,
+  summary: string,
+  sourceConfig: CalendarSourceConfig | null,
+  options: BuildRawEventFromGCalItemOptions,
+): boolean {
+  if (typeof extractKennelRunNumber(summary, undefined, options) === "number") return true;
+  if (hasPlaceholderRunNumber(summary)) return true;
+  if (item.recurringEventId) return false;
+  if (!sourceConfig?.kennelPatterns?.length) return true;
+  const named = stripTrailingCtas(summary);
+  return named !== "" && !isHareCall(named);
 }
 
 /**
