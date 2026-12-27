@@ -17,6 +17,16 @@ describe("COUNTED_DETAILS", () => {
     ["Pre-lube", "Prelube: Dos Amigos"],
     ["On-after", "On-Inn: Casa Mites"],
     ["On-after", "ON AFTER: Full Tilt"],
+    ["On-after", "On-On: Brunel"],
+    ["Hash Cash", "Hash Cash $4"],
+    ["Hash Cash", "Hash Cash: free"],
+    ["Trail Type", "Type: A to A"],
+    ["Trail Type", "Trail: A-B"],
+    ["Shiggy Level", "Shiggy Level: 3."],
+    ["Pre-lube", "Pre Lube: Bar Redux"],
+    // Hash names that only start like an open slot.
+    ["Hares", "Hares: Open Sesame"],
+    ["Hares", "Hares: Needle"],
   ])("%s: counts %j", (label, text) => {
     expect(matches(label, `Come run!\n${text}\nBring a whistle.`)).toBe(true);
   });
@@ -27,9 +37,13 @@ describe("COUNTED_DETAILS", () => {
     ["On-after", "On-After:\nThings to bring: whistle"],
     ["Hares", "Hare: needed!"],
     ["Hares", "Hares: YOU?"],
+    ["Hares", "Hares: Need Hares!"],
+    ["Hares", "Hares: Open\nLocation: the park"],
     ["On-after", "On-After: TBD"],
     ["Pre-lube", "Prelube: none"],
-    ["Hash Cash", "Hash Cash: free for virgins"],
+    ["Trail Type", "Type: Social"],
+    ["Trail Type", "Trail: 5pm sharp"],
+    ["On-after", "On on, Mudflap"],
     // London's walk from the station, not a trail length.
     ["Trail Length", "Distance: 1042 meters from Earlsfield"],
     // Outside the field's whole 1 to 5, or a range.

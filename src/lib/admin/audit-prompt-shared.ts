@@ -120,14 +120,18 @@ export const VISIBLE_EVENT_FIELDS =
 
 /** What a source value missing from one of {@link VISIBLE_EVENT_FIELDS} means. */
 export const MISSING_VALUE_RULE =
-  "A source value missing from one of them is an extraction bug, except a labelled detail that is already in the HashTracks description (see \"How to file a finding\").";
+  "A source value missing from one of them is an extraction bug, except a labelled detail that HashTracks counts itself (see \"How to file a finding\").";
 
 /**
  * The labelled details HashTracks counts itself every week, so an audit doesn't file them one kennel
  * at a time (`src/lib/counted-details.ts`). Only what that count can see is left out: a value
  * HashTracks shows nowhere, or shows wrong, is still a finding.
  */
-export const COUNTED_DETAILS_NOTE = `**Don't file a labelled detail that is already in the HashTracks description.** When the description says "Hash Cash: $7" and the page has no Hash Cash row, HashTracks counts that itself every week and repairs it for many kennels together. This covers ${COUNTED_DETAILS.map((d) => d.label).join(", ")}, when the label and its value are on one line. Still file:
+export const COUNTED_DETAILS_NOTE = `**Don't file a labelled detail that is already in the HashTracks description.** When the description says "Hash Cash: $7" and the page has no Hash Cash row, HashTracks counts that itself every week and repairs it for many kennels together. It counts only these spellings, with the value on the same line, on runs dated in the last 28 days or later:
+${COUNTED_DETAILS.map((d) => `- ${d.label}: ${d.spellings}`).join("\n")}
+
+Still file:
+- a detail in the description under any other spelling, or in a sentence;
 - a value the source has that HashTracks shows nowhere, not even in the description;
 - a value that is wrong or in the wrong field;
 - a missing run number, date, start time or location, wherever the value is.`;

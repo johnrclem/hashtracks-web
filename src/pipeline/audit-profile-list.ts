@@ -4,7 +4,8 @@
  * Deep dives find these facts at almost every kennel, and an issue each made them a fifth of a
  * week's defects (owner, 27 Dec 2026). The facts themselves (a founding year, a logo URL, the page
  * they were read on) are what a session needs, so they are kept, on one issue that one session works
- * through and closes. The next finding after that opens a new list.
+ * through and closes. The label marks the list as open for more: the session takes it off first, and
+ * the next finding opens a new list.
  */
 import { LANE_LABELS, PROFILE_LIST_LABEL } from "@/lib/audit-labels";
 import { getValidatedRepo } from "@/lib/github-repo";
@@ -18,7 +19,7 @@ const LABELS = [LANE_LABELS.defect, PROFILE_LIST_LABEL, "audit-fixer:skip"];
 const TITLE = "Kennel profiles to fill in";
 const BODY = `Missing profile facts the kennel deep dives found, one comment per kennel, each with the page it was read on.
 
-**For the session that takes this:** check the values, fill them all in one migration, then close this issue. The next finding opens a new list. Leave a value out when its page no longer shows it.
+**For the session that takes this:** first remove the \`${PROFILE_LIST_LABEL}\` label, so a kennel found meanwhile starts a new list instead of being closed with this one. Then check the values, fill them all in one migration and close the issue. Leave a value out when its page no longer shows it.
 
 A profile value that is *wrong*, not missing, has its own issue.`;
 
@@ -53,8 +54,9 @@ export function createProfileList(actions: Pick<FilerActions, "createIssue" | "p
         if (!created) return { action: "error", reason: "create-failed" };
         list = created.number;
       }
+      // Short names repeat (three kennels are MH3), so the code says which kennel this is.
       const { title, bodyMarkdown } = await redactFindingInput(rawInput);
-      const posted = await actions.postComment(list, `### ${title}\n\n${bodyMarkdown}`);
+      const posted = await actions.postComment(list, `### ${title} (\`${rawInput.kennelCode}\`)\n\n${bodyMarkdown}`);
       if (!posted) return { action: "error", reason: "comment-failed-github" };
       return { action: "created", issueNumber: list, htmlUrl: issueUrl(list) };
     },

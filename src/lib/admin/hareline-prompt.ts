@@ -152,7 +152,7 @@ These require visual/semantic judgment that the script cannot do:
 2. **Semantic title issues:** Title looks wrong even if technically valid (e.g., description text as title, wrong kennel's name).
 3. **Map pin accuracy:** Does the map pin match the stated location?
 4. **Cross-kennel duplicates:** Same physical event appearing under two different kennels.
-5. **Missing data:** Source has hares/location/description but HashTracks shows them nowhere — the adapter is not extracting available fields.
+5. **Missing data:** Source has hares/location/description but HashTracks doesn't — the adapter is not extracting available fields. Leave out only the labelled details HashTracks counts itself (see "How to file a finding").
 6. **Duplicate values across fields (source data entry, not adapter bug):** If the same text appears in both \`hares\` and \`location\` (or in any two semantically-distinct fields), that's almost always a kennel data-entry mistake — the user pasted the same value into two form slots on the source. **Check the source event/page directly** before hypothesizing adapter fallback logic (if the source is form-backed, verify which raw fields were populated). File the issue, but frame it as "source data entry" rather than "adapter extraction" so it isn't routed to an adapter fix.
 7. **Schema gap vs extraction gap:** A HashTracks event page shows these fields, each only when it has a value: ${VISIBLE_EVENT_FIELDS}. ${MISSING_VALUE_RULE} The fields below do **not** have a column on the Event model:
 ${SCHEMA_GAP_FIELDS_MD}

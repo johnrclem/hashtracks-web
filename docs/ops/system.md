@@ -49,8 +49,9 @@ back to the labels used today (below).
 - **Two kinds of finding don't get an issue per kennel** (owner, 27 Dec 2026):
   - **Missing profile facts** (rule `profile-bundle` and its synonyms) go on one open issue labelled
     `profile-list`, a comment per kennel with the values and where they were read
-    (`src/pipeline/audit-profile-list.ts`). A session fills them all in one migration and closes the
-    issue; the next finding opens a new list. A profile value that is wrong still gets its own issue.
+    (`src/pipeline/audit-profile-list.ts`). The session that takes it removes the label first, so a
+    kennel found meanwhile starts a new list, then fills them all in one migration and closes the
+    issue. A profile value that is wrong still gets its own issue.
   - **Labelled details left in the description** ("Hash Cash: $7" with no Hash Cash) aren't filed at
     all. The weekly scorecard counts them by field and source (`r1_details_left_in_text`), and that
     count picks the next reader change. When a source's number jumps, look at that source.

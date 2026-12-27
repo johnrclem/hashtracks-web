@@ -32,7 +32,7 @@ describe("createProfileList", () => {
     // One list, worked by a session: the fixer skips it.
     expect(actions.createIssue.mock.calls[0][0].labels).toEqual(["lane:defect", "profile-list", "audit-fixer:skip"]);
     expect(actions.postComment.mock.calls.map(([n]) => n)).toEqual([4200, 4200]);
-    expect(actions.postComment.mock.calls[0][1]).toBe("### aa — Profile bundle: founded year\n\n- **Founded year:** 1989 (https://example.org/about)");
+    expect(actions.postComment.mock.calls[0][1]).toBe("### aa — Profile bundle: founded year (`aa`)\n\n- **Founded year:** 1989 (https://example.org/about)");
     expect(listIssues).toHaveBeenCalledTimes(1);
   });
 

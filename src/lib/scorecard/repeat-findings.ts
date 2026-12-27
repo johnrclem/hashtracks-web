@@ -32,7 +32,7 @@ async function detailsLeftInText(): Promise<LeftDetail[]> {
     WITH runs AS MATERIALIZED (
       SELECT e.id, e.description, to_jsonb(e) AS row
       FROM "Event" e JOIN "Kennel" k ON k.id = e."kennelId"
-      WHERE e."isCanonical" AND e.status = 'CONFIRMED' AND NOT k."isHidden"
+      WHERE e."isCanonical" AND e.status <> 'CANCELLED' AND NOT k."isHidden"
         AND e.description IS NOT NULL AND e.date > now() - interval '28 days'
     ), missing AS MATERIALIZED (
       SELECT r.id, d.field
