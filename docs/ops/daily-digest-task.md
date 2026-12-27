@@ -68,7 +68,7 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    task's work phase, or stopped for a reason its manual names (blocked on the owner, nothing to
    do, held by an `onboarding-blocked` issue). A run that stalled (no summary, or ended waiting on
    a permission prompt), was denied by the classifier, failed its setup or preflight, or stopped
-   for no reason it gave is not. This feeds scorecard O11; the server can't see it.
+   for no reason it gave is not. This feeds the scorecard (R2); the server can't see it.
 3. **GitHub** (`gh`, read-only, repo johnrclem/hashtracks-web):
    - **Approvals waiting:** PRs waiting for the owner's `owner-approved` label:
      ```bash
@@ -191,7 +191,7 @@ needed) with these sections, each a few lines or a short table:
    date and cause. The checkpoint review copies it into the scorecard.
 4. **PRs and issues.**
 5. **Sentry.**
-6. **Scorecard:** the latest stored values (from `scorecard`), one line per objective O1–O11 with
+6. **Scorecard:** the latest stored values (from `scorecard`), one line per objective (R1–R7 and the guards, G) with
    any measure whose `status` is `missed` or `not yet`, and the date it ran.
 7. **Trends vs yesterday.**
 

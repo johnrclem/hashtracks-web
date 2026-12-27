@@ -81,6 +81,7 @@ const SQL_IDS = [
   "o8_finding_filed_median_min",
   "o11_break_cleared_median_h",
   "o11_break_cleared_p90_h",
+  "o11_break_cleared_open_median_h",
 ];
 
 /**
@@ -137,12 +138,15 @@ export async function sqlMeasures(ownerEmail: string | undefined): Promise<Value
                count(*) AS n
         FROM "AuditFindingDraft"
         WHERE "issueNumber" IS NOT NULL AND "promotedAt" > now() - interval '7 days'`,
-      // O11 break → cleared: the review's definition (alerts created in 28 days that resolved).
-      prisma.$queryRaw<Array<{ median: number | null; p90: number | null; resolved: bigint; open: bigint }>>`
+      // Break → cleared for alerts created in 28 days: the resolved ones, and all of them with an
+      // open one counted at its age (so a source nobody repairs can't drop out of the median).
+      prisma.$queryRaw<BreakToClearedRow[]>`
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ("resolvedAt" - "createdAt")) / 3600)
                  FILTER (WHERE "resolvedAt" IS NOT NULL) AS median,
                percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM ("resolvedAt" - "createdAt")) / 3600)
                  FILTER (WHERE "resolvedAt" IS NOT NULL) AS p90,
+               percentile_cont(0.5) WITHIN GROUP (
+                 ORDER BY extract(epoch FROM (coalesce("resolvedAt", now()) - "createdAt")) / 3600) AS "openMedian",
                count(*) FILTER (WHERE "resolvedAt" IS NOT NULL) AS resolved,
                count(*) FILTER (WHERE "resolvedAt" IS NULL) AS open
         FROM "Alert"
@@ -324,17 +328,32 @@ export async function darkKennelMeasures(): Promise<Values> {
   });
 }
 
-/** O11 break → cleared, median and p90; "not available" when no alert in the window resolved. */
-export function breakToCleared(row: { median: number | null; p90: number | null; resolved: bigint; open: bigint } | undefined): Values {
+interface BreakToClearedRow {
+  median: number | null;
+  p90: number | null;
+  /** Over every alert in the window, an open one at its age now. */
+  openMedian: number | null;
+  resolved: bigint;
+  open: bigint;
+}
+
+/** Break → cleared: resolved alerts' median and p90, and the median with open alerts at their age. */
+export function breakToCleared(row: BreakToClearedRow | undefined): Values {
   const resolved = num(row?.resolved);
+  const open = num(row?.open);
+  const withOpen =
+    row?.openMedian == null
+      ? na("no CONSECUTIVE_FAILURES alert created in 28 days")
+      : { value: round1(Number(row.openMedian)), note: `n=${resolved + open}, ${open} still open` };
   if (row?.median == null || row.p90 == null) {
     const none = na("no CONSECUTIVE_FAILURES alert created in 28 days has resolved");
-    return { o11_break_cleared_median_h: none, o11_break_cleared_p90_h: none };
+    return { o11_break_cleared_median_h: none, o11_break_cleared_p90_h: none, o11_break_cleared_open_median_h: withOpen };
   }
-  const note = `n=${resolved} resolved` + (num(row.open) ? `; ${num(row.open)} still open, not counted` : "");
+  const note = `n=${resolved} resolved` + (open ? `; ${open} still open, not counted` : "");
   return {
     o11_break_cleared_median_h: { value: round1(Number(row.median)), note },
     o11_break_cleared_p90_h: { value: round1(Number(row.p90)), note },
+    o11_break_cleared_open_median_h: withOpen,
   };
 }
 
@@ -369,7 +388,8 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
     const since14 = new Date(now.getTime() - 14 * DAY_MS);
     const [defectsTouched, open, pulls, handoffs, fixerClosed, implClosed, rules] = await Promise.all([
       // Every lane:defect issue updated this week: it holds both this week's opens and its closes.
-      github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: 500 }),
+      // The limit leaves room for a bundle week, when sessions label and comment on hundreds.
+      github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: 1000 }),
       github.listIssues({ labels: LANE_LABELS.defect, state: "open", limit: 1000 }),
       github.listOpenPulls(),
       github.listIssues({ labels: "onboarding-handoff", state: "all", sort: "created", limit: 50 }),
@@ -420,19 +440,24 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
 // ── GitHub: O11 autonomy ────────────────────────────────────────────────────
 // Each group is guarded on its own: one failed read blanks only its own rows, never O3/O4's.
 
-/** O11: lane:defect issues closed as completed in 7 days by the agent bot or by a merged `audit-fix/` PR. */
+/** lane:defect issues closed as completed in 7 days by the agent bot or by a merged `audit-fix/` PR: count and share. */
 async function autonomousCloses(github: OpsGithub, since: Date): Promise<Values> {
   const closed = issuesOnly(
-    await github.listIssues({ labels: LANE_LABELS.defect, state: "closed", sort: "updated", since, limit: 300 }),
+    await github.listIssues({ labels: LANE_LABELS.defect, state: "closed", sort: "updated", since, limit: 500 }),
   ).filter((i) => i.closedAt && i.closedAt >= since && i.stateReason === "completed");
-  if (closed.length === 0) return { o11_autonomous_close_share: na("no lane:defect closed as completed in 7 days") };
+  const none = "no lane:defect closed as completed in 7 days";
+  if (closed.length === 0) {
+    return { o11_autonomous_closes_week: { value: 0, note: none }, o11_autonomous_close_share: na(none) };
+  }
   const closers = await github.issueClosers(closed.map((i) => i.number));
   const bot = agentBotLogin();
   const autonomous = closers.filter(
     (c) => c.actor === bot || (c.pull?.merged === true && c.pull.headRef.startsWith(AUDIT_FIX_BRANCH_PREFIX)),
   );
-  const v = share(autonomous.length, closed.length, "no lane:defect closed as completed in 7 days");
-  return { o11_autonomous_close_share: { ...v, note: autonomous.length ? `autonomous: ${numberList(autonomous)}` : undefined } };
+  return {
+    o11_autonomous_closes_week: { value: autonomous.length, display: numberList(autonomous) },
+    o11_autonomous_close_share: share(autonomous.length, closed.length, none),
+  };
 }
 
 /**
@@ -513,7 +538,7 @@ async function watchdogAlarms(github: OpsGithub, now: Date, since: Date): Promis
 }
 
 const AUTONOMY_IDS = {
-  closes: ["o11_autonomous_close_share"],
+  closes: ["o11_autonomous_closes_week", "o11_autonomous_close_share"],
   approvals: ["o11_owner_approvals_week", "o11_owner_relabels_week", "o11_agent_pr_latency_h"],
   alarms: ["o5_overdue_hours_week", "o11_ops_alarms_week"],
 };
@@ -693,13 +718,14 @@ export const MANUAL_MEASURES: Values = {
     "the digest's productive-runs line (a stalled run leaves no server trace; scheduled-task run history on the Mac)",
   ),
   o11_owner_touches_avoidable: byReview("sort the week's owner-approved labels (the approvals row) into keep and avoidable"),
-  o11_owner_latency_alarms_week: byReview("sort the week's lane:ops alarms (the alarms row) by cause"),
-  o11_real_alerts_no_session: byReview("REAL alerts (WS4's classification) whose fix came from an agent PR"),
-  o11_owner_prod_commands_week: byReview("count the owner's prod commands from the week's sessions and digests"),
+  r1_upcoming_fault_fixed_median_h: byReview(
+    "of the week's closed defects, those about a wrong date, time or place on an upcoming run, or a missing one: median hours from filed to closed",
+  ),
+  r3_failing_7d_no_issue: byReview("enabled FAILING sources whose last success is over 7 days old and that no open issue names"),
+  r6_outreach_visits_week: byReview("PostHog visits with the outreach kit's UTM tags (docs/growth/outreach-kit.md), internal traffic left out"),
   o2_human_visitors_week: na("needs WS8's bot filter, the internal_user filter and a PostHog personal API key (A8)"),
   o3_reopened_share: na("needs per-issue timeline reads; the review counts reopened closes"),
-  o9_handoff_to_live_median: na("needs handoff ↔ implementer PR links; the review computes it"),
-  // The server has no SENTRY_READ_TOKEN yet (A8), and the count is a per-trace span query.
+  // A per-trace span count, which the server's Discover reads don't give.
   o10_scrape_db_queries_median: byReview(
     "Sentry span.op:db spans per /api/cron/scrape/[sourceId] transaction over 7 days, median, corrected for the 10% trace sampling (whole traces are sampled, so the per-trace median stands as read; only totals scale ×10)",
   ),

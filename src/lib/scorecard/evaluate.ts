@@ -113,8 +113,13 @@ function targetText(resolved: ReturnType<typeof targetFor>, cp: CheckpointId | n
   return describeTarget(resolved.target, unit) + from;
 }
 
-export function evaluate(values: Values, cp: CheckpointId | null, previous: Values | null): ScoreRow[] {
-  return MEASURES.map((m) => {
+export function evaluate(
+  values: Values,
+  cp: CheckpointId | null,
+  previous: Values | null,
+  measures: readonly Measure[] = MEASURES,
+): ScoreRow[] {
+  return measures.map((m) => {
     const v = values[m.id];
     const resolved = cp ? targetFor(m, cp) : null;
     const base = {

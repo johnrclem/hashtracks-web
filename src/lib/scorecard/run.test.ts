@@ -7,7 +7,7 @@ import type { GhIssue, OpsGithub } from "@/lib/ops-github";
 
 import { runWeeklyScorecard, scorecardMarker } from "./run";
 
-const NOW = new Date("2026-11-30T06:00:05Z");
+const NOW = new Date("2027-01-11T08:30:05Z");
 
 function fakeGithub(existing: GhIssue[] = []) {
   const createIssue = vi.fn(async () => 3200);
@@ -39,7 +39,7 @@ async function runWithLedger(now: string, ledgerAt: string | null) {
   return { stored, createIssue, email };
 }
 
-/** precisionByTier's query: the 180-day band as CP2's review read it (n=21), the 30-day band as at 14 Dec 06:00 (n=5). */
+/** precisionByTier's query: the 180-day band with 21 matured rows, the 30-day band with 5. */
 function mockPredictionRows() {
   vi.mocked(prisma.$queryRaw).mockImplementation((async (strings: TemplateStringsArray, bucket: unknown) => {
     if (!strings.join("").includes("PredictionSnapshot")) return [];
@@ -64,77 +64,80 @@ describe("runWeeklyScorecard", () => {
 
     expect(issue).toEqual({ number: 3200, reason: "filed" });
     const created = (createIssue.mock.calls[0] as unknown as [{ title: string; body: string; labels: string[] }])[0];
-    expect(created.title).toBe("Checkpoint CP1 — 2026-11-30");
+    expect(created.title).toBe("Checkpoint CP5 — 2027-01-11");
     expect(created.labels).toEqual(["lane:decision"]);
-    expect(created.body.startsWith("<!-- scorecard:CP1:2026-11-30 -->")).toBe(true);
+    expect(created.body.startsWith("<!-- scorecard:CP5:2027-01-11 -->")).toBe(true);
 
     expect(email).toHaveBeenCalledWith(
-      expect.objectContaining({ subject: "Checkpoint CP1 — 2026-11-30", idempotencyKey: "weekly-scorecard/CP1/2026-11-30" }),
+      expect.objectContaining({ subject: "Checkpoint CP5 — 2027-01-11", idempotencyKey: "weekly-scorecard/CP5/2027-01-11" }),
     );
-    expect(stored).toMatchObject({ checkpoint: "CP1", preview: false, issueNumber: 3200, emailed: true });
+    expect(stored).toMatchObject({ checkpoint: "CP5", preview: false, issueNumber: 3200, emailed: true });
     expect(stored.values.o1_soft404_families).toMatchObject({ v: 0 });
     expect(stored.values.o1_sitemap_read).toMatchObject({ v: null, status: "n/a" });
     expect(stored.values.o10_ruleset_on).toMatchObject({ v: 0, shown: "off" });
-    expect(stored.datedChecks).toEqual([
-      { id: "cp1_sitemap_read", title: "Google reads the sitemap (GSC sitemap status)", status: "not available", detail: "no GSC_SERVICE_ACCOUNT_JSON (owner action A7)" },
-    ]);
+    expect(stored.datedChecks[0]).toEqual({
+      id: "sitemap_read", title: "Google reads the sitemap (GSC sitemap status)", status: "not available", detail: "no GSC_SERVICE_ACCOUNT_JSON (owner action A7)",
+    });
   });
 
-  it("CP3 with 5 matured post-gate rows: the cohort check says not enough data, and CP2's checks run again", async () => {
-    const { stored, createIssue, email } = await runWithLedger("2026-12-14T08:30:04Z", "2026-12-14T08:00:31Z");
+  it("CP6 with 5 matured post-gate rows: the cohort check says not enough data, and CP5's automated checks run again", async () => {
+    const { stored, createIssue, email } = await runWithLedger("2027-01-18T08:30:04Z", "2027-01-18T08:00:31Z");
 
-    expect(stored).toMatchObject({ checkpoint: "CP3", preview: false });
+    expect(stored).toMatchObject({ checkpoint: "CP6", preview: false });
     expect(stored.datedChecks.map((c) => [c.id, c.status])).toEqual([
-      ["cp1_sitemap_read", "not available"],
-      ["cp2_horizon_180", "passed"],
-      ["cp3_cohorts", "not enough data"],
+      ["sitemap_read", "not available"],
+      ["horizon_180", "passed"],
+      ["post_gate_cohorts", "not enough data"],
+      ["deep_dive_cadence", "manual"],
+      ["dark_kennel_recheck", "manual"],
+      ["hub_indexing", "manual"],
     ]);
-    expect(stored.datedChecks[1].title).toBe("180-day prediction horizon: first matured 180-day snapshots — CP2 check, run again");
+    expect(stored.datedChecks[1].title).toBe("180-day predictions: precision by confidence — CP5 check, run again");
     const body = (createIssue.mock.calls[0] as unknown as [{ body: string }])[0].body;
-    expect(body).toContain("⏳ not enough data **First post-gate 30-day cohorts");
+    expect(body).toContain("⏳ not enough data **30-day predictions since the gate");
     expect(body).not.toMatch(/^- ❌ /m); // no dated check reads as failed
     const text = (email.mock.calls[0] as unknown as [{ text: string }])[0].text;
-    expect(text).toContain("[not enough data] First post-gate 30-day cohorts");
+    expect(text).toContain("[not enough data] 30-day predictions since the gate");
   });
 
   it("doesn't judge the prediction checks when this week's ledger run hasn't succeeded", async () => {
     // Last Monday's run is the newest success: today's failed.
-    const { stored, createIssue } = await runWithLedger("2026-12-14T08:30:04Z", "2026-12-07T08:00:31Z");
+    const { stored, createIssue } = await runWithLedger("2027-01-11T08:30:04Z", "2027-01-04T08:00:31Z");
 
     expect(stored.datedChecks.map((c) => [c.id, c.status])).toEqual([
-      ["cp1_sitemap_read", "not available"],
-      ["cp2_horizon_180", "not available"],
-      ["cp3_cohorts", "not available"],
+      ["sitemap_read", "not available"],
+      ["horizon_180", "not available"],
+      ["post_gate_cohorts", "not available"],
     ]);
     expect(stored.datedChecks[2].detail).toBe(
-      "the prediction ledger hasn't scored this week's snapshots (last successful run: 2026-12-07 08:00 UTC)",
+      "the prediction ledger hasn't scored this week's snapshots (last successful run: 2027-01-04 08:00 UTC)",
     );
     const body = (createIssue.mock.calls[0] as unknown as [{ body: string }])[0].body;
-    expect(body).toContain("— not available **First post-gate 30-day cohorts");
+    expect(body).toContain("— not available **30-day predictions since the gate");
   });
 
   it("says the ledger never ran when it has no successful run at all", async () => {
-    const { stored } = await runWithLedger("2026-12-14T08:30:04Z", null);
-    expect(stored.datedChecks.find((c) => c.id === "cp3_cohorts")).toMatchObject({
+    const { stored } = await runWithLedger("2027-01-11T08:30:04Z", null);
+    expect(stored.datedChecks.find((c) => c.id === "post_gate_cohorts")).toMatchObject({
       status: "not available",
       detail: "the prediction ledger hasn't scored this week's snapshots (last successful run: never)",
     });
   });
 
   it("judges the prediction checks on a later manual run in the same week", async () => {
-    const { stored } = await runWithLedger("2026-12-16T12:00:00Z", "2026-12-14T08:00:31Z");
+    const { stored } = await runWithLedger("2027-01-13T12:00:00Z", "2027-01-11T08:00:31Z");
 
-    expect(stored.datedChecks.find((c) => c.id === "cp2_horizon_180")?.status).toBe("passed");
+    expect(stored.datedChecks.find((c) => c.id === "horizon_180")?.status).toBe("passed");
   });
 
   it("never files twice: a retry finds its marker and reuses the issue", async () => {
-    const marker = scorecardMarker({ checkpoint: "CP1", generatedAt: NOW.toISOString() });
+    const marker = scorecardMarker({ checkpoint: "CP5", generatedAt: NOW.toISOString() });
     const prior: GhIssue = {
       number: 3199, title: "", body: `${marker}\n…`, labels: ["lane:decision"],
       createdAt: NOW, closedAt: null, stateReason: null, pull: null,
     };
     const { github, createIssue } = fakeGithub([prior]);
-    const { issue } = await runWeeklyScorecard(new Date("2026-11-30T06:20:00Z"), {
+    const { issue } = await runWeeklyScorecard(new Date("2027-01-11T08:50:00Z"), {
       github, gsc: { client: null }, fetchImpl: fetch404, email: vi.fn(async () => ({ sent: true as const, id: "x" })),
     });
     expect(issue).toEqual({ number: 3199, reason: "already filed" });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MEASURES, type Values } from "./config";
+import { MEASURES, type Measure, type Values } from "./config";
 import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, targetFor, type Scorecard } from "./evaluate";
 
 const measure = (id: string) => {
@@ -12,115 +12,137 @@ const row = (rows: ReturnType<typeof evaluate>, id: string) => rows.find((r) => 
 
 describe("checkpointFor", () => {
   it("is the checkpoint itself on its Monday", () => {
-    expect(checkpointFor(new Date("2026-11-30T06:00:00Z"))).toEqual({ checkpoint: { id: "CP1", date: "2026-11-30" }, preview: false });
+    expect(checkpointFor(new Date("2027-01-11T08:30:00Z"))).toEqual({ checkpoint: { id: "CP5", date: "2027-01-11" }, preview: false });
   });
 
   it("previews the next checkpoint on any other day, and is null after the round", () => {
-    expect(checkpointFor(new Date("2026-11-26T15:00:00Z"))).toMatchObject({ checkpoint: { id: "CP1" }, preview: true });
-    expect(checkpointFor(new Date("2026-12-01T06:00:00Z"))).toMatchObject({ checkpoint: { id: "CP2" }, preview: true });
-    expect(checkpointFor(new Date("2026-12-28T06:00:00Z"))).toEqual({ checkpoint: null, preview: false });
+    expect(checkpointFor(new Date("2027-01-04T08:30:00Z"))).toMatchObject({ checkpoint: { id: "CP5" }, preview: true });
+    expect(checkpointFor(new Date("2027-01-12T08:30:00Z"))).toMatchObject({ checkpoint: { id: "CP6" }, preview: true });
+    expect(checkpointFor(new Date("2027-02-08T08:30:00Z"))).toEqual({ checkpoint: null, preview: false });
+  });
+});
+
+describe("the January round's targets (owner, 27 Dec 2026)", () => {
+  /** Halfway (CP6, 18 Jan) and at the end (CP8, 1 Feb), as approved; a guard holds at every checkpoint. */
+  it.each([
+    ["o3_open_defects", "≤220", "≤134"],
+    ["o3_defects_closed_week", "≥120", "≥120"],
+    ["o3_defects_opened_week", "≤100", "≤100"],
+    ["r1_upcoming_fault_fixed_median_h", "tracked", "≤168 h"],
+    ["o11_autonomous_closes_week", "≥20", "≥30"],
+    ["o6_failing_sources", "≤6", "≤6"],
+    ["o11_break_cleared_open_median_h", "tracked", "≤72 h"],
+    ["r3_failing_7d_no_issue", "≤0", "≤0"],
+    ["o11_owner_relabels_week", "≤4", "≤2"],
+    ["o11_owner_touches_avoidable", "≤0", "≤0"],
+    ["o5_overdue_hours_week", "≤24 h", "≤24 h"],
+    ["o1_hubs_indexed", "tracked", "≥25"],
+    ["o2_active_users_28d", "tracked", "≥3"],
+    ["o9_coverage_additions_week", "≥3", "≥3"],
+    ["o6_scrape_success_7d", "≥98.4%", "≥98.4%"],
+    ["o8_finding_filed_median_min", "≤90 min", "≤90 min"],
+    ["o3_reopened_share", "≤10%", "≤10%"],
+    ["o10_scrape_db_queries_median", "≤30", "≤30"],
+  ])("%s: %s at CP6, %s at CP8", (id, halfway, end) => {
+    expect(row(evaluate({}, "CP6", null), id)?.target).toBe(halfway);
+    expect(row(evaluate({}, "CP8", null), id)?.target).toBe(end);
+  });
+
+  it("judges nothing else, and gives every measure its own id", () => {
+    const judged = MEASURES.filter((m) => Object.values(m.targets).some((t) => t.kind !== "tracked"));
+    expect(judged).toHaveLength(18);
+    expect(new Set(MEASURES.map((m) => m.id)).size).toBe(MEASURES.length);
   });
 });
 
 describe("targetFor", () => {
-  it("v3.3: dark-kennel targets start at CP3, and O11 rows with only a CP4 target are tracked at CP2", () => {
-    expect(targetFor(measure("o7_dark_dispositions"), "CP2")).toEqual({ target: { kind: "atLeast", value: 30 }, from: "CP3" });
-    expect(targetFor(measure("o11_autonomous_close_share"), "CP2")).toEqual({ target: { kind: "tracked" }, from: "CP2" });
-    expect(targetFor(measure("o11_autonomous_close_share"), "CP4")).toEqual({ target: { kind: "atLeast", value: 25 }, from: "CP4" });
-    expect(targetFor(measure("o11_agent_pr_latency_h"), "CP2")).toEqual({ target: { kind: "atMost", value: 48 }, from: "CP2" });
-  });
-
-  it("v3.4: O9 judges coverage additions and tracks new kennels; O10 judges queries per scrape and tracks the N+1 count", () => {
-    expect(targetFor(measure("o9_coverage_additions_week"), "CP3")).toEqual({ target: { kind: "atLeast", value: 2 }, from: "CP3" });
-    expect(targetFor(measure("o9_coverage_additions_week"), "CP4")).toEqual({ target: { kind: "atLeast", value: 3 }, from: "CP4" });
-    expect(targetFor(measure("o9_new_kennels_week"), "CP3")).toEqual({ target: { kind: "tracked" }, from: "CP3" });
-    expect(targetFor(measure("o10_scrape_db_queries_median"), "CP3")).toEqual({ target: { kind: "atMost", value: 30 }, from: "CP3" });
-    expect(targetFor(measure("o10_sentry_n1_week"), "CP4")).toEqual({ target: { kind: "tracked" }, from: "CP4" });
-  });
-
   it("uses the checkpoint's own target, else the next one's", () => {
-    expect(targetFor(measure("o6_failing_sources"), "CP2")).toEqual({ target: { kind: "atMost", value: 10 }, from: "CP2" });
-    expect(targetFor(measure("o6_failing_sources"), "CP1")).toEqual({ target: { kind: "atMost", value: 10 }, from: "CP2" });
-    expect(targetFor(measure("o6_failing_sources"), "CP3")).toEqual({ target: { kind: "atMost", value: 5 }, from: "CP4" });
+    expect(targetFor(measure("o3_open_defects"), "CP6")).toEqual({ target: { kind: "atMost", value: 220 }, from: "CP6" });
+    expect(targetFor(measure("o3_open_defects"), "CP5")).toEqual({ target: { kind: "atMost", value: 220 }, from: "CP6" });
+    expect(targetFor(measure("o3_open_defects"), "CP7")).toEqual({ target: { kind: "atMost", value: 134 }, from: "CP8" });
+  });
+
+  it("shows a row whose only target is at the end as tracked until then", () => {
+    expect(targetFor(measure("o1_hubs_indexed"), "CP5")).toEqual({ target: { kind: "tracked" }, from: "CP5" });
+    expect(targetFor(measure("o1_hubs_indexed"), "CP7")).toEqual({ target: { kind: "tracked" }, from: "CP7" });
   });
 });
 
 describe("evaluate", () => {
   const values: Values = {
     o6_failing_sources: { value: 12 },
-    o6_alerts_week: { value: 50 },
+    o9_coverage_additions_week: { value: 5 },
     o6_scrape_success_7d: { value: 97.9 },
     o2_human_visitors_week: { value: null, note: "needs PostHog" },
     o7_kennels_real_run_60d: { value: 300 },
-    o3_defects_closed_week: { value: 30 },
-    o3_defects_opened_week: { value: 33 },
-    o3_open_defects: { value: 120 },
   };
 
   it("marks a later checkpoint's unmet target 'not yet', and its own 'missed'", () => {
-    expect(row(evaluate(values, "CP1", null), "o6_failing_sources")).toMatchObject({ status: "not yet", target: "≤10 (CP2)" });
-    expect(row(evaluate(values, "CP2", null), "o6_failing_sources")).toMatchObject({ status: "missed", target: "≤10" });
-    expect(row(evaluate(values, "CP2", null), "o6_alerts_week")).toMatchObject({ status: "met" });
+    expect(row(evaluate(values, "CP5", null), "o6_failing_sources")).toMatchObject({ status: "not yet", target: "≤6 (CP6)" });
+    expect(row(evaluate(values, "CP6", null), "o6_failing_sources")).toMatchObject({ status: "missed", target: "≤6" });
+    expect(row(evaluate(values, "CP6", null), "o9_coverage_additions_week")).toMatchObject({ status: "met" });
   });
 
-  it("misses a guardrail at every checkpoint", () => {
-    expect(row(evaluate(values, "CP1", null), "o6_scrape_success_7d")).toMatchObject({ status: "missed", shown: "97.9%" });
+  it("misses a guard at every checkpoint", () => {
+    for (const cp of ["CP5", "CP6", "CP7", "CP8"] as const) {
+      expect(row(evaluate(values, cp, null), "o6_scrape_success_7d")).toMatchObject({ status: "missed", shown: "97.9%" });
+    }
   });
 
   it("leaves a partial count below an 'at least' target unjudged, but lets it meet one", () => {
     const partial = (value: number): Values => ({ o1_hubs_indexed: { value, partial: true } });
-    expect(row(evaluate(partial(100), "CP4", null), "o1_hubs_indexed")).toMatchObject({ status: "unjudged" });
-    expect(row(evaluate(partial(160), "CP4", null), "o1_hubs_indexed")).toMatchObject({ status: "met" });
-    expect(row(evaluate({ o1_hubs_indexed: { value: 100 } }, "CP4", null), "o1_hubs_indexed")).toMatchObject({ status: "missed" });
+    expect(row(evaluate(partial(10), "CP8", null), "o1_hubs_indexed")).toMatchObject({ status: "unjudged" });
+    expect(row(evaluate(partial(26), "CP8", null), "o1_hubs_indexed")).toMatchObject({ status: "met" });
+    expect(row(evaluate({ o1_hubs_indexed: { value: 10 } }, "CP8", null), "o1_hubs_indexed")).toMatchObject({ status: "missed" });
   });
 
   it("reports unavailable and tracked measures without judging them", () => {
-    const rows = evaluate(values, "CP2", null);
+    const rows = evaluate(values, "CP6", null);
     expect(row(rows, "o2_human_visitors_week")).toMatchObject({ status: "n/a", shown: "not available", note: "needs PostHog" });
     expect(row(rows, "o7_kennels_real_run_60d")).toMatchObject({ status: "tracked" });
     expect(row(rows, "o10_ruleset_on")).toMatchObject({ status: "n/a" });
   });
 
-  it("tracks O3's closes at CP4 instead of judging them against inflow", () => {
-    expect(row(evaluate(values, "CP4", null), "o3_defects_closed_week")).toMatchObject({ status: "tracked" });
-  });
-
   it("judges relative targets against last week's value", () => {
-    const rows = evaluate(values, "CP4", { o3_open_defects: { value: 118 } });
-    expect(row(rows, "o3_open_defects")).toMatchObject({ status: "missed", target: "below last week" });
-    expect(row(evaluate(values, "CP4", { o3_open_defects: { value: 125 } }), "o3_open_defects")).toMatchObject({ status: "met" });
-    expect(row(evaluate(values, "CP4", null), "o3_open_defects")).toMatchObject({ status: "unjudged" });
+    const falling: Measure = {
+      id: "x", objective: "R1", label: "x", baseline: "—",
+      targets: { CP5: { kind: "relative", describe: "below last week", judge: (v, _values, prev) => (prev?.x?.value == null ? null : v < prev.x.value) } },
+    };
+    const judged = (previous: Values | null) => row(evaluate({ x: { value: 120 } }, "CP5", previous, [falling]), "x");
+    expect(judged({ x: { value: 118 } })).toMatchObject({ status: "missed", target: "below last week" });
+    expect(judged({ x: { value: 125 } })).toMatchObject({ status: "met" });
+    expect(judged(null)).toMatchObject({ status: "unjudged" });
   });
 });
 
 describe("rendering", () => {
   const card: Scorecard = {
-    generatedAt: "2026-11-30T06:00:12.000Z",
-    checkpoint: "CP1",
+    generatedAt: "2027-01-11T08:30:12.000Z",
+    checkpoint: "CP5",
     preview: false,
-    rows: evaluate({ o6_scrape_success_7d: { value: 97 }, o6_failing_sources: { value: 3 } }, "CP1", null),
+    rows: evaluate({ o6_scrape_success_7d: { value: 97 }, o6_failing_sources: { value: 3 } }, "CP5", null),
     datedChecks: [
-      { id: "cp1_sitemap_read", title: "Google reads the sitemap", status: "failed", detail: "no: never read" },
-      { id: "cp3_cohorts", title: "Post-gate cohorts", status: "not enough data", detail: "HIGH 1/2, MEDIUM 2/3; 5 matured" },
-      { id: "cp2_usage", title: "Usage", status: "manual", detail: "Manual: read the dashboards" },
+      { id: "sitemap_read", title: "Google reads the sitemap", status: "failed", detail: "no: never read" },
+      { id: "post_gate_cohorts", title: "Post-gate cohorts", status: "not enough data", detail: "HIGH 1/2, MEDIUM 2/3; 5 matured" },
+      { id: "hub_indexing", title: "Hub pages", status: "manual", detail: "Manual: look at internal links" },
     ],
   };
 
   it("titles the issue by checkpoint and date", () => {
-    expect(scorecardTitle(card)).toBe("Checkpoint CP1 — 2026-11-30");
-    expect(scorecardTitle({ ...card, preview: true })).toBe("Checkpoint CP1 (preview) — 2026-11-30");
-    expect(scorecardTitle({ ...card, checkpoint: null })).toBe("Weekly scorecard — 2026-11-30");
+    expect(scorecardTitle(card)).toBe("Checkpoint CP5 — 2027-01-11");
+    expect(scorecardTitle({ ...card, preview: true })).toBe("Checkpoint CP5 (preview) — 2027-01-11");
+    expect(scorecardTitle({ ...card, checkpoint: null })).toBe("Weekly scorecard — 2027-01-11");
   });
 
   it("lists misses, the table, dated checks and unavailable measures", () => {
     expect(misses(card).map((r) => r.id)).toEqual(["o6_scrape_success_7d"]);
     const md = renderMarkdown(card);
     expect(md).toContain("## Misses (1)");
-    expect(md).toContain("| O6 | Failing enabled sources | 17 | **3** | ≤10 (CP2) | ✅ met |");
+    expect(md).toContain("| R3 | Failing enabled sources | 16 at CP4; 4 on 27 Dec | **3** | ≤6 (CP6) | ✅ met |");
     expect(md).toContain("❌ **Google reads the sitemap**: no: never read");
     // Too few rows is its own mark: neither a fail nor a manual check.
     expect(md).toContain("⏳ not enough data **Post-gate cohorts**: HIGH 1/2, MEDIUM 2/3; 5 matured");
-    expect(md).toContain("📝 manual **Usage**");
+    expect(md).toContain("📝 manual **Hub pages**");
     const text = renderText(card, null);
     expect(text).toContain("[not enough data] Post-gate cohorts:");
     expect(text).toContain("[FAIL] Google reads the sitemap:");
