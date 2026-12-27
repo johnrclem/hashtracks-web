@@ -1254,6 +1254,8 @@ describe("entries that ask for a hare", () => {
     ["N2H3 #814 - No Name Analversary (Hare needed?)", 814, "N2H3 #814 - No Name Analversary (Hare needed?)"],
     ["H4 Run #25XX— NEED HARES", null, "H4 Run #25XX"],
     ["H5#??? — HARES NEEDED", null, ""],
+    ["H5 #??? - HARES NEEDED", null, ""],
+    ["Full Moon Hash #??? - HARES NEEDED", null, "Full Moon Hash"],
   ])("keeps the run %j, repeating or not", (summary, runNumber, title) => {
     for (const item of [weekly, {}]) {
       for (const config of [{}, shared]) {
@@ -1268,11 +1270,18 @@ describe("entries that ask for a hare", () => {
     expect(build("Hares needed!")).toMatchObject({ kennelTags: ["ewh3"], title: "" });
   });
 
-  it("wants a name in front of it when several kennels share the calendar", () => {
+  it("drops an unnumbered one that spans several days", () => {
+    const allDay = { start: { date: "2027-02-02" }, end: { date: "2027-03-01" } };
+    expect(build("Hares needed for February", allDay, { includeAllDayEvents: true })).toBeNull();
+  });
+
+  it("wants a place too when several kennels share the calendar", () => {
+    const location = "Greater Houston";
     const description = "It's a Hash, on bikes.\n\nThe Trail: 12-15 miles";
-    expect(build("Cychohash - Need Hares", { description }, shared)?.title).toBe("Cychohash");
-    expect(build("Hares needed!", {}, shared)).toBeNull();
-    expect(build("Hares Needed for August!", {}, shared)).toBeNull();
+    expect(build("Cychohash - Need Hares", { location, description }, shared)?.title).toBe("Cychohash");
+    for (const reminder of ["Hares needed!", "Hares Needed for August!", "August Hares Needed!", "REMINDER: Hares Needed"]) {
+      expect(build(reminder, {}, shared)).toBeNull();
+    }
   });
 
   it("preserves legitimate run titles that happen to mention hares", () => {
@@ -2530,6 +2539,7 @@ describe("extractRunDescriptorTheme (#1787)", () => {
     ["Run# 2396 Public Holiday - Reconciliation Day. ACT only", "Reconciliation Day. ACT only"],
     ["Run #2395", ""],
     ["Run #2398", ""],
+    ["Run #2430 Hare required", ""],
   ])("%j → %j", (input, expected) => {
     expect(extractRunDescriptorTheme(input)).toBe(expected);
   });
@@ -7275,6 +7285,10 @@ describe("clearTemplateRunNumbers (#2994)", () => {
     const events = [oneOff, realHare, noHareListed, placeholder, single, sameDayA, sameDayB];
     expect(clearTemplateRunNumbers(events)).toBe(1);
     expect(placeholder.runNumber).toBeNull();
+    // "Trail #760 - NEED A HARE": the call is off the title by now, so the caller passes the set.
+    expect(clearTemplateRunNumbers([ev("2027-02-20", { hares: undefined }), noHareListed], new WeakSet([noHareListed]))).toBe(1);
+    expect(noHareListed.runNumber).toBeNull();
+    noHareListed.runNumber = 760;
     for (const e of [oneOff, realHare, noHareListed, single, sameDayA, sameDayB]) expect(typeof e.runNumber).toBe("number");
   });
 });
@@ -8095,6 +8109,16 @@ describe("GoogleCalendarAdapter — skipped all-day entries", () => {
       expect(result.skippedAllDayRuns).toHaveLength(1);
     },
   );
+
+  it("admits a numbered run beside a timed entry that only asks for a hare", async () => {
+    const calendar = [
+      allDay("x", "Hash #2313 Wolf Moon", "2027-01-31"),
+      { ...items.at(-1)!, summary: "Hares needed!" },
+    ];
+    expect((await fetchWith({}, calendar)).skippedAllDayRuns).toMatchObject([{ runNumber: 2313 }]);
+    const { events } = await fetchWith({ includeNumberedAllDayEvents: true }, calendar);
+    expect(events.map((e) => e.runNumber)).toContain(2313);
+  });
 
   it("reads the title number with the source's own patterns", async () => {
     const result = await fetchWith(

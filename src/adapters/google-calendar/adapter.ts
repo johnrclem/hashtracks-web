@@ -196,8 +196,8 @@ export function extractRunDescriptorTheme(summary: string): string {
   let theme = summary.replace(RUN_DESCRIPTOR_PREFIX_RE, "");
   theme = theme.replace(PUBLIC_HOLIDAY_BOILERPLATE_RE, "");
   theme = theme.replace(DESCRIPTOR_LEADING_DELIMS_RE, "").replace(DESCRIPTOR_TRAILING_DELIMS_RE, "").trim();
-  // #3297: "Run #2426 vacant" names an open slot, not a theme.
-  return VACANCY_TOKEN_RE.test(theme) ? "" : theme;
+  // #3297: "Run #2426 vacant" names an open slot, not a theme. Nor does "Run #2430 Hare required".
+  return VACANCY_TOKEN_RE.test(theme) ? "" : stripTrailingCtas(theme);
 }
 
 /** #1787 — split a Capital H3 timed-event summary into hare (+ optional
@@ -1849,6 +1849,9 @@ export interface BuildRawEventFromGCalItemOptions {
    *  `dedupGCalEvents` to drop placeholder all-day rows when a timed
    *  sibling exists for the same `(kennelTag, date)` (#1199 Giggity). */
   allDayEventSet?: WeakSet<RawEventData>;
+  /** The kept entries whose title asks for a hare. `clearTemplateRunNumbers` reads
+   *  it because the title no longer says so. */
+  hareCalls?: WeakSet<RawEventData>;
   /** Original decoded SUMMARY per built event. Used by the #1787 descriptor
    *  merge to read a Capital H3 timed event's hare from its pristine summary
    *  rather than the post-pipeline title (which a stray `description` can
@@ -1898,6 +1901,7 @@ export function buildRawEventFromGCalItem(
     suppressedICalUidSet,
     gcalIdMap,
     allDayEventSet,
+    hareCalls,
     summaryMap,
     cancelledRuns,
   } = options;
@@ -2234,8 +2238,7 @@ export function buildRawEventFromGCalItem(
   // "TMI#319 — Full Wolf Moon HARES NEEDED": without this, merge drops the whole
   // title, or keeps a stored one that belongs to another run. After the description
   // fallbacks, so what is left ("Cychohash") isn't swapped for a line of prose.
-  // "H5#??? — HARES NEEDED" leaves only "H5#", which names nothing.
-  if (unroutedHareCall) title = stripTrailingCtas(title).replace(/^\S*#$/, "");
+  if (unroutedHareCall) title = titleWithoutHareCall(title);
   // #1691 — title is kebab-case AND matches the kennel tag after
   // normalization. That's the URL-slug shape (Flour City May 28: SUMMARY
   // was literally "flour-city"). Empty the title so the defaultTitle
@@ -2719,6 +2722,7 @@ export function buildRawEventFromGCalItem(
   };
   if (gcalIdMap && item.id) gcalIdMap.set(event, item.id);
   if (allDayEventSet && isAllDay) allDayEventSet.add(event);
+  if (hareCalls && unroutedHareCall) hareCalls.add(event);
   if (summaryMap) summaryMap.set(event, summary);
   return event;
 }
@@ -2972,11 +2976,27 @@ function isHareCall(summary: string): boolean {
 }
 
 /**
+ * What a hare call's title says besides the call. "H5 #??? — HARES NEEDED" leaves
+ * "H5 #", a number still to come: with one word before the "#" that names nothing.
+ */
+function titleWithoutHareCall(title: string): string {
+  const rest = stripTrailingCtas(title);
+  if (!rest.endsWith("#")) return rest;
+  const name = rest.slice(0, -1).trim();
+  return name.includes(" ") ? name : "";
+}
+
+/** An all-day entry over several dates. */
+function spansSeveralDays(item: GCalEvent): boolean {
+  return Date.parse(item.end?.date ?? "") - Date.parse(item.start?.date ?? "") > 86_400_000;
+}
+
+/**
  * Whether an entry that asks for a hare is a run on the calendar rather than a
  * reminder (#4096, #4104). It is when the title has a run number, or a place for
  * one ("H4 Run #25XX— NEED HARES"). Without either it has to be posted for that
- * one date, and on a calendar several kennels share it also has to name
- * something: "Cychohash - Need Hares", not "Hares Needed for August!" (#1233).
+ * one date, and on a calendar several kennels share it also has to have a place:
+ * "Cychohash - Need Hares" does, "Hares Needed for August!" doesn't (#1233).
  *
  * `fetch` offers entries its first pass dropped a second time as orphan
  * overrides, so an override without a number counts as repeating here.
@@ -2989,10 +3009,8 @@ function isPostedHareCall(
 ): boolean {
   if (typeof extractKennelRunNumber(summary, undefined, options) === "number") return true;
   if (hasPlaceholderRunNumber(summary)) return true;
-  if (item.recurringEventId) return false;
-  if (!sourceConfig?.kennelPatterns?.length) return true;
-  const named = stripTrailingCtas(summary);
-  return named !== "" && !isHareCall(named);
+  if (item.recurringEventId || spansSeveralDays(item)) return false;
+  return !sourceConfig?.kennelPatterns?.length || !!item.location?.trim();
 }
 
 /**
@@ -3039,7 +3057,11 @@ function readSkippedAllDayRuns(
   options: BuildRawEventFromGCalItemOptions & { allDayEventSet: WeakSet<RawEventData> },
 ): PostedAllDayRun[] {
   const optedIn: CalendarSourceConfig = { ...sourceConfig, includeAllDayEvents: true };
-  const timed = indexTimedByKennelDate(events, options.allDayEventSet);
+  // A timed "Hares needed!" with no number isn't the run an all-day "AH3 #2311" posts.
+  const timed = indexTimedByKennelDate(
+    events.filter((e) => typeof e.runNumber === "number" || !options.hareCalls?.has(e)),
+    options.allDayEventSet,
+  );
   const postedRuns: PostedAllDayRun[] = [];
   for (const { item, orphanOverride } of skipped) {
     // The title rules out most entries before the cost of building one.
@@ -3143,6 +3165,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
     const compiled = compileSourceConfigPatterns(sourceConfig);
     const gcalIdMap = new WeakMap<RawEventData, string>();
     const allDayEventSet = new WeakSet<RawEventData>();
+    const hareCalls = new WeakSet<RawEventData>();
     // Only the #1787 descriptor merge reads pristine summaries; skip the map
     // entirely for the vast majority of sources that don't opt in.
     const summaryMap = sourceConfig?.mergeAllDayRunDescriptor === true
@@ -3164,7 +3187,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
           continue;
         }
         try {
-          const event = buildRawEventFromGCalItem(item, sourceConfig, { ...compiled, gcalIdMap, allDayEventSet, summaryMap, cancelledRuns });
+          const event = buildRawEventFromGCalItem(item, sourceConfig, { ...compiled, gcalIdMap, allDayEventSet, hareCalls, summaryMap, cancelledRuns });
           // An override the primary call didn't return belongs to a master
           // with no RRULE: an individually posted run, not a repeating-schedule
           // instance. Its id looks like an instance's, so it carries the empty
@@ -3227,7 +3250,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
 
     const { allDaySkipped, skippedAllDayRuns } = settleSkippedAllDayRuns(
       skippedAllDay, events, cancelledRuns, sourceConfig,
-      { ...compiled, gcalIdMap, allDayEventSet, summaryMap },
+      { ...compiled, gcalIdMap, allDayEventSet, hareCalls, summaryMap },
     );
 
     // Some calendars (e.g. Chicagoland's 4X2H4 routing) only populate the
@@ -3239,7 +3262,7 @@ export class GoogleCalendarAdapter implements SourceAdapter {
       { now },
     );
 
-    const templateRunNumbersCleared = clearTemplateRunNumbers(events);
+    const templateRunNumbersCleared = clearTemplateRunNumbers(events, hareCalls);
 
     const hasErrorDetails = hasAnyErrors(errorDetails);
 
@@ -3393,14 +3416,17 @@ function isPlaceholderHare(hares: string | null | undefined): boolean {
 /**
  * #2994 HCH3 "Trail #760 WARNO", Minneapolis "Trail #1972": a recurring placeholder
  * series repeats one run number on every occurrence, so the same number lands on
- * many dates. On the placeholder occurrences ("???" / "Hare TBD") of a series whose run
+ * many dates. On the placeholder occurrences ("???" / "Hare TBD" / "NEED A HARE") of a series whose run
  * number repeats across dates, that number is the template's, not the run's: clear
  * it (explicit null) and take the number out of the title. Occurrences with a real hare,
  * and one-off events outside the series, keep theirs. Returns how many were cleared.
  * Known trade-off: a real run that still shows "???" loses its number too until a
  * hare is posted, since nothing else tells it apart from the template's copies.
  */
-export function clearTemplateRunNumbers(events: RawEventData[]): number {
+export function clearTemplateRunNumbers(
+  events: RawEventData[],
+  hareCalls: WeakSet<RawEventData> = new WeakSet(),
+): number {
   const inSeries = events.flatMap((e) =>
     e.recurringSeriesId && typeof e.runNumber === "number"
       ? [{ e, run: e.runNumber, key: `${e.recurringSeriesId}|${e.runNumber}` }]
@@ -3414,7 +3440,8 @@ export function clearTemplateRunNumbers(events: RawEventData[]): number {
   }
   let cleared = 0;
   for (const { e, run, key } of inSeries) {
-    if (datesByKey.get(key)!.size < 2 || !isPlaceholderHare(e.hares)) continue;
+    const lacksHare = isPlaceholderHare(e.hares) || (hareCalls.has(e) && !e.hares);
+    if (datesByKey.get(key)!.size < 2 || !lacksHare) continue;
     e.runNumber = null;
     e.title = stripRunToken(e.title, run);
     cleared++;
