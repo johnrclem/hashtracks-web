@@ -1009,13 +1009,15 @@ async function handleDuplicateFingerprint(
 
 const mapStated = <T, R>(value: T | undefined, clean: (value: T) => R) => (value === undefined ? undefined : clean(value));
 
+type StatedValue = string | number | boolean | null | undefined;
+
 /**
  * What a row states about its run, as merge would store it, and what the event shows for it.
  * `undefined` means the row makes no claim, which includes one merge would not act on.
  */
 const VERSION_FIELDS: ReadonlyArray<{
-  stated: (row: RawEventData, kennel: KennelCacheEntry) => unknown;
-  shown: (event: EventRow) => unknown;
+  stated: (row: RawEventData, kennel: KennelCacheEntry) => StatedValue;
+  shown: (event: EventRow) => StatedValue;
 }> = [
   { stated: (row) => row.date, shown: (event) => toIsoDateString(event.date) },
   {
@@ -1051,11 +1053,13 @@ const VERSION_FIELDS: ReadonlyArray<{
 ];
 
 /** Whether two values read the same: missing and empty are alike, and surrounding space doesn't count. */
-export const isSameValue = (a: unknown, b: unknown): boolean => String(a ?? "").trim() === String(b ?? "").trim();
+export const isSameValue = (a: StatedValue, b: StatedValue): boolean => String(a ?? "").trim() === String(b ?? "").trim();
 
 /**
  * What the other enabled sources say about an event: the last version of each page's row. An older version
- * is one the source has replaced. A STATIC_SCHEDULE only projects its usual details, so it doesn't count.
+ * is one the source has replaced. "Last" is by `scrapedAt`, which dates a version's first scrape: for a source
+ * that has itself gone back to an earlier version it is the wrong one, until that source's row changes again.
+ * A STATIC_SCHEDULE only projects its usual details, so it doesn't count.
  */
 async function currentRowsOfOtherSources(eventId: string, ctx: MergeContext): Promise<RawEventData[]> {
   const raws = await prisma.rawEvent.findMany({
@@ -1566,21 +1570,22 @@ const DANGLING_LABELS = [
 /** What is left of a venue that was only a label: "Location:", "Start location:", "TRAIL:". */
 const LABEL_ONLY_RE = /^(?:(?:start|updated|new|run|meeting)[ -])?(?:location|address|venue|where|trail|start|bring)$/i;
 
+/** The text without its dangling punctuation, and whether that had a colon or "=" in it. */
+function splitDanglingTail(text: string): { text: string; labelled: boolean } {
+  let end = text.length;
+  while (end > 0 && DANGLING_TAIL_CHARS.has(text[end - 1])) end--;
+  return { text: text.slice(0, end), labelled: /[:=]/.test(text.slice(end)) };
+}
+
 /**
  * Drop the punctuation and the label a removed link or removed coordinates leave at the end:
  * "Memorial Park -" (#4100), "Bahnhof Steinwenden GPS:". A label counts only with its colon,
  * so "The Link" stays. Returns "" when nothing but a label was there.
  */
 function trimDanglingTail(location: string): string {
-  let text = location;
+  let rest = location;
   for (;;) {
-    let end = text.length;
-    let labelled = false;
-    while (end > 0 && DANGLING_TAIL_CHARS.has(text[end - 1])) {
-      end--;
-      if (text[end] === ":" || text[end] === "=") labelled = true;
-    }
-    text = text.slice(0, end);
+    const { text, labelled } = splitDanglingTail(rest);
     if (labelled && LABEL_ONLY_RE.test(text)) return "";
     const lower = text.toLowerCase();
     const label = labelled
@@ -1588,7 +1593,7 @@ function trimDanglingTail(location: string): string {
       : undefined;
     // sanitizeLocation has already taken a closing period; this one was in front of the tail.
     if (!label) return text !== location && text.endsWith(".") ? text.slice(0, -1) : text;
-    text = text.slice(0, -label.length);
+    rest = text.slice(0, -label.length);
   }
 }
 

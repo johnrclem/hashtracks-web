@@ -93,7 +93,7 @@ function mentions(entry: RawEventData, column: string, value: unknown): boolean 
   const text = plain(`${entry.title ?? ""} ${entry.description ?? ""}`);
   if (typeof value === "boolean") return text.includes("dog");
   const shown = plain(String(value));
-  const parts = column === "haresText" ? [shown, ...shown.split(/,|&| and /)] : [shown];
+  const parts = column === "haresText" ? shown.split(/,|&| and /) : [shown];
   return parts.map((part) => part.trim()).some((part) => part !== "" && text.includes(part));
 }
 
