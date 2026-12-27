@@ -29,8 +29,10 @@ const KENNEL_TIMEZONE = "Asia/Singapore";
  *   `<runNumber> – <month> <day> – <hares>[ – <location>]`
  *
  * Quirks we handle here (see #1253):
- *   - "BREAK" notices (`<p>NNNN – Mon D – Hash Committee</p><p>BREAK</p>`)
- *     are informational no-run markers and emit no event.
+ *   - "BREAK" on a line of its own is a gap in the schedule after the row above
+ *     it (`<p>1018 – June 14 – Hash Committee</p><p>BREAK</p>`): that run was held
+ *     (#3931). Only a row with BREAK where its hares go ("1018 – June 14 – BREAK")
+ *     is a no-run marker and emits no event.
  *   - "*Hares Needed*" / "***Hares Needed***" — the kennel sometimes wraps
  *     the sentinel in asterisks; we strip them before the sentinel check.
  *
@@ -62,6 +64,8 @@ const PAREN_THEME_RE = /^\(([^)]*)\)/;
 // feedback_sonar_s5852_false_positives). Anchoring on `\S` keeps the match
 // unambiguously linear without losing any input we'd otherwise capture.
 const TAIL_DASH_RE = /^[–—-]\s*(\S.*)$/;
+/** The break notice, which the flattened page text leaves at the end of the row above it. */
+const BREAK_RE = /\bBREAK$/i;
 
 interface ParsedRunLine {
   runNumber: number;
@@ -138,7 +142,11 @@ export function parseHashHorrorsRunLine(line: string): ParsedRunLine | null {
 
   const { rest, theme } = stripDecorations(afterHead);
   const tailMatch = TAIL_DASH_RE.exec(rest);
-  const tail = tailMatch?.[1]?.trim() || undefined;
+  let tail = tailMatch?.[1]?.trim() || undefined;
+  if (tail && BREAK_RE.test(tail)) {
+    tail = tail.replace(BREAK_RE, "").trim();
+    if (!tail) return { runNumber, monthIdx, day, theme, isBreak: true };
+  }
 
   let hares: string | undefined;
   let location: string | undefined;
@@ -159,14 +167,6 @@ export function parseHashHorrorsRunLine(line: string): ParsedRunLine | null {
     } else {
       hares = tail;
     }
-  }
-
-  // BREAK detection — kennel publishes the marker in a separate <p> from the
-  // run line; after HTML strip + whitespace collapse it tails the hares field
-  // ("Hash Committee BREAK"). Treat the whole row as an informational marker,
-  // not a parse failure (don't increment skippedLines or surface to alerts).
-  if (hares && /\bBREAK\s*$/i.test(hares)) {
-    return { runNumber, monthIdx, day, theme, isBreak: true };
   }
 
   // "Hares Needed" sentinel — drop the value. Strip wrapping asterisks first

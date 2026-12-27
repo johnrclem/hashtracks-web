@@ -49,10 +49,19 @@ describe("parseHashHorrorsRunLine", () => {
     });
   });
 
-  it("flags BREAK markers with isBreak (#1253 1018)", () => {
-    const out = parseHashHorrorsRunLine("1018 – June 14 – Hash Committee BREAK");
-    expect(out).toMatchObject({ runNumber: 1018, isBreak: true });
-    expect(out?.hares).toBeUndefined();
+  // Run 1018 was held: the kennel posted a recap of it on 28 June 2026.
+  it("keeps a run whose row is followed by a BREAK line (#3931)", () => {
+    expect(parseHashHorrorsRunLine("1018 – June 14 – Hash Committee BREAK")).toEqual({
+      runNumber: 1018, monthIdx: 6, day: 14, theme: undefined, hares: "Hash Committee", location: undefined,
+    });
+    expect(parseHashHorrorsRunLine("1018 – June 14 – Hash Committee – Pearl Hill BREAK")).toMatchObject({
+      hares: "Hash Committee",
+      location: "Pearl Hill",
+    });
+  });
+
+  it("flags a row with nothing but BREAK as a marker", () => {
+    expect(parseHashHorrorsRunLine("1018 – June 14 – BREAK")).toMatchObject({ runNumber: 1018, isBreak: true });
   });
 
   it("treats 'Hares Needed' as no hares", () => {
@@ -175,7 +184,7 @@ describe("parseHashHorrorsHareline (year-grouped archive)", () => {
   });
 
   it("counts BREAK rows as skippedMarkers, not skippedLines (no parse-error alert)", () => {
-    const text = "2026 1018 – June 14 – Hash Committee BREAK 1017 – May 31 – Fanjul-Lemaistre Family";
+    const text = "2026 1018 – June 14 – BREAK 1017 – May 31 – Fanjul-Lemaistre Family";
     const out = parseHashHorrorsHareline(text);
     expect(out.events.find((e) => e.runNumber === 1018)).toBeUndefined();
     expect(out.events.find((e) => e.runNumber === 1017)?.hares).toBe("Fanjul-Lemaistre Family");
@@ -270,15 +279,16 @@ describe("parseHashHorrorsUpcoming (no year heading, current-year default)", () 
       date: "2026-05-31",
       hares: "Fanjul-Lemaistre Family",
     });
-    // BREAK row is intentionally not emitted as a calendar event.
-    expect(map.get(1018)).toBeUndefined();
+    // The break starts after this run (#3931).
+    expect(map.get(1018)).toMatchObject({ date: "2026-06-14", hares: "Hash Committee" });
     // *Hares Needed* normalises to no hares but the event still ships.
     expect(map.get(1019)).toMatchObject({ date: "2026-08-09" });
     expect(map.get(1019)?.hares).toBeUndefined();
   });
 
   it("counts BREAK as a marker, not a parse error", () => {
-    const out = parseHashHorrorsUpcoming(liveFixture, 2026, 5);
+    const out = parseHashHorrorsUpcoming("1018 – June 14 – BREAK 1019 – August 9 – Hares Needed", 2026, 5);
+    expect(out.events.map((e) => e.runNumber)).toEqual([1019]);
     expect(out.skippedLines).toBe(0);
     expect(out.skippedMarkers).toBe(1);
   });
@@ -296,7 +306,7 @@ describe("parseHashHorrorsUpcoming (no year heading, current-year default)", () 
     // BREAK in the middle of the sequence must still update prev-month state so a
     // downstream Jan row after a Dec BREAK rolls the year.
     const text =
-      "1020 – December 6 – A Family 1021 – December 20 – Committee BREAK 1022 – January 3 – B Family";
+      "1020 – December 6 – A Family 1021 – December 20 – BREAK 1022 – January 3 – B Family";
     const { events } = parseHashHorrorsUpcoming(text, 2026, 12);
     expect(events.find((e) => e.runNumber === 1021)).toBeUndefined();
     expect(events.find((e) => e.runNumber === 1022)?.date).toBe("2027-01-03");
@@ -384,7 +394,7 @@ describe("HashHorrorsAdapter — upcoming page with no rows", () => {
   }
 
   it.each([
-    ["a BREAK row", "<p>1018 – June 14 – Hash Committee</p><p>BREAK</p>"],
+    ["a BREAK row", "<p>1018 – June 14 – BREAK</p>"],
     ["a break notice", "<p>SUMMER BREAK! See you in September 2027.</p>"],
     ["a no-runs notice", "<p>No runs planned yet.</p>"],
   ])("accepts %s as an empty calendar", async (_name, content) => {
