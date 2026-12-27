@@ -51,9 +51,9 @@ export function parseIH3Date(text: string, now = new Date()): string | null {
 const MAX_ENTRY_DAYS = 7;
 
 /** "#1131-1132: August 15-16": the numbers, and the text the dates are in. */
-const HEADER_RE = /#(\d+)(?:-(\d+))?\s*:\s*(.+)/;
+const HEADER_RE = /#(\d[\d-]*)\s*:\s*(.+)/;
 /** What follows the first date of a range: "-16" or "-September 1". */
-const RANGE_END_RE = /^\s?-\s?([A-Za-z]{3,9}\s+)?(\d{1,2})\b/;
+const RANGE_END_RE = /^\s?-(\D*)(\d{1,2})\b/;
 
 interface EntryDay {
   date: string;
@@ -68,14 +68,14 @@ interface EntryDay {
  */
 export function parseIH3Header(text: string, now = new Date()): EntryDay[] {
   const header = HEADER_RE.exec(text.replaceAll(/[–—]/g, "-"));
-  const first = header && parseIH3Date(header[3], now);
-  if (!header || !first) return [];
+  const start = header && MONTH_DAY_RE.exec(header[2]);
+  const first = start && parseIH3Date(start[0], now);
+  if (!header || !start || !first) return [];
 
-  const runNumber = Number.parseInt(header[1], 10);
-  const runs = header[2] ? Number.parseInt(header[2], 10) - runNumber + 1 : 1;
-  const start = MONTH_DAY_RE.exec(header[3])!;
-  const range = RANGE_END_RE.exec(header[3].slice(start.index + start[0].length));
-  const last = range && parseIH3Date(`${range[1] ?? start[1]} ${range[2]}`, now);
+  const [runNumber, lastNumber = runNumber] = header[1].split("-").filter(Boolean).map(Number);
+  const runs = lastNumber - runNumber + 1;
+  const range = RANGE_END_RE.exec(header[2].slice(start.index + start[0].length));
+  const last = range && parseIH3Date(`${range[1].trim() || start[1]} ${range[2]}`, now);
   const firstMs = Date.parse(`${first}T12:00:00Z`);
   const days = last ? Math.round((Date.parse(`${last}T12:00:00Z`) - firstMs) / MS_PER_DAY) + 1 : 1;
   if (!last || days < 2 || days > MAX_ENTRY_DAYS) return [{ date: first, runNumber }];
