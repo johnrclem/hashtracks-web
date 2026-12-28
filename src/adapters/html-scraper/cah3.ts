@@ -16,6 +16,7 @@ import {
   parse12HourTime,
   parsePublishDate,
   stripHtmlTags,
+  overlayKnownFields,
 } from "../utils";
 
 
@@ -350,16 +351,15 @@ export function buildCah3HarelineEvents(
     if (!next || row.runNumber === undefined || next.runNumber !== row.runNumber) return event;
 
     const repeatsHares = !cellIsName && !!row.cell && next.title?.toLowerCase() === row.cell.toLowerCase();
-    return {
-      ...event,
+    return overlayKnownFields(event, {
       // The next-run page gives the full date, year included.
-      date: next.date ?? event.date,
-      ...(next.title && !repeatsHares && { title: next.title }),
-      ...(next.startTime && { startTime: next.startTime }),
-      ...(next.location && { location: next.location }),
-      ...(next.locationUrl && { locationUrl: next.locationUrl }),
-      ...(next.description && { description: next.description }),
-    };
+      date: next.date,
+      title: repeatsHares ? undefined : next.title,
+      startTime: next.startTime,
+      location: next.location,
+      locationUrl: next.locationUrl,
+      description: next.description,
+    });
   });
 
   // A next run the hareline doesn't list yet still gets its event.

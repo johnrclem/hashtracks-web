@@ -8,7 +8,6 @@ import {
   PhoenixHHHAdapter,
   extractVenueFromDescription,
   parseTimeRangeEnd,
-  extractHashCash,
   extractDogFriendly,
   cleanPhoenixDescription,
   normalizePhoenixDetailBlock,
@@ -889,22 +888,12 @@ const HUMP_D_MASHED_BLOCK =
 describe("normalizePhoenixDetailBlock (#1350 mashed single-line variant)", () => {
   it("injects newlines before each label so mashed fields become parseable", () => {
     const normalized = normalizePhoenixDetailBlock(HUMP_D_MASHED_BLOCK);
-    expect(extractHashCash(normalized)).toBe("$1");
+    expect(readHashCash(normalized)?.cost).toBe("$1");
     expect(extractDogFriendly(normalized)).toBe(false);
   });
 
   it("does not match 'Time' inside 'Date/Time' (no false split)", () => {
     expect(normalizePhoenixDetailBlock("Date/Time\nDate(s) - Wed")).toBe("Date/Time\nDate(s) - Wed");
-  });
-});
-
-describe("extractHashCash (#1349)", () => {
-  it("extracts the cash value from the detail block", () => {
-    expect(extractHashCash(HUMP_D_DETAIL_BLOCK)).toBe("$1");
-  });
-
-  it("returns undefined when no Hash Cash line", () => {
-    expect(extractHashCash("Hares: TBD\nWhere: Somewhere")).toBeUndefined();
   });
 });
 

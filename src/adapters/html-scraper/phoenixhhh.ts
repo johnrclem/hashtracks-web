@@ -175,14 +175,6 @@ export function parseTimeRangeEnd(timeText: string): string | undefined {
   return dashIdx < 0 ? undefined : parse12HourTime(timeText.slice(dashIdx + 1));
 }
 
-/** `Hash Cash: $1` → `$1` (#1349). Single labeled line; value to EOL. */
-const HASH_CASH_LINE_RE = /(?:^|\n)[ \t]*Hash[ \t]*Cash[ \t]*:[ \t]*([^\n]+)/i;
-export function extractHashCash(description: string): string | undefined {
-  const m = HASH_CASH_LINE_RE.exec(description);
-  const value = m?.[1]?.trim();
-  return value || undefined;
-}
-
 /** A `Hash Cash:` value this long is a fee followed by other notes. Same limit as the iCal adapter. */
 const HASH_CASH_MAX_LENGTH = 100;
 const HASH_CASH_LINES_RE = /(?:^|\n)[ \t]*Hash[ \t]*Cash[ \t]*:[ \t]*([^\n]*)/gi;
@@ -209,14 +201,14 @@ export function readHashCash(description: string): { cost: string; whole: boolea
   return cost ? { cost, whole: false } : null;
 }
 
+/** A line that opens with its own label: "NOTE: …", "Hash Cash: $5", "Dog-Friendly? TBD". */
+const LABELLED_LINE_RE = /^[A-Za-z][A-Za-z '’-]{0,30}[:?]/;
+const ON_AFTER_LINE_RE = /(?:^|\n)[ \t]*On[- ]After[ \t]*:[ \t]*([^\n]*)/i;
 /**
  * `On-After: <venue>` line of a detail page (#4063, #4149). `undefined` without the
  * label; `null` when it is empty or still open ("TBD"). "Same place we started." is the
  * hare's answer and is kept, as `namedOnAfterVenue` keeps it for every source.
  */
-/** A line that opens with its own label: "NOTE: …", "Hash Cash: $5", "Dog-Friendly? TBD". */
-const LABELLED_LINE_RE = /^[A-Za-z][A-Za-z '’-]{0,30}[:?]/;
-const ON_AFTER_LINE_RE = /(?:^|\n)[ \t]*On[- ]After[ \t]*:[ \t]*([^\n]*)/i;
 export function extractOnAfter(description: string): string | null | undefined {
   const m = ON_AFTER_LINE_RE.exec(description);
   if (!m) return undefined;
@@ -242,8 +234,7 @@ const WHERE_LINE_RE = /(?:^|\n)[ \t]*Where[ \t]*:[ \t]*([^\n]*)/i;
 export function extractWhere(description: string): string | null | undefined {
   // On a mashed page the line runs on: "Swizzle InnWhen: 12/30/26Time: 6:30".
   const line = WHERE_LINE_RE.exec(description)?.[1] ?? "";
-  const nextLabel = [line.search(PHOENIX_LABELS_A_RE), line.search(PHOENIX_LABELS_B_RE)].filter((at) => at >= 0);
-  const value = (nextLabel.length > 0 ? line.slice(0, Math.min(...nextLabel)) : line).trim();
+  const value = normalizePhoenixDetailBlock(line).split("\n", 1)[0].trim();
   // A bare link is no venue name.
   if (!value || value.length > WHERE_MAX_LENGTH || BARE_URL_RE.test(value)) return undefined;
   return isPlaceholder(value) || isVenueUndecided(value) ? null : value;

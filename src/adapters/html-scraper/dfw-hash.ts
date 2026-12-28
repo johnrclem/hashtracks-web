@@ -582,7 +582,7 @@ function trailTypeFromDescription(html: string): string | null | undefined {
   return undefined;
 }
 
-export function parseDFWDetailPage($: CheerioAPI): {
+interface DFWDetail {
   /** The kennel's name ("Dallas Hash"). */
   title?: string;
   /** The run's own name, when it has one. The daily scrape takes it from the grid. */
@@ -597,20 +597,10 @@ export function parseDFWDetailPage($: CheerioAPI): {
   cost?: string;
   date?: string;
   dogFriendly?: boolean;
-} {
-  const result: {
-    title?: string;
-    runName?: string;
-    startTime?: string;
-    location?: string;
-    hares?: string;
-    runNumber?: number;
-    description?: string;
-    trailType?: string | null;
-    cost?: string;
-    date?: string;
-    dogFriendly?: boolean;
-  } = {};
+}
+
+export function parseDFWDetailPage($: CheerioAPI): DFWDetail {
+  const result: DFWDetail = {};
 
   // Extract fields from <h5><em>Label:</em> Value</h5> pattern. Multi-line
   // addresses use <br/> for separators; stripHtmlTags replaces those with
@@ -819,7 +809,7 @@ function describePageError(err: unknown): string {
 }
 
 /** Copy an event page's fields onto the grid event. */
-export function applyDetail(evt: RawEventData, detail: ReturnType<typeof parseDFWDetailPage>): void {
+export function applyDetail(evt: RawEventData, detail: DFWDetail): void {
   // Canonical event name from the detail page (#1768) — used when the
   // calendar grid yielded no title, so merge uses "NODUH Hash" instead
   // of synthesizing the "NODUHHH Trail #N" placeholder. Don't clobber a
