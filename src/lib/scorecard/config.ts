@@ -83,12 +83,12 @@ const TRACKED = always(tracked);
 
 export const MEASURES: readonly Measure[] = [
   // R1 Upcoming runs are right. Fill rates are of posted runs dated today to 27 days out.
-  { id: "r1_upcoming_venue_filled", objective: "R1", label: "Posted runs in the next 28 days with a venue", baseline: "44% on 28 Dec (42% without that day's runs)", unit: "%", targets: steps(atLeast, [44, 45, 45, 55]) },
-  { id: "r1_upcoming_hares_filled", objective: "R1", label: "Posted runs in the next 28 days with hares", baseline: "64% on 28 Dec (62% without that day's runs)", unit: "%", targets: steps(atLeast, [64, 65, 65, 72]) },
+  { id: "r1_upcoming_venue_filled", objective: "R1", label: "Posted runs in the next 28 days with a venue", baseline: "44.7% on 28 Dec", unit: "%", targets: steps(atLeast, [44, 45, 45, 55]) },
+  { id: "r1_upcoming_hares_filled", objective: "R1", label: "Posted runs in the next 28 days with hares", baseline: "64.1% on 28 Dec", unit: "%", targets: steps(atLeast, [64, 65, 65, 72]) },
   { id: "r1_upcoming_time_filled", objective: "R1", label: "Posted runs in the next 28 days with a start time", baseline: "90% on 28 Dec", unit: "%", targets: TRACKED },
   { id: "r1_upcoming_number_filled", objective: "R1", label: "Posted runs in the next 28 days with a run number", baseline: "81% on 28 Dec", unit: "%", targets: TRACKED },
-  { id: "r1_upcoming_cost_filled", objective: "R1", label: "Posted runs in the next 28 days with a cost", baseline: "20% on 28 Dec", unit: "%", targets: TRACKED },
-  { id: "r1_upcoming_posted_runs", objective: "R1", label: "Posted runs in the next 28 days", baseline: "771 on 28 Dec (730 without that day's runs)", targets: TRACKED },
+  { id: "r1_upcoming_cost_filled", objective: "R1", label: "Posted runs in the next 28 days with a cost", baseline: "21% on 28 Dec", unit: "%", targets: TRACKED },
+  { id: "r1_upcoming_posted_runs", objective: "R1", label: "Posted runs in the next 28 days", baseline: "747 on 28 Dec", targets: TRACKED },
   { id: "r1_upcoming_defects_oldest_d", objective: "R1", label: "Oldest open lane:defect labelled upcoming, days since filed", baseline: "not measured (label new on 28 Dec)", unit: "days", targets: always(atMost(7)) },
   { id: "r1_upcoming_defects_open", objective: "R1", label: "Open lane:defect labelled upcoming", baseline: "not measured (label new on 28 Dec)", targets: TRACKED },
   { id: "o3_open_defects", objective: "R1", label: "Open lane:defect", baseline: "134 at CP4; 265 on 27 Dec", targets: TRACKED },

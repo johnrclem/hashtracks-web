@@ -191,7 +191,7 @@ const UPCOMING_RUN_IDS = [
 /**
  * How many runs a source posted for the next 28 days, and the share with each detail filled. Counts
  * whole UTC days from today on, so the hour of the run doesn't decide whether today's runs count.
- * Unlike the "real run" rows (O7) it keeps hidden kennels' runs and the days of a series: 11 of 771
+ * Unlike the "real run" rows (O7) it keeps hidden kennels' runs and the days of a series: 11 of 747
  * runs on 28 Dec, and the plan's targets were set this way. A venue still open ("TBD") counts as filled.
  */
 export async function upcomingRunMeasures(): Promise<Values> {
