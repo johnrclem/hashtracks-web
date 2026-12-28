@@ -74,12 +74,9 @@ const atMost = (value: number): Target => ({ kind: "atMost", value });
 
 /** The same target at every checkpoint. */
 const always = (target: Target): Measure["targets"] => ({ CP5: target, CP6: target, CP7: target, CP8: target });
-type Steps = [cp5: number, cp6: number, cp7: number, cp8: number];
-const steps = (target: (value: number) => Target, [cp5, cp6, cp7, cp8]: Steps): Measure["targets"] => ({
-  CP5: target(cp5),
-  CP6: target(cp6),
-  CP7: target(cp7),
-  CP8: target(cp8),
+/** One value per checkpoint, CP5 to CP8. */
+const steps = (target: (value: number) => Target, [a, b, c, d]: [number, number, number, number]): Measure["targets"] => ({
+  CP5: target(a), CP6: target(b), CP7: target(c), CP8: target(d),
 });
 /** Shown every week, judged never. */
 const TRACKED = always(tracked);

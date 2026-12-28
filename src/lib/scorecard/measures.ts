@@ -41,7 +41,7 @@ import type { CheckOutcome } from "./evaluate";
 import { DARK_KENNELS_2026_11, DISPOSITION_LABELS, type DarkDisposition, type DarkKennel } from "./dark-kennels-2026-11";
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
+export const DAY_MS = 24 * HOUR_MS;
 const GOOGLEBOT_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
 
 const num = (v: unknown): number => (v == null ? 0 : Number(v));
@@ -191,6 +191,8 @@ const UPCOMING_RUN_IDS = [
 /**
  * How many runs a source posted for the next 28 days, and the share with each detail filled. Counts
  * whole UTC days from today on, so the hour of the run doesn't decide whether today's runs count.
+ * Unlike the "real run" rows (O7) it keeps hidden kennels' runs and the days of a series: 11 of 771
+ * runs on 28 Dec, and the plan's baselines and targets were read this way.
  */
 export async function upcomingRunMeasures(): Promise<Values> {
   return guarded(UPCOMING_RUN_IDS, async () => {
@@ -412,15 +414,18 @@ const GITHUB_IDS = [
   "r1_upcoming_defects_oldest_d",
 ];
 
-const issuesOnly = (rows: GhIssue[]) => rows.filter((i) => !i.pull);
+export const issuesOnly = (rows: GhIssue[]) => rows.filter((i) => !i.pull);
 
 /** Defects read for a week's counts: room for a bundle week, when sessions label and comment on hundreds. */
 export const DEFECT_READ_LIMIT = 1000;
 
 /** `v` as a lower bound when `read` hit the limit: `since` goes by last update, so older closes can crowd out this week's. */
 export function lowerBoundIfCut(read: GhIssue[], v: MeasureValue): MeasureValue {
-  if (read.length < DEFECT_READ_LIMIT) return v;
-  const cut = `only the last ${DEFECT_READ_LIMIT} updated defects read`;
+  return read.length < DEFECT_READ_LIMIT ? v : asLowerBound(v, `only the last ${DEFECT_READ_LIMIT} updated defects read`);
+}
+
+/** `v` marked as a lower bound, with `cut` (what was left out) in its note. */
+function asLowerBound(v: MeasureValue, cut: string): MeasureValue {
   return { ...v, note: v.note ? `${v.note}; ${cut}` : cut, partial: true };
 }
 
@@ -438,22 +443,20 @@ function share(n: number, of: number, empty: string): MeasureValue {
  */
 async function upcomingDefects(github: OpsGithub, open: GhIssue[], now: Date): Promise<Values> {
   const upcoming = open.filter((i) => i.labels.includes(UPCOMING_LABEL)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-  const count: MeasureValue = { value: upcoming.length, display: numberList(upcoming) };
-  const oldest = upcoming.at(0);
+  return {
+    r1_upcoming_defects_open: { value: upcoming.length, display: numberList(upcoming) },
+    r1_upcoming_defects_oldest_d: await ageOfOldest(github, upcoming.at(0), now),
+  };
+}
+
+async function ageOfOldest(github: OpsGithub, oldest: GhIssue | undefined, now: Date): Promise<MeasureValue> {
   if (oldest) {
     const days = round1((now.getTime() - oldest.createdAt.getTime()) / DAY_MS);
-    return {
-      r1_upcoming_defects_open: count,
-      r1_upcoming_defects_oldest_d: { value: days, display: `${days} days (#${oldest.number})` },
-    };
+    return { value: days, display: `${days} days (#${oldest.number})` };
   }
   const ever = await github.listIssues({ labels: `${LANE_LABELS.defect},${UPCOMING_LABEL}`, state: "all", limit: 1 });
-  return {
-    r1_upcoming_defects_open: count,
-    r1_upcoming_defects_oldest_d: ever.length
-      ? { value: 0, display: "none open" }
-      : na(`no defect has carried the ${UPCOMING_LABEL} label yet; those filed before 28 Dec don't have it`),
-  };
+  if (ever.length) return { value: 0, display: "none open" };
+  return na(`no defect has carried the ${UPCOMING_LABEL} label yet; those filed before 28 Dec don't have it`);
 }
 
 export async function githubMeasures(github: OpsGithub | null, now: Date): Promise<Values> {
@@ -551,20 +554,18 @@ async function ownerApprovals(github: OpsGithub, since: Date): Promise<Values> {
     )
     .filter((l) => l.at >= since);
   const capped = pulls.length >= PULL_SEARCH_LIMIT ? `only the first ${PULL_SEARCH_LIMIT} updated PRs read` : undefined;
-  const lowerBound = capped ? { partial: true } : {};
-  /** `note` with the search-cap caveat appended; undefined when both are empty. */
-  const withCap = (note?: string) => [note, capped].filter(Boolean).join("; ") || undefined;
+  const bound = (v: MeasureValue) => (capped ? asLowerBound(v, capped) : v);
   const prList = (rows: typeof week) => uniqueByNumber(rows.map((l) => l.pr)).map((pr) => `#${pr.number}`).join(", ");
 
   const relabels = week.filter((l) => !l.first);
   const agentFirsts = week.filter((l) => l.first && OWNER_LABELLED_BRANCH_PREFIXES.some((p) => l.pr.headRef.startsWith(p)));
   const latency = median(agentFirsts.map((l) => l.hours));
   const relabelDisplay = relabels.length ? `${relabels.length} (${prList(relabels)})` : "0";
-  const noLabel = (what: string) => na(withCap(what) as string);
+  const noLabel = (what: string) => na(capped ? `${what}; ${capped}` : what);
   return {
-    o11_owner_approvals_week: { value: week.length, note: withCap(week.length ? `on ${prList(week)}` : undefined), ...lowerBound },
+    o11_owner_approvals_week: bound({ value: week.length, ...(week.length ? { note: `on ${prList(week)}` } : {}) }),
     o11_owner_relabels_week: week.length
-      ? { value: relabels.length, display: relabelDisplay, note: withCap(), ...lowerBound }
+      ? bound({ value: relabels.length, display: relabelDisplay })
       : noLabel(`the owner added no ${APPROVAL_LABEL} label in 7 days`),
     o11_agent_pr_latency_h:
       latency === null

@@ -178,7 +178,7 @@ export async function buildScorecard(
 ): Promise<Scorecard> {
   const { checkpoint, preview } = checkpointFor(now);
   const cp = checkpoint?.id ?? null;
-  const github = deps.github && sharePullReads(deps.github);
+  const github = deps.github && shareReads(deps.github);
   const values = Promise.all([
     sqlMeasures(process.env.OWNER_EMAIL),
     upcomingRunMeasures(),
@@ -196,19 +196,21 @@ export async function buildScorecard(
   return { generatedAt: now.toISOString(), checkpoint: cp, preview, rows: evaluate(measured, cp, previous), datedChecks };
 }
 
-/** The client with `pullsUpdatedSince` read once per window: O9 and O11 read the same 7 days. */
-function sharePullReads(github: OpsGithub): OpsGithub {
-  const reads = new Map<number, ReturnType<OpsGithub["pullsUpdatedSince"]>>();
+/** The client with `pullsUpdatedSince` and `listIssues` read once per query: several measures read the same week. */
+function shareReads(github: OpsGithub): OpsGithub {
+  const reads = new Map<string, Promise<unknown>>();
+  const once = <Q, T>(name: string, read: (query: Q) => Promise<T>) => (query: Q): Promise<T> => {
+    const key = `${name} ${JSON.stringify(query)}`;
+    const known = reads.get(key) as Promise<T> | undefined;
+    if (known) return known;
+    const started = read(query);
+    reads.set(key, started);
+    return started;
+  };
   return {
     ...github,
-    pullsUpdatedSince: (since) => {
-      let read = reads.get(since.getTime());
-      if (!read) {
-        read = github.pullsUpdatedSince(since);
-        reads.set(since.getTime(), read);
-      }
-      return read;
-    },
+    pullsUpdatedSince: once("pulls", github.pullsUpdatedSince),
+    listIssues: once("issues", github.listIssues),
   };
 }
 

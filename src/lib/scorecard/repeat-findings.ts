@@ -9,7 +9,7 @@ import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import type { OpsGithub } from "@/lib/ops-github";
 
 import type { Values } from "./config";
-import { DEFECT_READ_LIMIT, guarded, lowerBoundIfCut, unavailable } from "./measures";
+import { DAY_MS, DEFECT_READ_LIMIT, guarded, issuesOnly, lowerBoundIfCut, unavailable } from "./measures";
 
 const DETAILS_IDS = ["r1_details_left_in_text"];
 const PROFILE_IDS = ["r1_profile_list_kennels"];
@@ -17,7 +17,6 @@ const PATTERN_IDS = ["r1_pattern_issues_open", "r1_pattern_kennels_week"];
 
 /** Opens the marker in every pattern issue's body (`marker` in `src/pipeline/audit-pattern-list.ts`). */
 const PATTERN_MARKER_PREFIX = "<!-- audit-pattern:";
-const WEEK_MS = 7 * 86_400_000;
 
 /** Sources named in the note, largest first: enough to see one jump from week to week. */
 const TOP_SOURCES = 15;
@@ -81,7 +80,7 @@ export function leftDetailValues(rows: readonly LeftDetail[]): Values {
 
 /** Kennels whose profile facts are on the open list issue; 0 when none is open. */
 async function profileListKennels(github: OpsGithub): Promise<Values> {
-  const open = (await github.listIssues({ labels: PROFILE_LIST_LABEL, state: "open", limit: 10 })).filter((i) => !i.pull);
+  const open = issuesOnly(await github.listIssues({ labels: PROFILE_LIST_LABEL, state: "open", limit: 10 }));
   if (open.length === 0) return { r1_profile_list_kennels: { value: 0, note: "no list open" } };
   const numbers = open.map((i) => i.number);
   const rows = await prisma.$queryRaw<Array<{ n: bigint }>>`
@@ -95,12 +94,12 @@ async function profileListKennels(github: OpsGithub): Promise<Values> {
  * issue removes the label, and the kennels added before that still count.
  */
 async function patternIssues(github: OpsGithub, now: Date): Promise<Values> {
-  const since = new Date(now.getTime() - WEEK_MS);
+  const since = new Date(now.getTime() - 7 * DAY_MS);
   const [open, touched] = await Promise.all([
     github.listIssues({ labels: PATTERN_LIST_LABEL, state: "open", limit: DEFECT_READ_LIMIT }),
     github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: DEFECT_READ_LIMIT }),
   ]);
-  const numbers = touched.filter((i) => !i.pull && i.body.includes(PATTERN_MARKER_PREFIX)).map((i) => i.number);
+  const numbers = issuesOnly(touched).filter((i) => i.body.includes(PATTERN_MARKER_PREFIX)).map((i) => i.number);
   // A RECURRED draft was already on the issue, so it added no comment.
   const rows = numbers.length
     ? await prisma.$queryRaw<Array<{ n: bigint }>>`
@@ -108,7 +107,7 @@ async function patternIssues(github: OpsGithub, now: Date): Promise<Values> {
         WHERE "issueNumber" = ANY(${numbers}) AND status = 'FILED' AND "promotedAt" >= ${since}`
     : [];
   return {
-    r1_pattern_issues_open: { value: open.filter((i) => !i.pull).length },
+    r1_pattern_issues_open: { value: issuesOnly(open).length },
     r1_pattern_kennels_week: lowerBoundIfCut(touched, { value: Number(rows[0]?.n ?? 0) }),
   };
 }
