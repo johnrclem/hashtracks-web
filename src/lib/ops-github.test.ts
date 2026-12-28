@@ -29,6 +29,15 @@ describe("createOpsGithub", () => {
     expect(issues[1]).toMatchObject({ number: 8, pull: null, closedAt: new Date("2026-11-15T00:00:00Z") });
   });
 
+  it("reads one issue by number", async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ number: 9, title: "t", body: "b", labels: [{ name: "profile-list" }], created_at: "2026-12-28T00:00:00Z", closed_at: null }),
+    );
+    const issue = await createOpsGithub("tok", fetchMock as never).getIssue(9);
+    expect(new URL(String((fetchMock.mock.calls[0] as unknown[])[0])).pathname).toMatch(/\/issues\/9$/);
+    expect(issue).toMatchObject({ number: 9, labels: ["profile-list"], closedAt: null, pull: null });
+  });
+
   it("pages until a short page", async () => {
     const page = (n: number, from: number) =>
       Array.from({ length: n }, (_, i) => ({ number: from + i, head: { sha: "s" }, created_at: "2026-11-01T00:00:00Z" }));

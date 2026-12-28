@@ -23,29 +23,32 @@ const BODY = `Missing profile facts the kennel deep dives found, one comment per
 
 A profile value that is *wrong*, not missing, has its own issue.`;
 
-/** The open list's number, null when none is open. Throws when GitHub can't answer. */
-async function findOpenList(): Promise<number | null> {
+/**
+ * The open list's number, null when none is open. Throws when GitHub can't answer. `last` is the list
+ * this run used before: it is read by number, because a session may have taken it since, and GitHub's
+ * listing can lag behind both a removed label and a new issue.
+ */
+async function findOpenList(last: number | null): Promise<number | null> {
   const github = opsGithubFromEnv();
   if (!github) throw new Error("no GitHub credential");
+  if (last !== null) {
+    const { closedAt, labels } = await github.getIssue(last);
+    if (!closedAt && labels.includes(PROFILE_LIST_LABEL)) return last;
+  }
   const open = await github.listIssues({ labels: PROFILE_LIST_LABEL, state: "open", limit: 10 });
-  return open.find((i) => !i.pull)?.number ?? null;
+  return open.find((i) => !i.pull && i.number !== last)?.number ?? null;
 }
 
-/**
- * Adds findings to the open list, opening one when there is none. Make one per promoter run: it
- * remembers the list, because an issue created seconds ago may not be in GitHub's listing yet.
- */
+/** Adds findings to the open list, opening one when there is none. Make one per promoter run. */
 export function createProfileList(actions: Pick<FilerActions, "createIssue" | "postComment">) {
   let list: number | null = null;
   return {
     async add(rawInput: FileFindingInput): Promise<FileFindingOutcome> {
-      if (list === null) {
-        try {
-          list = await findOpenList();
-        } catch (err) {
-          console.error("[audit-profile-list] couldn't look for the open list:", err);
-          return { action: "error", reason: "github-list-failed" };
-        }
+      try {
+        list = await findOpenList(list);
+      } catch (err) {
+        console.error("[audit-profile-list] couldn't look for the open list:", err);
+        return { action: "error", reason: "github-list-failed" };
       }
       if (list === null) {
         const created = await actions.createIssue({ title: TITLE, body: BODY, labels: LABELS });

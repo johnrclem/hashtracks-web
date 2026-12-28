@@ -92,6 +92,8 @@ export interface IssueQuery {
 
 export interface OpsGithub {
   listIssues(query: IssueQuery): Promise<GhIssue[]>;
+  /** One issue as it is now; a listing can lag behind a label or a new issue. */
+  getIssue(issueNumber: number): Promise<GhIssue>;
   listOpenPulls(): Promise<GhPull[]>;
   /** Comments on issues and pull requests created or edited at or after `since`, newest first. */
   listIssueComments(since: Date): Promise<GhComment[]>;
@@ -288,6 +290,9 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
       const params = new URLSearchParams({ labels, state, sort, direction: "desc" });
       if (since) params.set("since", since.toISOString());
       return (await list("/issues", params, limit)).map(parseIssue);
+    },
+    async getIssue(issueNumber) {
+      return parseIssue((await call(`/issues/${issueNumber}`)) as Json);
     },
     async listOpenPulls() {
       const params = new URLSearchParams({ state: "open", sort: "created", direction: "asc" });

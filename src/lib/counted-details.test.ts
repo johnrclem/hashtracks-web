@@ -32,6 +32,14 @@ describe("COUNTED_DETAILS", () => {
     // Hash names that only start like an open slot.
     ["Hares", "Hares: Open Sesame"],
     ["Hares", "Hares: Needle"],
+    // A quote, a bracket or bold marks before the value, and names in other scripts.
+    ["Hares", 'Hares: "Mudflap"'],
+    ["Hares", "**Hares:** Mudflap"],
+    ["Hares", "Hare: Élan"],
+    ["Trail Type", "Trail Type: (A to A)"],
+    ["Pre-lube", "Prelube: “Dos Amigos”"],
+    ["On-after", "On-After: @ Full Tilt"],
+    ["On-after", "On-after: 腳下飲食店"],
     // An open slot elsewhere doesn't hide a named hare.
     ["Hares", "Hares: needed\nHare: Hurry Curry"],
   ])("%s: counts %j", (label, text) => {
@@ -46,7 +54,14 @@ describe("COUNTED_DETAILS", () => {
     ["Hares", "Hares: YOU?"],
     ["Hares", "Hares: Need Hares!"],
     ["Hares", "Hares: Open\nLocation: the park"],
+    ["Hares", "Hares: ???"],
+    ["Hares", "Hare: [TBA]"],
+    ["Hares", "Hares: (needed!)"],
+    ["Hares", "Hares: *open*"],
+    ["Hares", "Hares :**\r\nLocation: the park"],
     ["On-after", "On-After: TBD"],
+    ["On-after", "On-After: (TBD)"],
+    ["On-after", "on-after: ?"],
     ["Pre-lube", "Prelube: none"],
     ["Trail Type", "Type: Social"],
     ["Trail Type", "Trail: 5pm sharp"],

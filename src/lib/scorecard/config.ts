@@ -78,7 +78,7 @@ export const MEASURES: readonly Measure[] = [
   { id: "o11_defect_filed_to_fixed_median_h", objective: "R1", label: "Defect filed → fixed: median hours, lane:defect closed as completed in 7 days", baseline: "not recorded", unit: "h", targets: TRACKED },
   { id: "o3_not_planned_share", objective: "R1", label: "Not-planned share of lane:defect closes, 7 days", baseline: "≤20% last round", unit: "%", targets: TRACKED },
   // The two kinds the audits no longer file one kennel at a time (`repeat-findings.ts`).
-  { id: "r1_details_left_in_text", objective: "R1", label: "Labelled details left in the description with the field empty, runs from the last 28 days on", baseline: "316 on 27 Dec", targets: TRACKED },
+  { id: "r1_details_left_in_text", objective: "R1", label: "Labelled details left in the description with the field empty, runs from the last 28 days on", baseline: "315 on 28 Dec", targets: TRACKED },
   { id: "r1_profile_list_kennels", objective: "R1", label: "Kennels waiting on the open profile list", baseline: "0 (starts now)", targets: TRACKED },
   // R2 The loop keeps up
   { id: "o11_autonomous_closes_week", objective: "R2", label: "lane:defect closed by the loop (agent bot, or a merged audit-fix/ PR), 7 days", baseline: "14 at CP4", targets: { CP6: atLeast(20), CP8: atLeast(30) } },

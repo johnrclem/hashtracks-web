@@ -7,7 +7,8 @@
  * `patterns` together. Pure data: the prompt builders import it.
  *
  * Each pattern wants the label and a value on one line, so a blank template line ("Hares:") or an
- * undecided value ("On-After: TBD") doesn't count. They run in Postgres: see {@link postgresPattern}.
+ * undecided value ("On-After: TBD") doesn't count. A name or venue may follow a quote or a bracket,
+ * and start with a letter of another script. They run in Postgres: see {@link postgresPattern}.
  */
 export interface CountedDetail {
   /** The field's label on the event page. */
@@ -27,12 +28,12 @@ export const COUNTED_DETAILS: readonly CountedDetail[] = [
     label: "Hares",
     spellings: "`Hare:`, `Hares:`",
     column: "haresText",
-    patterns: [/\bhares?[ \t]*[:=][ \t]*[a-z0-9]/i],
+    patterns: [/\bhares?[ \t]*[:=][^a-z0-9\n]{0,10}[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i],
     // "Open" or "You?" alone is an unfilled slot; "Open Sesame" is a hasher.
     unfilled: [
-      /[:=][ \t]*(?:tb[ad]|n\/a|needed|wanted|volunteers?)\b/gi,
-      /[:=][ \t]*(?:none|open|you|available)[ \t!?.]*(?:\n|$)/gi,
-      /[:=][ \t]*need(?: a)?(?: hares?)?[ \t!?.]*(?:\n|$)/gi,
+      /[:=][^a-z0-9\n]{0,10}(?:tb[ad]|n\/a|needed|wanted|volunteers?)\b/gi,
+      /[:=][^a-z0-9\n]{0,10}(?:none|open|you|available)[^a-z0-9\n]*(?:\n|$)/gi,
+      /[:=][^a-z0-9\n]{0,10}need(?: a)?(?: hares?)?[^a-z0-9\n]*(?:\n|$)/gi,
     ],
   },
   {
@@ -50,7 +51,7 @@ export const COUNTED_DETAILS: readonly CountedDetail[] = [
     spellings: "`Trail Type:`, and `Type:` or `Trail:` with A to A or A to B",
     column: "trailType",
     patterns: [
-      /\btrail type[ \t]*[:=][ \t]*(?!(?:tb[ad]|n\/a)\b)[a-z0-9]/i,
+      /\btrail type[ \t]*[:=][^a-z0-9\n]{0,10}(?!(?:tb[ad]|n\/a)\b)[a-z0-9]/i,
       /\b(?:type|trail)[ \t]*[:=][ \t]*a(?: to |-to-|-|2)[ab]\b/i,
     ],
   },
@@ -78,13 +79,13 @@ export const COUNTED_DETAILS: readonly CountedDetail[] = [
     label: "Pre-lube",
     spellings: "`Pre-lube:`, `Prelube:`",
     column: "prelube",
-    patterns: [/\bpre[ -]?lube[ \t]*[:=][ \t]*(?!(?:tb[ad]|n\/a|none)\b)[a-z0-9]/i],
+    patterns: [/\bpre[ -]?lube[ \t]*[:=][^a-z0-9\n]{0,10}(?!(?:tb[ad]|n\/a|none)\b)[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i],
   },
   {
     label: "On-after",
     spellings: "`On-After:`, `On-On:`, `On-Inn:`, with or without the hyphen",
     column: "onAfter",
-    patterns: [/\bon[ -]?(?:after|on|inn?)[ \t]*[:=][ \t]*(?!(?:tb[ad]|n\/a|none)\b)[a-z0-9]/i],
+    patterns: [/\bon[ -]?(?:after|on|inn?)[ \t]*[:=][^a-z0-9\n]{0,10}(?!(?:tb[ad]|n\/a|none)\b)[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i],
   },
 ];
 

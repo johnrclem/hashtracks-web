@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: { kennel: { findUnique: vi.fn(async () => ({ website: null })) } } }));
-const listIssues = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/ops-github", () => ({ opsGithubFromEnv: vi.fn(() => ({ listIssues })) }));
+const { listIssues, getIssue } = vi.hoisted(() => ({ listIssues: vi.fn(), getIssue: vi.fn() }));
+vi.mock("@/lib/ops-github", () => ({ opsGithubFromEnv: vi.fn(() => ({ listIssues, getIssue })) }));
 
 import { opsGithubFromEnv } from "@/lib/ops-github";
 
@@ -18,6 +18,7 @@ const actions = { createIssue: vi.fn(), postComment: vi.fn() };
 beforeEach(() => {
   vi.clearAllMocks();
   listIssues.mockResolvedValue([]);
+  getIssue.mockResolvedValue({ closedAt: null, labels: ["profile-list"] });
   actions.createIssue.mockResolvedValue({ number: 4200, htmlUrl: "https://github.com/x/y/issues/4200" });
   actions.postComment.mockResolvedValue(true);
 });
@@ -33,7 +34,33 @@ describe("createProfileList", () => {
     expect(actions.createIssue.mock.calls[0][0].labels).toEqual(["lane:defect", "profile-list", "audit-fixer:skip"]);
     expect(actions.postComment.mock.calls.map(([n]) => n)).toEqual([4200, 4200]);
     expect(actions.postComment.mock.calls[0][1]).toBe("### aa — Profile bundle: founded year (`aa`)\n\n- **Founded year:** 1989 (https://example.org/about)");
+    // Read by number: a new issue may not be in GitHub's listing yet.
     expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(getIssue.mock.calls).toEqual([[4200]]);
+  });
+
+  it.each([
+    ["took the label off", { closedAt: null, labels: ["lane:defect"] }],
+    ["closed it", { closedAt: new Date("2027-01-05T00:00:00Z"), labels: ["profile-list"] }],
+  ])("starts a new list when a session %s during the run", async (_, taken) => {
+    const list = createProfileList(actions);
+    await list.add(finding("aa"));
+    getIssue.mockResolvedValueOnce(taken);
+    // The listing still shows the list that was taken.
+    listIssues.mockResolvedValueOnce([{ number: 4200, pull: null }]);
+    actions.createIssue.mockResolvedValueOnce({ number: 4201, htmlUrl: "https://github.com/x/y/issues/4201" });
+    expect(await list.add(finding("bb"))).toMatchObject({ action: "created", issueNumber: 4201 });
+    expect(await list.add(finding("cc"))).toMatchObject({ issueNumber: 4201 });
+    expect(actions.postComment.mock.calls.map(([n]) => n)).toEqual([4200, 4201, 4201]);
+  });
+
+  it("files nothing when GitHub can't say whether the run's list is still open", async () => {
+    const list = createProfileList(actions);
+    await list.add(finding("aa"));
+    getIssue.mockRejectedValueOnce(new Error("502"));
+    expect(await list.add(finding("bb"))).toEqual({ action: "error", reason: "github-list-failed" });
+    expect(await list.add(finding("bb"))).toMatchObject({ issueNumber: 4200 });
+    expect(actions.postComment).toHaveBeenCalledTimes(2);
   });
 
   it("adds to the list that is already open", async () => {
