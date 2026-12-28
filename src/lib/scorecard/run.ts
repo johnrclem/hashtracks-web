@@ -32,6 +32,7 @@ import {
   sentryMeasures,
   soft404Measure,
   sqlMeasures,
+  upcomingRunMeasures,
 } from "./measures";
 import { repeatFindingMeasures } from "./repeat-findings";
 
@@ -180,6 +181,7 @@ export async function buildScorecard(
   const github = deps.github && sharePullReads(deps.github);
   const values = Promise.all([
     sqlMeasures(process.env.OWNER_EMAIL),
+    upcomingRunMeasures(),
     darkKennelMeasures(),
     githubMeasures(github, now),
     autonomyMeasures(github, now),
@@ -187,7 +189,7 @@ export async function buildScorecard(
     soft404Measure(deps.fetchImpl),
     gscMeasures(deps.gsc, now, deps.fetchImpl),
     sentryMeasures(deps.fetchImpl),
-    repeatFindingMeasures(github),
+    repeatFindingMeasures(github, now),
   ]).then((parts): Values => Object.assign({}, MANUAL_MEASURES, ...parts));
   // Last week's values and the SQL-only dated checks don't wait for the (slow) measures.
   const [measured, previous, datedChecks] = await Promise.all([values, loadPrevious(now), runDatedChecks(cp, values, now)]);

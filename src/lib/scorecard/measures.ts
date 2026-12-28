@@ -9,7 +9,7 @@ import { inspectHubCoverage, type HubCoverage } from "@/lib/gsc/coverage";
 import { GSC_KEY_ENV, type Gsc, type SitemapStatus } from "@/lib/gsc/client";
 import { SITEMAP_SECTIONS, sitemapSectionPath } from "@/lib/sitemap";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
-import { LANE_LABELS } from "@/lib/audit-labels";
+import { LANE_LABELS, UPCOMING_LABEL } from "@/lib/audit-labels";
 import {
   agentBotLogin,
   BACKFILL_APPLIED_LABEL,
@@ -173,6 +173,44 @@ export async function sqlMeasures(ownerEmail: string | undefined): Promise<Value
       o8_finding_filed_median_min:
         f?.median == null ? na("no findings filed in 7 days") : { value: Math.round(Number(f.median)), note: `${num(f.n)} filed` },
       ...breakToCleared(cleared[0]),
+    };
+  });
+}
+
+// ── R1 posted runs in the next 28 days ──────────────────────────────────────
+
+const UPCOMING_RUN_IDS = [
+  "r1_upcoming_posted_runs",
+  "r1_upcoming_hares_filled",
+  "r1_upcoming_venue_filled",
+  "r1_upcoming_time_filled",
+  "r1_upcoming_cost_filled",
+  "r1_upcoming_number_filled",
+];
+
+/**
+ * How many runs a source posted for the next 28 days, and the share with each detail filled. Counts
+ * whole UTC days from today on, so the hour of the run doesn't decide whether today's runs count.
+ */
+export async function upcomingRunMeasures(): Promise<Values> {
+  return guarded(UPCOMING_RUN_IDS, async () => {
+    const [row] = await prisma.$queryRaw<
+      Array<{ runs: bigint; hares: bigint; venue: bigint; time: bigint; cost: bigint; number: bigint }>
+    >`
+      SELECT count(*) AS runs, count("haresText") AS hares, count("locationName") AS venue,
+             count("startTime") AS time, count(cost) AS cost, count("runNumber") AS number
+      FROM "Event"
+      WHERE status = 'CONFIRMED' AND NOT "isScheduleOnly"
+        AND date >= date_trunc('day', now()) AND date < date_trunc('day', now()) + interval '28 days'`;
+    const runs = num(row?.runs);
+    const filled = (n: unknown) => share(num(n), runs, "no posted run in the next 28 days");
+    return {
+      r1_upcoming_posted_runs: { value: runs },
+      r1_upcoming_hares_filled: filled(row?.hares),
+      r1_upcoming_venue_filled: filled(row?.venue),
+      r1_upcoming_time_filled: filled(row?.time),
+      r1_upcoming_cost_filled: filled(row?.cost),
+      r1_upcoming_number_filled: filled(row?.number),
     };
   });
 }
@@ -370,15 +408,17 @@ const GITHUB_IDS = [
   "o5_agent_prs_merged_14d",
   "o10_ruleset_on",
   "o11_defect_filed_to_fixed_median_h",
+  "r1_upcoming_defects_open",
+  "r1_upcoming_defects_oldest_d",
 ];
 
 const issuesOnly = (rows: GhIssue[]) => rows.filter((i) => !i.pull);
 
 /** Defects read for a week's counts: room for a bundle week, when sessions label and comment on hundreds. */
-const DEFECT_READ_LIMIT = 1000;
+export const DEFECT_READ_LIMIT = 1000;
 
 /** `v` as a lower bound when `read` hit the limit: `since` goes by last update, so older closes can crowd out this week's. */
-function lowerBoundIfCut(read: GhIssue[], v: MeasureValue): MeasureValue {
+export function lowerBoundIfCut(read: GhIssue[], v: MeasureValue): MeasureValue {
   if (read.length < DEFECT_READ_LIMIT) return v;
   const cut = `only the last ${DEFECT_READ_LIMIT} updated defects read`;
   return { ...v, note: v.note ? `${v.note}; ${cut}` : cut, partial: true };
@@ -389,6 +429,31 @@ function share(n: number, of: number, empty: string): MeasureValue {
   if (!of) return na(empty);
   const pct = Math.round((n / of) * 100);
   return { value: pct, display: `${pct}% (${n}/${of})` };
+}
+
+/**
+ * R1: open defects labelled `upcoming` (they list a run dated today or later when filed), and the
+ * age of the oldest. Until some defect has carried the label the age is "not available": 0 would
+ * meet its target before anything was measured.
+ */
+async function upcomingDefects(github: OpsGithub, open: GhIssue[], now: Date): Promise<Values> {
+  const upcoming = open.filter((i) => i.labels.includes(UPCOMING_LABEL)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const count: MeasureValue = { value: upcoming.length, display: numberList(upcoming) };
+  const oldest = upcoming.at(0);
+  if (oldest) {
+    const days = round1((now.getTime() - oldest.createdAt.getTime()) / DAY_MS);
+    return {
+      r1_upcoming_defects_open: count,
+      r1_upcoming_defects_oldest_d: { value: days, display: `${days} days (#${oldest.number})` },
+    };
+  }
+  const ever = await github.listIssues({ labels: `${LANE_LABELS.defect},${UPCOMING_LABEL}`, state: "all", limit: 1 });
+  return {
+    r1_upcoming_defects_open: count,
+    r1_upcoming_defects_oldest_d: ever.length
+      ? { value: 0, display: "none open" }
+      : na(`no defect has carried the ${UPCOMING_LABEL} label yet; those filed before 28 Dec don't have it`),
+  };
 }
 
 export async function githubMeasures(github: OpsGithub | null, now: Date): Promise<Values> {
@@ -407,6 +472,7 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
       github.branchRuleCount("main").catch(() => null),
     ]);
 
+    const openDefects = issuesOnly(open);
     const defects = issuesOnly(defectsTouched);
     const closedThisWeek = defects.filter((i) => i.closedAt && i.closedAt >= since);
     const completed = closedThisWeek.filter((i) => i.stateReason === "completed");
@@ -431,7 +497,8 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
     return {
       o3_defects_closed_week: lowerBoundIfCut(defectsTouched, { value: completed.length, note: `${closedThisWeek.length} closed in all` }),
       o3_defects_opened_week: lowerBoundIfCut(defectsTouched, { value: defects.filter((i) => i.createdAt >= since).length }),
-      o3_open_defects: { value: issuesOnly(open).length },
+      o3_open_defects: { value: openDefects.length },
+      ...(await upcomingDefects(github, openDefects, now)),
       o3_not_planned_share: share(notPlanned, closedThisWeek.length, "no lane:defect closes in 7 days"),
       o4_oldest_waiting_h: { value: oldestHours, display: oldest ? `${oldestHours} h (#${oldest.number})` : "none waiting" },
       o4_waiting_prs: { value: waiting.length, display: numberList(waiting) },
@@ -484,6 +551,7 @@ async function ownerApprovals(github: OpsGithub, since: Date): Promise<Values> {
     )
     .filter((l) => l.at >= since);
   const capped = pulls.length >= PULL_SEARCH_LIMIT ? `only the first ${PULL_SEARCH_LIMIT} updated PRs read` : undefined;
+  const lowerBound = capped ? { partial: true } : {};
   /** `note` with the search-cap caveat appended; undefined when both are empty. */
   const withCap = (note?: string) => [note, capped].filter(Boolean).join("; ") || undefined;
   const prList = (rows: typeof week) => uniqueByNumber(rows.map((l) => l.pr)).map((pr) => `#${pr.number}`).join(", ");
@@ -494,9 +562,9 @@ async function ownerApprovals(github: OpsGithub, since: Date): Promise<Values> {
   const relabelDisplay = relabels.length ? `${relabels.length} (${prList(relabels)})` : "0";
   const noLabel = (what: string) => na(withCap(what) as string);
   return {
-    o11_owner_approvals_week: { value: week.length, note: withCap(week.length ? `on ${prList(week)}` : undefined) },
+    o11_owner_approvals_week: { value: week.length, note: withCap(week.length ? `on ${prList(week)}` : undefined), ...lowerBound },
     o11_owner_relabels_week: week.length
-      ? { value: relabels.length, display: relabelDisplay, note: withCap() }
+      ? { value: relabels.length, display: relabelDisplay, note: withCap(), ...lowerBound }
       : noLabel(`the owner added no ${APPROVAL_LABEL} label in 7 days`),
     o11_agent_pr_latency_h:
       latency === null

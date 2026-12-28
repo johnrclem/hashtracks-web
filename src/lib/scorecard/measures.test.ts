@@ -30,6 +30,7 @@ import {
   sitemapReadValue,
   soft404Measure,
   unpostedShownBeyondHorizonWhere,
+  upcomingRunMeasures,
 } from "./measures";
 import { repeatFindingMeasures } from "./repeat-findings";
 
@@ -125,6 +126,36 @@ describe("githubMeasures", () => {
     // None of this week's closes in the read: 0 is a lower bound too.
     read[0] = issue(1, { closedAt: ago(300), stateReason: "completed" });
     expect((await autonomyMeasures(github, NOW)).o11_autonomous_closes_week).toMatchObject({ value: 0, partial: true });
+  });
+
+  /** githubMeasures with these open defects; `ever` is what a search for any defect labelled upcoming finds. */
+  const withOpenDefects = (open: GhIssue[], ever: GhIssue[] = []) =>
+    githubMeasures(
+      {
+        listIssues: vi.fn(async (q: { labels: string; state: string }) => {
+          if (q.labels === "lane:defect,upcoming") return ever;
+          return q.labels === "lane:defect" && q.state === "open" ? open : [];
+        }),
+        listOpenPulls: vi.fn(async () => []),
+        branchRuleCount: vi.fn(async () => 1),
+      } as unknown as OpsGithub,
+      NOW,
+    );
+  const upcoming = (n: number, h: number) => issue(n, { labels: ["lane:defect", "upcoming"], createdAt: ago(h) });
+
+  it("counts open defects on upcoming runs and ages the oldest", async () => {
+    const v = await withOpenDefects([upcoming(21, 30), upcoming(20, 204), issue(5, { labels: ["lane:defect"] })]);
+    expect(v.o3_open_defects.value).toBe(3);
+    expect(v.r1_upcoming_defects_open).toEqual({ value: 2, display: "2 (#20, #21)" });
+    expect(v.r1_upcoming_defects_oldest_d).toEqual({ value: 8.5, display: "8.5 days (#20)" });
+  });
+
+  it("gives no age until a defect has carried the upcoming label, then 0 when none is open", async () => {
+    const never = await withOpenDefects([issue(5)]);
+    expect(never.r1_upcoming_defects_open.value).toBe(0);
+    expect(never.r1_upcoming_defects_oldest_d.value).toBeNull();
+    const cleared = await withOpenDefects([issue(5)], [upcoming(20, 204)]);
+    expect(cleared.r1_upcoming_defects_oldest_d).toEqual({ value: 0, display: "none open" });
   });
 
   it("reports every GitHub measure as not available without a credential", async () => {
@@ -317,6 +348,17 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
     expect(v.o5_overdue_hours_week.value).toBe(0);
   });
 
+  it("marks the owner's labels as lower bounds when the PR read was cut off", async () => {
+    vi.stubEnv("OWNER_GITHUB_LOGIN", OWNER);
+    const pulls = Array.from({ length: 300 }, (_, i) => ({
+      number: i + 1, headRef: "claude/x", createdAt: ago(30), labeled: i === 0 ? [labeled(20)] : [],
+    }));
+    const v = await autonomyMeasures(fakeGithub({ pullsUpdatedSince: vi.fn(async () => pulls) } as Partial<OpsGithub>), NOW);
+    vi.unstubAllEnvs();
+    expect(v.o11_owner_approvals_week).toMatchObject({ value: 1, partial: true });
+    expect(v.o11_owner_relabels_week).toMatchObject({ value: 0, partial: true });
+  });
+
   it("isolates a failed read to its own rows", async () => {
     const github = fakeGithub({ issueClosers: vi.fn(async () => Promise.reject(new Error("GraphQL down"))) } as Partial<OpsGithub>);
     const v = await autonomyMeasures(github, NOW);
@@ -377,11 +419,37 @@ describe("MANUAL_MEASURES", () => {
     const parts = await Promise.all([
       sqlMeasures(undefined), darkKennelMeasures(), githubMeasures(null, NOW), autonomyMeasures(null, NOW),
       coverageMeasures(null, NOW), soft404Measure(answer404), gscMeasures({ client: null }, NOW), sentryMeasures(answer404),
-      repeatFindingMeasures(null),
+      repeatFindingMeasures(null, NOW), upcomingRunMeasures(),
     ]);
     vi.unstubAllEnvs();
     const filled = new Set([MANUAL_MEASURES, ...parts].flatMap((p) => Object.keys(p)));
     expect(MEASURES.map((m) => m.id).filter((id) => !filled.has(id))).toEqual([]);
+  });
+});
+
+describe("upcomingRunMeasures (R1)", () => {
+  const answer = (row: Record<string, number>) => {
+    const counts = Object.fromEntries(Object.entries(row).map(([k, n]) => [k, BigInt(n)]));
+    (prisma as unknown as { $queryRaw: unknown }).$queryRaw = vi.fn(async () => [counts]);
+  };
+
+  it("shows each detail's share of the posted runs", async () => {
+    answer({ runs: 730, hares: 453, venue: 307, time: 657, cost: 146, number: 591 });
+    expect(await upcomingRunMeasures()).toEqual({
+      r1_upcoming_posted_runs: { value: 730 },
+      r1_upcoming_hares_filled: { value: 62, display: "62% (453/730)" },
+      r1_upcoming_venue_filled: { value: 42, display: "42% (307/730)" },
+      r1_upcoming_time_filled: { value: 90, display: "90% (657/730)" },
+      r1_upcoming_cost_filled: { value: 20, display: "20% (146/730)" },
+      r1_upcoming_number_filled: { value: 81, display: "81% (591/730)" },
+    });
+  });
+
+  it("gives no share, rather than 0%, when no run is posted", async () => {
+    answer({ runs: 0, hares: 0, venue: 0, time: 0, cost: 0, number: 0 });
+    const v = await upcomingRunMeasures();
+    expect(v.r1_upcoming_posted_runs.value).toBe(0);
+    expect(v.r1_upcoming_venue_filled.value).toBeNull();
   });
 });
 

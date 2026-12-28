@@ -2,9 +2,9 @@
  * Judges a week's measure values against the round's targets and renders the checkpoint table.
  * Pure: no database or network.
  */
-import { CHECKPOINTS, MEASURES, type Checkpoint, type CheckpointId, type Measure, type Target, type Values } from "./config";
+import { CHECKPOINTS, MEASURES, type Checkpoint, type CheckpointId, type Measure, type MeasureValue, type Target, type Values } from "./config";
 
-export type RowStatus = "met" | "missed" | "not yet" | "tracked" | "n/a" | "unjudged";
+export type RowStatus = "met" | "missed" | "tracked" | "n/a" | "unjudged";
 
 export interface ScoreRow {
   id: string;
@@ -14,8 +14,6 @@ export interface ScoreRow {
   value: number | null;
   shown: string;
   target: string;
-  /** The checkpoint whose target this row was judged against. */
-  targetFrom: CheckpointId | null;
   status: RowStatus;
   guardrail: boolean;
   note?: string;
@@ -58,16 +56,6 @@ export function checkpointFor(now: Date, checkpoints: readonly Checkpoint[] = CH
   return { checkpoint: next ?? null, preview: next !== undefined };
 }
 
-/** The measure's target at `cp`, or the next checkpoint's (judged as "not yet" when unmet). */
-export function targetFor(measure: Measure, cp: CheckpointId): { target: Target; from: CheckpointId } | null {
-  const order = CHECKPOINTS.map((c) => c.id);
-  for (const id of order.slice(order.indexOf(cp))) {
-    const target = measure.targets[id];
-    if (target) return { target, from: id };
-  }
-  return null;
-}
-
 function unitSuffix(unit: Measure["unit"]): string {
   if (!unit) return "";
   return unit === "%" ? "%" : ` ${unit}`;
@@ -107,10 +95,9 @@ function shownValue(m: Measure, v: Values[string] | undefined): string {
   return n + unitSuffix(m.unit);
 }
 
-function targetText(resolved: ReturnType<typeof targetFor>, cp: CheckpointId | null, unit: Measure["unit"]): string {
-  if (!resolved) return "—";
-  const from = resolved.from === cp ? "" : ` (${resolved.from})`;
-  return describeTarget(resolved.target, unit) + from;
+/** True when only part of the population was read and the rest could turn this result around. */
+function isInconclusive(v: MeasureValue, target: Target, ok: boolean): boolean {
+  return v.partial === true && ((target.kind === "atLeast" && !ok) || (target.kind === "atMost" && ok));
 }
 
 export function evaluate(
@@ -121,7 +108,7 @@ export function evaluate(
 ): ScoreRow[] {
   return measures.map((m) => {
     const v = values[m.id];
-    const resolved = cp ? targetFor(m, cp) : null;
+    const target = cp ? m.targets[cp] : null;
     const base = {
       id: m.id,
       objective: m.objective,
@@ -129,25 +116,21 @@ export function evaluate(
       baseline: m.baseline,
       value: v?.value ?? null,
       shown: shownValue(m, v),
-      target: targetText(resolved, cp, m.unit),
-      targetFrom: resolved?.from ?? null,
+      target: target ? describeTarget(target, m.unit) : "—",
       guardrail: m.guardrail === true,
       ...(v?.note ? { note: v.note } : {}),
     };
     if (v?.value == null) return { ...base, status: "n/a" as const };
-    if (!resolved || resolved.target.kind === "tracked") return { ...base, status: "tracked" as const };
-    const ok = judge(resolved.target, v.value, values, previous);
-    if (ok === null || (ok === false && v.partial && resolved.target.kind === "atLeast")) return { ...base, status: "unjudged" as const };
-    if (ok) return { ...base, status: "met" as const };
-    const status: RowStatus = resolved.from === cp ? "missed" : "not yet";
-    return { ...base, status };
+    if (!target || target.kind === "tracked") return { ...base, status: "tracked" as const };
+    const ok = judge(target, v.value, values, previous);
+    if (ok === null || isInconclusive(v, target, ok)) return { ...base, status: "unjudged" as const };
+    return { ...base, status: ok ? ("met" as const) : ("missed" as const) };
   });
 }
 
 const STATUS_MARK: Record<RowStatus, string> = {
   met: "✅ met",
   missed: "❌ missed",
-  "not yet": "⏳ not yet",
   tracked: "· tracked",
   "n/a": "— n/a",
   unjudged: "? unjudged",
@@ -180,9 +163,9 @@ export function scorecardTitle(card: Pick<Scorecard, "checkpoint" | "preview" | 
   return `Checkpoint ${card.checkpoint}${card.preview ? " (preview)" : ""} — ${date}`;
 }
 
-/** Rows that need the review's attention: misses, guardrail regressions and unavailable targets. */
+/** Rows that missed this checkpoint's target. */
 export function misses(card: Scorecard): ScoreRow[] {
-  return card.rows.filter((r) => r.status === "missed" || (r.guardrail && r.status === "not yet"));
+  return card.rows.filter((r) => r.status === "missed");
 }
 
 export function renderMarkdown(card: Scorecard): string {

@@ -36,8 +36,9 @@ review page, the issue comment and closing the issue, which the owner approves i
    watchdog reads it as the digest having run (on 8 Dec this wrongly closed alarm #3375).
    Last week's issue (closed) gives the previous values.
 3. **The plan:** `~/.claude/plans/hashtracks-next-round-2026-11/round-plan-2027-01.md` (approved
-   27 Dec 2026): its workstreams, targets and decisions. The defect bundles are in the newest
-   `defect-bundles-*.md` beside it.
+   27 Dec 2026): its workstreams, targets and decisions. `~/.claude/plans/swirling-forging-garden.md`
+   (28 Dec) amends it: upcoming runs come first, and its targets table replaces the open-defect target.
+   The defect bundles are in the newest `defect-bundles-*.md` beside the first.
 4. **What moved this week:** merged PRs (`gh pr list --state merged --search "merged:>=<last Monday>"`),
    the linked sessions' notes in the shared notes folder, and the last seven ops digests in
    `~/Developer/hashtracks-ops-digests/`.
@@ -76,9 +77,11 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
   review"). Write each as a number with how you got it, never an estimate passed off as a count:
   - **Productive scheduled-task runs:** the last seven digests' "Productive runs, 7 days" line
     (Automations section), or the scheduled-tasks tools' run history. A run is productive if it
-    reached its work phase or stopped for a reason its manual names (blocked on the owner, nothing
-    to do, held by an `onboarding-blocked` issue). A run that stalled on a permission prompt, was
-    denied by the classifier, failed its setup or preflight, or ended with no summary is not.
+    reached its work phase, or found nothing to do. A run that built nothing because something held it
+    back (a PR cap, a wait on the owner, an `onboarding-blocked` issue) is not, even though its manual
+    tells it to stop there. Nor is one that stalled on a permission prompt, was denied by the
+    classifier, failed its setup or preflight, or ended with no summary. Figures up to 28 Dec 2026
+    counted held-back runs as productive, so don't compare across that date.
     Give the total and each task, and name the unproductive runs with their cause. The server
     can't count these: a stalled run leaves no trace it can see.
   - **Labels on PRs that need none:** sort the PRs in the "owner-approved labels" row. Keep: a migration
@@ -100,15 +103,23 @@ Never write to prod for any of this: reads only, with
 Write the review in the session, short:
 
 1. **Headline:** objectives on track, behind, and missed, in one line each.
-2. **Each miss** (status `missed`, or a guardrail `not yet`): its value against the target, the
-   cause you found (cite the PR, issue, scrape log or digest), and whether the plan's workstream for
-   it is still the right one.
-3. **Not-yet rows** that won't make their next checkpoint at this week's pace.
+2. **Each miss** (status `missed`): its value against the target, the cause you found (cite the PR,
+   issue, scrape log or digest), and whether the plan's workstream for it is still the right one.
+3. **Met rows that won't make a later checkpoint** at this week's pace. Every target has a value at
+   every checkpoint: until its first dated target a measure must be no worse than its baseline, and
+   between two dated targets the earlier one holds. So "met" at CP5 or CP7 can mean only "no worse".
 4. **Dated checks:** pass, fail, or what you read by hand.
-5. **The two counted kinds** (R1): the note on "Labelled details left in the description" names the
-   largest sources. Compare it with last week's issue and look into any source whose number jumped:
-   a reader may have broken. If a `profile-list` issue is open, say how many kennels wait on it.
-6. **Re-prioritisation:** what to cut, reorder or add, within the PR caps and three sessions at
+5. **Upcoming runs** (R1, the main goal): how venue, hares, start time, run number and cost moved
+   for posted runs in the next 28 days, and the oldest open defect labelled `upcoming`. Name any over
+   7 days old and say what holds it. The label goes on findings filed since 28 Dec 2026, so an older
+   defect on an upcoming run isn't in that count.
+6. **Findings without an issue of their own** (R1): the note on "Labelled details left in the
+   description" names the largest sources. Compare it with last week's issue and look into any source
+   whose number jumped: a reader may have broken. If a `profile-list` issue is open, say how many
+   kennels wait on it. Read the open pattern issues together with the kennels added this week: a
+   pattern issue is one open defect however many kennels it holds, so the open-defect count can fall
+   while faults rise.
+7. **Re-prioritisation:** what to cut, reorder or add, within the PR caps and three sessions at
    once. Never propose raising a cap; propose cutting from the bottom of the
    priority order instead. If a target is wrong (not the work), say so and propose the new target
    as a change to `src/lib/scorecard/config.ts`.
