@@ -2668,7 +2668,6 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "survivor-h3", shortName: "Survivor H3", fullName: "Survivor Hash House Harriers", region: "Florida Panhandle",
-      website: "http://survivorh3.com",
       facebookUrl: "https://www.facebook.com/SurvivorH3/",
       contactEmail: "mismanagement@survivorh3.com",
       scheduleFrequency: "Monthly",

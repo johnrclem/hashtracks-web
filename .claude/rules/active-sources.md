@@ -267,7 +267,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Hellgate H3 Website** -> HTML_SCRAPER -> hellgate-h3
 
 ### Mobile, AL (1)
-- **Gulf Coast H3 Google Calendar** -> GOOGLE_CALENDAR -> gch3
+- **Gulf Coast H3 Google Calendar** -> GOOGLE_CALENDAR -> gch3, survivor-h3
 
 ### Morgantown, WV (2)
 - **Morgantown H3 Google Calendar** -> GOOGLE_CALENDAR -> mh3-wv
