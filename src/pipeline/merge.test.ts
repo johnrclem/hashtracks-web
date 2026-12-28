@@ -7701,6 +7701,13 @@ describe("a second entry beside one the source still lists", () => {
 
   const posted = (entry: Entry): RawEventData => ({ date: DAY, kennelTags: ["c2h3"], ...entry });
 
+  const storedEvent = (id: string, row: RawEventData, sourceUrl = row.sourceUrl) => ({
+    id, kennelId: "kennel_1", date: new Date(`${row.date}T12:00:00Z`), trustLevel: 7,
+    title: row.title, startTime: row.startTime ?? null, runNumber: row.runNumber ?? null,
+    haresText: row.hares ?? null, locationName: row.location ?? null, sourceUrl,
+    status: "CONFIRMED", isCanonical: true, parentEventId: null, isSeriesParent: false, createdAt: new Date("2026-01-01"),
+  });
+
   /** The event `stored` made, and how merge sees both rows: `unchanged` ones are already in the database. */
   function stage(stored: RawEventData, { unchanged = true, eventUrl = stored.sourceUrl } = {}) {
     linkKennel1({ shortName: "C2H3", fullName: "Corpus Christi Hash House Harriers" }, { trustLevel: 7, type: "GOOGLE_CALENDAR" });
@@ -7710,15 +7717,15 @@ describe("a second entry beside one the source still lists", () => {
         { id: "raw_stored", fingerprint: `fp_${stored.sourceUrl}_${stored.title}`, processed: true, eventId: "evt_stored" },
       ] as never);
     }
-    mockEventFindMany.mockImplementation((async () => [{
-      id: "evt_stored", kennelId: "kennel_1", date: new Date(`${stored.date}T12:00:00Z`), trustLevel: 7,
-      title: stored.title, startTime: stored.startTime ?? null, runNumber: stored.runNumber ?? null,
-      haresText: stored.hares ?? null, locationName: stored.location ?? null, sourceUrl: eventUrl,
-      status: "CONFIRMED", isCanonical: true, parentEventId: null, isSeriesParent: false, createdAt: new Date("2026-01-01"),
-    }]) as never);
+    mockEventFindMany.mockImplementation((async () => [storedEvent("evt_stored", stored, eventUrl)]) as never);
     mockEventCreate.mockImplementation((async (args: { data: object }) => eventRow("evt_new", args.data as never)) as never);
     mockEventUpdate.mockImplementation((async (args: { where: { id: string }; data: object }) => eventRow(args.where.id, args.data as never)) as never);
   }
+
+  /** Rows already in the database, by the event each one is on. */
+  const linkRows = (rows: Record<string, RawEventData[]>) =>
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValue(Object.entries(rows).flatMap(([eventId, on]) =>
+      on.map((row, i) => ({ id: `raw_${eventId}_${i}`, fingerprint: `fp_${row.sourceUrl}_${row.title}`, processed: true, eventId }))) as never);
 
   /** Updates that write a row's content, not the dateUtc refresh an unchanged row gets. */
   const updatesTo = (id: string) => mockEventUpdate.mock.calls
@@ -7750,6 +7757,98 @@ describe("a second entry beside one the source still lists", () => {
       expect(result.created).toBe(1);
       expect(updatesTo("evt_stored")).toEqual([]);
     }
+  });
+
+  // One of the two has no number, hare or venue, so only its name and time tell it apart (#4095).
+  const marathon = { title: "Houston Hash Marathon Mile 24!", startTime: "07:00" };
+  const littleStick = { title: "H4 Run #25XX— Little Stick", startTime: "14:00", recurringSeriesId: "sunday" };
+  const happyHour = { title: "Happy Hour / Drinking Practice", startTime: "19:00", recurringSeriesId: "friday" };
+  it.each<[string, Entry, Entry]>([
+    ["a morning race and the afternoon run", marathon, littleStick],
+    ["a run with only a name and the weekly happy hour", { title: "H4 Run #25XX— PP", startTime: "14:00" }, happyHour],
+    ["a numbered run and the weekly happy hour", { title: "C2H3 Trail #2540", runNumber: 2540, location: "Memorial Park", startTime: "14:00" }, happyHour],
+  ])("gives a named entry without details its own event: %s", async (_label, one, two) => {
+    for (const [stored, added] of [[one, two], [two, one]]) {
+      const rows = [posted({ ...stored, sourceUrl: STORED }), posted({ ...added, sourceUrl: ADDED })];
+      for (const batch of [rows, rows.toReversed()]) {
+        vi.clearAllMocks();
+        stage(rows[0]);
+        const result = await processRawEvents("src_cal", structuredClone(batch));
+        expect(result.created).toBe(1);
+        expect(updatesTo("evt_stored")).toEqual([]);
+      }
+    }
+  });
+
+  it.each<[string, Entry, Entry]>([
+    ["the usual run's entry, hours off (bh3)",
+      { title: "Devils hole: C2H3 Third Saturday", hares: "Meat Rocket", location: "Devil's Hole State Park", startTime: "13:00" },
+      { title: "Third Saturday Hash", startTime: "09:00" }],
+    ["an entry with only the kennel's name (mh3-mn)",
+      { title: "No Wimps Hangover Brunch", location: "Cuzzy's Brick House", startTime: "10:00" },
+      { title: "Corpus Christi Hash House Harriers", startTime: "14:00" }],
+    ["a note about the run (phh-hi)",
+      { title: "C2H3 Games and Bangs", location: "Royal Kunia", startTime: "18:00" },
+      { title: "Calendar item for C2H3 Games and Bangs", startTime: "09:30" }],
+    ["two entries that share a word (jhav-h3)",
+      { title: "Hold for splat", startTime: "20:00" },
+      { title: "Hold for Splat. He’ll explain later", startTime: "15:00" }],
+    ["two hours apart or less",
+      { title: "PC", hares: "Saran Crap", location: "Wiess Park", startTime: "19:00" },
+      { title: "Happy Hour", startTime: "17:00" }],
+    ["no start time on one",
+      { title: "Campout", startTime: "13:00" },
+      { title: "GoldRush" }],
+    ...["C2H3 Run TBD", "March Hash", "Sat. Hash", "Saturday's Trail", "Hash 7am", "C2H3 Run #25XX— NEED HARES", "New Event",
+      "Dinner", "On-After at Murphy's", "Pre-Lube", "Rego closes", "Down Downs"].map((title): [string, Entry, Entry] => [
+      `"${title}" names no run of its own`,
+      { title: "Little Stick's Birthday", hares: "Noodle", location: "Memorial Park", startTime: "14:00" },
+      { title, startTime: "07:00" }]),
+  ])("keeps one event when an entry without details may be the same run: %s", async (_label, one, two) => {
+    for (const [stored, added] of [[one, two], [two, one]]) {
+      vi.clearAllMocks();
+      const rows = [posted({ ...stored, sourceUrl: STORED }), posted({ ...added, sourceUrl: ADDED })];
+      stage(rows[0]);
+      const result = await processRawEvents("src_cal", structuredClone(rows));
+      expect(result.created).toBe(0);
+    }
+  });
+
+  it("updates the run in place when its entry is replaced while an entry without details is still on it", async () => {
+    // Happy Hour was folded into the run before #4095, so its row points at the run's event.
+    const run = posted({ title: "Spring Fling", location: "Memorial Park", startTime: "14:00", sourceUrl: STORED });
+    const social = posted({ ...happyHour, sourceUrl: "https://calendar/social" });
+    const replacement = posted({ title: "Birthday Trail", hares: "Noodle", location: "Cole Park", startTime: "13:00", sourceUrl: ADDED });
+    stage(run);
+    linkRows({ evt_stored: [social] });
+    const result = await processRawEvents("src_cal", [social, replacement]);
+    expect(result.created).toBe(0);
+    expect(updatesTo("evt_stored").map((u) => u.data.title)).toEqual(["Birthday Trail"]);
+  });
+
+  // Another source's "Friday Drinks" may be the social, a third entry may be anything: an extra event loses nothing.
+  it.each<[string, Entry]>([
+    ["another source's version of the social", { title: "Friday Drinks", location: "Valhalla Pub", startTime: "18:30" }],
+    ["another source's row without a start time", { title: "Happy Hour at Valhalla", location: "Valhalla Pub" }],
+    ["another run", { title: "Red Dress Run", hares: "Granny", location: "New Bohemia", startTime: "15:30" }],
+  ])("writes over neither event of a day that has a run and a social: %s", async (_label, added) => {
+    const run = posted({ title: "Spring Fling", hares: "Noodle", location: "Memorial Park", startTime: "14:00", sourceUrl: STORED });
+    const social = posted({ ...happyHour, sourceUrl: "https://calendar/social" });
+    stage(run);
+    mockEventFindMany.mockImplementation((async () => [storedEvent("evt_stored", run), storedEvent("evt_social", social)]) as never);
+    const result = await processRawEvents("src_cal", [posted({ ...added, sourceUrl: ADDED })]);
+    expect(result.created).toBe(1);
+    expect([...updatesTo("evt_stored"), ...updatesTo("evt_social")]).toEqual([]);
+  });
+
+  it("still splits off a run from one that has a note without details beside it", async () => {
+    // The note is on the stored event too. It isn't a run, so it doesn't count against the evening trail.
+    const note = posted({ title: "Bring a towel", startTime: "19:00", sourceUrl: "https://calendar/note" });
+    stage(bikini);
+    linkRows({ evt_stored: [bikini, note] });
+    const result = await processRawEvents("src_cal", [{ ...bikini }, note, { ...fullMoon }]);
+    expect(result.created).toBe(1);
+    expect(updatesTo("evt_stored")).toEqual([]);
   });
 
   it("keeps the stored event for its own entry when both rows changed", async () => {

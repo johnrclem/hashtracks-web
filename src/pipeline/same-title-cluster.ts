@@ -75,8 +75,8 @@ export function isNumberedRunOnlyTitle(title: string): boolean {
   return NUMBERED_RUN_ONLY_RE.test(title.trim());
 }
 
-/** Words that say "a hash run is happening" without saying which event. */
-const FILLER_WORDS = new Set(
+/** Words that say "a hash run is happening" without saying which one. */
+export const RUN_FILLER_WORDS: ReadonlySet<string> = new Set(
   (
     "a an and at be for in of on or the to with your here " +
     "h3 h4 hhh hash hashes house harriers run runs trail trails weekly monthly " +
@@ -85,14 +85,15 @@ const FILLER_WORDS = new Set(
     "monday tuesday wednesday thursday friday saturday sunday " +
     "january february march april may june july august september october november december " +
     "jan feb mar apr jun jul aug sep sept oct nov dec " +
-    // Words recurring runs are titled with ("Biweekly Run", "Happy Hour").
-    "biweekly regular upcoming upcumming hashy happy hour drinking practice " +
-    "1st 2nd 3rd 4th 5th"
+    "biweekly regular upcoming upcumming 1st 2nd 3rd 4th 5th"
   ).split(" "),
 );
 
+/** The same, plus the socials kennels repeat every week, which don't name an event either. */
+const FILLER_WORDS = new Set([...RUN_FILLER_WORDS, "hashy", "happy", "hour", "drinking", "practice"]);
+
 /** Lower-case words of a string, with punctuation, symbols and emoji removed. */
-function words(text: string): string[] {
+export function words(text: string): string[] {
   return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 

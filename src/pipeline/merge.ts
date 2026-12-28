@@ -15,7 +15,7 @@ import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
 import { levenshtein } from "@/lib/fuzzy";
 import { createEventWithKennel, type EventCreateScalars } from "@/lib/event-write";
 import { detectVenueWeekendEndDate } from "./venue-weekend";
-import { linkSameTitleConsecutiveClusters } from "./same-title-cluster";
+import { linkSameTitleConsecutiveClusters, RUN_FILLER_WORDS, words } from "./same-title-cluster";
 import { CURRENT_RAW_SQL, POSTED_RUN_RAW_SQL } from "./kennel-evidence";
 
 /**
@@ -2006,6 +2006,45 @@ function namesRun(event: RunDetails): boolean {
   return event.runNumber != null || !!sanitizeHares(event.hares) || !!sanitizeLocation(event.location);
 }
 
+/** Title words that only say a day has its usual run ("Third Saturday Hash", "Trail TBD"), or say nothing. */
+const USUAL_RUN_WORDS = new Set([
+  ...RUN_FILLER_WORDS,
+  "first", "second", "third", "fourth", "fifth", "last", "bimonthly", "alternate", "walk", "new", "event", "at", "by", "from", "w",
+  "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
+]);
+/** A run number or the place for one, an ordinal or a time: "2540", "25xx", "6th", "7am". */
+const NUMBER_WORD_RE = /^\d*(?:x+|am|pm|st|nd|rd|th)?$/;
+/** Parts of a run's day. An entry for one is about the run, not beside it. */
+const RUN_AGENDA = [
+  "on after", "on afters", "on on", "on inn", "prelube", "pre lube", "circle", "down down", "down downs",
+  "breakfast", "dinner", "rego", "registration", "check in", "checkin",
+];
+
+/** The words of an entry's title that are its own, not the kennel's name or `USUAL_RUN_WORDS`. Empty for a part of a run's day. */
+function ownTitleWords(event: RunDetails, { kennelCode, shortName, fullName, aliases }: TitleKennelData): Set<string> {
+  const titleWords = words((sanitizeTitle(event.title) ?? "").replaceAll(/['’]s\b|['’]/g, ""));
+  const phrase = ` ${titleWords.join(" ")} `;
+  if (!namesRun(event) && RUN_AGENDA.some((part) => phrase.includes(` ${part} `))) return new Set();
+  const kennelWords = new Set([kennelCode, shortName, fullName ?? "", ...aliases].flatMap(words));
+  return new Set(titleWords.filter((word) => !USUAL_RUN_WORDS.has(word) && !kennelWords.has(word) && !NUMBER_WORD_RE.test(word)));
+}
+
+/**
+ * Whether two entries are separate going by name and time alone, for when one of them has
+ * no number, hare or venue: the weekly "Happy Hour" at 19:00 beside the 14:00 run (#4095).
+ * Each needs a name of its own or a run number, the names can't share a word ("PHH Games and
+ * Bangs" beside "Calendar item for PHH Games and Bangs"), and the starts are more than two
+ * hours apart.
+ */
+function areSeparateByName(a: RunDetails, b: RunDetails, kennelData: TitleKennelData): boolean {
+  if (!a.startTime || !b.startTime) return false;
+  const gap = timeDiffMinutes(a.startTime, b.startTime);
+  if (gap <= FUZZY_TIME_TOLERANCE_MIN || !Number.isFinite(gap)) return false;
+  const [wordsA, wordsB] = [a, b].map((event) => ownTitleWords(event, kennelData));
+  const bothNamed = (wordsA.size > 0 || a.runNumber != null) && (wordsB.size > 0 || b.runNumber != null);
+  return bothNamed && wordsA.isDisjointFrom(wordsB);
+}
+
 /**
  * Whether two entries a source lists for one kennel on one day are two runs,
  * not one run listed twice. Two run numbers settle it. Otherwise unsure means
@@ -2016,7 +2055,7 @@ function namesRun(event: RunDetails): boolean {
  */
 function areSeparateRuns(a: RunDetails, b: RunDetails, kennelData: TitleKennelData): boolean {
   if (a.runNumber != null && b.runNumber != null) return a.runNumber !== b.runNumber;
-  if (!namesRun(a) || !namesRun(b)) return false;
+  if (!namesRun(a) || !namesRun(b)) return areSeparateByName(a, b, kennelData);
   if (a.startTime && a.startTime === b.startTime) return false;
 
   const [themeA, themeB] = [a, b].map(({ title }) =>
@@ -2047,17 +2086,20 @@ function entryDayKey(row: RawEventData): string {
  * The other runs this scrape lists that day that `existing` already belongs
  * to: an unchanged row linked to it, or the entry its `sourceUrl` points at.
  * Merge skips unchanged rows, so they never reach `batchMatchedEvents`.
+ * An entry without details counts only when its name sets it apart from `event`, and only while
+ * `event` or `existing` has none either: a run whose entry is re-posted still updates its event.
  *
  * Only rows with a page of their own count, on both sides. Rows that share a
  * hareline or sheet URL can't be told apart from one run listed twice.
  */
-function otherRunsOn(existing: EventRow, event: RawEventData, ctx: MergeContext): RawEventData[] {
+function otherRunsOn(existing: EventRow, event: RawEventData, kennelData: TitleKennelData, ctx: MergeContext): RawEventData[] {
   const entries = ctx.eventBatch.entriesByDay.get(entryDayKey(event));
   if (!entries?.has(event)) return [];
+  const bareCounts = !namesRun(event) || !namesRun(storedRun(existing));
   return [...entries]
     .filter(([row, fingerprint]) =>
       row !== event
-      && namesRun(row)
+      && (namesRun(row) || (bareCounts && areSeparateByName(row, event, kennelData)))
       && (row.sourceUrl === existing.sourceUrl
         || ctx.existingByFingerprint.get(fingerprint)?.eventId === existing.id))
     .map(([row]) => row);
@@ -2317,7 +2359,7 @@ async function findCanonicalMatch(
           (event.runNumber != null && sole.runNumber === event.runNumber));
       existingEvent = looksLikeSameEvent ? sole : null;
     } else {
-      const otherRuns = otherRunsOn(sole, event, ctx);
+      const otherRuns = otherRunsOn(sole, event, kennelData, ctx);
       // The event itself counts too: another source may have made it from this very run.
       const isSeparate = callsOffAnotherRun(event, sole, ctx) || (otherRuns.length > 0
         && [storedRun(sole), ...otherRuns].every((other) => areSeparateRuns(other, event, kennelData))
@@ -2326,7 +2368,7 @@ async function findCanonicalMatch(
         otherRunsEvent = sole;
       } else {
         existingEvent = sole; // Cross-source or first match — backward-compatible
-        linkOnly = otherRuns.length > 0 && !namesRun(event);
+        linkOnly = otherRuns.some(namesRun) && !namesRun(event);
       }
     }
     if (existingEvent) path = "same-day";
