@@ -7826,31 +7826,19 @@ describe("a second entry beside one the source still lists", () => {
     expect(updatesTo("evt_stored").map((u) => u.data.title)).toEqual(["Birthday Trail"]);
   });
 
-  describe("on a day with a run and an entry without details", () => {
+  // Another source's "Friday Drinks" may be the social, a third entry may be anything: an extra event loses nothing.
+  it.each<[string, Entry]>([
+    ["another source's version of the social", { title: "Friday Drinks", location: "Valhalla Pub", startTime: "18:30" }],
+    ["another source's row without a start time", { title: "Happy Hour at Valhalla", location: "Valhalla Pub" }],
+    ["another run", { title: "Red Dress Run", hares: "Granny", location: "New Bohemia", startTime: "15:30" }],
+  ])("writes over neither event of a day that has a run and a social: %s", async (_label, added) => {
     const run = posted({ title: "Spring Fling", hares: "Noodle", location: "Memorial Park", startTime: "14:00", sourceUrl: STORED });
     const social = posted({ ...happyHour, sourceUrl: "https://calendar/social" });
-    const addToDay = async (added: Entry, listed: RawEventData[]) => {
-      stage(run);
-      mockEventFindMany.mockImplementation((async () => [storedEvent("evt_stored", run), storedEvent("evt_social", social)]) as never);
-      linkRows({ evt_stored: [run], evt_social: [social] });
-      return processRawEvents("src_cal", structuredClone([...listed, posted({ sourceUrl: ADDED, ...added })]));
-    };
-
-    it.each<[string, Entry, RawEventData[], number]>([
-      ["the run without a start time, from another source", { title: "Birthday Trail", hares: "Noodle", location: "Memorial Park" }, [], 1],
-      ["the run half an hour off under another title, from another source", { title: "Noodle turns 40", location: "Memorial Park", startTime: "13:30" }, [], 1],
-      ["the run's entry replaced by a new one", { title: "Birthday Trail", hares: "Stick", location: "Cole Park", startTime: "13:00" }, [social], 1],
-      ["the usual run's entry", { title: "Third Saturday Hash", startTime: "09:00" }, [run, social], 0],
-    ])("adds no third event for %s", async (_label, added, listed, updates) => {
-      expect((await addToDay(added, listed)).created).toBe(0);
-      expect(updatesTo("evt_stored")).toHaveLength(updates);
-      expect(updatesTo("evt_social")).toEqual([]);
-    });
-
-    it("adds a third event for another run", async () => {
-      expect((await addToDay({ title: "Red Dress Run", hares: "Granny", location: "New Bohemia", startTime: "10:00" }, [run, social])).created).toBe(1);
-      expect(updatesTo("evt_stored")).toEqual([]);
-    });
+    stage(run);
+    mockEventFindMany.mockImplementation((async () => [storedEvent("evt_stored", run), storedEvent("evt_social", social)]) as never);
+    const result = await processRawEvents("src_cal", [posted({ ...added, sourceUrl: ADDED })]);
+    expect(result.created).toBe(1);
+    expect([...updatesTo("evt_stored"), ...updatesTo("evt_social")]).toEqual([]);
   });
 
   it("still splits off a run from one that has a note without details beside it", async () => {

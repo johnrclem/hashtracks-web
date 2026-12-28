@@ -2106,17 +2106,6 @@ function otherRunsOn(existing: EventRow, event: RawEventData, kennelData: TitleK
 }
 
 /**
- * The day's run when all its other events are entries without details that stand apart from it
- * by name. A row that fits none of them is then matched as if the run were the day's only event.
- */
-function runBesideBareEntries(events: EventRow[], kennelData: TitleKennelData): EventRow | null {
-  const runs = events.filter((e) => namesRun(storedRun(e)));
-  if (runs.length !== 1 || events.some((e) => e.isSeriesParent || e.parentEventId)) return null;
-  const run = storedRun(runs[0]);
-  return events.every((e) => e === runs[0] || areSeparateByName(storedRun(e), run, kennelData)) ? runs[0] : null;
-}
-
-/**
  * Whether `existing` already carries this entry from an earlier scrape. An
  * edited entry then updates its event in place: split off, it would leave its
  * old details behind as a second card.
@@ -2352,9 +2341,10 @@ async function findCanonicalMatch(
   let linkOnly = false;
   /** The day's only event when it belongs to another run this source lists. */
   let otherRunsEvent: EventRow | null = null;
-  /** Match the row to the one event it could be about, or find that it is about another run. */
-  const matchRunsEvent = async (sole: EventRow) => {
-    if (ctx.batchMatchedEvents.get(batchKey)?.has(sole.id)) {
+  if (sameDayEvents.length === 1) {
+    const sole = sameDayEvents[0];
+    const alreadyMatchedInBatch = ctx.batchMatchedEvents.get(batchKey)?.has(sole.id) ?? false;
+    if (alreadyMatchedInBatch) {
       // Same-batch duplicate: treat as update (not double-header) when the incoming
       // event shares a startTime or runNumber with the existing one — this catches
       // overlapping past/future table entries from adapters like hashnyc.com.
@@ -2382,9 +2372,6 @@ async function findCanonicalMatch(
       }
     }
     if (existingEvent) path = "same-day";
-  };
-  if (sameDayEvents.length === 1) {
-    await matchRunsEvent(sameDayEvents[0]);
   } else if (sameDayEvents.length > 1) {
     // #2157 — a hareline sheet can legitimately emit two runs on one date
     // (Munich #938 + #939 both on 2026-06-20), so EVERY row shares this source's
@@ -2435,8 +2422,6 @@ async function findCanonicalMatch(
       existingEvent = urlMatches[0];
       path = "same-day-url-fallback";
     }
-    const run = existingEvent || event.seriesId ? null : runBesideBareEntries(sameDayEvents, kennelData);
-    if (run && !hasConflictingRunNumber(run, event)) await matchRunsEvent(run);
   }
 
   // #2233 — cross-source same-day reconciliation. The WA Hash Google Calendar

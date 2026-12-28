@@ -96,9 +96,11 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
 - **Two entries on one day get two events only when they clearly differ; "unsure" means one.** With details on
   both, `areSeparateRuns` compares name, hares, venue and time. When one has no number, hare or venue, the names
   must share no word of their own and the starts be over two hours apart (`areSeparateByName`, #4095), so a "Happy
-  Hour" at the same time as a run shares its event. An entry stays with the event it was folded into, even after
-  the rule changes (`holdsEntry`). To split a stored pair, take the entry's RawEvents off the event in a migration
-  (`eventId` NULL, `processed` false); the next scrape that lists it makes its event.
+  Hour" at the same time as a run shares its event. On a day that has two events, a further row that matches
+  neither by page, number, time or title gets a third: guessing there can write over a run.
+- **To split entries that already share an event, use a migration.** An entry stays with the event it was folded
+  into, even after the rule changes (`holdsEntry`). Take the entry's RawEvents off the event (`eventId` NULL,
+  `processed` false); the next scrape that lists it makes its event.
 - **A run the source marks cancelled is cancelled even when it was the only one listed.** The adapter
   reports it in `ScrapeResult.cancelledRuns`; reconcile lifts the guard for that run alone, and on an
   empty scrape looks at nothing else (`findCancelledRuns` in `src/pipeline/cancelled-runs.ts`). The run
