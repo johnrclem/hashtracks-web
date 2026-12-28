@@ -126,18 +126,18 @@ async function ledgerNotScored(now: Date): Promise<string | null> {
 }
 
 /** The dated checks that read the ledger's scoring; they wait for {@link ledgerNotScored}. */
-const LEDGER_CHECKS = new Set<string>(["cp2_horizon_180", "cp3_cohorts"]);
+const LEDGER_CHECKS = new Set<string>(["horizon_180", "post_gate_cohorts"]);
 
 /** The automated dated checks; a `DATED_CHECKS` id without an entry here fails to compile. */
 const DATED_CHECK_RUNNERS: Record<AutomatedCheckId, (values: Promise<Values>) => Promise<CheckOutcome>> = {
-  cp1_sitemap_read: async (values) => {
+  sitemap_read: async (values) => {
     const v = (await values).o1_sitemap_read;
     const detail = v?.display ?? v?.note ?? "not available";
     if (v?.value == null) return { status: "not available", detail };
     return { status: v.value === 1 ? "passed" : "failed", detail };
   },
-  cp2_horizon_180: horizon180Check,
-  cp3_cohorts: postGateCohortCheck,
+  horizon_180: horizon180Check,
+  post_gate_cohorts: postGateCohortCheck,
 };
 
 /**

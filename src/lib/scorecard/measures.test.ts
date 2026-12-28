@@ -4,12 +4,13 @@ vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import { prisma } from "@/lib/db";
 import type { GhIssue, GhPull, OpsGithub } from "@/lib/ops-github";
-import type { SitemapStatus } from "@/lib/gsc/client";
+import type { Gsc, SitemapStatus } from "@/lib/gsc/client";
 
 import { isAgentOrWorkstreamPr } from "@/lib/ops-github";
 
 import { DISPLAY_EVENT_WHERE, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
 
+import { MEASURES } from "./config";
 import { DARK_KENNELS_2026_11, type DarkKennel } from "./dark-kennels-2026-11";
 
 import {
@@ -19,9 +20,11 @@ import {
   darkKennelMeasures,
   darkKennelValues,
   githubMeasures,
+  gscMeasures,
   horizon180Check,
   MANUAL_MEASURES,
   postGateCohortCheck,
+  sentryMeasures,
   sqlMeasures,
   median,
   sitemapReadValue,
@@ -100,6 +103,27 @@ describe("githubMeasures", () => {
     // Completed closes this week: #1 open 490 h, #2 open 480 h → median 485 h.
     expect(v.o11_defect_filed_to_fixed_median_h).toEqual({ value: 485, display: "485 h (20.2 d, n=2)" });
     expect(v.o10_ruleset_on).toEqual({ value: 3, display: "on (3 rules)" });
+  });
+
+  it("marks a week's defect counts as lower bounds when the read was cut off", async () => {
+    // Older closes commented on this week fill the read, so some of this week's may be missing.
+    const read = [issue(1, { closedAt: ago(10), stateReason: "completed" }), ...Array.from({ length: 999 }, (_, i) => issue(i + 2, { closedAt: ago(300), stateReason: "completed" }))];
+    const github = {
+      listIssues: vi.fn(async (q: { labels: string; state: string }) => (q.labels === "lane:defect" && q.state !== "open" ? read : [])),
+      listOpenPulls: vi.fn(async () => []),
+      branchRuleCount: vi.fn(async () => 1),
+      issueClosers: vi.fn(async () => [{ number: 1, actor: "hashtracks-agent[bot]", pull: null }]),
+      pullsUpdatedSince: vi.fn(async () => []),
+    } as unknown as OpsGithub;
+    const cut = "only the last 1000 updated defects read";
+    const flow = await githubMeasures(github, NOW);
+    expect(flow.o3_defects_closed_week).toEqual({ value: 1, note: `1 closed in all; ${cut}`, partial: true });
+    expect(flow.o3_defects_opened_week).toEqual({ value: 0, note: cut, partial: true });
+    expect((await autonomyMeasures(github, NOW)).o11_autonomous_closes_week).toMatchObject({ value: 1, note: cut, partial: true });
+
+    // None of this week's closes in the read: 0 is a lower bound too.
+    read[0] = issue(1, { closedAt: ago(300), stateReason: "completed" });
+    expect((await autonomyMeasures(github, NOW)).o11_autonomous_closes_week).toMatchObject({ value: 0, partial: true });
   });
 
   it("reports every GitHub measure as not available without a credential", async () => {
@@ -190,18 +214,25 @@ describe("median", () => {
   });
 });
 
-describe("breakToCleared (O11)", () => {
-  it("rounds median and p90 and notes alerts still open", () => {
-    expect(breakToCleared({ median: 48.163, p90: 248.24, resolved: BigInt(24), open: BigInt(2) })).toEqual({
+describe("breakToCleared", () => {
+  it("rounds each median and p90, and counts open alerts only in the row that includes them", () => {
+    expect(breakToCleared({ median: 48.163, p90: 248.24, openMedian: 119.96, resolved: BigInt(24), open: BigInt(2) })).toEqual({
       o11_break_cleared_median_h: { value: 48.2, note: "n=24 resolved; 2 still open, not counted" },
       o11_break_cleared_p90_h: { value: 248.2, note: "n=24 resolved; 2 still open, not counted" },
+      o11_break_cleared_open_median_h: { value: 120, note: "n=26, 2 still open" },
     });
   });
 
-  it("is not available, never 0, when nothing resolved", () => {
-    const v = breakToCleared({ median: null, p90: null, resolved: BigInt(0), open: BigInt(3) });
+  it("is not available, never 0, when nothing resolved, while open alerts still count at their age", () => {
+    const v = breakToCleared({ median: null, p90: null, openMedian: 90, resolved: BigInt(0), open: BigInt(3) });
     expect(v.o11_break_cleared_median_h.value).toBeNull();
     expect(v.o11_break_cleared_p90_h.value).toBeNull();
+    expect(v.o11_break_cleared_open_median_h).toEqual({ value: 90, note: "n=3, 3 still open" });
+  });
+
+  it("is not available when no alert was created in the window", () => {
+    const none = breakToCleared({ median: null, p90: null, openMedian: null, resolved: BigInt(0), open: BigInt(0) });
+    expect(Object.values(none).map((m) => m.value)).toEqual([null, null, null]);
   });
 });
 
@@ -260,7 +291,8 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
     vi.unstubAllEnvs();
 
     // 4 completed closes this week; the bot's (#10) and a merged audit-fix/ PR's (#11) count.
-    expect(v.o11_autonomous_close_share).toEqual({ value: 50, display: "50% (2/4)", note: "autonomous: 2 (#10, #11)" });
+    expect(v.o11_autonomous_closes_week).toEqual({ value: 2, display: "2 (#10, #11)" });
+    expect(v.o11_autonomous_close_share).toEqual({ value: 50, display: "50% (2/4)" });
     expect(v.o11_owner_approvals_week.value).toBe(3);
     expect(v.o11_owner_relabels_week).toEqual({ value: 1, display: "1 (#3151)" });
     expect(v.o11_agent_pr_latency_h).toMatchObject({ value: 100, display: "100 h (n=1)", note: "#2974 100 h" });
@@ -275,6 +307,8 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
       pullsUpdatedSince: vi.fn(async () => []),
     } as Partial<OpsGithub>);
     const v = await autonomyMeasures(github, NOW);
+    // No closes at all is 0 for the "at least" row, but gives the share no denominator.
+    expect(v.o11_autonomous_closes_week.value).toBe(0);
     expect(v.o11_autonomous_close_share.value).toBeNull();
     expect(v.o11_owner_relabels_week.value).toBeNull();
     expect(v.o11_agent_pr_latency_h.value).toBeNull();
@@ -285,6 +319,7 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
   it("isolates a failed read to its own rows", async () => {
     const github = fakeGithub({ issueClosers: vi.fn(async () => Promise.reject(new Error("GraphQL down"))) } as Partial<OpsGithub>);
     const v = await autonomyMeasures(github, NOW);
+    expect(v.o11_autonomous_closes_week).toMatchObject({ value: null, note: "failed: GraphQL down" });
     expect(v.o11_autonomous_close_share).toMatchObject({ value: null, note: "failed: GraphQL down" });
     expect(v.o11_ops_alarms_week.value).toBe(1);
     expect(v.o11_owner_approvals_week.value).toBe(3);
@@ -293,16 +328,58 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
   it("reports every row as not available without a credential", async () => {
     const v = await autonomyMeasures(null, NOW);
     expect(Object.values(v).every((m) => m.value === null)).toBe(true);
-    expect(Object.keys(v)).toHaveLength(6);
+    expect(Object.keys(v)).toHaveLength(7);
+  });
+});
+
+describe("gscMeasures", () => {
+  it("fills every Search Console row", async () => {
+    const client = {
+      listSitemaps: vi.fn(async () => []),
+      searchTotals: vi.fn(async () => ({ impressions: 1200, clicks: 34 })),
+      inspect: vi.fn(async (url: string) => ({ url, verdict: "PASS", coverageState: "Submitted and indexed" })),
+    } as unknown as Gsc;
+    const hubs = vi.fn(async () => new Response("<urlset><url><loc>https://www.hashtracks.xyz/kennels/region/boston-ma</loc></url></urlset>"));
+    const v = await gscMeasures({ client }, NOW, hubs as unknown as typeof fetch);
+    expect(v).toMatchObject({
+      o1_sitemap_read: { value: 0, display: "no sitemap submitted" },
+      o1_impressions_28d: { value: 1200, note: "34 clicks" },
+      o1_hubs_indexed: { value: 1, display: "1 of 1" },
+    });
+  });
+});
+
+describe("sentryMeasures", () => {
+  it("fills both Sentry rows from the event counts", async () => {
+    vi.stubEnv("SENTRY_READ_TOKEN", "t");
+    vi.stubEnv("SENTRY_ORG", "org");
+    const counts = vi.fn(async (url: string) =>
+      new Response(JSON.stringify({ data: [{ "count()": new URL(url).searchParams.get("dataset") === "errors" ? 7 : 3 }] })),
+    );
+    const v = await sentryMeasures(counts as unknown as typeof fetch);
+    vi.unstubAllEnvs();
+    expect(v).toEqual({ o10_sentry_n1_week: { value: 3 }, o10_sentry_other_week: { value: 7 } });
   });
 });
 
 describe("MANUAL_MEASURES", () => {
   it("leaves the rows the server can't see empty and says who fills them in", () => {
-    for (const id of ["o11_productive_runs", "o11_owner_touches_avoidable", "o11_owner_latency_alarms_week", "o11_real_alerts_no_session", "o11_owner_prod_commands_week", "o10_scrape_db_queries_median"]) {
+    for (const id of ["o11_productive_runs", "o11_owner_touches_avoidable", "r1_upcoming_fault_fixed_median_h", "r3_failing_7d_no_issue", "r6_outreach_visits_week", "o10_scrape_db_queries_median"]) {
       expect(MANUAL_MEASURES[id]).toMatchObject({ value: null });
       expect(MANUAL_MEASURES[id].note).toMatch(/^filled in by the digest or checkpoint review: /);
     }
+  });
+
+  it("every row in the round is filled by one source: the server's or the review", async () => {
+    vi.stubEnv("SENTRY_READ_TOKEN", "");
+    const answer404 = vi.fn(async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+    const parts = await Promise.all([
+      sqlMeasures(undefined), darkKennelMeasures(), githubMeasures(null, NOW), autonomyMeasures(null, NOW),
+      coverageMeasures(null, NOW), soft404Measure(answer404), gscMeasures({ client: null }, NOW), sentryMeasures(answer404),
+    ]);
+    vi.unstubAllEnvs();
+    const filled = new Set([MANUAL_MEASURES, ...parts].flatMap((p) => Object.keys(p)));
+    expect(MEASURES.map((m) => m.id).filter((id) => !filled.has(id))).toEqual([]);
   });
 });
 
@@ -319,7 +396,7 @@ describe("sqlMeasures (O6 paused, O11 break → cleared)", () => {
       .mockResolvedValueOnce([{ n: BigInt(0) }]) // far-future rows
       .mockResolvedValueOnce([{ n: BigInt(313) }]) // kennels with a real run
       .mockResolvedValueOnce([{ median: 50, n: BigInt(12) }]) // finding → filed
-      .mockResolvedValueOnce([{ median: 48.163, p90: 248.24, resolved: BigInt(24), open: BigInt(0) }]); // break → cleared
+      .mockResolvedValueOnce([{ median: 48.163, p90: 248.24, openMedian: 48.163, resolved: BigInt(24), open: BigInt(0) }]); // break → cleared
     db.event = { count: vi.fn(async () => 0) };
 
     const v = await sqlMeasures("owner@example.com");
@@ -327,6 +404,7 @@ describe("sqlMeasures (O6 paused, O11 break → cleared)", () => {
     expect(v.o6_paused_sources).toEqual({ value: 7, note: "disabled with config.pausedReason, not replaced" });
     expect(v.o11_break_cleared_median_h).toEqual({ value: 48.2, note: "n=24 resolved" });
     expect(v.o11_break_cleared_p90_h.value).toBe(248.2);
+    expect(v.o11_break_cleared_open_median_h).toEqual({ value: 48.2, note: "n=24, 0 still open" });
     expect(v).not.toHaveProperty("o5_watchdog_not_ok");
   });
 });
