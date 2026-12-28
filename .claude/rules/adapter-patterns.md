@@ -22,7 +22,7 @@ All adapters implement `SourceAdapter` from `src/adapters/types.ts`. The `fetch(
 - **iCal** (`ICAL_FEED`): Standard .ics feeds via `node-ical`.
 - **Meetup** (`MEETUP`): Public REST API. Auto-detects `groupUrlname`. A group that repeats a run's post and then posts later runs separately (Paris H3) leaves unedited copies on every date; `meetup/series-copies.ts` drops them beside the real run, and keeps one without the old run number and hares on a date nobody has posted yet.
 - **Hash Rego** (`HASHREGO`): hashrego.com scraping with multi-day event splitting.
-- **Static Schedule** (`STATIC_SCHEDULE`): RRULE-based event generation. No external fetch.
+- **Static Schedule** (`STATIC_SCHEDULE`): RRULE-based event generation. No external fetch. `X-SKIP-NTH=1` on a WEEKLY rule leaves out that weekday's first occurrence of each month (W3H3); the ScheduleRule row takes the same string.
 
 ## Required Conventions
 - **Dates:** Store as UTC noon (`new Date(Date.UTC(year, month-1, day, 12, 0, 0))`) to avoid DST issues

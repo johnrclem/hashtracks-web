@@ -179,7 +179,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 
 ### Honolulu, HI (3)
 - **Aloha H3 Google Calendar** -> GOOGLE_CALENDAR -> ah3-hi, h5-hi, phh-hi, fool-moon-h3
-- **Honolulu H5 Google Calendar** -> GOOGLE_CALENDAR -> h5-hi
+- **Honolulu H5 Google Calendar** -> GOOGLE_CALENDAR -> h5-hi, fool-moon-h3, phh-hi, ah3-hi
 - **Aloha H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> ah3-hi
 
 ### Houston, TX (4)
@@ -938,7 +938,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Chiang Mai CH3 Hareline** -> HTML_SCRAPER -> ch3-cm
 - **Chiang Mai CSH3 Hareline** -> HTML_SCRAPER -> csh3
 - **Chiang Mai CBH3 Hareline** -> HTML_SCRAPER -> cbh3-cm
-- **Chiang Mai Hash Google Calendar** -> GOOGLE_CALENDAR -> ch4-cm, cgh3, cdh3-cm, cfmh3-cm
+- **Chiang Mai Hash Google Calendar** -> GOOGLE_CALENDAR -> ch4-cm, cgh3, cdh3-cm, cfmh3-cm, csh3, ch3-cm
 - **Chiang Mai Hash Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> ch3-cm, ch4-cm, csh3, cbh3-cm
 
 ### Chiang Rai (1)
