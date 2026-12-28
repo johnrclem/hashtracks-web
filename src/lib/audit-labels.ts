@@ -56,6 +56,27 @@ export const SOURCE_GAP_RULE_SLUGS: readonly string[] = [
  */
 export const DECISION_RULE_SLUGS: readonly string[] = ["schema-gap"];
 
+/**
+ * Rule slugs for "the kennel page lacks facts the kennel states". They go on one shared list issue
+ * (`src/pipeline/audit-profile-list.ts`), not an issue per kennel. The deep-dive prompt asks for the
+ * first; the rest are synonyms earlier runs used. A profile value that is wrong isn't one of these.
+ */
+export const PROFILE_FACT_RULE_SLUGS: readonly string[] = [
+  "profile-bundle",
+  "profile-incomplete",
+  "kennel-profile-bundle",
+  "kennel-profile-incomplete",
+  "kennel-profile-gaps",
+];
+
+/** Marks the shared list issue of missing profile facts. */
+export const PROFILE_LIST_LABEL = "profile-list";
+
+/** True when a finding's rule puts it on the shared list of profile facts. */
+export function isProfileFactRule(ruleSlug: string): boolean {
+  return PROFILE_FACT_RULE_SLUGS.includes(ruleSlug);
+}
+
 /** True when a finding's rule routes it to the onboarding automation. */
 export function isSourceGapRule(ruleSlug: string): boolean {
   return SOURCE_GAP_RULE_SLUGS.includes(ruleSlug);

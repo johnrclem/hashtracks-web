@@ -105,7 +105,10 @@ Write the review in the session, short:
    it is still the right one.
 3. **Not-yet rows** that won't make their next checkpoint at this week's pace.
 4. **Dated checks:** pass, fail, or what you read by hand.
-5. **Re-prioritisation:** what to cut, reorder or add, within the PR caps and three sessions at
+5. **The two counted kinds** (R1): the note on "Labelled details left in the description" names the
+   largest sources. Compare it with last week's issue and look into any source whose number jumped:
+   a reader may have broken. If a `profile-list` issue is open, say how many kennels wait on it.
+6. **Re-prioritisation:** what to cut, reorder or add, within the PR caps and three sessions at
    once. Never propose raising a cap; propose cutting from the bottom of the
    priority order instead. If a target is wrong (not the work), say so and propose the new target
    as a change to `src/lib/scorecard/config.ts`.

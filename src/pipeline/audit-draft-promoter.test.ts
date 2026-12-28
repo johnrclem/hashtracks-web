@@ -10,6 +10,8 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 vi.mock("@/pipeline/audit-filer", () => ({ fileAuditFinding: vi.fn() }));
+const mockAddToList = vi.hoisted(() => vi.fn());
+vi.mock("@/pipeline/audit-profile-list", () => ({ createProfileList: () => ({ add: mockAddToList }) }));
 
 // In-memory stand-in for Postgres advisory locks: one holder per key at a time,
 // released on COMMIT, ROLLBACK or disconnect, as a transaction-level lock is.
@@ -121,6 +123,26 @@ describe("promoteAuditDrafts", () => {
     expect(labels).not.toContain("alert");
     expect(labels.filter((l: string) => l.startsWith("lane:"))).toEqual([lane]);
     expect(labels.includes("onboarding-candidate")).toBe(alias);
+  });
+
+  it.each(["profile-bundle", "profile-incomplete", "kennel-profile-gaps"])("puts a %s draft on the shared profile list, not an issue of its own", async (ruleSlug) => {
+    mockFindMany.mockResolvedValue([draft({ ruleSlug, stream: "CHROME_KENNEL" })] as never);
+    mockAddToList.mockResolvedValue({ action: "created", issueNumber: 4200, htmlUrl: "https://x/4200" });
+    const summary = await promoteAuditDrafts();
+    expect(summary.filed).toBe(1);
+    expect(mockFile).not.toHaveBeenCalled();
+    expect(mockAddToList).toHaveBeenCalledWith(expect.objectContaining({ kennelCode: "nych3", bodyMarkdown: "body" }));
+    expectMarkedWith({ status: "FILED", issueNumber: 4200 });
+  });
+
+  it.each([
+    ["a wrong profile value", { ruleSlug: "founded-year-wrong" }],
+    ["a profile question for the owner", { ruleSlug: "profile-bundle", labels: ["lane:decision"] }],
+  ])("files %s as its own issue", async (_what, overrides) => {
+    mockFindMany.mockResolvedValue([draft(overrides)] as never);
+    await promoteAuditDrafts();
+    expect(mockAddToList).not.toHaveBeenCalled();
+    expect(mockFile).toHaveBeenCalledTimes(1);
   });
 
   it("marks a recurred outcome RECURRED with the filer tier", async () => {

@@ -148,6 +148,9 @@ class FakeGithub implements OpsGithub {
       .filter((i) => i.labels.includes(labels) && (state === "all" || (state === "open") === i.open))
       .map((i) => ({ ...i, createdAt: T0, closedAt: null, stateReason: null, pull: null }));
   }
+  async getIssue(): Promise<GhIssue> {
+    throw new Error("not used here");
+  }
   async listOpenPulls() {
     return [];
   }
