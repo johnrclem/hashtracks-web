@@ -8286,6 +8286,15 @@ describe("GoogleCalendarAdapter — proseHarePatterns (#3571 CFMH3)", () => {
     expect(hares("Lower hares again\nHares: Horne")).toBe("Horne");
     expect(hares("Lower hares again", "Full Moon H3 - Horne", { ...config, titleHarePattern: "- (.+)$" })).toBe("Horne");
   });
+
+  it("Chicagoland: a call for hares names nobody (C2B3H4's open dates)", () => {
+    const seeded = SOURCES.find((s) => s.name === "Chicagoland Hash Calendar")!.config as object;
+    const call = "Details to come.\n\nInterested in haring a future ballbuster/running? Join our online community!";
+    expect(hares(call, "C2B3H4 - HARE NEEDED", seeded)).toBeUndefined();
+    expect(hares("Looking to hare a moon?", "Full Moon H3", seeded)).toBeUndefined();
+    expect(hares("If you want to hare, tell us", "Full Moon H3", seeded)).toBeUndefined();
+    expect(hares("Bert and Meat hare a moon", "Full Moon H3", seeded)).toBe("Bert and Meat");
+  });
 });
 
 describe("GoogleCalendarAdapter — descriptionKennelPatterns (#3573 FCMH3)", () => {
