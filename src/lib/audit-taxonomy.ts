@@ -93,7 +93,8 @@ export const PATTERN_SLUGS: readonly string[] = [
 
 /** Every name an audit agent may submit. */
 export const AGENT_RULE_SLUGS: readonly string[] = [
-  ...PATTERN_SLUGS,
+  ...FIELD_FAULT_SLUGS,
+  ...Object.keys(RUN_FAULTS),
   ...Object.keys(KENNEL_FAULTS),
   ...PROFILE_FACT_RULE_SLUGS,
   ...SOURCE_GAP_RULE_SLUGS,
