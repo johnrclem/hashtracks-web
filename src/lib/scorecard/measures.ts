@@ -374,6 +374,16 @@ const GITHUB_IDS = [
 
 const issuesOnly = (rows: GhIssue[]) => rows.filter((i) => !i.pull);
 
+/** Defects read for a week's counts: room for a bundle week, when sessions label and comment on hundreds. */
+const DEFECT_READ_LIMIT = 1000;
+
+/** `v` as a lower bound when `read` hit the limit: `since` goes by last update, so older closes can crowd out this week's. */
+function lowerBoundIfCut(read: GhIssue[], v: MeasureValue): MeasureValue {
+  if (read.length < DEFECT_READ_LIMIT) return v;
+  const cut = `only the last ${DEFECT_READ_LIMIT} updated defects read`;
+  return { ...v, note: v.note ? `${v.note}; ${cut}` : cut, partial: true };
+}
+
 /** A percentage measure shown with its fraction, or "not available" with `empty` when there's no denominator. */
 function share(n: number, of: number, empty: string): MeasureValue {
   if (!of) return na(empty);
@@ -388,8 +398,7 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
     const since14 = new Date(now.getTime() - 14 * DAY_MS);
     const [defectsTouched, open, pulls, handoffs, fixerClosed, implClosed, rules] = await Promise.all([
       // Every lane:defect issue updated this week: it holds both this week's opens and its closes.
-      // The limit leaves room for a bundle week, when sessions label and comment on hundreds.
-      github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: 1000 }),
+      github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: DEFECT_READ_LIMIT }),
       github.listIssues({ labels: LANE_LABELS.defect, state: "open", limit: 1000 }),
       github.listOpenPulls(),
       github.listIssues({ labels: "onboarding-handoff", state: "all", sort: "created", limit: 50 }),
@@ -420,8 +429,8 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
     const fixHours = median(completed.map((i) => ((i.closedAt as Date).getTime() - i.createdAt.getTime()) / HOUR_MS));
 
     return {
-      o3_defects_closed_week: { value: completed.length, note: `${closedThisWeek.length} closed in all` },
-      o3_defects_opened_week: { value: defects.filter((i) => i.createdAt >= since).length },
+      o3_defects_closed_week: lowerBoundIfCut(defectsTouched, { value: completed.length, note: `${closedThisWeek.length} closed in all` }),
+      o3_defects_opened_week: lowerBoundIfCut(defectsTouched, { value: defects.filter((i) => i.createdAt >= since).length }),
       o3_open_defects: { value: issuesOnly(open).length },
       o3_not_planned_share: share(notPlanned, closedThisWeek.length, "no lane:defect closes in 7 days"),
       o4_oldest_waiting_h: { value: oldestHours, display: oldest ? `${oldestHours} h (#${oldest.number})` : "none waiting" },
@@ -442,12 +451,11 @@ export async function githubMeasures(github: OpsGithub | null, now: Date): Promi
 
 /** lane:defect issues closed as completed in 7 days by the agent bot or by a merged `audit-fix/` PR: count and share. */
 async function autonomousCloses(github: OpsGithub, since: Date): Promise<Values> {
-  const closed = issuesOnly(
-    await github.listIssues({ labels: LANE_LABELS.defect, state: "closed", sort: "updated", since, limit: 500 }),
-  ).filter((i) => i.closedAt && i.closedAt >= since && i.stateReason === "completed");
+  const read = await github.listIssues({ labels: LANE_LABELS.defect, state: "closed", sort: "updated", since, limit: DEFECT_READ_LIMIT });
+  const closed = issuesOnly(read).filter((i) => i.closedAt && i.closedAt >= since && i.stateReason === "completed");
   const none = "no lane:defect closed as completed in 7 days";
   if (closed.length === 0) {
-    return { o11_autonomous_closes_week: { value: 0, note: none }, o11_autonomous_close_share: na(none) };
+    return { o11_autonomous_closes_week: lowerBoundIfCut(read, { value: 0, note: none }), o11_autonomous_close_share: na(none) };
   }
   const closers = await github.issueClosers(closed.map((i) => i.number));
   const bot = agentBotLogin();
@@ -455,7 +463,7 @@ async function autonomousCloses(github: OpsGithub, since: Date): Promise<Values>
     (c) => c.actor === bot || (c.pull?.merged === true && c.pull.headRef.startsWith(AUDIT_FIX_BRANCH_PREFIX)),
   );
   return {
-    o11_autonomous_closes_week: { value: autonomous.length, display: numberList(autonomous) },
+    o11_autonomous_closes_week: lowerBoundIfCut(read, { value: autonomous.length, display: numberList(autonomous) }),
     o11_autonomous_close_share: share(autonomous.length, closed.length, none),
   };
 }
@@ -719,7 +727,7 @@ export const MANUAL_MEASURES: Values = {
   ),
   o11_owner_touches_avoidable: byReview("sort the week's owner-approved labels (the approvals row) into keep and avoidable"),
   r1_upcoming_fault_fixed_median_h: byReview(
-    "of the week's closed defects, those about a wrong date, time or place on an upcoming run, or a missing one: median hours from filed to closed",
+    "of the week's defects closed as completed, those about a wrong date, time or place on an upcoming run, or a missing one: median hours from filed to closed",
   ),
   r3_failing_7d_no_issue: byReview("enabled FAILING sources whose last success is over 7 days old and that no open issue names"),
   r6_outreach_visits_week: byReview("PostHog visits with the outreach kit's UTM tags (docs/growth/outreach-kit.md), internal traffic left out"),

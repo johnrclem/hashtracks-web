@@ -4,7 +4,7 @@ vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import { prisma } from "@/lib/db";
 import type { GhIssue, GhPull, OpsGithub } from "@/lib/ops-github";
-import type { SitemapStatus } from "@/lib/gsc/client";
+import type { Gsc, SitemapStatus } from "@/lib/gsc/client";
 
 import { isAgentOrWorkstreamPr } from "@/lib/ops-github";
 
@@ -103,6 +103,27 @@ describe("githubMeasures", () => {
     // Completed closes this week: #1 open 490 h, #2 open 480 h → median 485 h.
     expect(v.o11_defect_filed_to_fixed_median_h).toEqual({ value: 485, display: "485 h (20.2 d, n=2)" });
     expect(v.o10_ruleset_on).toEqual({ value: 3, display: "on (3 rules)" });
+  });
+
+  it("marks a week's defect counts as lower bounds when the read was cut off", async () => {
+    // Older closes commented on this week fill the read, so some of this week's may be missing.
+    const read = [issue(1, { closedAt: ago(10), stateReason: "completed" }), ...Array.from({ length: 999 }, (_, i) => issue(i + 2, { closedAt: ago(300), stateReason: "completed" }))];
+    const github = {
+      listIssues: vi.fn(async (q: { labels: string; state: string }) => (q.labels === "lane:defect" && q.state !== "open" ? read : [])),
+      listOpenPulls: vi.fn(async () => []),
+      branchRuleCount: vi.fn(async () => 1),
+      issueClosers: vi.fn(async () => [{ number: 1, actor: "hashtracks-agent[bot]", pull: null }]),
+      pullsUpdatedSince: vi.fn(async () => []),
+    } as unknown as OpsGithub;
+    const cut = "only the last 1000 updated defects read";
+    const flow = await githubMeasures(github, NOW);
+    expect(flow.o3_defects_closed_week).toEqual({ value: 1, note: `1 closed in all; ${cut}`, partial: true });
+    expect(flow.o3_defects_opened_week).toEqual({ value: 0, note: cut, partial: true });
+    expect((await autonomyMeasures(github, NOW)).o11_autonomous_closes_week).toMatchObject({ value: 1, note: cut, partial: true });
+
+    // None of this week's closes in the read: 0 is a lower bound too.
+    read[0] = issue(1, { closedAt: ago(300), stateReason: "completed" });
+    expect((await autonomyMeasures(github, NOW)).o11_autonomous_closes_week).toMatchObject({ value: 0, partial: true });
   });
 
   it("reports every GitHub measure as not available without a credential", async () => {
@@ -308,6 +329,36 @@ describe("autonomyMeasures (O11, O5 guardrail)", () => {
     const v = await autonomyMeasures(null, NOW);
     expect(Object.values(v).every((m) => m.value === null)).toBe(true);
     expect(Object.keys(v)).toHaveLength(7);
+  });
+});
+
+describe("gscMeasures", () => {
+  it("fills every Search Console row", async () => {
+    const client = {
+      listSitemaps: vi.fn(async () => []),
+      searchTotals: vi.fn(async () => ({ impressions: 1200, clicks: 34 })),
+      inspect: vi.fn(async (url: string) => ({ url, verdict: "PASS", coverageState: "Submitted and indexed" })),
+    } as unknown as Gsc;
+    const hubs = vi.fn(async () => new Response("<urlset><url><loc>https://www.hashtracks.xyz/kennels/region/boston-ma</loc></url></urlset>"));
+    const v = await gscMeasures({ client }, NOW, hubs as unknown as typeof fetch);
+    expect(v).toMatchObject({
+      o1_sitemap_read: { value: 0, display: "no sitemap submitted" },
+      o1_impressions_28d: { value: 1200, note: "34 clicks" },
+      o1_hubs_indexed: { value: 1, display: "1 of 1" },
+    });
+  });
+});
+
+describe("sentryMeasures", () => {
+  it("fills both Sentry rows from the event counts", async () => {
+    vi.stubEnv("SENTRY_READ_TOKEN", "t");
+    vi.stubEnv("SENTRY_ORG", "org");
+    const counts = vi.fn(async (url: string) =>
+      new Response(JSON.stringify({ data: [{ "count()": new URL(url).searchParams.get("dataset") === "errors" ? 7 : 3 }] })),
+    );
+    const v = await sentryMeasures(counts as unknown as typeof fetch);
+    vi.unstubAllEnvs();
+    expect(v).toEqual({ o10_sentry_n1_week: { value: 3 }, o10_sentry_other_week: { value: 7 } });
   });
 });
 

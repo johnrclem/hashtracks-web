@@ -51,10 +51,12 @@ Rows marked **n/a** in the issue have no server source yet. Fill them in where y
   event filter `internal_user` *is not set* in an insight. Admins and any browser opened once with
   `?internal=1` carry that property (PR #3144); the count is only clean for weeks after it shipped.
 - **R6 visits from outreach links:** PostHog pageviews with the outreach kit's UTM tags
-  (`docs/growth/outreach-kit.md` has the query), with the same bot and internal filters.
-- **R1 wrong or missing upcoming run, filed → fixed:** of the `lane:defect` issues closed this week,
-  take those about a wrong date, time or place on a run that was still to come when filed, or a
-  missing one. Report the median hours from filed to closed, and how many there were.
+  (`docs/growth/outreach-kit.md` has the query), with the same bot and internal filters. That query
+  reads the last four weeks and this one: add `AND t0 >= now() - INTERVAL 7 DAY` to its `WHERE`.
+- **R1 wrong or missing upcoming run, filed → fixed:** of the `lane:defect` issues closed as
+  completed this week (not "not planned"), take those about a wrong date, time or place on a run
+  that was still to come when filed, or a missing one. Report the median hours from filed to closed,
+  and how many there were.
 - **R3 sources failing over 7 days with no issue:** enabled sources with `healthStatus` FAILING whose
   last successful scrape is over 7 days old, less those an open issue names.
 - **G reopened within 30 days:** `gh issue list --label lane:defect --state all --search "reopened"`
