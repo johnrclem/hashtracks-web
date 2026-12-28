@@ -75,20 +75,26 @@ export const AUTOMATED_RULE_SLUGS: readonly string[] = [
   "title-time-only",
 ];
 
-const FIELD_FAULT_SLUGS: readonly string[] = Object.keys(FAULT_FIELDS).flatMap((field) =>
-  Object.keys(FAULT_MODES).map((mode) => `${field}-${mode}`),
+const words = (name: string): string => name.replaceAll("-", " ");
+
+/** `hares-not-read` → "hares: not read", for every detail and every way it can be wrong. */
+const FIELD_FAULTS = new Map<string, string>(
+  Object.keys(FAULT_FIELDS).flatMap((field) =>
+    Object.keys(FAULT_MODES).map((mode) => [`${field}-${mode}`, `${words(field)}: ${words(mode)}`] as const),
+  ),
 );
+const FIELD_FAULT_SLUGS: readonly string[] = [...FIELD_FAULTS.keys()];
 
 /**
  * Run faults that always keep an issue of their own. A missing run has no event for the server to
  * date, and a run wrongly shown as cancelled may be this week's: neither can wait on a shared issue.
  */
-const UNGROUPED_RUN_FAULTS: readonly string[] = ["run-missing", "run-cancel-state"];
+const UNGROUPED_RUN_FAULTS: readonly (keyof typeof RUN_FAULTS)[] = ["run-missing", "run-cancel-state"];
 
 /** Names whose findings are grouped across kennels: one issue per name and source type. */
 export const PATTERN_SLUGS: readonly string[] = [
   ...FIELD_FAULT_SLUGS,
-  ...Object.keys(RUN_FAULTS).filter((slug) => !UNGROUPED_RUN_FAULTS.includes(slug)),
+  ...(Object.keys(RUN_FAULTS) as (keyof typeof RUN_FAULTS)[]).filter((slug) => !UNGROUPED_RUN_FAULTS.includes(slug)),
 ];
 
 /** Every name an audit agent may submit. */
@@ -114,17 +120,12 @@ export function isPatternSlug(ruleSlug: string): boolean {
 
 /** "hares-not-read" → "hares not read"; "run-missing" → "run missing". For issue titles. */
 export function describePattern(ruleSlug: string): string {
-  for (const field of Object.keys(FAULT_FIELDS)) {
-    if (ruleSlug.startsWith(`${field}-`) && ruleSlug.slice(field.length + 1) in FAULT_MODES) {
-      return `${field.replaceAll("-", " ")}: ${ruleSlug.slice(field.length + 1).replaceAll("-", " ")}`;
-    }
-  }
-  return ruleSlug.replaceAll("-", " ");
+  return FIELD_FAULTS.get(ruleSlug) ?? words(ruleSlug);
 }
 
-const bullets = (entries: Record<string, string>, code = true): string =>
+const bullets = (entries: Record<string, string>): string =>
   Object.entries(entries)
-    .map(([name, meaning]) => `- ${code ? `\`${name}\`` : name}: ${meaning}`)
+    .map(([name, meaning]) => `- \`${name}\`: ${meaning}`)
     .join("\n");
 
 /** The list as the audit prompts print it. */

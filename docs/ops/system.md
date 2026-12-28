@@ -69,7 +69,7 @@ back to the labels used today (below).
   when a run it lists is today or later (the server adds the `upcoming` label to a defect), when its
   name is `run-missing` or `run-cancel-state`, or a kennel's own (`profile-wrong`, `schedule-wrong`,
   `other`), when the agent asked for
-  `lane:decision`, or when the runs don't come from one source type.
+  `lane:decision`, when it lists no runs, or when the runs don't come from one source type.
   Any other value of the variable is **shadow**: everything is filed as before, and the promoter logs
   `Shadow: draft … would join "Pattern: …"`. The `upcoming` label is set in both modes.
 - **Agents request `lane:decision`, and nothing else,** with `"labels": ["lane:decision"]` on a

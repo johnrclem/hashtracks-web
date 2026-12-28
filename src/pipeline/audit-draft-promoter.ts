@@ -29,6 +29,7 @@ import { loadSuppressions } from "./audit-runner";
 import { buildCanonicalBlock } from "@/lib/audit-canonical";
 import { auditIssueLabels, isProfileFactRule, LANE_LABELS, UPCOMING_LABEL } from "@/lib/audit-labels";
 import type { AuditStream } from "@/lib/audit-stream-meta";
+import { isPatternSlug } from "@/lib/audit-taxonomy";
 import { withAdvisoryXactLock } from "@/lib/advisory-lock";
 
 /**
@@ -270,11 +271,6 @@ async function promoteOneDraft(
   // The server reads from the finding's runs which source they came from and whether one is still
   // to come. An agent can't set either: it may not add labels, and it misjudges dates.
   const isProfileFact = isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0;
-  const context = isProfileFact
-    ? { sourceType: null, upcoming: false }
-    : await readFindingContext(draft.kennelCode, draft.affectedEventIds);
-  const route = patternRouteFor({ ruleSlug: draft.ruleSlug, requestedLabels: draft.labels }, context);
-
   // The lane follows the rule (untracked sources and missing history are
   // coverage), unless the agent asked for the owner's decision.
   const labels = auditIssueLabels({
@@ -283,7 +279,16 @@ async function promoteOneDraft(
     ruleSlug: draft.ruleSlug,
     requestedLabels: draft.labels,
   });
-  if (context.upcoming && labels.includes(LANE_LABELS.defect)) labels.push(UPCOMING_LABEL);
+  const context =
+    isProfileFact || !labels.includes(LANE_LABELS.defect)
+      ? { sourceType: null, upcoming: false }
+      : await readFindingContext(
+          draft.kennelCode,
+          draft.affectedEventIds,
+          isPatternSlug(draft.ruleSlug) && draft.labels.length === 0,
+        );
+  const route = patternRouteFor({ ruleSlug: draft.ruleSlug, requestedLabels: draft.labels }, context);
+  if (context.upcoming) labels.push(UPCOMING_LABEL);
   const finding = {
     stream: draft.stream,
     kennelCode: draft.kennelCode,
@@ -348,7 +353,7 @@ async function promoteOneDraft(
 interface DraftOutcomeFields {
   issueNumber?: number;
   issueUrl?: string;
-  filerTier?: "strict" | "bridging" | "coarse" | "github-search" | "pattern";
+  filerTier?: Extract<FileFindingOutcome, { action: "recurred" }>["tier"];
   errorReason?: string;
 }
 

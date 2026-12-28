@@ -44,28 +44,40 @@ describe("isPatternFilingOn", () => {
 describe("readFindingContext", () => {
   const NOW = new Date("2027-01-10T23:30:00Z");
 
-  it("reads the source type from the runs and counts a run dated today as still to come", async () => {
+  it("reads the source type from the runs", async () => {
     db.rawEvent.findMany.mockResolvedValue(types("GOOGLE_CALENDAR", "GOOGLE_CALENDAR"));
-    db.event.count.mockResolvedValue(1);
-    expect(await readFindingContext("aa", ["e1", "e2"], NOW)).toEqual({ sourceType: "GOOGLE_CALENDAR", upcoming: true });
-    expect(db.event.count.mock.calls[0][0].where).toMatchObject({
-      id: { in: ["e1", "e2"] }, date: { gte: new Date("2027-01-10T00:00:00Z") },
-    });
+    expect(await readFindingContext("aa", ["e1", "e2"], true, NOW)).toEqual({ sourceType: "GOOGLE_CALENDAR", upcoming: false });
     expect(db.sourceKennel.findMany).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["the finding lists no runs", [] as string[], [] as string[]],
-    ["the runs came from two source types", ["e1"], ["GOOGLE_CALENDAR", "HTML_SCRAPER"]],
-  ])("falls back to the kennel's enabled sources when %s", async (_, eventIds, rawTypes) => {
-    db.rawEvent.findMany.mockResolvedValue(types(...rawTypes));
+  it("counts a run dated today as still to come, and then doesn't look up the source type", async () => {
+    db.event.count.mockResolvedValue(1);
+    expect(await readFindingContext("aa", ["e1", "e2"], true, NOW)).toEqual({ sourceType: null, upcoming: true });
+    expect(db.event.count.mock.calls[0][0].where).toEqual({ id: { in: ["e1", "e2"] }, date: { gte: new Date("2027-01-10T00:00:00Z") } });
+    expect(db.rawEvent.findMany).not.toHaveBeenCalled();
+  });
+
+  it("skips the source type for a finding that can't be grouped", async () => {
+    expect(await readFindingContext("aa", ["e1"], false, NOW)).toEqual({ sourceType: null, upcoming: false });
+    expect(db.rawEvent.findMany).not.toHaveBeenCalled();
+    expect(db.sourceKennel.findMany).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the kennel's enabled sources when the runs came from two source types", async () => {
+    db.rawEvent.findMany.mockResolvedValue(types("GOOGLE_CALENDAR", "HTML_SCRAPER"));
     db.sourceKennel.findMany.mockResolvedValue(types("MEETUP"));
-    expect(await readFindingContext("aa", eventIds, NOW)).toEqual({ sourceType: "MEETUP", upcoming: false });
+    expect(await readFindingContext("aa", ["e1"], true, NOW)).toEqual({ sourceType: "MEETUP", upcoming: false });
   });
 
   it("gives no source type for a kennel read from two kinds of source", async () => {
     db.sourceKennel.findMany.mockResolvedValue(types("MEETUP", "STATIC_SCHEDULE"));
-    expect((await readFindingContext("aa", [], NOW)).sourceType).toBeNull();
+    expect((await readFindingContext("aa", ["e1"], true, NOW)).sourceType).toBeNull();
+  });
+
+  it("gives no source type for a finding that lists no runs, so it is never grouped", async () => {
+    db.sourceKennel.findMany.mockResolvedValue(types("MEETUP"));
+    expect(await readFindingContext("aa", [], true, NOW)).toEqual({ sourceType: null, upcoming: false });
+    expect(db.event.count).not.toHaveBeenCalled();
   });
 });
 

@@ -4,8 +4,8 @@
  * A deep dive finds the same fault at kennel after kennel ("hares left in the description" on forty
  * calendars), and an issue each hid that it is one fault with one fix. The kennel's evidence is kept
  * as a comment, so nothing an audit found is dropped. A finding stays an issue of its own when it
- * touches a run still to come, when its name is a kennel's own (`KENNEL_FAULTS`), or when the server
- * can't tell which source type the runs came from.
+ * touches a run still to come, when its name is a kennel's own (`KENNEL_FAULTS`), when it lists no
+ * runs, or when the server can't tell which source type the runs came from.
  *
  * When grouping is first turned on, a kennel with an open issue of its own for the same fault is also
  * added to the pattern issue: re-sort the open issues in the same step.
@@ -16,11 +16,13 @@
 import { LANE_LABELS, PATTERN_LIST_LABEL } from "@/lib/audit-labels";
 import { describePattern, isPatternSlug } from "@/lib/audit-taxonomy";
 import { prisma } from "@/lib/db";
+import { utcMidnightMs } from "@/lib/date";
 import { getValidatedRepo } from "@/lib/github-repo";
 import { opsGithubFromEnv } from "@/lib/ops-github";
 import type { SourceType } from "@/generated/prisma/client";
 
-import { redactFindingInput, type FileFindingInput, type FileFindingOutcome, type FilerActions } from "./audit-filer";
+import type { FileFindingInput, FileFindingOutcome, FilerActions } from "./audit-filer";
+import { commentOnList, isOpenList } from "./audit-profile-list";
 
 /** True when findings are grouped; otherwise the promoter only logs where they would go. */
 export function isPatternFilingOn(): boolean {
@@ -53,36 +55,32 @@ export interface FindingContext {
   upcoming: boolean;
 }
 
-/** Start of the current UTC day: event dates are stored at UTC noon. */
-function utcDayStart(now: Date): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-}
-
 function onlyOne<T>(values: Iterable<T>): T | null {
   const distinct = new Set(values);
   return distinct.size === 1 ? [...distinct][0] : null;
 }
 
 /**
- * Reads the source type and whether a run is still to come from the finding's events. With no events,
- * or events from several source types, falls back to the kennel's enabled sources.
+ * Reads whether a run is still to come from the finding's events and, when `wantSourceType` and none
+ * is, the source type they came from. Events from several source types fall back to the kennel's
+ * enabled sources. A finding that lists no events gets no source type, so it is never grouped: the
+ * server can't tell whether its run is still to come. Event dates are stored at UTC noon.
  */
 export async function readFindingContext(
   kennelCode: string,
   eventIds: readonly string[],
+  wantSourceType: boolean,
   now = new Date(),
 ): Promise<FindingContext> {
   const ids = [...eventIds];
-  const [upcomingCount, rawTypes] = ids.length
-    ? await Promise.all([
-        prisma.event.count({ where: { id: { in: ids }, date: { gte: utcDayStart(now) } } }),
-        prisma.rawEvent.findMany({
-          where: { eventId: { in: ids } },
-          select: { source: { select: { type: true } } },
-          distinct: ["sourceId"],
-        }),
-      ])
-    : [0, []];
+  if (ids.length === 0) return { sourceType: null, upcoming: false };
+  const upcoming = (await prisma.event.count({ where: { id: { in: ids }, date: { gte: new Date(utcMidnightMs(now)) } } })) > 0;
+  if (upcoming || !wantSourceType) return { sourceType: null, upcoming };
+  const rawTypes = await prisma.rawEvent.findMany({
+    where: { eventId: { in: ids } },
+    select: { source: { select: { type: true } } },
+    distinct: ["sourceId"],
+  });
   let sourceType = onlyOne(rawTypes.map((r) => r.source.type));
   if (!sourceType) {
     const linked = await prisma.sourceKennel.findMany({
@@ -91,7 +89,7 @@ export async function readFindingContext(
     });
     sourceType = onlyOne(linked.map((l) => l.source.type));
   }
-  return { sourceType, upcoming: upcomingCount > 0 };
+  return { sourceType, upcoming };
 }
 
 /** The pattern issue a finding belongs on, or null when it keeps an issue of its own. */
@@ -144,8 +142,7 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
     const known = open.get(key);
     if (known === undefined) return null;
     // Read by number: a session may have taken the issue since, and the listing can lag.
-    const { closedAt, labels } = await github.getIssue(known);
-    if (!closedAt && labels.includes(PATTERN_LIST_LABEL)) return known;
+    if (await isOpenList(github, known, PATTERN_LIST_LABEL)) return known;
     open.delete(key);
     return null;
   }
@@ -159,7 +156,6 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
         console.error("[audit-pattern-list] couldn't look for the pattern issue:", err);
         return { action: "error", reason: "github-list-failed" };
       }
-      const htmlUrl = (n: number) => `https://github.com/${getValidatedRepo()}/issues/${n}`;
       if (issue === null) {
         const created = await actions.createIssue({ title: route.title, body: body(route.key), labels: LABELS });
         if (!created) return { action: "error", reason: "create-failed" };
@@ -173,14 +169,11 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
           select: { id: true },
         });
         if (already) {
-          return { action: "recurred", issueNumber: issue, htmlUrl: htmlUrl(issue), recurrenceCount: 1, tier: "pattern" };
+          const htmlUrl = `https://github.com/${getValidatedRepo()}/issues/${issue}`;
+          return { action: "recurred", issueNumber: issue, htmlUrl, recurrenceCount: 1, tier: "pattern" };
         }
       }
-      // Short names repeat (three kennels are MH3), so the code says which kennel this is.
-      const { title, bodyMarkdown } = await redactFindingInput(rawInput);
-      const posted = await actions.postComment(issue, `### ${title} (\`${rawInput.kennelCode}\`)\n\n${bodyMarkdown}`);
-      if (!posted) return { action: "error", reason: "comment-failed-github" };
-      return { action: "created", issueNumber: issue, htmlUrl: htmlUrl(issue) };
+      return commentOnList(actions, issue, rawInput);
     },
   };
 }
