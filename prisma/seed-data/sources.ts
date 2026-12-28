@@ -7278,9 +7278,11 @@ export const SOURCES = [
     // verified active per the malaysiahash.com directory but with zero scrapeable
     // web sources (Facebook/phone-only). Historic-kennel STATIC_SCHEDULE exception
     // applies per feedback_sourceless_kennels memory.
+    // malaysiahash.com is gone (Dec 2026). Its data, with each club's run day, now lives in the
+    // Genealogy of the Hash directory, so Kuching, KK, Ipoh and Kluang link to their page there.
     {
       name: "Kuching H3 Static Schedule",
-      url: "https://www.malaysiahash.com/index.php?r=chapters&state=Sarawak",
+      url: "https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kuching+H3",
       type: "STATIC_SCHEDULE" as const,
       trustLevel: 3,
       scrapeFreq: "weekly",
@@ -7295,13 +7297,13 @@ export const SOURCES = [
         startTime: "17:30",
         defaultTitle: "Kuching H3 Weekly Run",
         defaultLocation: "Kuching, Sarawak, Malaysia",
-        defaultDescription: "Weekly Tuesday evening trail (men's chapter). Founded 21 May 1963 by Harry Howell — one of Malaysia's oldest hash kennels. Check the malaysiahash.com directory for contact details.",
+        defaultDescription: "Weekly Tuesday evening trail (men's chapter). Founded 21 May 1963 by Harry Howell — one of Malaysia's oldest hash kennels. Check the kennel's Facebook page for trail details.",
       },
       kennelCodes: ["kuching-h3"],
     },
     {
       name: "KK H3 Static Schedule",
-      url: "https://www.malaysiahash.com/index.php?r=chapters&state=Sabah",
+      url: "https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kota+Kinabalu+H3",
       type: "STATIC_SCHEDULE" as const,
       trustLevel: 3,
       scrapeFreq: "weekly",
@@ -7316,13 +7318,13 @@ export const SOURCES = [
         startTime: "16:30",
         defaultTitle: "KK H3 Weekly Run",
         defaultLocation: "Kota Kinabalu, Sabah, Malaysia",
-        defaultDescription: "Weekly Monday afternoon trail (men's chapter). Founded 22 June 1964 by George Will and Jim Ambler — one of Sabah's earliest hash kennels. Check the malaysiahash.com directory for contact details.",
+        defaultDescription: "Weekly Monday afternoon trail (men's chapter). Founded 22 June 1964 by George Will and Jim Ambler — one of Sabah's earliest hash kennels. The schedule comes from the Genealogy of the Hash directory.",
       },
       kennelCodes: ["kk-h3"],
     },
     {
       name: "Ipoh H3 Static Schedule",
-      url: "https://www.malaysiahash.com/#ipoh",
+      url: "https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3",
       type: "STATIC_SCHEDULE" as const,
       trustLevel: 3,
       scrapeFreq: "weekly",
@@ -7339,7 +7341,7 @@ export const SOURCES = [
         startTime: "18:00",
         defaultTitle: "Ipoh H3 Weekly Run",
         defaultLocation: "Ipoh, Perak, Malaysia",
-        defaultDescription: "Weekly Monday evening trail (men's chapter). Founded 31 Jan 1965, one of Malaysia's oldest hash kennels. Check the malaysiahash.com directory for contact details.",
+        defaultDescription: "Weekly Monday evening trail (men's chapter). Founded 31 Jan 1965, one of Malaysia's oldest hash kennels. Check the kennel's Facebook page for trail details.",
       },
       kennelCodes: ["ipoh-h3"],
     },
@@ -7389,7 +7391,7 @@ export const SOURCES = [
     },
     {
       name: "Kluang H3 Static Schedule",
-      url: "https://www.malaysiahash.com/#kluang",
+      url: "https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3",
       type: "STATIC_SCHEDULE" as const,
       trustLevel: 3,
       scrapeFreq: "weekly",
@@ -7404,7 +7406,7 @@ export const SOURCES = [
         startTime: "18:00",
         defaultTitle: "Kluang H3 Weekly Run",
         defaultLocation: "Kluang, Johor, Malaysia",
-        defaultDescription: "Weekly Wednesday evening trail. Founded 23 Feb 1967, one of Malaysia's oldest hash kennels. Check the malaysiahash.com directory for contact details.",
+        defaultDescription: "Weekly Wednesday evening trail. Founded 23 Feb 1967, one of Malaysia's oldest hash kennels. Check the kennel's Facebook group for trail details.",
       },
       kennelCodes: ["kluang-h3"],
     },
