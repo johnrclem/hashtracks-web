@@ -63,7 +63,7 @@ const CONTAINS_CASES: readonly ContainsCase[] = [
   // Suppressions endpoint reference so deep dives don't re-flag globally-suppressed rules.
   ["live suppressions endpoint reference", ["https://hashtracks.xyz/api/audit/suppressions", "Active suppressions"]],
   // Missing profile facts: one finding per kennel with the fixed slug the promoter routes to the shared list; wrong values stay findings.
-  ["profile bundle with its fixed slug", ["Profile bundle rule", "in ONE finding", "NYCH3 — Profile bundle:", "ruleSlug `profile-bundle`", "even when it is a single field", "that is **wrong**", "`founded-year-wrong`"]],
+  ["profile bundle with its fixed slug", ["Profile bundle rule", "in ONE finding", "NYCH3 — Profile bundle:", "ruleSlug `profile-bundle`", "even when it is a single field", "that is **wrong**", "`profile-wrong`"]],
   // Details the weekly count covers aren't filed per kennel; what it can't see still is.
   ["counted details and what to still file", ["Don't file a labelled detail that is already in the HashTracks description", "except a labelled detail", "Still file:", "shows nowhere, not even in the description"]],
   // Root-cause bundling — same artifact across N events → ONE issue.

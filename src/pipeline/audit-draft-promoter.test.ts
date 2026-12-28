@@ -91,6 +91,7 @@ function draft(overrides: Record<string, unknown> = {}) {
     title: "NYCH3 hares theme leak",
     bodyMarkdown: "body",
     affectedEventIds: ["evt_1"],
+    contentHash: "hash-1",
     status: "PENDING",
     promoteAttempts: 0,
     labels: [],
@@ -132,6 +133,7 @@ describe("pattern filing", () => {
     expect(pattern.add).toHaveBeenCalledWith(
       { key: "GOOGLE_CALENDAR/hares-not-read", title: "Pattern: Google Calendar: hares: not read" },
       expect.objectContaining({ kennelCode: "nych3" }),
+      "hash-1",
     );
     expectMarkedWith({ status: "FILED", issueNumber: 5000 });
   });
@@ -147,7 +149,7 @@ describe("pattern filing", () => {
   it.each([
     ["touches a run still to come", { context: { sourceType: "GOOGLE_CALENDAR", upcoming: true } }, true],
     ["has runs from more than one source type", { context: { sourceType: null, upcoming: false } }, false],
-    ["asks for the owner's decision", { labels: ["lane:decision"] }, false],
+    ["asks for the owner's decision", { labels: ["lane:decision"], context: { sourceType: "GOOGLE_CALENDAR", upcoming: true } }, false],
     ["uses a kennel's own name", { ruleSlug: "schedule-wrong" }, false],
     ["uses a name from before the list", { ruleSlug: "hares-theme-leak" }, false],
   ])("keeps an issue of its own for a finding that %s", async (_, { context, ...overrides }: Record<string, unknown>, upcoming) => {

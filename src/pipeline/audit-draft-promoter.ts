@@ -27,7 +27,7 @@ import { createProfileList } from "./audit-profile-list";
 import { GITHUB_MIN_WRITE_GAP_MS, buildCronActions } from "./audit-issue";
 import { loadSuppressions } from "./audit-runner";
 import { buildCanonicalBlock } from "@/lib/audit-canonical";
-import { auditIssueLabels, isProfileFactRule, UPCOMING_LABEL } from "@/lib/audit-labels";
+import { auditIssueLabels, isProfileFactRule, LANE_LABELS, UPCOMING_LABEL } from "@/lib/audit-labels";
 import type { AuditStream } from "@/lib/audit-stream-meta";
 import { withAdvisoryXactLock } from "@/lib/advisory-lock";
 
@@ -89,6 +89,7 @@ interface PromotableDraft {
   title: string;
   bodyMarkdown: string;
   affectedEventIds: string[];
+  contentHash: string;
   status: "PENDING" | "ERROR";
   promoteAttempts: number;
   /** Labels the agent requested at submit (validated there): `lane:decision` or none. */
@@ -147,6 +148,7 @@ async function promoteUnderLock(): Promise<PromotionSummary> {
       title: true,
       bodyMarkdown: true,
       affectedEventIds: true,
+      contentHash: true,
       status: true,
       promoteAttempts: true,
       labels: true,
@@ -275,15 +277,13 @@ async function promoteOneDraft(
 
   // The lane follows the rule (untracked sources and missing history are
   // coverage), unless the agent asked for the owner's decision.
-  const labels = [
-    ...auditIssueLabels({
-      stream: draft.stream,
-      kennelCode: draft.kennelCode,
-      ruleSlug: draft.ruleSlug,
-      requestedLabels: draft.labels,
-    }),
-    ...(context.upcoming ? [UPCOMING_LABEL] : []),
-  ];
+  const labels = auditIssueLabels({
+    stream: draft.stream,
+    kennelCode: draft.kennelCode,
+    ruleSlug: draft.ruleSlug,
+    requestedLabels: draft.labels,
+  });
+  if (context.upcoming && labels.includes(LANE_LABELS.defect)) labels.push(UPCOMING_LABEL);
   const finding = {
     stream: draft.stream,
     kennelCode: draft.kennelCode,
@@ -296,7 +296,7 @@ async function promoteOneDraft(
   if (isProfileFact) {
     outcome = await lists.profile.add(finding);
   } else if (route && isPatternFilingOn()) {
-    outcome = await lists.pattern.add(route, finding);
+    outcome = await lists.pattern.add(route, finding, draft.contentHash);
   } else {
     if (route) console.log(`[promote-audit] Shadow: draft ${draft.id} (${draft.kennelCode}) would join "${route.title}" [${route.key}]`);
     outcome = await fileAuditFinding(finding, actions);

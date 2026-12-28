@@ -66,8 +66,9 @@ back to the labels used today (below).
   issue is not added twice. The session that takes a pattern issue removes the label first, fixes
   the shared reader or setting, checks each kennel listed and closes it. The issue carries
   `audit-fixer:skip` until the fixer's rules cover shared fixes. A finding keeps an issue of its own
-  when a run it lists is today or later (the server adds the `upcoming` label), when its name is a
-  kennel's own (`profile-wrong`, `schedule-wrong`, `other`), when the agent asked for
+  when a run it lists is today or later (the server adds the `upcoming` label to a defect), when its
+  name is `run-missing` or `run-cancel-state`, or a kennel's own (`profile-wrong`, `schedule-wrong`,
+  `other`), when the agent asked for
   `lane:decision`, or when the runs don't come from one source type.
   Any other value of the variable is **shadow**: everything is filed as before, and the promoter logs
   `Shadow: draft … would join "Pattern: …"`. The `upcoming` label is set in both modes.

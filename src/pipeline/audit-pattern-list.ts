@@ -7,6 +7,9 @@
  * touches a run still to come, when its name is a kennel's own (`KENNEL_FAULTS`), or when the server
  * can't tell which source type the runs came from.
  *
+ * When grouping is first turned on, a kennel with an open issue of its own for the same fault is also
+ * added to the pattern issue: re-sort the open issues in the same step.
+ *
  * `AUDIT_PATTERN_FILING=on` turns the grouping on. Anything else is shadow: every finding is filed as
  * before, and the promoter logs the pattern issue it would have joined.
  */
@@ -46,7 +49,7 @@ export interface PatternRoute {
 export interface FindingContext {
   /** The one source type the finding's runs came from, null when none or several. */
   sourceType: SourceType | null;
-  /** True when a run the finding lists is today or later and not cancelled. */
+  /** True when a run the finding lists is today or later, cancelled or not. */
   upcoming: boolean;
 }
 
@@ -72,7 +75,7 @@ export async function readFindingContext(
   const ids = [...eventIds];
   const [upcomingCount, rawTypes] = ids.length
     ? await Promise.all([
-        prisma.event.count({ where: { id: { in: ids }, date: { gte: utcDayStart(now) }, status: { not: "CANCELLED" } } }),
+        prisma.event.count({ where: { id: { in: ids }, date: { gte: utcDayStart(now) } } }),
         prisma.rawEvent.findMany({
           where: { eventId: { in: ids } },
           select: { source: { select: { type: true } } },
@@ -148,7 +151,7 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
   }
 
   return {
-    async add(route: PatternRoute, rawInput: FileFindingInput): Promise<FileFindingOutcome> {
+    async add(route: PatternRoute, rawInput: FileFindingInput, contentHash: string): Promise<FileFindingOutcome> {
       let issue: number | null;
       try {
         issue = await findOpenIssue(route.key);
@@ -163,14 +166,10 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
         issue = created.number;
         open?.set(route.key, issue);
       } else {
-        // The hareline audit runs daily: a kennel already on this issue is not added again.
+        // The same finding again (the hareline audit runs daily) is not posted twice. New runs or new
+        // evidence for a kennel already on the issue get their own comment.
         const already = await prisma.auditFindingDraft.findFirst({
-          where: {
-            kennelCode: rawInput.kennelCode,
-            ruleSlug: rawInput.ruleSlug,
-            issueNumber: issue,
-            status: { in: ["FILED", "RECURRED"] },
-          },
+          where: { contentHash, issueNumber: issue, status: { in: ["FILED", "RECURRED"] } },
           select: { id: true },
         });
         if (already) {

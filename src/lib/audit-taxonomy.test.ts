@@ -19,7 +19,9 @@ describe("audit taxonomy", () => {
   it.each([
     ["hares-not-read", true, true],
     ["run-number-junk", true, true],
-    ["run-missing", true, true],
+    ["run-missing", true, false],
+    ["run-cancel-state", true, false],
+    ["run-duplicate", true, true],
     ["schedule-wrong", true, false],
     ["other", true, false],
     ["profile-bundle", true, false],
@@ -41,6 +43,6 @@ describe("audit taxonomy", () => {
     for (const part of ["`trail-details`", "`not-read`", "`run-cancel-state`", "`other`", "`profile-bundle`", "`schema-gap`"]) {
       expect(RULE_SLUG_VOCABULARY_MD).toContain(part);
     }
-    expect(PATTERN_SLUGS).toHaveLength(13 * 4 + 6);
+    expect(PATTERN_SLUGS).toHaveLength(13 * 4 + 4);
   });
 });

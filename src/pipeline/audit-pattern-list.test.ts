@@ -49,7 +49,7 @@ describe("readFindingContext", () => {
     db.event.count.mockResolvedValue(1);
     expect(await readFindingContext("aa", ["e1", "e2"], NOW)).toEqual({ sourceType: "GOOGLE_CALENDAR", upcoming: true });
     expect(db.event.count.mock.calls[0][0].where).toMatchObject({
-      id: { in: ["e1", "e2"] }, date: { gte: new Date("2027-01-10T00:00:00Z") }, status: { not: "CANCELLED" },
+      id: { in: ["e1", "e2"] }, date: { gte: new Date("2027-01-10T00:00:00Z") },
     });
     expect(db.sourceKennel.findMany).not.toHaveBeenCalled();
   });
@@ -82,6 +82,7 @@ describe("patternRouteFor", () => {
     ["a source type with no name", { ruleSlug: "venue-junk", requestedLabels: [] }, { sourceType: "MANUAL" as const, upcoming: false }],
     ["a requested lane", { ruleSlug: "venue-junk", requestedLabels: ["lane:decision"] }, context],
     ["a kennel's own fault", { ruleSlug: "profile-wrong", requestedLabels: [] }, context],
+    ["a missing run, which has no event to date", { ruleSlug: "run-missing", requestedLabels: [] }, context],
   ])("gives none for %s", (_, f, c) => {
     expect(patternRouteFor(f, c)).toBeNull();
   });
@@ -90,8 +91,8 @@ describe("patternRouteFor", () => {
 describe("createPatternLists", () => {
   it("opens one issue per pattern and adds a comment per kennel", async () => {
     const lists = createPatternLists(actions);
-    expect(await lists.add(ROUTE, finding("aa"))).toMatchObject({ action: "created", issueNumber: 5000 });
-    expect(await lists.add(ROUTE, finding("bb"))).toMatchObject({ action: "created", issueNumber: 5000 });
+    expect(await lists.add(ROUTE, finding("aa"), "h-aa")).toMatchObject({ action: "created", issueNumber: 5000 });
+    expect(await lists.add(ROUTE, finding("bb"), "h-bb")).toMatchObject({ action: "created", issueNumber: 5000 });
 
     expect(actions.createIssue).toHaveBeenCalledTimes(1);
     const created = actions.createIssue.mock.calls[0][0];
@@ -109,16 +110,16 @@ describe("createPatternLists", () => {
       { number: 5100, pull: null, body: "renamed <!-- audit-pattern: GOOGLE_CALENDAR/hares-not-read -->" },
       { number: 5150, pull: null, body: "<!-- audit-pattern: HTML_SCRAPER/hares-not-read -->" },
     ]);
-    expect(await createPatternLists(actions).add(ROUTE, finding("aa"))).toMatchObject({ action: "created", issueNumber: 5100 });
+    expect(await createPatternLists(actions).add(ROUTE, finding("aa"), "h-aa")).toMatchObject({ action: "created", issueNumber: 5100 });
     expect(actions.createIssue).not.toHaveBeenCalled();
   });
 
-  it("doesn't add a kennel that is already on the issue", async () => {
+  it("doesn't post the same finding on the issue twice", async () => {
     listIssues.mockResolvedValue([{ number: 5100, pull: null, body: "<!-- audit-pattern: GOOGLE_CALENDAR/hares-not-read -->" }]);
     db.auditFindingDraft.findFirst.mockResolvedValue({ id: "d0" });
-    expect(await createPatternLists(actions).add(ROUTE, finding("aa"))).toMatchObject({ action: "recurred", issueNumber: 5100, tier: "pattern" });
+    expect(await createPatternLists(actions).add(ROUTE, finding("aa"), "h-aa")).toMatchObject({ action: "recurred", issueNumber: 5100, tier: "pattern" });
     expect(actions.postComment).not.toHaveBeenCalled();
-    expect(db.auditFindingDraft.findFirst.mock.calls[0][0].where).toMatchObject({ kennelCode: "aa", ruleSlug: "hares-not-read", issueNumber: 5100 });
+    expect(db.auditFindingDraft.findFirst.mock.calls[0][0].where).toMatchObject({ contentHash: "h-aa", issueNumber: 5100 });
   });
 
   it.each([
@@ -128,18 +129,18 @@ describe("createPatternLists", () => {
     listIssues.mockResolvedValue([{ number: 5100, pull: null, body: "<!-- audit-pattern: GOOGLE_CALENDAR/hares-not-read -->" }]);
     getIssue.mockResolvedValueOnce(taken);
     const lists = createPatternLists(actions);
-    expect(await lists.add(ROUTE, finding("aa"))).toMatchObject({ action: "created", issueNumber: 5000 });
-    expect(await lists.add(ROUTE, finding("bb"))).toMatchObject({ issueNumber: 5000 });
+    expect(await lists.add(ROUTE, finding("aa"), "h-aa")).toMatchObject({ action: "created", issueNumber: 5000 });
+    expect(await lists.add(ROUTE, finding("bb"), "h-bb")).toMatchObject({ issueNumber: 5000 });
   });
 
   it("files nothing when GitHub can't answer", async () => {
     listIssues.mockRejectedValue(new Error("502"));
-    expect(await createPatternLists(actions).add(ROUTE, finding("aa"))).toEqual({ action: "error", reason: "github-list-failed" });
+    expect(await createPatternLists(actions).add(ROUTE, finding("aa"), "h-aa")).toEqual({ action: "error", reason: "github-list-failed" });
     expect(actions.createIssue).not.toHaveBeenCalled();
   });
 
   it("reports a comment GitHub refused", async () => {
     actions.postComment.mockResolvedValue(false);
-    expect(await createPatternLists(actions).add(ROUTE, finding("aa"))).toEqual({ action: "error", reason: "comment-failed-github" });
+    expect(await createPatternLists(actions).add(ROUTE, finding("aa"), "h-aa")).toEqual({ action: "error", reason: "comment-failed-github" });
   });
 });
