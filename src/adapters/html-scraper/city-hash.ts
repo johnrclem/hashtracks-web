@@ -21,6 +21,20 @@ const DEFAULT_DAYS = 90;
 // "Hare - Bottle Job" or "Hare: Sort Yourself out" (#3332).
 const HARE_LINE_RE = /\bHares?\s*[-–—:]\s*(\S[^\n]*)?/i;
 
+// "Theme: Burns night" or "Theme - Santas Express Delivery R*n", on its own line (#3333).
+// Spaces and tabs only around the mark: `\s` would cross a blank "Theme:" into the next line.
+const THEME_LINE_RE = /^Theme[ \t\u00a0]*[-–—:][ \t\u00a0]*(\S.*)$/im;
+const QUOTES = new Set(['"', "'", "“", "”", "‘", "’"]);
+
+/** The description's theme line, without quotes around it; undefined for none or "TBC". */
+function themeFromDescription(descText: string): string | undefined {
+  let theme = THEME_LINE_RE.exec(descText)?.[1].trim() ?? "";
+  if (theme.length > 1 && QUOTES.has(theme[0]) && QUOTES.has(theme.at(-1) ?? "")) {
+    theme = theme.slice(1, -1).trim();
+  }
+  return theme && !isPlaceholder(theme) ? theme : undefined;
+}
+
 /** One run in the feed (the fields we read; it also carries attendees, which we leave alone). */
 export interface MakesweatEvent {
   EventID: string;
@@ -125,13 +139,15 @@ export function parseMakesweatEvent(run: MakesweatEvent, sourceUrl: string): Raw
   const description = descParts.length > 0 ? descParts.join(". ") : undefined;
 
   // Build clean title: strip prefix, strip "@ Venue" suffix, strip date
-  const theme = rawTitle
+  const cardTheme = rawTitle
     .replace(/City Hash R\*?n\s*#\d+\s*/i, "") // strip "City Hash R*n #NNNN"
     .replace(/@\s*.+$/, "")                     // strip "@ Venue Name"
     .replace(/[-–—]\s*\d{1,2}(?:st|nd|rd|th)\s+\w+\s+\d{2,4}/i, "") // strip date
     .trim()
     .replace(/^[-–—]\s*/, "")  // strip leading dash
     .trim();
+  // The card title rarely carries the theme; the hares type it in the description.
+  const theme = cardTheme || themeFromDescription(descText);
 
   const title = theme
     ? `City Hash Run #${runNumber} - ${theme}`

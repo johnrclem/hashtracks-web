@@ -4,7 +4,9 @@ import { describe, it, expect, vi } from "vitest";
 import type { Source } from "@/generated/prisma/client";
 import {
   AucklandHussiesAdapter,
+  classifyHareCell,
   classifyLocationCell,
+  isJoinOtherHashNotice,
   parseAucklandHussiesRow,
 } from "./auckland-hussies";
 
@@ -396,5 +398,100 @@ describe("AucklandHussiesAdapter.fetch", () => {
     const result = await adapter.fetch(makeSource(), { days: 365 });
     expect(result.events.length).toBe(1);
     expect(result.events[0].location).toBe("Café corner");
+  });
+});
+
+describe("Hare/s cells that name no hare (#3529)", () => {
+  // The run list as served on 28 Dec 2026 (phone numbers replaced).
+  const html = `<!DOCTYPE html><html><body><table>
+    <tr><td>Year 2026</td><td>Run No:</td><td></td><td>Hare/s</td><td>Location:</td><td>Map</td></tr>
+    <tr><td>8-Dec</td><td></td><td></td><td>Thumper &amp; Coy Boy</td><td>9 Pukerangi Crs, Ellerslie</td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>Please text the hare prior to Monday night that you are coming:</td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>021-555-0100</td><td></td></tr>
+    <tr><td>15-Dec</td><td></td><td></td><td>Christmas run</td><td>Meet at Gatman Pl off Birkdale Road. On On at Mahara Ave.</td><td></td></tr>
+    <tr><td>21-Dec</td><td></td><td></td><td>Run with the men - Butcher</td><td>6 Waterstone Way, Henderson.</td><td></td></tr>
+    <tr><td>28-Dec</td><td></td><td></td><td>Join the men until after Waitangi Day</td><td>Check run locations at:</td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>http://aucklandhashhouseharriers.co.nz/</td><td></td></tr>
+    <tr><td>31-Dec</td><td></td><td></td><td>Mangawai Heads Hash House</td><td>New Years Eve - 5 Olsen Ave, Mangawhai Heads</td><td></td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>BYO everything</td><td></td></tr>
+    <tr><td>16-Feb</td><td></td><td></td><td>Back with the Hussies</td><td>&nbsp;</td><td></td></tr>
+  </table></body></html>`;
+
+  async function scrape() {
+    vi.useFakeTimers({ now: new Date("2026-12-28T20:30:00Z"), toFake: ["Date"] });
+    try {
+      mockFetch(html);
+      return await new AucklandHussiesAdapter().fetch(makeSource(), { days: 180 });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("emits no event for the 'Join the men until …' notice row", async () => {
+    const result = await scrape();
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.date)).toEqual([
+      "2026-12-08", "2026-12-15", "2026-12-21", "2026-12-31", "2027-02-16",
+    ]);
+    expect(result.diagnosticContext).toMatchObject({ rowsConsidered: 6, noticeRowsSkipped: 1 });
+  });
+
+  it("keeps the year walk going across the skipped row", async () => {
+    const result = await scrape();
+    expect(result.events.at(-1)?.date).toBe("2027-02-16");
+  });
+
+  it("makes a run's name the title and clears the hares", async () => {
+    const xmas = (await scrape()).events.find((e) => e.date === "2026-12-15");
+    expect(xmas?.title).toBe("Christmas run");
+    expect(xmas?.hares).toBeNull();
+  });
+
+  it("clears notes and a host club's name from the hares", async () => {
+    const events = (await scrape()).events;
+    expect(events.find((e) => e.date === "2027-02-16")?.hares).toBeNull();
+    expect(events.find((e) => e.date === "2027-02-16")?.title).toBeUndefined();
+    expect(events.find((e) => e.date === "2026-12-31")?.hares).toBeNull();
+  });
+
+  it("keeps a joint run at an address, with the hare after the dash", async () => {
+    const joint = (await scrape()).events.find((e) => e.date === "2026-12-21");
+    expect(joint?.hares).toBe("Butcher");
+    expect(joint?.location).toBe("6 Waterstone Way, Henderson.");
+  });
+
+  it("leaves ordinary hare names alone", () => {
+    expect(classifyHareCell("Thumper & Coy Boy")).toEqual({ hares: "Thumper & Coy Boy" });
+    expect(classifyHareCell("Runs With Scissors")).toEqual({ hares: "Runs With Scissors" });
+    expect(classifyHareCell("\u00a0")).toEqual({ hares: undefined });
+  });
+
+  it("splits 'hare - run name' at the dash", () => {
+    expect(classifyHareCell("Butcher - Christmas run")).toEqual({ hares: "Butcher", title: "Christmas run" });
+    expect(classifyHareCell("Christmas run")).toEqual({ hares: null, title: "Christmas run" });
+    expect(classifyHareCell("Run with the men - Christmas run")).toEqual({ hares: null, title: "Christmas run" });
+  });
+
+  it("keeps a 'Join the men' row whose address is on the next row", async () => {
+    mockFetch(`<!DOCTYPE html><html><body><table>
+      <tr><td>Year 2026</td><td>Run No:</td><td></td><td>Hare/s</td><td>Location:</td><td>Map</td></tr>
+      <tr><td>21-Dec</td><td></td><td></td><td>Join the men</td><td>With the men on a Monday night - 4pm</td><td></td></tr>
+      <tr><td></td><td></td><td></td><td></td><td>6 Waterstone Way, Henderson</td><td></td></tr>
+    </table></body></html>`);
+    vi.useFakeTimers({ now: new Date("2026-12-10T20:30:00Z"), toFake: ["Date"] });
+    try {
+      const result = await new AucklandHussiesAdapter().fetch(makeSource(), { days: 180 });
+      expect(result.events.map((e) => e.date)).toEqual(["2026-12-21"]);
+      expect(result.diagnosticContext).toMatchObject({ noticeRowsSkipped: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells a notice from a joint run by the location cell", () => {
+    expect(isJoinOtherHashNotice({ hareText: "Join the men until after Waitangi Day", locationText: "Check run locations at:" })).toBe(true);
+    expect(isJoinOtherHashNotice({ hareText: "Join the men until after Waitangi Day" })).toBe(true);
+    expect(isJoinOtherHashNotice({ hareText: "Join the men", locationText: "6 Waterstone Way, Henderson." })).toBe(false);
+    expect(isJoinOtherHashNotice({ hareText: "Butcher", locationText: "With the men on a Monday night - 4pm" })).toBe(false);
   });
 });

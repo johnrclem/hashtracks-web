@@ -12,6 +12,9 @@ import {
   extractDogFriendly,
   cleanPhoenixDescription,
   normalizePhoenixDetailBlock,
+  readHashCash,
+  extractOnAfter,
+  extractWhere,
 } from "./phoenixhhh";
 import { extractHashRunNumber } from "../utils";
 import { extractHares } from "../hare-extraction";
@@ -1163,5 +1166,205 @@ describe("seeded Phoenix kennel patterns (#3103)", () => {
     ["Phoenix Red Dress Run", undefined],
   ])("routes %j to %s (undefined: the Phoenix H3 default)", (title, kennel) => {
     for (const s of phoenix) expect(routeOf(s.config, title)).toBe(kennel);
+  });
+});
+
+// ── #4063 / #4064 / #4149: On-After, Where and a Hash Cash line that says more than the fee ──
+
+const LBH_HASH_CASH =
+  "$5 cash unless you’re a virgin. Please arrive on time so that you can check in. If you arrive late, then please find Up Splits Creek on trail.";
+
+describe("readHashCash (#4149)", () => {
+  it("returns a short value whole", () => {
+    expect(readHashCash(HUMP_D_DETAIL_BLOCK)).toEqual({ cost: "$1", whole: true });
+  });
+
+  it("keeps the first sentence of a value that goes on to other notes", () => {
+    expect(readHashCash(`Walkers away at ~7 PM.\nHash Cash: ${LBH_HASH_CASH}\nBring: A whistle`))
+      .toEqual({ cost: "$5 cash unless you’re a virgin.", whole: false });
+  });
+
+  it("skips a line that names no fee, and falls back to the amount of a long one-sentence line", () => {
+    const burns = "Hash Cash: NEED\nLocation: Crossed Arrows Park\nHASH CASH: $15 for regular Phoenix beer, crappy scotch, and Traditional Scottish Food (no, not haggis) – something for the meat eaters, and something for the veg heads – along with Yellow Food.";
+    expect(readHashCash(burns)).toEqual({ cost: "$15", whole: false });
+  });
+
+  it("is null when no line names a fee, and undefined without the label", () => {
+    expect(readHashCash("Hash Cash: NEED")).toBeNull();
+    expect(readHashCash("Hares: TBD\nWhere: Somewhere")).toBeUndefined();
+  });
+});
+
+describe("extractOnAfter (#4063, #4149)", () => {
+  it.each([
+    [HUMP_D_DETAIL_BLOCK, "Usually The Same Place We Started from"],
+    ["Dog-Friendly? TBD\n\nOn-after: Same place we started.\n\nNOTE: Please don’t drive impaired.", "Same place we started."],
+    ["On-After: TBD", null],
+    ["On-After:", null],
+    // The venue on the line below the label.
+    ["On-After:\nThe Pub", "The Pub"],
+    ["On-After:\n\nThe Pub\nNOTE: bring cash", "The Pub"],
+    ["On-After:\nNOTE: Please don’t drive impaired.", null],
+    ["Hares: TBD\nWhere: Swizzle Inn", undefined],
+    // "On-safety third-On." in the LBH footer is no label.
+    ["NOTE: If you feel sick, then stay home. On-safety third-On.", undefined],
+  ])("%j → %j", (text, expected) => {
+    expect(extractOnAfter(text)).toBe(expected);
+  });
+});
+
+describe("cleanPhoenixDescription — On-After with the venue on the next line", () => {
+  it("keeps the label with its venue line", () => {
+    const opts = { stripHashCash: false, stripDogFriendly: false, stripOnAfter: true };
+    expect(cleanPhoenixDescription("Bring: a torch\nOn-After:\nThe Pub", opts)).toBe("Bring: a torch\nOn-After:\nThe Pub");
+    expect(cleanPhoenixDescription("Bring: a torch\nOn-After: The Pub", opts)).toBe("Bring: a torch");
+  });
+});
+
+describe("extractWhere (#4064)", () => {
+  it.each([
+    ["Hares: TBD\nWhere: Swizzle Inn\nWhen: 12/30/26", "Swizzle Inn"],
+    ["Theme: TBD\n\nWhere: TBD\n\nWhy: Monday is a hashing day", null],
+    ["Where:\nWhen: 12/30/26", undefined],
+    // A mashed page: the value ends at the next label.
+    ["Where: Swizzle InnWhen: 12/30/26Time: 6:30", "Swizzle Inn"],
+    ["Where: Swizzle InnHash Cash: $5On-After: Same place", "Swizzle Inn"],
+    ["Where: https://maps.app.goo.gl/abc123", undefined],
+    [`Where: ${"Park behind the old mill and walk north along the canal until you see the flag. ".repeat(2)}`, undefined],
+    ["Hares: TBD", undefined],
+  ])("%j → %j", (text, expected) => {
+    expect(extractWhere(text)).toBe(expected);
+  });
+});
+
+describe("PhoenixHHHAdapter.fetch — labelled lines of the detail page (#4063, #4064, #4149)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(Date.UTC(2026, 11, 15, 12, 0, 0)));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // The month view's entry, with or without a Location set on the event.
+  const entry = (slug: string, title: string, date: string, excerpt: string, location?: string) => `
+    <div class="em-modal">
+      <header><div class="em-modal-title"><a href="https://www.phoenixhhh.org/?event=${slug}">${title}</a></div></header>
+      <div class="em-modal-content"><div class="em-events-list em-list"><div class="em-event em-item">
+        <div class="em-item-meta-line em-event-date">Wednesday - ${date}</div>
+        <div class="em-item-meta-line em-event-time">6:30 pm - 9:30 pm</div>
+        ${location ? `<div class="em-item-meta-line em-event-location"><a href="/?location=x">${location}</a></div>` : ""}
+        <div class="em-item-desc">${excerpt}</div>
+        <a class="em-item-read-more" href="https://www.phoenixhhh.org/?event=${slug}">Read More</a>
+      </div></div></div>
+    </div>`;
+  // Live single-event page, Dec 2026: template block, then the notes.
+  const detailPage = (title: string, notes: string) => `<html><body><article>
+    <h1 class="entry-title">${title}</h1>
+    <div class="entry-content"><div class="em em-view-container"><div class="em pixelbones em-item em-item-single em-event em-event-single">
+      <div style="float:right; margin:0px 0px 15px 15px;"><i>Map Unavailable</i></div>
+      <p><strong>Date/Time</strong><br/>Date(s) - Wednesday - 12/30/2026<br /><i>6:30 pm - 9:30 pm</i></p>
+      <p><strong>Categories</strong> No Categories</p>
+      <br style="clear:both" />
+      ${notes}
+    </div></div></div>
+  </article></body></html>`;
+  const BR = `<br class="html-br" />`;
+  const HUMP_D_NOTES = `<p>${[
+    "Hares: TBD", "Where: Swizzle Inn", "When: 12/30/26",
+    "Time: Meet at 6:30 PM, Hares off at 6:45, Hounds to follow at 7:00.",
+    "Things you probably won&#8217;t need: A drinking vessel", "Hash Cash: $1",
+    "Cash Needed on Trail:? Always good to bring a few dollars for bail", "Dog friendly: Usually not on humps",
+    "On-After: Usually The Same Place We Started from", "Drink responsibly so you don&#8217;t need a designated driver",
+  ].join(BR)}</p>`;
+  // The same notes as the list view and the iCal feed carry them: no line breaks.
+  const HUMP_D_FLAT = "Hares: TBDWhere: Swizzle InnWhen: 12/30/26Hash Cash: $1Dog friendly: Usually not on humpsOn-After: Usually The Same Place We Started fromDrink responsibly so you don’t need a designated driver";
+  const LBH_NOTES = [
+    "Hare(s): Moany Hawk", "Where: Cheetahs Gentlemans Club 4125 N 7th St, Phoenix, AZ 85014", "Walkers away at ~7 PM.",
+    `Hash Cash: ${LBH_HASH_CASH}`, "Bring: an ID", "On-after: Same place we started.",
+    "NOTE: Please don’t drive impaired. On-safety third-On.",
+  ].map((line) => `<p>${line}</p>`).join("\n");
+  const HUMP_D_TITLE = "Hump D Hash 12/30: Swizzle Inn (to the New Year)";
+  const LBH_TITLE = "LBH #776 – Moany Hawk brings the heat!";
+
+  const run = async (monthHtml: string, details: Record<string, string | null>) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      const slug = /[?]event=([\w-]+)/.exec(url)?.[1];
+      if (!slug) return new Response(monthHtml, { status: 200 });
+      const page = details[slug];
+      return page ? new Response(page, { status: 200 }) : new Response("Service Unavailable", { status: 503 });
+    });
+    const config = { ...DEFAULT_CONFIG, maxForwardMonths: 1, kennelHashCash: { "Hump D": "$1", LBH: "$5" } };
+    const source = { id: "phx", url: "https://www.phoenixhhh.org/?page_id=21", config } as unknown as Source;
+    return new PhoenixHHHAdapter().fetch(source, { days: 30 });
+  };
+
+  it("reads Where and On-After for an event with no Location set, and still clears the standard fee", async () => {
+    const result = await run(
+      entry("hump-d-12-30", HUMP_D_TITLE, "12/30/2026", HUMP_D_FLAT),
+      { "hump-d-12-30": detailPage(HUMP_D_TITLE, HUMP_D_NOTES) },
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events).toHaveLength(1);
+    const [event] = result.events;
+    expect(event).toMatchObject({
+      date: "2026-12-30", kennelTags: ["Hump D"], location: "Swizzle Inn",
+      onAfter: "Usually The Same Place We Started from", cost: null, dogFriendly: false,
+    });
+    expect(event.description).toContain("Where: Swizzle Inn");
+    expect(event.description).toContain("Drink responsibly");
+    expect(event.description).not.toContain("On-After:");
+    expect(event.description).not.toContain("Hash Cash:");
+  });
+
+  it("keeps the event's own Location over the Where line, and cuts the fee at its first sentence", async () => {
+    const result = await run(
+      entry("lbh-776", LBH_TITLE, "12/28/2026", "Join us for the 776th running", "Cheetahs gentlemen club"),
+      { "lbh-776": detailPage(LBH_TITLE, LBH_NOTES) },
+    );
+    const [event] = result.events;
+    expect(event).toMatchObject({
+      location: "Cheetahs gentlemen club", onAfter: "Same place we started.",
+      cost: "$5 cash unless you’re a virgin.", hares: "Moany Hawk",
+    });
+    // The rest of the line is not lost: it stays in the description.
+    expect(event.description).toContain("Please arrive on time so that you can check in.");
+    expect(event.description).not.toContain("On-after:");
+  });
+
+  it("clears the venue when the Where line says it is still open", async () => {
+    const notes = "<p>Hare(s): TBD</p><p>Where: TBD</p><p>On-after: TBD</p>";
+    const result = await run(
+      entry("lbh-779", "LBH #779 – Hare needed!", "12/21/2026", "Join us"),
+      { "lbh-779": detailPage("LBH #779 – Hare needed!", notes) },
+    );
+    expect(result.events[0].location).toBeNull();
+    expect(result.events[0].onAfter).toBeNull();
+    expect(result.events[0].description).toContain("On-after: TBD");
+  });
+
+  it("reads neither from a detail page mashed onto one line", async () => {
+    const result = await run(
+      entry("hump-d-12-30", HUMP_D_TITLE, "12/30/2026", HUMP_D_FLAT),
+      { "hump-d-12-30": detailPage(HUMP_D_TITLE, `<p>Meet Somewhere: ask the hare. ${HUMP_D_FLAT}</p>`) },
+    );
+    expect(result.diagnosticContext).toMatchObject({ detailsFetched: 1 });
+    const [event] = result.events;
+    expect(event).not.toHaveProperty("onAfter");
+    expect(event.location).toBeUndefined();
+    // The fee and the dog line are still read: their values end at the next label.
+    expect(event).toMatchObject({ cost: null, dogFriendly: false });
+  });
+
+  it("reads neither from a list-view excerpt, where the lines run together", async () => {
+    const result = await run(entry("hump-d-12-30", HUMP_D_TITLE, "12/30/2026", HUMP_D_FLAT), { "hump-d-12-30": null });
+    expect(result.diagnosticContext).toMatchObject({ detailFetchFailures: 1 });
+    const [event] = result.events;
+    expect(event.cost).toBeNull();
+    expect(event).not.toHaveProperty("onAfter");
+    expect(event.location).toBeUndefined();
+    expect(event.description).toContain("On-After: Usually The Same Place We Started fromDrink responsibly");
   });
 });

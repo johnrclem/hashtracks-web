@@ -1,11 +1,17 @@
+import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { hasAnyErrors } from "../types";
 import { fetchWordPressRunPosts } from "../wordpress-api";
+import { inferUpcomingDate } from "../year-inference";
+import { findClockTime } from "../clock-time";
 import {
   applyDateWindow,
   chronoParseDate,
   decodeEntities,
+  fetchHTMLPage,
+  isVenueUndecided,
+  MONTHS,
   normalizeHaresField,
   parse12HourTime,
   parsePublishDate,
@@ -16,8 +22,16 @@ import {
 /**
  * Cha-Am Hash House Harriers (CAH3) adapter.
  *
- * cah3.net is a self-hosted WordPress site that publishes one blog post per
- * monthly run. Post titles follow patterns like:
+ * Three pages of cah3.net, a self-hosted WordPress site:
+ * - /hareline/ (#4187): a table of the upcoming runs, `Run | Date | Hares`,
+ *   with day and month but no year. This is the list of upcoming runs, so an
+ *   empty or unreadable table is an error.
+ * - /runs-news/: a "Next Run / Event" block with the next run's name, full
+ *   date, start time and venue. Best effort: it only adds detail to a run.
+ * - the "Run NNN" blog posts. Since mid-2026 most carry no date (#2668), so
+ *   they add little; also best effort.
+ *
+ * Post titles follow patterns like:
  *   "Run 534: Songkran Outstation APR 10 & 11"
  *   "Run 533 Saturday 8th March 2025"
  *   "Run 532 Saturday February 8 2025"
@@ -27,7 +41,7 @@ import {
  *   Location: <place>
  *   Time: <time>
  *
- * Monthly Saturday runs in the Hua Hin / Cha-Am area.
+ * Runs every other Saturday afternoon around Hua Hin.
  */
 
 const KENNEL_TAG = "cah3";
@@ -162,6 +176,209 @@ export function parseCah3Post(post: Cah3PostInput): ParseCah3PostResult {
   };
 }
 
+const SATURDAY = 6;
+const WEEKDAY_ABBREVS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+/** "2 Jan", "30 Sep (Thu)". */
+const HARELINE_DATE_RE = /^(\d{1,2}) ([A-Za-z]{3,9})\b(?: ?\(([A-Za-z]{3}))?/;
+const OPEN_CELL_RE = /^(?:tb[acd]|to be (?:announced|confirmed|decided)|\?+|-+)?$/i;
+const CLOCK_24H_RE = /\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/;
+const MAPS_HREF_RE = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]+\/maps)/i;
+
+const cellText = (text: string): string => decodeEntities(text).replaceAll(/\s+/g, " ").trim();
+
+/** One row of the /hareline/ table. */
+export interface Cah3HarelineRow {
+  runNumber?: number;
+  date: string;
+  /** The third cell as written; null when it is empty or "TBC". */
+  cell: string | null;
+  /** The row's own Facebook event, when the run number links to one. */
+  facebookUrl?: string;
+}
+
+export interface Cah3Hareline {
+  /** False when the page has no `Run | Date | …` table. */
+  tableFound: boolean;
+  rows: Cah3HarelineRow[];
+  /** Rows whose date could not be placed (unreadable, or the weekday disagrees). */
+  undatedRows: string[];
+}
+
+/**
+ * Read the /hareline/ table. Its dates have no year, and the club runs on
+ * Saturdays, so a date is accepted only in the year the upcoming window gives
+ * it AND where it falls on a Saturday (or on the weekday the cell states,
+ * "30 Sep (Thu)"). A row left over from last season fails that test and is
+ * dropped, never filed a year ahead.
+ * Exported for unit testing.
+ */
+export function parseCah3Hareline($: CheerioAPI, now: Date = new Date()): Cah3Hareline {
+  const table = $("table")
+    .filter((_, el) => {
+      const heads = $(el).find("thead th, tr:first-child th").map((_i, th) => cellText($(th).text()).toLowerCase()).get();
+      return heads[0] === "run" && heads[1] === "date";
+    })
+    .first();
+  const result: Cah3Hareline = { tableFound: table.length > 0, rows: [], undatedRows: [] };
+
+  table.find("tbody tr").each((_, tr) => {
+    const cells = $(tr).find("td");
+    if (cells.length < 2) return;
+    const runText = cellText(cells.eq(0).text());
+    const dateText = cellText(cells.eq(1).text());
+    const m = HARELINE_DATE_RE.exec(dateText);
+    const month = m ? MONTHS[m[2].toLowerCase()] : undefined;
+    const statedWeekday = m?.[3] ? WEEKDAY_ABBREVS.indexOf(m[3].toLowerCase()) : SATURDAY;
+    const date = m && month && statedWeekday >= 0
+      ? inferUpcomingDate(Number.parseInt(m[1], 10), month, statedWeekday, now)
+      : null;
+    if (!date) {
+      result.undatedRows.push(`${runText} ${dateText}`.trim().slice(0, 80));
+      return;
+    }
+    const runMatch = /^#? ?(\d+)$/.exec(runText);
+    const third = cellText(cells.eq(2).text());
+    const href = cells.eq(0).find("a[href]").attr("href");
+    result.rows.push({
+      runNumber: runMatch ? Number.parseInt(runMatch[1], 10) : undefined,
+      date,
+      cell: OPEN_CELL_RE.test(third) ? null : third,
+      facebookUrl: href && /^https:\/\/(?:www\.)?facebook\.com\/events\/\d+/.test(href) ? href : undefined,
+    });
+  });
+  return result;
+}
+
+/** The "Next Run / Event" block of /runs-news/. */
+export interface Cah3NextRun {
+  runNumber: number;
+  title?: string;
+  date?: string;
+  startTime?: string;
+  location?: string;
+  locationUrl?: string;
+  description?: string;
+}
+
+/**
+ * Read the next run from /runs-news/: an `<h3>Run #553: New Year Beach
+ * Picnic</h3>` heading followed by a bold "Saturday 2 January 2027 · 16:00"
+ * line, a "Where:" line, map links and free paragraphs.
+ * Exported for unit testing.
+ */
+export function parseCah3NextRun($: CheerioAPI): Cah3NextRun | null {
+  const heading = $("h3, h2")
+    .filter((_, el) => /^Run ?#? ?\d+/i.test(cellText($(el).text())))
+    .first();
+  if (heading.length === 0) return null;
+  const headingText = cellText(heading.text());
+  const runNumber = Number.parseInt(TITLE_RUN_RE.exec(headingText)?.[1] ?? "", 10);
+  if (!Number.isFinite(runNumber)) return null;
+
+  const next: Cah3NextRun = {
+    runNumber,
+    title: headingText.replace(/^Run ?#? ?\d+ ?[:\-–]? ?/i, "").trim() || undefined,
+  };
+  const prose: string[] = [];
+  heading.nextUntil("h2, h3, hr", "p").each((_, p) => {
+    const text = cellText($(p).text());
+    const label = cellText($(p).find("strong").first().text());
+    if (!text) return;
+    if (/^where ?:/i.test(text)) {
+      const venue = text.replace(/^where ?: ?/i, "").replace(/\.$/, "").trim();
+      if (venue && !isVenueUndecided(venue)) next.location = venue;
+    } else if (/^google maps ?:/i.test(text)) {
+      next.locationUrl = $(p).find("a[href]").map((_i, a) => $(a).attr("href")).get().find((href) => MAPS_HREF_RE.test(href));
+    } else if (label && label === text && !next.date) {
+      // The bold line: "Saturday 2 January 2027 · 16:00".
+      next.date = chronoParseDate(text, "en-GB") ?? undefined;
+      // "3:30 pm" first: read as 24-hour it would be 03:30.
+      const clock = CLOCK_24H_RE.exec(text);
+      next.startTime = findClockTime(text)?.time
+        ?? (clock ? `${clock[1].padStart(2, "0")}:${clock[2]}` : undefined);
+    } else if (!label && $(p).find("a").text().trim() !== $(p).text().trim()) {
+      prose.push(text);
+    }
+  });
+  if (prose.length > 0) next.description = prose.join("\n\n");
+  return next;
+}
+
+/**
+ * Words that mark a cell as the run's name ("New Year Beach Picnic"), not a hare's.
+ * "Beach" and "party" are left out: they turn up in hash names ("Beach Bum").
+ */
+const RUN_NAME_WORDS = new Set([
+  "run", "picnic", "outstation", "hash", "anniversary", "agm",
+  "christmas", "xmas", "songkran", "halloween",
+]);
+
+/** True only when the text has one of those words; a hash name alone ("Drag Queen") is a hare. */
+const isRunName = (cell: string): boolean =>
+  /\bnew year\b/i.test(cell) || cell.toLowerCase().split(/[^a-z]+/).some((word) => RUN_NAME_WORDS.has(word));
+
+/**
+ * Build the events for the hareline rows, with the next run's details from
+ * /runs-news/ laid over its row.
+ *
+ * The third column is headed "Hares" but holds the run's name when the run has
+ * no hares ("New Year Beach Picnic"). The cell's own words settle which, so a
+ * row reads the same on every scrape, with or without the next-run page: a run
+ * name becomes the title and clears the hares; anything else stays hares. When
+ * the next-run heading only repeats the hares, the title is left to the merge
+ * pipeline's default, never a hare's name.
+ * Exported for unit testing.
+ */
+export function buildCah3HarelineEvents(
+  rows: Cah3HarelineRow[],
+  next: Cah3NextRun | null,
+  baseUrl: string,
+): RawEventData[] {
+  const harelineUrl = `${baseUrl}/hareline/`;
+  const events = rows.map((row): RawEventData => {
+    const cellIsName = !!row.cell && isRunName(row.cell);
+    const event: RawEventData = {
+      date: row.date,
+      kennelTags: [KENNEL_TAG],
+      runNumber: row.runNumber,
+      hares: cellIsName ? null : row.cell,
+      ...(cellIsName && { title: row.cell ?? undefined }),
+      startTime: DEFAULT_START_TIME,
+      sourceUrl: harelineUrl,
+      ...(row.facebookUrl && { externalLinks: [{ url: row.facebookUrl, label: "Facebook event" }] }),
+    };
+    if (!next || row.runNumber === undefined || next.runNumber !== row.runNumber) return event;
+
+    const repeatsHares = !cellIsName && !!row.cell && next.title?.toLowerCase() === row.cell.toLowerCase();
+    return {
+      ...event,
+      // The next-run page gives the full date, year included.
+      date: next.date ?? event.date,
+      ...(next.title && !repeatsHares && { title: next.title }),
+      ...(next.startTime && { startTime: next.startTime }),
+      ...(next.location && { location: next.location }),
+      ...(next.locationUrl && { locationUrl: next.locationUrl }),
+      ...(next.description && { description: next.description }),
+    };
+  });
+
+  // A next run the hareline doesn't list yet still gets its event.
+  if (next?.date && !rows.some((row) => row.runNumber === next.runNumber)) {
+    events.push({
+      date: next.date,
+      kennelTags: [KENNEL_TAG],
+      runNumber: next.runNumber,
+      title: next.title,
+      startTime: next.startTime ?? DEFAULT_START_TIME,
+      location: next.location,
+      locationUrl: next.locationUrl,
+      description: next.description,
+      sourceUrl: `${baseUrl}/runs-news/`,
+    });
+  }
+  return events;
+}
+
 export class Cah3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -169,34 +386,58 @@ export class Cah3Adapter implements SourceAdapter {
     source: Source,
     options?: { days?: number },
   ): Promise<ScrapeResult> {
-    const baseUrl = source.url || "https://cah3.net";
+    const baseUrl = (source.url || "https://cah3.net").replace(/\/+$/, "");
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
+    // The upcoming runs. This page is the one that must work: a hareline that
+    // parses to nothing is reported, so reconcile doesn't read it as "no runs".
+    const harelineUrl = `${baseUrl}/hareline/`;
+    const harelinePage = await fetchHTMLPage(harelineUrl);
+    let hareline: Cah3Hareline = { tableFound: false, rows: [], undatedRows: [] };
+    if (harelinePage.ok) {
+      hareline = parseCah3Hareline(harelinePage.$);
+      if (hareline.rows.length === 0) {
+        errors.push(
+          hareline.tableFound
+            ? `CAH3 hareline: none of the ${hareline.undatedRows.length} row(s) has a date in the upcoming window`
+            : "CAH3 hareline: no Run / Date table found on the page",
+        );
+      }
+    } else {
+      errors.push(...harelinePage.result.errors.map((e) => `CAH3 hareline: ${e}`));
+      if (harelinePage.result.errorDetails?.fetch) errorDetails.fetch = harelinePage.result.errorDetails.fetch;
+    }
+    if (hareline.undatedRows.length > 0) {
+      errorDetails.parse = hareline.undatedRows.map((rawText, row) => ({
+        row,
+        section: "hareline",
+        field: "date",
+        error: "Date is unreadable or does not fall on the expected weekday in the upcoming window",
+        rawText,
+      }));
+    }
+
+    // The next run's details. Without them the hareline rows still stand.
+    const nextRunPage = await fetchHTMLPage(`${baseUrl}/runs-news/`);
+    const nextRun = nextRunPage.ok ? parseCah3NextRun(nextRunPage.$) : null;
+    const harelineEvents = buildCah3HarelineEvents(hareline.rows, nextRun, baseUrl);
+    const harelineRunNumbers = new Set(harelineEvents.map((e) => e.runNumber));
+
+    // The run posts. Best effort since #4187: the hareline is the list of
+    // runs, and an outage of the posts API must not fail the scrape.
     const wpResult = await fetchWordPressRunPosts(baseUrl, {
       noPostsMessage: "CAH3 WordPress API returned no posts",
     });
-    if (!wpResult.ok) return wpResult.result;
+    const posts = wpResult.ok ? wpResult.posts : [];
 
     // #2668: cah3.net redesigned its "Run NNN" posts around mid-2026 onto a
     // generic "RUN DIRECTIONS / SPECIAL NOTE / ON AFTER" template that has NO
-    // date field anywhere (title or body) — confirmed live 2026-08-13 by
-    // inspecting the raw WP REST payload (no ACF/meta date field either).
-    // The site's own /hareline/ page now points hares at a Facebook Events
-    // page for scheduling instead. This was already a known, by-design
-    // partial-parse source (see the seed comment: "~20% of posts whose
-    // titles do carry dates ... rejects the rest", paired with a
-    // STATIC_SCHEDULE source for the recurring baseline) — the redesign just
-    // pushed the miss rate higher. A per-post "no parseable date" skip here
-    // is expected steady state, not format drift, so it's tracked as a
-    // diagnostic count rather than pushed into `errors` (which drives
-    // consecutive-failure alerts). Only escalate to a hard error if literally
-    // NO posts yield a dated event — that would mean the ~20% baseline itself
-    // broke, which the STATIC_SCHEDULE sibling can't detect on its own.
-    const events: RawEventData[] = [];
+    // date field anywhere (title or body), so most posts are skipped. That is
+    // steady state, counted in the diagnostics and never an error.
+    const events: RawEventData[] = [...harelineEvents];
     const noDateTitles: string[] = [];
-    for (let i = 0; i < wpResult.posts.length; i++) {
-      const post = wpResult.posts[i];
+    for (const post of posts) {
       const result = parseCah3Post({
         title: post.title,
         content: post.content,
@@ -204,27 +445,11 @@ export class Cah3Adapter implements SourceAdapter {
         date: post.date,
       });
       if (result.ok) {
-        events.push(result.event);
+        // The hareline's row is the run's listing; a post about it adds no second event.
+        if (!harelineRunNumbers.has(result.event.runNumber)) events.push(result.event);
         continue;
       }
-      if (result.reason === "not-run-post") continue;
-      noDateTitles.push(result.title.slice(0, 80));
-      errorDetails.parse = [
-        ...(errorDetails.parse ?? []),
-        {
-          row: i,
-          section: "post",
-          field: "date",
-          error: "No parseable date in title or body",
-          rawText: `Title: ${result.title}`.slice(0, 500),
-        },
-      ];
-    }
-
-    if (events.length === 0 && noDateTitles.length > 0) {
-      errors.push(
-        `CAH3: ${noDateTitles.length} post(s) fetched but none had a parseable date — the ~20% title-date baseline may have broken`,
-      );
+      if (result.reason === "no-date") noDateTitles.push(result.title.slice(0, 80));
     }
 
     const days = options?.days ?? source.scrapeDays ?? 365;
@@ -233,13 +458,18 @@ export class Cah3Adapter implements SourceAdapter {
         events,
         errors,
         errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
+        structureHash: harelinePage.ok ? harelinePage.structureHash : undefined,
         diagnosticContext: {
-          fetchMethod: "wordpress-api",
-          postsFound: wpResult.posts.length,
+          fetchMethod: "html+wordpress-api",
+          harelineRows: hareline.rows.length,
+          harelineUndatedRows: hareline.undatedRows.length,
+          nextRunFound: nextRun?.runNumber ?? null,
+          nextRunFetchError: nextRunPage.ok ? undefined : nextRunPage.result.errors[0],
+          postsFound: posts.length,
+          postsFetchError: wpResult.ok ? undefined : wpResult.result.errors[0],
           eventsParsed: events.length,
           skippedNoDate: noDateTitles.length,
           skippedNoDateTitles: noDateTitles,
-          fetchDurationMs: wpResult.fetchDurationMs,
         },
       },
       days,

@@ -134,3 +134,46 @@ describe("CityHashAdapter.fetch", () => {
     expect(JSON.stringify(result)).not.toContain("Private Name");
   });
 });
+
+describe("a theme line in the description (#3333)", () => {
+  const withLines = (...lines: string[]) => parse({ Description: lines.map((l) => `<p>${l}</p>`).join("\n\n") + "\n" });
+
+  it("puts a 'Theme: …' line in the title (run #1958 on 28 Dec 2026)", () => {
+    const event = parse({
+      Title: "City Hash R*n #1958",
+      Description: "<p>Hare: 50 Shades</p>\n\n<p>Pub - TBA</p>\n\n<p>Station - TBA</p>\n\n<p>Theme: Burns night</p>\n",
+    });
+    expect(event?.title).toBe("City Hash Run #1958 - Burns night");
+    expect(event?.hares).toBe("50 Shades");
+  });
+
+  it("reads 'Theme - …' with a dash and a non-breaking space", () => {
+    expect(withLines("Hare: Sort Yourself out\u00a0", "Theme -\u00a0Santas Express Delivery R*n")?.title)
+      .toBe("City Hash Run #1953 - Santas Express Delivery R*n");
+  });
+
+  it("drops quotes around the theme", () => {
+    expect(withLines("Hares: Hole in one &amp; Oktoberflesh", 'Theme: "Finance Bros"')?.title)
+      .toBe("City Hash Run #1953 - Finance Bros");
+  });
+
+  it("keeps the card title's theme when it has one", () => {
+    const event = parse({
+      Title: "City Hash R*n #1953 Christmas Special",
+      Description: "<p>Hare: Sort Yourself out</p>\n\n<p>Theme: Santa</p>\n",
+    });
+    expect(event?.title).toBe("City Hash Run #1953 - Christmas Special");
+  });
+
+  it("leaves the title bare for no theme line or a placeholder", () => {
+    expect(parse()?.title).toBe("City Hash Run #1953");
+    expect(withLines("Hare: Sort Yourself out", "Theme: TBC")?.title).toBe("City Hash Run #1953");
+    expect(withLines("Hare: Sort Yourself out", "Theme:")?.title).toBe("City Hash Run #1953");
+    // A blank theme does not take the next line.
+    expect(withLines("Hare: Sort Yourself out", "Theme:", "Station - Bank")?.title).toBe("City Hash Run #1953");
+  });
+
+  it("ignores the word inside a sentence", () => {
+    expect(withLines("Hare: Sort Yourself out", "No theme: just beer")?.title).toBe("City Hash Run #1953");
+  });
+});

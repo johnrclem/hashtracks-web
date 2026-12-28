@@ -260,6 +260,61 @@ export function classifyLocationCell(text: string | undefined): ClassifiedLocati
   return { location: cleaned, startTime };
 }
 
+// ---------------------------------------------------------------------------
+// Hare/s cells that name no hare (#3529)
+//
+//   "Join the men until after Waitangi Day" | "Check run locations at:"
+//       a notice that the club runs with another hash for some weeks: no run
+//   "Run with the men - Butcher" | "6 Waterstone Way, Henderson."
+//       a joint run at an address: a run, and the hare is after the dash
+//   "Christmas run"            the run's name
+//   "Back with the Hussies"    a note on the first run after the break
+//   "Mangawai Heads Hash House"  the club that hosts the run
+// ---------------------------------------------------------------------------
+
+const JOIN_NOTICE_RE = /^join\s+(?:the\s+)?(?:men|women|girls|guys|boys)\b/i;
+const RUN_WITH_PREFIX_RE = /^run\s+with\s+the\s+(?:men|women|girls|guys|boys)\s*[-\u2013\u2014]\s*/i;
+const RUN_NAME_RE = /\brun$/i;
+const HARE_DASH_RE = / [-\u2013\u2014] /;
+const NOT_A_HARE_RE = /^back\s+with\b|\bhash\s+house\b/i;
+
+/** True for a street address: a numbered street with a known street word. */
+function looksLikeAddress(text: string | undefined): boolean {
+  return !!text && ADDRESS_TAIL_RE.test(text) && STREET_SUFFIX_RE.test(text);
+}
+
+/**
+ * A dated row that only says the club joins another hash ("Join the men until
+ * after Waitangi Day", with a pointer to that hash's site where the venue would
+ * be). It is no run of this club's. A joint run at an address stays a run.
+ */
+export function isJoinOtherHashNotice(row: Pick<AucklandHussiesParsedRow, "hareText" | "locationText">): boolean {
+  const hare = row.hareText?.trim() ?? "";
+  return JOIN_NOTICE_RE.test(hare) && !looksLikeAddress(row.locationText?.trim().replace(/\.$/, ""));
+}
+
+/**
+ * Read the Hare/s cell. `hares: null` (not undefined) when the cell holds a
+ * note or the run's name, so a note stored as a hare name is cleared.
+ */
+export function classifyHareCell(text: string | undefined): { hares: string | null | undefined; title?: string } {
+  const cleaned = stripPlaceholder(text);
+  if (!cleaned) return { hares: undefined };
+  // "Run with the men - " is a note, never the hare before a run's name.
+  const named = cleaned.replace(RUN_WITH_PREFIX_RE, "");
+  if (RUN_NAME_RE.test(named)) {
+    // "Butcher - Christmas run": the hare, then the run's name.
+    const dash = HARE_DASH_RE.exec(named);
+    if (!dash) return { hares: null, title: named };
+    return {
+      hares: normalizeHaresField(named.slice(0, dash.index)),
+      title: named.slice(dash.index + dash[0].length).trim(),
+    };
+  }
+  if (NOT_A_HARE_RE.test(cleaned)) return { hares: null };
+  return { hares: normalizeHaresField(named) };
+}
+
 export interface AucklandHussiesParsedRow {
   dateText: string;
   hareText?: string;
@@ -295,7 +350,7 @@ export function parseAucklandHussiesRow(
   if (!parsed) return null;
   const date = bumpYearIfBefore(parsed, opts.prevDate);
 
-  const hares = normalizeHaresField(stripPlaceholder(row.hareText));
+  const { hares, title } = classifyHareCell(row.hareText);
   // Cheerio decodes &nbsp; to U+00A0, which String#trim already strips, so
   // `stripPlaceholder` cleanly drops cells that hold nothing but &nbsp;.
   // Then route the residual through classifyLocationCell so per-event time
@@ -306,6 +361,7 @@ export function parseAucklandHussiesRow(
   return {
     date,
     kennelTags: [opts.kennelTag],
+    ...(title && { title }),
     hares,
     location,
     description,
@@ -426,6 +482,7 @@ export class AucklandHussiesAdapter implements SourceAdapter {
     // tail peel-back can recover the venue.
     const rows = $("tr").toArray();
     let rowsConsidered = 0;
+    let noticeRowsSkipped = 0;
     let prevDate: string | undefined;
     for (let i = 0; i < rows.length; i++) {
       const row = rows.at(i);
@@ -447,6 +504,10 @@ export class AucklandHussiesAdapter implements SourceAdapter {
         const event = parseAucklandHussiesRow(cellsWithMerged, { kennelTag, sourceUrl, prevDate });
         if (!event) continue;
         prevDate = event.date;
+        if (isJoinOtherHashNotice(cellsWithMerged)) {
+          noticeRowsSkipped += 1;
+          continue;
+        }
         const eventDate = new Date(`${event.date}T12:00:00Z`);
         if (eventDate < minDate || eventDate > maxDate) continue;
         events.push(event);
@@ -470,6 +531,7 @@ export class AucklandHussiesAdapter implements SourceAdapter {
       errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
       diagnosticContext: {
         rowsConsidered,
+        noticeRowsSkipped,
         eventsParsed: events.length,
         fetchDurationMs,
       },

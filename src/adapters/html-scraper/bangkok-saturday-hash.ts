@@ -9,7 +9,8 @@
  * The "BSSH3 Meetup" source (trust 7) owns the meeting point, title and times.
  * This feed's `location_name` is usually where the *trail* is, and `meet_time`
  * is the time at the meeting point, so pairing them would send people to the
- * wrong place (#3264). The run site goes into `description` and, with its map
+ * wrong place (#3264). `price` (baht) becomes `cost`, which fills an event
+ * Meetup left without one (#3921). The run site goes into `description` and, with its map
  * pin, a labelled `externalLinks` entry ("Run location: …"), which merge adds
  * to Meetup-owned events too. `location` is never emitted.
  *
@@ -34,6 +35,8 @@ const OUTSTATION_RE = /outstation/i;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM_RE = /^\d{2}:\d{2}/;
 const RUN_NUMBER_RE = /^\d+$/;
+/** "500.00": baht, with or without satang. */
+const PRICE_RE = /^(\d{1,6})(?:\.(\d{2}))?$/;
 
 export interface BsshRun {
   id: string;
@@ -43,12 +46,25 @@ export interface BsshRun {
   maps_link: string | null;
   description: string | null;
   meet_time: string | null;
+  /** The run fee in baht, e.g. "500.00". */
+  price?: string | null;
 }
 
 /** The run site, or undefined for a blank or placeholder value. */
 function cleanSite(value: string | null): string | undefined {
   const site = cleanLocationName(value);
   return site && !PLACEHOLDER_SITE_RE.test(site) ? site : undefined;
+}
+
+/**
+ * "500.00" → "500 THB" (#3921). Undefined for a blank, zero or unreadable price,
+ * never null: Meetup owns this event, and this feed must not clear its cost.
+ */
+function formatPrice(value: string | null | undefined): string | undefined {
+  const m = PRICE_RE.exec(value?.trim() ?? "");
+  if (!m || Number.parseInt(m[1], 10) === 0) return undefined;
+  const baht = String(Number.parseInt(m[1], 10));
+  return m[2] && m[2] !== "00" ? `${baht}.${m[2]} THB` : `${baht} THB`;
 }
 
 /** Map one feed row to a RawEvent. Exported for tests. */
@@ -72,6 +88,7 @@ export function parseBsshRun(row: BsshRun): { event: RawEventData } | { error: s
       runNumber: Number.parseInt(runText, 10),
       description: [site && `Run location: ${site}`, note].filter(Boolean).join("\n") || undefined,
       startTime: time?.[0],
+      cost: formatPrice(row.price),
       sourceUrl: EVENTS_PAGE_URL,
       externalLinks: site && mapsLink ? [{ url: mapsLink, label: `Run location: ${site}` }] : undefined,
     },

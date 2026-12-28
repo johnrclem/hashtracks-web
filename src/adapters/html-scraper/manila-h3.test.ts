@@ -25,7 +25,7 @@ const FIXTURE = `<!DOCTYPE html><html><head>
 <p><span>direksyon -</span></p>
 <p><span>too easy - ononuckingon</span></p>
 <p><span>mapa: </span><a href="https://tinyurl.com/5b7xvkt3"><span>https://tinyurl.com/5b7xvkt3</span></a></p>
-<p><span>contact: squatta1@yahoo.com</span></p>
+<p><span>contact: hash@example.com</span></p>
 <p><span>ridikulist</span></p>
 <p><span>archives/hashtory squatta</span></p>
 </body></html>`;
@@ -56,6 +56,27 @@ describe("parseManilaH3Page", () => {
       "",
     );
     expect(parseManilaH3Page(noBakit, SOURCE_URL).event?.description).toBeUndefined();
+  });
+
+  it("reads the start time written on the 'kailan (when)' line (#4199)", () => {
+    // Live 2026-12-28: <span>sikoklok</span><span>= 6pm; mon28dec26</span>
+    const withTime = FIXTURE.replace(
+      "<span>sikoklok</span><span>mon08jun26</span>",
+      "<span>sikoklok</span><span>= 6pm; mon28dec26</span>",
+    );
+    const { event } = parseManilaH3Page(withTime, SOURCE_URL);
+    expect(event).toMatchObject({ date: "2026-12-28", startTime: "18:00" });
+    const halfPast = parseManilaH3Page(withTime.replace("= 6pm;", "= 5:30 pm;"), SOURCE_URL).event;
+    expect(halfPast).toMatchObject({ date: "2026-12-28", startTime: "17:30" });
+  });
+
+  it("emits no start time when the line names none (no default)", () => {
+    // "sikoklokmon08jun26" and month tokens next to digits ("04apr27", "08may26") are not times.
+    expect(parseManilaH3Page(FIXTURE, SOURCE_URL).event?.startTime).toBeUndefined();
+    for (const token of ["mon05apr27", "mon10may27", "mon03aug26"]) {
+      const event = parseManilaH3Page(FIXTURE.replace("mon08jun26", token), SOURCE_URL).event;
+      expect(event?.startTime).toBeUndefined();
+    }
   });
 
   it("leaves title undefined so merge.ts synthesizes 'Manila H3 Trail #N'", () => {

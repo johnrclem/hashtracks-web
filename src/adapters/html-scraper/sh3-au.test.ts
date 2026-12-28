@@ -91,6 +91,59 @@ describe("sh3-au parseSh3Paragraph", () => {
     expect(e!.startTime).toBe("18:30");
   });
 
+  describe("run name in the heading (#4201)", () => {
+    const DEC = new Date("2026-12-28T12:00:00Z");
+    const titleOf = (text: string) => parseSh3Paragraph(text, URL, DEC)!.title;
+
+    it("takes the name after the run number and leaves the time tail out", () => {
+      // Live paragraph text, 2026-12-28.
+      const e = parseSh3Paragraph(
+        "Run #3107 – Boxing Day Breakfast with Partners BREAKFAST – 8:30am startDate: 28th December @ 8:30am Hares: Lightning, Bandicoot & CinderellaStart: North Harbour ReserveCLICK HERE FOR MAPOn On: Bacon & Egg roll, Champgne, Beeer, soft drinks – ONLY $15",
+        URL,
+        DEC,
+      )!;
+      expect(e.title).toBe("Boxing Day Breakfast with Partners BREAKFAST");
+      expect(e.runNumber).toBe(3107);
+      expect(e.date).toBe("2026-12-28");
+      expect(e.startTime).toBe("08:30");
+      expect(e.hares).toBe("Lightning, Bandicoot & Cinderella");
+      expect(e.location).toBe("North Harbour Reserve");
+    });
+
+    it("gives no title for the usual bare heading, so merge writes its default", () => {
+      // Live next run, 2026-12-28.
+      expect(
+        titleOf("Run #3108Date: 4th January @ 6:30pm Hares: Exocet and ScudStart: Behind Scuds place – Fairyland Ave, off River Rd, Chatswood WestCLICK HERE FOR MAPOn On: On Site"),
+      ).toBeUndefined();
+      expect(titleOf("Run #3109 Date: 11th January Hares: X Start: Park")).toBeUndefined();
+      // Context typed in the Date cell is not a heading.
+      expect(titleOf("Run #3110Date: 18th January – Tuesday Joint RunHares: X")).toBeUndefined();
+    });
+
+    it("takes the time out of a name, and keeps a time that is part of the name", () => {
+      expect(titleOf("Run #3114 – Red Dress Run 6pm start Date: 15th February Hares: X")).toBe("Red Dress Run");
+      expect(titleOf("Run #3115 – High Noon Run Date: 22nd February Hares: X")).toBe("High Noon Run");
+      expect(titleOf("Run #3116 – Noon start Date: 1st March Hares: X")).toBeUndefined();
+    });
+
+    it("gives no title when the heading holds only a time or 'start'", () => {
+      expect(titleOf("Run #3109 – 8:30am startDate: 11th January Hares: X")).toBeUndefined();
+      expect(titleOf("Run #3109 – 7pm – StartDate: 11th January Hares: X")).toBeUndefined();
+    });
+
+    it("reads a plain name, with or without a dash before it", () => {
+      expect(titleOf("Run #3100 – A celebrationDate: 9th November @ 6:30pm Hares: X")).toBe("A celebration");
+      expect(titleOf("Run #3111: Australia Day Run Date: 25th January Hares: X")).toBe("Australia Day Run");
+      expect(titleOf("Run #3112 Red Dress Run - bring a dress Date: 1st February Hares: X")).toBe(
+        "Red Dress Run – bring a dress",
+      );
+    });
+
+    it("drops a heading too long to be a name", () => {
+      expect(titleOf(`Run #3113 – ${"word ".repeat(30)}Date: 8th February Hares: X`)).toBeUndefined();
+    });
+  });
+
   it("returns null when Run # is missing", () => {
     expect(parseSh3Paragraph("Next Few Weeks", URL, REF)).toBeNull();
   });

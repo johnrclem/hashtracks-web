@@ -15,6 +15,8 @@ import {
   validateSourceConfig,
 } from "../utils";
 import { safeFetch } from "../safe-fetch";
+import { parseDecimalCoordPair } from "@/lib/geo";
+import { getLabelForUrl } from "@/lib/format";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 
 const DEFAULT_BASE = "https://indyhhh.com";
@@ -172,7 +174,7 @@ const LOCATION_LABEL_RE = /^(?:Start\s+Location|Where)\s*[?:]?$/i;
 // trail-length bundle. The jokey "Shiggy"/dog-status content stays in the
 // description rather than being forced into the difficulty/dogFriendly columns.
 const DETAIL_TITLE_LINE_RE = /^Hash\s*#?\d+\s*:/i; // list-page title echo
-const DETAIL_META_EMOJI_RE = /^(?:📅|⏰|🐇|🗺️)/; // Date/Time/Hares/Directions rows
+const DETAIL_META_EMOJI_RE = /^(?:📅|⏰|🐇|🗺️|🔗)/; // Date/Time/Hares/Directions/External Links rows
 const DETAIL_START_LOCATION_LABEL_RE = /^Start\s+Location:?$/i; // empty label row
 const DETAIL_CHROME_LINE_RE = /^(?:share|add to calendar|get directions)$/i;
 
@@ -244,9 +246,60 @@ function extractIndyTrailLength(
   return {};
 }
 
+/**
+ * The "🔗 External Links:" block of the details box holds buttons (Facebook Event,
+ * Hashrego Link). Their labels are no description (#4068): the block is taken out of
+ * the DOM and the links come back as event links. Call before `extractIndyDescription`.
+ */
+function takeIndyExternalLinks($: cheerio.CheerioAPI): { url: string; label: string }[] {
+  const links = new Map<string, string>();
+  $("strong").each((_i, el) => {
+    if (!/External\s+Links/i.test($(el).text())) return;
+    const $label = $(el);
+    const $block = $label.parent();
+    // The label and its buttons have a div of their own. If the markup ever puts the
+    // label straight into the details box, take only the label and the button row.
+    const $own = $block.find("strong").length === 1 ? $block : $label.add($label.next());
+    $own.find("a[href]").each((_j, a) => {
+      const url = $(a).attr("href")?.trim() ?? "";
+      if (/^https?:\/\//i.test(url) && !links.has(url)) links.set(url, getLabelForUrl(url));
+    });
+    $own.remove();
+  });
+  return [...links].map(([url, label]) => ({ url, label }));
+}
+
+/**
+ * The Start Location block's "Get Directions" button points at
+ * `google.com/maps/dir/?api=1&destination=<lat>%2C<lng>` (#4067). A run with no start
+ * set yet has no block, or a 0,0 destination, which is no point.
+ */
+function readIndyStartPoint(
+  $: cheerio.CheerioAPI,
+): { locationUrl: string; latitude: number; longitude: number } | undefined {
+  for (const a of $('a[href*="/maps/dir/"]').toArray()) {
+    const href = $(a).attr("href")?.trim() ?? "";
+    let destination: string | null;
+    try {
+      destination = new URL(href).searchParams.get("destination");
+    } catch {
+      continue;
+    }
+    const point = destination ? parseDecimalCoordPair(destination) : null;
+    if (point) return { locationUrl: href, latitude: point.lat, longitude: point.lng };
+  }
+  return undefined;
+}
+
 export interface IndyDetail {
   location?: string;
-  description?: string;
+  /** Maps directions link of the Start Location block, with the point it leads to. */
+  locationUrl?: string;
+  latitude?: number;
+  longitude?: number;
+  /** `null`: the page has the event's details box and no body text. Absent: not an event page. */
+  description?: string | null;
+  externalLinks?: { url: string; label: string }[];
   trailLengthText?: string;
   trailLengthMinMiles?: number;
   trailLengthMaxMiles?: number;
@@ -254,6 +307,10 @@ export interface IndyDetail {
 
 export function parseIndyDetail(html: string): IndyDetail {
   const $ = cheerio.load(html);
+  const isEventPage = $(".ht-event-details").length > 0;
+  // Both read the DOM before the description strips links out of it.
+  const externalLinks = takeIndyExternalLinks($);
+  const startPoint = readIndyStartPoint($);
   let preferred: string | undefined; // value behind "Start Location" — wins
   let fallback: string | undefined; // value behind "Where?"
 
@@ -276,7 +333,14 @@ export function parseIndyDetail(html: string): IndyDetail {
   const description = extractIndyDescription($);
   const trail = description ? extractIndyTrailLength(description) : {};
 
-  return { location: preferred ?? fallback, description, ...trail };
+  return {
+    location: preferred ?? fallback,
+    ...startPoint,
+    // Only a real event page can say "no description"; a 200 that is some other page can't.
+    description: description ?? (isEventPage ? null : undefined),
+    ...(externalLinks.length > 0 && { externalLinks }),
+    ...trail,
+  };
 }
 
 async function fetchDetailHtml(
@@ -328,12 +392,21 @@ async function enrichWithDetails(
           event.location = detail.location;
           didEnrich = true;
         }
-        // Fold the rich detail body into description (#1354). List page carries
-        // no description, so this is fill-only.
-        if (detail.description && !event.description) {
-          event.description = detail.description;
+        if (detail.locationUrl) {
+          event.locationUrl = detail.locationUrl;
+          event.latitude = detail.latitude;
+          event.longitude = detail.longitude;
           didEnrich = true;
         }
+        if (detail.externalLinks) {
+          event.externalLinks = detail.externalLinks;
+          didEnrich = true;
+        }
+        // Fold the rich detail body into description (#1354). The list page carries
+        // none, so an event page with no body says "no description": an explicit
+        // null, which also clears button labels stored before #4068.
+        if (detail.description !== undefined) event.description = detail.description;
+        if (detail.description) didEnrich = true;
         // Lift a clean mileage token into the typed trail-length bundle (#1354).
         if (detail.trailLengthText) {
           event.trailLengthText = detail.trailLengthText;

@@ -14,8 +14,9 @@ import type { AnyNode } from "domhandler";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { safeFetch } from "../safe-fetch";
-import { parse12HourTime, validateSourceConfig, buildDateWindow, stripHtmlTags, decodeEntities, extractHashRunNumber, chronoParseDate } from "../utils";
+import { parse12HourTime, validateSourceConfig, buildDateWindow, stripHtmlTags, decodeEntities, extractHashRunNumber, chronoParseDate, isPlaceholder, isVenueUndecided } from "../utils";
 import { extractHares } from "../hare-extraction";
+import { namedOnAfterVenue } from "../on-after-text";
 import { compileKennelPatterns, matchCompiledKennelPatterns, type CompiledKennelPattern } from "../kennel-patterns";
 import { stripTrailingCtas } from "../title-cta";
 
@@ -182,6 +183,72 @@ export function extractHashCash(description: string): string | undefined {
   return value || undefined;
 }
 
+/** A `Hash Cash:` value this long is a fee followed by other notes. Same limit as the iCal adapter. */
+const HASH_CASH_MAX_LENGTH = 100;
+const HASH_CASH_LINES_RE = /(?:^|\n)[ \t]*Hash[ \t]*Cash[ \t]*:[ \t]*([^\n]*)/gi;
+const NAMES_A_FEE_RE = /\d|\bfree\b/i;
+const LEADING_AMOUNT_RE = /^\$\d+(?:\.\d\d)?/;
+
+/**
+ * The fee on the page's `Hash Cash:` lines (#4149). `undefined` without such a line;
+ * `null` when none names a fee (the Burns Night page lists "Hash Cash: NEED" among its
+ * volunteer jobs). LBH writes "$5 cash unless you’re a virgin. Please arrive on time so
+ * that …": a long value keeps its first sentence, or failing that its leading amount, and
+ * `whole` is then false so the caller leaves the full line in the description.
+ */
+export function readHashCash(description: string): { cost: string; whole: boolean } | null | undefined {
+  const values = [...description.matchAll(HASH_CASH_LINES_RE)].map((m) => m[1].trim());
+  if (values.length === 0) return undefined;
+  const value = values.find((v) => NAMES_A_FEE_RE.test(v));
+  if (!value) return null;
+  if (value.length < HASH_CASH_MAX_LENGTH) return { cost: value, whole: true };
+  const sentenceEnd = value.indexOf(". ");
+  const cost = sentenceEnd > 0 && sentenceEnd < HASH_CASH_MAX_LENGTH
+    ? value.slice(0, sentenceEnd + 1)
+    : LEADING_AMOUNT_RE.exec(value)?.[0];
+  return cost ? { cost, whole: false } : null;
+}
+
+/**
+ * `On-After: <venue>` line of a detail page (#4063, #4149). `undefined` without the
+ * label; `null` when it is empty or still open ("TBD"). "Same place we started." is the
+ * hare's answer and is kept, as `namedOnAfterVenue` keeps it for every source.
+ */
+/** A line that opens with its own label: "NOTE: …", "Hash Cash: $5", "Dog-Friendly? TBD". */
+const LABELLED_LINE_RE = /^[A-Za-z][A-Za-z '’-]{0,30}[:?]/;
+const ON_AFTER_LINE_RE = /(?:^|\n)[ \t]*On[- ]After[ \t]*:[ \t]*([^\n]*)/i;
+export function extractOnAfter(description: string): string | null | undefined {
+  const m = ON_AFTER_LINE_RE.exec(description);
+  if (!m) return undefined;
+  if (m[1].trim()) return namedOnAfterVenue(m[1]);
+  // "On-After:" with the venue on the next line. Another label there means it is empty.
+  const nextLine = description
+    .slice(m.index + m[0].length)
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean);
+  return nextLine && !LABELLED_LINE_RE.test(nextLine) ? namedOnAfterVenue(nextLine) : null;
+}
+
+/** Longest `Where:` value still read as a venue; longer ones are directions. */
+const WHERE_MAX_LENGTH = 120;
+const BARE_URL_RE = /^https?:\/\/\S+$/i;
+const WHERE_LINE_RE = /(?:^|\n)[ \t]*Where[ \t]*:[ \t]*([^\n]*)/i;
+/**
+ * `Where: <venue>` line of a detail page, for an event with no Location set (#4064: "Map
+ * Unavailable", "Where: Swizzle Inn"). `undefined` without a usable line; `null` when the
+ * line says the venue is still open ("Where: TBD").
+ */
+export function extractWhere(description: string): string | null | undefined {
+  // On a mashed page the line runs on: "Swizzle InnWhen: 12/30/26Time: 6:30".
+  const line = WHERE_LINE_RE.exec(description)?.[1] ?? "";
+  const nextLabel = [line.search(PHOENIX_LABELS_A_RE), line.search(PHOENIX_LABELS_B_RE)].filter((at) => at >= 0);
+  const value = (nextLabel.length > 0 ? line.slice(0, Math.min(...nextLabel)) : line).trim();
+  // A bare link is no venue name.
+  if (!value || value.length > WHERE_MAX_LENGTH || BARE_URL_RE.test(value)) return undefined;
+  return isPlaceholder(value) || isVenueUndecided(value) ? null : value;
+}
+
 /** Normalize a hash-cash string for equality (`"$1 "` == `"$1"`). */
 function normalizeCash(value: string): string {
   return value.trim().toLowerCase().replaceAll(/\s+/g, "");
@@ -213,12 +280,14 @@ export function extractDogFriendly(description: string): boolean | null | undefi
  *  is dropped only when we successfully classified it. */
 export function cleanPhoenixDescription(
   description: string,
-  opts: { stripHashCash: boolean; stripDogFriendly: boolean },
+  opts: { stripHashCash: boolean; stripDogFriendly: boolean; stripOnAfter?: boolean },
 ): string | undefined {
   const kept = description.split("\n").filter((line) => {
     const t = line.trim();
     if (opts.stripHashCash && /^Hash[ \t]*Cash[ \t]*:/i.test(t)) return false;
     if (opts.stripDogFriendly && /^Dog[\s-]?friendly[ \t]*:/i.test(t)) return false;
+    // Only a line that holds its venue: a bare "On-After:" stays with the venue line below it.
+    if (opts.stripOnAfter && /^On[- ]After[ \t]*:[ \t]*\S/i.test(t)) return false;
     return true;
   });
   const out = kept.join("\n").replaceAll(/\n{3,}/g, "\n\n").trim();
@@ -566,6 +635,9 @@ export class PhoenixHHHAdapter implements SourceAdapter {
     let detailsFetched = 0;
     let detailFetchFailures = 0;
     let titlesFetched = 0;
+    // Events whose description is the detail page's, one label per line. A list-view
+    // excerpt can run "On-After: …" straight into the next sentence.
+    const detailed = new Set<RawEventData>();
     const DETAIL_CONCURRENCY = 3;
     const DETAIL_BATCH_DELAY = 300;
     const MAX_DETAIL_FETCH_ERROR_SAMPLES = 5;
@@ -614,7 +686,10 @@ export class PhoenixHHHAdapter implements SourceAdapter {
           if (detailRun !== undefined) batch[j].runNumber = detailRun;
           titlesFetched++;
         }
-        if (detail.description) batch[j].description = detail.description;
+        if (detail.description) {
+          batch[j].description = detail.description;
+          detailed.add(batch[j]);
+        }
         if (detail.hares) batch[j].hares = detail.hares;
       }
     }
@@ -629,7 +704,7 @@ export class PhoenixHHHAdapter implements SourceAdapter {
       // Normalize the two detail-block shapes (separated vs. single-line mashed)
       // into one-label-per-line before extracting + cleaning.
       const normalized = normalizePhoenixDetailBlock(e.description);
-      const rawCash = extractHashCash(normalized);
+      const cash = readHashCash(normalized);
       const dog = extractDogFriendly(normalized);
       // Tri-state: undefined = no label (preserve), null = unparseable (clear),
       // boolean = classified. null/boolean both propagate to the merge contract.
@@ -639,15 +714,26 @@ export class PhoenixHHHAdapter implements SourceAdapter {
       // matches, emit null (explicit clear) so a stale per-event override is
       // wiped on re-scrape rather than preserved. Hump D ($1 == $1) → null.
       const standard = kennelHashCash[e.kennelTags[0]];
-      if (rawCash !== undefined) {
-        e.cost =
-          standard && normalizeCash(rawCash) === normalizeCash(standard) ? null : rawCash;
+      if (cash !== undefined) {
+        const isStandard = cash !== null && !!standard && normalizeCash(cash.cost) === normalizeCash(standard);
+        e.cost = cash === null || isStandard ? null : cash.cost;
+      }
+      // #4063, #4064, #4149: the On-After line, and the Where line when the event has
+      // no Location set. Both from a detail page only, and from its text as written:
+      // the label splitter above would also cut "Somewhere:" into a Where line.
+      const onAfter = detailed.has(e) ? extractOnAfter(e.description) : undefined;
+      if (onAfter !== undefined) e.onAfter = onAfter;
+      if (detailed.has(e) && e.location === undefined) {
+        const where = extractWhere(e.description);
+        if (where !== undefined) e.location = where;
       }
       e.description = cleanPhoenixDescription(normalized, {
-        stripHashCash: rawCash !== undefined,
+        // A line that held more than the fee (or no fee at all) stays as written.
+        stripHashCash: cash?.whole === true,
         // Keep the raw `Dog friendly:` line when it was unparseable (dog === null)
         // so the hedged text stays visible; only strip once classified.
         stripDogFriendly: typeof dog === "boolean",
+        stripOnAfter: typeof onAfter === "string",
       });
     }
 
