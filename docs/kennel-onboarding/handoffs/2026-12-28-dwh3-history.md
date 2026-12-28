@@ -15,7 +15,8 @@
 - Type: **history backfill** (issue #3561, `historical-events-gap`)
 - Adapter: none. Frozen JSON + a short loader. Effort: small (data already curated).
 - One-line: fills the gap between 2024-12-15 and 2025-05-18, plus 2024-10-20.
-- **Why not a wide-window scrape** (the issue's suggestion): it would also store the 2025-02-16 memorial gathering, keep 2025-01-19 at 1:00 AM, and re-process every other entry on the calendar.
+- **Why not a wide-window scrape** (the issue's suggestion): it would keep 2025-01-19 at 1:00 AM, leave hares blank on 2024-10-20, cost blank on four rows and location blank on 2025-02-16 and 2025-03-16, and re-process every other entry on the calendar.
+- **The issue's two "before running it" notes are settled:** the current config already drops the 2025-02-16 memorial gathering, and #3557 is closed (the adapter returns `Mouthful`).
 - **Not covered by the earlier script:** `scripts/backfill-eph3-dwh3-all-day-history.ts` (PR #3718) loads all-day and old-title entries. These five are timed entries.
 
 ## Dedup result
@@ -51,6 +52,7 @@
 - **Home address.** "1022 SE 37th" (2025-01-19) appears to be a residence. The calendar is public; drop the location and the address in the description if preferred.
 - **Descriptions are kept**, since two venues appear only there. On 2024-10-20 a Facebook tag line naming a person was removed. A contact scan found no emails or phone numbers.
 - **Typos are verbatim** ("23nd").
+- **2024-10-20 title** still ends "Hares-mismanagement" although `hares` is also set. PR #3718 removed leftover hare labels from other titles, so trim it to "DWH 23nd SILVER Analversary-wankers invited!" if preferred.
 
 ## Reconcile safety
 All rows are dated 2025-04-20 or earlier, outside the source's `scrapeDays: 365` window as of 2026-12-28, so no scrape can cancel them.

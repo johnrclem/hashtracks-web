@@ -1977,3 +1977,4 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Source: the kennel's Google Calendar (adapter run, no DB). Frozen JSON + loader bound to "Dead Whores H3 Calendar"; no adapter or seed change. Handoff: `handoffs/2026-12-28-dwh3-history.md`, data in `handoffs/2026-12-28-dwh3-history.data.json`.
 - Events verified: **5** runs, 2024-10-20 → 2025-04-20. The 2025-02-16 memorial gathering is left out.
 - Follow-ups: prod DB not queried; loader not run. Queue refill still owed (`queued` is 0), not attempted this run.
+- *(Corrected the same day in a follow-up PR: the handoff said a wide-window scrape would store the memorial gathering; the current config drops it. Candidates passed over as before: #3019, #3034, #3286, #3429 and #3467 among others.)*
