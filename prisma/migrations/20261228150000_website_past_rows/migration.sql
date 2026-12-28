@@ -33,9 +33,11 @@ INSERT INTO missing_run VALUES
   ('cmy74fipz0ge3fer3cdkzisb5', 'cmy757791nio53v5y32b5lzz0', 'cmmr1w4560008fcm9bgu7whbo', 'cmmr1yd7d001bfcm9q37b61l1', TIMESTAMP '2026-08-30 12:00:00', TIMESTAMP '2026-08-30 12:00:00', 'America/New_York', '8cace2aee781d7bfd9f2a987f8bd2bfcfbb1fcd19953332139c9e0789050641d', '{"date":"2026-08-30","runNumber":1136,"kennelTags":["ih3"],"title":"Yabba Dabba Do Me!","sourceUrl":"http://ithacah3.org/hare-line/","location":"Preolithic McGraw"}'::jsonb),
   ('cmy73l56az6tlqj2n21u68cwu', 'cmy739jtenk2cjep2d8jo89cn', 'cmmgffarj000cunm9aciagvtx', 'src_gatr_h3_wordpress', TIMESTAMP '2026-11-27 12:00:00', TIMESTAMP '2026-11-27 12:00:00', 'America/New_York', '7480cd03cc835ec64bbc0bebf609260c84c343f11e38013091fe848756645ba4', '{"date":"2026-11-27","kennelTags":["gatr-h3"],"title":"GATRH3 Gainesville Bartender Adventure Pub Crawl","sourceUrl":"https://gatrh3.wordpress.com/2026/09/19/upcoming-gainesville-hash-trails/"}'::jsonb);
 
--- Skip a day the kennel has a run on by now.
-DELETE FROM missing_run m USING "Event" e
-WHERE e."kennelId" = m.kennel_id AND e.date = m.date AND e.status = 'CONFIRMED';
+-- Skip a day the kennel has a run on by now, and a kennel or source this database doesn't have.
+DELETE FROM missing_run m
+WHERE EXISTS (SELECT 1 FROM "Event" e WHERE e."kennelId" = m.kennel_id AND e.date = m.date AND e.status = 'CONFIRMED')
+  OR NOT EXISTS (SELECT 1 FROM "Kennel" k WHERE k.id = m.kennel_id)
+  OR NOT EXISTS (SELECT 1 FROM "Source" s WHERE s.id = m.source_id);
 
 INSERT INTO "Event" (
   id, "kennelId", date, "dateUtc", timezone, "runNumber", title, "haresText", "locationName", "startTime", cost,
@@ -48,11 +50,12 @@ FROM missing_run m JOIN "Source" s ON s.id = m.source_id
 ON CONFLICT DO NOTHING;
 
 INSERT INTO "EventKennel" ("eventId", "kennelId", "isPrimary")
-SELECT m.id, m.kennel_id, true FROM missing_run m
+SELECT m.id, m.kennel_id, true FROM missing_run m JOIN "Event" e ON e.id = m.id
 ON CONFLICT DO NOTHING;
 
 INSERT INTO "RawEvent" (id, "sourceId", "rawData", fingerprint, "scrapedAt", processed, "eventId")
-SELECT m.raw_id, m.source_id, m.raw, m.fingerprint, NOW() AT TIME ZONE 'UTC', true, m.id FROM missing_run m
+SELECT m.raw_id, m.source_id, m.raw, m.fingerprint, NOW() AT TIME ZONE 'UTC', true, m.id
+FROM missing_run m JOIN "Event" e ON e.id = m.id
 ON CONFLICT DO NOTHING;
 
 -- 2. Single rows.
