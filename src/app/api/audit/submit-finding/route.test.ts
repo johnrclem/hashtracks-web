@@ -36,7 +36,7 @@ const VALID_FINDING = {
   kind: "finding",
   stream: "CHROME_EVENT",
   kennelCode: "nych3",
-  ruleSlug: "hares-theme-leak",
+  ruleSlug: "hares-junk",
   title: "NYCH3 hares column shows theme text",
   eventIds: ["evt_1"],
   bodyMarkdown: "The hares field contains the trail theme, not hare names.",
@@ -146,7 +146,7 @@ describe("POST /api/audit/submit-finding — finding", () => {
         computeDraftContentHash({
           stream: "CHROME_EVENT",
           kennelCode: "nych3",
-          ruleSlug: "hares-theme-leak",
+          ruleSlug: "hares-junk",
           eventIds: ["evt_1"],
           bodyMarkdown: REDACTED_BODY,
         }),
@@ -293,4 +293,19 @@ describe("POST /api/audit/submit-finding — completion", () => {
       expect(mockLogCreate).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("ruleSlug vocabulary", () => {
+  it("rejects a name that is not on the list, and returns the list", async () => {
+    const res = await POST(buildApiPostRequest(URL, { ...VALID_FINDING, ruleSlug: "hares-theme-leak" }));
+    expect(res.status).toBe(400);
+    const { error } = await res.json();
+    expect(error).toContain("ruleSlug must be one of:");
+    expect(error).toContain("hares-junk");
+  });
+
+  it.each(["venue-not-read", "run-missing", "profile-bundle", "source-coverage-gap", "schema-gap", "hare-url", "other"])("accepts %s", async (ruleSlug) => {
+    const res = await POST(buildApiPostRequest(URL, { ...VALID_FINDING, ruleSlug }));
+    expect(res.status).toBe(201);
+  });
 });

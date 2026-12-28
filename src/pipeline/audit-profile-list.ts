@@ -9,7 +9,7 @@
  */
 import { LANE_LABELS, PROFILE_LIST_LABEL } from "@/lib/audit-labels";
 import { getValidatedRepo } from "@/lib/github-repo";
-import { opsGithubFromEnv } from "@/lib/ops-github";
+import { opsGithubFromEnv, type OpsGithub } from "@/lib/ops-github";
 
 import { redactFindingInput, type FileFindingInput, type FileFindingOutcome, type FilerActions } from "./audit-filer";
 
@@ -23,6 +23,25 @@ const BODY = `Missing profile facts the kennel deep dives found, one comment per
 
 A profile value that is *wrong*, not missing, has its own issue.`;
 
+/** True while list issue `number` is open and still carries `label`: a session takes a list by removing it. */
+export async function isOpenList(github: OpsGithub, number: number, label: string): Promise<boolean> {
+  const { closedAt, labels } = await github.getIssue(number);
+  return !closedAt && labels.includes(label);
+}
+
+/** Posts one kennel's finding on list issue `list` and reports it as filed there. */
+export async function commentOnList(
+  actions: Pick<FilerActions, "postComment">,
+  list: number,
+  rawInput: FileFindingInput,
+): Promise<FileFindingOutcome> {
+  // Short names repeat (three kennels are MH3), so the code says which kennel this is.
+  const { title, bodyMarkdown } = await redactFindingInput(rawInput);
+  const posted = await actions.postComment(list, `### ${title} (\`${rawInput.kennelCode}\`)\n\n${bodyMarkdown}`);
+  if (!posted) return { action: "error", reason: "comment-failed-github" };
+  return { action: "created", issueNumber: list, htmlUrl: `https://github.com/${getValidatedRepo()}/issues/${list}` };
+}
+
 /**
  * The open list's number, null when none is open. Throws when GitHub can't answer. `last` is the list
  * this run used before: it is read by number, because a session may have taken it since, and GitHub's
@@ -31,10 +50,7 @@ A profile value that is *wrong*, not missing, has its own issue.`;
 async function findOpenList(last: number | null): Promise<number | null> {
   const github = opsGithubFromEnv();
   if (!github) throw new Error("no GitHub credential");
-  if (last !== null) {
-    const { closedAt, labels } = await github.getIssue(last);
-    if (!closedAt && labels.includes(PROFILE_LIST_LABEL)) return last;
-  }
+  if (last !== null && (await isOpenList(github, last, PROFILE_LIST_LABEL))) return last;
   const open = await github.listIssues({ labels: PROFILE_LIST_LABEL, state: "open", limit: 10 });
   return open.find((i) => !i.pull && i.number !== last)?.number ?? null;
 }
@@ -55,11 +71,7 @@ export function createProfileList(actions: Pick<FilerActions, "createIssue" | "p
         if (!created) return { action: "error", reason: "create-failed" };
         list = created.number;
       }
-      // Short names repeat (three kennels are MH3), so the code says which kennel this is.
-      const { title, bodyMarkdown } = await redactFindingInput(rawInput);
-      const posted = await actions.postComment(list, `### ${title} (\`${rawInput.kennelCode}\`)\n\n${bodyMarkdown}`);
-      if (!posted) return { action: "error", reason: "comment-failed-github" };
-      return { action: "created", issueNumber: list, htmlUrl: `https://github.com/${getValidatedRepo()}/issues/${list}` };
+      return commentOnList(actions, list, rawInput);
     },
   };
 }

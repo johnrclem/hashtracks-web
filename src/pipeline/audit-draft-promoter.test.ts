@@ -12,6 +12,15 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/pipeline/audit-filer", () => ({ fileAuditFinding: vi.fn() }));
 const mockAddToList = vi.hoisted(() => vi.fn());
 vi.mock("@/pipeline/audit-profile-list", () => ({ createProfileList: () => ({ add: mockAddToList }) }));
+const addLabels = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ops-github", () => ({ opsGithubFromEnv: () => ({ addLabels }) }));
+const pattern = vi.hoisted(() => ({ add: vi.fn(), context: vi.fn(), on: vi.fn(() => false) }));
+vi.mock("@/pipeline/audit-pattern-list", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./audit-pattern-list")>()),
+  createPatternLists: () => ({ add: pattern.add }),
+  readFindingContext: pattern.context,
+  isPatternFilingOn: pattern.on,
+}));
 
 // In-memory stand-in for Postgres advisory locks: one holder per key at a time,
 // released on COMMIT, ROLLBACK or disconnect, as a transaction-level lock is.
@@ -83,6 +92,8 @@ function draft(overrides: Record<string, unknown> = {}) {
     ruleSlug: "hares-theme-leak",
     title: "NYCH3 hares theme leak",
     bodyMarkdown: "body",
+    affectedEventIds: ["evt_1"],
+    contentHash: "hash-1",
     status: "PENDING",
     promoteAttempts: 0,
     labels: [],
@@ -95,8 +106,83 @@ beforeEach(() => {
   pgState.holder = null;
   pgState.queries = [];
   mockSuppressions.mockResolvedValue(new Set<string>());
+  pattern.on.mockReturnValue(false);
+  pattern.context.mockResolvedValue({ sourceType: "GOOGLE_CALENDAR", upcoming: false });
+  pattern.add.mockResolvedValue({ action: "created", issueNumber: 5000, htmlUrl: "https://x/5000" });
   mockUpdateMany.mockResolvedValue({ count: 1 } as never); // CAS claim + marks succeed by default
   mockFile.mockResolvedValue({ action: "created", issueNumber: 42, htmlUrl: "https://x/42" } as never);
+});
+
+describe("pattern filing", () => {
+  const hares = () => draft({ ruleSlug: "hares-not-read", stream: "CHROME_KENNEL" });
+
+  it("in shadow, files the finding as before and logs the pattern issue it would join", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    mockFindMany.mockResolvedValue([hares()] as never);
+    await promoteAuditDrafts();
+    expect(mockFile).toHaveBeenCalledTimes(1);
+    expect(pattern.add).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("[GOOGLE_CALENDAR/hares-not-read]"));
+    log.mockRestore();
+  });
+
+  it("when on, adds the kennel to the pattern issue instead of opening one", async () => {
+    pattern.on.mockReturnValue(true);
+    mockFindMany.mockResolvedValue([hares()] as never);
+    const summary = await promoteAuditDrafts();
+    expect(summary.filed).toBe(1);
+    expect(mockFile).not.toHaveBeenCalled();
+    expect(pattern.add).toHaveBeenCalledWith(
+      { key: "GOOGLE_CALENDAR/hares-not-read", title: "Pattern: Google Calendar: hares: not read" },
+      expect.objectContaining({ kennelCode: "nych3" }),
+      "hash-1",
+    );
+    expectMarkedWith({ status: "FILED", issueNumber: 5000 });
+  });
+
+  it("marks a kennel already on the pattern issue as recurred", async () => {
+    pattern.on.mockReturnValue(true);
+    pattern.add.mockResolvedValue({ action: "recurred", issueNumber: 5000, htmlUrl: "https://x/5000", recurrenceCount: 1, tier: "pattern" });
+    mockFindMany.mockResolvedValue([hares()] as never);
+    expect((await promoteAuditDrafts()).recurred).toBe(1);
+    expectMarkedWith({ status: "RECURRED", filerTier: "pattern" });
+  });
+
+  it.each([
+    ["an upcoming run", true, [[42, ["upcoming"]]]],
+    ["past runs only", false, []],
+  ])("on a recurrence that lists %s, labels the open issue: %s", async (_, upcoming, calls) => {
+    pattern.context.mockResolvedValue({ sourceType: null, upcoming });
+    mockFile.mockResolvedValue({ action: "recurred", issueNumber: 42, htmlUrl: "https://x/42", recurrenceCount: 2, tier: "coarse" } as never);
+    mockFindMany.mockResolvedValue([hares()] as never);
+    expect((await promoteAuditDrafts()).recurred).toBe(1);
+    expect(addLabels.mock.calls).toEqual(calls);
+  });
+
+  it("still records the recurrence when the label can't be added", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    pattern.context.mockResolvedValue({ sourceType: null, upcoming: true });
+    addLabels.mockRejectedValueOnce(new Error("403"));
+    mockFile.mockResolvedValue({ action: "recurred", issueNumber: 42, htmlUrl: "https://x/42", recurrenceCount: 2, tier: "coarse" } as never);
+    mockFindMany.mockResolvedValue([hares()] as never);
+    expect((await promoteAuditDrafts()).recurred).toBe(1);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ["touches a run still to come", { context: { sourceType: "GOOGLE_CALENDAR", upcoming: true } }, true],
+    ["has runs from more than one source type", { context: { sourceType: null, upcoming: false } }, false],
+    ["asks for the owner's decision", { labels: ["lane:decision"], context: { sourceType: "GOOGLE_CALENDAR", upcoming: true } }, false],
+    ["uses a kennel's own name", { ruleSlug: "schedule-wrong" }, false],
+    ["uses a name from before the list", { ruleSlug: "hares-theme-leak" }, false],
+  ])("keeps an issue of its own for a finding that %s", async (_, { context, ...overrides }: Record<string, unknown>, upcoming) => {
+    pattern.on.mockReturnValue(true);
+    if (context) pattern.context.mockResolvedValue(context);
+    mockFindMany.mockResolvedValue([{ ...hares(), ...overrides }] as never);
+    await promoteAuditDrafts();
+    expect(pattern.add).not.toHaveBeenCalled();
+    expect(mockFile.mock.calls[0][0].labels.includes("upcoming")).toBe(upcoming);
+  });
 });
 
 describe("promoteAuditDrafts", () => {

@@ -72,6 +72,15 @@ export const PROFILE_FACT_RULE_SLUGS: readonly string[] = [
 /** Marks the shared list issue of missing profile facts. */
 export const PROFILE_LIST_LABEL = "profile-list";
 
+/**
+ * Marks an issue that collects one fault across kennels: one comment per kennel, on one issue per
+ * fault name and source type (`src/pipeline/audit-pattern-list.ts`).
+ */
+export const PATTERN_LIST_LABEL = "pattern-list";
+
+/** On a defect that affects a run still to come. The server sets it from the finding's events. */
+export const UPCOMING_LABEL = "upcoming";
+
 /** True when a finding's rule puts it on the shared list of profile facts. */
 export function isProfileFactRule(ruleSlug: string): boolean {
   return PROFILE_FACT_RULE_SLUGS.includes(ruleSlug);

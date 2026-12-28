@@ -56,6 +56,22 @@ back to the labels used today (below).
     all. The weekly scorecard counts them by field and source (`r1_details_left_in_text`), and that
     count picks the next reader change. When a source's number jumps, look at that source.
     `src/lib/counted-details.ts` holds the fields and patterns, for the count and the audit prompts.
+- **Audit agents name a finding from a fixed list** (owner, 28 Dec 2026; `src/lib/audit-taxonomy.ts`).
+  A name says which detail is wrong and how (`hares-not-read`, `venue-junk`, `run-missing`), never
+  which kennel. The prompts print the list and the submit endpoint rejects any other name with the
+  list, so the agent can retry. Drafts queued under older names are still filed as before.
+- **Pattern issues** (`src/pipeline/audit-pattern-list.ts`): with `AUDIT_PATTERN_FILING=on`, a finding
+  under a grouped name joins one issue per name and source type ("Pattern: Google Calendar: hares:
+  not read", label `pattern-list`) as a comment with the kennel's evidence. A kennel already on the
+  issue is not added twice. The session that takes a pattern issue removes the label first, fixes
+  the shared reader or setting, checks each kennel listed and closes it. The issue carries
+  `audit-fixer:skip` until the fixer's rules cover shared fixes. A finding keeps an issue of its own
+  when a run it lists is today or later (the server adds the `upcoming` label to a defect), when its
+  name is `run-missing` or `run-cancel-state`, or a kennel's own (`profile-wrong`, `schedule-wrong`,
+  `other`), when the agent asked for
+  `lane:decision`, when it lists no runs, or when the runs don't come from one source type.
+  Any other value of the variable is **shadow**: everything is filed as before, and the promoter logs
+  `Shadow: draft … would join "Pattern: …"`. The `upcoming` label is set in both modes.
 - **Agents request `lane:decision`, and nothing else,** with `"labels": ["lane:decision"]` on a
   finding, putting the question on the body's first line. The submit endpoint rejects any other
   label (400).
