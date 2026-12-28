@@ -9,6 +9,8 @@ logbook + kennel directory.
 - `npm run dev` — Start local dev server (http://localhost:3000)
 - `npm run build` — Production build
 - `npm test` — Run test suite (Vitest, 300+ test files)
+- `npm run golden-corpus check` / `update` — What a pipeline change does to ~2,000 stored rows / store it (see `docs/ops/system.md#replaying-a-pipeline-change`)
+- `npx tsx scripts/replay.ts snapshot|diff` — The same for every stored row, on a local copy of prod
 - `npx prisma studio` — Visual database browser
 - `npm run prisma -- db push` — Push schema changes to dev DB (**local only** — wrapper refuses to run against non-local hosts; Vercel runs `migrate deploy`)
 - `npm run prisma -- migrate dev --name <change>` — Author a new versioned migration (wrapper refuses to run against prod `DATABASE_URL`; review SQL before committing)
@@ -270,7 +272,7 @@ logbook + kennel directory.
 - `.github/workflows/claude.yml` — Claude Code interactive (issue/PR @claude mentions, label_trigger: claude-fix)
 
 ## Documentation
-- `docs/ops/system.md` — Ops system: the three loops (scraper health, data quality, coverage), automations, prod-write gates, measures, migration template + dry run + failed-migration runbook
+- `docs/ops/system.md` — Ops system: the three loops (scraper health, data quality, coverage), automations, prod-write gates, measures, replaying a pipeline change (diff report every `src/pipeline/**` PR pastes) + golden corpus, migration template + dry run + failed-migration runbook
 - `docs/source-onboarding-playbook.md` — Step-by-step guide for adding new data sources
 - `docs/roadmap.md` — Implementation roadmap for source scaling, historical import, monitoring
 - `docs/competitive-analysis.md` — Harrier Central competitor analysis and strategic positioning

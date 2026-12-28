@@ -496,6 +496,71 @@ The digest reports these; the targets say when to add repair capacity.
 | Alerts per week | 40 or fewer |
 | Owner review latency | under 24 hours |
 
+## Replaying a pipeline change
+
+Two checks show what a change to merge, the sanitisers or a shared field reader does to stored rows.
+**A PR that touches `src/pipeline/**` or the shared reader pastes the replay's diff report in its
+description**, "No differences" included.
+
+### Replay
+
+`scripts/replay.ts` merges the current version of every stored source row again, from scratch, in a
+throwaway clone of a **local** copy of production, and writes the resulting events to a snapshot
+file. It refuses a database on any other machine. Make a fresh copy first
+(`.claude/rules/local-dev-db.md`), and leave it alone until both snapshots are taken.
+
+```bash
+export DATABASE_URL=postgresql://<you>@localhost:5432/<copy>
+npx tsx scripts/replay.ts snapshot /tmp/before.ndjson.gz     # on main
+npx tsx scripts/replay.ts snapshot /tmp/after.ndjson.gz      # on the branch
+npx tsx scripts/replay.ts diff /tmp/before.ndjson.gz /tmp/after.ndjson.gz > /tmp/report.md
+```
+
+A snapshot of every source takes about two minutes, the diff a second or two. While working on a
+change, `--type MEETUP` or `--source "<name>"` (both repeatable) takes a subset in seconds; the
+report in the PR covers every source. The report lists events added and removed and the changes per
+field, by source type, with samples (`--samples 5` for more). Values in it are scrubbed; read it
+anyway before pasting, because the repo is public. Snapshots are not scrubbed: never commit one.
+
+A branch whose migration only adds things: apply it to the copy first, then take both snapshots from
+that copy. Give the local URL in the command itself: without one, Prisma takes `DATABASE_URL` from
+`.env`, which may be production, and `migrate deploy` is not blocked there.
+
+```bash
+DATABASE_URL=postgresql://<you>@localhost:5432/<copy> npm run prisma -- migrate deploy
+```
+
+If it drops or renames a column merge uses, `main` can't run on the migrated copy. Take the "before"
+snapshot first, migrate, take the "after", and pass `--allow-different-copies` to `diff`.
+
+What it doesn't show:
+
+- Adapters don't run, so a change to one shows only through the shared code merge calls.
+- Reconcile doesn't run: `status` is what merge gives.
+- There is no network, so no geocoding: only pins the source gives.
+- `MERGE_FUZZY_DEDUP` is off, whatever prod has.
+- Events are rebuilt from the current rows alone. Compare snapshots with each other, not with prod.
+
+### Golden corpus
+
+`scripts/data/golden-corpus.jsonl` holds about 2,000 stored rows from every source type, half of them
+with labelled details in the description where a type has enough. `scripts/golden-corpus.test.ts`
+runs them through the part of merge that needs no database and compares the result with
+`golden-corpus.snapshot.jsonl`, in `npm test` and so in CI.
+
+```bash
+npm run golden-corpus check      # what changes, as a report
+npm run golden-corpus update     # store it, once every change in the report is meant
+```
+
+Commit the updated snapshot with the change that caused it. `build` picks new rows from a local copy
+and is rarely needed. The rows are public. `publicRow` in `scripts/lib/golden-corpus.ts` replaces links,
+house numbers, exact postcodes and coordinates with stand-ins, and `unsafeReason` drops a row that
+looks like it holds an address, a phone number, a payment handle, somebody's own name, a home or a
+private entry; the test runs it on the committed file. Those patterns don't catch everything, so read
+a rebuilt corpus in full before committing it, and take out what shouldn't be public with
+`npm run golden-corpus drop <id>`, which also keeps a later `build` from picking it again.
+
 ## Migrations
 
 Prod changes only through committed migration files. On production builds Vercel runs
