@@ -2241,6 +2241,7 @@ export const SOURCES = [
       url: "https://www.meetup.com/BDSM-Hash-House-Harriers/",
       type: "MEETUP" as const,
       // Disabled 2026-11-05 (silent-zero triage): Meetup group shows no events of its own; last bdsmh3 event 2022-12-19.
+      // It advertised every Hampton Roads club's runs. Route them by title before turning it on again.
       enabled: false,
       trustLevel: 7,
       scrapeFreq: "daily",
@@ -6818,8 +6819,9 @@ export const SOURCES = [
         defaultKennelTag: "gch3",
         // #3934: most runs are all-day entries ("Joe Cain Day", "Scavenger hunt").
         includeAllDayEvents: true,
-        // Survivor H3's runs stay here too while its own page is hidden. This entry names two
-        // other kennels' runs, in two towns.
+        // The calendar also lists Survivor H3 (Pensacola), whose own Facebook source is off.
+        kennelPatterns: [[String.raw`\bSurvivor\b`, "survivor-h3"]],
+        // One entry for two other kennels' runs, in two towns.
         skipPatterns: [String.raw`^Low key \(Ocean Springs\) & Survivor`],
         // The first of two entries for the Red Dress water stop on 12 Jan 2025.
         suppressICalUids: ["35pt0nk9gvksv4s5nfdjga8ofb@google.com"],
@@ -6828,7 +6830,7 @@ export const SOURCES = [
           String.raw`^Where this [^:\n]{0,30}trail lurks:\s*([^\n]+)`,
         ],
       },
-      kennelCodes: ["gch3"],
+      kennelCodes: ["gch3", "survivor-h3"],
     },
 
     // ===== INDIANA =====
@@ -8735,7 +8737,7 @@ export const SOURCES = [
       name: "Survivor H3 Facebook Hosted Events",
       url: "https://www.facebook.com/SurvivorH3/upcoming_hosted_events",
       type: "FACEBOOK_HOSTED_EVENTS" as const,
-      // Disabled 2026-11-06 (WS4 E2): soft-blocked by FB since 2026-07 and never produced an event; survivor-h3 is hidden.
+      // Disabled 2026-11-06 (WS4 E2): soft-blocked by FB since 2026-07 and never produced an event. Survivor's runs come from Gulf Coast's calendar.
       enabled: false,
       trustLevel: 8,
       scrapeFreq: "daily",

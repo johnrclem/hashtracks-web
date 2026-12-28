@@ -8297,6 +8297,22 @@ describe("GoogleCalendarAdapter — proseHarePatterns (#3571 CFMH3)", () => {
   });
 });
 
+describe("GoogleCalendarAdapter — Gulf Coast's calendar also lists Survivor H3", () => {
+  const config = SOURCES.find((s) => s.name === "Gulf Coast H3 Google Calendar")!.config as object;
+  const tags = (summary: string, description?: string) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary, description }), config)?.kennelTags;
+
+  it("files a run named after Survivor under Survivor H3", () => {
+    expect(tags("Survivor hash")).toEqual(["survivor-h3"]);
+    expect(tags("Survivor- trail & pool")).toEqual(["survivor-h3"]);
+  });
+
+  it("leaves every other run with Gulf Coast H3", () => {
+    expect(tags("Joe Cain Day")).toEqual(["gch3"]);
+    expect(tags("Halloween night costume trail", "Survivor hashers welcome")).toEqual(["gch3"]);
+  });
+});
+
 describe("GoogleCalendarAdapter — descriptionKennelPatterns (#3573 FCMH3)", () => {
   const config = {
     kennelPatterns: [["Full Moon H3", "cfmh3"], ["FCMH3", "fcmh3"]] as [string, string][],
