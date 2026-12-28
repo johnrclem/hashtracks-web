@@ -572,6 +572,50 @@ function rawFromTitleWithStrips(title: string, titleStripPatterns?: string[]) {
   return parseFacebookHostedEvents(html, { kennelTag: "h6", titleStripPatterns })[0];
 }
 
+// ── #4078: run numbers written without a `#` ("MH3 Trail 1405") ──
+
+describe("titleRunNumberPatterns (#4078)", () => {
+  // Memphis H3's four-digit trail numbers; GyNO H3's one- and two-digit ones on the
+  // same Page stay unread (#4129: the Page labels two of its runs "Trail 16").
+  const MH3_TRAIL = [String.raw`(?:MH3 |\()Trail (\d{4})\b`];
+  const runNumberOf = (name: string, titleRunNumberPatterns?: string[]) => {
+    const html = `<script type="application/json">{
+      "rich":{"__typename":"Event","id":"123456789012345","name":${JSON.stringify(name)}},
+      "time":{"id":"123456789012345","start_timestamp":1778353200}
+    }</script>`;
+    return parseFacebookHostedEvents(html, { kennelTag: "mh3-tn", titleRunNumberPatterns })[0].runNumber;
+  };
+
+  it.each([
+    ["Boxing Day Hash! (MH3 Trail 1404) - ", 1404],
+    ["MH3 Trail 1405 - January Moonlight Trail", 1405],
+    ["MH3 Onesie Hash (Trail 1406) - ", 1406],
+    ["MH3 Trail 1407 - ", 1407],
+    ["Swamp Ass Saturday - MH3 Trail 1390", 1390],
+    ["Doggy & Semi's Birthday Hash-O-Ween (Trail 1397)", 1397],
+    ["MH3 December Drinking Practice", undefined],
+    ["MH3 Moonlight Trail 2027 kickoff", undefined],
+    ["St. Jude Marathon - MH3 Beer Stop!", undefined],
+    ["GyNO Hash (Trail 16)", undefined],
+    ["Menace Monday - GyNO H3 Trail 12 - Hared by Somebody", undefined],
+    ["GyNO H3 Trail 9: Strippy & Strappy's Epic Birthday Adventure", undefined],
+  ])("%j → %j", (name, expected) => {
+    expect(runNumberOf(name, MH3_TRAIL)).toBe(expected);
+  });
+
+  it("reads nothing without the setting", () => {
+    expect(runNumberOf("MH3 Trail 1405 - January Moonlight Trail")).toBeUndefined();
+  });
+
+  it("lets a `#NNN` in the name win", () => {
+    expect(runNumberOf("MH3 #1500 on the Trail 1404 route", MH3_TRAIL)).toBe(1500);
+  });
+
+  it("ignores a pattern that doesn't compile", () => {
+    expect(runNumberOf("MH3 Trail 1405", ["Trail ((\\d+", ...MH3_TRAIL])).toBe(1405);
+  });
+});
+
 describe("title strip patterns (#2158)", () => {
   it("strips the kennel-name prefix and trailing `~ aka: H6#NNN` (issue example)", () => {
     const raw = rawFromTitleWithStrips(

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents, stripSentencePeriod, extractMeetupDescriptionLocation, type ApolloEvent } from "./adapter";
+import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents, stripSentencePeriod, extractMeetupDescriptionLocation, unescapeMarkdown, type ApolloEvent } from "./adapter";
 import { compilePatterns, normalizeDescriptionKey } from "../utils";
 import { SOURCES } from "../../../prisma/seed-data/sources";
 import type { Source } from "@/generated/prisma/client";
@@ -2880,5 +2880,80 @@ describe("apolloEventsToRawEvents — copies left by overlapping series (Paris H
       config,
     );
     expect(out.events.map((e) => [e.runNumber, e.hares])).toEqual([[1149, "Baby Cuffs"], [1150, "Gasbag"]]);
+  });
+});
+
+
+describe("Meetup description: Markdown escapes and the length cap (BBCH3, #3806 / #3807)", () => {
+  // The layout of the Brum and Black Country H3 posts: a few lines about this run, then a
+  // standing club text of about 3,500 characters with headed sections.
+  const standing = [
+    "### 🐇 WHAT IS HASHING?",
+    `The **Hash House Harriers (HHH)** is a worldwide social running and walking club. ${"Checks and regrouping points keep the pack together. ".repeat(40)}`,
+    "The trail is deliberately designed to keep the group **together rather than spread out**. Checks and regrouping points give faster runners the chance to slow down.",
+    "### 🏃 THIS RUN",
+    "🏃 **Running trail:** approximately **10.69km**\n🚶 **Walking trail:** approximately **5.69km**",
+    "### 💰 HASH CASH",
+    "**£5 per hasher**, covering:\n🍺 Two beers/softies",
+    "### 🍛 THE ON-AFTER",
+    "We'll head to a pub somewhere in town after the Hash for food, drinks and more socialising.",
+  ].join("\n\n");
+  const post = (id: string, run: number, when: string, lines: string): ApolloEvent => ({
+    __typename: "Event",
+    id,
+    title: `BBCH3 Run #${run}`,
+    description: `🍺🐇 **BRUM & BLACK COUNTRY HASH HOUSE HARRIERS — RUN #${run}!** 🐇🍺\n\n**${when}**\n\n${lines}\n\n${standing}`,
+    dateTime: `2027-01-0${run - 2}T13:45:00Z`,
+    status: "ACTIVE",
+  });
+  const config = { groupUrlname: "brum-and-black-country-hash-house-harriers", kennelTag: "bbch3", extractRunNumber: true };
+  const run4 = post("317000004", 4, String.raw`Sunday\, December 6th \| 2:00 PM`, "📍 **Meeting point:** The Spotted Dog, 104 Warwick St, Digbeth");
+  const run5 = post("317840124", 5, String.raw`Sunday\, January 3rd \| 2:00 PM`, "📍 **Meeting point:** The Three Tuns, 19 High St, B72 1XS\n\n👟 **This Month's Dress Recommendations:**\n-> Bring a change of clothes and shoes.");
+
+  it("resolves a backslash before punctuation and nothing else", () => {
+    expect(unescapeMarkdown(String.raw`**Sunday\, January 3rd \| 2:00 PM**`)).toBe("**Sunday, January 3rd | 2:00 PM**");
+    expect(unescapeMarkdown(String.raw`\*\*\*One of us will reach out.\*\*\* \(Parkplatz Landhaus \)`)).toBe("***One of us will reach out.*** (Parkplatz Landhaus )");
+    expect(unescapeMarkdown(String.raw`\- TBD`)).toBe("- TBD");
+    expect(unescapeMarkdown(String.raw`a \\ b`)).toBe(String.raw`a \ b`);
+    expect(unescapeMarkdown(String.raw`C:\hash\trail and 5\6`)).toBe(String.raw`C:\hash\trail and 5\6`);
+  });
+
+  it("stores the escaped date line as Meetup shows it", () => {
+    const { events } = apolloEventsToRawEvents([run5], {}, config);
+    expect(events[0].description).toContain("**Sunday, January 3rd | 2:00 PM**");
+    expect(events[0].description).not.toContain("\\");
+  });
+
+  it("reads hares without the escapes too", () => {
+    const hares = (description: string) =>
+      apolloEventsToRawEvents([{ ...run5, description }], {}, config).events[0].hares;
+    expect(hares(String.raw`Hares: Foo \& Bar\_Baz`)).toBe("Foo & Bar_Baz");
+    expect(hares(String.raw`\*\*Hares\:\*\* Foo and Bar`)).toBe("Foo and Bar");
+  });
+
+  it("strips the standing text past 2,000 characters instead of leaving half a paragraph", () => {
+    expect(run5.description!.length).toBeGreaterThan(2500);
+    const { events } = apolloEventsToRawEvents([run4, run5], {}, config);
+    const byRun = new Map(events.map((e) => [e.runNumber, e.description]));
+    expect(byRun.get(5)).toBe(
+      "🍺🐇 **BRUM & BLACK COUNTRY HASH HOUSE HARRIERS — RUN #5!** 🐇🍺\n\n**Sunday, January 3rd | 2:00 PM**\n\n" +
+      "📍 **Meeting point:** The Three Tuns, 19 High St, B72 1XS\n\n👟 **This Month's Dress Recommendations:**\n-> Bring a change of clothes and shoes.",
+    );
+    expect(byRun.get(4)).not.toContain("Checks and regrouping");
+  });
+
+  it("keeps a section that is past 2,000 characters when only this run has it", () => {
+    const own = "🏃 **Running trail:** approximately **8km**";
+    const run6 = post("317000006", 6, "Sunday, February 7th | 2:00 PM", "📍 **Meeting point:** Attic Brew Co.");
+    run6.description += `\n\n${own}`;
+    const { events } = apolloEventsToRawEvents([run5, run6], {}, config);
+    expect(events.find((e) => e.runNumber === 6)?.description?.endsWith(own)).toBe(true);
+  });
+
+  it("still cuts a description nothing was stripped from at 2,000 characters", () => {
+    const { events, boilerplateDescriptionsDropped } = apolloEventsToRawEvents([run5], {}, config);
+    expect(events[0].description).toHaveLength(2000);
+    // The cut is not boilerplate removal.
+    expect(boilerplateDescriptionsDropped).toBe(0);
   });
 });

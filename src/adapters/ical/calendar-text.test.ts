@@ -63,3 +63,41 @@ describe("iCal text settings", () => {
     expect((await fetchOne(lines, { htmlDescription: true })).hares).toBe("Bob Smith");
   });
 });
+
+describe("iCal onAfterPatterns (Stockholm HHH, #3953)", () => {
+  beforeEach(() => { vi.useFakeTimers({ now: new Date("2026-12-28T12:00:00Z"), toFake: ["Date"] }); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  // hash.se's DESCRIPTION layout: "Label: value" blocks separated by a blank line.
+  const config = { onAfterPatterns: [String.raw`^On-Inn:[ \t]*(.*)$`] };
+  const run = (description: string) => ["SUMMARY:SAH3 #1024: Uppsala Belgohash", `DESCRIPTION:${description}`, "URL:https://www.hash.se/runs/7621"];
+  const FEED_TEXT = String.raw`Hares: 2 Swedes Cummin' and Pirate of the Queeribean\n\nDirections: SJ Centralen  dep 10:12 arr  Uppsala 10:47.\n\nOn-Inn: Fyrishov\, Belgoträffen`;
+
+  it("reads the On-Inn line into onAfter and leaves the description whole", async () => {
+    const event = await fetchOne(run(FEED_TEXT), config);
+    expect(event.onAfter).toBe("Fyrishov, Belgoträffen");
+    expect(event.description).toContain("On-Inn: Fyrishov, Belgoträffen");
+    expect(event.hares).toBe("2 Swedes Cummin' and Pirate of the Queeribean");
+  });
+
+  it("stops at the end of the On-Inn line", async () => {
+    const event = await fetchOne(run(String.raw`Hare: 4Pack\n\nOn-Inn: Glada Stinsen\n\nComment: Bring a torch`), config);
+    expect(event.onAfter).toBe("Glada Stinsen");
+  });
+
+  it("leaves onAfter out when the run has no On-Inn line", async () => {
+    const event = await fetchOne(run("Hare: Laid Bird"), config);
+    expect(event).not.toHaveProperty("onAfter");
+  });
+
+  it("clears onAfter when the line names no venue yet", async () => {
+    expect((await fetchOne(run(String.raw`Hare: Laid Bird\n\nOn-Inn: TBD`), config)).onAfter).toBeNull();
+    expect((await fetchOne(run(String.raw`Hare: Laid Bird\n\nOn-Inn:\n\nComment: x`), config)).onAfter).toBeNull();
+  });
+
+  it("emits no onAfter for a source without the setting", async () => {
+    const event = await fetchOne(run(FEED_TEXT));
+    expect(event).not.toHaveProperty("onAfter");
+    expect(event).not.toHaveProperty("prelube");
+  });
+});

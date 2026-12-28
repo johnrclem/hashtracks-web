@@ -263,6 +263,30 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     expect(result.events[0].title).toBe("GyNO H3 Harriette Happy Hour #12");
   });
 
+  it("reads a run number through config.titleRunNumberPatterns (#4078)", async () => {
+    const listing =
+      `<script type="application/json">{"require":[["RelayPrefetchedStreamCache","next",[],[]]]}</script>` +
+      `<script type="application/json">{
+        "rich":{"__typename":"Event","id":"100000000000098","name":"Boxing Day Hash! (MH3 Trail 1404) - "},
+        "time":{"id":"100000000000098","start_timestamp":1778353200}
+      }</script>`;
+    mockedFetch
+      .mockResolvedValueOnce(htmlResponse(listing))
+      .mockResolvedValueOnce(htmlResponse("<html></html>"));
+    const result = await new FacebookHostedEventsAdapter().fetch(
+      makeSource({
+        kennelTag: "mh3-tn",
+        pageHandle: "MemphisH3",
+        timezone: "America/Chicago",
+        upcomingOnly: true,
+        titleRunNumberPatterns: [String.raw`(?:MH3 |\()Trail (\d{4})\b`],
+      }),
+      { days: 365 },
+    );
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({ title: "Boxing Day Hash! (MH3 Trail 1404)", runNumber: 1404 });
+  });
+
   it("populates diagnosticContext via applyDateWindow", async () => {
     mockedFetch.mockResolvedValueOnce(htmlResponse(FIXTURE_HTML));
     const adapter = new FacebookHostedEventsAdapter();

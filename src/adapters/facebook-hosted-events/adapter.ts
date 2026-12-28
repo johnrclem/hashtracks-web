@@ -174,6 +174,12 @@ export interface FacebookHostedEventsConfig {
    * `H6#311` still yields a runNumber. Omit for sources without the issue.
    */
   titleStripPatterns?: string[];
+  /**
+   * Optional run-number regexes (capture group 1) for a Page that numbers its
+   * runs without a `#` (#4078 Memphis H3: "MH3 Trail 1405 - January Moonlight
+   * Trail"). Used only when the event name has no `#NNN`.
+   */
+  titleRunNumberPatterns?: string[];
 }
 
 /**
@@ -224,6 +230,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
       kennelPatterns: config.kennelPatterns,
       defaultKennelTag: config.defaultKennelTag,
       titleStripPatterns: config.titleStripPatterns,
+      titleRunNumberPatterns: config.titleRunNumberPatterns,
     });
     const allEvents = parseResult.events;
     const filteredCounts = parseResult.filtered;
@@ -715,6 +722,7 @@ async function fetchPastEvents(
       kennelPatterns: config.kennelPatterns,
       defaultKennelTag: config.defaultKennelTag,
       titleStripPatterns: config.titleStripPatterns,
+      titleRunNumberPatterns: config.titleRunNumberPatterns,
     });
     // Explicit BACKWARD-only window [earliest, today) in the kennel's zone.
     // The upcoming tab owns today + future, so strictly-before `today` avoids

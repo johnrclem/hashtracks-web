@@ -63,3 +63,21 @@ export function namedOnAfterVenue(text: string | undefined): string | null {
   const venue = cleanOnAfterText(text);
   return venue && !UNSETTLED_RE.test(venue) ? venue : null;
 }
+
+/**
+ * The `onAfterPatterns` source setting: per-source regexes whose first capture is the
+ * on-after venue written in an event's text ("On-Inn: Fyrishov"). Tri-state, as merge
+ * reads it: `undefined` when no pattern matches (the stored value is kept), `null` when
+ * one matches but names no venue ("On-Inn: TBD", a bare link), else the cleaned venue.
+ * A later pattern can still name a venue after an earlier one matched a placeholder.
+ */
+export function onAfterFromPatterns(text: string, patterns: RegExp[] | undefined): string | null | undefined {
+  let onAfter: string | null | undefined;
+  for (const re of patterns ?? []) {
+    const match = re.exec(text);
+    if (!match) continue;
+    onAfter = namedOnAfterVenue(match[1]);
+    if (onAfter) break;
+  }
+  return onAfter;
+}

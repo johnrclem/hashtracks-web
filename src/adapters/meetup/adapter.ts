@@ -432,8 +432,36 @@ function resolveApolloDescriptionRef(
   return undefined;
 }
 
+/** Longest description stored. Applied after the group template is stripped (see `capDescription`). */
+const MAX_DESCRIPTION_LENGTH = 2000;
+
 /**
- * Clean a Meetup description: dereference Apollo back-refs, strip HTML, truncate.
+ * Cut a finished description to the stored length. This runs after boilerplate
+ * stripping, not before it (#3807): a 4,000-character body cut first lost every
+ * section past the cut, and its last paragraph, cut at a different point on
+ * each event, no longer matched the same paragraph elsewhere and stayed behind
+ * as a half sentence.
+ */
+function capDescription<T extends string | null | undefined>(desc: T): T | string {
+  return typeof desc === "string" ? desc.slice(0, MAX_DESCRIPTION_LENGTH) : desc;
+}
+
+// A backslash before ASCII punctuation is a Markdown escape: Meetup stores
+// "Sunday\, January 3rd \| 2:00 PM" and shows "Sunday, January 3rd | 2:00 PM".
+const MARKDOWN_ESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
+
+/**
+ * Meetup descriptions are Markdown. Emphasis and headings stay as typed (the
+ * event views strip them with `stripMarkdown`), but nothing downstream reads
+ * backslash escapes, so they are resolved here (#3806).
+ */
+export function unescapeMarkdown(text: string): string {
+  return text.replace(MARKDOWN_ESCAPE_RE, "$1");
+}
+
+/**
+ * Clean a Meetup description: dereference Apollo back-refs, strip HTML, resolve
+ * Markdown escapes. Not cut to length here: see `capDescription`.
  * Returns `undefined` (preserve existing canonical value, per merge.ts contract)
  * when the raw value is an Apollo ref that doesn't resolve — adapter convention
  * prefers `undefined` over `null` so failed lookups don't wipe legitimately
@@ -446,12 +474,9 @@ function cleanMeetupDescription(
   state: Record<string, unknown>,
 ): string | undefined {
   if (!desc) return undefined;
-  if (APOLLO_REF_RE.test(desc)) {
-    const resolved = resolveApolloDescriptionRef(desc, state);
-    if (!resolved) return undefined;
-    return stripHtmlTags(resolved).slice(0, 2000) || undefined;
-  }
-  return stripHtmlTags(desc).slice(0, 2000) || undefined;
+  const text = APOLLO_REF_RE.test(desc) ? resolveApolloDescriptionRef(desc, state) : desc;
+  if (!text) return undefined;
+  return unescapeMarkdown(stripHtmlTags(text)) || undefined;
 }
 
 /**
@@ -721,8 +746,9 @@ function resolveMeetupHares(
 ): { hares: string | null | undefined; titleForDisplay: string | undefined } {
   // Meetup descriptions often use Markdown bold (**HHHARES**: ...) which
   // survives stripHtmlTags; strip ** / ## markers so the label regex matches.
+  // Escapes go first, so "Foo \& Bar" reads as it does in the description (#3807).
   const descForHares = description
-    ? stripHtmlTags(description, "\n").replace(/\*{1,2}|#{1,3}\s*/g, "")
+    ? unescapeMarkdown(stripHtmlTags(description, "\n")).replace(/\*{1,2}|#{1,3}\s*/g, "")
     : undefined;
 
   const sharedDescHares = descForHares ? extractHaresFromDescription(descForHares) : undefined;
@@ -1030,10 +1056,11 @@ export function buildRawEventFromApollo(
   // when called outside fetch() / with no detected template, so the strip is
   // skipped entirely and prior behavior is preserved.
   const blocks = opts?.blocks;
-  const finalDesc =
+  const finalDesc = capDescription(
     cleanedDesc !== undefined && blocks && blocks.size > 0
       ? stripBoilerplateBlocks(cleanedDesc, blocks)
-      : cleanedDesc;
+      : cleanedDesc,
+  );
 
   // #2229: lift the structured "Hash Cash"/"Cost" and "Trail"/"Trail type"
   // labels into typed fields. Read from cleanedDesc (the resolved description
@@ -1232,8 +1259,9 @@ export function apolloEventsToRawEvents(
         continue;
       }
       // Count events whose description had boilerplate removed (fully nulled
-      // or partially stripped) vs. its pre-strip cleaned value.
-      if (cleanedBefore !== undefined && rawEvent.description !== cleanedBefore) {
+      // or partially stripped) vs. its pre-strip cleaned value, cut to the
+      // stored length so the cap alone doesn't count.
+      if (cleanedBefore !== undefined && rawEvent.description !== capDescription(cleanedBefore)) {
         boilerplateDescriptionsDropped++;
       }
       posts.push({ id: ev.id, inSeries: ev.series != null, text: `${ev.title}\n${cleanedBefore ?? ""}`, raw: rawEvent });
