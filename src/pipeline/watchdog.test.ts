@@ -184,6 +184,9 @@ class FakeGithub implements OpsGithub {
     this.check();
     this.issues.find((i) => i.number === n)!.comments.push(body);
   }
+  async addLabels() {
+    throw new Error("not used by the watchdog");
+  }
   async close(n: number) {
     this.check();
     if (this.closeFailsOnce) {

@@ -31,6 +31,7 @@ import { auditIssueLabels, isProfileFactRule, LANE_LABELS, UPCOMING_LABEL } from
 import type { AuditStream } from "@/lib/audit-stream-meta";
 import { isPatternSlug } from "@/lib/audit-taxonomy";
 import { withAdvisoryXactLock } from "@/lib/advisory-lock";
+import { opsGithubFromEnv } from "@/lib/ops-github";
 
 /**
  * Per-run GitHub-write cap. Higher than the structural cron's MAX_ISSUES_PER_RUN
@@ -225,7 +226,7 @@ async function fileDraft(
   const isProfileFact = isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0;
   // The lane follows the rule (untracked sources and missing history are
   // coverage), unless the agent asked for the owner's decision.
-  const labels = auditIssueLabels({
+  const laneLabels = auditIssueLabels({
     stream: draft.stream,
     kennelCode: draft.kennelCode,
     ruleSlug: draft.ruleSlug,
@@ -234,14 +235,14 @@ async function fileDraft(
   // The server reads from the finding's runs which source they came from and whether one is still
   // to come. An agent can't set either: it may not add labels, and it misjudges dates.
   const context =
-    isProfileFact || !labels.includes(LANE_LABELS.defect)
+    isProfileFact || !laneLabels.includes(LANE_LABELS.defect)
       ? { sourceType: null, upcoming: false }
       : await readFindingContext(
           draft.kennelCode,
           draft.affectedEventIds,
           isPatternSlug(draft.ruleSlug) && draft.labels.length === 0,
         );
-  if (context.upcoming) labels.push(UPCOMING_LABEL);
+  const labels = context.upcoming ? [...laneLabels, UPCOMING_LABEL] : laneLabels;
   const finding = {
     stream: draft.stream,
     kennelCode: draft.kennelCode,
@@ -254,7 +255,19 @@ async function fileDraft(
   const route = patternRouteFor({ ruleSlug: draft.ruleSlug, requestedLabels: draft.labels }, context);
   if (route && isPatternFilingOn()) return lists.pattern.add(route, finding, draft.contentHash);
   if (route) console.log(`[promote-audit] Shadow: draft ${draft.id} (${draft.kennelCode}) would join "${route.title}" [${route.key}]`);
-  return fileAuditFinding(finding, actions);
+  const outcome = await fileAuditFinding(finding, actions);
+  // A recurrence only posts a comment, so an issue opened for past runs gets the label here.
+  if (outcome.action === "recurred" && context.upcoming) await markIssueUpcoming(outcome.issueNumber);
+  return outcome;
+}
+
+/** Best effort: the finding is already on the issue, and a missing label must not fail the draft. */
+async function markIssueUpcoming(issueNumber: number): Promise<void> {
+  try {
+    await opsGithubFromEnv()?.addLabels(issueNumber, [UPCOMING_LABEL]);
+  } catch (err) {
+    console.warn(`[promote-audit] Couldn't add ${UPCOMING_LABEL} to #${issueNumber}:`, err);
+  }
 }
 
 /**

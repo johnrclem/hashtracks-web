@@ -12,6 +12,8 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/pipeline/audit-filer", () => ({ fileAuditFinding: vi.fn() }));
 const mockAddToList = vi.hoisted(() => vi.fn());
 vi.mock("@/pipeline/audit-profile-list", () => ({ createProfileList: () => ({ add: mockAddToList }) }));
+const addLabels = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ops-github", () => ({ opsGithubFromEnv: () => ({ addLabels }) }));
 const pattern = vi.hoisted(() => ({ add: vi.fn(), context: vi.fn(), on: vi.fn(() => false) }));
 vi.mock("@/pipeline/audit-pattern-list", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./audit-pattern-list")>()),
@@ -144,6 +146,27 @@ describe("pattern filing", () => {
     mockFindMany.mockResolvedValue([hares()] as never);
     expect((await promoteAuditDrafts()).recurred).toBe(1);
     expectMarkedWith({ status: "RECURRED", filerTier: "pattern" });
+  });
+
+  it.each([
+    ["an upcoming run", true, [[42, ["upcoming"]]]],
+    ["past runs only", false, []],
+  ])("on a recurrence that lists %s, labels the open issue: %s", async (_, upcoming, calls) => {
+    pattern.context.mockResolvedValue({ sourceType: null, upcoming });
+    mockFile.mockResolvedValue({ action: "recurred", issueNumber: 42, htmlUrl: "https://x/42", recurrenceCount: 2, tier: "coarse" } as never);
+    mockFindMany.mockResolvedValue([hares()] as never);
+    expect((await promoteAuditDrafts()).recurred).toBe(1);
+    expect(addLabels.mock.calls).toEqual(calls);
+  });
+
+  it("still records the recurrence when the label can't be added", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    pattern.context.mockResolvedValue({ sourceType: null, upcoming: true });
+    addLabels.mockRejectedValueOnce(new Error("403"));
+    mockFile.mockResolvedValue({ action: "recurred", issueNumber: 42, htmlUrl: "https://x/42", recurrenceCount: 2, tier: "coarse" } as never);
+    mockFindMany.mockResolvedValue([hares()] as never);
+    expect((await promoteAuditDrafts()).recurred).toBe(1);
+    warn.mockRestore();
   });
 
   it.each([

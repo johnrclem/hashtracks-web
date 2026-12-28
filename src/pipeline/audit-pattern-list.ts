@@ -110,6 +110,9 @@ export function patternRouteFor(
 /** The fixer's rules don't cover a fix shared by many kennels yet (plan step 13). */
 const LABELS = [LANE_LABELS.defect, PATTERN_LIST_LABEL, "audit-fixer:skip"];
 
+/** Most open pattern issues one run reads. */
+const LIST_LIMIT = 300;
+
 const marker = (key: string): string => `<!-- audit-pattern: ${key} -->`;
 const MARKER_RE = /<!-- audit-pattern: (\S+) -->/;
 
@@ -130,7 +133,8 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
     const github = opsGithubFromEnv();
     if (!github) throw new Error("no GitHub credential");
     if (!open) {
-      const listed = await github.listIssues({ labels: PATTERN_LIST_LABEL, state: "open", limit: 300 });
+      const listed = await github.listIssues({ labels: PATTERN_LIST_LABEL, state: "open", limit: LIST_LIMIT });
+      if (listed.length >= LIST_LIMIT) console.warn(`[audit-pattern-list] ${LIST_LIMIT}+ open pattern issues; the oldest may be cut off`);
       // Oldest wins when two carry one key, so findings keep landing on the same issue.
       const byKey = new Map<string, number>();
       for (const issue of listed.filter((i) => !i.pull).sort((a, b) => a.number - b.number)) {
@@ -170,6 +174,7 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
         });
         if (already) {
           const htmlUrl = `https://github.com/${getValidatedRepo()}/issues/${issue}`;
+          // The count is a placeholder: a pattern issue keeps no recurrence count.
           return { action: "recurred", issueNumber: issue, htmlUrl, recurrenceCount: 1, tier: "pattern" };
         }
       }

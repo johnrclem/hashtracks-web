@@ -99,6 +99,8 @@ export interface OpsGithub {
   listIssueComments(since: Date): Promise<GhComment[]>;
   createIssue(input: { title: string; body: string; labels: string[] }): Promise<number>;
   comment(issueNumber: number, body: string): Promise<void>;
+  /** Adds labels to an issue, keeping the ones it has. */
+  addLabels(issueNumber: number, labels: string[]): Promise<void>;
   close(issueNumber: number): Promise<void>;
   /** The state of one commit-status context on `sha` ("success", "pending", …), or null if never set. */
   commitStatus(sha: string, context: string): Promise<string | null>;
@@ -315,6 +317,9 @@ export function createOpsGithub(auth: GithubTokenSource, fetchImpl: typeof fetch
     },
     async comment(issueNumber, body) {
       await call(`/issues/${issueNumber}/comments`, { method: "POST", body: JSON.stringify({ body: scrubSecrets(body).text }) });
+    },
+    async addLabels(issueNumber, labels) {
+      await call(`/issues/${issueNumber}/labels`, { method: "POST", body: JSON.stringify({ labels }) });
     },
     async close(issueNumber) {
       await call(`/issues/${issueNumber}`, {
