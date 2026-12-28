@@ -1971,3 +1971,9 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Events verified: **257** runs, 2018-04-01 (#2104) → 2022-03-18 (#2360), no gaps or repeats in the numbering. 7 entries held out (2 cancelled, 1 Border Jumpers trail, 4 non-runs).
 - Follow-ups: prod DB not queried; loader not run. Adapter returned no hares for "1/4 MILE" values (cause not investigated). Queue refill still owed (`queued` is 0), not attempted this run: Step 1 still has untriaged `onboarding-candidate` issues to draw on.
 
+
+## 2026-12-28 — DWH3 calendar history backfill, 2024–2025 (Portland, OR 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 7 (< 10), no no-op streak. Target: **#3561**, the next `onboarding-candidate` by number after #3550 without a handoff.
+- Source: the kennel's Google Calendar (adapter run, no DB). Frozen JSON + loader bound to "Dead Whores H3 Calendar"; no adapter or seed change. Handoff: `handoffs/2026-12-28-dwh3-history.md`, data in `handoffs/2026-12-28-dwh3-history.data.json`.
+- Events verified: **5** runs, 2024-10-20 → 2025-04-20. The 2025-02-16 memorial gathering is left out.
+- Follow-ups: prod DB not queried; loader not run. Queue refill still owed (`queued` is 0), not attempted this run.
