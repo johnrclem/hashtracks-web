@@ -185,6 +185,7 @@ WHERE e.id = v.event_id AND e.date::date = v.run_date AND e."startTime" = v.star
 
 -- 6. HSWTF #120, 14 February 2016 (#4155) ---------------------------------------------------------------------
 -- In the calendar, never imported: no pattern read "HS!WTF?". Built from the entry with the adapter and merge code.
+-- Joined to the source: a database seeded on its own has the kennel under another source id, and gets nothing here.
 WITH v AS (
   SELECT '{"date": "2016-02-14", "title": "HS!WTF? #120 (Valentines Day Hash)", "latitude": 47.65959, "location": "47.659590, -122.757684", "longitude": -122.757684, "runNumber": 120, "sourceUrl": "https://www.google.com/calendar/event?eid=bTNja2ppNm0xZG1tZDg2NWJnbWNxbDhtN28gOGQ2NW9tN2xyZHE1Mzhrc3FlZG5oMm42NDhAZw", "kennelTags": ["hswtf-h3"], "description": "Love is in the air! Hashy Valentines!\nRoses are red,\nBeer is cold,\nThe trail''s really muddy,\nand you will be too!\n\nDetrails:\nParking is going to be tight so Carpooling (snuggle up close to that special someone..) is Highly recomended. Parking will be on the side of Anderson Hill road and Wade Road. Feel free to get busy on trail in all the shiggyliciousness, just make sure you don''t get prickers on/in your junk.\n\nWhat to Bring:\n- $7\n- Roses\n- Dry bag\n- Shiggy stick\n- Dry bag\n- Poetry\n- New shoes\n- Cranium Lamp\n- Dry bag\n- Virgins\n- Valentines\n- Bad Decisions\n\nhttp://www.facebook.com/events/1694012437481413/", "locationUrl": "https://www.google.com/maps/search/?api=1&query=47.659590%2C%20-122.757684"}'::jsonb AS raw
 ), ev AS (
@@ -196,6 +197,7 @@ WITH v AS (
     120, raw->>'title', raw->>'description', raw->>'locationUrl', (raw->>'latitude')::float8, (raw->>'longitude')::float8,
     raw->>'sourceUrl', 7, 'CONFIRMED', true, NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
   FROM v JOIN "Kennel" k ON k."kennelCode" = 'hswtf-h3'
+  JOIN "Source" s ON s.id = 'cmn0t6067001jkym979ej6vnr'
   WHERE NOT EXISTS (SELECT 1 FROM "Event" o WHERE o."kennelId" = k.id AND o.date = TIMESTAMP '2016-02-14 12:00:00')
   RETURNING id, "kennelId"
 ), ek AS (

@@ -2544,10 +2544,10 @@ export const SOURCES = [
         includeAllDayEvents: true,
         skipPatterns: [
           // #3705: the calendar also holds private guest stays ("<Name> family in <unit>").
-          "\\bfamily\\s+in\\s+(?:unit\\s+|#\\s*)?\\d+\\b",
-          "\\bbirthday$",
+          String.raw`\bfamily\s+in\s+(?:unit\s+|#\s*)?\d+\b`,
+          String.raw`\bbirthday$`,
           // Members' trips and other kennels' events abroad, not Key West runs.
-          "\\b(?:Phuket|Suriname|PanSoAm|Greece (?:Hash Cat|Sunsail)|Alaska Interhash|Tour through the Balkans|Eurohash|Croatia Sunsail|Pan Asia|Maldives)\\b",
+          String.raw`\b(?:Phuket|Suriname|PanSoAm|Greece (?:Hash Cat|Sunsail)|Alaska Interhash|Tour through the Balkans|Eurohash|Croatia Sunsail|Pan Asia|Maldives)\b`,
         ],
       },
       kennelCodes: ["kwh3"],
