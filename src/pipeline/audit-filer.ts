@@ -137,7 +137,7 @@ export type FileFindingOutcome =
       issueNumber: number;
       htmlUrl: string;
       recurrenceCount: number;
-      tier: "strict" | "bridging" | "coarse" | "github-search";
+      tier: "strict" | "bridging" | "coarse" | "github-search" | "pattern";
       /** Set when this recur crossed the escalation threshold and a
        *  meta-issue was filed (or had previously been filed for this
        *  base lifecycle). Lets callers surface a link to the meta in

@@ -16,6 +16,7 @@ import { AGENT_REQUESTABLE_LABELS } from "@/lib/audit-labels";
 import { computeDraftContentHash } from "@/lib/audit-nonce";
 import { redactFinding } from "@/lib/audit-redact";
 import { RULE_SLUG_RE } from "@/lib/audit-rule-slug";
+import { AGENT_RULE_SLUGS, isAgentRuleSlug } from "@/lib/audit-taxonomy";
 import { prisma } from "@/lib/db";
 import { isUniqueConstraintViolation } from "@/lib/prisma-errors";
 
@@ -82,6 +83,8 @@ function badRequest(message: string, status = 400): NextResponse {
 /** Reject obviously-malformed findings before touching the DB. */
 function validateFinding(req: FindingRequest): string | null {
   if (!RULE_SLUG_RE.test(req.ruleSlug)) return "ruleSlug must be lowercase-hyphenated, ≤64 chars";
+  // The whole list goes back, so the agent can pick a name and retry.
+  if (!isAgentRuleSlug(req.ruleSlug)) return `ruleSlug must be one of: ${AGENT_RULE_SLUGS.join(", ")}`;
   if (req.title.length === 0 || req.title.length > TITLE_MAX) return `title must be 1–${TITLE_MAX} chars`;
   if (req.bodyMarkdown.length === 0 || req.bodyMarkdown.length > BODY_MAX) return `bodyMarkdown must be 1–${BODY_MAX} chars`;
   const eventIds = req.eventIds ?? [];

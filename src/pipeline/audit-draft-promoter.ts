@@ -21,12 +21,13 @@
  */
 
 import { prisma } from "@/lib/db";
-import { fileAuditFinding, type FilerActions } from "./audit-filer";
+import { fileAuditFinding, type FileFindingOutcome, type FilerActions } from "./audit-filer";
+import { createPatternLists, isPatternFilingOn, patternRouteFor, readFindingContext } from "./audit-pattern-list";
 import { createProfileList } from "./audit-profile-list";
 import { GITHUB_MIN_WRITE_GAP_MS, buildCronActions } from "./audit-issue";
 import { loadSuppressions } from "./audit-runner";
 import { buildCanonicalBlock } from "@/lib/audit-canonical";
-import { auditIssueLabels, isProfileFactRule } from "@/lib/audit-labels";
+import { auditIssueLabels, isProfileFactRule, UPCOMING_LABEL } from "@/lib/audit-labels";
 import type { AuditStream } from "@/lib/audit-stream-meta";
 import { withAdvisoryXactLock } from "@/lib/advisory-lock";
 
@@ -87,6 +88,7 @@ interface PromotableDraft {
   ruleSlug: string;
   title: string;
   bodyMarkdown: string;
+  affectedEventIds: string[];
   status: "PENDING" | "ERROR";
   promoteAttempts: number;
   /** Labels the agent requested at submit (validated there): `lane:decision` or none. */
@@ -126,7 +128,7 @@ async function promoteUnderLock(): Promise<PromotionSummary> {
   // mutating requests sent less than a second apart.
   const actions = buildCronActions({ minWriteGapMs: GITHUB_MIN_WRITE_GAP_MS });
   const suppressions = await loadSuppressions();
-  const profileList = createProfileList(actions);
+  const lists = { profile: createProfileList(actions), pattern: createPatternLists(actions) };
 
   const drafts = (await prisma.auditFindingDraft.findMany({
     where: {
@@ -144,6 +146,7 @@ async function promoteUnderLock(): Promise<PromotionSummary> {
       ruleSlug: true,
       title: true,
       bodyMarkdown: true,
+      affectedEventIds: true,
       status: true,
       promoteAttempts: true,
       labels: true,
@@ -170,7 +173,7 @@ async function promoteUnderLock(): Promise<PromotionSummary> {
       continue;
     }
     try {
-      const kind = await promoteOneDraft(draft, actions, profileList, suppressions, processedKeys);
+      const kind = await promoteOneDraft(draft, actions, lists, suppressions, processedKeys);
       if (kind === "github-unavailable") {
         gitHubUnavailable = true;
         summary.deferred += 1;
@@ -218,7 +221,7 @@ type PromotionOutcomeKind =
 async function promoteOneDraft(
   draft: PromotableDraft,
   actions: FilerActions,
-  profileList: ReturnType<typeof createProfileList>,
+  lists: { profile: ReturnType<typeof createProfileList>; pattern: ReturnType<typeof createPatternLists> },
   suppressions: Set<string>,
   processedKeys: Set<string>,
 ): Promise<PromotionOutcomeKind> {
@@ -262,14 +265,25 @@ async function promoteOneDraft(
   });
   if (claim.count === 0) return "skipped";
 
+  // The server reads from the finding's runs which source they came from and whether one is still
+  // to come. An agent can't set either: it may not add labels, and it misjudges dates.
+  const isProfileFact = isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0;
+  const context = isProfileFact
+    ? { sourceType: null, upcoming: false }
+    : await readFindingContext(draft.kennelCode, draft.affectedEventIds);
+  const route = patternRouteFor({ ruleSlug: draft.ruleSlug, requestedLabels: draft.labels }, context);
+
   // The lane follows the rule (untracked sources and missing history are
   // coverage), unless the agent asked for the owner's decision.
-  const labels = auditIssueLabels({
-    stream: draft.stream,
-    kennelCode: draft.kennelCode,
-    ruleSlug: draft.ruleSlug,
-    requestedLabels: draft.labels,
-  });
+  const labels = [
+    ...auditIssueLabels({
+      stream: draft.stream,
+      kennelCode: draft.kennelCode,
+      ruleSlug: draft.ruleSlug,
+      requestedLabels: draft.labels,
+    }),
+    ...(context.upcoming ? [UPCOMING_LABEL] : []),
+  ];
   const finding = {
     stream: draft.stream,
     kennelCode: draft.kennelCode,
@@ -278,10 +292,15 @@ async function promoteOneDraft(
     bodyMarkdown: draft.bodyMarkdown,
     labels,
   };
-  const outcome =
-    isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0
-      ? await profileList.add(finding)
-      : await fileAuditFinding(finding, actions);
+  let outcome: FileFindingOutcome;
+  if (isProfileFact) {
+    outcome = await lists.profile.add(finding);
+  } else if (route && isPatternFilingOn()) {
+    outcome = await lists.pattern.add(route, finding);
+  } else {
+    if (route) console.log(`[promote-audit] Shadow: draft ${draft.id} (${draft.kennelCode}) would join "${route.title}" [${route.key}]`);
+    outcome = await fileAuditFinding(finding, actions);
+  }
 
   if (outcome.action === "created") {
     processedKeys.add(dedupKey);
@@ -329,7 +348,7 @@ async function promoteOneDraft(
 interface DraftOutcomeFields {
   issueNumber?: number;
   issueUrl?: string;
-  filerTier?: "strict" | "bridging" | "coarse" | "github-search";
+  filerTier?: "strict" | "bridging" | "coarse" | "github-search" | "pattern";
   errorReason?: string;
 }
 
