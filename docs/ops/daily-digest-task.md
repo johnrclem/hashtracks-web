@@ -65,10 +65,12 @@ Carry on and put "identity preflight failed: <login>" first under "Needs you tod
    "preflight failed". Note each run's reported login. If those tools aren't available, say so.
    Then count, per task (these five and `hashtracks-ops-digest` itself, whose earlier runs are
    in the same history), the runs of the last 7 days that were **productive**: they reached the
-   task's work phase, or stopped for a reason its manual names (blocked on the owner, nothing to
-   do, held by an `onboarding-blocked` issue). A run that stalled (no summary, or ended waiting on
-   a permission prompt), was denied by the classifier, failed its setup or preflight, or stopped
-   for no reason it gave is not. This feeds the scorecard (R2); the server can't see it.
+   task's work phase, or found nothing to do. A run that built nothing because something held it back
+   (its PR cap, a wait on the owner, an `onboarding-blocked` issue) is **not** productive, even though
+   its manual tells it to stop there: that is a blocked run, and this count is where it shows. Nor is
+   one that stalled (no summary, or ended waiting on a permission prompt), was denied by the
+   classifier, failed its setup or preflight, or stopped for no reason it gave. This feeds the
+   scorecard (R2); the server can't see it.
 3. **GitHub** (`gh`, read-only, repo johnrclem/hashtracks-web):
    - **Approvals waiting:** PRs waiting for the owner's `owner-approved` label:
      ```bash
@@ -188,11 +190,13 @@ needed) with these sections, each a few lines or a short table:
 3. **Automations** (with the login each task ran as, the prompt-drift result, the agent-root and
    ruleset checks, and the owner-path merges from Gather 6), ending with one line:
    `Productive runs, 7 days: <n> of <m> (<%>); <task> <n>/<m>, …`, naming each unproductive run's
-   date and cause. The checkpoint review copies it into the scorecard.
+   date and cause (for a blocked run, the cap, or the PR or issue it waited on). The checkpoint
+   review copies it into the scorecard.
 4. **PRs and issues.**
 5. **Sentry.**
 6. **Scorecard:** the latest stored values (from `scorecard`), one line per objective (R1–R7 and the guards, G) with
-   any measure whose `status` is `missed` or `not yet`, and the date it ran.
+   any measure whose `status` is `missed` (or `not yet`, in a run stored before January 2027), and the date it ran. For R1 always give venue and hares filled
+   on upcoming runs (`r1_upcoming_venue_filled`, `r1_upcoming_hares_filled`).
 7. **Trends vs yesterday.**
 
 Plain language, no jargon, numbers over adjectives.

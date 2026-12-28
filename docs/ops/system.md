@@ -153,7 +153,8 @@ pointer every morning and flags drift. Each task's branch prefix is in
 
 **Watchdog (S2, live since 18 Nov 2026).** An automation that runs but produces nothing is down.
 The server can't see a scheduled task that stalls without leaving output, so the digest's look at
-the task runs (productive runs per task) covers what the watchdog can't.
+the task runs (productive runs per task) covers what the watchdog can't. A run that built nothing
+because a cap or a wait on the owner held it back doesn't count as productive.
 
 - Every cron route runs inside `withCronRun()` (`src/lib/cron-run.ts`), which writes an
   `AutomationRun` row and sends exceptions to Sentry. `/api/cron/scrape/[sourceId]` is left out;
@@ -468,13 +469,29 @@ for every day it stays disabled.
 
 ## Measures
 
+The main goal is that **upcoming runs are right**, so the first rows measure that directly. They are in
+the weekly scorecard, whose targets at each checkpoint are in `src/lib/scorecard/config.ts`.
+
+| Measure (scorecard) | 18 Jan 2027 | 1 Feb 2027 |
+|---|---|---|
+| Posted runs in the next 28 days with a venue | 45% or more | 55% or more |
+| Posted runs in the next 28 days with hares | 65% or more | 72% or more |
+| Same runs with a start time, a run number, a cost; how many there are | tracked | tracked |
+| Oldest open defect labelled `upcoming` | 7 days or less | 7 days or less |
+| Labelled details left in the description | 250 or fewer | 60 or fewer |
+| `owner-approved` labels a week | 15 or fewer | 8 or fewer |
+| Open pattern issues; kennels with evidence added to one in 7 days | tracked, until a baseline exists | tracked |
+| Open `lane:defect` issues | tracked | tracked |
+
+The open-defect count has no target: the audits are still on their first pass over the kennels, and a
+pattern issue counts once however many kennels it holds.
+
 The digest reports these; the targets say when to add repair capacity.
 
 | Measure | Target |
 |---|---|
 | Finding to filed issue, median | under 90 minutes |
 | Defect filed to fixed, median | 3 days or less |
-| Open audit issues | flat or falling week over week |
 | Open issues older than 30 days | none without a decision question |
 | Alerts per week | 40 or fewer |
 | Owner review latency | under 24 hours |

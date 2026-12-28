@@ -73,6 +73,9 @@ describe("runWeeklyScorecard", () => {
     );
     expect(stored).toMatchObject({ checkpoint: "CP5", preview: false, issueNumber: 3200, emailed: true });
     expect(stored.values.o1_soft404_families).toMatchObject({ v: 0 });
+    // The week's defects feed two groups of measures from one read.
+    const weekReads = vi.mocked(github.listIssues).mock.calls.filter(([q]) => q.labels === "lane:defect" && q.state === "all");
+    expect(weekReads).toHaveLength(1);
     expect(stored.values.o1_sitemap_read).toMatchObject({ v: null, status: "n/a" });
     expect(stored.values.o10_ruleset_on).toMatchObject({ v: 0, shown: "off" });
     expect(stored.datedChecks[0]).toEqual({

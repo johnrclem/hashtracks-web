@@ -1,18 +1,23 @@
 /**
- * The two kinds of finding the audits no longer file one kennel at a time, counted each week:
- * labelled details left in a run's description, and kennels waiting on the open profile list.
+ * The findings the audits no longer file one kennel at a time, counted each week: labelled details
+ * left in a run's description, kennels waiting on the open profile list, and pattern issues.
  */
-import { PROFILE_LIST_LABEL } from "@/lib/audit-labels";
+import { LANE_LABELS, PATTERN_LIST_LABEL, PROFILE_LIST_LABEL } from "@/lib/audit-labels";
 import { COUNTED_DETAILS, postgresPattern } from "@/lib/counted-details";
 import { prisma } from "@/lib/db";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import type { OpsGithub } from "@/lib/ops-github";
+import { isPatternFilingOn } from "@/pipeline/audit-pattern-list";
 
 import type { Values } from "./config";
-import { guarded, unavailable } from "./measures";
+import { DAY_MS, DEFECT_READ_LIMIT, guarded, issuesOnly, lowerBoundIfCut, unavailable } from "./measures";
 
 const DETAILS_IDS = ["r1_details_left_in_text"];
 const PROFILE_IDS = ["r1_profile_list_kennels"];
+const PATTERN_IDS = ["r1_pattern_issues_open", "r1_pattern_kennels_week"];
+
+/** Opens the marker in every pattern issue's body (`marker` in `src/pipeline/audit-pattern-list.ts`). */
+const PATTERN_MARKER_PREFIX = "<!-- audit-pattern:";
 
 /** Sources named in the note, largest first: enough to see one jump from week to week. */
 const TOP_SOURCES = 15;
@@ -76,7 +81,7 @@ export function leftDetailValues(rows: readonly LeftDetail[]): Values {
 
 /** Kennels whose profile facts are on the open list issue; 0 when none is open. */
 async function profileListKennels(github: OpsGithub): Promise<Values> {
-  const open = (await github.listIssues({ labels: PROFILE_LIST_LABEL, state: "open", limit: 10 })).filter((i) => !i.pull);
+  const open = issuesOnly(await github.listIssues({ labels: PROFILE_LIST_LABEL, state: "open", limit: 10 }));
   if (open.length === 0) return { r1_profile_list_kennels: { value: 0, note: "no list open" } };
   const numbers = open.map((i) => i.number);
   const rows = await prisma.$queryRaw<Array<{ n: bigint }>>`
@@ -84,10 +89,36 @@ async function profileListKennels(github: OpsGithub): Promise<Values> {
   return { r1_profile_list_kennels: { value: Number(rows[0]?.n ?? 0), note: numbers.map((n) => `#${n}`).join(", ") } };
 }
 
-export async function repeatFindingMeasures(github: OpsGithub | null): Promise<Values> {
-  const [details, profiles] = await Promise.all([
+/**
+ * Open pattern issues, and the kennels whose evidence was added to one in 7 days (once per issue).
+ * The week's issues are found by the marker in their body, not the label: the session that takes an
+ * issue removes the label, and the kennels added before that still count.
+ */
+async function patternIssues(github: OpsGithub, now: Date): Promise<Values> {
+  const since = new Date(now.getTime() - 7 * DAY_MS);
+  const [open, touched] = await Promise.all([
+    github.listIssues({ labels: PATTERN_LIST_LABEL, state: "open", limit: DEFECT_READ_LIMIT }),
+    github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: DEFECT_READ_LIMIT }),
+  ]);
+  const numbers = issuesOnly(touched).filter((i) => i.body.includes(PATTERN_MARKER_PREFIX)).map((i) => i.number);
+  // A RECURRED draft was already on the issue, so it added no comment.
+  const rows = numbers.length
+    ? await prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(DISTINCT ("issueNumber", "kennelCode")) AS n FROM "AuditFindingDraft"
+        WHERE "issueNumber" = ANY(${numbers}) AND status = 'FILED' AND "promotedAt" >= ${since}`
+    : [];
+  const shadow = isPatternFilingOn() ? {} : { note: "grouping is off (AUDIT_PATTERN_FILING): each finding still gets its own issue" };
+  return {
+    r1_pattern_issues_open: { value: issuesOnly(open).length, ...shadow },
+    r1_pattern_kennels_week: lowerBoundIfCut(touched, { value: Number(rows[0]?.n ?? 0), ...shadow }),
+  };
+}
+
+export async function repeatFindingMeasures(github: OpsGithub | null, now: Date): Promise<Values> {
+  const [details, profiles, patterns] = await Promise.all([
     guarded(DETAILS_IDS, async () => leftDetailValues(await detailsLeftInText())),
     github ? guarded(PROFILE_IDS, () => profileListKennels(github)) : unavailable(PROFILE_IDS, NO_GITHUB_CREDENTIAL),
+    github ? guarded(PATTERN_IDS, () => patternIssues(github, now)) : unavailable(PATTERN_IDS, NO_GITHUB_CREDENTIAL),
   ]);
-  return { ...details, ...profiles };
+  return { ...details, ...profiles, ...patterns };
 }
