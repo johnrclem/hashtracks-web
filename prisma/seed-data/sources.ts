@@ -621,9 +621,10 @@ export const SOURCES = [
         // #3571: the moon kennels name the hare in a sentence that opens the
         // description: "Lower hares again", "Bert and Meat hare a moon", "Horne says
         // the day and will hare". "The moonies will hare" and "Cum meet the hare"
-        // name nobody.
+        // name nobody. Nor do calls for one: C2B3H4's open dates say "Interested in haring
+        // a future ballbuster/running?".
         proseHarePatterns: [
-          String.raw`^(?!(?:The|Our|Your|My|These|Those|All|Any|No|Need|Want|Contact|Ask|Meet|Thank|Join|Who|More|Virgin|Moonies)\b|[^\n]{0,40}\b(?:our|the|virgin) hares?\b)([A-Z][\w'’ -]{0,30}?)(?: sa(?:ve|y)s the day and)?(?: is| are)?(?: [Ww]ill)?(?: be)?(?: set)?(?: to)? har(?:es?|ing)\b`,
+          String.raw`^(?!(?:The|Our|Your|My|These|Those|All|Any|Anyone|No|Need|Want|Interested|Looking|Willing|Would|If|Contact|Ask|Meet|Thank|Join|Who|More|Virgin|Moonies)\b|[^\n]{0,40}\b(?:our|the|virgin) hares?\b)([A-Z][\w'’ -]{0,30}?)(?: sa(?:ve|y)s the day and)?(?: is| are)?(?: [Ww]ill)?(?: be)?(?: set)?(?: to)? har(?:es?|ing)\b`,
         ],
         // Only the soonest-upcoming 4X2H4 event has a populated description; it
         // carries an inline hareline block listing future dates → hares.
