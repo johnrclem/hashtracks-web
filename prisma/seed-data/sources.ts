@@ -2548,6 +2548,8 @@ export const SOURCES = [
           String.raw`\bbirthday$`,
           // Members' trips and other kennels' events abroad, not Key West runs.
           String.raw`\b(?:Phuket|Suriname|PanSoAm|Greece (?:Hash Cat|Sunsail)|Alaska Interhash|Tour through the Balkans|Eurohash|Croatia Sunsail|Pan Asia|Maldives)\b`,
+          // The stops of one such trip, May 2027, are timed entries of their own.
+          String.raw`\b(?:Balkan Hash Tour|Sofia, Bulgaria|Serbia Hash|N\. Macedonia|Lefkas)\b`,
         ],
       },
       kennelCodes: ["kwh3"],
