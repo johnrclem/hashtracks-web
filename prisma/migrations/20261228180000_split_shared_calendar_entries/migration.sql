@@ -1,4 +1,4 @@
--- Give twelve calendar entries that shared another entry's event their own event again. Refs #4095, #4092.
+-- Give calendar entries that shared another entry's event their own event again. Refs #4095, #4092.
 --
 -- Before #3720 a second calendar entry on a day was folded into the day's event, and an entry stays with the event
 -- it was folded into. Merge now tells these pairs apart, but only for an entry that isn't on the event yet. So this
@@ -9,7 +9,7 @@
 -- One pair, 20 November, starts at the same minute, which merge never splits. Its second event is added here.
 --
 -- DATA-ONLY. Every statement is guarded on the old value, so a re-run changes nothing.
--- Expected: 1 + 1 + 2 + 1 events lose a value; 24 rows unlinked, 15 links removed, 8 main links; for 20 November
+-- Expected: 1 + 1 + 2 events lose a value; 22 rows unlinked, 14 links removed, 8 main links; for 20 November
 -- 1 Event, 1 EventKennel, 3 rows and 1 link.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -31,12 +31,6 @@ FROM (VALUES
 ) AS v(id, hares)
 WHERE e.id = v.id AND e."haresText" = v.hares;
 
--- Key West, 1 May 2027: price, place and text of the Balkan tour that starts that night.
-UPDATE "Event"
-SET cost = NULL, "locationName" = NULL, "locationAddress" = NULL, "locationCity" = NULL, latitude = NULL, longitude = NULL,
-    description = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmng6yfiu00zc04jsb6g4b5nw' AND title = 'Sofia, Bulgaria Hash' AND cost = 'Free/Pay as you go';
-
 -- 2. The entries, each named by its latest stored row: the one the event shows, and the one that leaves.
 CREATE TEMP TABLE shared_event ON COMMIT DROP AS
 SELECT v.event_id, kept."rawData"->>'sourceUrl' AS kept_url, moved."rawData"->>'sourceUrl' AS moved_url
@@ -52,7 +46,6 @@ FROM (VALUES
   ('cmn3qb5xd00xf04l2cxec52it', 'cmxzdasse001a08jk94aaqjj8', 'cmxmzgghv000108l9l80y7k5y'), -- h4-tx 2027-01-17: Houston Hash Marathon Mile 24! | H4 Run #25XX— Little Stick
   ('cmtnk459c001504js6ws5zgu0', 'cmtozjzsq000104l7p02xoexc', 'cmtnk44x3001404jsvabg8ov7'), -- kwh3 2026-09-05: Early Buffett Photography Exhibit | Movie
   ('cmtw4rb1m000504lcdt0h9e6s', 'cmvfi30dt000504jvrc2o6g2i', 'cmtw4ranz000404lcdofn692s'), -- kwh3 2026-10-19: Reef Relief Mermaid Party | Fantasy Fest 5K Run/Walk
-  ('cmng6yfiu00zc04jsb6g4b5nw', 'cmusa5ygq000204jqji1x8evv', 'cmuhx8ppx003404jyavffajwi'), -- kwh3 2027-05-01: Sofia, Bulgaria Hash | 4 Country Balkan Hash Tour
   ('cmmw987c400gn04kzqwivouvx', 'cmxgdxqtd000z08jwp91x1o5e', 'cmwzcs08z001g07lcz7ts2x6s') -- h4-tx 2026-12-05: Cychohash, since moved to 12 December
 ) AS v(event_id, kept_row, moved_row)
 JOIN "RawEvent" kept ON kept.id = v.kept_row
