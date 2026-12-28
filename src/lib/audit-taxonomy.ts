@@ -89,12 +89,12 @@ const FIELD_FAULT_SLUGS: readonly string[] = [...FIELD_FAULTS.keys()];
  * Run faults that always keep an issue of their own. A missing run has no event for the server to
  * date, and a run wrongly shown as cancelled may be this week's: neither can wait on a shared issue.
  */
-const UNGROUPED_RUN_FAULTS: readonly (keyof typeof RUN_FAULTS)[] = ["run-missing", "run-cancel-state"];
+const UNGROUPED_RUN_FAULTS = new Set<string>(["run-missing", "run-cancel-state"] satisfies (keyof typeof RUN_FAULTS)[]);
 
 /** Names whose findings are grouped across kennels: one issue per name and source type. */
 export const PATTERN_SLUGS: readonly string[] = [
   ...FIELD_FAULT_SLUGS,
-  ...(Object.keys(RUN_FAULTS) as (keyof typeof RUN_FAULTS)[]).filter((slug) => !UNGROUPED_RUN_FAULTS.includes(slug)),
+  ...Object.keys(RUN_FAULTS).filter((slug) => !UNGROUPED_RUN_FAULTS.has(slug)),
 ];
 
 /** Every name an audit agent may submit. */

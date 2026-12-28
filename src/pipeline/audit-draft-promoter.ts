@@ -214,6 +214,49 @@ type PromotionOutcomeKind =
   | "skipped"
   | "github-unavailable";
 
+type Lists = { profile: ReturnType<typeof createProfileList>; pattern: ReturnType<typeof createPatternLists> };
+
+/** Files a claimed draft where it belongs: the profile list, a pattern issue, or an issue of its own. */
+async function fileDraft(
+  draft: PromotableDraft & { kennelCode: string },
+  actions: FilerActions,
+  lists: Lists,
+): Promise<FileFindingOutcome> {
+  const isProfileFact = isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0;
+  // The lane follows the rule (untracked sources and missing history are
+  // coverage), unless the agent asked for the owner's decision.
+  const labels = auditIssueLabels({
+    stream: draft.stream,
+    kennelCode: draft.kennelCode,
+    ruleSlug: draft.ruleSlug,
+    requestedLabels: draft.labels,
+  });
+  // The server reads from the finding's runs which source they came from and whether one is still
+  // to come. An agent can't set either: it may not add labels, and it misjudges dates.
+  const context =
+    isProfileFact || !labels.includes(LANE_LABELS.defect)
+      ? { sourceType: null, upcoming: false }
+      : await readFindingContext(
+          draft.kennelCode,
+          draft.affectedEventIds,
+          isPatternSlug(draft.ruleSlug) && draft.labels.length === 0,
+        );
+  if (context.upcoming) labels.push(UPCOMING_LABEL);
+  const finding = {
+    stream: draft.stream,
+    kennelCode: draft.kennelCode,
+    ruleSlug: draft.ruleSlug,
+    title: draft.title,
+    bodyMarkdown: draft.bodyMarkdown,
+    labels,
+  };
+  if (isProfileFact) return lists.profile.add(finding);
+  const route = patternRouteFor({ ruleSlug: draft.ruleSlug, requestedLabels: draft.labels }, context);
+  if (route && isPatternFilingOn()) return lists.pattern.add(route, finding, draft.contentHash);
+  if (route) console.log(`[promote-audit] Shadow: draft ${draft.id} (${draft.kennelCode}) would join "${route.title}" [${route.key}]`);
+  return fileAuditFinding(finding, actions);
+}
+
 /**
  * Promote a single draft through the suppression → dedup → claim → file pipeline.
  * Extracted from the loop to keep `promoteAuditDrafts`' cognitive complexity in
@@ -224,7 +267,7 @@ type PromotionOutcomeKind =
 async function promoteOneDraft(
   draft: PromotableDraft,
   actions: FilerActions,
-  lists: { profile: ReturnType<typeof createProfileList>; pattern: ReturnType<typeof createPatternLists> },
+  lists: Lists,
   suppressions: Set<string>,
   processedKeys: Set<string>,
 ): Promise<PromotionOutcomeKind> {
@@ -268,44 +311,7 @@ async function promoteOneDraft(
   });
   if (claim.count === 0) return "skipped";
 
-  // The server reads from the finding's runs which source they came from and whether one is still
-  // to come. An agent can't set either: it may not add labels, and it misjudges dates.
-  const isProfileFact = isProfileFactRule(draft.ruleSlug) && draft.labels.length === 0;
-  // The lane follows the rule (untracked sources and missing history are
-  // coverage), unless the agent asked for the owner's decision.
-  const labels = auditIssueLabels({
-    stream: draft.stream,
-    kennelCode: draft.kennelCode,
-    ruleSlug: draft.ruleSlug,
-    requestedLabels: draft.labels,
-  });
-  const context =
-    isProfileFact || !labels.includes(LANE_LABELS.defect)
-      ? { sourceType: null, upcoming: false }
-      : await readFindingContext(
-          draft.kennelCode,
-          draft.affectedEventIds,
-          isPatternSlug(draft.ruleSlug) && draft.labels.length === 0,
-        );
-  const route = patternRouteFor({ ruleSlug: draft.ruleSlug, requestedLabels: draft.labels }, context);
-  if (context.upcoming) labels.push(UPCOMING_LABEL);
-  const finding = {
-    stream: draft.stream,
-    kennelCode: draft.kennelCode,
-    ruleSlug: draft.ruleSlug,
-    title: draft.title,
-    bodyMarkdown: draft.bodyMarkdown,
-    labels,
-  };
-  let outcome: FileFindingOutcome;
-  if (isProfileFact) {
-    outcome = await lists.profile.add(finding);
-  } else if (route && isPatternFilingOn()) {
-    outcome = await lists.pattern.add(route, finding, draft.contentHash);
-  } else {
-    if (route) console.log(`[promote-audit] Shadow: draft ${draft.id} (${draft.kennelCode}) would join "${route.title}" [${route.key}]`);
-    outcome = await fileAuditFinding(finding, actions);
-  }
+  const outcome = await fileDraft({ ...draft, kennelCode: draft.kennelCode }, actions, lists);
 
   if (outcome.action === "created") {
     processedKeys.add(dedupKey);
