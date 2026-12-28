@@ -72,6 +72,12 @@ describe("SOURCES seed data invariants (#817 regression guard)", () => {
     expect(cfg.startTime).toBe(startTime);
   });
 
+  // The directory's domain lapsed in Dec 2026 (#3469); its data moved to genealogy.gotothehash.net.
+  it("no source or kennel sends people to malaysiahash.com, which is gone", () => {
+    const names = [...SOURCES, ...KENNELS].filter((row) => JSON.stringify(row).includes("malaysiahash.com"));
+    expect(names).toEqual([]);
+  });
+
   // #1901: kennelSlugMap (kennelCode → external slug) appears in two shapes:
   //  - HashStats reads `config.kennelSlugMap` at runtime; scrape.ts scopes
   //    reconcile to those keys (#1771).
