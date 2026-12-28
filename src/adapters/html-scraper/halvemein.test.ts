@@ -406,3 +406,66 @@ describe("parseHalveMeinRow", () => {
     expect(result!.title).toBe("HMHHH #831: Adiredneck XVIII Hash");
   });
 });
+
+describe("a Day cell with a note after the weekday (#3925)", () => {
+  // "Friday<br>WEEKEND TENTATIVE": cheerio's text() drops the <br>.
+  const dayCell = "FridayWEEKEND TENTATIVE";
+
+  it("still pins the year by the weekday, more than half a year ahead", () => {
+    // 18 June is a Thursday in 2026 and a Friday in 2027. On 17 Dec 2026 the
+    // 2026 date was the nearer one, and the row was stored a year early.
+    const today = new Date("2026-12-17T14:00:31Z");
+    expect(resolveHalveMeinYear("06-18", dayCell, today)).toBe("2027-06-18");
+    expect(resolveHalveMeinYear("06-18", "Friday WEEKEND TENTATIVE", today)).toBe("2027-06-18");
+  });
+
+  it("dates the Camp Crawl row in 2027", () => {
+    const row = parseHalveMeinRow(
+      ["KNURD XXIII Camp Crawl", dayCell, "June 18/25, 8PM", "Camp Crawl", "SOH4 Crewe", ""],
+      "https://www.hmhhh.com/index.php?log=upcoming.con",
+      '<font color="#FF0000">KNURD XXIII Camp Crawl</font>',
+      new Date("2026-12-17T14:00:31Z"),
+    );
+    expect(row!.date).toBe("2027-06-18");
+    expect(row!.title).toBe("HMHHH: KNURD XXIII Camp Crawl");
+    expect(row!.startTime).toBe("20:00");
+  });
+});
+
+describe("a blank Place with an address under Directions (#3926)", () => {
+  const today = new Date("2026-12-28T20:00:00Z");
+
+  it("uses the Directions address as the location", () => {
+    const row = parseHalveMeinRow(
+      ["861Coon Cuntry Hash", "Saturday", "Sextembeer 11, 1PM", "", "Rainier Queer", "Google: 565 Lees Crossing Road, Buskirk, NY"],
+      "https://www.hmhhh.com/index.php?log=upcoming.con",
+      "861<br>Coon Cuntry Hash",
+      today,
+    );
+    expect(row!.date).toBe("2027-09-11");
+    expect(row!.location).toBe("565 Lees Crossing Road, Buskirk, NY");
+    expect(row!.locationStreet).toBe("565 Lees Crossing Road, Buskirk, NY");
+  });
+
+  it("keeps the Place name when there is one", () => {
+    const row = parseHalveMeinRow(
+      ["846Lake George Winter Carnival Hash", "Saturday", "February 6, 12PM", "Duffys", "PigF*cker", "Google: 20 Amherst St, Lake George, NY 12845"],
+      "https://www.hmhhh.com/index.php?log=upcoming.con",
+      "846<br>Lake George Winter Carnival Hash",
+      today,
+    );
+    expect(row!.location).toBe("Duffys");
+    expect(row!.locationStreet).toBe("20 Amherst St, Lake George, NY 12845");
+  });
+
+  it("leaves both unset when Place and Directions are blank", () => {
+    const row = parseHalveMeinRow(
+      ["847Hash", "Saturday", "February 20, 1PM", "", "Sign Up!", "Google:"],
+      "https://www.hmhhh.com/index.php?log=upcoming.con",
+      "847<br>Hash",
+      today,
+    );
+    expect(row!.location).toBeUndefined();
+    expect(row!.locationStreet).toBeUndefined();
+  });
+});

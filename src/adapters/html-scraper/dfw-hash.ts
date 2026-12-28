@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import { hasAnyErrors } from "../types";
 import { describeFetchError, isTransientNetworkError, safeFetch } from "../safe-fetch";
-import { MONTHS_ZERO, parse12HourTime, stripHtmlTags } from "../utils";
+import { MONTHS_ZERO, parse12HourTime, stripHtmlTags, stripPlaceholder } from "../utils";
 import { flagCalledOff } from "../cancelled-run";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
@@ -213,8 +213,9 @@ export function extractDFWEvents(
           .replace(/<a[^>]*>.*?<\/a>/gi, "")
           .replace(/<br\s*\/?>/gi, " ");
         let title = titleHtml.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-        // Remove leading day number and trailing/leading punctuation
-        title = title.replace(/^\d{1,2}\s*/, "").trim();
+        // A cell without td.event carries its day number in the same text; td.event
+        // holds the name alone, so a number there is part of it ("75th B-Day Hash", #3791).
+        if ($eventCell.length === 0) title = title.replace(/^\d{1,2}\s*/, "").trim();
         title = title.replace(/^[,\-–\s]+|[,\-–\s]+$/g, "").trim();
         // Remove multi-event placeholder text
         title = title.replace(/\d+ Events? Today/i, "").trim();
@@ -561,7 +562,27 @@ export function normalizeStateZipTail(location: string): string {
   return `${prefix}, ${state} ${m[2]}`;
 }
 
-export function parseDFWDetailPage($: CheerioAPI): {
+const TRAIL_TYPE_LINE_RE = /^Trail Type\s*:(.*)$/i;
+/** Longer than this is a sentence, not a trail type. */
+const TRAIL_TYPE_MAX_LENGTH = 40;
+
+/**
+ * The "Trail Type: A to A" line of a description (#3792), read from its own
+ * `<br>` line: the flattened description runs it into the "Bring:" line after it.
+ * `null` when the label is there with no usable value, undefined when it is absent.
+ */
+function trailTypeFromDescription(html: string): string | null | undefined {
+  for (const part of html.split(/<br\s*\/?>/i)) {
+    const line = stripHtmlTags(part, " ").replace(/\s+/g, " ").trim();
+    const m = TRAIL_TYPE_LINE_RE.exec(line);
+    if (!m) continue;
+    const value = stripPlaceholder(m[1].trim());
+    return value && value.length <= TRAIL_TYPE_MAX_LENGTH ? value : null;
+  }
+  return undefined;
+}
+
+interface DFWDetail {
   /** The kennel's name ("Dallas Hash"). */
   title?: string;
   /** The run's own name, when it has one. The daily scrape takes it from the grid. */
@@ -571,22 +592,15 @@ export function parseDFWDetailPage($: CheerioAPI): {
   hares?: string;
   runNumber?: number;
   description?: string;
+  /** From the description's "Trail Type:" line; the description keeps the line. */
+  trailType?: string | null;
   cost?: string;
   date?: string;
   dogFriendly?: boolean;
-} {
-  const result: {
-    title?: string;
-    runName?: string;
-    startTime?: string;
-    location?: string;
-    hares?: string;
-    runNumber?: number;
-    description?: string;
-    cost?: string;
-    date?: string;
-    dogFriendly?: boolean;
-  } = {};
+}
+
+export function parseDFWDetailPage($: CheerioAPI): DFWDetail {
+  const result: DFWDetail = {};
 
   // Extract fields from <h5><em>Label:</em> Value</h5> pattern. Multi-line
   // addresses use <br/> for separators; stripHtmlTags replaces those with
@@ -636,6 +650,8 @@ export function parseDFWDetailPage($: CheerioAPI): {
         .replace(/^[\s:,]+/, "")
         .replace(/\s+/g, " ")
         .trim();
+      const trailType = trailTypeFromDescription($h5Clone.html() ?? "");
+      if (trailType !== undefined) result.trailType = trailType;
     } else if (label.startsWith("turds")) {
       // "TURDs? (Dogs): Yes" / "OK on a leash - for their own safety" / "No".
       // Map to the structured dogFriendly boolean (#1770). "Nothing yet" is
@@ -793,7 +809,7 @@ function describePageError(err: unknown): string {
 }
 
 /** Copy an event page's fields onto the grid event. */
-export function applyDetail(evt: RawEventData, detail: ReturnType<typeof parseDFWDetailPage>): void {
+export function applyDetail(evt: RawEventData, detail: DFWDetail): void {
   // Canonical event name from the detail page (#1768) — used when the
   // calendar grid yielded no title, so merge uses "NODUH Hash" instead
   // of synthesizing the "NODUHHH Trail #N" placeholder. Don't clobber a
@@ -805,6 +821,7 @@ export function applyDetail(evt: RawEventData, detail: ReturnType<typeof parseDF
   if (detail.runNumber) evt.runNumber = detail.runNumber;
   if (detail.hares) evt.hares = detail.hares;
   if (detail.description) evt.description = detail.description;
+  if (detail.trailType !== undefined) evt.trailType = detail.trailType;
   if (detail.cost) evt.cost = detail.cost;
   if (detail.dogFriendly !== undefined) evt.dogFriendly = detail.dogFriendly;
   // Detail-page date is canonical — overrides the grid cell date when

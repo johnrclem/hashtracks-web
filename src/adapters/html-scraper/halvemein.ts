@@ -164,7 +164,9 @@ export function parseHalveMeinRow(
     runNumber,
     title,
     hares,
-    location: location || undefined,
+    // A blank Place with an address under Directions: the address is all the venue
+    // there is, and an event with only a street shows no location (#3926).
+    location: location || locationStreet,
     locationStreet,
     startTime,
     sourceUrl,
@@ -183,7 +185,10 @@ const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
  */
 export function resolveHalveMeinYear(monthDay: string, dayCell: string | undefined, today: Date): string {
   const thisYear = today.getUTCFullYear();
-  const wantDay = WEEKDAYS.indexOf((dayCell ?? "").trim().toLowerCase());
+  // The cell's first word: "Friday<br>WEEKEND TENTATIVE" reads "FridayWEEKEND TENTATIVE",
+  // and with no weekday the nearest-date fallback put a June 2027 run in June 2026 (#3925).
+  const dayText = (dayCell ?? "").trim().toLowerCase();
+  const wantDay = WEEKDAYS.findIndex((day) => dayText.startsWith(day));
   const candidates = [thisYear - 1, thisYear, thisYear + 1]
     .map((y) => `${y}-${monthDay}`)
     // Round-trip check drops impossible dates (Feb 29 in a non-leap year).

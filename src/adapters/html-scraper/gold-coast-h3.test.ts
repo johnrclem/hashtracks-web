@@ -32,6 +32,24 @@ describe("gold-coast-h3 parseGoldCoastRow", () => {
     expect(e!.title).toBe("Gold Coast H3 Run #2501");
   });
 
+  it("defaults the start to the kennel's Monday 6:00 pm (#3904)", () => {
+    // Live hareline rows, 2026-12-28: the table has no time column.
+    for (const row of [
+      ["December 28 2026", "2537", "Fanny Charmer", ""],
+      ["January 04 2027", "2538", "Fuller Shit", "New Year Run TBC"],
+      ["May 03 2027", "2555", "Brewtus", "GCH3 49th Anniversary"],
+    ]) {
+      expect(parseGoldCoastRow(row, URL)!.startTime).toBe("18:00");
+    }
+  });
+
+  it("lets a time in the Theme cell override the default, title unchanged", () => {
+    const e = parseGoldCoastRow(["December 21 2026", "2536", "Hierarchy", "5pm Start"], URL)!;
+    expect(e.startTime).toBe("17:00");
+    expect(e.title).toBe("Gold Coast H3 Run #2536 — 5pm Start");
+    expect(parseGoldCoastRow(["December 21 2026", "2536", "Hierarchy", "Xmas Run 4:30 pm"], URL)!.startTime).toBe("16:30");
+  });
+
   it("returns null on header row", () => {
     expect(parseGoldCoastRow(["Date", "Run Number", "Hare", "Theme"], URL)).toBeNull();
   });

@@ -7,8 +7,10 @@ import {
   fetchHTMLPage,
   formatAmPmTime,
   stripClickHereForMap,
+  trimEdgeChars,
 } from "../utils";
 import { inferYearClosestToPublish } from "../year-inference";
+import { findClockTime } from "../clock-time";
 
 /**
  * Sydney H3 ("Posh Hash") — sh3.link
@@ -17,7 +19,7 @@ import { inferYearClosestToPublish } from "../year-inference";
  * URL 301-redirects there) inside `.entry.clr`,
  * with one `<p>` per upcoming run. Each `<p>` looks like:
  *
- *   Run #3069
+ *   Run #3069                 (or "Run #3107 – Boxing Day Breakfast – 8:30am start")
  *   Date: 7th April – Tuesday Joint Run
  *   Hares: Harriettes
  *   Start: Carpark 87 Winbourne Rd, Brookvale CLICK HERE FOR MAP
@@ -100,6 +102,53 @@ function parseStartTimeFromDate(dateField: string): string | undefined {
   const min = m[2] ? Number.parseInt(m[2], 10) : 0;
   if (h < 1 || h > 12 || min > 59) return undefined;
   return formatAmPmTime(h, min, m[3]);
+}
+
+const DATE_LABEL_RE = /Date\s*:/i;
+const HEADING_SEPARATOR_RE = /\s[-–—]\s/;
+const HEADING_EDGE_CHARS = "-–—:@ \t\n\u00a0";
+const TRAILING_START_RE = /\bstart$/i;
+/** Longest heading still read as a run name; anything longer is pasted prose. */
+const RUN_NAME_MAX_LENGTH = 100;
+
+/**
+ * The run name the editors sometimes type after the run number, before "Date:":
+ * "Run #3107 – Boxing Day Breakfast with Partners BREAKFAST – 8:30am start" →
+ * "Boxing Day Breakfast with Partners BREAKFAST" (#4201). A stated time
+ * ("8:30am start") is not part of the name; the Date cell carries the time.
+ * Undefined for the usual bare "Run #3108" heading, so merge writes its
+ * default title.
+ */
+function parseRunName(afterRunNumber: string): string | undefined {
+  const dateLabel = DATE_LABEL_RE.exec(afterRunNumber);
+  if (!dateLabel) return undefined;
+  const name = afterRunNumber
+    .slice(0, dateLabel.index)
+    .split(HEADING_SEPARATOR_RE)
+    .map(nameWithoutClock)
+    .filter(Boolean)
+    .join(" – ");
+  return name && name.length <= RUN_NAME_MAX_LENGTH ? name : undefined;
+}
+
+/**
+ * One dash part of the heading without its time: "Red Dress Run 6pm start" →
+ * "Red Dress Run", "8:30am start" → "". A time in words is part of a name
+ * ("High Noon Run"), so it goes only when nothing else is left ("Noon start").
+ */
+function nameWithoutClock(part: string): string {
+  const whole = trimEdgeChars(part, HEADING_EDGE_CHARS);
+  const clock = findClockTime(part);
+  if (!clock) return /^start$/i.test(whole) ? "" : whole;
+  const rest = trimEdgeChars(
+    `${part.slice(0, clock.start)} ${part.slice(clock.end)}`
+      .replaceAll(/\s+/g, " ")
+      .trim()
+      .replace(TRAILING_START_RE, ""),
+    HEADING_EDGE_CHARS,
+  );
+  const inDigits = /\d/.test(part.slice(clock.start, clock.end));
+  return rest && !inDigits ? whole : rest;
 }
 
 function captureLabel(text: string, re: RegExp): string | undefined {
@@ -259,6 +308,7 @@ export function parseSh3Paragraph(
     date,
     kennelTags: [KENNEL_TAG],
     runNumber,
+    title: parseRunName(text.slice(runMatch.index + runMatch[0].length)),
     hares,
     startTime,
     location: start,

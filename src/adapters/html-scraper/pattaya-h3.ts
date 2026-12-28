@@ -11,6 +11,7 @@ import {
   normalizeHaresField,
   stripHtmlTags,
 } from "../utils";
+import { namedOnAfterVenue } from "../on-after-text";
 
 /**
  * Pattaya Hash House Harriers (PH3) adapter.
@@ -18,7 +19,8 @@ import {
  * pattayah3.com/PH3/php/HareLine/HareLine.php is a PHP-generated hareline page.
  * It uses a two-column table where each row has:
  *   - Left cell: "DD Mon YYYY - Run NNNN" (date + run number)
- *   - Right cell: labeled fields "Hares:", "Theme:", "On On Bar:", "A-Site:"
+ *   - Right cell: labeled fields "Hares:", "Theme:", "On On Bar:", "A-Site:",
+ *     and sometimes unlabelled lines under the theme (what to wear, the food)
  *
  * The table also has month heading rows spanning both columns.
  * Rows needing hares show "Hares Required" in red.
@@ -51,6 +53,25 @@ function parseLabeledLines(text: string): Map<string, string> {
     if (value && !fields.has(label)) fields.set(label, value);
   }
   return fields;
+}
+
+/** Every label the hareline's right cell uses. A line under any other label, or none, is a note. */
+const HARELINE_LABELS = new Set(["hares", "hare", "theme", "on on bar", "a-site", "sunset time"]);
+
+/**
+ * The unlabelled lines of a hareline cell, e.g. under "Theme: Mad Hatter's Run":
+ * "Make a hat with a PH3 logo…" and "A Delightful V.V. BBQ - Pay As You Eat"
+ * (#4202). A colon inside such a sentence doesn't make it a field.
+ */
+function noteLines(text: string): string | undefined {
+  const notes = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => {
+      const colon = line.indexOf(":");
+      return line && !(colon > 0 && HARELINE_LABELS.has(line.slice(0, colon).trim().toLowerCase()));
+    });
+  return notes.join("\n") || undefined;
 }
 
 /**
@@ -102,7 +123,9 @@ function buildPattayaEvent(opts: {
   runNumber: number | undefined;
   fields: Map<string, string>;
   title?: string;
-  description?: string;
+  description?: string | null;
+  /** Hareline rows only: the run-reports archive never names the bar, so it omits the field. */
+  onAfter?: string | null;
   sourceUrl: string;
 }): RawEventData {
   const { location, locationUrl } = extractASiteLocation(opts.fields.get("a-site"));
@@ -115,6 +138,7 @@ function buildPattayaEvent(opts: {
     location,
     locationUrl,
     description: opts.description,
+    ...(opts.onAfter !== undefined && { onAfter: opts.onAfter }),
     startTime: DEFAULT_START_TIME,
     sourceUrl: opts.sourceUrl,
   };
@@ -145,17 +169,18 @@ export function parsePattayaRow(
 
   const fields = parseLabeledLines(right);
   const theme = fields.get("theme");
-  const onOnBar = fields.get("on on bar");
 
   return buildPattayaEvent({
     date,
     runNumber,
     fields,
     title: theme ? `PH3 Run #${runNumber}: ${theme}` : undefined,
-    // "On On Bar" is the post-run bar (#1926). No dedicated Event column exists
-    // for post-run venues, so fold it into description — mirrors the SDH3
-    // "On after → description" precedent (parseEventFields in sdh3.ts).
-    description: onOnBar ? `On On Bar: ${onOnBar}` : undefined,
+    // The lines under the theme. Explicit null when there are none: these rows
+    // used to carry "On On Bar: X" here (#1926), and undefined would keep it.
+    description: noteLines(right) ?? null,
+    // "On On Bar" is the post-run bar (#4202). A string, or null when the row
+    // names none, on every hareline row, so the fingerprint doesn't flip.
+    onAfter: namedOnAfterVenue(fields.get("on on bar")),
     sourceUrl,
   });
 }

@@ -1,4 +1,5 @@
-import { parseBkkHarriettesPost, parseBkkHarrietteHarelineTable } from "./bkk-harriettes";
+import { parseBkkHarriettesPost, parseBkkHarrietteHarelineTable, mergeTableAndPost } from "./bkk-harriettes";
+import { extractCoordsFromMapsUrl } from "@/lib/geo";
 import type { WordPressComPage } from "../wordpress-api";
 
 function makePage(overrides: Partial<WordPressComPage> = {}): WordPressComPage {
@@ -228,5 +229,74 @@ describe("parseBkkHarrietteHarelineTable", () => {
     expect(events[0].date).toBe("2026-05-27");
     expect(events[0].hares).toBe("Bob ‘Aunries Bitch’ N");
     expect(events[0].location).toBe("Srinakarin 44, Somtam Srinakarin");
+  });
+});
+
+// Live shape of the "Next Run" post on 2026-12-28 (#4025): labelled lines, then a table
+// with two image buttons, then a hidden div of boilerplate the webmaster swaps in.
+describe("Next Run post map and directions buttons (#4025)", () => {
+  const MAP_URL =
+    "https://www.google.co.th/maps/place/13%C2%B046'34.9%22N+100%C2%B037'38.0%22E/@13.7633368,100.6056026,14.08z/data=!4m4!3m3!8m2!3d13.77636!4d100.62722?hl=en-TH";
+  const DIRECTIONS_URL = "http://www.bangkokmondayhhh.com/directions/Ladprao99.html";
+  const nextRun = (locationLine: string) =>
+    makePage({
+      modified: "2026-12-23T22:31:40+07:00",
+      URL: "https://bangkokharriettes.wordpress.com/2000/01/01/next-run/",
+      content: `<div style="border: solid 3px magenta">
+<strong>Run no. 2296 on Wednesday 30 December at 17:15</strong><br />
+<strong>Hare:- </strong>Slippery When Wet<br />
+<strong>Location:- </strong>${locationLine}<br />
+<strong>Shared taxi:-</strong> Not this week<br />
+<strong>Special instructions:-</strong> None</p>
+<table><tbody><tr>
+<td><a href="${DIRECTIONS_URL}" rel="noopener noreferrer"><img data-permalink="https://bangkokharriettes.wordpress.com/2000/01/01/next-run/directions-4/" data-image-title="directions" src="https://bangkokharriettes.wordpress.com/wp-content/uploads/2015/12/directions-1.jpg?w=229&#038;h=69" alt="" /></a></td>
+<td><a href="${MAP_URL.replaceAll('"', "&quot;")}" target="_blank" rel="noopener noreferrer"><img data-permalink="https://bangkokharriettes.wordpress.com/2000/01/01/next-run/map-2/" data-image-title="map" src="https://bangkokharriettes.wordpress.com/wp-content/uploads/2015/12/map-1.jpg?w=229&#038;h=69" alt="" /></a></td>
+</tr></tbody></table>
+<div style="display: none">
+  <strong>Shared taxi:-</strong> Not this week<br />
+  <span style="color: #ff0000"><strong>Hares!</strong> If you would like the location of your run to be displayed here leave a comment on this post.</span>
+</div>
+</div>`,
+    });
+
+  it("keeps the map pin as locationUrl and the directions page as an event link", () => {
+    const event = parseBkkHarriettesPost(nextRun("Ladprao Soi 99, Tippawon"));
+    expect(event).toMatchObject({
+      date: "2026-12-30",
+      runNumber: 2296,
+      location: "Ladprao Soi 99, Tippawon",
+      startTime: "17:15",
+      locationUrl: MAP_URL,
+      externalLinks: [{ url: DIRECTIONS_URL, label: "Directions" }],
+    });
+    // Merge reads the pin from locationUrl with this helper.
+    expect(extractCoordsFromMapsUrl(event!.locationUrl!)).toEqual({ lat: 13.77636, lng: 100.62722 });
+  });
+
+  it("ignores the buttons while the venue is still TBA (they are last week's)", () => {
+    const event = parseBkkHarriettesPost(nextRun("TBA"));
+    expect(event?.location).toBeUndefined();
+    expect(event).not.toHaveProperty("locationUrl");
+    expect(event).not.toHaveProperty("externalLinks");
+  });
+
+  it("carries the post's pin and directions onto the hareline row of the same run", () => {
+    const post = parseBkkHarriettesPost(nextRun("Ladprao Soi 99, Tippawon"))!;
+    const table = {
+      date: "2026-12-30",
+      kennelTags: ["bkk-harriettes"],
+      runNumber: 2296,
+      hares: "Lili ‘Slippery When Wet’ C",
+      location: "Ladprao Soi 99, Tippawon",
+      startTime: "17:30",
+      sourceUrl: "https://bangkokharriettes.wordpress.com",
+    };
+    expect(mergeTableAndPost(table, post)).toEqual({
+      ...table,
+      startTime: "17:15",
+      sourceUrl: "https://bangkokharriettes.wordpress.com/2000/01/01/next-run/",
+      locationUrl: MAP_URL,
+      externalLinks: [{ url: DIRECTIONS_URL, label: "Directions" }],
+    });
   });
 });

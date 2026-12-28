@@ -45,6 +45,29 @@ const KENNEL_TAG = "bkk-harriettes";
 const DEFAULT_START_TIME = "17:30"; // typical Wednesday afternoon
 
 /**
+ * The "Next Run" post ends with two image buttons (#4025): "directions", a page of
+ * written directions on bangkokmondayhhh.com, and "map", a Google Maps pin.
+ */
+function readPostButtons($: cheerio.CheerioAPI): { mapUrl?: string; directionsUrl?: string } {
+  let mapUrl: string | undefined;
+  let directionsUrl: string | undefined;
+  $("a[href]").each((_i, a) => {
+    const href = $(a).attr("href")?.trim() ?? "";
+    let url: URL;
+    try {
+      url = new URL(href);
+    } catch {
+      return;
+    }
+    if (!/^https?:$/.test(url.protocol)) return;
+    const isGoogleMap = /(?:^|\.)google\.[a-z.]+$/i.test(url.hostname) && url.pathname.startsWith("/maps");
+    if (isGoogleMap || url.hostname === "maps.app.goo.gl") mapUrl ??= href;
+    else if (url.pathname.toLowerCase().includes("/directions/")) directionsUrl ??= href;
+  });
+  return { mapUrl, directionsUrl };
+}
+
+/**
  * Parse a Bangkok Harriettes "Next Run" post into RawEventData.
  *
  * The blog reuses a single post with body content like:
@@ -120,14 +143,38 @@ export function parseBkkHarriettesPost(
     }
   }
 
+  // The post is reused every week. While the venue is still "TBA" the buttons are
+  // last week's, so they count only once a venue is named.
+  const { mapUrl, directionsUrl } = location ? readPostButtons($) : {};
+
   return {
     date,
     kennelTags: [KENNEL_TAG],
     runNumber,
     hares: normalizeHaresField(hares),
     location,
+    ...(mapUrl && { locationUrl: mapUrl }),
+    ...(directionsUrl && { externalLinks: [{ url: directionsUrl, label: "Directions" }] }),
     startTime,
     sourceUrl: post.URL,
+  };
+}
+
+/**
+ * One run listed by both the hareline table and the "Next Run" post. The table row is
+ * the baseline (its hare names are fuller, #1655); the post adds what only it has: a
+ * start time read from its text, its permalink, and the map and directions buttons.
+ */
+export function mergeTableAndPost(table: RawEventData, post: RawEventData): RawEventData {
+  return {
+    ...table,
+    hares: table.hares ?? post.hares,
+    location: table.location ?? post.location,
+    ...(post.locationUrl && { locationUrl: post.locationUrl }),
+    ...(post.externalLinks && { externalLinks: post.externalLinks }),
+    startTime:
+      post.startTime && post.startTime !== DEFAULT_START_TIME ? post.startTime : table.startTime,
+    sourceUrl: post.sourceUrl ?? table.sourceUrl,
   };
 }
 
@@ -378,16 +425,7 @@ export class BkkHarriettesAdapter implements SourceAdapter {
       // Start from the table row so its rich-format fields are the baseline,
       // then promote post values for fields the table left undefined or
       // where the post is authoritative (parsed startTime, permalink URL).
-      mergedByRun.push({
-        ...table,
-        hares: table.hares ?? post.hares,
-        location: table.location ?? post.location,
-        startTime:
-          post.startTime && post.startTime !== DEFAULT_START_TIME
-            ? post.startTime
-            : table.startTime,
-        sourceUrl: post.sourceUrl ?? table.sourceUrl,
-      });
+      mergedByRun.push(mergeTableAndPost(table, post));
     }
     const events: RawEventData[] = [
       ...postEvents.filter((e) => typeof e.runNumber !== "number"),

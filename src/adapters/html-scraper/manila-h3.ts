@@ -1,6 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
 import { fetchHTMLPage, stripHtmlTags, MONTHS } from "../utils";
+import { findClockTime } from "../clock-time";
 
 /**
  * Manila Hash House Harriers (MH3) — Manila, Philippines.
@@ -11,6 +12,7 @@ import { fetchHTMLPage, stripHtmlTags, MONTHS } from "../utils";
  *
  *   ano (what):  - mmdccxxviii = 2728       ← run number (roman = decimal)
  *   kailan (when): - sikoklokmon08jun26      ← encoded date token (…DDmonYY)
+ *   kailan (when): - sikoklok= 6pm; mon28dec26   ← same line with the start time (#4199)
  *   sino (who): perverse arse likkr          ← hares
  *   saan (where) - <venue, street address>   ← location
  *   mapa: https://tinyurl.com/…              ← Maps shortlink
@@ -46,8 +48,9 @@ const RUN_RE = /=\s*(\d{2,5})\b/;
 // Roman-numeral fallback token (≥2 chars) when no decimal is published.
 const ROMAN_TOKEN_RE = /\b([ivxlcdm]{2,})\b/i;
 // Encoded date core "…08jun26" → day / 3-letter month / 2-digit year. The
-// decorative weekday/time prefix ("sikoklokmon") carries no digits, so the
-// first digit run anchors the match.
+// decorative weekday prefix ("sikoklokmon") carries no digits. A time written
+// before it ("sikoklok= 6pm; mon28dec26") does, but "6pm;" has no three letters
+// after the digit, so the first match is still the date.
 const DATE_CORE_RE = /(\d{1,2})([a-z]{3})(\d{2})/i;
 // First URL in a line (Maps shortlink).
 const URL_RE = /(https?:\/\/\S+)/i;
@@ -157,6 +160,9 @@ export function parseManilaH3Page(
       date,
       kennelTags: ["mh3-ph"],
       runNumber,
+      // "sikoklok= 6pm; mon28dec26": the time is on the date line when the page
+      // gives one (#4199). No default: the older lines name no time.
+      startTime: dateLine ? findClockTime(valueAfterLabel(dateLine))?.time : undefined,
       // title intentionally undefined → merge.ts synthesizes "Manila H3 Trail #N".
       hares: sinoLine ? valueAfterLabel(sinoLine) || undefined : undefined,
       // "bakit (why)" carries the trail blurb/tagline → description (#2075).

@@ -6,7 +6,7 @@ import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseErro
 import { safeFetch } from "../safe-fetch";
 import { namedOnAfterVenue } from "../on-after-text";
 import { inferYearClosestToPublish } from "../year-inference";
-import { decodeEntities, stripHtmlTags, stripPlaceholder, parse12HourTime, buildDateWindow } from "../utils";
+import { decodeEntities, stripHtmlTags, stripPlaceholder, isPlaceholder, parse12HourTime, buildDateWindow } from "../utils";
 
 /**
  * Page→kennel mapping for EH3 WordPress site.
@@ -176,6 +176,28 @@ function parseOnOn(text: string): { onAfter: string | null; notes: string[] } {
   return { onAfter: namedOnAfterVenue(opening), notes: whole ? [`On On: ${whole}`] : [] };
 }
 
+/** A labelled field line: "Hares: …", "On On: …", "Note from the hares: …". */
+const FIELD_LABEL_RE = /^[A-Za-z][A-Za-z -]{0,24}:/;
+const HARES_LABEL_RE = /^Hares?\s*:/i;
+/** A theme is a few words; a longer line is a note. */
+const THEME_LINE_MAX_LENGTH = 80;
+const HARE_CALL_RE = /\bhares?(?:\(s\))? (?:needed|wanted|required)\b/i;
+const CANCELLATION_WORDS = new Set(["cancelled", "canceled", "runcancelled", "runcanceled"]);
+
+/**
+ * The run's theme when EH3 types it on its own line between the header and the
+ * "Hares:" line ("THE ROBBIE BURNS RUN!", #3878), not after a dash in the header.
+ */
+function themeLineBelowHeader(lines: string[]): string | undefined {
+  const line = lines[1]?.trim();
+  if (!line || !HARES_LABEL_RE.test(lines[2]?.trim() ?? "")) return undefined;
+  if (FIELD_LABEL_RE.test(line) || line.length > THEME_LINE_MAX_LENGTH || line.includes("://")) return undefined;
+  // "TBD", "HARES NEEDED!" and a bare "CANCELLED" say something about the run; they don't name it.
+  const letters = line.replaceAll(/[^A-Za-z]/g, "").toLowerCase();
+  if (isPlaceholder(line) || HARE_CALL_RE.test(line) || CANCELLATION_WORDS.has(letters)) return undefined;
+  return line;
+}
+
 interface ParsedEh3Event {
   runNumber?: number;
   title?: string;
@@ -220,7 +242,7 @@ export function parseEh3EventBlock(
         runNumber = Number.parseInt(m[1], 10);
         // Weekday in group 2, the date part in group 3, title (if present) in group 4
         const datePart = m[3].trim();
-        title = m[4]?.trim() || undefined;
+        title = m[4]?.trim() || themeLineBelowHeader(lines);
         const written = parseDate(datePart);
         headerDate = (written && yearFromWeekday(written, datePart, m[2], now)) ?? written ?? undefined;
         matched = true;

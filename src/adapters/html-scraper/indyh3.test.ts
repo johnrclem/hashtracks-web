@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
-import { parseIndyDate, parseIndyTime, parseIndyCard, parseIndyDetail } from "./indyh3";
+import { parseIndyDate, parseIndyTime, parseIndyCard, parseIndyDetail, IndyH3Adapter } from "./indyh3";
+import * as safeFetchModule from "../safe-fetch";
 
 describe("parseIndyDate", () => {
   it("parses a full human date", () => {
@@ -289,5 +290,123 @@ describe("parseIndyDetail", () => {
         <div><strong>🐇 Hares:</strong> TBD</div>
       </article>`;
     expect(parseIndyDetail(html).description).toBeUndefined();
+  });
+
+  // Live shape of https://indyhhh.com/hashes/hash-1150-holiday-hash/ (2026-12-28).
+  const detailsBox = (links: string, startBlock = "") => `
+    <article class="ht_hash_event"><div class="post-inner group">
+      <h1 class="post-title entry-title">Hash #1150: Holiday Hash</h1>
+      <p class="post-byline">by <span class="vcard author">Some Hasher</span> · <span class="published">November 9, 2026</span></p>
+      <div class="entry-inner">
+        <div class="ht-event-details"><div style="margin-bottom: 8px;"><strong>📅 Date:</strong> Saturday, December 19, 2026</div><div style="margin-bottom: 8px;"><strong>⏰ Time:</strong> 3:00 PM</div><div style="margin-bottom: 8px;"><strong>🐇 Hares:</strong> Hare One, Hare Two</div><div style="margin-top: 15px; margin-bottom: 10px;"><strong>🔗 External Links:</strong><div style="display: flex; gap: 10px;">${links}</div></div>${startBlock}</div>`;
+  const FB_BUTTON = `<a href="https://www.facebook.com/events/1098357769640826/" target="_blank">Facebook Event</a>`;
+  const REGO_BUTTON = `<a href="https://hashrego.com/events/indyscent-holiday-hash-2026-2026" target="_blank">Hashrego Link</a>`;
+  const startBlock = (destination: string) => `
+        <div style="margin-top: 20px;">
+            <strong>Start Location:</strong>
+            <div id="public_hash_map_1217" style="height: 250px;"></div>
+            <div style="display: flex; gap: 10px;">
+                <a href="https://www.google.com/maps/dir/?api=1&amp;destination=${destination}" target="_blank">
+                    🗺️ Get Directions
+                </a>
+                <a href="data:text/calendar;charset=utf-8,BEGIN%3AVCALENDAR" download="hash-1150.ics">📅 Add to Calendar</a>
+            </div>
+        </div>`;
+  const CLOSE = `</div></div></article>`;
+
+  it("#4068: keeps the External Links buttons out of the description and returns them as links", () => {
+    const html =
+      detailsBox(FB_BUTTON + REGO_BUTTON, startBlock("39.8696380%2C-86.0838890")) +
+      `<p>‘Tis the season to go hashing!</p><p>🎄 The Trail<br>Hares are wrapping up a proper holiday trail.</p>` +
+      CLOSE;
+    const result = parseIndyDetail(html);
+    expect(result.description).toBe("‘Tis the season to go hashing!\n🎄 The Trail\nHares are wrapping up a proper holiday trail.");
+    expect(result.externalLinks).toEqual([
+      { url: "https://www.facebook.com/events/1098357769640826/", label: "Facebook" },
+      { url: "https://hashrego.com/events/indyscent-holiday-hash-2026-2026", label: "Hash Rego" },
+    ]);
+  });
+
+  it("#4068: a page with nothing but the External Links buttons has no description", () => {
+    const result = parseIndyDetail(detailsBox(FB_BUTTON) + CLOSE);
+    // null, not undefined: the event page was read and has no body, so stored labels go.
+    expect(result.description).toBeNull();
+    expect(result.externalLinks).toEqual([
+      { url: "https://www.facebook.com/events/1098357769640826/", label: "Facebook" },
+    ]);
+    expect(result.latitude).toBeUndefined();
+    expect(result.locationUrl).toBeUndefined();
+  });
+
+  it("#4067: reads the start point from the Get Directions link", () => {
+    const result = parseIndyDetail(detailsBox(FB_BUTTON, startBlock("39.8696380%2C-86.0838890")) + CLOSE);
+    expect(result.latitude).toBe(39.869638);
+    expect(result.longitude).toBe(-86.083889);
+    expect(result.locationUrl).toBe("https://www.google.com/maps/dir/?api=1&destination=39.8696380%2C-86.0838890");
+    // The empty "Start Location:" heading and the buttons under it are no description.
+    expect(result.description).toBeNull();
+    expect(result.location).toBeUndefined();
+  });
+
+  it.each(["0%2C0", "0.0000000%2C0.0000000", ""])("#4067: a %s destination is no start point", (destination) => {
+    const result = parseIndyDetail(detailsBox(FB_BUTTON, startBlock(destination)) + CLOSE);
+    expect(result.latitude).toBeUndefined();
+    expect(result.longitude).toBeUndefined();
+    expect(result.locationUrl).toBeUndefined();
+  });
+});
+
+describe("IndyH3Adapter.fetch detail enrichment", () => {
+  const card = (n: number, slug: string) => `
+    <div class="ht-upcoming-card"><h3><a href="https://indyhhh.com/hashes/${slug}/">Hash #${n}: Run ${n}</a></h3>
+      <div><strong>📅 Date:</strong> Friday, January 1, 2027</div><div><strong>⏰ Time:</strong> 1:00 PM</div>
+      <div><strong>🐇 Hares:</strong> Hare One</div></div>`;
+  const page = (inner: string) =>
+    `<article class="ht_hash_event"><h1>Hash #1: Run</h1><div class="ht-event-details"><div><strong>📅 Date:</strong> Friday, January 1, 2027</div>${inner}</div></article>`;
+  const LINKS = `<div><strong>🔗 External Links:</strong><div><a href="https://www.facebook.com/events/1129334016123536/">Facebook Event</a></div></div>`;
+  const START = `<div><strong>Start Location:</strong><div id="map"></div><div><a href="https://www.google.com/maps/dir/?api=1&amp;destination=39.7824711%2C-86.1360145">🗺️ Get Directions</a></div></div>`;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-28T20:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("#4068/#4067: clears a label-only description, keeps the links, and passes the start point on", async () => {
+    const list = { content: { rendered: card(1151, "hash-1151-a") + card(1152, "hash-1152-b") + card(1153, "hash-1153-c") + card(1154, "hash-1154-d") } };
+    vi.spyOn(safeFetchModule, "safeFetch").mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("/wp-json/")) return new Response(JSON.stringify(list), { status: 200 });
+      if (u.includes("hash-1151-a")) return new Response(page(LINKS), { status: 200 });
+      if (u.includes("hash-1152-b")) return new Response(page(LINKS + START), { status: 200 });
+      if (u.includes("hash-1154-d")) return new Response("<html><body><script>challenge()</script></body></html>", { status: 200 });
+      return new Response("gone", { status: 404 });
+    });
+    const result = await new IndyH3Adapter().fetch(
+      { id: "s", url: "https://indyhhh.com/upcumming-hashes/", config: { defaultKennelTag: "indyh3" } } as never,
+      { days: 90 },
+    );
+    const byRun = new Map(result.events.map((e) => [e.runNumber, e]));
+
+    const labelsOnly = byRun.get(1151)!;
+    expect(labelsOnly.description).toBeNull();
+    expect(labelsOnly.externalLinks).toEqual([
+      { url: "https://www.facebook.com/events/1129334016123536/", label: "Facebook" },
+    ]);
+    expect(labelsOnly).not.toHaveProperty("latitude");
+
+    const withStart = byRun.get(1152)!;
+    expect(withStart.latitude).toBe(39.7824711);
+    expect(withStart.longitude).toBe(-86.1360145);
+    expect(withStart.locationUrl).toContain("destination=39.7824711%2C-86.1360145");
+
+    // A page that could not be read says nothing: the stored description is kept.
+    expect(byRun.get(1153)).not.toHaveProperty("description");
+    // Nor does a 200 with no event on it (an empty shell): no details box, no clear.
+    expect(byRun.get(1154)).not.toHaveProperty("description");
+    expect(result.errors).toEqual([]);
   });
 });

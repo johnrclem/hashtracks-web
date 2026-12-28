@@ -693,3 +693,66 @@ describe("yearFromWeekday", () => {
     expect(parsed?.runNumber).toBe(1880);
   });
 });
+
+describe("EH3 theme on its own line under the header (#3878)", () => {
+  // Page 423 as served on 28 Dec 2026.
+  const PAGE = `
+<p><span style="color: #ff0000;"><strong>EH Run #1887 Saturday January</strong></span><strong><span style="color: #ff0000;"> 23 at 2pm</span> </strong><br />
+<strong>Hares</strong>: <strong>HARES NEEDED</strong><br />
+<strong>Scribe</strong>: TBD<br />
+<strong>Location</strong>: TBD<br />
+<strong>On On</strong>: TBD<br />
+<strong>Notes</strong>: TBD</p>
+<p><span style="color: #ff0000;"><strong>EH Run #1888 Saturday January</strong></span><strong><span style="color: #ff0000;"> 30 at 2pm </span></strong><br />
+<span style="color: #0000ff;"><strong>THE ROBBIE BURNS RUN!</strong></span><br />
+<strong>Hares</strong>: Ms. McDemeanor, Won’t MacSwallow, McNumbskull and Wee MacDribble<br />
+<strong>Scribe</strong>: TBD<br />
+<strong>Location</strong>: TBD<br />
+<strong>On On</strong>: TBD<br />
+<strong>Notes</strong>: TBD</p>
+<p><span style="color: #ff0000;"><strong>EH Run #1890 Saturday February</strong></span><strong><span style="color: #ff0000;"> 13 at 2pm</span> </strong><br />
+<span style="color: #ff00ff;"><strong>THE LEATHER, LACE, AND RUBBER RUN!</strong></span><br />
+<strong>Hares</strong>: Deep Throat (RD Edition) and Just Brandy<br />
+<strong>Scribe</strong>: TBD<br />
+<strong>Location</strong>: TBD<br />
+<strong>On On</strong>: TBD<br />
+<strong>Notes</strong>: TBD</p>`;
+  const NOW = new Date("2026-12-28T20:00:00Z");
+  const runs = groupEventBlocks(pageBlocks(cheerio.load(PAGE)), "eh3-ab").map(
+    (lines) => parseEh3EventBlock(lines, "eh3-ab", "18:30", NOW)!,
+  );
+
+  it("uses the line between the header and Hares as the title", () => {
+    expect(runs.map((r) => [r.runNumber, r.date, r.title])).toEqual([
+      [1887, "2027-01-23", "EH3 Run #1887"],
+      [1888, "2027-01-30", "THE ROBBIE BURNS RUN!"],
+      [1890, "2027-02-13", "THE LEATHER, LACE, AND RUBBER RUN!"],
+    ]);
+    expect(runs[1].hares).toBe("Ms. McDemeanor, Won’t MacSwallow, McNumbskull and Wee MacDribble");
+    expect(runs[1].startTime).toBe("14:00");
+  });
+
+  const parse = (...lines: string[]) => parseEh3EventBlock(lines, "eh3-ab", "18:30", NOW)!;
+
+  it("prefers a theme written after a dash in the header", () => {
+    expect(parse("EH3 Run #1888 Saturday January 30 – Burns Night", "THE ROBBIE BURNS RUN!", "Hares: A").title).toBe("Burns Night");
+  });
+
+  it("does not take a placeholder, a hare call or a cancellation word", () => {
+    for (const line of ["TBD", "HARES NEEDED!", "HARE(S) NEEDED!", "Hare wanted - call the GM", "CANCELLED", "Cancelled!"]) {
+      expect(parse("EH3 Run #1888 Saturday January 30", line, "Hares: A").title).toBe("EH3 Run #1888");
+    }
+  });
+
+  it("does not take a labelled line, a link or a line not followed by Hares", () => {
+    expect(parse("EH3 Run #1888 Saturday January 30", "Scribe: TBD", "Hares: A").title).toBe("EH3 Run #1888");
+    expect(parse("EH3 Run #1888 Saturday January 30", "https://maps.app.goo.gl/abc", "Hares: A").title).toBe("EH3 Run #1888");
+    expect(parse("EH3 Run #1888 Saturday January 30", "Bring a kilt", "Location: TBD").title).toBe("EH3 Run #1888");
+    expect(parse("EH3 Run #1888 Saturday January 30", "Hares: A").title).toBe("EH3 Run #1888");
+  });
+
+  it("leaves the other kennels' pages alone", () => {
+    const snash = parseEh3EventBlock(["SNASH #294 – Post Christmas Frolic", "A LINE OF ITS OWN", "Hares: A"], "snash-eh3", "18:30", NOW)!;
+    expect(snash.title).toBe("Post Christmas Frolic");
+  });
+});

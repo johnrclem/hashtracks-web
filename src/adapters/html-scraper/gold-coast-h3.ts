@@ -1,6 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { applyDateWindow, decodeEntities, fetchHTMLPage, MONTHS } from "../utils";
+import { findClockTime } from "../clock-time";
 
 /**
  * Gold Coast H3 — goldcoasthash.org
@@ -15,13 +16,19 @@ import { applyDateWindow, decodeEntities, fetchHTMLPage, MONTHS } from "../utils
  * is future-only — TablePress strips past rows automatically — so we
  * don't need a window guard against leaked history.
  *
+ * The table has no time column. The kennel runs "every Monday night, wet or
+ * fine, starting at 6:00 pm" (/about-us/), so rows get 18:00 unless the Theme
+ * cell names another time ("5pm Start") (#3904).
+ *
  * Phase 1b ships the basic hareline only; the homepage "Next Week's Run"
  * widget (Start time + Location address + Bring) is left for a future
- * enrichment pass to keep this PR small.
+ * enrichment pass to keep this PR small. That widget is the only place a
+ * one-off time is published when the Theme cell is blank.
  */
 
 const KENNEL_TAG = "gch3-au";
 const SOURCE_URL_DEFAULT = "https://www.goldcoasthash.org/hareline/";
+const DEFAULT_START_TIME = "18:00";
 
 /**
  * Parse a Gold Coast date cell like "April 13 2026" → "YYYY-MM-DD".
@@ -73,6 +80,7 @@ export function parseGoldCoastRow(
     runNumber,
     hares: hareRaw || undefined,
     title,
+    startTime: findClockTime(themeRaw)?.time ?? DEFAULT_START_TIME,
     sourceUrl,
   };
 }

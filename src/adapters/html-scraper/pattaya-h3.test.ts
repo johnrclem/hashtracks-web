@@ -23,17 +23,48 @@ describe("parsePattayaRow", () => {
     expect(event!.title).toContain("Songkran");
     expect(event!.locationUrl).toContain("12.83775");
     expect(event!.startTime).toBe("15:00");
-    // #1926: post-run "On On Bar" folds into description (no dedicated column).
-    expect(event!.description).toBe("On On Bar: New Plaza Sports Bar");
+    // #4202: the "On On Bar" is the on-after venue, and no longer repeated in the
+    // description. Null (not undefined) clears the "On On Bar: X" stored before.
+    expect(event!.onAfter).toBe("New Plaza Sports Bar");
+    expect(event!.description).toBeNull();
   });
 
-  it("leaves description undefined when no On On Bar field is present", () => {
+  it("emits null for both when the row names no On On Bar and has no notes", () => {
     const left = "1 Jun 2026 - Run 2153";
     const right = "Hares: Something Stupid\nA-Site: Somewhere (13.020197, 101.017503, ID: 6)";
     const event = parsePattayaRow(left, right, SOURCE_URL);
 
     expect(event).not.toBeNull();
-    expect(event!.description).toBeUndefined();
+    expect(event!.onAfter).toBeNull();
+    expect(event!.description).toBeNull();
+    expect(parsePattayaRow(left, "Hares: X\nOn On Bar: TBA", SOURCE_URL)!.onAfter).toBeNull();
+  });
+
+  it("keeps the unlabelled lines under the theme as the description (#4202)", () => {
+    // Live row, 2026-12-28 (cell text after <br> → newline).
+    const right =
+      "Hares: V.V., Two Time, Horst Dick, TV, Red Lion\nTheme: Mad Hatter's Run\n" +
+      "Make a hat with a PH3 logo as there will be a competition & prizes for the best one.\n" +
+      "A Delightful V.V. BBQ - Pay As You Eat 😋\nOn On Bar: Crackers Bar\n" +
+      "A-Site: Highway 36 - across from Bira Racetrack (12.93175, 101.0205, ID: 22)\n" +
+      "Sunset Time: 18:03 Available Time On Trail: 01:53";
+    const event = parsePattayaRow("4 Jan 2027 - Run 2184", right, SOURCE_URL)!;
+
+    expect(event.title).toBe("PH3 Run #2184: Mad Hatter's Run");
+    expect(event.description).toBe(
+      "Make a hat with a PH3 logo as there will be a competition & prizes for the best one.\n" +
+        "A Delightful V.V. BBQ - Pay As You Eat 😋",
+    );
+    expect(event.onAfter).toBe("Crackers Bar");
+    expect(event.location).toBe("Highway 36 - across from Bira Racetrack");
+    expect(event.hares).toContain("Horst Dick");
+  });
+
+  it("keeps a note with a colon in it, and the bar's bracketed street", () => {
+    const right = "Hares: X\nTheme: New Years Run\nNote: buses leave early\nOn On Bar: Quicky Bar (Soi Pothole)";
+    const event = parsePattayaRow("28 Dec 2026 - Run 2183", right, SOURCE_URL)!;
+    expect(event.description).toBe("Note: buses leave early");
+    expect(event.onAfter).toBe("Quicky Bar (Soi Pothole)");
   });
 
   it("parses a row with minimal details", () => {
@@ -91,6 +122,8 @@ describe("parsePattayaRunReportRow (#1927 historical backfill)", () => {
     expect(event!.location).toBe("Rompho Resort Jomthien");
     expect(event!.locationUrl).toContain("12.898872");
     expect(event!.description).toBe("Runners: 88");
+    // The archive names no bar: the field is absent, not null (no re-fingerprint).
+    expect("onAfter" in event!).toBe(false);
     expect(event!.startTime).toBe("15:00");
     expect(event!.sourceUrl).toBe(RUN_REPORT_HREF);
   });

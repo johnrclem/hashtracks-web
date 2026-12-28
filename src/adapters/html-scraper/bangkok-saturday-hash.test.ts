@@ -77,6 +77,20 @@ describe("parseBsshRun", () => {
     expect(event.description).toBe("Run location: Ko Samet");
   });
 
+  it("reads the price into cost as baht (#3921)", () => {
+    // Live rows: #30 (2027-01-30) "500.00", #27 (2026-10-31) "400.00".
+    expect(eventOf({ ...RUN_31, price: "500.00" }).cost).toBe("500 THB");
+    expect(eventOf({ ...RUN_28, price: "400.00" }).cost).toBe("400 THB");
+    expect(eventOf({ ...RUN_28, price: "450.50" }).cost).toBe("450.50 THB");
+  });
+
+  it("emits no cost, and never a clearing null, for a blank, zero or unreadable price", () => {
+    for (const price of [undefined, null, "", "0.00", "TBA"]) {
+      const event = eventOf({ ...RUN_28, price });
+      expect(event.cost).toBeUndefined();
+    }
+  });
+
   it("rejects a bad date or run number", () => {
     expect(parseBsshRun({ ...RUN_28, date: "28 Nov 2026" })).toEqual({ error: expect.stringMatching(/bad date/) });
     expect(parseBsshRun({ ...RUN_28, run_number: null })).toEqual({ error: expect.stringMatching(/bad run_number/) });

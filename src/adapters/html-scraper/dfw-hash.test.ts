@@ -9,9 +9,11 @@ import {
   extractDFWMultiEvents,
   extractDetailPageDate,
   parseDFWDetailPage,
+  applyDetail,
   computeForwardMonths,
   DFWHashAdapter,
 } from "./dfw-hash";
+import type { RawEventData } from "../types";
 
 const isMonthUrl = (url: string) => /\$\d{2}-\d{4}\.php$/.test(url);
 
@@ -1449,3 +1451,84 @@ describe("slow-server fetching (Dec 2026 outage)", () => {
   });
 });
 
+
+describe("a run name that starts with a number (#3791)", () => {
+  const cell = (inner: string) => `
+    <table class="main"><tr><th>Sunday</th><th>Monday</th><th>Tuesday</th></tr><tr>
+      <td class="day"><table class="inner">${inner}</table></td>
+    </tr></table>`;
+
+  it("keeps the number when the name is in td.event", () => {
+    const html = cell(`
+      <tr><td class="dom">27</td></tr>
+      <tr><td class="event">
+        <a href="event.php?month=3&day=27&year=2027&no=1"><img src="ftworth.png" width="130px" /></a><br />75th B-Day Hash/Prelube ftwh3 40th analversary<br /><em>Hare One & Hare Two</em>
+      </td></tr>`);
+    const { events } = extractDFWEvents(cheerio.load(html), 2027, 2, "http://test.com");
+    expect(events).toHaveLength(1);
+    expect(events[0].event.date).toBe("2027-03-27");
+    expect(events[0].event.title).toBe("75th B-Day Hash/Prelube ftwh3 40th analversary");
+  });
+
+  it("keeps a bare leading number followed by a space", () => {
+    const html = cell(`
+      <tr><td class="dom">24</td></tr>
+      <tr><td class="event"><a href="event.php?month=4&day=24&year=2027&no=1"><img src="ftworth.png" /></a><br />25 years Analversary hash</td></tr>`);
+    const { events } = extractDFWEvents(cheerio.load(html), 2027, 3, "http://test.com");
+    expect(events[0].event.title).toBe("25 years Analversary hash");
+  });
+
+  it("still drops the day number from a cell that has no td.event", () => {
+    const html = `
+      <table class="main"><tr><th>Sunday</th><th>Monday</th><th>Tuesday</th></tr><tr>
+        <td>14 <a href="event.php?month=4&day=14&year=2027&no=1"><img src="dallas.png" /></a> Tax Day Hash</td>
+      </tr></table>`;
+    const { events } = extractDFWEvents(cheerio.load(html), 2027, 3, "http://test.com");
+    expect(events).toHaveLength(1);
+    expect(events[0].event.title).toBe("Tax Day Hash");
+  });
+});
+
+describe("the description's Trail Type line (#3792)", () => {
+  const page = (description: string) => cheerio.load(`
+    <html><body><div id="container">
+      <h1>Ft Worth Hash</h1>
+      <h2>Saturday, January 02, 2027</h2>
+      <h3>Hash Run No 1075</h3>
+      <h6>Hangover hash</h6>
+      <h5><em>Time:</em> 2:00 PM</h5>
+      <h5><em>Hash cash:</em> $7.00 cash</h5>
+      <h5><em>Description:</em> ${description}</h5>
+    </div></body></html>`);
+
+  it("reads the type from the last line and leaves the description whole", () => {
+    const detail = parseDFWDetailPage(page("So Cum out and more reason to drink beers.<br /><br />Trail Type: A to A"));
+    expect(detail.trailType).toBe("A to A");
+    expect(detail.description).toBe("So Cum out and more reason to drink beers. Trail Type: A to A");
+  });
+
+  it("stops at the line break before a Bring line", () => {
+    const detail = parseDFWDetailPage(
+      page("Prelube at 1pm, hash off at 2ish<br /><br />Trail Type: A to B<br /><br />Bring: Vessel, Bowl/Spoon, Side Dish, Chair"),
+    );
+    expect(detail.trailType).toBe("A to B");
+  });
+
+  it("clears the type when the label has no value yet", () => {
+    expect(parseDFWDetailPage(page("Cum one cum all<br />Trail Type: TBD")).trailType).toBeNull();
+  });
+
+  it("sets nothing when the description has no Trail Type line", () => {
+    const detail = parseDFWDetailPage(page("Give me beer or give me death!"));
+    expect(detail).not.toHaveProperty("trailType");
+  });
+
+  it("copies the type onto the grid event", () => {
+    const evt: RawEventData = { date: "2027-01-02", kennelTags: ["fwh3"], sourceUrl: "http://test.com" };
+    applyDetail(evt, parseDFWDetailPage(page("Hangover.<br /><br />Trail Type: A to A")));
+    expect(evt.trailType).toBe("A to A");
+    const plain: RawEventData = { date: "2027-01-16", kennelTags: ["fwh3"], sourceUrl: "http://test.com" };
+    applyDetail(plain, parseDFWDetailPage(page("No type here.")));
+    expect(plain).not.toHaveProperty("trailType");
+  });
+});
