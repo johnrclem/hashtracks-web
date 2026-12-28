@@ -113,6 +113,14 @@ function diffTotals(before: SnapshotMeta["totals"], after: SnapshotMeta["totals"
   return lines;
 }
 
+/** The fields that differ between the two sides of a pair. */
+function changedFields(before: SnapshotEvent, after: SnapshotEvent): [name: string, change: FieldChange][] {
+  const [was, is] = [compared(before), compared(after)];
+  return [...new Set([...Object.keys(was), ...Object.keys(is)])]
+    .filter((name) => !sameValue(was[name], is[name]))
+    .map((name) => [name, { before, after, from: was[name], to: is[name] }]);
+}
+
 export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
   const byType = new Map<string, TypeDiff>();
   const ofType = (type: string): TypeDiff => {
@@ -138,14 +146,12 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
       entry.removed.push(event);
       continue;
     }
-    const [was, is] = [compared(event), compared(now)];
-    const names = [...new Set([...Object.keys(was), ...Object.keys(is)])];
-    const changed = names.filter((name) => !sameValue(was[name], is[name]));
-    if (changed.length > 0) entry.changed += 1;
-    for (const name of changed) {
-      const list = entry.fields.get(name) ?? [];
-      list.push({ before: event, after: now, from: was[name], to: is[name] });
-      entry.fields.set(name, list);
+    const changes = changedFields(event, now);
+    if (changes.length > 0) entry.changed += 1;
+    for (const [name, change] of changes) {
+      const list = entry.fields.get(name);
+      if (list) list.push(change);
+      else entry.fields.set(name, [change]);
     }
   }
 

@@ -23,7 +23,7 @@ const MIN_PER_TYPE = 40;
 const MAX_DESCRIPTION = 1500;
 /** Above this share of rows with somebody's own name, a source's hares are people, not hash names. */
 const MAX_NAMED_SHARE = 0.1;
-const RUN_NUMBER_IN_TEXT_RE = /\b(?:run|trail|hash)[ \t]*(?:no\.?|number|#)?[ \t]*[:#]?[ \t]*\d{2,4}\b/i;
+const RUN_NUMBER_IN_TEXT_RE = /\b(?:run|trail|hash)[ \t:#]{0,4}(?:(?:no\.?|number)[ \t:#]{0,4})?\d{2,4}\b/i;
 
 function check(): boolean {
   const { identical, report } = compareWithStored();
@@ -45,10 +45,11 @@ function hasLabelledDetail({ description }: { description?: string | null }): bo
 function takeAcrossSources(rows: Candidate[], count: number): Candidate[] {
   const bySource = Map.groupBy(rows, (row) => row.source);
   const taken: Candidate[] = [];
-  for (let round = 0; taken.length < count; round += 1) {
+  const longest = Math.max(0, ...[...bySource.values()].map((list) => list.length));
+  for (let round = 0; round < longest; round += 1) {
     const layer = [...bySource.values()].flatMap((list) => list.slice(round, round + 1));
-    if (layer.length === 0) break;
     taken.push(...layer.slice(0, count - taken.length));
+    if (taken.length >= count) break;
   }
   return taken;
 }
@@ -88,7 +89,8 @@ async function build(): Promise<void> {
     const row = publicRow(rowForMerge(rawData), id);
     // A weekly entry repeats the same text for years; one of them is enough.
     const text = JSON.stringify([source, row.title, row.description, row.hares, row.location]);
-    const reason = (row.description?.length ?? 0) > MAX_DESCRIPTION ? "long description" : seen.has(text) ? "repeat" : unsafeReason(row);
+    const tooLong = (row.description?.length ?? 0) > MAX_DESCRIPTION ? "long description" : null;
+    const reason = tooLong ?? (seen.has(text) ? "repeat" : unsafeReason(row));
     seen.add(text);
     if (row.hares && reason !== "repeat") withHares.set(source, (withHares.get(source) ?? 0) + 1);
     if (reason) {

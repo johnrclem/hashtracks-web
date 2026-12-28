@@ -101,25 +101,39 @@ const STREET_WORDS = new Set(
     "Ter Terrace Close Crescent Cres Loop Sq Square Pike Canyon Grove Gardens Alley").split(" "),
 );
 const DIRECTIONS = new Set(["N", "S", "E", "W", "NE", "NW", "SE", "SW", "North", "South", "East", "West"]);
-const AFTER_MONTH_RE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.? $/i;
-/** What makes the number before it a time, a distance or a date, and no address. */
-const NOT_A_STREET_RE = /^(?:[ap]\.?m|miles?|mi|kms?|kilomet\w+|k|min(?:ute)?s?|h(?:ou)?rs?|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?)\b/i;
-/** A number and the up to five words after it, the first with a capital or an ordinal: "13 Example St", "1234 SE 15th". */
-const NUMBER_AND_WORDS_RE =
-  /(?<![\p{L}\d#$€£.:-])(?<![$€£] )\d{1,5}(?:-\d{1,5})?[A-JL-Z]?(?=,? ((?:\p{Lu}|\d{1,3}(?:st|nd|rd|th)\b)[\p{L}.'’-]*(?: [\p{L}\d][\p{L}\d.'’-]*){0,4}))/gu;
+/** What makes the number beside it a time, a distance or a date, and no address. */
+const UNITS = new Set("am pm k km kms mi mile miles kilometer kilometers kilometre kilometres min mins minute minutes h hr hrs hour hours".split(" "));
+const MONTHS = new Set(
+  ("jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august " +
+    "september october november december").split(" "),
+);
+const plain = (word: string): string => word.replaceAll(".", "").toLowerCase();
+const isUnitOrMonth = (word: string): boolean => UNITS.has(plain(word)) || MONTHS.has(plain(word));
 
-function withoutHouseNumber(number: string, following: string, offset: number, text: string): string {
-  if (NOT_A_STREET_RE.test(following) || AFTER_MONTH_RE.test(text.slice(0, offset))) return number;
-  const words = following.split(" ").map((word) => word.replace(/\.$/, ""));
-  const isAddress = words.length > 1 && (DIRECTIONS.has(words[0]) || words.slice(1).some((word) => STREET_WORDS.has(word)));
-  return isAddress ? "100" : number;
+const NUMBER_RE = /(?<![\p{L}\d#$€£.:-])\d{1,5}(?:-\d{1,5})?[A-JL-Z]?(?=,? [\p{Lu}\d])/gu;
+const NEXT_WORDS_RE = /^,? ([\p{L}\d.'’-]+(?: [\p{L}\d.'’-]+){0,4})/u;
+const FIRST_WORD_RE = /^(?:\p{Lu}|\d{1,3}(?:st|nd|rd|th)\b)/u;
+
+/** "13 Example St" and "1234 SE 15th" get 100 for a number; "5 Mile Loop" and "December 5 North Park" keep theirs. */
+function withoutHouseNumber(number: string, offset: number, text: string): string {
+  const next = NEXT_WORDS_RE.exec(text.slice(offset + number.length))?.[1] ?? "";
+  const previous = text.slice(0, offset).trimEnd().split(/\s/).at(-1) ?? "";
+  const words = next.split(" ").map((word) => word.replace(/\.$/, ""));
+  if (words.length < 2 || !FIRST_WORD_RE.test(next) || isUnitOrMonth(words[0])) return number;
+  if (MONTHS.has(plain(previous)) || /[$€£]$/.test(previous)) return number;
+  return DIRECTIONS.has(words[0]) || words.slice(1).some((word) => STREET_WORDS.has(word)) ? "100" : number;
 }
+
 /** In a venue or address field, any number before a word counts as one. */
 const VENUE_NUMBER_RE = /(?<![\p{L}\d#.:-])\d{1,5}(?:-\d{1,5})?[A-Z]?(?=,? (\p{L}+))/gu;
 /** The letters the second half never has keep "MH3 7PM" and "OH3 5KM" out. */
 const UK_POSTCODE_RE = /\b([A-Z]{1,2}\d[A-Z\d]?) ?\d[ABD-HJLNP-UW-Z]{2}\b/g;
-/** Pins written as text: "40.7812345,-73.9612345", 40°46'52.4"N. */
-const COORDINATE_RE = /(?<![\d.])-?\d{1,3}\.\d{4,}(?!\d* ?(?:mi|km|k\b))|(?<![\d.])\d{1,3}° ?\d[\d'’′".”″ ]*/g;
+/** Pins written as text: "40.7812345,-73.9612345", 40°46'52.4"N. A trail of 3.1069 miles is none. */
+const DECIMAL_RE = /(?<![\d.])-?\d{1,3}\.\d{4,}/g;
+const DISTANCE_RE = /^ ?(?:mi|km|k\b)/;
+const DEGREES_RE = /(?<![\d.])\d{1,3}° ?\d[\d'’′".”″ ]*/g;
+/** Stands for a link while the text around it is cleaned; no source uses this private character. */
+const MARK = "\uE000";
 
 function standIn(link: string): string {
   if (link.startsWith("https://example.org/")) return link;
@@ -134,13 +148,14 @@ function standIn(link: string): string {
 function cleanText(text: string, isVenue: boolean): string {
   const links: string[] = [];
   const withoutPlaces = text
-    .replaceAll(URL_RE, (link) => `\u0000${links.push(standIn(link)) - 1}\u0000`)
-    .replaceAll(COORDINATE_RE, (pin) => (pin.includes("°") ? "40°" : "40.8"))
+    .replaceAll(URL_RE, (link) => `${MARK}${links.push(standIn(link)) - 1}${MARK}`)
+    .replaceAll(DEGREES_RE, "40°")
+    .replaceAll(DECIMAL_RE, (pin, offset: number, all: string) => (DISTANCE_RE.test(all.slice(offset + pin.length)) ? pin : "40.8"))
     .replaceAll(UK_POSTCODE_RE, "$1 1AA");
   const cleaned = isVenue
-    ? withoutPlaces.replaceAll(VENUE_NUMBER_RE, (number, next: string) => (NOT_A_STREET_RE.test(next) ? number : "100"))
-    : withoutPlaces.replaceAll(NUMBER_AND_WORDS_RE, withoutHouseNumber);
-  return cleaned.replaceAll(/\u0000(\d+)\u0000/g, (_, index: string) => links[Number(index)]);
+    ? withoutPlaces.replaceAll(VENUE_NUMBER_RE, (number, next: string) => (isUnitOrMonth(next) ? number : "100"))
+    : withoutPlaces.replaceAll(NUMBER_RE, withoutHouseNumber);
+  return cleaned.replaceAll(/\uE000(\d+)\uE000/g, (_, index: string) => links[Number(index)]);
 }
 
 const DATE_RE = /\b(?:\d{4}([-./])\d{1,2}\1\d{1,2}|\d{1,2}([-./])\d{1,2}\2\d{4})\b/g;
@@ -190,14 +205,18 @@ const UNSAFE: readonly [reason: string, pattern: RegExp][] = [
   ["payment", /\b(?:venmo|pay ?pal|cash ?app|zelle|revolut|bizum|iban|monzo|sort code|account n)/i],
   ["access code", /\b(?:pass ?code|password|(?:gate|door|access|entry) code|buzzer)\b/i],
   ["contact person", /\b(?:contact|whats ?app|(?:call|text|ring|phone|message|e-?mail|dm)\b)/i],
-  ["someone's home", /(?:['’]s \(\d|['’]s? (?:house|home|place|flat|crib|pad|hole)\b|\b(?:my|our|his|her|their) (?:house|home|place|flat)\b|\b(?:residence|apartment|apt|home of|house of|chez|casa de|haus|abode|cabin|backyard|back yard|crash space|crashspace|hot tub|potluck)\b)/i],
+  ["someone's home", /['’]s \(\d|['’]s? (?:house|home|place|flat|crib|pad|hole)\b/i],
+  ["someone's home", /\b(?:my|our|his|her|their) (?:house|home|place|flat)\b/i],
+  ["someone's home", /\b(?:residence|apartment|apt|home of|house of|chez|casa de|haus|abode|cabin)\b/i],
+  ["someone's home", /\b(?:back ?yard|crash ?space|hot tub|potluck)\b/i],
   ["name around a nickname", /\p{Lu}\p{Ll}+ (?:\(|['‘"“] ?)[^'’"”()\n]{2,30}['’"”)] \p{Lu}\p{Ll}+/u],
   ["surname after a nickname", /["“][^"”\n]{2,30}["”] \p{Lu}\p{Ll}+/u],
   ["Chinese surname", /\p{Lu}\p{Ll}+ (?:Chan|Cheah|Choon|Chong|Fong|Goh|Kio|Koh|Lau|Lim|Loh|Ng|Ong|Tan|Teh|Teo|Wong|Yap|Yeoh)\b/u],
   ["name in Chinese", /(?<!\p{Script=Han})\p{Script=Han}{2,4} ?\(?[A-Z]/u],
   ["family name", /\bfamil(?:y|ies)\b/i],
   ["private entry", /\b(?:private|personal|confidential|booking|reservation|reminder|appointment|dentist|doctor|flight|vacation|holiday home|do not share|members only)\b/i],
-  ["health or family", /\b(?:funeral|memorial|wake|passed away|r\.?i\.?p|obituary|celebration of life|hospital|surgery|cancer|wedding|divorce|baby shower|kids?|children|daughter|son)\b/i],
+  ["health or family", /\b(?:funeral|memorial|wake|passed away|r\.?i\.?p|obituary|celebration of life)\b/i],
+  ["health or family", /\b(?:hospital|surgery|cancer|wedding|divorce|baby shower|kids?|children|daughter|son)\b/i],
 ];
 
 /** Why a row must not be published, or null. Also run over the committed corpus in CI. */

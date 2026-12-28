@@ -256,7 +256,7 @@ async function readEvents(sources: ReplaySource[], placed: Placed): Promise<Snap
 }
 
 function commitName(): string {
-  const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim();
+  const git = (...args: string[]) => execFileSync("/usr/bin/git", args, { encoding: "utf8" }).trim();
   const dirty = git("status", "--porcelain", "--untracked-files=no") === "" ? "" : " with uncommitted changes";
   return `${git("rev-parse", "--short", "HEAD")}${dirty}`;
 }
