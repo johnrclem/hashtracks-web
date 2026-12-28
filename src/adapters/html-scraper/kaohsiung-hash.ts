@@ -263,6 +263,16 @@ function collectBlocks(html: string): Block[] {
 
 const HARES_LABEL_RE = /^your hares:?$/i;
 
+// The "and" of "A, B, and C" belongs to the list, not to C. Block text is
+// whitespace-collapsed, so single spaces are enough. A list with no comma
+// ("A and B") is left as the source wrote it.
+const LIST_CONJUNCTION_RE = /, ?(?:and|&) /gi;
+
+/** Hares from a names-only block (labelled or `<h1>`). */
+function parseHaresBlock(text: string): string | undefined {
+  return normalizeHaresField(text.replace(LIST_CONJUNCTION_RE, ", "));
+}
+
 interface RunBody {
   hares?: string;
   location?: string;
@@ -286,12 +296,12 @@ function parseRunBody(blocks: Block[], start: number, end: number, leadLines: st
     const block = blocks[i];
     if (HARES_LABEL_RE.test(block.text)) {
       const next = blocks[i + 1];
-      if (next && i + 1 < end) labelHares = normalizeHaresField(next.text);
+      if (next && i + 1 < end) labelHares = parseHaresBlock(next.text);
       i += 1; // consume the hares value block
       continue;
     }
     if (block.isH1 && h1Hares === undefined) {
-      h1Hares = normalizeHaresField(block.text);
+      h1Hares = parseHaresBlock(block.text);
       continue;
     }
     proseParts.push(block.text);

@@ -404,3 +404,30 @@ describe("KaohsiungHashAdapter.fetch", () => {
     expect(result.errors.some((e) => e.includes("no upcoming runs"))).toBe(true);
   });
 });
+
+// Hare block captured from the live page on 2026-12-28 (#2748).
+describe("parseKaohsiungHashPage — Oxford-comma hare list (#4077)", () => {
+  const now = new Date("2026-12-28T04:00:00Z");
+  const hares = (names: string) =>
+    parseKaohsiungHashPage(
+      `<div data-testid="richTextElement"><h2>RUN #2748 Sunday Morning Annual Soup Run</h2></div>
+<div data-testid="richTextElement"><p>When: Sunday January 3rd.</p></div>
+<div data-testid="richTextElement"><h1>${names}</h1></div>`,
+      now,
+    ).runs[0].hares;
+
+  it("drops the 'and' before the last name", () => {
+    expect(hares("Magical Mastiff Baiter, Lights Out, and Tittie Poppins")).toBe(
+      "Lights Out, Magical Mastiff Baiter, Tittie Poppins",
+    );
+  });
+
+  it("drops an '&' before the last name", () => {
+    expect(hares("Lights Out, &amp; Tittie Poppins")).toBe("Lights Out, Tittie Poppins");
+  });
+
+  it("keeps names that merely start with those letters, and a two-name list", () => {
+    expect(hares("Lights Out, Andy Capp")).toBe("Andy Capp, Lights Out");
+    expect(hares("Why Hold Out? and Happy Hour")).toBe("Why Hold Out? and Happy Hour");
+  });
+});
