@@ -9,12 +9,17 @@ import type {
 } from "../types";
 import { hasAnyErrors } from "../types";
 import {
+  applyDateWindow,
   fetchHTMLPage,
   parse12HourTime,
   HARE_BOILERPLATE_RE,
   decodeEntities,
+  MONTHS,
+  MS_PER_DAY,
   stripPlaceholder,
+  WEEKDAY_NAMES,
 } from "../utils";
+import { inferYearClosestToPublish } from "../year-inference";
 import { extractCoordsFromMapsUrl } from "@/lib/geo";
 
 /** Labels that appear inside `<strong>` tags on the hare-line — used to skip
@@ -23,42 +28,80 @@ import { extractCoordsFromMapsUrl } from "@/lib/geo";
  *  (which Sonar S5852 flags as ReDoS-shaped). */
 const IH3_LABEL_STRONG_RE = /^(?:hares?|where|when|cost|details):?$/i;
 
+/** "September 27" → day and month; undefined when the text holds no month name and day. */
+const MONTH_DAY_RE = /([A-Za-z]{3,9})\s+(\d{1,2})/;
+
+/** The page lists more of the months ahead than of those behind, so years are read around a date a month from now. */
+const PAGE_MIDPOINT_DAYS = 30;
+
 /**
- * Parse a date string like "March 15" into "YYYY-MM-DD" with year inference.
- * Dates without years use current year, bumped to next year if the date is in the past.
+ * Parse a date without a year ("March 15"): up to five months back, else the next one.
+ * The page can keep a run up for weeks after it was held, so a date that has just
+ * passed is a past run and not next year's (#4056).
  */
-export function parseIH3Date(text: string): string | null {
-  const match = /(\w+)\s+(\d{1,2})/.exec(text);
-  if (!match) return null;
+export function parseIH3Date(text: string, now = new Date()): string | null {
+  const match = MONTH_DAY_RE.exec(text);
+  const month = match ? MONTHS[match[1].toLowerCase()] : undefined;
+  if (!match || !month) return null;
+  const midpoint = new Date(now.getTime() + PAGE_MIDPOINT_DAYS * MS_PER_DAY);
+  return inferYearClosestToPublish(Number.parseInt(match[2], 10), month, midpoint.toISOString());
+}
 
-  const monthNames: Record<string, number> = {
-    january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
-    july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
-  };
+/** A weekend entry never spans more days than this; a longer range is a typo. */
+const MAX_ENTRY_DAYS = 7;
 
-  const monthStr = match[1].toLowerCase();
-  const month = monthNames[monthStr];
-  if (!month) return null;
+/** "#1131-1132: August 15-16": the numbers, and the text the dates are in. */
+const HEADER_RE = /#(\d[\d-]*)\s*:\s*(.+)/;
+/** What follows the first date of a range: "-16" or "-September 1". */
+const RANGE_END_RE = /^\s?-(\D*)(\d{1,2})\b/;
 
-  const day = parseInt(match[2], 10);
-  if (day < 1 || day > 31) return null;
-
-  // Year inference: use current year, bump to next if date is >30 days in the past
-  const now = new Date();
-  let year = now.getFullYear();
-  const candidate = new Date(year, month - 1, day);
-
-  // If the date is more than 30 days in the past, assume next year
-  const daysDiff = (now.getTime() - candidate.getTime()) / (1000 * 60 * 60 * 24);
-  if (daysDiff > 30) {
-    year++;
-  }
-
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+interface EntryDay {
+  date: string;
+  runNumber: number;
+  /** Last day of a weekend that has a single run number. */
+  endDate?: string;
 }
 
 /**
- * Parse a single event <p> block from the IH3 hare-line page.
+ * The runs an entry heading announces. "#1138: September 27" is one; a range of
+ * numbers over as many days, "#1131–1132: August 15–16", is one run a day (#4058).
+ */
+export function parseIH3Header(text: string, now = new Date()): EntryDay[] {
+  const header = HEADER_RE.exec(text.replaceAll(/[–—]/g, "-"));
+  const start = header && MONTH_DAY_RE.exec(header[2]);
+  const first = start && parseIH3Date(start[0], now);
+  if (!header || !start || !first) return [];
+
+  const [runNumber, lastNumber = runNumber] = header[1].split("-").filter(Boolean).map(Number);
+  const runs = lastNumber - runNumber + 1;
+  const range = RANGE_END_RE.exec(header[2].slice(start.index + start[0].length));
+  const last = range && parseIH3Date(`${range[1].trim() || start[1]} ${range[2]}`, now);
+  const firstMs = Date.parse(`${first}T12:00:00Z`);
+  const days = last ? Math.round((Date.parse(`${last}T12:00:00Z`) - firstMs) / MS_PER_DAY) + 1 : 1;
+  if (!last || days < 2 || days > MAX_ENTRY_DAYS) return [{ date: first, runNumber }];
+  if (runs !== days) return [{ date: first, runNumber, endDate: last }];
+  return Array.from({ length: days }, (_, i) => ({
+    date: new Date(firstMs + i * MS_PER_DAY).toISOString().slice(0, 10),
+    runNumber: runNumber + i,
+  }));
+}
+
+/**
+ * The part of a When / Cost line that is about one day of a weekend: "Sunday @ 3:00 pm"
+ * out of "Saturday @ 8:00 pm / Sunday @ 3:00 pm". A line that names no day ("12:00 pm",
+ * "$150") is about the first one.
+ */
+function partForDay(line: string | undefined, date: string, isFirst: boolean): string | undefined {
+  const parts = (line ?? "").split(" / ");
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  const own = parts.find((part) => WEEKDAY_NAMES[part.trim().split(/[^A-Za-z]/, 1)[0].toUpperCase()] === weekday);
+  if (own) return own.trim().replace(/^[A-Za-z]+\s*@?\s*/, "");
+  return isFirst ? line : undefined;
+}
+
+/**
+ * Parse an event <p> block from the IH3 hare-line page: one event, or one for each
+ * day of an entry headed with a range of run numbers. Empty when it is no entry.
  *
  * Expected HTML structure (the title strong is optional and only present when
  * the trail has a published name — #1344):
@@ -82,19 +125,14 @@ export function parseIH3Block(
   $block: cheerio.Cheerio<AnyNode>,
   $: cheerio.CheerioAPI,
   sourceUrl: string,
-): RawEventData | null {
+): RawEventData[] {
   const blockHtml = $.html($block);
   const blockText = $block.text();
 
   // Extract trail number and date from the first <strong>
   const strongs = $block.find("strong");
-  const headerMatch = /#(\d+)\s*:\s*(.+)/i.exec(strongs.first().text());
-  if (!headerMatch) return null;
-
-  const runNumber = parseInt(headerMatch[1], 10);
-  const dateText = headerMatch[2].trim();
-  const date = parseIH3Date(dateText);
-  if (!date) return null;
+  const days = parseIH3Header(strongs.first().text());
+  if (days.length === 0) return [];
 
   // Extract event title — first <strong> after the header that isn't a field
   // label (Hares/Where/When/Cost/Details). When the source omits a title,
@@ -169,11 +207,7 @@ export function parseIH3Block(
   });
 
   // Extract time — look for "When" label
-  let startTime: string | undefined;
-  const whenMatch = /When\s*:?\s*(.+?)(?:\n|Cost|Details|$)/i.exec(blockText);
-  if (whenMatch) {
-    startTime = parse12HourTime(whenMatch[1]);
-  }
+  const when = /When\s*:?\s*(.+?)(?:\n|Cost|Details|$)/i.exec(blockText)?.[1];
 
   // Extract cost — fixed "Cost: $X (...)" line on every event (#1346).
   // Uses the same slice-+-split shape the location extraction above uses:
@@ -190,20 +224,23 @@ export function parseIH3Block(
     cost = stripPlaceholder(costRaw);
   }
 
-  return {
-    date,
-    kennelTags: ["ih3"],
-    runNumber,
-    title,
-    hares,
-    location,
-    locationUrl,
-    latitude,
-    longitude,
-    startTime,
-    cost,
-    sourceUrl: detailUrl || sourceUrl,
-  };
+  return days.map((day, i) => {
+    const single = days.length === 1;
+    const ownWhen = single ? when : partForDay(when, day.date, i === 0);
+    return {
+      ...day,
+      kennelTags: ["ih3"],
+      title,
+      hares,
+      location,
+      locationUrl,
+      latitude,
+      longitude,
+      startTime: ownWhen && parse12HourTime(ownWhen),
+      cost: single ? cost : partForDay(cost, day.date, i === 0),
+      sourceUrl: detailUrl || sourceUrl,
+    };
+  });
 }
 
 /**
@@ -299,7 +336,7 @@ export class IthacaH3Adapter implements SourceAdapter {
 
   async fetch(
     source: Source,
-    _options?: { days?: number },
+    options?: { days?: number },
   ): Promise<ScrapeResult> {
     const url = source.url || "http://ithacah3.org/hare-line/";
 
@@ -326,10 +363,7 @@ export class IthacaH3Adapter implements SourceAdapter {
       if (!/#\d+/.test(text)) return;
 
       try {
-        const event = parseIH3Block($p, $, url);
-        if (event) {
-          events.push(event);
-        }
+        events.push(...parseIH3Block($p, $, url));
       } catch (err) {
         errors.push(`Error parsing block ${blockIndex}: ${err}`);
         (errorDetails.parse ??= []).push({
@@ -341,16 +375,19 @@ export class IthacaH3Adapter implements SourceAdapter {
       blockIndex++;
     });
 
-    return {
-      events,
-      errors,
-      structureHash,
-      errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
-      diagnosticContext: {
-        blocksFound: blockIndex,
-        eventsParsed: events.length,
-        fetchDurationMs,
+    return applyDateWindow(
+      {
+        events,
+        errors,
+        structureHash,
+        errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
+        diagnosticContext: {
+          blocksFound: blockIndex,
+          eventsParsed: events.length,
+          fetchDurationMs,
+        },
       },
-    };
+      options?.days ?? source.scrapeDays ?? 180,
+    );
   }
 }

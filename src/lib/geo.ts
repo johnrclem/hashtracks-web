@@ -721,18 +721,28 @@ export async function geocodeVenue(
   return null;
 }
 
+/** A letter of another alphabet. Google leaves some names in local script even with `language=en`. */
+const LOCAL_SCRIPT_RE = /[^\P{L}\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
+/** A numbered block, the smallest part of a Japanese address: "2", "1 Chome". Not "4th arrondissement". */
+const BLOCK_NUMBER_RE = /^\p{N}+(?:[ -]?ch[oō]me)?$/iu;
+
+const isTownName = ({ long_name: name }: GeocodeComponent) => !LOCAL_SCRIPT_RE.test(name) && !BLOCK_NUMBER_RE.test(name);
+
 /**
  * Format a town for display: "Brooklyn, NY", "Therfield, England", "Dublin".
  * #968: Google returns admin_area_level_1.short_name = "D" for County Dublin
  * (an Eircode prefix, not a real abbreviation), which produced "Dublin, D".
  * Drop the suffix only for IE so a legitimate 1-char admin code elsewhere
  * (e.g., AR ISO 3166-2) survives.
+ * Thai provinces have an English long name and a Thai short one (#4024).
  */
 function formatTown(town: GeocodeComponent, components: GeocodeComponent[]): string {
-  const stateShort = components.find((c) => c.types.includes("administrative_area_level_1"))?.short_name;
+  const state = components.find((c) => c.types.includes("administrative_area_level_1"));
+  const stateName = [state?.short_name, state?.long_name].find((name) => name && !LOCAL_SCRIPT_RE.test(name));
   const countryShort = components.find((c) => c.types.includes("country"))?.short_name;
-  if (!stateShort || (countryShort === "IE" && stateShort.length < 2)) return town.long_name;
-  return `${town.long_name}, ${stateShort}`;
+  if (!stateName || stateName === town.long_name) return town.long_name;
+  if (countryShort === "IE" && stateName.length < 2) return town.long_name;
+  return `${town.long_name}, ${stateName}`;
 }
 
 /** The first locality any address names, else the first postal town. Plus-code results name no town. */
@@ -741,7 +751,7 @@ function townFromAddresses(results: GeocodeApiResult[]): string | null {
   for (const type of ["locality", "postal_town"]) {
     for (const address of addresses) {
       const components = address.address_components ?? [];
-      const town = components.find((c) => c.types.includes(type));
+      const town = components.find((c) => c.types.includes(type) && isTownName(c));
       if (town) return formatTown(town, components);
     }
   }
@@ -778,9 +788,13 @@ async function lookupTown(lat: number, lng: number): Promise<string | null | und
     const towns = await fetchGeocodeJson(`${base}&result_type=locality|sublocality`);
     if (!towns) return undefined;
     if (towns.status === "OK") {
-      const components = towns.results?.[0]?.address_components ?? [];
-      const town = components.find((c) => c.types.includes("locality") || c.types.includes("sublocality"));
-      if (town) return formatTown(town, components);
+      const results = towns.results ?? [];
+      const components = results[0]?.address_components ?? [];
+      const nearest = components.find((c) => c.types.includes("locality") || c.types.includes("sublocality"));
+      if (nearest && isTownName(nearest)) return formatTown(nearest, components);
+      // #3664: the nearest part is a block number or has no English name. Name the municipality.
+      const municipality = townFromAddresses(results);
+      if (municipality) return municipality;
     } else if (towns.status !== "ZERO_RESULTS") {
       return undefined; // key or quota trouble: a second request would fail the same way
     }

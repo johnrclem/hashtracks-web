@@ -34,6 +34,16 @@ const RAW_NO_HARES_SQL = Prisma.sql`(
 )`;
 
 /**
+ * "<event id> <calendar>", decoded from the `eid` of a RawEvent's Google link.
+ * Only whole 4-character groups are decoded: that is always valid base64 with no
+ * padding, so one bad link can't fail the refresh, and the 1–3 characters dropped
+ * belong to the calendar, after the event id.
+ */
+const GCAL_EVENT_ID_SQL = Prisma.sql`encode(decode(translate(
+  substring(r."rawData"->>'sourceUrl' from '[?&]eid=((?:[A-Za-z0-9_-]{4})+)'),
+  '-_', '+/'), 'base64'), 'escape')`;
+
+/**
  * A Google Calendar RawEvent stored without the repeating-series marker key
  * (`rawData.recurringSeriesId`), whose Google link names a repeating instance.
  *
@@ -46,18 +56,11 @@ const RAW_NO_HARES_SQL = Prisma.sql`(
  * Rows the adapter writes now always carry the key on an instance-shaped id
  * (`""` on an override of a non-repeating event), so a stored key is the
  * adapter's call and the link is read only when the key is absent.
- * Only whole 4-character groups of the `eid` are decoded: that is always valid
- * base64 with no padding, so one bad link can't fail the refresh, and the 1–3
- * characters dropped belong to the calendar, after the event id.
  */
 const PRE_MARKER_GCAL_INSTANCE_SQL = Prisma.sql`(
   s.type = 'GOOGLE_CALENDAR'
   AND r."rawData"->'recurringSeriesId' IS NULL
-  AND (
-    encode(decode(translate(
-      substring(r."rawData"->>'sourceUrl' from '[?&]eid=((?:[A-Za-z0-9_-]{4})+)'),
-      '-_', '+/'), 'base64'), 'escape') ~ '^[^ ]+_[0-9]{8}(T[0-9]{6}Z)? '
-  ) IS TRUE
+  AND (${GCAL_EVENT_ID_SQL} ~ '^[^ ]+_[0-9]{8}(T[0-9]{6}Z)? ') IS TRUE
 )`;
 
 /**
@@ -67,6 +70,8 @@ const PRE_MARKER_GCAL_INSTANCE_SQL = Prisma.sql`(
  * repeating Google Calendar series (`rawData.recurringSeriesId`, or
  * `PRE_MARKER_GCAL_INSTANCE_SQL` for older rows) that carries nothing
  * run-specific: no hares (placeholders count as none) and no run number.
+ * A place set for that date also makes it a posted run, which takes the rest of
+ * the series to tell: see `ownVenueRowsSql`.
  * The cheap checks come first, so the link is read only for detail-less rows.
  */
 export const POSTED_RUN_RAW_SQL = Prisma.sql`(
@@ -80,6 +85,84 @@ export const POSTED_RUN_RAW_SQL = Prisma.sql`(
     )
   )
 )`;
+
+/**
+ * The repeating entry a Google Calendar RawEvent is an instance of: the stored marker, else the
+ * link's. "This and following events" edits start a new entry named "<id>_R<date>", which is
+ * still the same series.
+ */
+const SERIES_SQL = Prisma.sql`regexp_replace(CASE
+  WHEN r."rawData"->'recurringSeriesId' IS NULL
+    THEN substring(${GCAL_EVENT_ID_SQL} from '^([^ ]+)_[0-9]{8}(?:T[0-9]{6}Z)? ')
+  ELSE NULLIF(r."rawData"->>'recurringSeriesId', '')
+END, '_R[0-9]{8}(T[0-9]{6}Z?)?$', '')`;
+
+/** One calendar instance, whatever date it is on now. Rows with no event link each stand alone. */
+const INSTANCE_SQL = Prisma.sql`(CASE
+  WHEN r."rawData"->>'sourceUrl' ~ '[?&]eid=' THEN r."rawData"->>'sourceUrl'
+  ELSE r.id::text
+END)`;
+
+/**
+ * Where a RawEvent says the run is, for comparing two of them: the location, else
+ * the map link. Empty when it names no place, only a place still to come ("TBD (Memphis, TN)"),
+ * or a web page (a link to the kennel's hareline).
+ */
+const VENUE_SQL = Prisma.sql`regexp_replace(regexp_replace(lower(btrim(regexp_replace(
+  COALESCE(NULLIF(btrim(r."rawData"->>'location'), ''), r."rawData"->>'locationUrl', ''),
+  '[[:space:]]+', ' ', 'g'))),
+  '^((location|venue|details) ?:? ?(is )?)?(tb[adc]|to be (determined|announced|decided))[.!]* ?($|for now|[@(,-]).*$', ''),
+  '^https?://(?!([a-z0-9-]+[.])*(goo[.]gl|google[.][a-z.]+|apple[.]com|waze[.]com|what3words[.]com|w3w[.]co|openstreetmap[.]org)/)[^ ]*$', '')`;
+
+/**
+ * The ids of the RawEvents that are an instance of a repeating Google Calendar entry
+ * with a place of its own on that date: one that neither the entry's date before nor
+ * its date after has. A place next to itself belongs to the series ("Running & Riding
+ * The Ho'" at the same park every week). Comparing neighbours still holds when the series
+ * once met at another regular place. So does a place on more than half of the series'
+ * dates that name one (three at least), when the dates around one of them happen to be elsewhere.
+ *
+ * Owner's decision, 27 Dec 2026 (#3909, #4097, #4141): a place set for one date makes a
+ * repeating entry a posted run, the place of the whole series doesn't, and an entry with
+ * no place stays "usual schedule" (#3249).
+ *
+ * `rows` selects Google Calendar RawEvents (`id`, `sourceId`, `rawData`, `scrapedAt`).
+ * It must hold whole series, not only the dates asked about.
+ */
+export function ownVenueRowsSql(rows: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`
+    WITH instance AS MATERIALIZED (
+      SELECT r.id, r."sourceId", r."scrapedAt", ${INSTANCE_SQL} AS instance,
+        ${SERIES_SQL} AS series, r."rawData"->>'date' AS date, ${VENUE_SQL} AS venue
+      FROM (${rows}) r
+    ),
+    -- A run moved to another date leaves its old copy behind: only the newest one counts.
+    unmoved AS (
+      SELECT DISTINCT ON ("sourceId", instance) *
+      FROM instance
+      WHERE series IS NOT NULL
+      ORDER BY "sourceId", instance, "scrapedAt" DESC
+    ),
+    newest AS (
+      SELECT DISTINCT ON ("sourceId", series, date) "sourceId", series, date, venue
+      FROM unmoved
+      ORDER BY "sourceId", series, date, "scrapedAt" DESC
+    ),
+    neighbours AS (
+      SELECT *, lag(venue) OVER per_series AS "venueBefore", lead(venue) OVER per_series AS "venueAfter",
+        count(NULLIF(venue, '')) OVER (PARTITION BY "sourceId", series) AS "datesPlaced",
+        count(*) OVER (PARTITION BY "sourceId", series, venue) AS "datesHere"
+      FROM newest
+      WINDOW per_series AS (PARTITION BY "sourceId", series ORDER BY date)
+    )
+    SELECT i.id
+    FROM instance i
+    JOIN neighbours n USING ("sourceId", series, date, venue)
+    WHERE n.venue <> ''
+      AND n.venue IS DISTINCT FROM n."venueBefore"
+      AND n.venue IS DISTINCT FROM n."venueAfter"
+      AND NOT (n."datesHere" >= 3 AND n."datesHere" * 2 > n."datesPlaced")`;
+}
 
 /**
  * The RawEvent aliased `r` is its source's current copy of that instance: no
@@ -104,7 +187,8 @@ export type ScheduleOnlyScope = "all" | { sourceId: string; since: Date };
 /**
  * Recompute `Event.isScheduleOnly`: the event has ≥1 RawEvent and none of its
  * current RawEvents (the newest per source and `sourceUrl`, see
- * `CURRENT_RAW_SQL`) is a posted run. An event with no RawEvent is never
+ * `CURRENT_RAW_SQL`) is a posted run, by `POSTED_RUN_RAW_SQL` or by a place set
+ * for that date (`ownVenueRowsSql`). An event with no RawEvent is never
  * schedule-only.
  *
  * `"all"` covers every event. A source scope covers the events linked to that
@@ -116,33 +200,48 @@ export type ScheduleOnlyScope = "all" | { sourceId: string; since: Date };
  * Returns the number of events whose flag changed.
  */
 export async function refreshScheduleOnlyFlags(scope: ScheduleOnlyScope): Promise<number> {
-  const eventFilter =
+  const inScope =
     scope === "all"
-      ? Prisma.empty
+      ? Prisma.sql`SELECT ev.id FROM "Event" ev`
       : Prisma.sql`
-        WHERE ev.id IN (
-          SELECT r."eventId"
-          FROM "RawEvent" r
-          WHERE r."sourceId" = ${scope.sourceId}
-            AND r."scrapedAt" >= ${scope.since}
-            AND r."eventId" IS NOT NULL
-        )`;
+        SELECT DISTINCT r."eventId" AS id
+        FROM "RawEvent" r
+        WHERE r."sourceId" = ${scope.sourceId}
+          AND r."scrapedAt" >= ${scope.since}
+          AND r."eventId" IS NOT NULL`;
 
   return prisma.$executeRaw(Prisma.sql`
+    WITH in_scope AS MATERIALIZED (${inScope}),
+    own_venue AS MATERIALIZED (${ownVenueRowsSql(Prisma.sql`
+      SELECT c.id, c."sourceId", c."rawData", c."scrapedAt"
+      FROM "RawEvent" c
+      WHERE c."sourceId" IN (
+        SELECT cs.id
+        FROM "Source" cs
+        WHERE cs.type = 'GOOGLE_CALENDAR'
+          AND cs.id IN (SELECT l."sourceId" FROM "RawEvent" l JOIN in_scope i ON i.id = l."eventId")
+      )`)}),
+    own_venue_event AS MATERIALIZED (
+      SELECT DISTINCT r."eventId" AS id
+      FROM "RawEvent" r
+      JOIN own_venue v ON v.id = r.id
+      WHERE ${CURRENT_RAW_SQL}
+    )
     UPDATE "Event" e
     SET "isScheduleOnly" = sub."isScheduleOnly"
     FROM (
       SELECT
         ev.id,
-        EXISTS (SELECT 1 FROM "RawEvent" r WHERE r."eventId" = ev.id)
+        o.id IS NULL
+        AND EXISTS (SELECT 1 FROM "RawEvent" r WHERE r."eventId" = ev.id)
         AND NOT EXISTS (
           SELECT 1
           FROM "RawEvent" r
           JOIN "Source" s ON s.id = r."sourceId"
           WHERE r."eventId" = ev.id AND ${POSTED_RUN_RAW_SQL} AND ${CURRENT_RAW_SQL}
         ) AS "isScheduleOnly"
-      FROM "Event" ev
-      ${eventFilter}
+      FROM in_scope ev
+      LEFT JOIN own_venue_event o ON o.id = ev.id
     ) sub
     WHERE e.id = sub.id
       AND e."isScheduleOnly" IS DISTINCT FROM sub."isScheduleOnly"

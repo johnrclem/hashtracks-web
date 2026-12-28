@@ -1107,6 +1107,22 @@ describe("runKennelDisplayPass — Pass 3 opt-out", () => {
     expect(planned.map((p) => p.kennelId)).toEqual(expectedKennelIds);
   });
 
+  // #3097: W3H3's display strings say "Weekly / Wednesday"; its source rule leaves out the first one.
+  it("counts a rule with X-SKIP-NTH as the same weekly schedule", async () => {
+    const planned: Parameters<typeof runKennelDisplayPass>[1] = [
+      {
+        kennelId: "k_legacy", kennelDisplay: "Legacy", rrule: "FREQ=WEEKLY;BYDAY=SA;X-SKIP-NTH=1",
+        anchorDate: null, startTime: "15:00", confidence: "HIGH", source: "STATIC_SCHEDULE",
+        sourceReference: null, lastValidatedAt: null, notes: null,
+        label: null, validFrom: null, validUntil: null, displayOrder: 0,
+      },
+    ];
+    await runKennelDisplayPass(fakePrismaForDisplay(FAKE_KENNELS), planned, {}, []);
+    expect(planned.filter((p) => p.kennelId === "k_legacy").map((p) => p.rrule)).toEqual([
+      "FREQ=WEEKLY;BYDAY=SA;X-SKIP-NTH=1",
+    ]);
+  });
+
   // #1486: Pass 2 must not emit a SEED_DATA rule when an earlier pass already
   // produced a HIGH-confidence rule for the same (kennelId, rrule). Without
   // this guard, the @@unique constraint on (kennelId, rrule, source) lets both

@@ -795,7 +795,9 @@ export async function runKennelDisplayPass(
   const coveredRules = new Map(
     planned
       .filter((p) => p.confidence === "HIGH" && p.source === "STATIC_SCHEDULE")
-      .map((p) => [`${p.kennelId}|${p.rrule}`, p] as const),
+      // The display strings can't say "except the first Wednesday": "Weekly / Wednesday" is
+      // the same schedule as a rule with X-SKIP-NTH, not a second one (#3097 W3H3).
+      .map((p) => [`${p.kennelId}|${p.rrule.replace(/;X-SKIP-NTH=[\d,]+/, "")}`, p] as const),
   );
 
   const kennels = await prisma.kennel.findMany({

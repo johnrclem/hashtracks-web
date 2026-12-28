@@ -77,6 +77,24 @@ describe("parseCapitalRunLine", () => {
     expect(b?.hares).toBeUndefined();
   });
 
+  it("takes a start time typed in front of the venue out of it (#4148)", () => {
+    const ev = parseCapitalRunLine("2359 – 28 December 2026 – 4pm Carlucci Land Mini Golf – Handle", {
+      ...opts,
+      usualStart: "18:30",
+    });
+    expect(ev).toMatchObject({ date: "2026-12-28", startTime: "16:00", location: "Carlucci Land Mini Golf", hares: "Handle" });
+  });
+
+  it("uses the panel's usual time for a run that names none", () => {
+    const ev = parseCapitalRunLine("2360 – 4 January 2027 – Seatoun Clubhouse – Corpuscle", { ...opts, usualStart: "18:30" });
+    expect(ev).toMatchObject({ startTime: "18:30", location: "Seatoun Clubhouse" });
+  });
+
+  it("clears the venue when the segment holds only a time", () => {
+    const ev = parseCapitalRunLine("2360 – 4 January 2027 – 4pm – Corpuscle", opts);
+    expect(ev).toMatchObject({ startTime: "16:00", location: null, hares: "Corpuscle" });
+  });
+
   it("returns null for non-run lines", () => {
     expect(parseCapitalRunLine("Click here for the Latest Trash: Run 2325", opts)).toBeNull();
     expect(parseCapitalRunLine("Runs start at 6:30pm unless otherwise noted.", opts)).toBeNull();
@@ -118,6 +136,8 @@ describe("CapitalH3Adapter.fetch", () => {
     expect(result.events[0].date).toBe("2026-05-18");
     expect(result.events[0].runNumber).toBe(2326);
     expect(result.events[0].hares).toBe("Geestring");
+    // "Runs start at 6:30pm unless otherwise noted." applies to every row here.
+    expect(new Set(result.events.map((e) => e.startTime))).toEqual(new Set(["18:30"]));
     expect(result.events[1].location).toBe("The Bridge Bar");
     // Row 2329 (#1523): source has only 3 segments — Hare required! must emit
     // `location: null` (explicit clear, scrubs stale data) rather than slotting

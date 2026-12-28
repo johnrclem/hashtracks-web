@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
-import { parseIH3Date, parseIH3Block, parseTrailLog } from "./ithaca-h3";
+import { parseIH3Date, parseIH3Block, parseIH3Header, parseTrailLog } from "./ithaca-h3";
 
 describe("parseIH3Date", () => {
   beforeEach(() => {
@@ -21,8 +21,14 @@ describe("parseIH3Date", () => {
     expect(parseIH3Date("October 4")).toBe("2026-10-04");
   });
 
-  it("bumps to next year when date is >30 days in the past", () => {
-    expect(parseIH3Date("January 10")).toBe("2027-01-10");
+  it("reads a date the page still lists weeks later as past, not next year's (#4056)", () => {
+    expect(parseIH3Date("January 10")).toBe("2026-01-10");
+    expect(parseIH3Date("September 27", new Date("2026-11-13T12:00:00Z"))).toBe("2026-09-27");
+  });
+
+  it("reads January as next year's in December", () => {
+    expect(parseIH3Date("January 1", new Date("2026-12-27T12:00:00Z"))).toBe("2027-01-01");
+    expect(parseIH3Date("March 28", new Date("2026-12-27T12:00:00Z"))).toBe("2027-03-28");
   });
 
   it("keeps current year for recent past date (<30 days ago)", () => {
@@ -61,9 +67,9 @@ describe("parseIH3Block", () => {
     </p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
-    expect(result).not.toBeNull();
+    expect(result).toBeDefined();
     expect(result!.runNumber).toBe(1119);
     expect(result!.date).toBe("2026-03-15");
     expect(result!.kennelTags[0]).toBe("ih3");
@@ -77,11 +83,51 @@ describe("parseIH3Block", () => {
     expect(result!.longitude).toBeCloseTo(-76.50, 1);
   });
 
-  it("returns null for blocks without trail number", () => {
+  it("returns nothing for blocks without trail number", () => {
     const html = `<p><strong>Welcome to IH3!</strong> We run every other Sunday.</p>`;
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
-    expect(result).toBeNull();
+    expect(parseIH3Block($("p").first(), $, sourceUrl)).toEqual([]);
+  });
+
+  describe("entries headed with a range (#4058)", () => {
+    beforeEach(() => {
+      vi.setSystemTime(new Date("2026-08-10T12:00:00Z"));
+    });
+
+    const parse = (html: string) => {
+      const $ = cheerio.load(html);
+      return parseIH3Block($("p").first(), $, sourceUrl);
+    };
+
+    it("gives each day of a double feature its own number, time and cost", () => {
+      const events = parse(`<p><strong>#1131–1132: August 15–16</strong><br><strong><mark>A Tasty Campout Double Feature</mark></strong><br><strong>Hares:</strong> Tasty<br><span>Where</span>: <a href="https://maps.app.goo.gl/x">Foster&#8217;s Pond, FLNF</a><br><span>When:</span> Saturday @ 8:00 pm / Sunday @ 3:00 pm<span><br>Cost:</span> Saturday $0 (BYOB) / Sunday $7 (first timers free)<span><br>Details</span>: <a href="https://ithacah3.org/hash-1131-1132/">see details</a></p>`);
+      expect(events).toEqual([
+        expect.objectContaining({ date: "2026-08-15", runNumber: 1131, startTime: "20:00", cost: "$0 (BYOB)" }),
+        expect.objectContaining({ date: "2026-08-16", runNumber: 1132, startTime: "15:00", cost: "$7 (first timers free)" }),
+      ]);
+      expect(events.every((e) => e.title === "A Tasty Campout Double Feature" && e.hares === "Tasty")).toBe(true);
+    });
+
+    it("puts the one time and fee of a weekend on its first day", () => {
+      const events = parse(`<p><strong>#1134–1136: August 28–30</strong> (<em>weekend event</em>)<br><strong>Yabba Dabba Do Me!</strong><br><strong>Hares:</strong> TBD<br><span>Where</span>: Preolithic McGraw<br><span>When:</span> 12:00 pm<span><br>Cost:</span> $150<span><br>Details</span>: TBD</p>`);
+      expect(events.map((e) => [e.date, e.runNumber, e.startTime, e.cost])).toEqual([
+        ["2026-08-28", 1134, "12:00", "$150"],
+        ["2026-08-29", 1135, undefined, undefined],
+        ["2026-08-30", 1136, undefined, undefined],
+      ]);
+      expect(events.every((e) => e.location === "Preolithic McGraw" && e.hares === undefined)).toBe(true);
+    });
+  });
+
+  it.each([
+    ["#1138: September 27", [{ date: "2026-09-27", runNumber: 1138 }]],
+    ["#1133: August 23 (off weekend hash)", [{ date: "2026-08-23", runNumber: 1133 }]],
+    ["#1134: August 28-30", [{ date: "2026-08-28", runNumber: 1134, endDate: "2026-08-30" }]],
+    ["#1140–1141: October 31 – November 1", [{ date: "2026-10-31", runNumber: 1140 }, { date: "2026-11-01", runNumber: 1141 }]],
+    ["#1140–1141: October 31", [{ date: "2026-10-31", runNumber: 1140 }]],
+    ["Trail Log", []],
+  ])("reads the heading %s", (heading, expected) => {
+    expect(parseIH3Header(heading, new Date("2026-08-10T12:00:00Z"))).toEqual(expected);
   });
 
   it("handles block without hares", () => {
@@ -92,9 +138,9 @@ describe("parseIH3Block", () => {
     </p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
-    expect(result).not.toBeNull();
+    expect(result).toBeDefined();
     expect(result!.runNumber).toBe(1120);
     expect(result!.date).toBe("2026-03-29");
     expect(result!.hares).toBeUndefined();
@@ -108,7 +154,7 @@ describe("parseIH3Block", () => {
     </p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
     expect(result).not.toBeNull();
     expect(result!.sourceUrl).toBe("http://ithacah3.org/trails/1121/");
@@ -123,9 +169,9 @@ describe("parseIH3Block", () => {
     </p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
-    expect(result).not.toBeNull();
+    expect(result).toBeDefined();
     expect(result!.runNumber).toBe(1122);
     expect(result!.date).toBe("2026-04-26");
     // The location should NOT contain "When:" or time data bleeding through
@@ -143,9 +189,9 @@ describe("parseIH3Block", () => {
     const html = `<p><strong>#1123: May 10</strong> (—<em><mark>early start</mark></em>—)<br><strong>Hares:</strong> OTD<br><span style="font-weight: 600;">Where</span>: <a href="https://www.google.com/maps/place/Cayuga+Plaza/@42.482,-76.486,17z">Taco Bell, Cayuga Plaza</a><br><span style="font-weight: 600;">When:</span> 12:00 pm<span style="font-weight: 600;"><br>Cost:</span> $8 (first timers free)<span style="font-weight: 600;"><br>Details</span>: <a href="https://ithacah3.org/hash-1123/">see details</a></p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
-    expect(result).not.toBeNull();
+    expect(result).toBeDefined();
     expect(result!.runNumber).toBe(1123);
     expect(result!.date).toBe("2026-05-10");
     expect(result!.startTime).toBe("12:00");
@@ -160,9 +206,9 @@ describe("parseIH3Block", () => {
     const html = `<p><strong>#1125: May 30</strong> (<em>—<mark>off-week trail</mark></em>–)<br><strong><mark>RAI</mark><mark>NB</mark><mark>OW </mark><mark>DRE</mark><mark>SS</mark> <mark>RUN</mark></strong><br><strong>Hares:</strong> Penguin<br><span style="font-weight: 600;">Where</span>: <a href="https://www.google.com/maps?q=Liquid+State">Liquid State</a><br><span style="font-weight: 600;">When:</span> 12:00 pm<span style="font-weight: 600;"><br>Cost:</span> $50<span style="font-weight: 600;"><br>Details</span>: <a href="https://hashrego.com/events/ih3-2nd-annual-rainbow-dress-run-for-charity">see details</a></p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
-    expect(result).not.toBeNull();
+    expect(result).toBeDefined();
     expect(result!.runNumber).toBe(1125);
     expect(result!.date).toBe("2026-05-30");
     expect(result!.title).toBe("RAINBOW DRESS RUN");
@@ -176,7 +222,7 @@ describe("parseIH3Block", () => {
     const html = `<p><strong>#1126: June 7</strong><br><strong>Hares:</strong> TBD<br><span style="font-weight: 600;">Where</span>: TBD<br><span style="font-weight: 600;">When:</span> 2:00 pm<span style="font-weight: 600;"><br>Cost:</span> $7 (first timers free)<span style="font-weight: 600;"><br>Details</span>: TBD</p>`;
 
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
 
     expect(result).not.toBeNull();
     expect(result!.title).toBeUndefined();
@@ -186,7 +232,7 @@ describe("parseIH3Block", () => {
   it("suppresses TBD cost", () => {
     const html = `<p><strong>#1130: July 12</strong><br><span style="font-weight: 600;">When:</span> 2:00 pm<span style="font-weight: 600;"><br>Cost:</span> TBD</p>`;
     const $ = cheerio.load(html);
-    const result = parseIH3Block($("p").first(), $, sourceUrl);
+    const [result] = parseIH3Block($("p").first(), $, sourceUrl);
     expect(result).not.toBeNull();
     expect(result!.cost).toBeUndefined();
   });

@@ -9,6 +9,9 @@ describe("isCancellationNotice (#3280, #3291)", () => {
     "Taint H3 # cancelled",
     "SH3 #CANCELLED",
     "Cancelled",
+    "*NO HASH TODAY*",
+    "No  trail this week!",
+    "No run",
   ])("reads %j as a cancellation", (summary) => {
     expect(isCancellationNotice(summary)).toBe(true);
   });
@@ -22,6 +25,12 @@ describe("isCancellationNotice (#3280, #3291)", () => {
     "Trail #5 (rescheduled, previously cancelled)",
     "Hash - formerly cancelled, now back on",
     "UN-CANCELLED: Trail #41",
+    "RCH3 Analversary (1995) - No Trail",
+    "BH3 Misman meeting - no trail",
+    "Drinking Practice (no trail this weekend)",
+    "PorMeH3 - No-No Hash",
+    "No Run But A Motherfucker Of A Birthday Beerstop Instead",
+    "No Trail Mix Hash",
   ])("leaves %j alone", (summary) => {
     expect(isCancellationNotice(summary)).toBe(false);
   });

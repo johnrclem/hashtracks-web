@@ -723,6 +723,88 @@ describe("reverseGeocode", () => {
     expect(calledUrl).toContain("language=en");
   });
 
+  describe("when the nearest part has no name to show", () => {
+    const japan = comp("Japan", "country", "JP");
+    const honcho = comp("Honcho", "sublocality");
+    const higashimurayama = comp("Higashimurayama", "locality");
+    const tokyo = comp("Tokyo", "administrative_area_level_1");
+
+    /** One OK reply to the town lookup, with a result per list of address parts. */
+    const mockTowns = (...results: ReturnType<typeof comp>[][]) =>
+      mockGeocodeResponses({ status: "OK", results: results.map((parts) => ({ address_components: parts })) });
+
+    // Google lists the smallest part first, and in Japan that is a numbered block.
+    it.each(["2", "1 Chome", "1-chōme", "３"])(
+      "names the municipality instead of block %s (#3664, #3946)",
+      async (block) => {
+        const fetchSpy = mockTowns(
+          [comp(block, "sublocality"), honcho, higashimurayama, tokyo, japan],
+          [honcho, higashimurayama, tokyo, japan],
+        );
+
+        expect(await reverseGeocode(35.754598, 139.4685613)).toBe("Higashimurayama, Tokyo");
+        expect(fetchSpy).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("names a city once when its prefecture has the same name", async () => {
+      mockTowns([
+        comp("2", "sublocality"), comp("Koja", "sublocality"), comp("Okinawa", "locality"),
+        comp("Okinawa", "administrative_area_level_1"), japan,
+      ]);
+
+      expect(await reverseGeocode(26.3391996, 127.8339583)).toBe("Okinawa");
+    });
+
+    it("keeps a numbered district that people do name", async () => {
+      mockTowns([
+        comp("4th arrondissement", "sublocality"), comp("Paris", "locality"),
+        comp("Île-de-France", "administrative_area_level_1", "IDF"), comp("France", "country", "FR"),
+      ]);
+
+      expect(await reverseGeocode(48.8548825, 2.3474928)).toBe("4th arrondissement, IDF");
+    });
+
+    // #4024: with language=en, Thailand's long names are English and its short ones Thai.
+    it("spells the province out when its short name is in local script", async () => {
+      mockTowns([comp("Bang Krasaw", "locality"), comp("Nonthaburi", "administrative_area_level_1", "จ.นนทบุรี")]);
+
+      expect(await reverseGeocode(13.86, 100.49)).toBe("Bang Krasaw, Nonthaburi");
+    });
+
+    it("leaves the province out when both its names are in local script", async () => {
+      mockTowns([comp("Muscat", "locality"), comp("محافظة مسقط", "administrative_area_level_1")]);
+
+      expect(await reverseGeocode(23.5, 58.7)).toBe("Muscat");
+    });
+
+    it("looks past results in local script for one in English", async () => {
+      const seoul = comp("Seoul", "administrative_area_level_1");
+      mockTowns(
+        [comp("면목제4동", "sublocality"), comp("중랑구", "sublocality"), comp("서울특별시", "administrative_area_level_1")],
+        [comp("Yongmasan-ro", "sublocality"), comp("Jungnang-gu", "sublocality"), seoul],
+        [comp("Seoul", "locality"), seoul],
+      );
+
+      expect(await reverseGeocode(37.573793, 127.086818)).toBe("Seoul");
+    });
+
+    it("returns null when only local-script addresses name the town", async () => {
+      mockGeocodeResponses(
+        { status: "ZERO_RESULTS", results: [] },
+        { status: "OK", results: [{ types: ["premise"], address_components: [comp("بندر الخيران", "locality")] }] },
+      );
+
+      expect(await reverseGeocode(23.5133804, 58.7428672)).toBeNull();
+    });
+
+    it("keeps accents and the Hawaiian okina", async () => {
+      mockTowns([comp("ʻĀina Haina", "locality"), comp("Hawaii", "administrative_area_level_1", "HI")]);
+
+      expect(await reverseGeocode(21.28, -157.75)).toBe("ʻĀina Haina, HI");
+    });
+  });
+
   describe("with a per-scrape cache", () => {
     const brooklyn = {
       status: "OK",

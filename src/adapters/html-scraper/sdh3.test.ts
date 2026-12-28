@@ -286,6 +286,52 @@ describe("parseEventFields", () => {
     expect(result.description).toBe("Bring water");
   });
 
+  it("adds the directions to the description, all their lines (#4002, #4127)", () => {
+    const text = [
+      "Address: 11345 Pavo Real",
+      "",
+      "Directions: Take Tierrasanta exit from Fwy 15, park on Pavo Real.",
+      "Turn right on Cesped it is the fourth house, in the garage!!!",
+      "Map Link: https://www.google.com/maps/search/?api=...",
+      "Notes:",
+      "Tierrasanta isn't flat!!",
+    ].join("\n");
+    expect(parseEventFields(text)).toMatchObject({
+      location: "11345 Pavo Real",
+      description:
+        "Directions: Take Tierrasanta exit from Fwy 15, park on Pavo Real. Turn right on Cesped it is the fourth house, in the garage!!! | Tierrasanta isn't flat!!",
+    });
+    expect(parseEventFields("Directions: Directions: From I-5, exit Old Town").description).toBe("Directions: From I-5, exit Old Town");
+    expect(parseEventFields("Directions:\nRun Fee: 5").description).toBeUndefined();
+  });
+
+  it("reads 'Trail Only' as dogs welcome, and keeps the words (#4001)", () => {
+    expect(parseEventFields("Dog friendly: Trail Only\nNotes:\nBring ID")).toMatchObject({
+      dogFriendly: true,
+      description: "Dog friendly: Trail Only | Bring ID",
+    });
+  });
+
+  describe("cancelled runs (#4126)", () => {
+    it("reads the notice typed over the address, which is no venue", () => {
+      const fields = parseEventFields("Hare(s): Pop Rocks\nAddress: The Run has been Cancelled!!!\nRun Fee: 0");
+      expect(fields).toMatchObject({ cancelled: true, hares: "Pop Rocks" });
+      expect(fields.location).toBeUndefined();
+    });
+
+    it("reads notes that open with it", () => {
+      expect(parseEventFields("Address: Kearny Mesa\nNotes:\nThis Hash Run has been Cancelled!!!\n\nSorry.").cancelled).toBe(true);
+    });
+
+    it.each([
+      "The last run was cancelled, so we do it again.",
+      "The campout is on. The shuttle is cancelled.",
+      "This run has been cancelled twice before, third time lucky!",
+    ])("leaves a run on whose notes say: %s", (notes) => {
+      expect(parseEventFields(`Address: Kearny Mesa\nNotes:\n${notes}`)).not.toHaveProperty("cancelled");
+    });
+  });
+
   it("leaves trailType / cost / prelube undefined when labels absent", () => {
     const result = parseEventFields("Hare(s): Solo\nAddress: TBD");
     expect(result.cost).toBeUndefined();
@@ -908,6 +954,35 @@ describe("SDH3Adapter — hareline it can't fully read", () => {
     const unclassed = await scrape(`<dl id="events">${noClass}</dl>`);
     expect(unclassed.errors).toEqual([]);
     expect(unclassed.diagnosticContext?.harelineUnmappedRuns).toEqual(["no class: Unknown Kennel"]);
+  });
+
+  it("reports a run marked cancelled apart from the runs (#4126)", async () => {
+    const result = await scrape(`<dl id="events">
+      <dt class="hashEvent SDH3">
+        <span style="float:right"><a href="/e/event-20261120120000.shtml">details</a></span>
+        <strong>San Diego Hash</strong> <span style="white-space:nowrap">Sunday, December 20, 2026 12:00pm</span>
+        <div>Holiday Hash<br /><strong>Hare(s):</strong> Pop Rocks<br /><strong>Address:</strong> The Run has been Cancelled!!!<br /></div>
+      </dt></dl>`);
+    expect(result.errors).toEqual([]);
+    expect(result.events.some((e) => e.date === "2026-12-20")).toBe(false);
+    expect(result.cancelledRuns).toEqual([
+      {
+        date: "2026-12-20", kennelTags: ["sdh3"], startTime: "12:00", runNumber: undefined, title: "Holiday Hash",
+        sourceUrl: "https://sdh3.com/e/event-20261120120000.shtml",
+      },
+    ]);
+  });
+
+  it("drops a past run whose own page says it was cancelled", async () => {
+    mockedSafeFetch.mockReset();
+    mockedSafeFetch.mockImplementation(async (url) => {
+      if (url.endsWith("/hareline.shtml")) return fakeResponse(`<dl id="events"></dl>`);
+      if (url.endsWith("/history.shtml")) return fakeResponse(HISTORY_HTML);
+      return fakeResponse(`<div style="margin-left:25px"><strong>Address:</strong> CANCELLED<br /></div>`);
+    });
+    const result = await new SDH3Adapter().fetch(source, { days: 36500 });
+    expect(result.events).toEqual([]);
+    expect(result.cancelledRuns?.length).toBeGreaterThan(0);
   });
 
   it("reads a run whose kennel class isn't the first one", async () => {

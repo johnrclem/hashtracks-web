@@ -76,6 +76,12 @@ describe("settleEmptiedEntries: an entry that was emptied", () => {
     expect(written()).toMatchObject({ title: "DIM" });
   });
 
+  it("leaves an old title alone on an event that shows no run", async () => {
+    const nothing = { runNumber: null, description: null, locationName: null, cost: null };
+    given([raw({ ...blank, title: "DIM fun" }), raw(blank)], { ...nothing, title: "DIM fun" });
+    expect(await run([blank])).toEqual({ cleared: 0, restored: 0 });
+  });
+
   it("keeps what another source states, and clears the rest", async () => {
     const sheet: RawEventData = { date: DATE, kennelTags: ["dim-h3"], location: "The pub", runNumber: 400 };
     given([raw(full), raw(blank), raw(sheet, "src_sheet")]);
@@ -99,16 +105,6 @@ describe("settleEmptiedEntries: an entry that was emptied", () => {
     given([raw({ ...full, runNumber: undefined }), raw(blank)]);
     await run([blank]);
     expect(written()).not.toHaveProperty("runNumber");
-  });
-
-  it.each<[string, Partial<RawEventData>]>([
-    ["a run number", { runNumber: 401 }],
-    ["a hare", { hares: "GTA" }],
-    ["a venue", { location: "Ute Valley" }],
-    ["a description", { description: "Details to follow" }],
-  ])("leaves an entry alone that still has %s", async (_, over) => {
-    given([raw(full), raw(blank)]);
-    expect((await run([{ ...blank, ...over }])).cleared).toBe(0);
   });
 
   it("leaves the event alone when the entry is missing, moved or listed twice", async () => {
@@ -141,6 +137,72 @@ describe("settleEmptiedEntries: an entry that was emptied", () => {
     expect(await run(entries)).toEqual({ cleared: 0, restored: 0 });
     expect(prisma.event.updateMany).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("settleEmptiedEntries: an entry that dropped one detail", () => {
+  // Keep Austin Weird #659: the hares and the price went, the run stayed (#4110).
+  const haredUrl = `${ENTRY_URL}-hared`;
+  const hared: RawEventData = {
+    ...full, sourceUrl: haredUrl, hares: "Spitting Image", description: "Hares: Spitting Image\nBring a lamp.", cost: "$5",
+  };
+  const unhared: RawEventData = { ...hared, hares: undefined, cost: undefined, description: "Bring a lamp." };
+  const shows = { haresText: "Spitting Image", description: "Bring a lamp.", cost: "$5" };
+
+  it("clears only what the entry no longer says", async () => {
+    given([raw(hared), raw(unhared)], shows);
+    expect(await run([unhared])).toEqual({ cleared: 1, restored: 0 });
+    expect(written()).toEqual({ haresText: null, cost: null });
+  });
+
+  it("clears an old venue and text once the slot has another run number", async () => {
+    const next = { ...blank, title: "DIM #401", runNumber: 401 };
+    given([raw(full), raw(next)], { runNumber: 401 });
+    await run([next]);
+    expect(written()).toMatchObject({ locationName: null, latitude: null, description: null, cost: null });
+    expect(written()).not.toHaveProperty("runNumber");
+    expect(written()).not.toHaveProperty("title");
+  });
+
+  it("keeps a detail that is still written in the entry's text", async () => {
+    const missed = { ...unhared, description: "Your hares tonight: SPITTING  image, $5" };
+    given([raw(hared), raw(missed)], { ...shows, description: missed.description });
+    expect(await run([missed])).toEqual({ cleared: 0, restored: 0 });
+  });
+
+  it("keeps the hares while the entry still names one of them", async () => {
+    const joined = { ...unhared, hares: "Foo Fighter, Bar Fly" };
+    const reworded = { ...unhared, description: "Your hares are Foo Fighter and Bar Fly." };
+    given([raw(joined), raw(reworded)], { ...shows, haresText: "Foo Fighter, Bar Fly", cost: null });
+    expect((await run([reworded])).cleared).toBe(0);
+  });
+
+  it("keeps a yes or no about dogs while the entry still writes about them", async () => {
+    const dogs = { ...unhared, dogFriendly: true };
+    given([raw(dogs), raw(unhared)], { ...shows, haresText: null, cost: null, dogFriendly: true });
+    expect((await run([unhared])).cleared).toBe(1);
+    const reworded = { ...unhared, description: "Bring a lamp and your dog." };
+    given([raw(dogs), raw(reworded)], { ...shows, haresText: null, cost: null, dogFriendly: true });
+    expect((await run([reworded])).cleared).toBe(0);
+  });
+
+  it("keeps a detail another source gives, or that no version of the entry stated", async () => {
+    given([raw(hared), raw(unhared), raw({ date: DATE, kennelTags: ["dim-h3"], hares: "Spitting Image" }, "src_sheet")], {
+      ...shows, cost: "$7",
+    });
+    expect(await run([unhared])).toEqual({ cleared: 0, restored: 0 });
+  });
+
+  it("writes nothing the second time", async () => {
+    given([raw(hared), raw(unhared)], { ...shows, haresText: null, cost: null });
+    expect(await run([unhared])).toEqual({ cleared: 0, restored: 0 });
+    expect(prisma.event.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("puts the detail back when the entry has it again", async () => {
+    given([raw(hared), raw(unhared)], { ...shows, description: hared.description, haresText: null, cost: null });
+    expect(await run([hared])).toEqual({ cleared: 0, restored: 1 });
+    expect(written()).toEqual({ haresText: "Spitting Image", cost: "$5" });
   });
 });
 
@@ -180,8 +242,10 @@ describe("settleEmptiedEntries: an entry that was filled in again", () => {
     expect((await run([full])).restored).toBe(0);
   });
 
-  it("leaves an event alone that shows any detail", async () => {
+  it("puts them back beside a detail another source gave", async () => {
     given([raw(full), raw(blank)], { ...emptied, haresText: "GTA" });
-    expect((await run([full])).restored).toBe(0);
+    expect((await run([full])).restored).toBe(1);
+    expect(written()).toMatchObject({ runNumber: 400, locationName: MESA });
+    expect(written()).not.toHaveProperty("haresText");
   });
 });

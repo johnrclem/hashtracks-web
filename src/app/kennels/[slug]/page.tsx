@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { getKennelPageEventIndex, getKennelPageTab, KENNEL_PAGE_EVENTS_PAGE_SIZE } from "@/lib/kennel-page-events";
+import { getKennelPageEventIndex, getKennelPageTab, KENNEL_PAGE_EVENTS_PAGE_SIZE, latestRunNumber } from "@/lib/kennel-page-events";
 import { getTodayUtcNoon } from "@/lib/date";
 import { toSlug } from "@/lib/kennel-utils";
 import { formatSchedule, scheduleInSentence, stripMarkdown } from "@/lib/format";
@@ -181,19 +181,7 @@ export default async function KennelDetailPage({
     hasPendingMismanRequest = !!pendingRequest;
   }
 
-  // "Latest Run" = highest run number among the most recent COMPLETED runs
-  // (date < today). Past-only on purpose (#2385): kennels like T3H3 pre-populate
-  // weekly placeholders far into the future (e.g. "#500 - Hare TBD" in 2027), so
-  // including `upcoming` made Math.max report a run that hasn't happened. Taking
-  // the max over a recent-past window still preserves the #2184 intent — a
-  // low-numbered side-series ("Sloppy Trail #46") can't override the main
-  // sequence ("Trail 802") just by being the most recent date. CANCELLED events
-  // are already excluded by the events query above.
-  const RECENT_PAST_FOR_RUN = 12;
-  const recentRunNumbers = eventIndex.past.slice(0, RECENT_PAST_FOR_RUN)
-    .map((e) => e.runNumber)
-    .filter((n): n is number => n != null);
-  const currentRunNumber = recentRunNumbers.length ? Math.max(...recentRunNumbers) : null;
+  const currentRunNumber = latestRunNumber(eventIndex, kennel.id);
   const oldestEventDate = eventIndex.oldestEventDate?.toISOString() ?? null;
   const nextRun = eventIndex.upcoming[0] ?? null;
 

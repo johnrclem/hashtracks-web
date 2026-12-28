@@ -100,10 +100,18 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   a missing row like any other. `reconciliation.markedCancelled` counts the matches. A run called off
   in its name (`RawEventData.calledOff`) counts too; its row stays in the scrape, so it is coverage
   like any other, and a run that has to stay on keeps "CANCELLED" in its name.
-- **An upcoming Google Calendar entry that is emptied loses its details.** Merge reads a missing field as
-  "keep", so `src/pipeline/emptied-entries.ts` clears afterwards what only that entry's earlier versions
-  stated (`reconciliation.emptiedEntries` counts it). Values another source or entry states stay, and so do
-  past runs. An entry that keeps a venue, hare, number or any text is not "emptied".
+- **An upcoming Google Calendar entry that is emptied, or drops one detail, loses it here too.** Merge reads a
+  missing field as "keep", so `src/pipeline/emptied-entries.ts` clears afterwards what only that entry's earlier
+  versions stated (`reconciliation.emptiedEntries` counts it). An entry that keeps its run loses a detail only
+  while the event still shows what the entry used to say and the entry's text no longer mentions it (#4110).
+  Values another source or entry states stay, and so do past runs.
+- **A source that goes back to an earlier version of a row is merged again.** A's RawEvent already exists, so
+  A, then B, then A used to leave the event on B. `findReturnedRow` in `src/pipeline/merge.ts` compares what the
+  event shows with the row listed now; `scrapedAt` still dates A's first scrape, so "the newest RawEvent" is not
+  "the current version". Upcoming runs only: correct a past one by migration.
+- **A venue that is still open ("TBD, but TTC accessible") gives way to one a less trusted source names**
+  (`isOpenVenue` in `merge.ts`), and the trusted source's next edit doesn't bring the TBD back while the other
+  source still names the venue. A STATIC_SCHEDULE's default place never counts as naming one.
 - **Restoring wrongly cancelled runs:** skip any row whose (kennel, date) or run number already
   has a CONFIRMED event, since that is a reschedule or duplicate. Never touch admin-cancelled
   rows. `scripts/uncancel-stale-by-source.ts` only accepts events with 2+ RawEvents, but a

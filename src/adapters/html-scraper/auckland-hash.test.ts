@@ -10,6 +10,7 @@ import {
   parseStartTime,
   parseRunLine,
   groupRunRows,
+  detailsBelow,
   AucklandHashAdapter,
 } from "./auckland-hash";
 
@@ -85,6 +86,55 @@ describe("parseRunLine", () => {
     const event = parseRunLine("13-Jul-26\tLoose Change\t37 Waimoko Glen, Swanson", REF);
     expect(event!.title).toBe("Run w/ Loose Change");
     expect(event!.runNumber).toBeUndefined();
+  });
+
+  // #3632: the kennel repeats the day and gives the time in front of the venue.
+  it("reads the venue behind a day and a time, and the notes after it", () => {
+    const event = parseRunLine(
+      "26-Dec-26\tRevs\t26 December (Boxing day), 4pm Chelsea Sugar works tennis court (the usual spot) BYOB (bring your own booze!) $5 towards the kitty",
+      REF,
+    );
+    expect(event).toMatchObject({
+      date: "2026-12-26",
+      startTime: "16:00",
+      hares: "Revs",
+      location: "Chelsea Sugar works tennis court (the usual spot)",
+      description: "BYOB (bring your own booze!) $5 towards the kitty",
+    });
+  });
+
+  it.each([
+    ["King's Birthday, 4pm Start. Pakuranga Sailing Club, Bramley Drive", "Pakuranga Sailing Club, Bramley Drive"],
+    ["4pm Start. New Lynn RSA", "New Lynn RSA"],
+    ["Labour Day Run, New Lynn RSA - 4pm Start. All Hashes Invited", "Labour Day Run, New Lynn RSA - 4pm Start. All Hashes Invited"],
+    ["154 Campbell Rd, One Tree Hill", "154 Campbell Rd, One Tree Hill"],
+  ])("takes the venue from '%s'", (cell, location) => {
+    const event = parseRunLine(`1-Jun-26\tPOY\t${cell}`, REF);
+    expect(event).toMatchObject({ location });
+    expect(event).not.toHaveProperty("description");
+  });
+
+  it("takes an event name in the hare cell for the title, not for a hare", () => {
+    expect(parseRunLine("1-Feb-27      Auckland Anniversary Day - Hare Wanted", REF)).toMatchObject({
+      title: "Auckland Anniversary Day", hares: null, location: null, startTime: "18:30",
+    });
+  });
+
+  it("reads the meeting point of a row with its details below", () => {
+    const text = [
+      "30-Jan-27\tRAT Run\tSee Details Below:",
+      "",
+      "Special Event – The RAT Run #4",
+      "Meeting Point: Waitemata Station (Downtown)  - BEFORE 10:00 am",
+      "Travel by rail on 10:10 train",
+      "1-Feb-27\tViolet\t154 Campbell Rd",
+    ].join("\n");
+    const [ratRun, next] = groupRunRows(text);
+    expect(parseRunLine(ratRun, REF, "https://x.com", detailsBelow(text, ratRun))).toMatchObject({
+      title: "RAT Run", hares: null, location: "Waitemata Station (Downtown)", startTime: "10:00",
+    });
+    expect(detailsBelow(text, next)).toBe("");
+    expect(parseRunLine(ratRun, REF)).toMatchObject({ location: null, startTime: "18:30" });
   });
 
   it("returns null when the leading token is not a date", () => {
