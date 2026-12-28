@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import { COUNTED_DETAILS } from "@/lib/counted-details";
-import { compareWithStored, NAME_REASONS, processRow, publicRow, readCorpus, readExcluded, unsafeReason, writeCorpus, writeExcluded, writeResults, type CorpusRow } from "./lib/golden-corpus";
+import { compareWithStored, NAME_REASONS, processRow, publicRow, readCorpus, readExcluded, readResults, unsafeReason, writeCorpus, writeExcluded, writeResults, type CorpusRow } from "./lib/golden-corpus";
 import { createScriptPool } from "./lib/db-pool";
 import { CURRENT_ROWS_SQL, localCopyUrl, rowForMerge, type StoredRowData } from "./lib/replay-rows";
 
@@ -129,7 +129,8 @@ function drop(ids: string[]): void {
   const kept = corpus.filter((row) => !ids.includes(row.id));
   writeExcluded([...readExcluded(), ...ids]);
   writeCorpus(kept);
-  writeResults(kept.map(processRow));
+  // Filtered, not worked out again: that would accept changes to the other rows unseen.
+  writeResults(readResults().filter((result) => !ids.includes(result.id)));
 }
 
 async function main(): Promise<number> {
