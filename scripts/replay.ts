@@ -99,7 +99,7 @@ async function hashInput(pool: Pool, sources: ReplaySource[]): Promise<string> {
     (table) => `(SELECT md5(string_agg(md5(t::text), '' ORDER BY t.id)) FROM "${table}" t)`,
   );
   const { rows } = await pool.query<{ hash: string }>(
-    `SELECT md5(concat_ws('-', (SELECT md5(string_agg(id, '' ORDER BY id)) FROM (${CURRENT_ROWS_SQL}) r), ${tables.join(", ")})) AS hash`,
+    `SELECT md5(concat_ws('-', (SELECT md5(string_agg(md5(r::text), '' ORDER BY r.n)) FROM (SELECT row_number() OVER () AS n, c.* FROM (${CURRENT_ROWS_SQL}) c) r), ${tables.join(", ")})) AS hash`,
     [sources.map((s) => s.id)],
   );
   return rows[0].hash;
@@ -294,6 +294,7 @@ async function takeSnapshot(copy: URL, types: string[], names: string[]): Promis
   const scratchName = `${SCRATCH_PREFIX}${process.pid}`;
   const admin = poolFor(withDatabase(copy, "postgres"));
   const copyName = decodeURIComponent(copy.pathname.slice(1));
+  if (copyName.startsWith(SCRATCH_PREFIX)) throw new Error(`Rename ${copyName}: databases called ${SCRATCH_PREFIX}… are dropped.`);
   const scratch = withDatabase(copy, scratchName);
   const dropScratch = () => admin.query(`DROP DATABASE IF EXISTS "${scratchName}" WITH (FORCE)`);
   const logError = console.error;

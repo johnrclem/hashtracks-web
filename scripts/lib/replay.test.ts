@@ -38,6 +38,16 @@ describe("diffSnapshots", () => {
     expect(formatReport(a, b, diff, 3)).toContain("No differences in 1 events.");
   });
 
+  it("reports a source type that changed, and scrubs a phone number after a line break", () => {
+    const before = snapshot([event(["r1"], { description: "Call\n212-555-0123" })]);
+    const after = snapshot([{ ...event(["r1"], { description: "Call" }), type: "MEETUP" }]);
+    const diff = diffSnapshots(before, after);
+    expect(diff.identical).toBe(false);
+    const report = formatReport(before, after, diff, 3);
+    expect(report).toContain("| source type | 1 |");
+    expect(report).not.toContain("0123");
+  });
+
   it("counts filled, cleared and changed values per field", () => {
     const before = snapshot([event(["r1"], { cost: "$5" }), event(["r2"]), event(["r3"], { cost: "$5" })]);
     const after = snapshot([event(["r1"]), event(["r2"], { cost: "$6" }), event(["r3"], { cost: "$7" })]);

@@ -99,7 +99,9 @@ const sameValue = (a: FieldValue | undefined, b: FieldValue | undefined): boolea
   JSON.stringify(a) === JSON.stringify(b);
 
 /** A stored row that lands on another event counts as a change, even when neither event looks different. */
-const compared = ({ fields, rows }: SnapshotEvent): SnapshotEvent["fields"] => ({ ...fields, "stored rows": rows });
+const compared = ({ fields, rows, type }: SnapshotEvent): SnapshotEvent["fields"] => ({
+  ...fields, "stored rows": rows, "source type": type,
+});
 
 function diffTotals(before: SnapshotMeta["totals"], after: SnapshotMeta["totals"]): string[] {
   const lines: string[] = [];
@@ -172,9 +174,11 @@ function firstDifference(a: string, b: string): number {
   return i;
 }
 
-/** A value on one line, scrubbed before it is cut so half a phone number can't slip through. */
+const scrubText = (_: string, value: unknown): unknown => (typeof value === "string" ? scrubForGitHub(value).text : value);
+
+/** A value on one line. Scrubbed before JSON puts an "\\n" against a phone number, and before it is cut. */
 const asText = (value: FieldValue | undefined): string =>
-  value === undefined ? "(empty)" : scrubForGitHub(JSON.stringify(value)).text.replaceAll("`", "'");
+  value === undefined ? "(empty)" : JSON.stringify(value, scrubText).replaceAll("`", "'");
 
 function cut(text: string, start: number): string {
   const from = Math.max(0, start);

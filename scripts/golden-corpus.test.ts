@@ -50,6 +50,9 @@ describe("unsafeReason", () => {
     ["webmaster AT example DOT org", "handle or address"],
     ["https://calendar.google.com/calendar/event?eid=abc", "not cleaned"],
     ["Start: 13 Example St, Springfield", "not cleaned"],
+    ["Start: 13 example st", "not cleaned"],
+    ["Hares: John&#32;Smith", "full name"],
+    ["Start at Flounder&#39;s house", "someone's home"],
   ])("leaves out %j", (text, reason) => {
     expect(unsafeReason(row(text))).toBe(reason);
   });
@@ -92,6 +95,17 @@ describe("publicRow", () => {
     "Meet 7 PM Main Square on December 5 North Park, $ 5 East side",
   ])("leaves times, distances, dates and prices alone: %j", (description) => {
     expect(publicRow({ date: "2026-12-05", kennelTags: ["nych3"], description }, "id1").description).toBe(description);
+  });
+
+  it.each([
+    ["description", "12 34 56 N, 07 08 09 W", "40 40 40 N, 40 40 40 W"],
+    ["description", "Buffalo, NY 14201; 10115 Berlin; K1A 0B1; 1234 AB Utrecht", "Buffalo, NY 10001; 10001 Berlin; K1A 1A1; 1000 AA Utrecht"],
+    ["location", "Pub, 1234 21st St", "Pub, 100 21st St"],
+    ["location", "Musterallee 12-14, Town, Singapore 123456", "Musterallee 100, Town, Singapore 100001"],
+  ])("replaces exact places in the %s: %j", (field, from, to) => {
+    const once = publicRow({ date: "2026-12-05", kennelTags: ["nych3"], [field]: from }, "id1");
+    expect(once).toMatchObject({ [field]: to });
+    expect(publicRow(once, "id1")).toMatchObject({ [field]: to });
   });
 
   it("cleans to something that cleaning again doesn't change", () => {

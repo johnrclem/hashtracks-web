@@ -81,7 +81,11 @@ function asSnapshot(label: string, corpus: CorpusRow[], results: CorpusResult[])
 /** The stored results against what the code makes of the corpus now. */
 export function compareWithStored(): { identical: boolean; report: string } {
   const corpus = readCorpus();
-  const before = asSnapshot("stored results", corpus, readResults());
+  const stored = readResults();
+  const ids = new Set(corpus.map((row) => row.id));
+  const strays = stored.filter(({ id }) => !ids.has(id)).map(({ id }) => id);
+  if (strays.length > 0) throw new Error(`Stored results without a corpus row: ${strays.join(", ")}`);
+  const before = asSnapshot("stored results", corpus, stored);
   const after = asSnapshot("this code", corpus, corpus.map(processRow));
   const diff = diffSnapshots(before, after);
   return { identical: diff.identical, report: formatReport(before, after, diff, 3) };
@@ -98,8 +102,10 @@ const PAGE_LINK = "https://example.org/link";
 
 const STREET_WORDS = new Set(
   ("St Street Str Ave Av Avenue Rd Road Dr Drive Ln Lane Ct Court Blvd Boulevard Way Pl Place Pkwy Parkway Hwy Highway Cir Circle " +
-    "Ter Terrace Close Crescent Cres Loop Sq Square Pike Canyon Grove Gardens Alley").split(" "),
+    "Ter Terrace Close Crescent Cres Loop Sq Square Pike Canyon Grove Gardens Alley Wy Trl Plaza Row Mews").split(" "),
 );
+/** "Musterstraße 12-14": the number comes last. */
+const STREET_THEN_NUMBER_RE = /(\p{L}(?:stra(?:ß|ss)e|str\.|allee|weg|platz|laan|straat|gade|plein) )\d{1,4}(?:[-/]\d{1,4})?[a-z]?(?![\p{L}\d])/giu;
 const DIRECTIONS = new Set(["N", "S", "E", "W", "NE", "NW", "SE", "SW", "North", "South", "East", "West"]);
 /** What makes the number beside it a time, a distance or a date, and no address. */
 const UNITS = new Set("am pm k km kms mi mile miles kilometer kilometers kilometre kilometres min mins minute minutes h hr hrs hour hours".split(" "));
@@ -110,27 +116,40 @@ const MONTHS = new Set(
 const plain = (word: string): string => word.replaceAll(".", "").toLowerCase();
 const isUnitOrMonth = (word: string): boolean => UNITS.has(plain(word)) || MONTHS.has(plain(word));
 
-const NUMBER_RE = /(?<![\p{L}\d#$€£.:-])\d{1,5}(?:-\d{1,5})?[A-JL-Z]?(?=,? [\p{Lu}\d])/gu;
-const NEXT_WORDS_RE = /^,? ([\p{L}\d.'’-]+(?: [\p{L}\d.'’-]+){0,4})/u;
+const NUMBER_RE = /(?<![\p{L}\d#$€£.:-])\d{1,5}(?:-\d{1,5})?[A-JL-Z]?(?=,? {1,3}[\p{L}\d])/gu;
+const NEXT_WORDS_RE = /^,? {1,3}([\p{L}\d.'’-]+(?: {1,3}[\p{L}\d.'’-]+){0,4})/u;
 const FIRST_WORD_RE = /^(?:\p{Lu}|\d{1,3}(?:st|nd|rd|th)\b)/u;
+
+/** "13 example st": the street type comes right after one word, or "7 down the road" would be one too. */
+const LOWERCASE_STREET_RE = /^\p{L}+ (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|ct|pl)\b/iu;
 
 /** "13 Example St" and "1234 SE 15th" get 100 for a number; "5 Mile Loop" and "December 5 North Park" keep theirs. */
 function withoutHouseNumber(number: string, offset: number, text: string): string {
   const next = NEXT_WORDS_RE.exec(text.slice(offset + number.length))?.[1] ?? "";
   const previous = text.slice(0, offset).trimEnd().split(/\s/).at(-1) ?? "";
-  const words = next.split(" ").map((word) => word.replace(/\.$/, ""));
-  if (words.length < 2 || !FIRST_WORD_RE.test(next) || isUnitOrMonth(words[0])) return number;
+  const words = next.split(/ +/).map((word) => word.replace(/\.$/, ""));
+  if (words.length < 2 || isUnitOrMonth(words[0])) return number;
   if (MONTHS.has(plain(previous)) || /[$€£]$/.test(previous)) return number;
+  if (!FIRST_WORD_RE.test(next)) return LOWERCASE_STREET_RE.test(next) ? "100" : number;
   return DIRECTIONS.has(words[0]) || words.slice(1).some((word) => STREET_WORDS.has(word)) ? "100" : number;
 }
 
-/** In a venue or address field, any number before a word counts as one. */
-const VENUE_NUMBER_RE = /(?<![\p{L}\d#.:-])\d{1,5}(?:-\d{1,5})?[A-Z]?(?=,? (\p{L}+))/gu;
+/** In a venue or address field, any number before a word or "21st St", or last after a word, counts as one. */
+const VENUE_NUMBER_RE = /(?<![\p{L}\d#.:-])\d{1,5}(?:-\d{1,5})?[A-Z]?(?=,? {1,3}(\p{L}+|\d{1,3}(?:st|nd|rd|th)\b))/gu;
+const VENUE_LAST_NUMBER_RE = /(\p{L}{3,}[.)]?) {1,3}\d{1,4}(?:[-/]\d{1,4})?[a-zA-Z]?(?=$|[,;\n(])/gu;
+/** "NY 14223", "Singapore 409051", "10405 Berlin", "K1A 0B1", "3511 AB Utrecht". */
+const US_ZIP_RE = /\b([A-Z]{2}\.?,? {1,3})\d{5}(?:-\d{4})?\b/g;
+const ZIP_BEFORE_TOWN_RE = /(?<![\d#$€£.:-])\d{5}(?= {1,3}\p{Lu}\p{Ll})/gu;
+const SINGAPORE_RE = /\b(S(?:ingapore)? ?\(?)\d{6}\b/gi;
+const CANADA_RE = /\b([A-Z]\d[A-Z]) ?\d[A-Z]\d\b/g;
+const DUTCH_RE = /\b\d{4} ?(?!AM|PM)[A-Z]{2}(?=,? \p{Lu}\p{Ll})/gu;
 /** The letters the second half never has keep "MH3 7PM" and "OH3 5KM" out. */
 const UK_POSTCODE_RE = /\b([A-Z]{1,2}\d[A-Z\d]?) ?\d[ABD-HJLNP-UW-Z]{2}\b/g;
 /** Pins written as text: "40.7812345,-73.9612345", 40°46'52.4"N. A trail of 3.1069 miles is none. */
 const DECIMAL_RE = /(?<![\d.])-?\d{1,3}\.\d{4,}/g;
 const DISTANCE_RE = /^ ?(?:mi|km|k\b)/;
+/** "37 12 01 N", with spaces only. */
+const SPACED_DEGREES_RE = /\b\d{1,3} \d{1,2} \d{1,2}(?:\.\d+)? ?(?=[NSEW]\b)/g;
 const DEGREES_RE = /(?<![\d.])\d{1,3}° ?\d[\d'’′".”″ ]*/g;
 /** Stands for a link while the text around it is cleaned; no source uses this private character. */
 const MARK = "\uE000";
@@ -142,8 +161,8 @@ function standIn(link: string): string {
 }
 
 /**
- * Text without what leads to somebody's door or page: links, house numbers, the exact half of UK
- * postcodes and coordinates become stand-ins of the same shape. Cleaning it twice changes nothing.
+ * Text without what leads to somebody's door or page: links, house numbers, exact postcodes
+ * and coordinates become stand-ins of the same shape. Cleaning it twice changes nothing.
  */
 function cleanText(text: string, isVenue: boolean): string {
   const links: string[] = [];
@@ -151,10 +170,19 @@ function cleanText(text: string, isVenue: boolean): string {
     .replaceAll(URL_RE, (link) => `${MARK}${links.push(standIn(link)) - 1}${MARK}`)
     .replaceAll(DEGREES_RE, "40°")
     .replaceAll(DECIMAL_RE, (pin, offset: number, all: string) => (DISTANCE_RE.test(all.slice(offset + pin.length)) ? pin : "40.8"))
-    .replaceAll(UK_POSTCODE_RE, "$1 1AA");
+    .replaceAll(SPACED_DEGREES_RE, "40 40 40 ")
+    .replaceAll(UK_POSTCODE_RE, "$1 1AA")
+    .replaceAll(CANADA_RE, "$1 1A1")
+    .replaceAll(DUTCH_RE, "1000 AA")
+    .replaceAll(SINGAPORE_RE, (_, place: string) => `${place}100001`)
+    .replaceAll(US_ZIP_RE, (_, state: string) => `${state}10001`)
+    .replaceAll(ZIP_BEFORE_TOWN_RE, "10001");
+  const withoutStreets = withoutPlaces.replaceAll(STREET_THEN_NUMBER_RE, (_, street: string) => `${street}100`);
   const cleaned = isVenue
-    ? withoutPlaces.replaceAll(VENUE_NUMBER_RE, (number, next: string) => (isUnitOrMonth(next) ? number : "100"))
-    : withoutPlaces.replaceAll(NUMBER_RE, withoutHouseNumber);
+    ? withoutStreets
+        .replaceAll(VENUE_NUMBER_RE, (number, next: string) => (number === "10001" || isUnitOrMonth(next) ? number : "100"))
+        .replaceAll(VENUE_LAST_NUMBER_RE, (all, word: string) => (isUnitOrMonth(word) ? all : `${word} 100`))
+    : withoutStreets.replaceAll(NUMBER_RE, withoutHouseNumber);
   return cleaned.replaceAll(/\uE000(\d+)\uE000/g, (_, index: string) => links[Number(index)]);
 }
 
@@ -221,6 +249,12 @@ const UNSAFE: readonly [reason: string, pattern: RegExp][] = [
 
 /** Why a row must not be published, or null. Also run over the committed corpus in CI. */
 export function unsafeReason(row: RawEventData): string | null {
+  // The stored result is public too, and the pipeline decodes text on the way ("Flounder&#39;s house").
+  const { changed } = processRow({ id: "", type: "", source: "", row });
+  return reasonFor(row) ?? reasonFor({ ...row, ...changed });
+}
+
+function reasonFor(row: RawEventData): string | null {
   if (row.kennelTags.some((tag) => CHILDRENS_KENNELS.has(tag))) return "children's hash";
   for (const [name, value] of Object.entries(row)) {
     if (cleanValue(name, value) !== value) return "not cleaned";
