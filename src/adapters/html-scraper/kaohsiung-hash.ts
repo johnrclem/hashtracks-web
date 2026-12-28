@@ -265,8 +265,9 @@ const HARES_LABEL_RE = /^your hares:?$/i;
 
 // The "and" of "A, B, and C" belongs to the list, not to C. Block text is
 // whitespace-collapsed, so single spaces are enough. A list with no comma
-// ("A and B") is left as the source wrote it.
-const LIST_CONJUNCTION_RE = /, ?(?:and|&) /gi;
+// ("A and B") is left as the source wrote it. Case-sensitive, so a name that
+// opens with a capital "And" survives.
+const LIST_CONJUNCTION_RE = /, ?(?:and|&) /g;
 
 /** Hares from a names-only block (labelled or `<h1>`). */
 function parseHaresBlock(text: string): string | undefined {

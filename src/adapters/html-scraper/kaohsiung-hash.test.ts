@@ -429,5 +429,6 @@ describe("parseKaohsiungHashPage — Oxford-comma hare list (#4077)", () => {
   it("keeps names that merely start with those letters, and a two-name list", () => {
     expect(hares("Lights Out, Andy Capp")).toBe("Andy Capp, Lights Out");
     expect(hares("Why Hold Out? and Happy Hour")).toBe("Why Hold Out? and Happy Hour");
+    expect(hares("Lights Out, And Then Some")).toBe("And Then Some, Lights Out");
   });
 });
