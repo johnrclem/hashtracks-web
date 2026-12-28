@@ -192,7 +192,7 @@ const UPCOMING_RUN_IDS = [
  * How many runs a source posted for the next 28 days, and the share with each detail filled. Counts
  * whole UTC days from today on, so the hour of the run doesn't decide whether today's runs count.
  * Unlike the "real run" rows (O7) it keeps hidden kennels' runs and the days of a series: 11 of 771
- * runs on 28 Dec, and the plan's baselines and targets were read this way.
+ * runs on 28 Dec, and the plan's targets were set this way. A venue still open ("TBD") counts as filled.
  */
 export async function upcomingRunMeasures(): Promise<Values> {
   return guarded(UPCOMING_RUN_IDS, async () => {
@@ -432,13 +432,13 @@ function asLowerBound(v: MeasureValue, cut: string): MeasureValue {
 /** A percentage measure shown with its fraction, or "not available" with `empty` when there's no denominator. */
 function share(n: number, of: number, empty: string): MeasureValue {
   if (!of) return na(empty);
-  const pct = Math.round((n / of) * 100);
+  const pct = round1((n / of) * 100);
   return { value: pct, display: `${pct}% (${n}/${of})` };
 }
 
 /**
- * R1: open defects labelled `upcoming` (they list a run dated today or later when filed), and the
- * age of the oldest. Until some defect has carried the label the age is "not available": 0 would
+ * R1: open defects labelled `upcoming`, and the age of the oldest since it was filed. An older issue
+ * gets the label when its fault is found again on a run still to come, so it can be old at once. Until some defect has carried the label the age is "not available": 0 would
  * meet its target before anything was measured.
  */
 async function upcomingDefects(github: OpsGithub, open: GhIssue[], now: Date): Promise<Values> {
@@ -456,7 +456,7 @@ async function ageOfOldest(github: OpsGithub, oldest: GhIssue | undefined, now: 
   }
   const ever = await github.listIssues({ labels: `${LANE_LABELS.defect},${UPCOMING_LABEL}`, state: "all", limit: 1 });
   if (ever.length) return { value: 0, display: "none open" };
-  return na(`no defect has carried the ${UPCOMING_LABEL} label yet; those filed before 28 Dec don't have it`);
+  return na(`no defect has carried the ${UPCOMING_LABEL} label yet (it is set on findings promoted since 28 Dec)`);
 }
 
 export async function githubMeasures(github: OpsGithub | null, now: Date): Promise<Values> {

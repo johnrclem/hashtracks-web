@@ -103,23 +103,27 @@ Never write to prod for any of this: reads only, with
 Write the review in the session, short:
 
 1. **Headline:** objectives on track, behind, and missed, in one line each.
-2. **Each miss** (status `missed`): its value against the target, the cause you found (cite the PR,
+2. **Targets not judged:** the count under "Misses". Fill in what section 2 covers, then judge it; "no
+   misses" says nothing about these.
+3. **Each miss** (status `missed`): its value against the target, the cause you found (cite the PR,
    issue, scrape log or digest), and whether the plan's workstream for it is still the right one.
-3. **Met rows that won't make a later checkpoint** at this week's pace. Every target has a value at
+4. **Met rows that won't make a later checkpoint** at this week's pace. Every target has a value at
    every checkpoint: until its first dated target a measure must be no worse than its baseline, and
    between two dated targets the earlier one holds. So "met" at CP5 or CP7 can mean only "no worse".
-4. **Dated checks:** pass, fail, or what you read by hand.
-5. **Upcoming runs** (R1, the main goal): how venue, hares, start time, run number and cost moved
+5. **Dated checks:** pass, fail, or what you read by hand.
+6. **Upcoming runs** (R1, the main goal): how venue, hares, start time, run number and cost moved
    for posted runs in the next 28 days, and the oldest open defect labelled `upcoming`. Name any over
-   7 days old and say what holds it. The label goes on findings filed since 28 Dec 2026, so an older
-   defect on an upcoming run isn't in that count.
-6. **Findings without an issue of their own** (R1): the note on "Labelled details left in the
+   7 days old and say what holds it. The label is set only when a
+   finding is promoted (since 28 Dec 2026): an older defect on an upcoming run lacks it until the
+   audits find it again, and then shows its full age at once. Check when the label was added before
+   calling it late.
+7. **Findings without an issue of their own** (R1): the note on "Labelled details left in the
    description" names the largest sources. Compare it with last week's issue and look into any source
    whose number jumped: a reader may have broken. If a `profile-list` issue is open, say how many
-   kennels wait on it. Read the open pattern issues together with the kennels added this week: a
+   kennels wait on it. Read the open pattern issues together with the kennels that got evidence this week: a
    pattern issue is one open defect however many kennels it holds, so the open-defect count can fall
    while faults rise.
-7. **Re-prioritisation:** what to cut, reorder or add, within the PR caps and three sessions at
+8. **Re-prioritisation:** what to cut, reorder or add, within the PR caps and three sessions at
    once. Never propose raising a cap; propose cutting from the bottom of the
    priority order instead. If a target is wrong (not the work), say so and propose the new target
    as a change to `src/lib/scorecard/config.ts`.

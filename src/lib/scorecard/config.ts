@@ -83,12 +83,12 @@ const TRACKED = always(tracked);
 
 export const MEASURES: readonly Measure[] = [
   // R1 Upcoming runs are right. Fill rates are of posted runs dated today to 27 days out.
-  { id: "r1_upcoming_venue_filled", objective: "R1", label: "Posted runs in the next 28 days with a venue", baseline: "42% of 730 on 28 Dec (44% with that day's runs)", unit: "%", targets: steps(atLeast, [42, 45, 45, 55]) },
-  { id: "r1_upcoming_hares_filled", objective: "R1", label: "Posted runs in the next 28 days with hares", baseline: "62% on 28 Dec (64% with that day's runs)", unit: "%", targets: steps(atLeast, [62, 65, 65, 72]) },
+  { id: "r1_upcoming_venue_filled", objective: "R1", label: "Posted runs in the next 28 days with a venue", baseline: "44% on 28 Dec (42% without that day's runs)", unit: "%", targets: steps(atLeast, [44, 45, 45, 55]) },
+  { id: "r1_upcoming_hares_filled", objective: "R1", label: "Posted runs in the next 28 days with hares", baseline: "64% on 28 Dec (62% without that day's runs)", unit: "%", targets: steps(atLeast, [64, 65, 65, 72]) },
   { id: "r1_upcoming_time_filled", objective: "R1", label: "Posted runs in the next 28 days with a start time", baseline: "90% on 28 Dec", unit: "%", targets: TRACKED },
   { id: "r1_upcoming_number_filled", objective: "R1", label: "Posted runs in the next 28 days with a run number", baseline: "81% on 28 Dec", unit: "%", targets: TRACKED },
   { id: "r1_upcoming_cost_filled", objective: "R1", label: "Posted runs in the next 28 days with a cost", baseline: "20% on 28 Dec", unit: "%", targets: TRACKED },
-  { id: "r1_upcoming_posted_runs", objective: "R1", label: "Posted runs in the next 28 days", baseline: "730 on 28 Dec", targets: TRACKED },
+  { id: "r1_upcoming_posted_runs", objective: "R1", label: "Posted runs in the next 28 days", baseline: "771 on 28 Dec (730 without that day's runs)", targets: TRACKED },
   { id: "r1_upcoming_defects_oldest_d", objective: "R1", label: "Oldest open lane:defect labelled upcoming, days since filed", baseline: "not measured (label new on 28 Dec)", unit: "days", targets: always(atMost(7)) },
   { id: "r1_upcoming_defects_open", objective: "R1", label: "Open lane:defect labelled upcoming", baseline: "not measured (label new on 28 Dec)", targets: TRACKED },
   { id: "o3_open_defects", objective: "R1", label: "Open lane:defect", baseline: "134 at CP4; 265 on 27 Dec", targets: TRACKED },
@@ -101,8 +101,9 @@ export const MEASURES: readonly Measure[] = [
   { id: "r1_details_left_in_text", objective: "R1", label: "Labelled details left in the description with the field empty, runs from the last 28 days on", baseline: "315 on 28 Dec", targets: steps(atMost, [315, 250, 250, 60]) },
   { id: "r1_profile_list_kennels", objective: "R1", label: "Kennels waiting on the open profile list", baseline: "0 (starts now)", targets: TRACKED },
   // Findings that share an issue, so the counts above don't show them (`audit-pattern-list.ts`).
+  // No target until grouping is on and the open defects are re-sorted: that gives the baseline.
   { id: "r1_pattern_issues_open", objective: "R1", label: "Open pattern issues (one fault across kennels)", baseline: "0 (starts now)", targets: TRACKED },
-  { id: "r1_pattern_kennels_week", objective: "R1", label: "Kennels added to pattern issues, 7 days", baseline: "0 (starts now)", targets: TRACKED },
+  { id: "r1_pattern_kennels_week", objective: "R1", label: "Kennels with evidence added to a pattern issue, 7 days", baseline: "0 (starts now)", targets: TRACKED },
   // R2 The loop keeps up
   { id: "o11_autonomous_closes_week", objective: "R2", label: "lane:defect closed by the loop (agent bot, or a merged audit-fix/ PR), 7 days", baseline: "14 at CP4", targets: steps(atLeast, [14, 20, 20, 30]) },
   { id: "o11_autonomous_close_share", objective: "R2", label: "The loop's share of lane:defect closes, 7 days", baseline: "8% at CP4", unit: "%", targets: TRACKED },
@@ -187,7 +188,7 @@ export const DATED_CHECKS: readonly DatedCheck[] = [
     id: "deep_dive_cadence",
     checkpoint: "CP6",
     title: "Deep-dive cadence (5 a day)",
-    manual: "Are open defects falling with the bundles running? If not, put the cadence to the owner again. Don't raise a cap.",
+    manual: "Are the upcoming-run rows improving, and are pattern issues closing faster than kennels are added to them? If not, put the cadence to the owner again. Don't raise a cap.",
   },
   {
     id: "dark_kennel_recheck",

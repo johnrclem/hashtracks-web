@@ -71,6 +71,7 @@ describe("repeatFindingMeasures", () => {
   const patternQuery = () => query.mock.calls.find(([strings]) => (strings as TemplateStringsArray).join("").includes("FILED"));
 
   it("counts open pattern issues, and the week's kennels on taken ones too", async () => {
+    vi.stubEnv("AUDIT_PATTERN_FILING", "on");
     answerPatterns(5);
     const body = "One fault\n<!-- audit-pattern: ICAL_FEED/hares-not-read -->";
     const v = await repeatFindingMeasures(
@@ -81,15 +82,17 @@ describe("repeatFindingMeasures", () => {
       }),
       NOW,
     );
+    vi.unstubAllEnvs();
     expect(v.r1_pattern_issues_open).toEqual({ value: 1 });
     expect(v.r1_pattern_kennels_week).toEqual({ value: 5 });
     expect(patternQuery()?.slice(1)).toEqual([[4300, 4301], new Date("2027-01-04T08:30:00Z")]);
   });
 
-  it("is 0, without a query, when no pattern issue was touched", async () => {
+  it("is 0, without a query, when no pattern issue was touched, and says grouping is off", async () => {
     answerPatterns(5);
     const v = await repeatFindingMeasures(githubWith({}), NOW);
     expect(v).toMatchObject({ r1_pattern_issues_open: { value: 0 }, r1_pattern_kennels_week: { value: 0 } });
+    expect(v.r1_pattern_issues_open.note).toMatch(/^grouping is off/);
     expect(patternQuery()).toBeUndefined();
   });
 });

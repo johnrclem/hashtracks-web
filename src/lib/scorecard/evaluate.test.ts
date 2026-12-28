@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CHECKPOINTS, MEASURES, type Measure, type Target, type Values } from "./config";
-import { checkpointFor, evaluate, misses, renderMarkdown, renderText, scorecardTitle, type Scorecard } from "./evaluate";
+import { checkpointFor, evaluate, misses, notJudged, renderMarkdown, renderText, scorecardTitle, type Scorecard } from "./evaluate";
 
 const row = (rows: ReturnType<typeof evaluate>, id: string) => rows.find((r) => r.id === id);
 
@@ -20,8 +20,8 @@ describe("checkpointFor", () => {
 describe("the January round's targets (owner, 27 and 28 Dec 2026)", () => {
   /** CP6 (18 Jan) and CP8 (1 Feb) are the plans' dated targets; CP5 holds the baseline and CP7 holds CP6's. */
   it.each([
-    ["r1_upcoming_venue_filled", "≥42%", "≥45%", "≥45%", "≥55%"],
-    ["r1_upcoming_hares_filled", "≥62%", "≥65%", "≥65%", "≥72%"],
+    ["r1_upcoming_venue_filled", "≥44%", "≥45%", "≥45%", "≥55%"],
+    ["r1_upcoming_hares_filled", "≥64%", "≥65%", "≥65%", "≥72%"],
     ["r1_upcoming_defects_oldest_d", "≤7 days", "≤7 days", "≤7 days", "≤7 days"],
     ["o3_defects_closed_week", "≥34", "≥120", "≥120", "≥120"],
     ["o3_defects_opened_week", "≤156", "≤100", "≤100", "≤100"],
@@ -69,7 +69,7 @@ describe("evaluate", () => {
 
   it("judges a value against each checkpoint's own target", () => {
     const venue: Values = { r1_upcoming_venue_filled: { value: 44 } };
-    expect(row(evaluate(venue, "CP5", null), "r1_upcoming_venue_filled")).toMatchObject({ status: "met", target: "≥42%" });
+    expect(row(evaluate(venue, "CP5", null), "r1_upcoming_venue_filled")).toMatchObject({ status: "met", target: "≥44%" });
     expect(row(evaluate(venue, "CP6", null), "r1_upcoming_venue_filled")).toMatchObject({ status: "missed", target: "≥45%" });
     expect(row(evaluate(values, "CP5", null), "o6_failing_sources")).toMatchObject({ status: "missed", target: "≤6" });
     expect(row(evaluate(values, "CP6", null), "o9_coverage_additions_week")).toMatchObject({ status: "met" });
@@ -138,6 +138,10 @@ describe("rendering", () => {
     expect(misses(card).map((r) => r.id)).toEqual(["o6_scrape_success_7d"]);
     const md = renderMarkdown(card);
     expect(md).toContain("## Misses (1)");
+    // 22 judged rows, 2 with a value: the rest are named, so "no misses" can't pass for "all measured".
+    expect(notJudged(card)).toHaveLength(20);
+    expect(md).toContain("**Targets not judged (20):**");
+    expect(renderText(card, null)).toContain("Targets not judged: 20.");
     expect(md).toContain("| R3 | Failing enabled sources | 16 at CP4; 4 on 27 Dec | **3** | ≤6 | ✅ met |");
     expect(md).toContain("❌ **Google reads the sitemap**: no: never read");
     // Too few rows is its own mark: neither a fail nor a manual check.

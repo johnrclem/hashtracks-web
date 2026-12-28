@@ -7,6 +7,7 @@ import { COUNTED_DETAILS, postgresPattern } from "@/lib/counted-details";
 import { prisma } from "@/lib/db";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import type { OpsGithub } from "@/lib/ops-github";
+import { isPatternFilingOn } from "@/pipeline/audit-pattern-list";
 
 import type { Values } from "./config";
 import { DAY_MS, DEFECT_READ_LIMIT, guarded, issuesOnly, lowerBoundIfCut, unavailable } from "./measures";
@@ -106,9 +107,10 @@ async function patternIssues(github: OpsGithub, now: Date): Promise<Values> {
         SELECT count(DISTINCT ("issueNumber", "kennelCode")) AS n FROM "AuditFindingDraft"
         WHERE "issueNumber" = ANY(${numbers}) AND status = 'FILED' AND "promotedAt" >= ${since}`
     : [];
+  const shadow = isPatternFilingOn() ? {} : { note: "grouping is off (AUDIT_PATTERN_FILING): each finding still gets its own issue" };
   return {
-    r1_pattern_issues_open: { value: issuesOnly(open).length },
-    r1_pattern_kennels_week: lowerBoundIfCut(touched, { value: Number(rows[0]?.n ?? 0) }),
+    r1_pattern_issues_open: { value: issuesOnly(open).length, ...shadow },
+    r1_pattern_kennels_week: lowerBoundIfCut(touched, { value: Number(rows[0]?.n ?? 0), ...shadow }),
   };
 }
 

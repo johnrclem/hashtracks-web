@@ -168,9 +168,15 @@ export function misses(card: Scorecard): ScoreRow[] {
   return card.rows.filter((r) => r.status === "missed");
 }
 
+/** Rows with a target that this run couldn't judge: no value, or too partial a read. */
+export function notJudged(card: Scorecard): ScoreRow[] {
+  return card.rows.filter((r) => r.status === "unjudged" || (r.status === "n/a" && r.target !== "tracked" && r.target !== "—"));
+}
+
 export function renderMarkdown(card: Scorecard): string {
   const rows = card.rows.map(tableRow);
   const missed = misses(card);
+  const open = notJudged(card);
   const unavailable = card.rows.filter((r) => r.status === "n/a");
   const checks = card.datedChecks.map(
     (c) => `- ${CHECK_MARK[c.status]} **${c.title}**: ${c.detail}`,
@@ -181,6 +187,7 @@ export function renderMarkdown(card: Scorecard): string {
     "",
     `## Misses (${missed.length})`,
     missed.length ? missed.map(missLine).join("\n") : "None.",
+    ...(open.length ? [`\n**Targets not judged (${open.length}):** ${open.map((r) => r.label).join("; ")}.`] : []),
     "",
     "## Scorecard",
     "",
@@ -200,11 +207,13 @@ export function renderMarkdown(card: Scorecard): string {
 
 export function renderText(card: Scorecard, issueUrl: string | null): string {
   const missed = misses(card);
+  const open = notJudged(card);
   const lines = card.rows.map((r) => `${r.objective}  ${r.label}: ${r.shown} (target ${r.target}) ${r.status}`);
   return [
     scorecardTitle(card),
     "",
     missed.length ? `Misses (${missed.length}):\n` + missed.map(missLine).join("\n") : "No misses.",
+    ...(open.length ? [`Targets not judged: ${open.length}.`] : []),
     "",
     ...lines,
     "",

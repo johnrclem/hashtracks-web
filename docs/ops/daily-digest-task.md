@@ -195,7 +195,7 @@ needed) with these sections, each a few lines or a short table:
 4. **PRs and issues.**
 5. **Sentry.**
 6. **Scorecard:** the latest stored values (from `scorecard`), one line per objective (R1–R7 and the guards, G) with
-   any measure whose `status` is `missed`, and the date it ran. For R1 always give venue and hares filled
+   any measure whose `status` is `missed` (or `not yet`, in a run stored before January 2027), and the date it ran. For R1 always give venue and hares filled
    on upcoming runs (`r1_upcoming_venue_filled`, `r1_upcoming_hares_filled`).
 7. **Trends vs yesterday.**
 

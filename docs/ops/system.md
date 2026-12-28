@@ -480,7 +480,7 @@ the weekly scorecard, whose targets at each checkpoint are in `src/lib/scorecard
 | Oldest open defect labelled `upcoming` | 7 days or less | 7 days or less |
 | Labelled details left in the description | 250 or fewer | 60 or fewer |
 | `owner-approved` labels a week | 15 or fewer | 8 or fewer |
-| Open pattern issues; kennels added to them in 7 days | tracked | tracked |
+| Open pattern issues; kennels with evidence added to one in 7 days | tracked, until a baseline exists | tracked |
 | Open `lane:defect` issues | tracked | tracked |
 
 The open-defect count has no target: the audits are still on their first pass over the kennels, and a
@@ -492,7 +492,6 @@ The digest reports these; the targets say when to add repair capacity.
 |---|---|
 | Finding to filed issue, median | under 90 minutes |
 | Defect filed to fixed, median | 3 days or less |
-| Open audit issues | flat or falling week over week |
 | Open issues older than 30 days | none without a decision question |
 | Alerts per week | 40 or fewer |
 | Owner review latency | under 24 hours |

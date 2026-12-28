@@ -95,7 +95,7 @@ describe("githubMeasures", () => {
 
     const v = await githubMeasures(github, NOW);
     expect(v.o3_defects_closed_week).toMatchObject({ value: 2, note: "3 closed in all" });
-    expect(v.o3_not_planned_share).toMatchObject({ value: 33, display: "33% (1/3)" });
+    expect(v.o3_not_planned_share).toMatchObject({ value: 33.3, display: "33.3% (1/3)" });
     expect(v.o3_defects_opened_week.value).toBe(1);
     expect(v.o3_open_defects.value).toBe(2);
     expect(v.o4_waiting_prs).toEqual({ value: 2, display: "2 (#2974, #3150)" });
@@ -437,8 +437,8 @@ describe("upcomingRunMeasures (R1)", () => {
     answer({ runs: 730, hares: 453, venue: 307, time: 657, cost: 146, number: 591 });
     expect(await upcomingRunMeasures()).toEqual({
       r1_upcoming_posted_runs: { value: 730 },
-      r1_upcoming_hares_filled: { value: 62, display: "62% (453/730)" },
-      r1_upcoming_venue_filled: { value: 42, display: "42% (307/730)" },
+      r1_upcoming_hares_filled: { value: 62.1, display: "62.1% (453/730)" },
+      r1_upcoming_venue_filled: { value: 42.1, display: "42.1% (307/730)" },
       r1_upcoming_time_filled: { value: 90, display: "90% (657/730)" },
       r1_upcoming_cost_filled: { value: 20, display: "20% (146/730)" },
       r1_upcoming_number_filled: { value: 81, display: "81% (591/730)" },
