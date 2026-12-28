@@ -5,59 +5,59 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- 1. The four schedule sources (4 rows)
+-- 1. The four schedule sources: Ipoh, Kluang, KK, Kuching (4 rows). NULL text: the kennel has a Facebook page.
 UPDATE "Source" s
 SET url = v.new_url,
-    config = jsonb_set(s.config, '{defaultDescription}',
-      to_jsonb(replace(s.config->>'defaultDescription', 'Check the malaysiahash.com directory for contact details.', v.text))),
+    config = jsonb_set(s.config, '{defaultDescription}', to_jsonb(replace(
+      s.config->>'defaultDescription',
+      'Check the malaysiahash.com directory for contact details.',
+      COALESCE(v.text, 'Check the kennel''s Facebook page for trail details.')))),
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
-  ('ipoh-h3', 'https://www.malaysiahash.com/#ipoh',
-   'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3', 'Check the kennel''s Facebook page for trail details.'),
-  ('kluang-h3', 'https://www.malaysiahash.com/#kluang',
+  ('https://www.malaysiahash.com/#ipoh',
+   'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3', NULL),
+  ('https://www.malaysiahash.com/#kluang',
    'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3', 'The kennel has a private Facebook group.'),
-  ('kk-h3', 'https://www.malaysiahash.com/index.php?r=chapters&state=Sabah',
+  ('https://www.malaysiahash.com/index.php?r=chapters&state=Sabah',
    'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kota+Kinabalu+H3', 'The schedule comes from the Genealogy of the Hash directory.'),
-  ('kuching-h3', 'https://www.malaysiahash.com/index.php?r=chapters&state=Sarawak',
-   'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kuching+H3', 'Check the kennel''s Facebook page for trail details.')
-) AS v(code, old_url, new_url, text)
-WHERE s.type = 'STATIC_SCHEDULE' AND s.config->>'kennelTag' = v.code AND s.url = v.old_url;
+  ('https://www.malaysiahash.com/index.php?r=chapters&state=Sarawak',
+   'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kuching+H3', NULL)
+) AS v(old_url, new_url, text)
+WHERE s.url = v.old_url;
 
--- 2. Their events, and the text of older Butterworth ones, whose link is already fixed (228 + 61 rows)
+-- 2. Their events: the link and text of the source, as a scrape writes them (228 rows, 57 per kennel).
+-- Each of these kennels has one schedule source, and every one of these events had its old text.
 UPDATE "Event" e
-SET "sourceUrl" = CASE WHEN e."sourceUrl" LIKE 'https://www.malaysiahash.com/%' THEN v.new_url ELSE e."sourceUrl" END,
-    description = replace(e.description, 'Check the malaysiahash.com directory for contact details.', v.text),
+SET "sourceUrl" = s.url,
+    description = s.config->>'defaultDescription',
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM "Kennel" k
-JOIN (VALUES
-  ('ipoh-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3', 'Check the kennel''s Facebook page for trail details.'),
-  ('kluang-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3', 'The kennel has a private Facebook group.'),
-  ('kk-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kota+Kinabalu+H3', 'The schedule comes from the Genealogy of the Hash directory.'),
-  ('kuching-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kuching+H3', 'Check the kennel''s Facebook page for trail details.'),
-  ('butterworth-h3', 'https://www.facebook.com/butterworth.hashhouseharriers', 'Check the kennel''s Facebook page for trail details.')
-) AS v(code, new_url, text) ON v.code = k."kennelCode"
-WHERE k.id = e."kennelId"
-  AND (e."sourceUrl" LIKE 'https://www.malaysiahash.com/%' OR e.description LIKE '%malaysiahash.com directory%');
+JOIN "Source" s ON s.type = 'STATIC_SCHEDULE' AND s.config->>'kennelTag' = k."kennelCode"
+WHERE k.id = e."kennelId" AND e."sourceUrl" LIKE 'https://www.malaysiahash.com/%';
 
--- 3. What the schedule rules cite, replaced ones included (6 rows)
-UPDATE "ScheduleRule" r
-SET "sourceReference" = v.new_url, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+-- 3. Older Butterworth events, whose link is already fixed (61 rows). Some are from its Saturday schedule,
+-- so only the last sentence changes.
+UPDATE "Event" e
+SET description = replace(e.description, 'Check the malaysiahash.com directory for contact details.',
+      'Check the kennel''s Facebook page for trail details.'),
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM "Kennel" k
-JOIN (VALUES
-  ('ipoh-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3'),
-  ('kluang-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3'),
-  ('kk-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kota+Kinabalu+H3'),
-  ('kuching-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kuching+H3'),
-  ('butterworth-h3', 'https://www.facebook.com/butterworth.hashhouseharriers')
-) AS v(code, new_url) ON v.code = k."kennelCode"
+WHERE k.id = e."kennelId" AND k."kennelCode" = 'butterworth-h3'
+  AND strpos(e.description, 'malaysiahash.com directory') > 0;
+
+-- 4. What the five kennels' schedule rules cite, replaced ones included (6 rows)
+UPDATE "ScheduleRule" r
+SET "sourceReference" = s.url, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM "Kennel" k
+JOIN "Source" s ON s.type = 'STATIC_SCHEDULE' AND s.config->>'kennelTag' = k."kennelCode"
 WHERE k.id = r."kennelId" AND r."sourceReference" LIKE 'https://www.malaysiahash.com/%';
 
--- 4. Two kennel profiles: Ipoh's text, Kluang's logo, and the Facebook links the event text now names (2 rows)
+-- 5. Two kennel profiles: Ipoh's text, Kluang's logo, and the Facebook links the event text now names (2 rows)
 UPDATE "Kennel"
 SET description = replace(description, 'the malaysiahash.com directory is the most up-to-date public listing.', 'the kennel''s Facebook page has its news.'),
     "facebookUrl" = COALESCE("facebookUrl", 'https://www.facebook.com/profile.php?id=61579346970540'),
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'ipoh-h3' AND description LIKE '%malaysiahash.com directory%';
+WHERE "kennelCode" = 'ipoh-h3' AND strpos(description, 'malaysiahash.com directory') > 0;
 
 UPDATE "Kennel"
 SET "logoUrl" = 'https://genealogy.gotothehash.net/logos/17.jpg',
