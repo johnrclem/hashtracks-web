@@ -28,7 +28,7 @@ import type { CancelledRun, RawEventData } from "../types";
 import { isCalledOff, toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
-import { extractHashRunNumber, hasPlaceholderRunNumber, compilePatterns } from "../utils";
+import { extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, compilePatterns } from "../utils";
 import { extractHares } from "../hare-extraction";
 import { parseDecimalCoordPair } from "@/lib/geo";
 import {
@@ -121,7 +121,21 @@ export interface ParseFacebookOptions {
    * runNumber. Omit for sources without the issue — titles are then unchanged.
    */
   titleStripPatterns?: string[];
+  /**
+   * Per-source run-number regexes (capture group 1, case-insensitive) for a Page
+   * that numbers its runs without a `#` (#4078: Memphis H3's "Boxing Day Hash!
+   * (MH3 Trail 1404)"). Read from the raw event name, and only when it has no
+   * `#NNN`. Same setting as Meetup's. Omit and nothing changes.
+   */
+  titleRunNumberPatterns?: string[];
 }
+
+/** The per-source patterns `projectBag` applies to an event name, compiled once per scrape. */
+interface TitlePatterns {
+  strip: RegExp[];
+  runNumber: RegExp[];
+}
+const NO_TITLE_PATTERNS: TitlePatterns = { strip: [], runNumber: [] };
 
 /** Resolves a parsed event title to its kennelTag(s). */
 type KennelTagResolver = (title: string) => string[];
@@ -225,10 +239,10 @@ export function parseFacebookHostedEventsWithStats(
   // non-configured sources keep byte-identical titles. Case-insensitive only
   // (no `m`/`g`) — same flags the GOOGLE_CALENDAR adapter uses, so `^`/`$`
   // anchor the whole title, not individual lines of a multi-line FB name.
-  const titleStripRes =
-    options.titleStripPatterns && options.titleStripPatterns.length > 0
-      ? compilePatterns(options.titleStripPatterns, "i")
-      : [];
+  const titlePatterns: TitlePatterns = {
+    strip: options.titleStripPatterns?.length ? compilePatterns(options.titleStripPatterns, "i") : [],
+    runNumber: options.titleRunNumberPatterns?.length ? compilePatterns(options.titleRunNumberPatterns, "i") : [],
+  };
 
   // Collect both halves of each event by id across all JSON islands.
   const byId = new Map<string, EventBag>();
@@ -242,12 +256,12 @@ export function parseFacebookHostedEventsWithStats(
   const cancelledRuns: CancelledRun[] = [];
   const filtered = emptyFilteredCounts();
   for (const bag of byId.values()) {
-    const outcome = projectBag(bag, resolveKennelTags, tz, titleStripRes);
+    const outcome = projectBag(bag, resolveKennelTags, tz, titlePatterns);
     if (outcome.kind === "event") {
       events.push(outcome.event);
     } else {
       filtered[outcome.reason] += 1;
-      cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titleStripRes));
+      cancelledRuns.push(...readCancelledBag(bag, resolveKennelTags, tz, titlePatterns));
     }
   }
   return { events, filtered, cancelledRuns };
@@ -565,10 +579,10 @@ function readCancelledBag(
   bag: EventBag,
   resolveKennelTags: KennelTagResolver,
   timezone: string,
-  titleStripRes: RegExp[] = [],
+  titlePatterns: TitlePatterns = NO_TITLE_PATTERNS,
 ): CancelledRun[] {
   if (bag.rich?.is_canceled !== true) return [];
-  const on = projectBag({ ...bag, rich: { ...bag.rich, is_canceled: false } }, resolveKennelTags, timezone, titleStripRes);
+  const on = projectBag({ ...bag, rich: { ...bag.rich, is_canceled: false } }, resolveKennelTags, timezone, titlePatterns);
   return on.kind === "event" ? [toCancelledRun(on.event, { ownPage: true })] : [];
 }
 
@@ -601,7 +615,7 @@ function projectBag(
   bag: EventBag,
   resolveKennelTags: KennelTagResolver,
   timezone: string,
-  titleStripRes: RegExp[] = [],
+  titlePatterns: TitlePatterns = NO_TITLE_PATTERNS,
 ): BagOutcome {
   if (!bag.time || !bag.rich) return { kind: "rejected", reason: "missing-half" };
   if (bag.rich.is_canceled === true) return { kind: "rejected", reason: "cancelled" };
@@ -622,7 +636,7 @@ function projectBag(
   // to the raw title if a pattern empties it — stripping only improves, never
   // drops. No-op when the source sets no `titleStripPatterns`.
   let stripped = rawTitle;
-  for (const re of titleStripRes) stripped = stripped.replace(re, "").trim();
+  for (const re of titlePatterns.strip) stripped = stripped.replace(re, "").trim();
   const displayTitle = stripped || rawTitle;
 
   // Admin-notice filter (#1500): titles like "Moving to a new website" are
@@ -631,7 +645,8 @@ function projectBag(
   if (isAdminNoticeTitle(displayTitle)) return { kind: "rejected", reason: "admin-notice" };
 
   const location = bag.rich.event_place?.contextual_name?.trim() || undefined;
-  const parsedRunNumber = extractHashRunNumber(rawTitle);
+  const parsedRunNumber = extractHashRunNumber(rawTitle)
+    ?? extractNumberFromPatterns(rawTitle, titlePatterns.runNumber);
   const placeholderRun = parsedRunNumber === undefined && hasPlaceholderRunNumber(rawTitle);
 
   // Placeholder-event filter (#1497): single-word titles like "Test" with

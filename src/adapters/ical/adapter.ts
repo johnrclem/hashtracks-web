@@ -4,6 +4,7 @@ import { hasAnyErrors } from "../types";
 import { toCancelledRun } from "../cancelled-run";
 import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, stripHtmlTags, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, isVenueUndecided, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
 import { stripTrailingCtas } from "../title-cta";
+import { onAfterFromPatterns } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields, type SFH3PageCache } from "../html-scraper/sfh3-detail-enrichment";
@@ -22,6 +23,7 @@ export interface ICalSourceConfig {
   runNumberPatterns?: string[];        // regex strings to extract run numbers from descriptions
   locationPatterns?: string[];         // regex strings to extract location from descriptions (overrides default LOCATION_PATTERNS)
   costPatterns?: string[];             // regex strings to extract cost from descriptions (e.g. wordpress-hash-event-api "Hash Cash: 5€")
+  onAfterPatterns?: string[];          // #3953 Stockholm: regexes (case-insensitive, ^ at each line) whose capture is the on-after venue ("On-Inn: Fyrishov"); see on-after-text.ts. Not with enrichSFH3Details.
   trailTypePatterns?: string[];        // #3884 Jacksonville: regexes (case-insensitive, ^ at each line) whose capture is the trail type ("EXPECTATIONS: A to A")
   htmlDescription?: boolean;           // #3808 Reading: read X-ALT-DESC, which keeps the line breaks Localendar flattens to spaces in DESCRIPTION
   titleHarePattern?: string;           // regex to extract hare names from SUMMARY when description has none
@@ -763,6 +765,21 @@ function trailTypeFrom(description: string, patterns: RegExp[]): { trailType?: s
   return {};
 }
 
+/**
+ * `prelube` / `onAfter` for a row. An SFH3 row carries both, string or `null`. Otherwise
+ * `onAfter` is there only when one of the source's `onAfterPatterns` matches the full
+ * DESCRIPTION (read before the 2000-character cap).
+ */
+function onAfterFields(
+  sfh3After: { prelube: string | null; onAfter: string | null } | undefined,
+  description: string | undefined,
+  patterns: RegExp[] | undefined,
+): Pick<RawEventData, "prelube" | "onAfter"> {
+  if (sfh3After) return { prelube: sfh3After.prelube, onAfter: sfh3After.onAfter };
+  const onAfter = description ? onAfterFromPatterns(description, patterns) : undefined;
+  return onAfter === undefined ? {} : { onAfter };
+}
+
 /** Build a RawEventData from a VEvent. Returns null if the event should be skipped. */
 function buildRawEventFromVEvent(
   vevent: VEvent,
@@ -775,6 +792,7 @@ function buildRawEventFromVEvent(
   compiledLocationOmit?: RegExp[],
   compiledDescriptionStrip?: RegExp[],
   compiledTrailTypePatterns?: RegExp[],
+  compiledOnAfterPatterns?: RegExp[],
 ): RawEventData | null {
   const summary = paramValue(vevent.summary);
   if (!summary) return null;
@@ -1029,7 +1047,7 @@ function buildRawEventFromVEvent(
     ...(compiledTrailTypePatterns && description ? trailTypeFrom(description, compiledTrailTypePatterns) : {}),
     sourceUrl,
     endDate,
-    ...(sfh3After ? { prelube: sfh3After.prelube, onAfter: sfh3After.onAfter } : {}),
+    ...onAfterFields(sfh3After, description, compiledOnAfterPatterns),
   };
 }
 
@@ -1202,6 +1220,9 @@ export class ICalAdapter implements SourceAdapter {
       ? compilePatterns(config.descriptionStripPatterns, "i")
       : undefined;
 
+    const compiledOnAfterPatterns = config?.onAfterPatterns?.length
+      ? compilePatterns(config.onAfterPatterns, "im")
+      : undefined;
     const compiledTrailTypePatterns = config?.trailTypePatterns?.length
       ? compilePatterns(config.trailTypePatterns, "im")
       : undefined;
@@ -1249,7 +1270,7 @@ export class ICalAdapter implements SourceAdapter {
           continue;
         }
 
-        const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip, compiledTrailTypePatterns);
+        const event = buildRawEventFromVEvent(vevent, config, compiledHarePatterns, compiledRunNumberPatterns, compiledTitleHarePattern, compiledLocationPatterns, compiledCostPatterns, compiledLocationOmit, compiledDescriptionStrip, compiledTrailTypePatterns, compiledOnAfterPatterns);
         if (!event) continue;
         if (vevent.status === "CANCELLED") {
           // Not a repeating entry: node-ical can leave one cancelled occurrence's

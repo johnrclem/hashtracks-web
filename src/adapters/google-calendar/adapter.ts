@@ -9,7 +9,7 @@ import { localDateTimeInZone } from "@/lib/timezone";
 import { extractHares, PHONE_TRAILING_RE, cleanAndFilterHares, stripLeadingHareLabel } from "../hare-extraction";
 import { extractTemplateFields } from "./template-fields";
 import { extractTrailProse } from "./trail-prose";
-import { namedOnAfterVenue } from "../on-after-text";
+import { onAfterFromPatterns } from "../on-after-text";
 import { isCancellationNotice } from "../cancelled-run";
 import { labelledTitleFromDescription } from "../labelled-title";
 import { stripTrailingCtas } from "../title-cta";
@@ -1269,18 +1269,6 @@ function firstCapture(text: string, patterns: RegExp[] | undefined): string | un
     if (value && !isPlaceholder(value)) return value;
   }
   return undefined;
-}
-
-/** The venue `onAfterPatterns` find; null when a pattern matches but the venue is still open ("TBD"). */
-function onAfterFromPatterns(text: string, patterns: RegExp[] | undefined): string | null | undefined {
-  let onAfter: string | null | undefined;
-  for (const re of patterns ?? []) {
-    const match = re.exec(text);
-    if (!match) continue;
-    onAfter = namedOnAfterVenue(match[1]);
-    if (onAfter) break;
-  }
-  return onAfter;
 }
 
 const HASH_CASH_IS_RE = /\bhash cash (?:is|will be)[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?!\d|\.\d|[ \t]?(?:[-–]|to)[ \t]?\$?\d|\/\()/i;
