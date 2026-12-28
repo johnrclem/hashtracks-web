@@ -7,6 +7,7 @@ import {
   fetchHTMLPage,
   formatAmPmTime,
   stripClickHereForMap,
+  trimEdgeChars,
 } from "../utils";
 import { inferYearClosestToPublish } from "../year-inference";
 import { findClockTime } from "../clock-time";
@@ -105,7 +106,7 @@ function parseStartTimeFromDate(dateField: string): string | undefined {
 
 const DATE_LABEL_RE = /Date\s*:/i;
 const HEADING_SEPARATOR_RE = /\s[-–—]\s/;
-const HEADING_EDGE_RE = /^[-–—:@\s]+|[-–—:@\s]+$/g;
+const HEADING_EDGE_CHARS = "-–—:@ \t\n\u00a0";
 const TRAILING_START_RE = /\bstart$/i;
 /** Longest heading still read as a run name; anything longer is pasted prose. */
 const RUN_NAME_MAX_LENGTH = 100;
@@ -136,14 +137,16 @@ function parseRunName(afterRunNumber: string): string | undefined {
  * ("High Noon Run"), so it goes only when nothing else is left ("Noon start").
  */
 function nameWithoutClock(part: string): string {
-  const whole = part.replace(HEADING_EDGE_RE, "");
+  const whole = trimEdgeChars(part, HEADING_EDGE_CHARS);
   const clock = findClockTime(part);
   if (!clock) return /^start$/i.test(whole) ? "" : whole;
-  const rest = `${part.slice(0, clock.start)} ${part.slice(clock.end)}`
-    .replaceAll(/\s+/g, " ")
-    .trim()
-    .replace(TRAILING_START_RE, "")
-    .replace(HEADING_EDGE_RE, "");
+  const rest = trimEdgeChars(
+    `${part.slice(0, clock.start)} ${part.slice(clock.end)}`
+      .replaceAll(/\s+/g, " ")
+      .trim()
+      .replace(TRAILING_START_RE, ""),
+    HEADING_EDGE_CHARS,
+  );
   const inDigits = /\d/.test(part.slice(clock.start, clock.end));
   return rest && !inDigits ? whole : rest;
 }

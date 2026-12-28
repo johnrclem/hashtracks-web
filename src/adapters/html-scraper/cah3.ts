@@ -379,6 +379,42 @@ export function buildCah3HarelineEvents(
   return events;
 }
 
+/**
+ * Fetch the upcoming runs. This page is the one that must work: a hareline that
+ * parses to nothing is reported in `errors`, so reconcile doesn't read it as "no runs".
+ */
+async function fetchCah3Hareline(
+  baseUrl: string,
+  errors: string[],
+  errorDetails: ErrorDetails,
+): Promise<{ hareline: Cah3Hareline; structureHash?: string }> {
+  const page = await fetchHTMLPage(`${baseUrl}/hareline/`);
+  if (!page.ok) {
+    errors.push(...page.result.errors.map((e) => `CAH3 hareline: ${e}`));
+    if (page.result.errorDetails?.fetch) errorDetails.fetch = page.result.errorDetails.fetch;
+    return { hareline: { tableFound: false, rows: [], undatedRows: [] } };
+  }
+
+  const hareline = parseCah3Hareline(page.$);
+  if (hareline.rows.length === 0) {
+    errors.push(
+      hareline.tableFound
+        ? `CAH3 hareline: none of the ${hareline.undatedRows.length} row(s) has a date in the upcoming window`
+        : "CAH3 hareline: no Run / Date table found on the page",
+    );
+  }
+  if (hareline.undatedRows.length > 0) {
+    errorDetails.parse = hareline.undatedRows.map((rawText, row) => ({
+      row,
+      section: "hareline",
+      field: "date",
+      error: "Date is unreadable or does not fall on the expected weekday in the upcoming window",
+      rawText,
+    }));
+  }
+  return { hareline, structureHash: page.structureHash };
+}
+
 export class Cah3Adapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -386,37 +422,12 @@ export class Cah3Adapter implements SourceAdapter {
     source: Source,
     options?: { days?: number },
   ): Promise<ScrapeResult> {
-    const baseUrl = (source.url || "https://cah3.net").replace(/\/+$/, "");
+    let baseUrl = source.url || "https://cah3.net";
+    while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
 
-    // The upcoming runs. This page is the one that must work: a hareline that
-    // parses to nothing is reported, so reconcile doesn't read it as "no runs".
-    const harelineUrl = `${baseUrl}/hareline/`;
-    const harelinePage = await fetchHTMLPage(harelineUrl);
-    let hareline: Cah3Hareline = { tableFound: false, rows: [], undatedRows: [] };
-    if (harelinePage.ok) {
-      hareline = parseCah3Hareline(harelinePage.$);
-      if (hareline.rows.length === 0) {
-        errors.push(
-          hareline.tableFound
-            ? `CAH3 hareline: none of the ${hareline.undatedRows.length} row(s) has a date in the upcoming window`
-            : "CAH3 hareline: no Run / Date table found on the page",
-        );
-      }
-    } else {
-      errors.push(...harelinePage.result.errors.map((e) => `CAH3 hareline: ${e}`));
-      if (harelinePage.result.errorDetails?.fetch) errorDetails.fetch = harelinePage.result.errorDetails.fetch;
-    }
-    if (hareline.undatedRows.length > 0) {
-      errorDetails.parse = hareline.undatedRows.map((rawText, row) => ({
-        row,
-        section: "hareline",
-        field: "date",
-        error: "Date is unreadable or does not fall on the expected weekday in the upcoming window",
-        rawText,
-      }));
-    }
+    const { hareline, structureHash } = await fetchCah3Hareline(baseUrl, errors, errorDetails);
 
     // The next run's details. Without them the hareline rows still stand.
     const nextRunPage = await fetchHTMLPage(`${baseUrl}/runs-news/`);
@@ -458,7 +469,7 @@ export class Cah3Adapter implements SourceAdapter {
         events,
         errors,
         errorDetails: hasAnyErrors(errorDetails) ? errorDetails : undefined,
-        structureHash: harelinePage.ok ? harelinePage.structureHash : undefined,
+        structureHash,
         diagnosticContext: {
           fetchMethod: "html+wordpress-api",
           harelineRows: hareline.rows.length,

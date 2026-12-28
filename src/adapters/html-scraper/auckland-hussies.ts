@@ -276,7 +276,7 @@ const JOIN_NOTICE_RE = /^join\s+(?:the\s+)?(?:men|women|girls|guys|boys)\b/i;
 const RUN_WITH_PREFIX_RE = /^run\s+with\s+the\s+(?:men|women|girls|guys|boys)\s*[-\u2013\u2014]\s*/i;
 const RUN_NAME_RE = /\brun$/i;
 const HARE_DASH_RE = / [-\u2013\u2014] /;
-const NOT_A_HARE_RE = /^back\s+with\b|\bhash\s+house\b/i;
+const NOT_A_HARE_RE = /(?:^back\s+with|\bhash\s+house)\b/i;
 
 /** True for a street address: a numbered street with a known street word. */
 function looksLikeAddress(text: string | undefined): boolean {
@@ -484,9 +484,7 @@ export class AucklandHussiesAdapter implements SourceAdapter {
     let rowsConsidered = 0;
     let noticeRowsSkipped = 0;
     let prevDate: string | undefined;
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows.at(i);
-      if (!row) continue;
+    for (const [i, row] of rows.entries()) {
       const cells = readRowCells($, row);
       const parsedCells = parseRunRowFromCells(cells);
       if (!parsedCells) continue;
