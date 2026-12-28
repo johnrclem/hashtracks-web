@@ -7406,7 +7406,7 @@ export const SOURCES = [
         startTime: "18:00",
         defaultTitle: "Kluang H3 Weekly Run",
         defaultLocation: "Kluang, Johor, Malaysia",
-        defaultDescription: "Weekly Wednesday evening trail. Founded 23 Feb 1967, one of Malaysia's oldest hash kennels. Check the kennel's Facebook group for trail details.",
+        defaultDescription: "Weekly Wednesday evening trail. Founded 23 Feb 1967, one of Malaysia's oldest hash kennels. The kennel has a private Facebook group.",
       },
       kennelCodes: ["kluang-h3"],
     },

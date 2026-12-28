@@ -15,7 +15,7 @@ FROM (VALUES
   ('ipoh-h3', 'https://www.malaysiahash.com/#ipoh',
    'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3', 'Check the kennel''s Facebook page for trail details.'),
   ('kluang-h3', 'https://www.malaysiahash.com/#kluang',
-   'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3', 'Check the kennel''s Facebook group for trail details.'),
+   'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3', 'The kennel has a private Facebook group.'),
   ('kk-h3', 'https://www.malaysiahash.com/index.php?r=chapters&state=Sabah',
    'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kota+Kinabalu+H3', 'The schedule comes from the Genealogy of the Hash directory.'),
   ('kuching-h3', 'https://www.malaysiahash.com/index.php?r=chapters&state=Sarawak',
@@ -31,7 +31,7 @@ SET "sourceUrl" = CASE WHEN e."sourceUrl" LIKE 'https://www.malaysiahash.com/%' 
 FROM "Kennel" k
 JOIN (VALUES
   ('ipoh-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Ipoh+H3', 'Check the kennel''s Facebook page for trail details.'),
-  ('kluang-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3', 'Check the kennel''s Facebook group for trail details.'),
+  ('kluang-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kluang+H3', 'The kennel has a private Facebook group.'),
   ('kk-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kota+Kinabalu+H3', 'The schedule comes from the Genealogy of the Hash directory.'),
   ('kuching-h3', 'https://genealogy.gotothehash.net/index.php?r=chapters/tree&target=Kuching+H3', 'Check the kennel''s Facebook page for trail details.'),
   ('butterworth-h3', 'https://www.facebook.com/butterworth.hashhouseharriers', 'Check the kennel''s Facebook page for trail details.')
