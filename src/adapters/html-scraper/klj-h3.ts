@@ -92,8 +92,8 @@ function nextAdminLevel(current: number, level: number, text: string): number {
  * The post's lines, headings marked, without its sign-in sections and their subheadings. A
  * "Directions" subheading in one is kept, but not the subheadings after it.
  */
-function writeUpLinesFromHtml(bodyHtml: string): string[] {
-  const marked = bodyHtml.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
+function writeUpLines(post: string): string[] {
+  const marked = post.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
   const lines: string[] = [];
   /** Level of the sign-in heading we are under, 0 outside one. */
   let adminLevel = 0;
@@ -120,10 +120,10 @@ function writeUpLinesFromHtml(bodyHtml: string): string[] {
  *
  * Exported for unit testing.
  */
-export function parseKljWriteUp(bodyHtml: string): string | undefined {
+export function parseKljWriteUp(post: string): string | undefined {
   const out: string[] = [];
   let directionsPending = false;
-  for (const line of writeUpLinesFromHtml(bodyHtml)) {
+  for (const line of writeUpLines(post)) {
     if (line.startsWith(HEADING_MARK)) {
       directionsPending = DIRECTIONS_HEADING_RE.test(line.slice(HEADING_MARK.length));
       continue;
