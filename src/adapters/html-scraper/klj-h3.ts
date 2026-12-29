@@ -57,15 +57,15 @@ function splitRunSiteHedge(raw: string | undefined): { venue?: string; hedge?: s
 
 /** Marks a heading line in the flattened post text. */
 const HEADING_MARK = "\uE000";
-const HEADING_LINE_RE = new RegExp(String.raw`^${HEADING_MARK}(\d)(.*)`); // nosemgrep: detect-non-literal-regexp — constant above
+const HEADING_LINE_RE = /^\uE000(\d)(.*)/;
 /** Sections about signing in and paying: they carry bank details and a personal address. */
 const ADMIN_HEADING_RE = /regist|member|payment|\bfees?\b/i;
 const DIRECTIONS_HEADING_RE = /^ ?directions\b/i;
 /** The labelled fields `parseKljBody` reads. */
 const FIELD_LINE_RES = [
   /^(?:run[- ]?site|travel time|date|registration) ?:/i,
-  /^(?:co[- ]?)?hares? ?:/i,
-  /^(?:run starts?(?: at)?|on[- ]?after) ?:/i,
+  /^(?:hares?|co[- ]?hares?) ?:/i,
+  /^(?:run starts?|run starts? at|on[- ]?after) ?:/i,
 ];
 const isFieldLine = (line: string) => FIELD_LINE_RES.some((re) => re.test(line));
 const PRIVATE_LINE_RES = [
@@ -92,7 +92,7 @@ function nextAdminLevel(current: number, level: number, text: string): number {
  * The post's lines, headings marked, without its sign-in sections and their subheadings. A
  * "Directions" subheading in one is kept, but not the subheadings after it.
  */
-function writeUpLines(bodyHtml: string): string[] {
+function writeUpLinesFromHtml(bodyHtml: string): string[] {
   const marked = bodyHtml.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
   const lines: string[] = [];
   /** Level of the sign-in heading we are under, 0 outside one. */
@@ -123,7 +123,7 @@ function writeUpLines(bodyHtml: string): string[] {
 export function parseKljWriteUp(bodyHtml: string): string | undefined {
   const out: string[] = [];
   let directionsPending = false;
-  for (const line of writeUpLines(bodyHtml)) {
+  for (const line of writeUpLinesFromHtml(bodyHtml)) {
     if (line.startsWith(HEADING_MARK)) {
       directionsPending = DIRECTIONS_HEADING_RE.test(line.slice(HEADING_MARK.length));
       continue;

@@ -94,10 +94,9 @@ export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
     text: $(el).text().replaceAll(/\s+/g, " ").trim(),
     isLink: $(el).find("a").length > 0,
   }));
-  const indexOf = (label: string) => headings.findIndex(({ text }) => text.toLowerCase().startsWith(`${label}:`));
   const field = (label: string) => {
-    const at = indexOf(label);
-    return at === -1 ? undefined : headings[at].text.slice(label.length + 1).trim();
+    const heading = headings.find(({ text }) => text.toLowerCase().startsWith(`${label}:`));
+    return heading?.text.slice(label.length + 1).trim();
   };
 
   const dateText = field("date");
@@ -105,7 +104,7 @@ export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
   if (!date) return null;
 
   const onInn = field("on inn");
-  const below = headings[indexOf("on inn") + 1];
+  const below = headings.at(headings.findIndex(({ text }) => text.toLowerCase().startsWith("on inn:")) + 1);
   const address = below && !below.isLink && isStreetLine(below.text) ? below.text : undefined;
   return {
     date,
@@ -130,7 +129,7 @@ const PANEL_RANGE_DAYS = 60;
  */
 export function applyNextRunPanel(events: RawEventData[], panel: NextRunPanel | null, today: string): void {
   if (!panel || Math.abs(Date.parse(panel.date) - Date.parse(today)) > PANEL_RANGE_DAYS * MS_PER_DAY) {
-    const next = events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
+    const next = events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date)).at(0);
     if (next) next.location = undefined;
     return;
   }
