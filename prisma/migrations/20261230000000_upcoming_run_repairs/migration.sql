@@ -13,6 +13,11 @@ SET config = jsonb_set(jsonb_set(config, '{columns,startTime}', '5'), '{columnHe
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmlfxsxij000y4jm9yaowmilm' AND NOT config->'columns' ? 'startTime' AND NOT config ? 'exportTabs';
 
+-- 1b. The 1 Jan run itself, in case no scrape lands before it. 11:00 in New York is 16:00 UTC. 1 row.
+UPDATE "Event"
+SET "startTime" = '11:00', "dateUtc" = '2027-01-01 16:00:00', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmw5057xo002h08jn46f1ww1d' AND "startTime" = '19:00' AND "dateUtc" = '2027-01-02 00:00:00';
+
 -- 2. Stockholm (#3952): read Cost and Comment from the run pages. 1 row.
 UPDATE "Source"
 SET config = config || '{"readRunPages": true}', "updatedAt" = NOW() AT TIME ZONE 'UTC'
