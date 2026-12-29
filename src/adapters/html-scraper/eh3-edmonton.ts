@@ -151,8 +151,8 @@ function splitMapLink(text: string): { place: string; rest: string } {
   };
 }
 
-/** "36 Ave & 38 St", "35Ave & 36 St", "105 Ave NW & 70 St NW": a crossing and nothing else. */
-const BARE_CROSSING_RE = /^\d{1,3}[A-Z]? ?(?:Ave|St)\w*\.?(?: [NS][EW])? (?:&|and) \d{1,3}[A-Z]? ?(?:Ave|St)\w*\.?(?: [NS][EW])?$/i;
+/** One side of "36 Ave & 38 St", "35Ave & 36 St" or "105 Ave NW & 70 St NW". */
+const NUMBERED_STREET_RE = /^\d{1,3}[A-Z]? ?(?:Ave|St)\w*\.?(?: [NS][EW])?$/i;
 
 /**
  * Address line for a crossing of two numbered streets. Every town around Edmonton has a
@@ -160,7 +160,9 @@ const BARE_CROSSING_RE = /^\d{1,3}[A-Z]? ?(?:Ave|St)\w*\.?(?: [NS][EW])? (?:&|an
  * more than the crossing is left alone: it may name its own town.
  */
 export function crossingStreet(location: string | undefined): string | undefined {
-  return location && BARE_CROSSING_RE.test(location) ? `${location}, Edmonton, AB` : undefined;
+  const streets = location?.split(/ (?:&|and) /i) ?? [];
+  const isCrossing = streets.length === 2 && streets.every((street) => NUMBERED_STREET_RE.test(street));
+  return isCrossing ? `${location}, Edmonton, AB` : undefined;
 }
 
 /** "On On:", "ONON:" (BASH/SNASH), "On-On:" (RASH), "ON IN:". */

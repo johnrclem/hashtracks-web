@@ -4,7 +4,7 @@ import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "..
 import { todayInTimezone } from "@/lib/timezone";
 import { findClockTime } from "../clock-time";
 import { namedOnAfterVenue } from "../on-after-text";
-import { applyDateWindow, chronoParseDate, decodeEntities, fetchHTMLPage, isPlaceholder, stripPlaceholder } from "../utils";
+import { applyDateWindow, chronoParseDate, decodeEntities, fetchHTMLPage, isPlaceholder, MS_PER_DAY, stripPlaceholder } from "../utils";
 
 /**
  * Sydney Larrikins (Sydney South Harbour HHH "Tuesday Beers") — sydney.larrikins.org
@@ -106,13 +106,18 @@ export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
 
   const onInn = field("on inn");
   const below = headings[indexOf("on inn") + 1];
-  const address = below && !below.isLink && /^\d|\d.*,|,.*\d/.test(below.text) ? below.text : undefined;
+  const address = below && !below.isLink && isStreetLine(below.text) ? below.text : undefined;
   return {
     date,
     startTime: findClockTime(field("time") ?? "")?.time,
     location: stripPlaceholder(field("start")),
     onAfter: onInn === undefined ? undefined : namedOnAfterVenue([onInn, address].filter(Boolean).join(", ")),
   };
+}
+
+/** "58B Oxford Street, …" or "Shop 2, 12 Foo St", not "Long Lunch 2027". */
+function isStreetLine(text: string): boolean {
+  return /^\d/.test(text) || (text.includes(",") && !text.includes(":") && /\d/.test(text));
 }
 
 /** A panel date further than this from today is a typo in the year, not the next run. */
@@ -124,7 +129,7 @@ const PANEL_RANGE_DAYS = 60;
  * the meeting point an earlier scrape took from the panel. Exported for unit testing.
  */
 export function applyNextRunPanel(events: RawEventData[], panel: NextRunPanel | null, today: string): void {
-  if (!panel || Math.abs(Date.parse(panel.date) - Date.parse(today)) > PANEL_RANGE_DAYS * 86_400_000) {
+  if (!panel || Math.abs(Date.parse(panel.date) - Date.parse(today)) > PANEL_RANGE_DAYS * MS_PER_DAY) {
     const next = events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
     if (next) next.location = undefined;
     return;

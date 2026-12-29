@@ -171,20 +171,20 @@ After 8.3km turn left.</p>`;
   });
 
   it.each([
-    "Transfer the money to our bank account", "Account name: A Society", "Maybank 5140 1234 5678", "Maybank 5140-12-345678", "Maybank 1234567",
+    "Transfer the money to our bank account", "Account name: A Society", "Maybank 5140 1234 5678", "Maybank 5140-12-345678", "Maybank 1234567", "Acc no. 1234567", "Tel: 772 81234", "Call 03.7728.1234",
     "Call Bob on 03-7728 1234", "WhatsApp 012-345 6789",
   ])("leaves out %j", (line) => {
     expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p><p>Bring a torch.</p>`).description).toBe("Bring a torch.");
   });
 
   it.each([
-    "Meet at the river bank car park", "On account of rain, bring boots", "Season 2025-2026 opener",
+    "Meet at the river bank car park", "On account of rain, bring boots", "Season 2025-2026 opener", "River bank 2 km",
   ])("keeps %j", (line) => {
     expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p>`).description).toBe(line);
   });
 
   it("keeps directions written under the registration heading", () => {
-    const html = "<p>Date: Sunday 10th January, 2027</p><h2>Registration</h2><p>Sign up.</p><h3>Directions</h3><p>Turn left.</p>";
+    const html = "<p>Date: Sunday 10th January, 2027</p><h2>Registration</h2><p>Sign up.</p><h3>Directions</h3><p>Turn left.</p><h3>How to pay</h3><p>See Ahmad.</p>";
     expect(parse(html).description).toBe("Directions:\nTurn left.");
   });
 
@@ -196,6 +196,6 @@ After 8.3km turn left.</p>`;
   it("drops an empty Directions section and leaves the pin alone", () => {
     const event = parse("<p>Run-site: TBD<br />Date: Sunday 10th January, 2027</p><h2>Directions</h2><p>TBD</p><p>On On!</p>");
     expect(event.description).toBe("On On!");
-    expect(event).not.toHaveProperty("latitude");
+    expect(event.latitude).toBeUndefined();
   });
 });

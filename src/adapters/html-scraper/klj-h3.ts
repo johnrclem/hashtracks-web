@@ -62,16 +62,43 @@ const HEADING_LINE_RE = new RegExp(String.raw`^${HEADING_MARK}(\d)(.*)`); // nos
 const ADMIN_HEADING_RE = /regist|member|payment|\bfees?\b/i;
 const FIELD_LINE_RE = /^(?:run[- ]?site|travel time|date|(?:co[- ]?)?hares?|registration|run starts?(?: at)?|on[- ]?after) ?:/i;
 const PRIVATE_LINE_RES = [
-  /\bbank (?:account|transfer|details)\b|\bbank ?:|\baccount (?:name|number|no)\b|\baccount ?:/i,
-  /bank[ :]+\d/i, // "Maybank 1234567"
+  /\bbank(?: account| transfer| details| ?:)/i,
+  /\bacc(?:ount)?(?: name| number| no\b| ?:)/i,
+  /bank[ :]+\d{5}/i, // "Maybank 1234567"
+  /\b(?:tel|call|phone|whatsapp)\b.*\d{3}/i,
   // A digit run that can be an account or a landline: "5140 1234 5678", "5140-12-345678", "03-7728 1234".
   // "2025-2026" is a season.
   /(?<![\d.])\d{8,}/,
   /\b(?!20\d\d[- ]20\d\d\b)\d{4,}[- ](?:\d\d[- ])?\d{4,}/,
-  /\b0\d{1,2}[- ]\d{3,}/,
+  /\b0\d{1,2}[-. ]\d{3,}/,
 ];
 /** Whether a line holds bank details or somebody's contact details. */
 const isPrivateLine = (line: string) => containsHarePii(line) || PRIVATE_LINE_RES.some((re) => re.test(line));
+
+/**
+ * The post's lines, headings marked, without its sign-in sections and their subheadings. A
+ * "Directions" subheading in one is kept, but not the subheadings after it.
+ */
+function writeUpLines(bodyHtml: string): string[] {
+  const marked = bodyHtml.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
+  const lines: string[] = [];
+  /** Level of the sign-in heading we are under, 0 outside one. */
+  let adminLevel = 0;
+  let hidden = false;
+  for (const raw of stripHtmlTags(marked, "\n").split("\n")) {
+    const line = raw.trim();
+    const heading = HEADING_LINE_RE.exec(line);
+    if (heading) {
+      const level = Number(heading[1]);
+      if (level <= adminLevel || !adminLevel) adminLevel = ADMIN_HEADING_RE.test(heading[2]) ? level : 0;
+      hidden = adminLevel > 0 && !/^ ?directions\b/i.test(heading[2]);
+      if (!hidden) lines.push(HEADING_MARK + heading[2]);
+    } else if (line && !hidden) {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
 
 /**
  * The post's own text: the write-up and the "Directions" section (#4254). Leaves out the
@@ -82,23 +109,14 @@ const isPrivateLine = (line: string) => containsHarePii(line) || PRIVATE_LINE_RE
  * Exported for unit testing.
  */
 export function parseKljWriteUp(bodyHtml: string): string | undefined {
-  const marked = bodyHtml.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
   const out: string[] = [];
   let directionsPending = false;
-  /** Level of the sign-in heading being skipped; its subheadings are part of it. */
-  let skippedLevel = 0;
-  for (const raw of stripHtmlTags(marked, "\n").split("\n")) {
-    const line = raw.trim();
-    const heading = HEADING_LINE_RE.exec(line);
-    if (heading) {
-      const level = Number(heading[1]);
-      directionsPending = /^ ?directions\b/i.test(heading[2]);
-      if (skippedLevel && level > skippedLevel && !directionsPending) continue;
-      skippedLevel = ADMIN_HEADING_RE.test(heading[2]) ? level : 0;
+  for (const line of writeUpLines(bodyHtml)) {
+    if (/^\u0001 ?directions\b/i.test(line)) {
+      directionsPending = true;
       continue;
     }
-    if (skippedLevel || !line) continue;
-    if (isPlaceholder(line)) {
+    if (line.startsWith(HEADING_MARK) || isPlaceholder(line)) {
       directionsPending = false; // "Directions / TBD": nothing under the heading yet
       continue;
     }
@@ -110,14 +128,8 @@ export function parseKljWriteUp(bodyHtml: string): string | undefined {
   return out.length > 0 ? out.join("\n") : undefined;
 }
 
-const COORDINATES_RE = /\bCoordinates: ?(-?\d{1,2}\.\d{3,}, ?-?\d{1,3}\.\d{3,})/i;
-
 /** The run-site pin the post states ("Coordinates: 3.016235, 101.875244"). */
-function parseKljCoordinates(bodyHtml: string): { latitude?: number; longitude?: number } {
-  const m = COORDINATES_RE.exec(stripHtmlTags(bodyHtml, "\n"));
-  const point = m && parseDecimalCoordPair(m[1]);
-  return point ? { latitude: point.lat, longitude: point.lng } : {};
-}
+const COORDINATES_RE = /\bCoordinates: ?(-?\d{1,2}\.\d{3,}, ?-?\d{1,3}\.\d{3,})/i;
 
 /**
  * Extract labeled fields from an HTML post body.
@@ -139,6 +151,8 @@ export function parseKljBody(bodyHtml: string): {
   coHares?: string;
   startTime?: string;
   registration?: string;
+  latitude?: number;
+  longitude?: number;
 } {
   const text = stripHtmlTags(bodyHtml, "\n");
   const labels =
@@ -180,6 +194,8 @@ export function parseKljBody(bodyHtml: string): {
     startTime = parse12HourTime(normalized);
   }
 
+  const pin = parseDecimalCoordPair(COORDINATES_RE.exec(text)?.[1] ?? "");
+
   return {
     date,
     runSite,
@@ -189,6 +205,8 @@ export function parseKljBody(bodyHtml: string): {
     coHares,
     startTime,
     registration,
+    latitude: pin?.lat,
+    longitude: pin?.lng,
   };
 }
 
@@ -342,7 +360,8 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
       hares: normalizeHaresField(mergedHares),
       location:
         body.runSite && !isPlaceholder(body.runSite) ? body.runSite : undefined,
-      ...parseKljCoordinates(post.content),
+      latitude: body.latitude,
+      longitude: body.longitude,
       startTime: body.startTime ?? DEFAULT_START_TIME,
       sourceUrl: post.url,
       description,

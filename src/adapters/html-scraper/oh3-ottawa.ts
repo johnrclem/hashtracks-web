@@ -28,8 +28,7 @@ const DEFAULT_START_TIME = "18:45";
 const KENNEL_TAG = "oh3-ca";
 
 /** The field labels of a block, for finding where the text before one ends. */
-const FIELD_LABELS = String.raw`(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?(?:\s*\d+)?)\s*:`;
-const FIELD_LABEL_RE = new RegExp(String.raw`\b${FIELD_LABELS}`, "i"); // nosemgrep: detect-non-literal-regexp — constant above
+const FIELD_LABEL_RE = /\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?(?:\s*\d+)?)\s*:/i;
 
 /**
  * Parse a detailed event block (text between <hr> tags).

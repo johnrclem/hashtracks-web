@@ -73,7 +73,12 @@ function itemLines($: CheerioAPI, li: unknown): string[] {
 /** "Xmas Jumper Run", "Memorial Hash": the name of the day, not a place. */
 const THEME_LINE_RE = / (?:run|hash)$/i;
 /** "Food and Beers after the run", "Meet at Swindon station for 11:20 train". */
-const NOTE_LINE_RE = /^(?:meet(?:ing)? (?:at|in|by|outside|\d)|food (?:and|&|at|after)|parking|park (?:at|in|on)|bring)|\bafter the run\b/i;
+const NOTE_LINE_RES = [
+  /^meet(?:ing)? (?:at|in|by|outside|\d)/i,
+  /^food (?:and|&|at|after)/i,
+  /^(?:park(?:ing)? (?:at|in|on|is|available)|bring)\b/i,
+  /\bafter the run\b/i,
+];
 
 /**
  * Sort the first cell's lines into venue, theme and note (#3580). The sheet uses
@@ -85,7 +90,7 @@ export function readVenueCell(
 ): Pick<RawEventData, "title" | "location" | "locationStreet" | "description"> {
   const [first, ...rest] = lines;
   const second = orUndefined(rest.join(" "));
-  const note = second && NOTE_LINE_RE.test(second) ? second : undefined;
+  const note = second && NOTE_LINE_RES.some((re) => re.test(second)) ? second : undefined;
   if (first && THEME_LINE_RE.test(first)) {
     const title = orUndefined(first);
     if (second && !note) return { title, location: second, locationStreet: address };
@@ -125,7 +130,7 @@ export function parseRunSheet($: CheerioAPI, kennelTag: string, sourceUrl: strin
       startTime: parseSheetTime(dateText),
       ...readVenueCell(venueLines, orUndefined(addressLines.join(", "))),
       locationUrl: mapHref,
-      hares: orUndefined(hareLines.join(" ") || undefined),
+      hares: orUndefined(hareLines.join(" ")),
       sourceUrl,
     });
   });

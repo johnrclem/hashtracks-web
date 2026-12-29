@@ -94,9 +94,11 @@ describe("larrikins next-run panel", () => {
     expect(parseNextRunPanel(cheerio.load(panelHtml().replace("6:30pm", time)))?.startTime).toBe(expected);
   });
 
-  it("does not take another heading for the on-after's address", () => {
-    const html = panelHtml().replace("58B Oxford Street, Bondi Junction", "Long Lunch 2027");
-    expect(parseNextRunPanel(cheerio.load(html))?.onAfter).toBe("The Mill");
+  it.each([
+    ["Long Lunch 2027", "The Mill"], ["Cost: $5, cash", "The Mill"], ["Shop 2, 12 Foo St", "The Mill, Shop 2, 12 Foo St"],
+  ])("with %j below the on-after gives %j", (below, expected) => {
+    const html = panelHtml().replace("58B Oxford Street, Bondi Junction", below);
+    expect(parseNextRunPanel(cheerio.load(html))?.onAfter).toBe(expected);
   });
 
   it("is null without a date", () => {

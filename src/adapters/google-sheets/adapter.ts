@@ -494,8 +494,8 @@ export function parseSheetStartTimeCell(raw: string | undefined): string | undef
   }
   // 12-hour "H:MM am/pm" or "Ham/pm"
   // At the start of the cell only: "22 (3 left at 5pm)" is a head count.
-  const leading = /^\d{1,2}(?:[.:]\d{2})? ?[ap]\.?m\b/i.exec(cleaned)?.[0];
-  return parse12HourTime(cleaned) ?? (leading && findClockTime(leading)?.time) ?? undefined;
+  const clock = findClockTime(cleaned);
+  return parse12HourTime(cleaned) ?? (clock?.start === 0 ? clock.time : undefined);
 }
 
 /**
