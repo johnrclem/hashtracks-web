@@ -1333,7 +1333,7 @@ export class ICalAdapter implements SourceAdapter {
 
     // Not added to `errors`: a page that fails only delays a price, and must not stop reconcile.
     if (config?.readRunPages) {
-      const enrichResult = await addRunPageCostAndComment(events, { now: new Date(fetchStart) });
+      const enrichResult = await addRunPageCostAndComment(events);
       enrichmentEnriched = enrichResult.enriched;
       enrichmentFailures = enrichResult.failures.length;
       if (enrichResult.failures.length > 0) {

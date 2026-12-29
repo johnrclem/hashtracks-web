@@ -61,8 +61,17 @@ const HEADING_LINE_RE = new RegExp(String.raw`^${HEADING_MARK}(\d)(.*)`); // nos
 /** Sections about signing in and paying: they carry bank details and a personal address. */
 const ADMIN_HEADING_RE = /regist|member|payment|\bfees?\b/i;
 const FIELD_LINE_RE = /^(?:run[- ]?site|travel time|date|(?:co[- ]?)?hares?|registration|run starts?(?: at)?|on[- ]?after) ?:/i;
-/** Bank details, and a digit run that can be an account or a landline ("5140 1234 5678", "03-7728 1234"). */
-const PAYMENT_LINE_RE = /(?<![\d.])\d{8,}|\b\d{4,}[- ]\d{4,}|\b0\d{1,2}[- ]\d{3,}|\bbank\b|\baccounts?\b/i;
+const PRIVATE_LINE_RES = [
+  /\bbank (?:account|transfer|details)\b|\bbank ?:|\baccount (?:name|number|no)\b|\baccount ?:/i,
+  /bank[ :]+\d/i, // "Maybank 1234567"
+  // A digit run that can be an account or a landline: "5140 1234 5678", "5140-12-345678", "03-7728 1234".
+  // "2025-2026" is a season.
+  /(?<![\d.])\d{8,}/,
+  /\b(?!20\d\d[- ]20\d\d\b)\d{4,}[- ](?:\d\d[- ])?\d{4,}/,
+  /\b0\d{1,2}[- ]\d{3,}/,
+];
+/** Whether a line holds bank details or somebody's contact details. */
+const isPrivateLine = (line: string) => containsHarePii(line) || PRIVATE_LINE_RES.some((re) => re.test(line));
 
 /**
  * The post's own text: the write-up and the "Directions" section (#4254). Leaves out the
@@ -83,9 +92,9 @@ export function parseKljWriteUp(bodyHtml: string): string | undefined {
     const heading = HEADING_LINE_RE.exec(line);
     if (heading) {
       const level = Number(heading[1]);
-      if (skippedLevel && level > skippedLevel) continue;
-      skippedLevel = ADMIN_HEADING_RE.test(heading[2]) ? level : 0;
       directionsPending = /^ ?directions\b/i.test(heading[2]);
+      if (skippedLevel && level > skippedLevel && !directionsPending) continue;
+      skippedLevel = ADMIN_HEADING_RE.test(heading[2]) ? level : 0;
       continue;
     }
     if (skippedLevel || !line) continue;
@@ -93,7 +102,7 @@ export function parseKljWriteUp(bodyHtml: string): string | undefined {
       directionsPending = false; // "Directions / TBD": nothing under the heading yet
       continue;
     }
-    if (FIELD_LINE_RE.test(line) || PAYMENT_LINE_RE.test(line) || containsHarePii(line)) continue;
+    if (FIELD_LINE_RE.test(line) || isPrivateLine(line)) continue;
     if (directionsPending) out.push("Directions:");
     directionsPending = false;
     out.push(line);

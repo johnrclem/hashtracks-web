@@ -46,7 +46,7 @@ const FIELD_LABEL_RE = new RegExp(String.raw`\b${FIELD_LABELS}`, "i"); // nosemg
  */
 export function parseDetailedBlock(block: string): RawEventData | null {
   // A note can sit behind another field ("Hash Cash: $5 Note: bring a lamp"): give it its own line.
-  const text = block.replaceAll(/[^\S\n]+(?=Notes?(?: ?\d+)? ?:)/gi, "\n");
+  const text = block.replaceAll(/ (?=(?:Note|NOTE)[sS]?(?: ?\d+)? ?:)/g, "\n");
   // Run number + optional title: "R*n # 2203   Just wait until they see & hear me!"
   // The * is a literal asterisk (self-censored "Run")
   const runMatch = /R\*n\s*#\s*(\d+)\s*(.*)/i.exec(text);
@@ -63,7 +63,8 @@ export function parseDetailedBlock(block: string): RawEventData | null {
   const whenMatch = /When:\s*(.+?)(?=\n|$)/i.exec(text);
   const haresMatch = /Hares?:\s*(.+?)(?=\n|$)/i.exec(text);
   const startMatch = /Start:\s*(.+?)(?=\n|$)/i.exec(text);
-  const onInMatch = /ON\s*IN:([^\n]*)/i.exec(text);
+  // The value can sit on the line below its label; the next field can't be it.
+  const onInMatch = /ON\s*IN:([^\n]*)(?:\n([^\n]*))?/i.exec(text);
   const hashCashMatch = /Hash\s*Cash:\s*(.+?)(?=\n|$)/i.exec(text);
   const mapMatch = /Map:\s*(https?:\/\/\S+)/i.exec(text);
 
@@ -87,7 +88,9 @@ export function parseDetailedBlock(block: string): RawEventData | null {
   const notes = parseNotes(text);
   if (notes) descParts.push(notes);
   // The ON IN venue is the on-after; a line that is more than a venue stays in the description.
-  const onInText = stripPlaceholder(onInMatch?.[1]);
+  const below = onInMatch?.[2] ?? "";
+  const nextLine = FIELD_LABEL_RE.test(below) || PLANNING_RE.test(below) ? "" : below;
+  const onInText = stripPlaceholder(onInMatch?.[1].trim() || nextLine);
   const onAfter = onInMatch ? namedOnAfterVenue(onInText) : undefined;
   if (onInText && onAfter === null) descParts.push(`ON IN: ${onInText}`);
   if (hashCashMatch) descParts.push(`Hash cash: ${hashCashMatch[1].trim()}`);

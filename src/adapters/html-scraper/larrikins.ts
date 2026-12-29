@@ -106,7 +106,7 @@ export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
 
   const onInn = field("on inn");
   const below = headings[indexOf("on inn") + 1];
-  const address = below && !below.isLink && /^\d/.test(below.text) ? below.text : undefined;
+  const address = below && !below.isLink && /^\d|\d.*,|,.*\d/.test(below.text) ? below.text : undefined;
   return {
     date,
     startTime: findClockTime(field("time") ?? "")?.time,
@@ -115,17 +115,16 @@ export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
   };
 }
 
-/** A panel date further back than this is a typo (last year's number), not last week's panel. */
-const STALE_PANEL_DAYS = 14;
+/** A panel date further than this from today is a typo in the year, not the next run. */
+const PANEL_RANGE_DAYS = 60;
 
 /**
  * Add the panel's details to the hareline row of the same date. When the panel couldn't be
- * read or its date is a typo, the next run's area ("East") is held back: it would overwrite the meeting point an
- * earlier scrape took from the panel. Exported for unit testing.
+ * read or its date is a typo, the next run's area ("East") is held back: it would overwrite
+ * the meeting point an earlier scrape took from the panel. Exported for unit testing.
  */
 export function applyNextRunPanel(events: RawEventData[], panel: NextRunPanel | null, today: string): void {
-  const oldest = new Date(Date.parse(`${today}T12:00:00Z`) - STALE_PANEL_DAYS * 86_400_000).toISOString().slice(0, 10);
-  if (!panel || panel.date < oldest) {
+  if (!panel || Math.abs(Date.parse(panel.date) - Date.parse(today)) > PANEL_RANGE_DAYS * 86_400_000) {
     const next = events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
     if (next) next.location = undefined;
     return;

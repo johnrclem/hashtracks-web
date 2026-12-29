@@ -124,6 +124,7 @@ describe("larrikins next-run panel", () => {
   it.each([
     ["the panel can't be read", null],
     ["the panel's date has the wrong year", { ...PANEL, date: "2026-01-05" }],
+    ["the panel's date is a year ahead", { ...PANEL, date: "2028-01-05" }],
   ])("holds back only the next run's area when %s", (_why, panel) => {
     const events = rows();
     applyNextRunPanel(events, panel, "2026-12-30");

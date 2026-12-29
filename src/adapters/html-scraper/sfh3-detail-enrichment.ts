@@ -451,29 +451,28 @@ const RUN_PAGE_URL_RE = /^https:\/\/[^/]+\/runs\/\d+$/;
 
 /**
  * The `readRunPages` source setting: add what only the run page has, its Cost and Comment, to
- * the upcoming rows of another club's MultiHash feed (#3952 Stockholm). The feed keeps every
- * other field, so none of SFH3's title, series or on-after rules apply.
+ * the rows of another club's MultiHash feed (#3952 Stockholm). The feed keeps every other
+ * field, so none of SFH3's title, series or on-after rules apply.
  *
- * A row whose page can't be read goes out without its description, so merge keeps the stored
- * one: the feed's text alone would overwrite a Comment added on an earlier scrape.
+ * Past runs the feed still lists are read too, and a row whose page isn't read goes out without
+ * its description so that merge keeps the stored one: the feed's text alone would overwrite a
+ * Comment added on an earlier scrape.
  */
 export async function addRunPageCostAndComment(
   events: RawEventData[],
-  options: { now: Date },
 ): Promise<{ enriched: number; failures: SFH3EnrichFailure[] }> {
-  const upcomingIso = new Date(options.now.getTime() - 86_400_000).toISOString().slice(0, 10);
-  const upcoming = events
-    .filter((e): e is EnrichableEvent => e.date >= upcomingIso && RUN_PAGE_URL_RE.test(e.sourceUrl ?? ""))
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, MAX_ENRICH_PER_SCRAPE);
+  const rows = events
+    .filter((e): e is EnrichableEvent => RUN_PAGE_URL_RE.test(e.sourceUrl ?? ""))
+    .sort((a, b) => b.date.localeCompare(a.date));
 
-  const { pages, failures } = await fetchSFH3RunPages(upcoming);
-  const unread = new Set(failures.map((f) => f.url));
-  for (const event of upcoming) if (unread.has(event.sourceUrl)) event.description = undefined;
+  const { pages, failures } = await fetchSFH3RunPages(rows.slice(0, MAX_ENRICH_PER_SCRAPE));
+  const read = new Set<RawEventData>(pages.map((p) => p.event));
+  for (const event of rows) if (!read.has(event)) event.description = undefined;
   for (const { event, detail } of pages) {
     // `null` clears a price the hares took off the page.
     event.cost = detail.cost ?? null;
-    if (detail.comment) event.description = [event.description, `Comment: ${detail.comment}`].filter(Boolean).join("\n\n");
+    const comment = detail.comment && `Comment: ${detail.comment}`;
+    event.description = [event.description, comment].filter(Boolean).join("\n\n") || null;
   }
   return { enriched: pages.length, failures };
 }

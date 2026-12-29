@@ -171,10 +171,21 @@ After 8.3km turn left.</p>`;
   });
 
   it.each([
-    "Transfer the money to our bank account", "Account name: A Society", "Maybank 5140 1234 5678",
+    "Transfer the money to our bank account", "Account name: A Society", "Maybank 5140 1234 5678", "Maybank 5140-12-345678", "Maybank 1234567",
     "Call Bob on 03-7728 1234", "WhatsApp 012-345 6789",
   ])("leaves out %j", (line) => {
     expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p><p>Bring a torch.</p>`).description).toBe("Bring a torch.");
+  });
+
+  it.each([
+    "Meet at the river bank car park", "On account of rain, bring boots", "Season 2025-2026 opener",
+  ])("keeps %j", (line) => {
+    expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p>`).description).toBe(line);
+  });
+
+  it("keeps directions written under the registration heading", () => {
+    const html = "<p>Date: Sunday 10th January, 2027</p><h2>Registration</h2><p>Sign up.</p><h3>Directions</h3><p>Turn left.</p>";
+    expect(parse(html).description).toBe("Directions:\nTurn left.");
   });
 
   it("reads a full-precision pin", () => {

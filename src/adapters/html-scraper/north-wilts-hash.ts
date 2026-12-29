@@ -73,7 +73,7 @@ function itemLines($: CheerioAPI, li: unknown): string[] {
 /** "Xmas Jumper Run", "Memorial Hash": the name of the day, not a place. */
 const THEME_LINE_RE = / (?:run|hash)$/i;
 /** "Food and Beers after the run", "Meet at Swindon station for 11:20 train". */
-const NOTE_LINE_RE = /^(?:meet(?:ing)? (?:at|in|by|outside)|food (?:and|&)|park(?:ing)? (?:at|in|on)|bring)\b|\bafter the run\b/i;
+const NOTE_LINE_RE = /^(?:meet(?:ing)? (?:at|in|by|outside|\d)|food (?:and|&|at|after)|parking|park (?:at|in|on)|bring)|\bafter the run\b/i;
 
 /**
  * Sort the first cell's lines into venue, theme and note (#3580). The sheet uses

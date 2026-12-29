@@ -108,6 +108,7 @@ Hash Cash:                   $5`;
   it.each([
     ["ON IN: TBD\n", null],
     ["ON IN:\n", null], // not the next field
+    ["ON IN:\nLorenzo's Pizza\n", "Lorenzo's Pizza"],
     ["", undefined],
   ])("%j gives onAfter %j", (line, expected) => {
     const block = fullBlock.replace(/ON IN:.*\n/, line);
@@ -121,6 +122,7 @@ Hash Cash:                   $5`;
       "Notes:                Forgot some appetizers? \nBring it!    No chips please.\nPlanning ahead    SIGN UP\n2254    Monday, 22 March    2027    NEED A HARE",
       "Forgot some appetizers? Bring it! No chips please. | Hash cash: $5",
     ],
+    ["Start: Pub, please note: lot closes at 9", "Hash cash: $5"],
     ["Start: Pub Note: bring a lamp", "bring a lamp | Hash cash: $5"],
     ["Notes: Bring a gift\nMap: https://example.org/m", "Bring a gift | Hash cash: $5"],
   ])("reads the notes %j (#4200)", (notes, expected) => {

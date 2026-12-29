@@ -66,6 +66,7 @@ describe("parseRunSheet", () => {
     [["Xmas Jumper Run", "Meet at Swindon station for 11:20 train"], "Bath",
       { title: "Xmas Jumper Run", location: "Bath", locationStreet: undefined, description: "Meet at Swindon station for 11:20 train" }],
     [["Boxing Day Run", "Park House, Swindon"], "SN1 1AA", { title: "Boxing Day Run", location: "Park House, Swindon", locationStreet: "SN1 1AA" }],
+    [["Xmas Run", "Meet 11am at the Crown"], undefined, { title: "Xmas Run", location: null, description: "Meet 11am at the Crown" }],
     [["Memorial Hash"], undefined, { title: "Memorial Hash", location: null }],
     [["Valentine's Day Hash"], undefined, { title: "Valentine's Day Hash", location: null }],
     [["The Trout Inn"], "Lechlade, GL7 3HA", { title: undefined, location: "The Trout Inn", locationStreet: "Lechlade, GL7 3HA" }],

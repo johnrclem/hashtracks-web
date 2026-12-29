@@ -599,6 +599,7 @@ describe("buildEventFromSheetRow", () => {
     it.each([
       ["11AM start", "11:00"], ["3pm", "15:00"], ["6.30 pm", "18:30"],
       ["16", undefined], ["13 + 2", undefined], ["23 + 2 bears", undefined], [">10", undefined],
+      ["22 (3 left at 5pm)", undefined], ["not 7pm", undefined],
     ])("reads %j as %j", (cell, expected) => {
       expect(parseSheetStartTimeCell(cell)).toBe(expected);
     });

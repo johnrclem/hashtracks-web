@@ -3258,7 +3258,7 @@ END:VEVENT`;
 
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-  it("adds cost and comment to upcoming rows and holds back the text of one it can't read", async () => {
+  it("adds cost and comment to every row and holds back the text of one it can't read", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-29T12:00:00Z"));
     const pages: string[] = [];
@@ -3276,13 +3276,12 @@ END:VEVENT`;
     const result = await new ICalAdapter().fetch(source, { days: 365 });
     const run = (n: number) => result.events.find((e) => e.runNumber === n)!;
 
-    expect(pages.toSorted()).toEqual(["2", "3", "4"]); // not the past run
+    expect(pages.toSorted()).toEqual(["1", "2", "3", "4"]); // the past run too, or its Comment would be lost
     expect(run(2)).toMatchObject({ cost: "40 kr", description: "Hare: Laid Bird\n\nComment: Hash will start 11:11" });
     expect(run(3).description).toBeUndefined();
     expect(run(3).cost).toBeUndefined();
-    expect(run(4).cost).toBeNull();
-    expect(run(1).cost).toBeUndefined();
+    expect(run(4)).toMatchObject({ cost: null, description: null });
     expect(result.errors).toEqual([]);
-    expect(result.diagnosticContext).toMatchObject({ enrichmentEnriched: 2, enrichmentFailures: 1 });
+    expect(result.diagnosticContext).toMatchObject({ enrichmentEnriched: 3, enrichmentFailures: 1 });
   });
 });
