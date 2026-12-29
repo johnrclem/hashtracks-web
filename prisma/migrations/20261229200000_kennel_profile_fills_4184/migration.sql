@@ -161,8 +161,6 @@ UPDATE "Kennel" SET "logoUrl" = 'https://secure.gravatar.com/blavatar/954d72d32f
  WHERE "kennelCode" = 'bkk-harriettes' AND NULLIF(BTRIM("logoUrl"), '') IS NULL;
 UPDATE "Kennel" SET "hashCash" = 'Visiting Harriettes ฿200; visiting Harriers ฿300', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'bkk-harriettes' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
-UPDATE "Kennel" SET "scheduleTime" = '5:15 PM', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'bkk-harriettes' AND NULLIF(BTRIM("scheduleTime"), '') IS NULL;
 UPDATE "Kennel" SET "logoUrl" = 'https://digitalpress.fra1.cdn.digitaloceanspaces.com/g980uce/2023/01/23031203_116278865807130_134772556467493425_n-2.jpg', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'h4' AND NULLIF(BTRIM("logoUrl"), '') IS NULL;
 UPDATE "Kennel" SET "hashCash" = '$7', "updatedAt" = NOW() AT TIME ZONE 'UTC'
@@ -276,10 +274,5 @@ FROM "Kennel" k
 WHERE k."kennelCode" = 'galh3' AND k."scheduleDayOfWeek" = 'Saturday' AND k."scheduleFrequency" = 'Monthly' AND NOT k."listingOnly"
   AND NOT EXISTS (SELECT 1 FROM "ScheduleRule" r WHERE r."kennelId" = k.id)
 ON CONFLICT ("kennelId", rrule, source) DO NOTHING;
-
-UPDATE "ScheduleRule" r SET "startTime" = v.start_time, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-FROM (VALUES ('bkk-harriettes', '5:15 PM', '17:15')) AS v(kennel_code, display_time, start_time)
-JOIN "Kennel" k ON k."kennelCode" = v.kennel_code AND k."scheduleTime" = v.display_time
-WHERE r."kennelId" = k.id AND r.source = 'SEED_DATA' AND r."sourceReference" = 'Kennel.scheduleDayOfWeek/Frequency' AND r."startTime" IS NULL;
 
 COMMIT;

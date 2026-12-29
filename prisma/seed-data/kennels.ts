@@ -5805,7 +5805,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "bkk-harriettes", shortName: "BKK Harriettes", fullName: "Bangkok Harriettes Hash House Harriers",
       region: "Bangkok", country: "Thailand",
-      logoUrl: "https://secure.gravatar.com/blavatar/954d72d32f20b6754cdf35da23b0987fd53ec900d2743b39c2f737ae605109df?s=200", hashCash: "Visiting Harriettes ฿200; visiting Harriers ฿300", scheduleTime: "5:15 PM",
+      logoUrl: "https://secure.gravatar.com/blavatar/954d72d32f20b6754cdf35da23b0987fd53ec900d2743b39c2f737ae605109df?s=200", hashCash: "Visiting Harriettes ฿200; visiting Harriers ฿300",
       website: "https://bangkokharriettes.wordpress.com",
       foundedYear: 1982,
       scheduleDayOfWeek: "Wednesday", scheduleFrequency: "Weekly",
