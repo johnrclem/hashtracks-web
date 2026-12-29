@@ -86,6 +86,11 @@ export const COUNTED_DETAILS: readonly CountedDetail[] = [
     spellings: "`On-After:`, `On-On:`, `On-Inn:`, with or without the hyphen",
     column: "onAfter",
     patterns: [/\bon[ -]?(?:after|on|inn?)[ \t]*[:=][^a-z0-9\n]{0,10}(?!(?:tb[ad]|n\/a|none)\b)[a-z0-9\u00c0-\u1fff\u3040-\ud7ff]/i],
+    // HashNYC's "On-in:" says who pays, not where. A venue on the same line still counts.
+    unfilled: [
+      /\bon[ -]?inn?[ \t]*[:=][ \t]*pay your own way(?: \(london rules\))?[^a-z0-9\u00c0-\u1fff\u3040-\ud7ff\n]*(?:\n|$)/gi,
+      /\bon[ -]?inn?[ \t]*[:=][ \t]*on us[ \t]*:[ \t]*lot'?s of beer!/gi,
+    ],
   },
 ];
 
