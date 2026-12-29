@@ -21,22 +21,23 @@ if (process.env.SAFE_PRISMA_SKIP_DOTENV !== "1") {
 
 const args = process.argv.slice(2);
 
-// `db execute` runs arbitrary SQL via --file/--stdin against the datasource.
-const GUARDED_COMMANDS = [
+const DESTRUCTIVE_COMMANDS = [
   ["migrate", "dev"],
   ["migrate", "reset"],
   ["db", "push"],
+  // Runs arbitrary SQL via --file/--stdin against the datasource.
   ["db", "execute"],
-  // Last: it has an override, which must not cover arguments that also match another pair.
-  ["migrate", "deploy"],
+  // Its tools run `migrate dev` and `migrate reset` without this wrapper.
+  ["mcp"],
 ];
+const DEPLOY = ["migrate", "deploy"];
 
 // The words may stand anywhere: Prisma accepts flags before and between them,
 // and a flag's value ("--config x.ts migrate dev") looks like a command word.
 // A name that happens to match (`migrate resolve --applied dev`) is refused too.
-const guarded = GUARDED_COMMANDS.find((words) =>
-  words.every((word) => args.includes(word)),
-);
+const inArgs = (words) => words.every((word) => args.includes(word));
+const destructive = DESTRUCTIVE_COMMANDS.find(inArgs);
+const guarded = destructive ?? (inArgs(DEPLOY) ? DEPLOY : undefined);
 
 // Hostnames that are unambiguously local/dev. Bare names like `postgres`/`db`
 // are docker-compose service names — they only resolve inside a container
@@ -88,13 +89,12 @@ if (guarded) {
     );
   }
 
-  const isDeploy = guarded[1] === "deploy";
-  if (!SAFE_LOCAL_HOSTS.has(host) && !(isDeploy && remoteDeployAllowed)) {
+  if (!SAFE_LOCAL_HOSTS.has(host) && (destructive || !remoteDeployAllowed)) {
     refuse(
       `DATABASE_URL host "${host}" is not on the local-safe allowlist`,
-      isDeploy
-        ? "(Vercel's production build applies migrations; to do it by hand, set ALLOW_REMOTE_MIGRATE_DEPLOY=1 in the shell)"
-        : "(destructive Prisma commands are blocked unless host is local)",
+      destructive
+        ? "(destructive Prisma commands are blocked unless host is local)"
+        : "(Vercel's production build applies migrations; to do it by hand, set ALLOW_REMOTE_MIGRATE_DEPLOY=1 in the shell)",
     );
   }
 }

@@ -18,7 +18,7 @@
 import "dotenv/config";
 import { writeFileSync } from "node:fs";
 import { prisma } from "@/lib/db";
-import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
+import { assertLocalDatabase } from "./lib/local-database";
 import { processRawEvents } from "@/pipeline/merge";
 import type { RawEventData } from "@/adapters/types";
 import {
@@ -47,13 +47,6 @@ const SNAPSHOT_SELECT = {
   status: true,
   kennel: { select: { kennelCode: true } },
 } as const;
-
-function assertLocalDatabase(): void {
-  const url = process.env.DATABASE_URL ?? "";
-  if (!isLocalDatabaseUrl(url)) {
-    throw new Error("Refusing to run: DATABASE_URL is not a database on this machine.");
-  }
-}
 
 function cleanRaw(data: RawEventData): RawEventData {
   return {

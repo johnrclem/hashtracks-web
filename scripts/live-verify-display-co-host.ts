@@ -11,21 +11,13 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/db";
-import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
+import { assertLocalDatabase } from "./lib/local-database";
 import { processRawEvents } from "@/pipeline/merge";
 
 const PROBE_TITLE = "PROBE_DISPLAY: Cherry City × OH3 step-5 visibility";
 
-function assertLocalDb(): void {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL not set");
-  if (!isLocalDatabaseUrl(url)) {
-    throw new Error(`Refusing to run live verification against a database that is not on this machine.`);
-  }
-}
-
 async function main() {
-  assertLocalDb();
+  assertLocalDatabase();
 
   // 1. Find Cherry City + OH3 + Oregon Calendar source.
   const [cch3, oh3] = await Promise.all([

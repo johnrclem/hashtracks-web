@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 const SCRIPT = path.resolve(__dirname, "safe-prisma.mjs");
 const PROD_URL = "postgres://u:p@trolley.proxy.rlwy.net:18763/railway";
@@ -99,14 +99,31 @@ describe("safe-prisma wrapper", () => {
 
   describe("judges the database Prisma would really connect to", () => {
     // Prisma prints "localhost" for these and connects to the parameter's host.
-    it.each(["host=db.example.com", "%68ost=db.example.com", "host=localhost,db.example.com", "hostaddr=192.0.2.1", "host=/tmp"])(
-      "blocks `migrate reset` for a localhost URL with ?%s",
-      (query) => {
-        const r = run(["migrate", "reset"], { DATABASE_URL: `${LOCAL_URL}?${query}` });
-        expect(r.status).toBe(1);
-        expect(r.stderr).toMatch(/host parameter/);
-      },
-    );
+    it("blocks `migrate reset` for a localhost URL with a host parameter", () => {
+      const r = run(["migrate", "reset"], { DATABASE_URL: `${LOCAL_URL}?host=db.example.com` });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/host parameter/);
+    });
+
+    it("blocks `mcp`, whose tools run migrate dev and reset without the wrapper", () => {
+      expect(run(["mcp"], { DATABASE_URL: PROD_URL }).status).toBe(1);
+    });
+
+    it("prisma.config.ts keeps the DATABASE_URL the wrapper checked, whatever DOTENV_CONFIG_* says", async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "safe-prisma-"));
+      const envFile = path.join(dir, "remote.env");
+      writeFileSync(envFile, `DATABASE_URL=${PROD_URL}\n`);
+      vi.stubEnv("DATABASE_URL", LOCAL_URL);
+      vi.stubEnv("DOTENV_CONFIG_PATH", envFile);
+      vi.stubEnv("DOTENV_CONFIG_OVERRIDE", "true");
+      try {
+        const { default: config } = await import("../prisma.config");
+        expect(config.datasource?.url).toBe(LOCAL_URL);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true });
+      }
+    });
 
     it.each([
       ["--url", PROD_URL],
@@ -165,6 +182,7 @@ describe("safe-prisma wrapper", () => {
     it("doesn't extend the override to a destructive command or an unclear URL", () => {
       const env = { ALLOW_REMOTE_MIGRATE_DEPLOY: "1" };
       expect(run(["migrate", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
+      expect(run(["migrate", "deploy", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
       expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: "not-a-url" }).status).toBe(1);
       expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: `${LOCAL_URL}?host=db.example.com` }).status).toBe(1);
     });

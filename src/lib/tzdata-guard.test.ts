@@ -64,6 +64,8 @@ describe("isLocalDatabaseUrl", () => {
     ["postgresql://me@localhost/x?host=/cloudsql/project:region:prod", false],
     ["postgresql://me@localhost,db.example.com/x", false],
     ["postgresql://me@localhost:5432,db.example.com:5432/x", false],
+    // pg reads this one's host as "base".
+    [" postgresql://me@localhost/x", false],
     // Prisma's proxy URL: the database is inside the API key.
     ["prisma+postgres://localhost:51213/?api_key=abc", false],
     ["postgresql://me@localhost/x?sslmode=disable&application_name=host", true],

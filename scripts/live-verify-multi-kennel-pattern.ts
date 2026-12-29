@@ -11,25 +11,14 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/db";
-import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
+import { assertLocalDatabase } from "./lib/local-database";
 import { matchKennelPatterns, type KennelPattern } from "@/adapters/kennel-patterns";
 import { processRawEvents } from "@/pipeline/merge";
 
 const PROBE_TITLE = "PROBE: Cherry City H3 #1 / OH3 # 1340 (multi-kennel test)";
 
-/** Refuse to run against any DATABASE_URL that isn't on this machine.
- *  Belt-and-suspenders so a
- *  mispointed DATABASE_URL can't turn a smoke-test into a prod write. */
-function assertLocalDb(): void {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL not set");
-  if (!isLocalDatabaseUrl(url)) {
-    throw new Error(`Refusing to run live verification against a database that is not on this machine. Set DATABASE_URL to hashtracks_dev.`);
-  }
-}
-
 async function main() {
-  assertLocalDb();
+  assertLocalDatabase();
 
   // 1. Verify the helper produces the expected multi-kennel result for the
   //    Oregon Calendar pattern shape. String.raw avoids escaping the `\b`.
