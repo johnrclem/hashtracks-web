@@ -3030,7 +3030,8 @@ async function upsertCanonicalEvent(
       // doesn't mention means another place of that name.
       const storedCity = addrKey(existingEvent.locationCity?.split(",")[0]);
       const spellsOutVenue = maySettle && !existingEvent.locationStreet
-        && isFullerAddress(venue, existingEvent.locationName) && ` ${addrKey(venue)} `.includes(storedCity && ` ${storedCity} `);
+        && isFullerAddress(venue, existingEvent.locationName)
+        && (!storedCity || ` ${addrKey(venue)} `.includes(` ${storedCity} `));
       let storedVenue: typeof existingEvent | typeof NO_VENUE = existingEvent;
       if (settlesVenue) storedVenue = NO_VENUE;
       else if (spellsOutVenue) storedVenue = { ...existingEvent, locationName: null };

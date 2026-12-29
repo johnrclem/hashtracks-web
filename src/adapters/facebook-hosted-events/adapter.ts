@@ -318,7 +318,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // Merge upcoming + past, deduping by FB event id so an event appearing on
     // both tabs (e.g. "today") keeps its enriched upcoming copy.
     const combinedEvents = dedupeByEventId([...enriched.events, ...past.events]);
-    if (config.titleRunNumberPatterns?.length) dropRepeatedRunNumbers(combinedEvents);
+    if (config.titleRunNumberPatterns?.length) clearRepeatedRunNumbers(combinedEvents);
 
     return {
       ...windowed,
@@ -781,7 +781,7 @@ function dedupeByEventId(events: RawEventData[]): RawEventData[] {
  * (#4129: GyNO H3's Page calls both its December and its January run "Trail 16"). One of them
  * is a slip, and the Page doesn't say which. `undefined` keeps a number that is already stored.
  */
-function dropRepeatedRunNumbers(events: RawEventData[]): void {
+function clearRepeatedRunNumbers(events: RawEventData[]): void {
   const datesByNumber = new Map<string, Set<string>>();
   const key = (event: RawEventData) => `${event.kennelTags[0]}|${event.runNumber}`;
   for (const event of events) {
