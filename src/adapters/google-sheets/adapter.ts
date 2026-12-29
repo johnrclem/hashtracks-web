@@ -799,6 +799,9 @@ function resolveKennelTagFromSheetRow(
   return { kennelTag: config.kennelTagRules.default, runNumber: undefined };
 }
 
+/** A "GPS" label directly in front of a decimal coordinate pair. */
+const GPS_LABEL_RE = /\bGPS\s*:?\s*(?=-?\d{1,3}\.\d{3,},)/gi;
+
 /**
  * Resolve location/locationStreet/locationUrl from sheet row + config.
  *
@@ -825,6 +828,9 @@ function resolveLocationFields(
   // signal, so leave it `undefined` (preserve) — the merge pipeline still has the
   // kennel's region/country bias for geocoding. See #893.
   if (location && isCityShorthand(location)) location = undefined;
+  // Summit types "GPS: <lat>, <lng>" after the venue. The pipeline removes the
+  // coordinates and would leave the label behind (#3950).
+  location &&= location.replace(GPS_LABEL_RE, "");
   const addressIdx = config.columns.address;
   const locationStreet = addressIdx == null
     ? undefined

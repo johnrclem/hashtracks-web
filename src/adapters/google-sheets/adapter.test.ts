@@ -310,6 +310,24 @@ describe("dropRepeatedRunNumbers (#3035)", () => {
   });
 });
 
+describe("buildEventFromSheetRow GPS label (#3950)", () => {
+  const config = { sheetId: "x", columns: { date: 0, location: 1, hares: 2 }, kennelTagRules: { default: "summit" } };
+  const at = (cell: string) =>
+    buildEventFromSheetRow(["2026-12-23", cell], config, "https://example.com", "2026-12-23")!.location;
+
+  it.each([
+    ["Inman Park, 299 Leupp Lane, Somerset, NJ 08873 GPS: 40.500000, -74.500000", "Inman Park, 299 Leupp Lane, Somerset, NJ 08873 40.500000, -74.500000"],
+    ["Millburn Train Station\nGPS:  40.725825, -74.302621", "Millburn Train Station\n40.725825, -74.302621"],
+    ["Johnson Park, Piscataway GPS 40.505746, -74.444379", "Johnson Park, Piscataway 40.505746, -74.444379"],
+  ])("drops the label and leaves the coordinates for the pipeline: %j", (cell, expected) => {
+    expect(at(cell)).toBe(expected);
+  });
+
+  it("keeps GPS text that labels no coordinate pair", () => {
+    expect(at("GPS Adventure Park, Lot 3")).toBe("GPS Adventure Park, Lot 3");
+  });
+});
+
 describe("buildEventFromSheetRow", () => {
   const baseConfig = {
     sheetId: "test",
