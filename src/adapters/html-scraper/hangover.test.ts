@@ -802,9 +802,11 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
     `<p><strong>H4 Trail #223</strong><br>Sunday, October 11th, 2026<br>$7.00 US<br>A to A<br><em>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
     `<p><strong>Theme:</strong><br>Hangover H3 Red Dress Recovery 2026</p>` +
     `<p><strong>Hare(s):</strong><br>Special Red and Straight in the Navy</p>` +
-    `<p><strong>Start:</strong><br>The Green at Parkside<br>650 Parkside Pl NE, Washington, DC 20019</p>\n` +
+    `<p><strong>Start:</strong><br>The Green at Parkside<br>650 Parkside Pl NE, Washington, DC 20019<br><a href="https://maps.app.goo.gl/6mezUByFwkqh5ki77?ref=hangoverhash.digitalpress.blog">https://maps.app.goo.gl/6mezUByFwkqh5ki77</a></p>\n` +
     `<p><strong>Metro Accessibility:</strong><br>Minnesota Avenue Metro Station (Orange/Silver)<br>Start is a 5min walk from the metro station</p>` +
-    `<p><strong>D'Erections:</strong><br>Follow the flour</p>`;
+    `<p><strong>D'Erections:</strong><br>Follow the flour</p>` +
+    `<p><strong>On-After:</strong><br>Sala Thai Minnesota Ave</p>` +
+    `<p><strong>More Info:</strong><br>Its time for the annual Hangover Red Dress Recovery trail.</p>`;
   const POST_207 =
     `<p><strong>H4 Trail #207</strong><br>Sunday, August 17th, 2025<br>$7.00 US<br><em>A to A'<br>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
     `<p><strong>Theme:</strong><br>The Random Things We Find in our Backyard!</p>` +
@@ -851,6 +853,27 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
     const fields = parseHangoverBody(extractTrailSection(html));
     expect(fields.hares).toBe("Just Rebekah and Grinding Nemo");
     expect(fields.location).toBe("Leesburg Town Hall Garage 10 Loudoun St SW Leesburg, VA 20175");
+  });
+
+  it("keeps the post's map link out of the location and its 'More Info' out of the on-after (post #223)", () => {
+    const fields = parseHangoverBody(extractTrailSection(POST_223));
+    expect(fields.location).not.toContain("http");
+    expect(fields.onAfter).toBe("Sala Thai Minnesota Ave");
+  });
+
+  it("keeps text split across inline tags together", () => {
+    const html = `<strong>Hare(s):</strong> Al<em>ice</em> and Bob<br><strong>Start:</strong> The Pub`;
+    const fields = parseHangoverBody(extractTrailSection(html));
+    expect(fields.hares).toBe("Alice and Bob");
+    expect(fields.location).toBe("The Pub");
+  });
+
+  it("reads the hare lines from the hare label on, not from the same words earlier in the post", () => {
+    const html =
+      `<p><strong>Theme:</strong><br>Alice<br>Bob</p>` +
+      `<p><strong>Hare(s):</strong><br>Alice Bob</p>` +
+      `<p><strong>Start:</strong><br>The Pub</p>`;
+    expect(parseHangoverBody(extractTrailSection(html)).hares).toBe("Alice Bob");
   });
 
   it("leaves hares written on one line as they are", () => {

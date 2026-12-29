@@ -4,7 +4,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import { safeFetch } from "../safe-fetch";
-import { chronoParseDate, parse12HourTime, googleMapsSearchUrl } from "../utils";
+import { chronoParseDate, parse12HourTime, googleMapsSearchUrl, htmlToNewlineText, stripUrls } from "../utils";
 
 const DEFAULT_START_TIME = "10:15";
 const TRAIL_MARKER = /H4 Trail\s*#\d+/i;
@@ -70,7 +70,8 @@ const HANGOVER_TRAILING_PUNCT_RE = /[\s,;.!?]+$/; // NOSONAR
  * usable address.
  */
 export function cleanHangoverLocation(raw: string): string | undefined {
-  let cleaned = raw;
+  // The Start paragraph often ends with the post's own map link (#4026).
+  let cleaned = stripUrls(raw);
 
   // Map widget vomit (#211): "<addr>**<dup-addr> · <dup-addr>, États-Unis**".
   // The `**` markdown-bold pair is the reliable widget signal; we cut there.
@@ -163,9 +164,9 @@ export function extractTrailSection(html: string): string {
 
   if (hr.length === 0) {
     // No <hr> separator: the whole post is the trail (older posts may not have
-    // prelubes). One line per top-level block, so "</p><p>" with no whitespace
+    // prelubes). A line per <p> and <br>, so "</p><p>" with no whitespace
     // between never glues a value to the next label ("…2026Hare(s):", #4026).
-    return collectSiblingText($, $("body").contents().get(0), "forward");
+    return htmlToNewlineText(html).trim();
   }
 
   const beforeText = collectSiblingText($, hr.get(0)?.previousSibling, "backward");
@@ -181,6 +182,8 @@ export function extractTrailSection(html: string): string {
   return afterText;
 }
 
+/** The hare label, at the start of the text or after whitespace, as `parseHangoverBody` finds it. */
+const HARE_LABEL_RE = /(?:^|\s)Hare(?:\(s\)|s)?\s*:\s*/i;
 /** A hare line that carries on from the one before ("and possibly a mystery hare"). */
 const HARE_LINE_CONTINUES_RE = /^(?:and\b|&)/i;
 /** A hare line that the next one finishes ("Sorest Rump," / "Alice and"). */
@@ -189,21 +192,26 @@ const HARE_LINE_OPEN_END_RE = /(?:[,&]|\band)$/i;
 /**
  * Hares listed one per line ("A<br>B<br>C") become "A, B, C". `parseHangoverBody`
  * reads its fields from text with every line break collapsed, which would run
- * the names together ("A B C", #4026). Finds the lines of `text` that make up
- * `hares` and joins them as a list; hares written on one line are returned as is.
+ * the names together ("A B C", #4026). Walks the lines of `text` from the hare
+ * label on and, when they add up to `hares`, joins them as a list; hares written
+ * on one line are returned as is.
  */
 function joinHareLines(hares: string, text: string): string {
-  const lines = text.split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
-  for (let start = 0; start < lines.length; start++) {
-    let joined = lines[start];
-    let list = lines[start];
-    for (let end = start + 1; end < lines.length && joined.length < hares.length; end++) {
-      const line = lines[end];
-      const sameName = HARE_LINE_CONTINUES_RE.test(line) || HARE_LINE_OPEN_END_RE.test(lines[end - 1]);
-      joined += ` ${line}`;
-      list += `${sameName ? "" : ","} ${line}`;
-      if (joined === hares) return list;
-    }
+  const label = HARE_LABEL_RE.exec(text);
+  if (!label) return hares;
+  const lines = text
+    .slice(label.index + label[0].length)
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  let joined = "";
+  let list = "";
+  for (let i = 0; i < lines.length && joined.length < hares.length; i++) {
+    const sameName = HARE_LINE_CONTINUES_RE.test(lines[i]) || HARE_LINE_OPEN_END_RE.test(lines[i - 1] ?? "");
+    joined += i === 0 ? lines[i] : ` ${lines[i]}`;
+    if (i === 0) list = lines[i];
+    else list += `${sameName ? "" : ","} ${lines[i]}`;
+    if (joined === hares) return list;
   }
   return hares;
 }
@@ -222,7 +230,7 @@ export function parseHangoverBody(text: string): {
     .replace(/\r/g, "") // Normalize Windows newlines.
     .replace(/\s+/g, " ") // Collapse inconsistent spacing from extracted HTML text.
     // Put labeled fields on their own logical lines so downstream field regexes are reliable.
-    .replace(/\s+(Date|When|Hare(?:\(s\)|s)?|(?:Recommended )?Pre[- ]?lube|Trail Start|Start|Location|Where|Hash Cash|Cost|Directions|Trail (?:Type|Length)|On[- ]?After|On On(?: Brunch)?|Metro Accessibility|D.Erections|Parking|Shiggy Rating|Dog Friendly|Stroller Friendly)\s*:/gi, "\n$1: ")
+    .replace(/\s+(Date|When|Hare(?:\(s\)|s)?|(?:Recommended )?Pre[- ]?lube|Trail Start|Start|Location|Where|Hash Cash|Cost|Directions|Trail (?:Type|Length)|On[- ]?After|On On(?: Brunch)?|More Info|Metro Accessibility|D.Erections|Parking|Shiggy Rating|Dog Friendly|Stroller Friendly)\s*:/gi, "\n$1: ")
     // Normalize compact "Pack Away at" / "Hare Away at" variants into a line boundary.
     .replace(/\s+(Pack Away|Hares? Away)\s+at\s+/gi, "\n$1 at ")
     // Normalize distance labels so Eagle/Turkey/Penguin can be extracted independently.
