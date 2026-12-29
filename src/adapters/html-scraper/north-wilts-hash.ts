@@ -70,11 +70,42 @@ function itemLines($: CheerioAPI, li: unknown): string[] {
   return $li.text().split("\n").map(clean).filter(Boolean);
 }
 
+/** "Xmas Jumper Run", "Memorial Hash": the name of the day, not a place. */
+const THEME_LINE_RE = / (?:run|hash)$/i;
+/** "Food and Beers after the run", "Meet at Swindon station for 11:20 train". */
+const NOTE_LINE_RES = [
+  /^meet(?:ing)? (?:at|in|by|outside|\d)/i,
+  /^food (?:and|&|at|after)/i,
+  /^(?:park(?:ing)? (?:at|in|on|is|available)|bring)\b/i,
+  /\bafter the run\b/i,
+];
+
+/**
+ * Sort the first cell's lines into venue, theme and note (#3580). The sheet uses
+ * venue then theme or note, and run name then venue or meeting note.
+ */
+export function readVenueCell(
+  lines: string[],
+  address: string | undefined,
+): Pick<RawEventData, "title" | "location" | "locationStreet" | "description"> {
+  const [first, ...rest] = lines;
+  const second = orUndefined(rest.join(" "));
+  const note = second && NOTE_LINE_RES.some((re) => re.test(second)) ? second : undefined;
+  if (first && THEME_LINE_RE.test(first)) {
+    const title = orUndefined(first);
+    if (second && !note) return { title, location: second, locationStreet: address };
+    // No venue named: the town line ("Bath") is the place. `null` clears a run
+    // name an earlier scrape stored as the venue.
+    return { title, location: address ?? null, locationStreet: undefined, description: note };
+  }
+  return { title: note ? undefined : second, location: orUndefined(first), locationStreet: address, description: note };
+}
+
 /**
  * Parse a run sheet (or yearly run-records page) — repeated
  * `div.runList` blocks: `li.runDate` ("08 November 2026 at 11am, run 2071" /
- * "04/11/26 at 7pm, run 757") followed by three `li.runItem`s: venue (a
- * `<br>`-appended second line is a theme → title), address/town (+ map link),
+ * "04/11/26 at 7pm, run 757") followed by three `li.runItem`s: venue (see
+ * `readVenueCell`), address/town (+ map link),
  * hares. TBA/TBC/FREE placeholders map to undefined.
  */
 export function parseRunSheet($: CheerioAPI, kennelTag: string, sourceUrl: string): RawEventData[] {
@@ -91,20 +122,15 @@ export function parseRunSheet($: CheerioAPI, kennelTag: string, sourceUrl: strin
     const addressLines = items[1] ? itemLines($, items[1]) : [];
     const hareLines = items[2] ? itemLines($, items[2]) : [];
     const mapHref = $(items[1] as never).find('a[href*="google"]').attr("href");
-    // A single venue line that names a run ("Xmas Jumper Run", "Boxing Day Run")
-    // is the event's theme, not a place.
-    const venueIsTheme = venueLines.length === 1 && venueLines[0].toLowerCase().endsWith(" run");
 
     events.push({
       date,
       kennelTags: [kennelTag],
       runNumber: Number.parseInt(run[1], 10),
       startTime: parseSheetTime(dateText),
-      title: orUndefined((venueIsTheme ? venueLines[0] : venueLines.slice(1).join(" ")) || undefined),
-      location: venueIsTheme ? undefined : orUndefined(venueLines[0]),
-      locationStreet: orUndefined(addressLines.join(", ") || undefined),
+      ...readVenueCell(venueLines, orUndefined(addressLines.join(", "))),
       locationUrl: mapHref,
-      hares: orUndefined(hareLines.join(" ") || undefined),
+      hares: orUndefined(hareLines.join(" ")),
       sourceUrl,
     });
   });

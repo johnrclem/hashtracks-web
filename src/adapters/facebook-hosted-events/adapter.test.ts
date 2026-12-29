@@ -479,6 +479,25 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     });
   });
 
+  it("reads the on-after and trail type a post states only for a source with patterns (#4018)", async () => {
+    const post = String.raw`Hare: A\n🏁 A to A Trail\nOn-After: Drink & Food @ the party`;
+    const detail = DETAIL_FIXTURE_HTML.replace(/("event_description":\{[^}]*?"text":")(?:[^"\\]|\\.)*"/, `$1${post}"`);
+    const patterns = {
+      onAfterPatterns: [String.raw`^On-After:[ \t]*(.*)$`],
+      trailTypePatterns: [String.raw`^🏁[ \t]*(A to [A-Z])\b`],
+    };
+    const run = async (extra: object) => {
+      mockedFetch.mockResolvedValueOnce(htmlResponse(FIXTURE_HTML)).mockResolvedValueOnce(htmlResponse(detail));
+      const source = makeSource({ kennelTag: "gsh3", pageHandle: "GrandStrandHashing", timezone: "America/New_York", upcomingOnly: true, ...extra });
+      return (await new FacebookHostedEventsAdapter().fetch(source, { days: 365 })).events[0];
+    };
+    expect(await run(patterns)).toMatchObject({ onAfter: "Drink & Food @ the party", trailType: "A to A" });
+    const plain = await run({});
+    expect(plain.description).toContain("On-After:");
+    expect(plain).not.toHaveProperty("onAfter");
+    expect(plain).not.toHaveProperty("trailType");
+  });
+
   it("survives a detail-page fetch failure without dropping the listing event", async () => {
     mockedFetch
       .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML))

@@ -110,6 +110,9 @@ Details written in an entry's text that the built-in labels miss are read per so
 - **Google Calendar:** `locationPatterns` / `costPatterns` / `onAfterPatterns` (regexes, flags `im`, capture group 1), `proseHarePatterns` for hares named in a sentence, `descriptionMapLink: true` for a pasted map link, `readTrailProse: ["<kennelCode>"]` for length / shiggy / dogs in sentences (`google-calendar/trail-prose.ts`). "No fee" / "no cost" captures become "Free".
 - **iCal:** `htmlDescription: true` when a feed flattens DESCRIPTION but keeps the line breaks in `X-ALT-DESC` (Localendar), `trailTypePatterns`.
 - **Meetup:** `readTemplateFields: true` reads the same template lines as the Google Calendar setting.
+- **iCal from a MultiHash site other than sfh3.com:** `readRunPages: true` adds the Cost and Comment of each run's `/runs/{id}` page (Stockholm, #3952). A row whose page fails goes out without its description, so the stored one stays.
+- **Facebook:** `onAfterPatterns` / `trailTypePatterns`, as for iCal (Hollyweird, #4018).
+- **Google Sheets:** `columns.startTime` also reads "11AM start" and ignores a bare number, so it can point at a head-count column. gviz blanks text in a mostly numeric column; `exportTabs: true` keeps it (Summit, #3949).
 - `isVenueUndecided` (`utils.ts`) is the shared test for a venue that says it is still open ("TBD (Memphis, TN)", "Location is TBD for now"). Google Calendar and iCal send `location: null` for one.
 
 ## Testing Pattern

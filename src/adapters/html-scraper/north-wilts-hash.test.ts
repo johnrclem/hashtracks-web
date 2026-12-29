@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
-import { NorthWiltsHashAdapter, parseRunSheet, parseSheetDate, parseSheetTime } from "./north-wilts-hash";
+import { NorthWiltsHashAdapter, parseRunSheet, readVenueCell, parseSheetDate, parseSheetTime } from "./north-wilts-hash";
 
 vi.mock("../utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils")>()),
@@ -54,7 +54,26 @@ describe("parseRunSheet", () => {
     // TBA venue/address → undefined
     expect(rows.find((r) => r.runNumber === 2075)).toMatchObject({ location: undefined, locationStreet: undefined, hares: "Cybersex" });
     // A venue cell naming a run is the theme
-    expect(rows.find((r) => r.runNumber === 2077)).toMatchObject({ title: "Xmas Jumper Run", location: undefined, locationStreet: "Bath" });
+    expect(rows.find((r) => r.runNumber === 2077)).toMatchObject({ title: "Xmas Jumper Run", location: "Bath", locationStreet: undefined });
+  });
+
+  // #3580: the cell holds venue then theme or note, or run name then venue or meeting note.
+  it.each([
+    [["Chedworth Village Hall", "Food and Beers after the run"], "Fields Road, GL54 4NQ",
+      { title: undefined, location: "Chedworth Village Hall", locationStreet: "Fields Road, GL54 4NQ", description: "Food and Beers after the run" }],
+    [["Boxing Day Run", "The Brown Jack"], "Wroughton, SN4 0RT",
+      { title: "Boxing Day Run", location: "The Brown Jack", locationStreet: "Wroughton, SN4 0RT" }],
+    [["Xmas Jumper Run", "Meet at Swindon station for 11:20 train"], "Bath",
+      { title: "Xmas Jumper Run", location: "Bath", locationStreet: undefined, description: "Meet at Swindon station for 11:20 train" }],
+    [["Boxing Day Run", "Park House, Swindon"], "SN1 1AA", { title: "Boxing Day Run", location: "Park House, Swindon", locationStreet: "SN1 1AA" }],
+    [["Xmas Run", "Meet 11am at the Crown"], undefined, { title: "Xmas Run", location: null, description: "Meet 11am at the Crown" }],
+    [["Memorial Hash"], undefined, { title: "Memorial Hash", location: null }],
+    [["Valentine's Day Hash"], undefined, { title: "Valentine's Day Hash", location: null }],
+    [["The Trout Inn"], "Lechlade, GL7 3HA", { title: undefined, location: "The Trout Inn", locationStreet: "Lechlade, GL7 3HA" }],
+    [["The Crown", "Bonfire Special"], undefined, { title: "Bonfire Special", location: "The Crown" }],
+    [["TBA"], undefined, { title: undefined, location: undefined }],
+  ])("reads the venue cell %j", (lines, address, expected) => {
+    expect(readVenueCell(lines, address)).toMatchObject(expected);
   });
 
   it("parses the Moonrakers sheet with FREE placeholders", () => {

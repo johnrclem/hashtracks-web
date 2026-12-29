@@ -22,6 +22,12 @@ describe("parseDate", () => {
     expect(parseDate("2026-03-29", undefined, { dayFirst: true })).toBe("2026-03-29"); // ISO unaffected
   });
 
+  it("does not read a range of days with no year as a date", () => {
+    expect(parseDate("6/23 - 25")).toBeNull();
+    expect(parseDate("6/23/25")).toBe("2025-06-23");
+    expect(parseDate("6-23-25")).toBe("2025-06-23");
+  });
+
   it("reads dotted D.M.YYYY with an optional trailing dot when dayFirst (Zagreb H4)", () => {
     expect(parseDate("2.1.2026", undefined, { dayFirst: true })).toBe("2026-01-02");
     expect(parseDate("19.12.2026", undefined, { dayFirst: true })).toBe("2026-12-19");
@@ -587,6 +593,15 @@ describe("buildEventFromSheetRow", () => {
       expect(parseSheetStartTimeCell("")).toBeUndefined();
       expect(parseSheetStartTimeCell("TBD")).toBeUndefined();
       expect(parseSheetStartTimeCell("  ")).toBeUndefined();
+    });
+
+    // #3949: Summit types a one-off start into its Pack Size column.
+    it.each([
+      ["11AM start", "11:00"], ["3pm", "15:00"], ["6.30 pm", "18:30"],
+      ["16", undefined], ["13 + 2", undefined], ["23 + 2 bears", undefined], [">10", undefined],
+      ["22 (3 left at 5pm)", undefined], ["not 7pm", undefined],
+    ])("reads %j as %j", (cell, expected) => {
+      expect(parseSheetStartTimeCell(cell)).toBe(expected);
     });
 
     it("rejects out-of-range values gracefully", () => {

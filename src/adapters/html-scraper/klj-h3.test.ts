@@ -1,4 +1,4 @@
-import { cleanKljTitle, parseKljBody, parseKljTitleDate } from "./klj-h3";
+import { cleanKljTitle, parseKljBody, parseKljTitleDate, parseKljPost } from "./klj-h3";
 
 describe("cleanKljTitle", () => {
   it("strips Run # + date prefix", () => {
@@ -103,7 +103,7 @@ describe("parseKljBody", () => {
 <p>Date: Sunday 1st November, 2026</p>`;
     const parsed = parseKljBody(html);
     expect(parsed.runSite).toBe("Nambee estate");
-    expect(parsed.runSiteTentative).toBe(true);
+    expect(parsed.runSiteHedge).toMatch(/^probably /i);
   });
 
   it("does not flag tentative when runSite has no 'probably' prefix", () => {
@@ -111,16 +111,91 @@ describe("parseKljBody", () => {
 <p>Date: Sunday 1st November, 2026</p>`;
     const parsed = parseKljBody(html);
     expect(parsed.runSite).toBe("Nambee estate");
-    expect(parsed.runSiteTentative).toBe(false);
+    expect(parsed.runSiteHedge).toBeUndefined();
   });
 
-  it("leaves runSiteTentative undefined when runSite is missing", () => {
+  it("leaves runSiteHedge undefined when runSite is missing", () => {
     const parsed = parseKljBody(`<p>Date: Sunday 1st November, 2026</p>`);
     expect(parsed.runSite).toBeUndefined();
-    expect(parsed.runSiteTentative).toBeUndefined();
+    expect(parsed.runSiteHedge).toBeUndefined();
   });
 
   it("handles empty body", () => {
     expect(parseKljBody("")).toEqual({});
+  });
+});
+
+describe("KLJ write-up and directions (#4254)", () => {
+  // Shape of a real post; the contact and bank details are made up.
+  const CONTENT = `<p>Happy New Year!</p>
+<!-- <p>Call Someone on 012-345 6789</p><h2>Directions</h2><p>Old road</p> -->
+<p>Run-site: Sungei Batangsi, probably (waiting for hares to confirm)<br />
+Travel Time: probably about an hour<br />
+Date: Sunday 10th January, 2027<br />
+Hares: A family<br />
+Registration: 1:00 onwards<br />
+Run Starts at: 2:00 pm</p>
+<p>As usual, we will have hot-dogs after the run.</p>
+<p>Questions? Mail someone@example.org</p>
+<h2>Registration &#038; Membership Renewal</h2>
+<p>Bank transfer to account number 1234567890.</p>
+<h3>How to pay</h3>
+<p>Ask the treasurer.</p>
+<h2>Directions</h2>
+<p>Coordinates: 3.016235, 101.875244</p>
+<p>&nbsp;</p>
+<p>After 8.1km turn right and cross the bridge.<br />
+After 8.3km turn left.</p>`;
+  const parse = (content: string) => {
+    const result = parseKljPost({ title: "Run # 533, 10th January @ Batangsi", content, url: "u", date: "2026-12-14T00:00:00" });
+    if (!result.ok) throw new Error(result.reason);
+    return result.event;
+  };
+
+  it("keeps the travel time, write-up and directions, and leaves out sign-in, payment, contacts and comments", () => {
+    expect(parse(CONTENT).description?.split("\n")).toEqual([
+      "Run-site: Sungei Batangsi, probably (waiting for hares to confirm)",
+      "Travel Time: probably about an hour",
+      "Registration: 1:00 onwards",
+      "Happy New Year!",
+      "As usual, we will have hot-dogs after the run.",
+      "Directions:",
+      "Coordinates: 3.016235, 101.875244",
+      "After 8.1km turn right and cross the bridge.",
+      "After 8.3km turn left.",
+    ]);
+  });
+
+  it("takes the venue without its hedge and the pin from the stated coordinates", () => {
+    expect(parse(CONTENT)).toMatchObject({ location: "Sungei Batangsi", latitude: 3.016235, longitude: 101.875244 });
+  });
+
+  it.each([
+    "Transfer the money to our bank account", "Account name: A Society", "Maybank 5140 1234 5678", "Maybank 5140-12-345678", "Maybank 1234567", "Acc no. 1234567", "Tel: 772 81234", "Call 03.7728.1234",
+    "Call Bob on 03-7728 1234", "WhatsApp 012-345 6789",
+  ])("leaves out %j", (line) => {
+    expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p><p>Bring a torch.</p>`).description).toBe("Bring a torch.");
+  });
+
+  it.each([
+    "Meet at the river bank car park", "On account of rain, bring boots", "Season 2025-2026 opener", "River bank 2 km",
+  ])("keeps %j", (line) => {
+    expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p>`).description).toBe(line);
+  });
+
+  it("keeps directions written under the registration heading", () => {
+    const html = "<p>Date: Sunday 10th January, 2027</p><h2>Registration</h2><p>Sign up.</p><h3>Directions</h3><p>Turn left.</p><h3>How to pay</h3><p>See Ahmad.</p>";
+    expect(parse(html).description).toBe("Directions:\nTurn left.");
+  });
+
+  it("reads a full-precision pin", () => {
+    const event = parse("<p>Date: Sunday 10th January, 2027</p><h2>Directions</h2><p>Coordinates: 3.01623512, 101.87524412</p>");
+    expect(event).toMatchObject({ latitude: 3.01623512, longitude: 101.87524412, description: "Directions:\nCoordinates: 3.01623512, 101.87524412" });
+  });
+
+  it("drops an empty Directions section and leaves the pin alone", () => {
+    const event = parse("<p>Run-site: TBD<br />Date: Sunday 10th January, 2027</p><h2>Directions</h2><p>TBD</p><p>On On!</p>");
+    expect(event.description).toBe("On On!");
+    expect(event.latitude).toBeUndefined();
   });
 });

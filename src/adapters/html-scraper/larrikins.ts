@@ -1,6 +1,10 @@
+import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
-import { applyDateWindow, decodeEntities, fetchHTMLPage, isPlaceholder } from "../utils";
+import { todayInTimezone } from "@/lib/timezone";
+import { findClockTime } from "../clock-time";
+import { namedOnAfterVenue } from "../on-after-text";
+import { applyDateWindow, chronoParseDate, decodeEntities, fetchHTMLPage, isPlaceholder, MS_PER_DAY, stripPlaceholder } from "../utils";
 
 /**
  * Sydney Larrikins (Sydney South Harbour HHH "Tuesday Beers") — sydney.larrikins.org
@@ -16,8 +20,8 @@ import { applyDateWindow, decodeEntities, fetchHTMLPage, isPlaceholder } from ".
  *   td.column-3  hare
  *   td.column-4  location: a suburb ("Potts Point", "Cremorne") or "TBC" (#2851)
  *
- * The "Next Run" page (street address + start time + bring) is still a
- * future enrichment pass.
+ * The home page has a panel for the next run with the start time, the meeting
+ * point and the on-after (#4240, #4241); see `parseNextRunPanel`.
  */
 
 const KENNEL_TAG = "larrikins-au";
@@ -70,6 +74,72 @@ export function parseLarrikinsRow(
   };
 }
 
+/** What the home page's "details for next Tuesday" panel adds to one run. */
+export interface NextRunPanel {
+  date: string;
+  startTime?: string;
+  location?: string;
+  /** `null` when the "On Inn" label is there but names no venue yet. */
+  onAfter?: string | null;
+}
+
+/**
+ * Read the next-run panel: one `<h3>` per field ("Time: 6:30pm", "Start: …",
+ * "On Inn: The Mill"), with the on-after's address in an `<h3>` of its own below
+ * the name. Null without a readable date, the only safe key: the panel's run
+ * number has been one behind the hareline's. Exported for unit testing.
+ */
+export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
+  const headings = $("h3").toArray().map((el) => ({
+    text: $(el).text().replaceAll(/\s+/g, " ").trim(),
+    isLink: $(el).find("a").length > 0,
+  }));
+  const field = (label: string) => {
+    const heading = headings.find(({ text }) => text.toLowerCase().startsWith(`${label}:`));
+    return heading?.text.slice(label.length + 1).trim();
+  };
+
+  const dateText = field("date");
+  const date = dateText ? chronoParseDate(dateText, "en-GB") : null;
+  if (!date) return null;
+
+  const onInn = field("on inn");
+  const below = headings.at(headings.findIndex(({ text }) => text.toLowerCase().startsWith("on inn:")) + 1);
+  const address = below && !below.isLink && isStreetLine(below.text) ? below.text : undefined;
+  return {
+    date,
+    startTime: findClockTime(field("time") ?? "")?.time,
+    location: stripPlaceholder(field("start")),
+    onAfter: onInn === undefined ? undefined : namedOnAfterVenue([onInn, address].filter(Boolean).join(", ")),
+  };
+}
+
+/** "58B Oxford Street, …" or "Shop 2, 12 Foo St", not "Long Lunch 2027". */
+function isStreetLine(text: string): boolean {
+  return /^\d/.test(text) || (text.includes(",") && !text.includes(":") && /\d/.test(text));
+}
+
+/** A panel date further than this from today is a typo in the year, not the next run. */
+const PANEL_RANGE_DAYS = 60;
+
+/**
+ * Add the panel's details to the hareline row of the same date. When the panel couldn't be
+ * read or its date is a typo, the next run's area ("East") is held back: it would overwrite
+ * the meeting point an earlier scrape took from the panel. Exported for unit testing.
+ */
+export function applyNextRunPanel(events: RawEventData[], panel: NextRunPanel | null, today: string): void {
+  if (!panel || Math.abs(Date.parse(panel.date) - Date.parse(today)) > PANEL_RANGE_DAYS * MS_PER_DAY) {
+    const next = events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date)).at(0);
+    if (next) next.location = undefined;
+    return;
+  }
+  const event = events.find((e) => e.date === panel.date);
+  if (!event) return;
+  event.startTime = panel.startTime;
+  event.location = panel.location ?? event.location;
+  event.onAfter = panel.onAfter;
+}
+
 export class LarrikinsAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -78,7 +148,9 @@ export class LarrikinsAdapter implements SourceAdapter {
     options?: { days?: number },
   ): Promise<ScrapeResult> {
     const url = source.url || SOURCE_URL_DEFAULT;
-    const page = await fetchHTMLPage(url);
+    // The home page is best effort: the hareline alone is a complete scrape, so one that
+    // fails is reported in the diagnostics and doesn't hold up reconcile.
+    const [page, home] = await Promise.all([fetchHTMLPage(url), fetchHTMLPage(new URL("/", url).href)]);
     if (!page.ok) return page.result;
 
     const events: RawEventData[] = [];
@@ -93,6 +165,9 @@ export class LarrikinsAdapter implements SourceAdapter {
       const event = parseLarrikinsRow(dateCell, runCell, hareCell, url, locationCell);
       if (event) events.push(event);
     });
+
+    const panel = home.ok ? parseNextRunPanel(home.$) : null;
+    applyNextRunPanel(events, panel, todayInTimezone("Australia/Sydney"));
 
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};
@@ -113,6 +188,7 @@ export class LarrikinsAdapter implements SourceAdapter {
           fetchMethod: "html-scrape",
           rowsFound: rows.length,
           eventsParsed: events.length,
+          nextRunPanel: panel?.date ?? (home.ok ? "not found" : "fetch failed"),
           fetchDurationMs: page.fetchDurationMs,
         },
       },

@@ -1,3 +1,4 @@
+import { findClockTime } from "../clock-time";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
@@ -448,6 +449,8 @@ export function parseDate(
   const separator = opts.dayFirst ? /[/.\-]/ : /[/\-]/;
   const parts = numeric.split(separator).map((s) => Number.parseInt(s, 10));
   if (parts.length !== 3 || parts.some(isNaN)) return null;
+  // "6/23 - 25" is a run of days with no year, not 23 June 2025 (Summit's 2023 outstation).
+  if (/^\d{1,2}\/\d{1,2} ?- ?\d{1,2}$/.test(numeric)) return null;
 
   let year: number, month: number, day: number;
 
@@ -469,7 +472,8 @@ export function parseDate(
 
 /**
  * Parse an explicit start-time cell from a Google Sheets row into "HH:MM"
- * (24-hour). Accepts "15:00", "3:00 pm", "3pm", "15:00:00". Returns
+ * (24-hour). Accepts "15:00", "3:00 pm", "3pm", "15:00:00", or an
+ * am/pm time with words around it ("11AM start", #3949). A bare number is no time. Returns
  * undefined for empty / placeholder / unparseable values so the caller can
  * fall through to `inferStartTime` rules. See #923 (Munich H3).
  *
@@ -489,7 +493,9 @@ export function parseSheetStartTimeCell(raw: string | undefined): string | undef
     return undefined;
   }
   // 12-hour "H:MM am/pm" or "Ham/pm"
-  return parse12HourTime(cleaned) ?? undefined;
+  // At the start of the cell only: "22 (3 left at 5pm)" is a head count.
+  const clock = findClockTime(cleaned);
+  return parse12HourTime(cleaned) ?? (clock?.start === 0 ? clock.time : undefined);
 }
 
 /**

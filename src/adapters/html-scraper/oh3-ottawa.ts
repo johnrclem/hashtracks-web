@@ -15,6 +15,7 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import { namedOnAfterVenue } from "../on-after-text";
 import {
   fetchHTMLPage,
   chronoParseDate,
@@ -25,6 +26,9 @@ import {
 
 const DEFAULT_START_TIME = "18:45";
 const KENNEL_TAG = "oh3-ca";
+
+/** The field labels of a block, for finding where the text before one ends. */
+const FIELD_LABEL_RE = /\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?)[\s\d]*:/i;
 
 /**
  * Parse a detailed event block (text between <hr> tags).
@@ -39,7 +43,9 @@ const KENNEL_TAG = "oh3-ca";
  *   Map:                      https://...
  *   Note 1:                   Expect shiggy!
  */
-export function parseDetailedBlock(text: string): RawEventData | null {
+export function parseDetailedBlock(block: string): RawEventData | null {
+  // A note can sit behind another field ("Hash Cash: $5 Note: bring a lamp"): give it its own line.
+  const text = block.replaceAll(/ (?=(?:Note|NOTE)[sS]?[ \d]*:)/g, "\n");
   // Run number + optional title: "R*n # 2203   Just wait until they see & hear me!"
   // The * is a literal asterisk (self-censored "Run")
   const runMatch = /R\*n\s*#\s*(\d+)\s*(.*)/i.exec(text);
@@ -49,17 +55,17 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   // A block with no theme on the R*n line can flow the next labelled field
   // onto it ("R*n # 2238 When: Monday, 30 November 2026 @ 6:45 p.m.") — cut
   // the title at the first field label so a "When:" line never becomes a title.
-  const titleRaw = runMatch[2].split(/\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Note(?:\s*\d+)?)\s*:/i)[0];
+  const titleRaw = runMatch[2].split(FIELD_LABEL_RE)[0];
   const title = titleRaw.trim() || undefined;
 
   // Parse labeled fields
   const whenMatch = /When:\s*(.+?)(?=\n|$)/i.exec(text);
   const haresMatch = /Hares?:\s*(.+?)(?=\n|$)/i.exec(text);
   const startMatch = /Start:\s*(.+?)(?=\n|$)/i.exec(text);
-  const onInMatch = /ON\s*IN:\s*(.+?)(?=\n|$)/i.exec(text);
+  // The value can sit on the line below its label; the next field can't be it.
+  const onInMatch = /ON\s*IN:([^\n]*)\n?([^\n]*)/i.exec(text);
   const hashCashMatch = /Hash\s*Cash:\s*(.+?)(?=\n|$)/i.exec(text);
   const mapMatch = /Map:\s*(https?:\/\/\S+)/i.exec(text);
-  const noteMatch = /Note(?:\s*\d+)?:\s*(.+?)(?=\n|$)/i.exec(text);
 
   // Parse date from "When:" field — format: "Monday, 30 March 2026 @ 6:45 p.m."
   if (!whenMatch) return null;
@@ -78,8 +84,14 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   }
 
   const descParts: string[] = [];
-  if (noteMatch) descParts.push(noteMatch[1].trim());
-  if (onInMatch) descParts.push(`ON IN: ${onInMatch[1].trim()}`);
+  const notes = parseNotes(text);
+  if (notes) descParts.push(notes);
+  // The ON IN venue is the on-after; a line that is more than a venue stays in the description.
+  const below = onInMatch?.[2] ?? "";
+  const nextLine = FIELD_LABEL_RE.test(below) || PLANNING_RE.test(below) ? "" : below;
+  const onInText = stripPlaceholder(onInMatch?.[1].trim() || nextLine);
+  const onAfter = onInMatch ? namedOnAfterVenue(onInText) : undefined;
+  if (onInText && onAfter === null) descParts.push(`ON IN: ${onInText}`);
   if (hashCashMatch) descParts.push(`Hash cash: ${hashCashMatch[1].trim()}`);
 
   return {
@@ -92,7 +104,26 @@ export function parseDetailedBlock(text: string): RawEventData | null {
     locationUrl: mapMatch?.[1],
     startTime,
     description: descParts.length > 0 ? descParts.join(" | ") : undefined,
+    onAfter,
   };
+}
+
+const NOTE_LINE_RE = /^Notes?[ \d]*:(.*)$/i;
+/** The "Planning ahead" list below the last block, or one of its rows. */
+const PLANNING_RE = /^(?:Planning ahead\b|\*{4}|\d{4} \w+,)/i;
+
+/** The "Note:" / "Note 1:" / "Notes:" text of a block. A note may run over several lines (#4200). */
+function parseNotes(text: string): string {
+  const parts: string[] = [];
+  let inNote = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.replaceAll(/\s+/g, " ").trim();
+    const note = NOTE_LINE_RE.exec(line);
+    if (note) inNote = true;
+    else if (line.search(FIELD_LABEL_RE) === 0 || PLANNING_RE.test(line)) inNote = false;
+    if (inNote) parts.push(note ? note[1].trim() : line);
+  }
+  return parts.filter(Boolean).join(" ");
 }
 
 /**

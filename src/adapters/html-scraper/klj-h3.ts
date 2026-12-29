@@ -2,6 +2,8 @@ import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { hasAnyErrors } from "../types";
 import { fetchWordPressPosts } from "../wordpress-api";
+import { containsHarePii } from "../hare-pii";
+import { parseDecimalCoordPair } from "@/lib/geo";
 import {
   applyDateWindow,
   chronoParseDate,
@@ -44,6 +46,103 @@ const TITLE_RUN_NUMBER_RE = /Run\s*#\s*(\d+)/i;
 const TITLE_RUN_PREFIX_RE = /Run\s*#\s*\d+\s*[,:-]?\s*/i;
 const TITLE_DATE_TOKEN_RE = /^(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+(?:\s+\d{4})?)/;
 
+/** Split "probably Bukit Kiara" or "Sungei Batangsi, probably (waiting …)" into the place and the line as typed. */
+function splitRunSiteHedge(raw: string | undefined): { venue?: string; hedge?: string } {
+  if (!raw) return {};
+  const trailing = raw.toLowerCase().indexOf(", probably");
+  if (trailing > 0) return { venue: raw.slice(0, trailing).trim(), hedge: raw };
+  const venue = raw.replace(/^probably\s+/i, "").trim();
+  return { venue: venue || undefined, hedge: venue === raw ? undefined : raw };
+}
+
+/** Marks a heading line in the flattened post text. */
+const HEADING_MARK = "\uE000";
+const HEADING_LINE_RE = /^\uE000(\d)(.*)/;
+/** Sections about signing in and paying: they carry bank details and a personal address. */
+const ADMIN_HEADING_RE = /regist|member|payment|\bfees?\b/i;
+const DIRECTIONS_HEADING_RE = /^ ?directions\b/i;
+/** The labelled fields `parseKljBody` reads. */
+const FIELD_LINE_RES = [
+  /^(?:run[- ]?site|travel time|date|registration) ?:/i,
+  /^(?:hares?|co[- ]?hares?) ?:/i,
+  /^(?:run starts?|run starts? at|on[- ]?after) ?:/i,
+];
+const isFieldLine = (line: string) => FIELD_LINE_RES.some((re) => re.test(line));
+const PRIVATE_LINE_RES = [
+  /\bbank(?: account| transfer| details| ?:)/i,
+  /\bacc(?:ount)?(?: name| number| no\b| ?:)/i,
+  /bank[ :]+\d{5}/i, // "Maybank 1234567"
+  /\b(?:tel|call|phone|whatsapp)\b.*\d{3}/i,
+  // A digit run that can be an account or a landline: "5140 1234 5678", "5140-12-345678", "03-7728 1234".
+  // "2025-2026" is a season.
+  /(?<![\d.])\d{8,}/,
+  /\b(?!20\d\d[- ]20\d\d\b)\d{4,}[- ](?:\d\d[- ])?\d{4,}/,
+  /\b0\d{1,2}[-. ]\d{3,}/,
+];
+/** Whether a line holds bank details or somebody's contact details. */
+const isPrivateLine = (line: string) => containsHarePii(line) || PRIVATE_LINE_RES.some((re) => re.test(line));
+
+/** The level of the sign-in heading that `level`/`text` is or stands under; 0 for none. */
+function nextAdminLevel(current: number, level: number, text: string): number {
+  if (current > 0 && level > current) return current;
+  return ADMIN_HEADING_RE.test(text) ? level : 0;
+}
+
+/**
+ * The post's lines, headings marked, without its sign-in sections and their subheadings. A
+ * "Directions" subheading in one is kept, but not the subheadings after it.
+ */
+function writeUpLines(post: string): string[] {
+  const marked = post.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
+  const lines: string[] = [];
+  /** Level of the sign-in heading we are under, 0 outside one. */
+  let adminLevel = 0;
+  let hidden = false;
+  for (const raw of stripHtmlTags(marked, "\n").split("\n")) {
+    const line = raw.trim();
+    const heading = HEADING_LINE_RE.exec(line);
+    if (heading) {
+      adminLevel = nextAdminLevel(adminLevel, Number(heading[1]), heading[2]);
+      hidden = adminLevel > 0 && !DIRECTIONS_HEADING_RE.test(heading[2]);
+      if (!hidden) lines.push(HEADING_MARK + heading[2]);
+    } else if (line && !hidden) {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+/**
+ * The post's own text: the write-up and the "Directions" section (#4254). Leaves out the
+ * labelled fields (read by `parseKljBody`), the registration section and any line with a
+ * phone number, an email address or payment details. HTML comments (old directions, a
+ * phone number) never reach the text.
+ *
+ * Exported for unit testing.
+ */
+export function parseKljWriteUp(post: string): string | undefined {
+  const out: string[] = [];
+  let directionsPending = false;
+  for (const line of writeUpLines(post)) {
+    if (line.startsWith(HEADING_MARK)) {
+      directionsPending = DIRECTIONS_HEADING_RE.test(line.slice(HEADING_MARK.length));
+      continue;
+    }
+    if (isPlaceholder(line)) {
+      directionsPending = false; // "Directions / TBD": nothing under the heading yet
+      continue;
+    }
+    if (isFieldLine(line) || isPrivateLine(line)) continue;
+    if (directionsPending) out.push("Directions:");
+    directionsPending = false;
+    out.push(line);
+  }
+  return out.length > 0 ? out.join("\n") : undefined;
+}
+
+/** The run-site pin the post states ("Coordinates: 3.016235, 101.875244"). */
+const COORDINATES_RE = /\bCoordinates: ?(-?\d{1,2}\.\d{3,}, ?-?\d{1,3}\.\d{3,})/i;
+
 /**
  * Extract labeled fields from an HTML post body.
  *
@@ -57,12 +156,15 @@ const TITLE_DATE_TOKEN_RE = /^(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+(?:\s+\d{4})?)
 export function parseKljBody(bodyHtml: string): {
   date?: string;
   runSite?: string;
-  runSiteTentative?: boolean;
+  /** The run-site line as typed, when it hedges ("probably …", "…, probably (waiting …)"). */
+  runSiteHedge?: string;
   travelTime?: string;
   hares?: string;
   coHares?: string;
   startTime?: string;
   registration?: string;
+  latitude?: number;
+  longitude?: number;
 } {
   const text = stripHtmlTags(bodyHtml, "\n");
   const labels =
@@ -81,11 +183,10 @@ export function parseKljBody(bodyHtml: string): {
   // Strip a leading "probably " qualifier — KLJ posts use it to mark a
   // tentative venue choice; the qualifier belongs in description, not in
   // the location field that drives geocoding. We surface a separate
-  // `runSiteTentative` flag so parseKljPost can preserve the source's
+  // `runSiteHedge` so parseKljPost can preserve the source's
   // hedge in the description (#1213, PR #1236 review).
   const runSiteRaw = grab("Run[- ]?site");
-  const runSiteTentative = runSiteRaw ? /^probably\s+/i.test(runSiteRaw) : undefined;
-  const runSite = runSiteRaw?.replace(/^probably\s+/i, "").trim() || undefined;
+  const { venue: runSite, hedge: runSiteHedge } = splitRunSiteHedge(runSiteRaw);
   const travelTime = grab("Travel\\s*Time");
   const dateRaw = grab("Date");
   const hares = grab("Hares?");
@@ -105,15 +206,19 @@ export function parseKljBody(bodyHtml: string): {
     startTime = parse12HourTime(normalized);
   }
 
+  const pin = parseDecimalCoordPair(COORDINATES_RE.exec(text)?.[1] ?? "");
+
   return {
     date,
     runSite,
-    runSiteTentative,
+    runSiteHedge,
     travelTime,
     hares,
     coHares,
     startTime,
     registration,
+    latitude: pin?.lat,
+    longitude: pin?.lng,
   };
 }
 
@@ -237,12 +342,17 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
   // a stable order so the merge fingerprint doesn't churn (#1213 +
   // PR #1236 review).
   const descriptionParts: string[] = [];
-  if (body.runSiteTentative && body.runSite) {
-    descriptionParts.push(`Run-site: probably ${body.runSite}`);
+  if (body.runSiteHedge) {
+    descriptionParts.push(`Run-site: ${body.runSiteHedge}`);
+  }
+  if (body.travelTime) {
+    descriptionParts.push(`Travel Time: ${body.travelTime}`);
   }
   if (body.registration) {
     descriptionParts.push(`Registration: ${body.registration}`);
   }
+  const writeUp = parseKljWriteUp(post.content);
+  if (writeUp) descriptionParts.push(writeUp);
   const description = descriptionParts.length > 0 ? descriptionParts.join("\n") : undefined;
 
   // Merge hares + coHares into a single normalized field so the
@@ -262,6 +372,8 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
       hares: normalizeHaresField(mergedHares),
       location:
         body.runSite && !isPlaceholder(body.runSite) ? body.runSite : undefined,
+      latitude: body.latitude,
+      longitude: body.longitude,
       startTime: body.startTime ?? DEFAULT_START_TIME,
       sourceUrl: post.url,
       description,

@@ -71,6 +71,8 @@ export interface SFH3Detail {
   prelube: string | null;
   /** The On On On venue; `null` when the page has none, so one the hares deleted is cleared. */
   onAfter: string | null;
+  /** The Comment field on its own (it is part of `description` too). */
+  comment?: string;
 }
 
 /** Labels whose values make up the description, in the iCal DESCRIPTION's order. */
@@ -202,6 +204,7 @@ export function parseSFH3DetailPage(html: string): SFH3Detail {
     description,
     prelube,
     onAfter,
+    comment: readField($, "run_comment")?.value,
   };
 }
 
@@ -442,4 +445,34 @@ export async function enrichSFH3Events(
   const enriched = pages.filter(({ event, detail }) => applyDetailToEvent(event, detail)).length;
 
   return { enriched, failures };
+}
+
+const RUN_PAGE_URL_RE = /^https:\/\/[^/]+\/runs\/\d+$/;
+
+/**
+ * The `readRunPages` source setting: add what only the run page has, its Cost and Comment, to
+ * the rows of another club's MultiHash feed (#3952 Stockholm). The feed keeps every other
+ * field, so none of SFH3's title, series or on-after rules apply.
+ *
+ * Past runs the feed still lists are read too, and a row whose page isn't read goes out without
+ * its description so that merge keeps the stored one: the feed's text alone would overwrite a
+ * Comment added on an earlier scrape.
+ */
+export async function addRunPageCostAndComment(
+  events: RawEventData[],
+): Promise<{ enriched: number; failures: SFH3EnrichFailure[] }> {
+  const rows = events
+    .filter((e): e is EnrichableEvent => RUN_PAGE_URL_RE.test(e.sourceUrl ?? ""))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const { pages, failures } = await fetchSFH3RunPages(rows.slice(0, MAX_ENRICH_PER_SCRAPE));
+  const read = new Set<RawEventData>(pages.map((p) => p.event));
+  for (const event of rows) if (!read.has(event)) event.description = undefined;
+  for (const { event, detail } of pages) {
+    // `null` clears a price the hares took off the page.
+    event.cost = detail.cost ?? null;
+    const comment = detail.comment && `Comment: ${detail.comment}`;
+    event.description = [event.description, comment].filter(Boolean).join("\n\n") || null;
+  }
+  return { enriched: pages.length, failures };
 }
