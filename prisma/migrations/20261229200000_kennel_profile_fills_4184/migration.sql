@@ -274,4 +274,18 @@ UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/PhuketHashHouseHar
 UPDATE "Kennel" SET "contactName" = 'GM: Open Plug', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'iron-pussy' AND NULLIF(BTRIM("contactName"), '') IS NULL;
 
+-- Travel Mode rules for the schedule fills above, as scripts/backfill-schedule-rules.ts
+-- derives them (prod never runs the seed). Only adds what is missing.
+INSERT INTO "ScheduleRule" (id, "kennelId", rrule, "startTime", "anchorDate", confidence, source, "sourceReference", "lastValidatedAt", "isActive", notes, label, "displayOrder", "createdAt", "updatedAt")
+SELECT 'sr_kp4184_galh3_1', k.id, 'CADENCE=MONTHLY;BYDAY=SA', '15:00', NULL, 'LOW'::"ScheduleConfidence", 'SEED_DATA'::"ScheduleRuleSource", 'Kennel.scheduleDayOfWeek/Frequency', NULL, true, 'Monthly schedule — specific week unknown, cannot project specific dates', NULL, 0, NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
+FROM "Kennel" k
+WHERE k."kennelCode" = 'galh3' AND k."scheduleDayOfWeek" = 'Saturday' AND k."scheduleFrequency" = 'Monthly' AND NOT k."listingOnly"
+  AND NOT EXISTS (SELECT 1 FROM "ScheduleRule" r WHERE r."kennelId" = k.id)
+ON CONFLICT ("kennelId", rrule, source) DO NOTHING;
+
+UPDATE "ScheduleRule" r SET "startTime" = v.start_time, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM (VALUES ('hayama-4h', '3:00 PM', '15:00'), ('bkk-harriettes', '5:15 PM', '17:15')) AS v(kennel_code, display_time, start_time)
+JOIN "Kennel" k ON k."kennelCode" = v.kennel_code AND k."scheduleTime" = v.display_time
+WHERE r."kennelId" = k.id AND r.source = 'SEED_DATA' AND r."sourceReference" = 'Kennel.scheduleDayOfWeek/Frequency' AND r."startTime" IS NULL;
+
 COMMIT;
