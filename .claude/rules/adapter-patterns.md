@@ -112,6 +112,7 @@ Details written in an entry's text that the built-in labels miss are read per so
 - **Meetup:** `readTemplateFields: true` reads the same template lines as the Google Calendar setting.
 - **iCal from a MultiHash site other than sfh3.com:** `readRunPages: true` adds the Cost and Comment of each run's `/runs/{id}` page (Stockholm, #3952). A row whose page fails goes out without its description, so the stored one stays.
 - **Facebook:** `onAfterPatterns` / `trailTypePatterns`, as for iCal (Hollyweird, #4018).
+- **Squarespace events:** `readBodyLines: true` keeps the body's paragraphs as lines, so a "Hares:" or "Hash Cash:" label below the first one is read (Buffalo, #3231). Turning it on for a stored source re-merges its rows. `minRunNumber` ignores series numbers in titles. `url` is the site root; the page goes in `collectionPath`, or event links double the path.
 - **Google Sheets:** `columns.startTime` also reads "11AM start" and ignores a bare number, so it can point at a head-count column. gviz blanks text in a mostly numeric column; `exportTabs: true` keeps it (Summit, #3949).
 - `isVenueUndecided` (`utils.ts`) is the shared test for a venue that says it is still open ("TBD (Memphis, TN)", "Location is TBD for now"). Google Calendar and iCal send `location: null` for one.
 

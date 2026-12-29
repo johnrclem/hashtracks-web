@@ -513,6 +513,9 @@ const htmlScraperEntries: HtmlScraperEntry[] = [
   // stays on the STATIC_SCHEDULE source. The static `/receding-hareline`
   // archive (#122–#334, 2008–2016) is a one-shot, not a scrape target (#2420).
   { pattern: onHost("upstatehashers.com"), name: "SquarespaceEventsAdapter", factory: () => new SquarespaceEventsAdapter() },
+  // ── Buffalo H3 (Buffalo, NY) ──
+  // BH3 — same shared SquarespaceEventsAdapter against the `/new-events` collection (#3231).
+  { pattern: onHost("hashinthebuff.com"), name: "SquarespaceEventsAdapter", factory: () => new SquarespaceEventsAdapter() },
   // HashStats — multi-kennel historical stats archive served as JSON over
   // POST {host}/{SLUG}/listhashes2 (DataTables shape). JSON-over-HTML_SCRAPER,
   // like SHITH3/Seletar. Kennel slugs come from config.kennelSlugMap, so one

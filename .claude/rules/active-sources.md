@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (483)
+# Active Sources (484)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (216 sources)
+## United States (217 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -59,8 +59,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Colorado H3 Aggregator Calendar** -> GOOGLE_CALENDAR -> bh3-co, mihi-huha, dh3-co
 - **Boulder H3 Website** -> HTML_SCRAPER -> bh3-co
 
-### Buffalo, NY (1)
+### Buffalo, NY (2)
 - **Buffalo H3 Google Calendar** -> GOOGLE_CALENDAR -> bh3
+- **Buffalo H3 Squarespace Events** -> HTML_SCRAPER -> bh3
 
 ### Capital District, NY (1)
 - **Halve Mein Website** -> HTML_SCRAPER -> halvemein

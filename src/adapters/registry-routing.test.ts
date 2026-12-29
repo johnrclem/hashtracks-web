@@ -226,7 +226,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   Sh3AuAdapter: ["Sydney H3 Hareline"],
   SlashHashAdapter: ["SLASH Run List"],
   SouthHamsH4Adapter: ["South Hams H3 (SH4) Website Hash Diary"],
-  SquarespaceEventsAdapter: ["Sacramento H3 Squarespace Events", "Von Tramp H3 Squarespace Events"],
+  SquarespaceEventsAdapter: ["Buffalo H3 Squarespace Events", "Sacramento H3 Squarespace Events", "Von Tramp H3 Squarespace Events"],
   StlH3Adapter: ["STL H3 Substack"],
   SubicBayHashAdapter: ["Subic Bay H3 Blogger Hareline"],
   SumoH3Adapter: ["Sumo H3 Website"],

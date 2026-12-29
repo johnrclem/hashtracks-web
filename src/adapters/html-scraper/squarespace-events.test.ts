@@ -330,6 +330,75 @@ describe("parseSquarespaceEvent", () => {
     expect(parseSquarespaceEvent(WEDNESDAY_EVENT, CONFIG, BASE, PT)?.hares).toBeUndefined();
   });
 
+  describe("Buffalo H3 settings (#3231)", () => {
+    const ET = "America/New_York";
+    const BUFFALO = "https://www.hashinthebuff.com";
+    const LINES: SquarespaceEventsConfig = {
+      kennelTag: "bh3", collectionPath: "/new-events", readBodyLines: true, minRunNumber: 100,
+    };
+    // Live 2026-12-29, trimmed to the text blocks. 2026-08-15 13:00 EDT.
+    const BIRTHDAY = {
+      id: "6a7b2053f29f297c5ae45ea1",
+      title: "Anal Birthday Hash",
+      fullUrl: "/new-events/2026/8/15/anal-birthday-hash",
+      startDate: Date.UTC(2026, 7, 15, 17, 0, 0),
+      endDate: Date.UTC(2026, 7, 15, 18, 0, 0),
+      location: { addressTitle: "", addressLine1: "125 Livingston Street", addressLine2: "Buffalo, NY, 14213" },
+      body: `<div class="sqs-html-content">
+        <p class="">Welcome Welcome Welcome to the Vacuum Ho and I Do Anal Birthday Hash</p><p class="">Hash Cash: $10</p><p class="">Hares: Vacuum Ho and I Do</p><p class="">Cum see how fast I do can whip something.</p></div>
+        <style>.fe-block {mix-blend-mode: ;}</style>`,
+    };
+
+    it("reads a hare and cost label below the first paragraph", () => {
+      expect(parseSquarespaceEvent(BIRTHDAY, LINES, BUFFALO, ET)).toMatchObject({
+        date: "2026-08-15",
+        startTime: "13:00",
+        kennelTags: ["bh3"],
+        hares: "Vacuum Ho and I Do",
+        cost: "$10",
+        location: "125 Livingston Street, Buffalo, NY, 14213",
+        sourceUrl: "https://www.hashinthebuff.com/new-events/2026/8/15/anal-birthday-hash",
+        description: [
+          "Welcome Welcome Welcome to the Vacuum Ho and I Do Anal Birthday Hash",
+          "Hash Cash: $10",
+          "Hares: Vacuum Ho and I Do",
+          "Cum see how fast I do can whip something.",
+        ].join("\n"),
+      });
+    });
+
+    it("keeps the one-line description and no cost for a source without readBodyLines", () => {
+      const parsed = parseSquarespaceEvent(BIRTHDAY, { kennelTag: "bh3" }, BUFFALO, ET);
+      expect(parsed?.description).not.toContain("\n");
+      expect(parsed).not.toHaveProperty("cost");
+    });
+
+    it("drops a cost with no amount", () => {
+      const event = { ...BIRTHDAY, body: "<p>Hash Cash: $</p>" };
+      expect(parseSquarespaceEvent(event, LINES, BUFFALO, ET)?.cost).toBeUndefined();
+    });
+
+    it.each([
+      ["FAL and Inverted 6 months of Hashing #1", undefined],
+      ["LOCATION CHANGE #2 - Hare Llama Trail", undefined],
+      ["Buffalo H3 Hash #868: The Friendly Lead Pipe Hash", 868],
+    ])("reads the run number of %s as %s", (title, runNumber) => {
+      expect(parseSquarespaceEvent({ ...BIRTHDAY, title }, LINES, BUFFALO, ET)?.runNumber).toBe(runNumber);
+    });
+
+    it.each([
+      "CANCELLED --- Family Friendly Frolicking --- CANCELLED",
+      "BH3 Monthly = CANCELLED",
+      `*****CANCELLED***** "I DO's" older than dirt birthday hashing event.`,
+    ])("marks %s as called off and keeps the row", (title) => {
+      expect(parseSquarespaceEvent({ ...BIRTHDAY, title }, LINES, BUFFALO, ET)).toMatchObject({ title, calledOff: true });
+    });
+
+    it("leaves a run that is on unmarked", () => {
+      expect(parseSquarespaceEvent(BIRTHDAY, LINES, BUFFALO, ET)).not.toHaveProperty("calledOff");
+    });
+  });
+
   it("returns null when startDate is missing or zero", () => {
     expect(
       parseSquarespaceEvent({ title: "x" }, CONFIG, BASE, PT),
