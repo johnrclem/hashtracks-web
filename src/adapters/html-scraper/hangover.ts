@@ -159,11 +159,12 @@ function collectSiblingText(
 
   let text = "";
   for (const node of nodes) {
-    const isBr = node.type === "tag" && node.name === "br";
-    const isBlock = node.type === "tag" && BLOCK_TAGS.has(node.name);
+    const tag = node.type === "tag" ? node.name : undefined;
     const $n = $(node as AnyNode);
     $n.find?.("br").replaceWith("\n");
-    text += isBr ? "\n" : isBlock ? `\n${$n.text()}\n` : $n.text();
+    if (tag === "br") text += "\n";
+    else if (tag && BLOCK_TAGS.has(tag)) text += `\n${$n.text()}\n`;
+    else text += $n.text();
   }
   return text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
 }
@@ -214,12 +215,26 @@ function joinHareLines(hares: string, text: string): string {
     .filter(Boolean);
   const end = lines.findIndex((_, i) => lines.slice(0, i + 1).join(" ") === hares);
   if (end === -1) return hares;
-  return lines
-    .slice(0, end + 1)
-    .reduce((list, line) =>
-      HARE_LINE_CONTINUES_RE.test(line) || HARE_LINE_OPEN_END_RE.test(list) ? `${list} ${line}` : `${list}, ${line}`,
-    );
+  let list = lines[0];
+  for (const line of lines.slice(1, end + 1)) {
+    const sameName = HARE_LINE_CONTINUES_RE.test(line) || HARE_LINE_OPEN_END_RE.test(list);
+    list += sameName ? ` ${line}` : `, ${line}`;
+  }
+  return list;
 }
+
+/**
+ * Labels that start a field in a post. Kept as a list, and compiled once, so
+ * adding one ("Recommended Prelube", "More Info", #4026) doesn't grow one long
+ * hand-written alternation.
+ */
+const FIELD_LABELS = [
+  "Date", "When", String.raw`Hare(?:\(s\)|s)?`, "(?:Recommended )?Pre[- ]?lube", "Trail Start", "Start",
+  "Location", "Where", "Hash Cash", "Cost", "Directions", "Trail (?:Type|Length)", "On[- ]?After",
+  "On On(?: Brunch)?", "More Info", "Metro Accessibility", "D.Erections", "Parking", "Shiggy Rating",
+  "Dog Friendly", "Stroller Friendly",
+];
+const FIELD_LABEL_BREAK_RE = new RegExp(String.raw`\s+(${FIELD_LABELS.join("|")})\s*:`, "gi");
 
 export function parseHangoverBody(text: string): {
   date?: string;
@@ -235,7 +250,7 @@ export function parseHangoverBody(text: string): {
     .replace(/\r/g, "") // Normalize Windows newlines.
     .replace(/\s+/g, " ") // Collapse inconsistent spacing from extracted HTML text.
     // Put labeled fields on their own logical lines so downstream field regexes are reliable.
-    .replace(/\s+(Date|When|Hare(?:\(s\)|s)?|(?:Recommended )?Pre[- ]?lube|Trail Start|Start|Location|Where|Hash Cash|Cost|Directions|Trail (?:Type|Length)|On[- ]?After|On On(?: Brunch)?|More Info|Metro Accessibility|D.Erections|Parking|Shiggy Rating|Dog Friendly|Stroller Friendly)\s*:/gi, "\n$1: ")
+    .replace(FIELD_LABEL_BREAK_RE, "\n$1: ")
     // Normalize compact "Pack Away at" / "Hare Away at" variants into a line boundary.
     .replace(/\s+(Pack Away|Hares? Away)\s+at\s+/gi, "\n$1 at ")
     // Normalize distance labels so Eagle/Turkey/Penguin can be extracted independently.
