@@ -139,23 +139,33 @@ const parseTime = parse12HourTime;
  *
  * Exported for testing.
  */
-/** Collect text from consecutive siblings, preserving <br> as newlines. */
+/** Top-level elements that start a line of their own; inline siblings stay on one line. */
+const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "figure", "table", "pre", "section"]);
+
+/**
+ * Collect text from consecutive siblings: a line per block element and per
+ * <br>. Inline siblings ("Alice <em>Long</em> Name") stay on one line.
+ */
 function collectSiblingText(
   $: cheerio.CheerioAPI,
   start: DomHandlerChildNode | undefined | null,
   direction: "forward" | "backward",
 ): string {
-  const parts: string[] = [];
-  let node = start;
-  while (node) {
+  const nodes: DomHandlerChildNode[] = [];
+  for (let node = start; node; node = direction === "forward" ? node.nextSibling : node.previousSibling) {
+    nodes.push(node);
+  }
+  if (direction === "backward") nodes.reverse();
+
+  let text = "";
+  for (const node of nodes) {
+    const isBr = node.type === "tag" && node.name === "br";
+    const isBlock = node.type === "tag" && BLOCK_TAGS.has(node.name);
     const $n = $(node as AnyNode);
     $n.find?.("br").replaceWith("\n");
-    const t = $n.text().trim();
-    if (t) parts.push(t);
-    node = direction === "forward" ? node.nextSibling : node.previousSibling;
+    text += isBr ? "\n" : isBlock ? `\n${$n.text()}\n` : $n.text();
   }
-  if (direction === "backward") parts.reverse();
-  return parts.join("\n");
+  return text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
 }
 
 export function extractTrailSection(html: string): string {
@@ -190,11 +200,9 @@ const HARE_LINE_CONTINUES_RE = /^(?:and\b|&)/i;
 const HARE_LINE_OPEN_END_RE = /(?:[,&]|\band)$/i;
 
 /**
- * Hares listed one per line ("A<br>B<br>C") become "A, B, C". `parseHangoverBody`
- * reads its fields from text with every line break collapsed, which would run
- * the names together ("A B C", #4026). Walks the lines of `text` from the hare
- * label on and, when they add up to `hares`, joins them as a list; hares written
- * on one line are returned as is.
+ * Hares listed one per line ("A<br>B<br>C") become "A, B, C". `hares` was read from
+ * text with its line breaks collapsed ("A B C", #4026), so find its lines again in
+ * `text`, from the hare label on. Hares written on one line are returned as is.
  */
 function joinHareLines(hares: string, text: string): string {
   const label = HARE_LABEL_RE.exec(text);
@@ -204,16 +212,13 @@ function joinHareLines(hares: string, text: string): string {
     .split("\n")
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
-  let joined = "";
-  let list = "";
-  for (let i = 0; i < lines.length && joined.length < hares.length; i++) {
-    const sameName = HARE_LINE_CONTINUES_RE.test(lines[i]) || HARE_LINE_OPEN_END_RE.test(lines[i - 1] ?? "");
-    joined += i === 0 ? lines[i] : ` ${lines[i]}`;
-    if (i === 0) list = lines[i];
-    else list += `${sameName ? "" : ","} ${lines[i]}`;
-    if (joined === hares) return list;
-  }
-  return hares;
+  const end = lines.findIndex((_, i) => lines.slice(0, i + 1).join(" ") === hares);
+  if (end === -1) return hares;
+  return lines
+    .slice(0, end + 1)
+    .reduce((list, line) =>
+      HARE_LINE_CONTINUES_RE.test(line) || HARE_LINE_OPEN_END_RE.test(list) ? `${list} ${line}` : `${list}, ${line}`,
+    );
 }
 
 export function parseHangoverBody(text: string): {

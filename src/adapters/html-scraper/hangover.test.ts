@@ -798,6 +798,7 @@ describe("HangoverAdapter Ghost API — post #212 trail-before-hr", () => {
 // #4026: posts written with no whitespace between paragraphs ("</p><p>") and no
 // <hr>. Fixtures are cut from the Ghost API `html` of posts #223 and #207.
 describe("paragraphs with no whitespace between them (#4026)", () => {
+  const parsePost = (html: string) => parseHangoverBody(extractTrailSection(html));
   const POST_223 =
     `<p><strong>H4 Trail #223</strong><br>Sunday, October 11th, 2026<br>$7.00 US<br>A to A<br><em>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
     `<p><strong>Theme:</strong><br>Hangover H3 Red Dress Recovery 2026</p>` +
@@ -820,15 +821,16 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
     expect(text).toContain("Special Red and Straight in the Navy\nStart:");
   });
 
-  it("reads the hares and the start of post #223", () => {
-    const fields = parseHangoverBody(extractTrailSection(POST_223));
+  it("reads the hares, the start (without its map link) and the on-after of post #223", () => {
+    const fields = parsePost(POST_223);
     expect(fields.date).toBe("2026-10-11");
     expect(fields.hares).toBe("Special Red and Straight in the Navy");
     expect(fields.location).toBe("The Green at Parkside 650 Parkside Pl NE, Washington, DC 20019");
+    expect(fields.onAfter).toBe("Sala Thai Minnesota Ave");
   });
 
   it("reads hares listed one per line as a list (post #207)", () => {
-    const fields = parseHangoverBody(extractTrailSection(POST_207));
+    const fields = parsePost(POST_207);
     expect(fields.date).toBe("2025-08-17");
     expect(fields.hares).toBe("Have You Blown My Stapler?, Straight in the Navy, Seven Queer Stitch");
     expect(fields.location).toBe(
@@ -840,7 +842,7 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
     const html =
       `<p><strong>Hare(s):</strong><br>Straight in the Navy<br>Seedless Asian Man<br>and possibly another mystery hare</p>` +
       `<p><strong>Start:</strong><br>The Howard Theatre</p>`;
-    expect(parseHangoverBody(extractTrailSection(html)).hares).toBe(
+    expect(parsePost(html).hares).toBe(
       "Straight in the Navy, Seedless Asian Man and possibly another mystery hare",
     );
   });
@@ -850,20 +852,14 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
       `<p><strong>Hare(s):</strong><br>Just Rebekah and Grinding Nemo</p>` +
       `<p><strong>Recommended Prelube:</strong><br>Buford's Biscuits for an awesome breakfast right near start... 7 W Market St, Leesburg, VA 20176</p>` +
       `<p><strong>Start:</strong><br>Leesburg Town Hall Garage<br>10 Loudoun St SW Leesburg, VA 20175</p>`;
-    const fields = parseHangoverBody(extractTrailSection(html));
+    const fields = parsePost(html);
     expect(fields.hares).toBe("Just Rebekah and Grinding Nemo");
     expect(fields.location).toBe("Leesburg Town Hall Garage 10 Loudoun St SW Leesburg, VA 20175");
   });
 
-  it("keeps the post's map link out of the location and its 'More Info' out of the on-after (post #223)", () => {
-    const fields = parseHangoverBody(extractTrailSection(POST_223));
-    expect(fields.location).not.toContain("http");
-    expect(fields.onAfter).toBe("Sala Thai Minnesota Ave");
-  });
-
   it("keeps text split across inline tags together", () => {
     const html = `<strong>Hare(s):</strong> Al<em>ice</em> and Bob<br><strong>Start:</strong> The Pub`;
-    const fields = parseHangoverBody(extractTrailSection(html));
+    const fields = parsePost(html);
     expect(fields.hares).toBe("Alice and Bob");
     expect(fields.location).toBe("The Pub");
   });
@@ -873,7 +869,14 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
       `<p><strong>Theme:</strong><br>Alice<br>Bob</p>` +
       `<p><strong>Hare(s):</strong><br>Alice Bob</p>` +
       `<p><strong>Start:</strong><br>The Pub</p>`;
-    expect(parseHangoverBody(extractTrailSection(html)).hares).toBe("Alice Bob");
+    expect(parsePost(html).hares).toBe("Alice Bob");
+  });
+
+  it("keeps a name split across inline tags whole next to an <hr>", () => {
+    const html = `<p>Prelube: Friday at the pub</p><hr><strong>Hare(s):</strong> Alice <em>Long</em> Name<br><strong>Start:</strong> The Pub`;
+    const fields = parsePost(html);
+    expect(fields.hares).toBe("Alice Long Name");
+    expect(fields.location).toBe("The Pub");
   });
 
   it("leaves hares written on one line as they are", () => {
