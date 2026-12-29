@@ -287,6 +287,33 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     expect(result.events[0]).toMatchObject({ title: "Boxing Day Hash! (MH3 Trail 1404)", runNumber: 1404 });
   });
 
+  it("reads no run number that the Page gives to runs on two dates (#4129)", async () => {
+    const listing = [
+      ["101", "Tinsel GyNO Hash (Trail 16)", 1778353200],
+      ["102", "GyNO Hash (Trail 16)", 1780772400],
+      ["103", "GyNO H3 Trail 17", 1783191600],
+      ["104", "MH3 Fun Run (Trail 16)", 1783796400],
+    ].map(([id, name, ts]) => fbListing(`100000000000${id}`, String(name), Number(ts))).join("");
+    mockedFetch.mockImplementation(async (url) =>
+      htmlResponse(String(url).endsWith("/upcoming_hosted_events") ? listing : "<html></html>"));
+    const fetching = new FacebookHostedEventsAdapter().fetch(
+      makeSource({
+        kennelTag: "mh3-tn",
+        pageHandle: "MemphisH3",
+        timezone: "America/Chicago",
+        upcomingOnly: true,
+        kennelPatterns: [[String.raw`\bGyNO\b`, "gynoh3"]],
+        titleRunNumberPatterns: [String.raw`\bTrail (\d{1,3})\b`],
+      }),
+      { days: 365 },
+    );
+    await vi.runAllTimersAsync(); // the pauses between detail pages
+    const result = await fetching;
+    expect(result.events.map((e) => [e.kennelTags[0], e.runNumber])).toEqual([
+      ["gynoh3", undefined], ["gynoh3", undefined], ["gynoh3", 17], ["mh3-tn", 16],
+    ]);
+  });
+
   it("populates diagnosticContext via applyDateWindow", async () => {
     mockedFetch.mockResolvedValueOnce(htmlResponse(FIXTURE_HTML));
     const adapter = new FacebookHostedEventsAdapter();

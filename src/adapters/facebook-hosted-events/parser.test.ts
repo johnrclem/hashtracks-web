@@ -575,9 +575,8 @@ function rawFromTitleWithStrips(title: string, titleStripPatterns?: string[]) {
 // ── #4078: run numbers written without a `#` ("MH3 Trail 1405") ──
 
 describe("titleRunNumberPatterns (#4078)", () => {
-  // Memphis H3's four-digit trail numbers; GyNO H3's one- and two-digit ones on the
-  // same Page stay unread (#4129: the Page labels two of its runs "Trail 16").
-  const MH3_TRAIL = [String.raw`(?:MH3 |\()Trail (\d{4})\b`];
+  // Memphis H3's four-digit trail numbers, and GyNO H3's one- to three-digit ones (#4129).
+  const MH3_TRAIL = [String.raw`(?:MH3 |\()Trail (\d{4})\b`, String.raw`\bGyNO\b.*\bTrail (\d{1,3})\b`];
   const runNumberOf = (name: string, titleRunNumberPatterns?: string[]) => {
     const html = `<script type="application/json">{
       "rich":{"__typename":"Event","id":"123456789012345","name":${JSON.stringify(name)}},
@@ -596,9 +595,11 @@ describe("titleRunNumberPatterns (#4078)", () => {
     ["MH3 December Drinking Practice", undefined],
     ["MH3 Moonlight Trail 2027 kickoff", undefined],
     ["St. Jude Marathon - MH3 Beer Stop!", undefined],
-    ["GyNO Hash (Trail 16)", undefined],
-    ["Menace Monday - GyNO H3 Trail 12 - Hared by Somebody", undefined],
-    ["GyNO H3 Trail 9: Strippy & Strappy's Epic Birthday Adventure", undefined],
+    ["GyNO Hash (Trail 16)", 16],
+    ["Menace Monday - GyNO H3 Trail 12 - Hared by Somebody", 12],
+    ["GyNO H3 Trail 9: Strippy & Strappy's Epic Birthday Adventure", 9],
+    ["GyNO H3 4/20 Trail", undefined],
+    ["MH3 & GyNO joint hash (Trail 1410)", 1410],
   ])("%j → %j", (name, expected) => {
     expect(runNumberOf(name, MH3_TRAIL)).toBe(expected);
   });

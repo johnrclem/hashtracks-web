@@ -55,7 +55,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag } from "./kennel-resolver";
 import type { RawEventData } from "@/adapters/types";
-import { processRawEvents, simulateBackfillMerge, prepareRowForMerge, CreateOnlyViolation, BackfillRowRejected, type MatchPath, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, resolveUpdatedTitle, isReplaceableDefaultTitle, isRunMarkerOnlyTitle, isDayNumberFallbackTitle, normalizeThemeTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds, isAdminLocked, isImplausibleEndTime, hasConflictingRunNumber, venueTextChanged } from "./merge";
+import { processRawEvents, simulateBackfillMerge, prepareRowForMerge, CreateOnlyViolation, BackfillRowRejected, type MatchPath, sanitizeTitle, sanitizeLocation, sanitizeHares, friendlyKennelName, rewriteStaleDefaultTitle, resolveUpdatedTitle, isReplaceableDefaultTitle, isRunMarkerOnlyTitle, isDayNumberFallbackTitle, normalizeThemeTitle, suppressRedundantCity, NON_ENGLISH_GEO_RE, completenessScore, pickCanonicalEventId, pickCanonicalEventIds, isAdminLocked, isImplausibleEndTime, hasConflictingRunNumber, isFullerAddress, venueTextChanged } from "./merge";
 
 const mockSourceFind = vi.mocked(prisma.source.findUnique);
 const _mockSourceUpdate = vi.mocked(prisma.source.update);
@@ -7714,7 +7714,7 @@ describe("a second entry beside one the source still lists", () => {
     mockFingerprint.mockImplementation((e) => `fp_${e.sourceUrl}_${e.title}`);
     if (unchanged) {
       vi.mocked(prisma.rawEvent.findMany).mockResolvedValue([
-        { id: "raw_stored", fingerprint: `fp_${stored.sourceUrl}_${stored.title}`, processed: true, eventId: "evt_stored" },
+        { id: "raw_stored", fingerprint: `fp_${stored.sourceUrl}_${stored.title}`, processed: true, eventId: "evt_stored", rawData: stored },
       ] as never);
     }
     mockEventFindMany.mockImplementation((async () => [storedEvent("evt_stored", stored, eventUrl)]) as never);
@@ -8562,5 +8562,62 @@ describe("a venue that is still open", () => {
     await processRawEvents("src_fb", [buildRawEvent({ location: TBD, description: "Edited" })]);
     expect(mockEventUpdate.mock.calls.some(([call]) => (call.data as Record<string, unknown>).description === "Edited")).toBe(true);
     expect(venueWrite()?.locationName).toBe(expected);
+  });
+
+  describe("a bare place name and its full address (#3804)", () => {
+    const BARE = "crystal lake";
+    const FULL = "Crystal Lake Camp Grounds, State Rte 39, Azusa, CA 91702";
+
+    it("takes the address from a less trusted source and keeps the pin and city", async () => {
+      source(7);
+      mockEventFindMany.mockResolvedValue([onEvent({ locationName: BARE, locationCity: "Azusa, CA" })] as never);
+      await processRawEvents("src_gcal", [buildRawEvent({ location: FULL })]);
+      expect(venueWrite()).toMatchObject({ locationName: FULL });
+      for (const kept of ["latitude", "longitude", "locationCity"]) expect(venueWrite()).not.toHaveProperty(kept);
+    });
+
+    it.each<[string, Record<string, unknown>, string, string?]>([
+      ["the address is another place", {}, "Lake Perris, 17801 Lake Perris Dr, Perris, CA"],
+      ["the event has a street already", { locationStreet: "9877 N Crystal Lake Rd" }, FULL],
+      ["the address is in another city", { locationCity: "Memphis, TN" }, FULL],
+      ["the address is a fixed schedule's", {}, FULL, "STATIC_SCHEDULE"],
+    ])("keeps the stored venue when %s", async (_, over, location, type) => {
+      source(7, type);
+      mockEventFindMany.mockResolvedValue([onEvent({ locationName: BARE, locationCity: null, ...over })] as never);
+      await processRawEvents("src_gcal", [buildRawEvent({ location })]);
+      expect(venueWrite()).toBeUndefined();
+    });
+
+    it.each([
+      ["keeps the address the other source still gives", [FULL], FULL],
+      ["goes back to the bare name when no source gives the address", [], BARE],
+    ])("%s when the trusted page is edited", async (_, others, expected) => {
+      source(8, "HASHREGO");
+      mockEventFindMany.mockResolvedValue([onEvent({ locationName: FULL })] as never);
+      vi.mocked(prisma.rawEvent.findMany).mockImplementation((({ where }: { where: Record<string, unknown> }) =>
+        Promise.resolve(where.eventId ? others.map((location) => ({ rawData: { location } })) : [])) as never);
+      await processRawEvents("src_rego", [buildRawEvent({ location: BARE, latitude: 34.32, longitude: -117.84, description: "Edited" })]);
+      // The trusted page's own pin lands either way.
+      expect(venueWrite()).toMatchObject({ locationName: expected, latitude: 34.32, longitude: -117.84, description: "Edited" });
+    });
+
+    it.each([
+      [FULL, BARE, true],
+      ["Crossed Arrows Park, 6102 E Acoma Dr, Phoenix, AZ", "Crossed Arrows Park", true],
+      ["Plough, 12 High St, Ware", "The Plough", false],
+      ["Plough, 12 High St, Ware", "Plough", true],
+      ["Plough and Harrow, 12 High St, Ware", "Plough", false],
+      ["The Plough and Harrow, 12 High St, Ware", "The Plough", false],
+      ["Memorial Park Golf Course, 1001 E Memorial Loop, Houston, TX", "Memorial Park", false],
+      ["San Diego Zoo, 2920 Zoo Dr, San Diego, CA", "San Diego", false],
+      ["Crystal Lakeside Inn, 5 Main St", BARE, false],
+      ["The Green Room, 5 Main St, Memphis, TN", "Memphis", false],
+      ["Crystal Lake Camp Grounds", BARE, false],
+      ["Crystal Lake, 12 Shore Rd (TBD)", BARE, false],
+      [FULL, "Crystal Lake, CA", false],
+      [FULL, null, false],
+    ])("isFullerAddress(%j, %j) is %s", (full, bare, expected) => {
+      expect(isFullerAddress(full, bare)).toBe(expected);
+    });
   });
 });

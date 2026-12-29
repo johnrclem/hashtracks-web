@@ -177,7 +177,8 @@ export interface FacebookHostedEventsConfig {
   /**
    * Optional run-number regexes (capture group 1) for a Page that numbers its
    * runs without a `#` (#4078 Memphis H3: "MH3 Trail 1405 - January Moonlight
-   * Trail"). Used only when the event name has no `#NNN`.
+   * Trail"). Used only when the event name has no `#NNN`. With this set, a number the
+   * Page gives to runs on two dates is read for neither (#4129).
    */
   titleRunNumberPatterns?: string[];
 }
@@ -317,6 +318,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // Merge upcoming + past, deduping by FB event id so an event appearing on
     // both tabs (e.g. "today") keeps its enriched upcoming copy.
     const combinedEvents = dedupeByEventId([...enriched.events, ...past.events]);
+    if (config.titleRunNumberPatterns?.length) dropRepeatedRunNumbers(combinedEvents);
 
     return {
       ...windowed,
@@ -772,6 +774,24 @@ function dedupeByEventId(events: RawEventData[]): RawEventData[] {
     out.push(event);
   }
   return out;
+}
+
+/**
+ * Take the run number off every row of a kennel that shares it with a run on another date
+ * (#4129: GyNO H3's Page calls both its December and its January run "Trail 16"). One of them
+ * is a slip, and the Page doesn't say which. `undefined` keeps a number that is already stored.
+ */
+function dropRepeatedRunNumbers(events: RawEventData[]): void {
+  const datesByNumber = new Map<string, Set<string>>();
+  const key = (event: RawEventData) => `${event.kennelTags[0]}|${event.runNumber}`;
+  for (const event of events) {
+    if (event.runNumber == null) continue;
+    const dates = datesByNumber.get(key(event)) ?? new Set<string>();
+    datesByNumber.set(key(event), dates.add(event.date));
+  }
+  for (const event of events) {
+    if ((datesByNumber.get(key(event))?.size ?? 0) > 1) event.runNumber = undefined;
+  }
 }
 
 function sleep(ms: number): Promise<void> {

@@ -1494,6 +1494,23 @@ const OPEN_VENUE_RE = /(?<![\p{L}\p{N}])(?:tb[acd]|t\.b\.[acd]|to be (?:announce
  */
 const isOpenVenue = (location: string | null | undefined): boolean => !!location && OPEN_VENUE_RE.test(location);
 
+/** Words that may follow a place's name in its address without making it another place. */
+const SITE_WORDS = new Set(["camp", "campground", "campgrounds", "camping", "ground", "grounds", "area", "parking", "lot", "trailhead"]);
+
+/**
+ * True when `full` is the address of the place `bare` only names (#3804): "crystal lake" and "Crystal
+ * Lake Camp Grounds, State Rte 39, Azusa, CA 91702". The address has to start with the name, with at
+ * most site words after it: "The Plough" is not "The Plough and Harrow, 12 High St".
+ */
+export function isFullerAddress(full: string | null | undefined, bare: string | null | undefined): boolean {
+  if (!full || !bare || /[\d,]/.test(bare) || !/\d/.test(full) || !full.includes(",")) return false;
+  if (isOpenVenue(full) || isOpenVenue(bare)) return false;
+  const name = addrKey(bare).split(" ");
+  const place = addrKey(full.slice(0, full.indexOf(","))).split(" ");
+  return name[0] !== "" && name.every((word, i) => word === place[i])
+    && place.slice(name.length).every((word) => SITE_WORDS.has(word));
+}
+
 /** Every column that belongs to the venue. A venue is replaced whole, so its name, pin and city agree. */
 const NO_VENUE = {
   locationName: null, locationStreet: null, locationAddress: null,
@@ -2792,7 +2809,10 @@ async function upsertCanonicalEvent(
     // sources, and a repeating calendar entry with nothing about this run (#3782),
     // get the null-field enrichment path in the else branch.
     if (!fillsOnly) {
-      if (await reopensNamedVenue(event, existingEvent, ctx)) event = withoutVenue(event);
+      if (await losesNamedVenue(event, existingEvent, ctx)) {
+        // A bare name keeps its row's own pin and map link: they are for the same place.
+        event = isOpenVenue(event.location) ? withoutVenue(event) : { ...event, location: existingEvent.locationName ?? undefined };
+      }
       // A changed venue drops the cached pin like `dropCachedCoords`: geocode the
       // new venue, and clear the old pin + city if the new one doesn't resolve.
       const venueChanged = venueTextChanged(event, existingEvent);
@@ -3002,10 +3022,18 @@ async function upsertCanonicalEvent(
     // The only dateUtc write here is the recompose when this branch fills a
     // missing startTime (#1654, below); the event keeps its date.
     else {
+      const venue = sanitizeLocation(event.location);
+      const maySettle = ctx.trustLevel < existingEvent.trustLevel && ctx.sourceType !== "STATIC_SCHEDULE" && !!venue;
       // A settled venue replaces one that is still open, name, pin and city together.
-      const settlesVenue = ctx.trustLevel < existingEvent.trustLevel && ctx.sourceType !== "STATIC_SCHEDULE"
-        && isOpenVenue(existingEvent.locationName) && !!sanitizeLocation(event.location) && !isOpenVenue(event.location);
-      const storedVenue = settlesVenue ? NO_VENUE : existingEvent;
+      const settlesVenue = maySettle && isOpenVenue(existingEvent.locationName) && !isOpenVenue(event.location);
+      // The full address replaces the bare name of the same place, whose pin and city stay. A city it
+      // doesn't mention means another place of that name.
+      const storedCity = addrKey(existingEvent.locationCity?.split(",")[0]);
+      const spellsOutVenue = maySettle && !existingEvent.locationStreet
+        && isFullerAddress(venue, existingEvent.locationName) && ` ${addrKey(venue)} `.includes(storedCity && ` ${storedCity} `);
+      let storedVenue: typeof existingEvent | typeof NO_VENUE = existingEvent;
+      if (settlesVenue) storedVenue = NO_VENUE;
+      else if (spellsOutVenue) storedVenue = { ...existingEvent, locationName: null };
       const enrichData: Record<string, unknown> = settlesVenue ? { ...NO_VENUE } : {};
       if (!existingEvent.description && event.description) {
         enrichData.description = event.description;
@@ -3347,13 +3375,15 @@ function withoutVenue(event: RawEventData): RawEventData {
 }
 
 /**
- * True when the row says its venue is still open while the event shows one that another source
- * names. Without this, each edit of the more trusted "TBD" page would take the venue away again,
+ * True when the row says its venue is still open, or gives only the name of the place, while the
+ * event shows the venue or full address another source gives. Without this, each edit of the more
+ * trusted "TBD" or "crystal lake" page would take the venue away again,
  * and the other source's unchanged row is skipped, so it would not come back.
  */
-async function reopensNamedVenue(event: RawEventData, existing: EventRow, ctx: MergeContext): Promise<boolean> {
+async function losesNamedVenue(event: RawEventData, existing: EventRow, ctx: MergeContext): Promise<boolean> {
   const venue = existing.locationName;
-  if (!isOpenVenue(event.location) || !venue || isOpenVenue(venue)) return false;
+  if (!venue || isOpenVenue(venue)) return false;
+  if (!isOpenVenue(event.location) && !isFullerAddress(venue, sanitizeLocation(event.location))) return false;
   const others = await currentRowsOfOtherSources(existing.id, ctx);
   return others.some((row) => sanitizeLocation(row.location) === venue);
 }
