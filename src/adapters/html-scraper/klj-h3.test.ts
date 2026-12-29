@@ -103,7 +103,7 @@ describe("parseKljBody", () => {
 <p>Date: Sunday 1st November, 2026</p>`;
     const parsed = parseKljBody(html);
     expect(parsed.runSite).toBe("Nambee estate");
-    expect(parsed.runSiteTentative).toBe(true);
+    expect(parsed.runSiteHedge).toMatch(/^probably /i);
   });
 
   it("does not flag tentative when runSite has no 'probably' prefix", () => {
@@ -111,13 +111,13 @@ describe("parseKljBody", () => {
 <p>Date: Sunday 1st November, 2026</p>`;
     const parsed = parseKljBody(html);
     expect(parsed.runSite).toBe("Nambee estate");
-    expect(parsed.runSiteTentative).toBe(false);
+    expect(parsed.runSiteHedge).toBeUndefined();
   });
 
-  it("leaves runSiteTentative undefined when runSite is missing", () => {
+  it("leaves runSiteHedge undefined when runSite is missing", () => {
     const parsed = parseKljBody(`<p>Date: Sunday 1st November, 2026</p>`);
     expect(parsed.runSite).toBeUndefined();
-    expect(parsed.runSiteTentative).toBeUndefined();
+    expect(parsed.runSiteHedge).toBeUndefined();
   });
 
   it("handles empty body", () => {
@@ -139,6 +139,8 @@ Run Starts at: 2:00 pm</p>
 <p>Questions? Mail someone@example.org</p>
 <h2>Registration &#038; Membership Renewal</h2>
 <p>Bank transfer to account number 1234567890.</p>
+<h3>How to pay</h3>
+<p>Ask the treasurer.</p>
 <h2>Directions</h2>
 <p>Coordinates: 3.016235, 101.875244</p>
 <p>&nbsp;</p>
@@ -166,6 +168,18 @@ After 8.3km turn left.</p>`;
 
   it("takes the venue without its hedge and the pin from the stated coordinates", () => {
     expect(parse(CONTENT)).toMatchObject({ location: "Sungei Batangsi", latitude: 3.016235, longitude: 101.875244 });
+  });
+
+  it.each([
+    "Transfer the money to our bank account", "Account name: A Society", "Maybank 5140 1234 5678",
+    "Call Bob on 03-7728 1234", "WhatsApp 012-345 6789",
+  ])("leaves out %j", (line) => {
+    expect(parse(`<p>Date: Sunday 10th January, 2027</p><p>${line}</p><p>Bring a torch.</p>`).description).toBe("Bring a torch.");
+  });
+
+  it("reads a full-precision pin", () => {
+    const event = parse("<p>Date: Sunday 10th January, 2027</p><h2>Directions</h2><p>Coordinates: 3.01623512, 101.87524412</p>");
+    expect(event).toMatchObject({ latitude: 3.01623512, longitude: 101.87524412, description: "Directions:\nCoordinates: 3.01623512, 101.87524412" });
   });
 
   it("drops an empty Directions section and leaves the pin alone", () => {

@@ -28,7 +28,8 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, ScrapeResult, RawEventData } from "../types";
-import { validateSourceConfig, applyDateWindow } from "../utils";
+import { validateSourceConfig, applyDateWindow, compilePatterns, trailTypeFrom } from "../utils";
+import { onAfterFromPatterns } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, formatYmdInTimezone } from "@/lib/timezone";
 import {
@@ -181,6 +182,13 @@ export interface FacebookHostedEventsConfig {
    * Page gives to runs on two dates is read for neither (#4129).
    */
   titleRunNumberPatterns?: string[];
+  /**
+   * Regexes (case-insensitive, `^` at each line) whose capture is the on-after venue or the
+   * trail type written in the post, as the iCal settings of the same names (#4018 Hollyweird:
+   * "On-After: Drink & Food @ the party", "🏁 A to A Trail").
+   */
+  onAfterPatterns?: string[];
+  trailTypePatterns?: string[];
 }
 
 /**
@@ -295,6 +303,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // fetchFbListing returns usedProxy:true), so it's the single source of
     // truth for "did this scrape need the proxy?".
     const enriched = await enrichWithDetails(windowed.events, { useProxy: usedProxy });
+    enriched.events = readPostPatterns(enriched.events, config);
 
     // Past-events backfill (#1940). Best-effort and isolated: a past-tab
     // failure is recorded in diagnostics only — never added to top-level
@@ -507,6 +516,22 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
       ? { dogFriendly: extra.dogFriendly }
       : {}),
   };
+}
+
+/** Read `onAfterPatterns` / `trailTypePatterns` from each post; without them the events are unchanged. */
+function readPostPatterns(events: RawEventData[], config: FacebookHostedEventsConfig): RawEventData[] {
+  const onAfterPatterns = compilePatterns(config.onAfterPatterns ?? []);
+  const trailTypePatterns = compilePatterns(config.trailTypePatterns ?? []);
+  if (onAfterPatterns.length + trailTypePatterns.length === 0) return events;
+  return events.map((event) => {
+    if (!event.description) return event;
+    const onAfter = onAfterFromPatterns(event.description, onAfterPatterns);
+    return {
+      ...event,
+      ...trailTypeFrom(event.description, trailTypePatterns),
+      ...(onAfter === undefined ? {} : { onAfter }),
+    };
+  });
 }
 
 interface DetailFetchOutcome {

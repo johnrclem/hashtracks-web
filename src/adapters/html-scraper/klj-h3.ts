@@ -3,6 +3,7 @@ import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "..
 import { hasAnyErrors } from "../types";
 import { fetchWordPressPosts } from "../wordpress-api";
 import { containsHarePii } from "../hare-pii";
+import { parseDecimalCoordPair } from "@/lib/geo";
 import {
   applyDateWindow,
   chronoParseDate,
@@ -45,21 +46,23 @@ const TITLE_RUN_NUMBER_RE = /Run\s*#\s*(\d+)/i;
 const TITLE_RUN_PREFIX_RE = /Run\s*#\s*\d+\s*[,:-]?\s*/i;
 const TITLE_DATE_TOKEN_RE = /^(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+(?:\s+\d{4})?)/;
 
-/** "probably Bukit Kiara" and "Sungei Batangsi, probably (waiting for hares to confirm)" → the place alone. */
-function splitRunSiteHedge(raw: string | undefined): { venue?: string; tentative?: boolean } {
+/** Split "probably Bukit Kiara" or "Sungei Batangsi, probably (waiting …)" into the place and the line as typed. */
+function splitRunSiteHedge(raw: string | undefined): { venue?: string; hedge?: string } {
   if (!raw) return {};
   const trailing = raw.toLowerCase().indexOf(", probably");
-  if (trailing > 0) return { venue: raw.slice(0, trailing).trim(), tentative: true };
+  if (trailing > 0) return { venue: raw.slice(0, trailing).trim(), hedge: raw };
   const venue = raw.replace(/^probably\s+/i, "").trim();
-  return { venue: venue || undefined, tentative: venue !== raw };
+  return { venue: venue || undefined, hedge: venue === raw ? undefined : raw };
 }
 
 /** Marks a heading line in the flattened post text. */
 const HEADING_MARK = "\u0001";
+const HEADING_LINE_RE = new RegExp(String.raw`^${HEADING_MARK}(\d)(.*)`); // nosemgrep: detect-non-literal-regexp — constant above
 /** Sections about signing in and paying: they carry bank details and a personal address. */
 const ADMIN_HEADING_RE = /regist|member|payment|\bfees?\b/i;
 const FIELD_LINE_RE = /^(?:run[- ]?site|travel time|date|(?:co[- ]?)?hares?|registration|run starts?(?: at)?|on[- ]?after) ?:/i;
-const PAYMENT_LINE_RE = /\d{8,}|\baccount number\b|\bbank transfer\b/i;
+/** Bank details, and a digit run that can be an account or a landline ("5140 1234 5678", "03-7728 1234"). */
+const PAYMENT_LINE_RE = /(?<![\d.])\d{8,}|\b\d{4,}[- ]\d{4,}|\b0\d{1,2}[- ]\d{3,}|\bbank\b|\baccounts?\b/i;
 
 /**
  * The post's own text: the write-up and the "Directions" section (#4254). Leaves out the
@@ -70,36 +73,41 @@ const PAYMENT_LINE_RE = /\d{8,}|\baccount number\b|\bbank transfer\b/i;
  * Exported for unit testing.
  */
 export function parseKljWriteUp(bodyHtml: string): string | undefined {
-  const marked = bodyHtml.replaceAll(/<h[1-6]\b[^>]*>/gi, `$&\n${HEADING_MARK}`);
+  const marked = bodyHtml.replaceAll(/<h([1-6])\b[^>]*>/gi, `$&\n${HEADING_MARK}$1`);
   const out: string[] = [];
-  let heading: string | undefined;
-  let skipping = false;
+  let directionsPending = false;
+  /** Level of the sign-in heading being skipped; its subheadings are part of it. */
+  let skippedLevel = 0;
   for (const raw of stripHtmlTags(marked, "\n").split("\n")) {
     const line = raw.trim();
-    if (line.startsWith(HEADING_MARK)) {
-      heading = line.slice(1).trim();
-      skipping = ADMIN_HEADING_RE.test(heading);
+    const heading = HEADING_LINE_RE.exec(line);
+    if (heading) {
+      const level = Number(heading[1]);
+      if (skippedLevel && level > skippedLevel) continue;
+      skippedLevel = ADMIN_HEADING_RE.test(heading[2]) ? level : 0;
+      directionsPending = /^ ?directions\b/i.test(heading[2]);
       continue;
     }
-    if (skipping || !line) continue;
+    if (skippedLevel || !line) continue;
     if (isPlaceholder(line)) {
-      heading = undefined; // "Directions / TBD": nothing under the heading yet
+      directionsPending = false; // "Directions / TBD": nothing under the heading yet
       continue;
     }
     if (FIELD_LINE_RE.test(line) || PAYMENT_LINE_RE.test(line) || containsHarePii(line)) continue;
-    if (heading && /^directions\b/i.test(heading)) out.push("Directions:");
-    heading = undefined;
+    if (directionsPending) out.push("Directions:");
+    directionsPending = false;
     out.push(line);
   }
   return out.length > 0 ? out.join("\n") : undefined;
 }
 
-const COORDINATES_RE = /\bCoordinates: ?(-?\d{1,2}\.\d{3,}), ?(-?\d{1,3}\.\d{3,})/i;
+const COORDINATES_RE = /\bCoordinates: ?(-?\d{1,2}\.\d{3,}, ?-?\d{1,3}\.\d{3,})/i;
 
 /** The run-site pin the post states ("Coordinates: 3.016235, 101.875244"). */
-function parseKljCoordinates(writeUp: string | undefined): { latitude?: number; longitude?: number } {
-  const m = COORDINATES_RE.exec(writeUp ?? "");
-  return m ? { latitude: Number(m[1]), longitude: Number(m[2]) } : {};
+function parseKljCoordinates(bodyHtml: string): { latitude?: number; longitude?: number } {
+  const m = COORDINATES_RE.exec(stripHtmlTags(bodyHtml, "\n"));
+  const point = m && parseDecimalCoordPair(m[1]);
+  return point ? { latitude: point.lat, longitude: point.lng } : {};
 }
 
 /**
@@ -117,7 +125,6 @@ export function parseKljBody(bodyHtml: string): {
   runSite?: string;
   /** The run-site line as typed, when it hedges ("probably …", "…, probably (waiting …)"). */
   runSiteHedge?: string;
-  runSiteTentative?: boolean;
   travelTime?: string;
   hares?: string;
   coHares?: string;
@@ -141,10 +148,10 @@ export function parseKljBody(bodyHtml: string): {
   // Strip a leading "probably " qualifier — KLJ posts use it to mark a
   // tentative venue choice; the qualifier belongs in description, not in
   // the location field that drives geocoding. We surface a separate
-  // `runSiteTentative` flag so parseKljPost can preserve the source's
+  // `runSiteHedge` so parseKljPost can preserve the source's
   // hedge in the description (#1213, PR #1236 review).
   const runSiteRaw = grab("Run[- ]?site");
-  const { venue: runSite, tentative: runSiteTentative } = splitRunSiteHedge(runSiteRaw);
+  const { venue: runSite, hedge: runSiteHedge } = splitRunSiteHedge(runSiteRaw);
   const travelTime = grab("Travel\\s*Time");
   const dateRaw = grab("Date");
   const hares = grab("Hares?");
@@ -167,8 +174,7 @@ export function parseKljBody(bodyHtml: string): {
   return {
     date,
     runSite,
-    runSiteHedge: runSiteTentative ? runSiteRaw : undefined,
-    runSiteTentative,
+    runSiteHedge,
     travelTime,
     hares,
     coHares,
@@ -327,7 +333,7 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
       hares: normalizeHaresField(mergedHares),
       location:
         body.runSite && !isPlaceholder(body.runSite) ? body.runSite : undefined,
-      ...parseKljCoordinates(writeUp),
+      ...parseKljCoordinates(post.content),
       startTime: body.startTime ?? DEFAULT_START_TIME,
       sourceUrl: post.url,
       description,

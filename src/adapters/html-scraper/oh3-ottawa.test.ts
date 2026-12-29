@@ -106,10 +106,11 @@ Hash Cash:                   $5`;
   });
 
   it.each([
-    ["TBD", null],
+    ["ON IN: TBD\n", null],
+    ["ON IN:\n", null], // not the next field
     ["", undefined],
-  ])("ON IN %j gives onAfter %j", (value, expected) => {
-    const block = fullBlock.replace(/ON IN:.*\n/, value ? `ON IN: ${value}\n` : "");
+  ])("%j gives onAfter %j", (line, expected) => {
+    const block = fullBlock.replace(/ON IN:.*\n/, line);
     expect(parseDetailedBlock(block)!.onAfter).toBe(expected);
   });
 
@@ -120,6 +121,7 @@ Hash Cash:                   $5`;
       "Notes:                Forgot some appetizers? \nBring it!    No chips please.\nPlanning ahead    SIGN UP\n2254    Monday, 22 March    2027    NEED A HARE",
       "Forgot some appetizers? Bring it! No chips please. | Hash cash: $5",
     ],
+    ["Start: Pub Note: bring a lamp", "bring a lamp | Hash cash: $5"],
     ["Notes: Bring a gift\nMap: https://example.org/m", "Bring a gift | Hash cash: $5"],
   ])("reads the notes %j (#4200)", (notes, expected) => {
     expect(parseDetailedBlock(`${fullBlock}\n${notes}`)!.description).toBe(expected);

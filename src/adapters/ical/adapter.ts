@@ -2,12 +2,12 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError, CancelledRun } from "../types";
 import { hasAnyErrors } from "../types";
 import { toCancelledRun } from "../cancelled-run";
-import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, stripHtmlTags, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, isVenueUndecided, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE } from "../utils";
+import { googleMapsSearchUrl, compilePatterns, stripHtmlIfTagged, stripHtmlTags, appendDescriptionSuffix, isPlaceholder, extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, cleanLocationName, isVenueUndecided, eqTrimLc, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, trailTypeFrom } from "../utils";
 import { stripTrailingCtas } from "../title-cta";
 import { onAfterFromPatterns } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
-import { enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields, type SFH3PageCache } from "../html-scraper/sfh3-detail-enrichment";
+import { addRunPageCostAndComment, enrichSFH3Events, isSFH3RunUrl, markSFH3SeriesMembership, splitSFH3AfterFields, type SFH3PageCache } from "../html-scraper/sfh3-detail-enrichment";
 import { enrichBerlinH3Events } from "../html-scraper/berlin-h3-detail-enrichment";
 import { addMalvernH3RunNumbers } from "../html-scraper/malvern-h3-run-numbers";
 import { sync as icalSync } from "node-ical";
@@ -29,6 +29,7 @@ export interface ICalSourceConfig {
   titleHarePattern?: string;           // regex to extract hare names from SUMMARY when description has none
   descriptionSuffix?: string;          // static text appended to every event description
   enrichSFH3Details?: boolean;         // SFH3: move the feed's Prelube / On On On blocks into prelube / onAfter, and fetch sfh3.com/runs/{id} detail pages for canonical title + Comment field
+  readRunPages?: boolean;              // #3952 Stockholm: read Cost and Comment from the feed's MultiHash /runs/{id} pages; the feed keeps every other field. Not with enrichSFH3Details.
   enrichBerlinH3Details?: boolean;     // fetch berlin-h3.eu event pages for Hares field from wp-event-manager
   malvernH3RunNumbers?: boolean;       // #3002: read run numbers, which the feed leaves out, from malvernhash.co.uk's list of the year's runs
   allowEmptyBody?: boolean;            // treat an empty 200 body as an empty-success (0 events) instead of an error — The Events Calendar's ?ical=1 export returns 0 bytes when there are no upcoming events (ICH3 #1753)
@@ -756,15 +757,6 @@ function altDescription(vevent: VEvent): string | undefined {
   return copy && stripHtmlTags(copy).trim() ? copy : undefined;
 }
 
-/** The trail type a source's `trailTypePatterns` find; no key when none matches. */
-function trailTypeFrom(description: string, patterns: RegExp[]): { trailType?: string | null } {
-  for (const re of patterns) {
-    const trailType = re.exec(description)?.[1]?.trim();
-    if (trailType) return { trailType: isPlaceholder(trailType) ? null : trailType };
-  }
-  return {};
-}
-
 /**
  * `prelube` / `onAfter` for a row. An SFH3 row carries both, string or `null`. Otherwise
  * `onAfter` is there only when one of the source's `onAfterPatterns` matches the full
@@ -1336,6 +1328,17 @@ export class ICalAdapter implements SourceAdapter {
         // Single summary line in `errors` — per-fetch details live in errorDetails.fetch
         // and the count is in diagnosticContext.enrichmentFailures.
         errors.push(`enrichment: ${enrichResult.failures.length} detail-page fetch(es) failed`);
+      }
+    }
+
+    // Not added to `errors`: a page that fails only delays a price, and must not stop reconcile.
+    if (config?.readRunPages) {
+      const enrichResult = await addRunPageCostAndComment(events, { now: new Date(fetchStart) });
+      enrichmentEnriched = enrichResult.enriched;
+      enrichmentFailures = enrichResult.failures.length;
+      if (enrichResult.failures.length > 0) {
+        errorDetails.fetch ??= [];
+        errorDetails.fetch.push(...enrichResult.failures);
       }
     }
 

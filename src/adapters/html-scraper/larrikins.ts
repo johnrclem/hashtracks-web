@@ -1,9 +1,10 @@
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
-import { localDateTimeInZone } from "@/lib/timezone";
+import { todayInTimezone } from "@/lib/timezone";
+import { findClockTime } from "../clock-time";
 import { namedOnAfterVenue } from "../on-after-text";
-import { applyDateWindow, chronoParseDate, decodeEntities, fetchHTMLPage, isPlaceholder, parse12HourTime, stripPlaceholder } from "../utils";
+import { applyDateWindow, chronoParseDate, decodeEntities, fetchHTMLPage, isPlaceholder, stripPlaceholder } from "../utils";
 
 /**
  * Sydney Larrikins (Sydney South Harbour HHH "Tuesday Beers") — sydney.larrikins.org
@@ -105,22 +106,26 @@ export function parseNextRunPanel($: CheerioAPI): NextRunPanel | null {
 
   const onInn = field("on inn");
   const below = headings[indexOf("on inn") + 1];
-  const address = below && !below.isLink && !below.text.includes(":") && /\d/.test(below.text) ? below.text : undefined;
+  const address = below && !below.isLink && /^\d/.test(below.text) ? below.text : undefined;
   return {
     date,
-    startTime: parse12HourTime(field("time")?.replace(".", ":") ?? ""),
+    startTime: findClockTime(field("time") ?? "")?.time,
     location: stripPlaceholder(field("start")),
     onAfter: onInn === undefined ? undefined : namedOnAfterVenue([onInn, address].filter(Boolean).join(", ")),
   };
 }
 
+/** A panel date further back than this is a typo (last year's number), not last week's panel. */
+const STALE_PANEL_DAYS = 14;
+
 /**
  * Add the panel's details to the hareline row of the same date. When the panel couldn't be
- * read, the next run's area ("East") is held back: it would overwrite the meeting point an
+ * read or its date is a typo, the next run's area ("East") is held back: it would overwrite the meeting point an
  * earlier scrape took from the panel. Exported for unit testing.
  */
 export function applyNextRunPanel(events: RawEventData[], panel: NextRunPanel | null, today: string): void {
-  if (!panel) {
+  const oldest = new Date(Date.parse(`${today}T12:00:00Z`) - STALE_PANEL_DAYS * 86_400_000).toISOString().slice(0, 10);
+  if (!panel || panel.date < oldest) {
     const next = events.filter((e) => e.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
     if (next) next.location = undefined;
     return;
@@ -140,7 +145,9 @@ export class LarrikinsAdapter implements SourceAdapter {
     options?: { days?: number },
   ): Promise<ScrapeResult> {
     const url = source.url || SOURCE_URL_DEFAULT;
-    const page = await fetchHTMLPage(url);
+    // The home page is best effort: the hareline alone is a complete scrape, so one that
+    // fails is reported in the diagnostics and doesn't hold up reconcile.
+    const [page, home] = await Promise.all([fetchHTMLPage(url), fetchHTMLPage(new URL("/", url).href)]);
     if (!page.ok) return page.result;
 
     const events: RawEventData[] = [];
@@ -156,13 +163,8 @@ export class LarrikinsAdapter implements SourceAdapter {
       if (event) events.push(event);
     });
 
-    // Best effort: the hareline alone is a complete scrape, so a home page that
-    // fails is reported in the diagnostics and doesn't hold up reconcile.
-    const home = await fetchHTMLPage(new URL("/", url).href);
-    const now = new Date();
-    const today = localDateTimeInZone(now, "Australia/Sydney")?.date ?? now.toISOString().slice(0, 10);
     const panel = home.ok ? parseNextRunPanel(home.$) : null;
-    applyNextRunPanel(events, panel, today);
+    applyNextRunPanel(events, panel, todayInTimezone("Australia/Sydney"));
 
     const errors: string[] = [];
     const errorDetails: ErrorDetails = {};

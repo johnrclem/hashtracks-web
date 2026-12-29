@@ -90,6 +90,15 @@ describe("larrikins next-run panel", () => {
     expect(parseNextRunPanel(cheerio.load(html))).toMatchObject({ location: undefined, onAfter: null });
   });
 
+  it.each([["6pm", "18:00"], ["6.30pm", "18:30"], ["TBC", undefined]])("reads the time %j as %j", (time, expected) => {
+    expect(parseNextRunPanel(cheerio.load(panelHtml().replace("6:30pm", time)))?.startTime).toBe(expected);
+  });
+
+  it("does not take another heading for the on-after's address", () => {
+    const html = panelHtml().replace("58B Oxford Street, Bondi Junction", "Long Lunch 2027");
+    expect(parseNextRunPanel(cheerio.load(html))?.onAfter).toBe("The Mill");
+  });
+
   it("is null without a date", () => {
     expect(parseNextRunPanel(cheerio.load("<h3>Time: 6:30pm</h3>"))).toBeNull();
   });
@@ -112,9 +121,12 @@ describe("larrikins next-run panel", () => {
     expect(events).toEqual(rows());
   });
 
-  it("holds back only the next run's area when the panel can't be read", () => {
+  it.each([
+    ["the panel can't be read", null],
+    ["the panel's date has the wrong year", { ...PANEL, date: "2026-01-05" }],
+  ])("holds back only the next run's area when %s", (_why, panel) => {
     const events = rows();
-    applyNextRunPanel(events, null, "2026-12-30");
+    applyNextRunPanel(events, panel, "2026-12-30");
     expect(events.map((e) => e.location)).toEqual(["East", undefined]);
   });
 });

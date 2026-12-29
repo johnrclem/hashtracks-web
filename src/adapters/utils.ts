@@ -193,6 +193,15 @@ export function compilePatterns(patterns: string[], flags = "im"): RegExp[] {
   return compiled;
 }
 
+/** The trail type a source's `trailTypePatterns` find; no key when none matches. */
+export function trailTypeFrom(description: string, patterns: RegExp[]): { trailType?: string | null } {
+  for (const re of patterns) {
+    const trailType = re.exec(description)?.[1]?.trim();
+    if (trailType) return { trailType: isPlaceholder(trailType) ? null : trailType };
+  }
+  return {};
+}
+
 /**
  * Month name → 1-indexed month number (for YYYY-MM-DD string formatting).
  * Used by: london-hash, city-hash, west-london-hash, bfm, hashphilly

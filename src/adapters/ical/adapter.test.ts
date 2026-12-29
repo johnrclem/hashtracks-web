@@ -3238,3 +3238,51 @@ describe("extractOnOnVenueFromDescription — comma after the time (#3437)", () 
     expect(extractOnOnVenueFromDescription("On-on: Frog Barn, lower lot")).toBe("Frog Barn, lower lot");
   });
 });
+
+describe("ICalAdapter — readRunPages (Stockholm, #3952)", () => {
+  const event = (id: number, date: string, description = "") => `BEGIN:VEVENT
+UID:run-${id}
+DTSTART;TZID=Europe/Stockholm:${date}T130000
+SUMMARY:SAH3 #${id}
+${description}URL;VALUE=URI:https://www.hash.se/runs/${id}
+END:VEVENT`;
+  const ICS = ["BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:x",
+    event(1, "20261201"), event(2, "20270102", "DESCRIPTION:Hare: Laid Bird\n"), event(3, "20270130", "DESCRIPTION:Hare: B\n"), event(4, "20270213"),
+    "END:VCALENDAR"].join("\n");
+  const PAGE = `<div class="run_title">SAH3 Run #2</div><table>
+    <tr><th><label for="run_day_date">When</label></th><td>Saturday</td></tr>
+    <tr><th><label for="run_cost">Cost</label>:</th><td>40 kr</td></tr></table>
+    <div class="run_label"><label for="run_comment">Comment</label>:</div>
+    <div class="run_content"><p>Hash will start <b>11:11</b></p></div>`;
+  const NO_COST = `<div class="run_title">SAH3 Run #4</div>`;
+
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("adds cost and comment to upcoming rows and holds back the text of one it can't read", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-29T12:00:00Z"));
+    const pages: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.includes("/runs/")) return new Response(ICS, { status: 200 });
+      pages.push(url.slice(-1));
+      if (url.endsWith("/3")) return new Response("down", { status: 500 });
+      return new Response(url.endsWith("/2") ? PAGE : NO_COST, { status: 200 });
+    });
+    const source = {
+      id: "s", name: "Stockholm HHH iCal Feed", url: "https://www.hash.se/calendar.ics", type: "ICAL_FEED", scrapeDays: 365,
+      config: { kennelPatterns: [["^SAH3", "sah3-se"]], strictKennelRouting: true, readRunPages: true },
+    } as unknown as Source;
+    const result = await new ICalAdapter().fetch(source, { days: 365 });
+    const run = (n: number) => result.events.find((e) => e.runNumber === n)!;
+
+    expect(pages.toSorted()).toEqual(["2", "3", "4"]); // not the past run
+    expect(run(2)).toMatchObject({ cost: "40 kr", description: "Hare: Laid Bird\n\nComment: Hash will start 11:11" });
+    expect(run(3).description).toBeUndefined();
+    expect(run(3).cost).toBeUndefined();
+    expect(run(4).cost).toBeNull();
+    expect(run(1).cost).toBeUndefined();
+    expect(result.errors).toEqual([]);
+    expect(result.diagnosticContext).toMatchObject({ enrichmentEnriched: 2, enrichmentFailures: 1 });
+  });
+});

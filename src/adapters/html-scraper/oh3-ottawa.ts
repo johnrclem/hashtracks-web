@@ -27,6 +27,10 @@ import {
 const DEFAULT_START_TIME = "18:45";
 const KENNEL_TAG = "oh3-ca";
 
+/** The field labels of a block, for finding where the text before one ends. */
+const FIELD_LABELS = String.raw`(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?(?:\s*\d+)?)\s*:`;
+const FIELD_LABEL_RE = new RegExp(String.raw`\b${FIELD_LABELS}`, "i"); // nosemgrep: detect-non-literal-regexp — constant above
+
 /**
  * Parse a detailed event block (text between <hr> tags).
  *
@@ -40,7 +44,9 @@ const KENNEL_TAG = "oh3-ca";
  *   Map:                      https://...
  *   Note 1:                   Expect shiggy!
  */
-export function parseDetailedBlock(text: string): RawEventData | null {
+export function parseDetailedBlock(block: string): RawEventData | null {
+  // A note can sit behind another field ("Hash Cash: $5 Note: bring a lamp"): give it its own line.
+  const text = block.replaceAll(/[^\S\n]+(?=Notes?(?: ?\d+)? ?:)/gi, "\n");
   // Run number + optional title: "R*n # 2203   Just wait until they see & hear me!"
   // The * is a literal asterisk (self-censored "Run")
   const runMatch = /R\*n\s*#\s*(\d+)\s*(.*)/i.exec(text);
@@ -50,14 +56,14 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   // A block with no theme on the R*n line can flow the next labelled field
   // onto it ("R*n # 2238 When: Monday, 30 November 2026 @ 6:45 p.m.") — cut
   // the title at the first field label so a "When:" line never becomes a title.
-  const titleRaw = runMatch[2].split(/\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?(?:\s*\d+)?)\s*:/i)[0];
+  const titleRaw = runMatch[2].split(FIELD_LABEL_RE)[0];
   const title = titleRaw.trim() || undefined;
 
   // Parse labeled fields
   const whenMatch = /When:\s*(.+?)(?=\n|$)/i.exec(text);
   const haresMatch = /Hares?:\s*(.+?)(?=\n|$)/i.exec(text);
   const startMatch = /Start:\s*(.+?)(?=\n|$)/i.exec(text);
-  const onInMatch = /ON\s*IN:\s*(.+?)(?=\n|$)/i.exec(text);
+  const onInMatch = /ON\s*IN:([^\n]*)/i.exec(text);
   const hashCashMatch = /Hash\s*Cash:\s*(.+?)(?=\n|$)/i.exec(text);
   const mapMatch = /Map:\s*(https?:\/\/\S+)/i.exec(text);
 
@@ -101,8 +107,8 @@ export function parseDetailedBlock(text: string): RawEventData | null {
 }
 
 const NOTE_LINE_RE = /^Notes?(?: ?\d+)? ?:(.*)$/i;
-/** A line that ends a note: the next field, the "Planning ahead" list or one of its rows. */
-const NOTE_END_RE = /^(?:(?:When|Hares?|Start|ON ?IN|Hash ?Cash|Map) ?:|Planning ahead\b|\*{4}|\d{4} \w+,)/i;
+/** The "Planning ahead" list below the last block, or one of its rows. */
+const PLANNING_RE = /^(?:Planning ahead\b|\*{4}|\d{4} \w+,)/i;
 
 /** The "Note:" / "Note 1:" / "Notes:" text of a block. A note may run over several lines (#4200). */
 function parseNotes(text: string): string {
@@ -112,7 +118,7 @@ function parseNotes(text: string): string {
     const line = raw.replaceAll(/\s+/g, " ").trim();
     const note = NOTE_LINE_RE.exec(line);
     if (note) inNote = true;
-    else if (NOTE_END_RE.test(line)) inNote = false;
+    else if (line.search(FIELD_LABEL_RE) === 0 || PLANNING_RE.test(line)) inNote = false;
     if (inNote) parts.push(note ? note[1].trim() : line);
   }
   return parts.filter(Boolean).join(" ");
