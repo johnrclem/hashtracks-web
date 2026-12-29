@@ -15,6 +15,7 @@ describe("scriptSslConfig", () => {
     expect(scriptSslConfig("postgresql://me@localhost:5432/x")).toBe(false);
     expect(scriptSslConfig(`${PROD_URL}?sslmode=disable`)).toBe(false);
     expect(scriptSslConfig(PROD_URL)).toEqual({ rejectUnauthorized: true });
+    expect(scriptSslConfig("postgresql://me@localhost/x?host=db.example.com")).toEqual({ rejectUnauthorized: true });
   });
 });
 

@@ -22,12 +22,8 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/db";
+import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
 import { HISTORICAL_CO_HOST_ENTRIES } from "./data/historical-co-hosts";
-
-const LOCAL_DB_HOSTS = new Set([
-  "localhost", "127.0.0.1", "::1", "0.0.0.0",
-  "host.docker.internal", "postgres", "db",
-]);
 
 const BACKFILL_ENTRIES = HISTORICAL_CO_HOST_ENTRIES;
 
@@ -45,14 +41,13 @@ interface PlannedAction {
 function assertLocalDbOrProdFlag(args: string[]): void {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL not set");
-  const host = new URL(url.replace(/^postgresql:/, "http:")).hostname;
-  if (LOCAL_DB_HOSTS.has(host)) return;
+  if (isLocalDatabaseUrl(url)) return;
   if (!args.includes("--prod")) {
     throw new Error(
-      `Refusing to run against non-local host ${host}. Pass --prod to override (production runs).`,
+      `Refusing to run against a database that is not on this machine. Pass --prod to override (production runs).`,
     );
   }
-  console.warn(`⚠️  Running against PRODUCTION host ${host} (--prod flag set).`);
+  console.warn(`⚠️  Running against PRODUCTION (--prod flag set).`);
 }
 
 async function planActions(): Promise<PlannedAction[]> {

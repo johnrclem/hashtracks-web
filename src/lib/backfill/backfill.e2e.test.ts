@@ -12,9 +12,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { RawEventData } from "@/adapters/types";
 import { Prisma } from "@/generated/prisma/client";
+import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
 
 const URL_ = process.env.BACKFILL_E2E_DATABASE_URL ?? "";
-const LOCAL = /@(localhost|127\.0\.0\.1)(:\d+)?\//.test(URL_);
+const LOCAL = isLocalDatabaseUrl(URL_);
 if (LOCAL) process.env.DATABASE_URL = URL_;
 
 const suffix = Math.random().toString(36).slice(2, 8);

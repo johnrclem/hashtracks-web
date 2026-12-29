@@ -50,7 +50,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `npx prisma studio` | Visual database browser |
 | `npm run prisma -- db push` | Push schema changes to **local dev** DB only (wrapper refuses non-local hosts; prod uses versioned migrations) |
 | `npm run prisma -- migrate dev --name <change>` | Author a new versioned migration for a schema change (wrapper refuses non-local hosts) |
-| `npx prisma migrate deploy` | Apply pending migrations (runs automatically in Vercel build) |
+| `npm run prisma -- migrate deploy` | Apply pending migrations to a local DB (Vercel's production build runs it for prod) |
 | `npx prisma db seed` | Seed kennels, aliases, and sources |
 
 ## Features
