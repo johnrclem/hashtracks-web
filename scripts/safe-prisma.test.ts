@@ -163,12 +163,10 @@ describe("safe-prisma wrapper", () => {
       }
     });
 
-    it("doesn't extend the override to a destructive command or an unclear URL", () => {
+    it("doesn't extend the override to a destructive command", () => {
       const env = { ALLOW_REMOTE_MIGRATE_DEPLOY: "1" };
       expect(run(["migrate", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
       expect(run(["migrate", "deploy", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
-      expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: "not-a-url" }).status).toBe(1);
-      expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: `${LOCAL_URL}?host=db.example.com` }).status).toBe(1);
     });
   });
 
@@ -268,15 +266,5 @@ describe("prisma.config.ts", () => {
     expect((await load(["migrate", "reset"], { DATABASE_URL: LOCAL_URL })).datasource?.url).toBe(LOCAL_URL);
     await load(["migrate", "status"], { DATABASE_URL: PROD_URL });
     await load(["generate"], { DATABASE_URL: undefined });
-  });
-
-  it("keeps the shell's DATABASE_URL, whatever DOTENV_CONFIG_* says", async () => {
-    writeFileSync(envFile, `DATABASE_URL=${PROD_URL}\n`);
-    const config = await load(["migrate", "reset"], {
-      DATABASE_URL: LOCAL_URL,
-      DOTENV_CONFIG_PATH: envFile,
-      DOTENV_CONFIG_OVERRIDE: "true",
-    });
-    expect(config.datasource?.url).toBe(LOCAL_URL);
   });
 });

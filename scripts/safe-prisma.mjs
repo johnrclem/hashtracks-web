@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 import dotenv from "dotenv";
 import { spawnSync } from "node:child_process";
-import { isRemoteDeployAllowed, prismaRefusal } from "./lib/prisma-guard.mjs";
-
-const remoteDeployAllowed = isRemoteDeployAllowed();
+import { prismaRefusal } from "./lib/prisma-guard.mjs";
 
 // Skip env-file loading when running under tests so they're deterministic on
 // dev machines that already have a populated `.env.local`.
@@ -17,7 +15,7 @@ if (process.env.SAFE_PRISMA_SKIP_DOTENV !== "1") {
 
 const args = process.argv.slice(2);
 
-const refusal = prismaRefusal(args, { url: process.env.DATABASE_URL, remoteDeployAllowed });
+const refusal = prismaRefusal(args, process.env.DATABASE_URL);
 if (refusal) {
   process.stderr.write(refusal);
   process.exit(1);

@@ -2,8 +2,8 @@ import { databaseHost } from "../../src/lib/database-host.mjs";
 
 /**
  * Which Prisma commands may run against which database. prisma.config.ts asks
- * on every Prisma command, `npx prisma` included; scripts/safe-prisma.mjs asks
- * first, about the .env.local URL that only it loads.
+ * on every Prisma command run from the repo root, `npx prisma` included;
+ * scripts/safe-prisma.mjs asks first, about the .env.local URL that only it loads.
  */
 
 const DESTRUCTIVE_COMMANDS = [
@@ -32,31 +32,27 @@ const SAFE_LOCAL_HOSTS = new Set([
   "db",
 ]);
 
-/**
- * Whether `migrate deploy` may reach a non-local database. Ask before loading
- * any .env file: only the shell may allow it, or a file would leave it on for
- * good. The Vercel build command sets it for its own deploy.
- */
-export function isRemoteDeployAllowed() {
-  return process.env.ALLOW_REMOTE_MIGRATE_DEPLOY === "1";
-}
+// Lets `migrate deploy` reach any database. The Vercel build command sets it for
+// its own deploy. Read on import, so before a caller loads a .env file: only the
+// shell may set it, or a file would leave it on for good.
+const remoteDeployAllowed = process.env.ALLOW_REMOTE_MIGRATE_DEPLOY === "1";
 
 /**
  * Why Prisma must not run with these arguments, as text for the terminal, or
  * undefined when it may.
  *
  * @param {string[]} args
- * @param {{ url: string | undefined, remoteDeployAllowed: boolean }} target
+ * @param {string | undefined} url
  * @returns {string | undefined}
  */
-export function prismaRefusal(args, { url, remoteDeployAllowed }) {
+export function prismaRefusal(args, url) {
   // The words may stand anywhere: Prisma accepts flags before and between them,
   // and a flag's value ("--config x.ts migrate dev") looks like a command word.
   // A name that happens to match (`migrate resolve --applied dev`) is refused too.
   const inArgs = (/** @type {string[]} */ words) => words.every((word) => args.includes(word));
   const destructive = DESTRUCTIVE_COMMANDS.find(inArgs);
   const guarded = destructive ?? (inArgs(DEPLOY) ? DEPLOY : undefined);
-  if (!guarded) return undefined;
+  if (!guarded || (!destructive && remoteDeployAllowed)) return undefined;
 
   const refusal = (/** @type {string} */ reason, extra = "") =>
     "\x1b[31m❌ Refusing to run this Prisma command.\x1b[0m\n" +
@@ -81,7 +77,7 @@ export function prismaRefusal(args, { url, remoteDeployAllowed }) {
       "DATABASE_URL is not a parseable URL, or a host parameter overrides its host (cannot verify target is local)",
     );
   }
-  if (SAFE_LOCAL_HOSTS.has(host) || (!destructive && remoteDeployAllowed)) return undefined;
+  if (SAFE_LOCAL_HOSTS.has(host)) return undefined;
   return refusal(
     `DATABASE_URL host "${host}" is not on the local-safe allowlist`,
     destructive
