@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import {
   MIN_TZDATA,
@@ -54,8 +54,28 @@ describe("isLocalDatabaseUrl", () => {
     ["postgresql://me@LOCALHOST/x", true],
     [PROD_URL, false],
     ["host=localhost dbname=x", false],
+    // pg and Prisma connect to the `host` parameter, not to the URL's own host.
+    ["postgresql://me@localhost/x?host=db.example.com", false],
+    ["postgresql://me@localhost/x?sslmode=require&%68ost=db.example.com", false],
+    ["postgresql://me@localhost/x?host=localhost&host=db.example.com", false],
+    ["postgresql://me@localhost/x?host=localhost,db.example.com", false],
+    // Only libpq (psql, pg_dump) reads hostaddr. Refused all the same.
+    ["postgresql://me@localhost/x?hostaddr=192.0.2.1", false],
+    ["postgresql://me@localhost/x?host=/cloudsql/project:region:prod", false],
+    ["postgresql://me@localhost,db.example.com/x", false],
+    ["postgresql://me@localhost:5432,db.example.com:5432/x", false],
+    // pg reads this one's host as "base".
+    [" postgresql://me@localhost/x", false],
+    // Prisma's proxy URL: the database is inside the API key.
+    ["prisma+postgres://localhost:51213/?api_key=abc", false],
+    ["postgresql://me@localhost/x?sslmode=disable&application_name=host", true],
   ])("%s → %s", (url, expected) => {
     expect(isLocalDatabaseUrl(url)).toBe(expected);
+  });
+
+  it("covers what pg does with a host parameter", () => {
+    const client = new Client("postgresql://me@localhost/x?host=db.example.com");
+    expect(client.host).toBe("db.example.com");
   });
 });
 

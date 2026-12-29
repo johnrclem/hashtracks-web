@@ -18,6 +18,7 @@
 import "dotenv/config";
 import { writeFileSync } from "node:fs";
 import { prisma } from "@/lib/db";
+import { assertLocalDatabase } from "./lib/local-database";
 import { processRawEvents } from "@/pipeline/merge";
 import type { RawEventData } from "@/adapters/types";
 import {
@@ -28,7 +29,6 @@ import {
 } from "@/adapters/hashrego/cleanup";
 
 const HASHREGO_SOURCE_ID = "cmlsh9ynh0021m4m9vem8z9kh";
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 const SNAPSHOT_SELECT = {
   id: true,
@@ -47,14 +47,6 @@ const SNAPSHOT_SELECT = {
   status: true,
   kennel: { select: { kennelCode: true } },
 } as const;
-
-function assertLocalDatabase(): void {
-  const url = process.env.DATABASE_URL ?? "";
-  const host = new URL(url).hostname;
-  if (!LOCAL_HOSTS.has(host)) {
-    throw new Error(`Refusing to run: DATABASE_URL host "${host}" is not local.`);
-  }
-}
 
 function cleanRaw(data: RawEventData): RawEventData {
   return {

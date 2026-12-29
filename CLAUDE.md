@@ -14,7 +14,7 @@ logbook + kennel directory.
 - `npx prisma studio` — Visual database browser
 - `npm run prisma -- db push` — Push schema changes to dev DB (**local only** — wrapper refuses to run against non-local hosts; Vercel runs `migrate deploy`)
 - `npm run prisma -- migrate dev --name <change>` — Author a new versioned migration (wrapper refuses to run against prod `DATABASE_URL`; review SQL before committing)
-- `npx prisma migrate deploy` — Apply pending migrations (runs automatically in Vercel **production** builds only — see `buildCommand` in `vercel.json`)
+- `npm run prisma -- migrate deploy` — Apply pending migrations to a **local** DB (the wrapper refuses other hosts unless `ALLOW_REMOTE_MIGRATE_DEPLOY=1` is set in the shell; prod gets them from the Vercel **production** build — see `buildCommand` in `vercel.json`)
 - `npx prisma db seed` — Seed launch kennels and aliases
 
 ## Architecture

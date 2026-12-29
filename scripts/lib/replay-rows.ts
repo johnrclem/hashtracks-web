@@ -5,9 +5,7 @@ import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
 /** The copy's URL, or an error: this script must never open a connection to another machine. */
 export function localCopyUrl(url: string | undefined): URL {
   if (!url) throw new Error("Set DATABASE_URL in the shell to a local copy of production (.env is not read).");
-  // node-postgres lets a `host` query parameter override the URL's own host.
-  const overridden = URL.canParse(url) && [...new URL(url).searchParams.keys()].some((key) => /^host/i.test(key));
-  if (!isLocalDatabaseUrl(url) || overridden) {
+  if (!isLocalDatabaseUrl(url)) {
     throw new Error("Refusing to run: DATABASE_URL is not a database on this machine.");
   }
   return new URL(url);

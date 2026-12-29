@@ -11,26 +11,14 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/db";
+import { assertLocalDatabase } from "./lib/local-database";
 import { matchKennelPatterns, type KennelPattern } from "@/adapters/kennel-patterns";
 import { processRawEvents } from "@/pipeline/merge";
 
 const PROBE_TITLE = "PROBE: Cherry City H3 #1 / OH3 # 1340 (multi-kennel test)";
-const LOCAL_DB_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "postgres", "db"]);
-
-/** Refuse to run against any DATABASE_URL whose host isn't on the local-safe
- *  allowlist. Mirrors `scripts/safe-prisma.mjs`. Belt-and-suspenders so a
- *  mispointed DATABASE_URL can't turn a smoke-test into a prod write. */
-function assertLocalDb(): void {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL not set");
-  const host = new URL(url.replace(/^postgresql:/, "http:")).hostname;
-  if (!LOCAL_DB_HOSTS.has(host)) {
-    throw new Error(`Refusing to run live verification against non-local host ${host}. Set DATABASE_URL to hashtracks_dev.`);
-  }
-}
 
 async function main() {
-  assertLocalDb();
+  assertLocalDatabase();
 
   // 1. Verify the helper produces the expected multi-kennel result for the
   //    Oregon Calendar pattern shape. String.raw avoids escaping the `\b`.

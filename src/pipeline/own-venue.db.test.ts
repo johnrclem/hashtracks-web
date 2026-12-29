@@ -7,9 +7,10 @@
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { Prisma } from "@/generated/prisma/client";
+import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
 
 const URL_ = process.env.BACKFILL_E2E_DATABASE_URL ?? "";
-const LOCAL = /@(localhost|127\.0\.0\.1)(:\d+)?\//.test(URL_);
+const LOCAL = isLocalDatabaseUrl(URL_);
 if (LOCAL) process.env.DATABASE_URL = URL_;
 
 interface Row {

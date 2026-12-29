@@ -11,22 +11,13 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/db";
+import { assertLocalDatabase } from "./lib/local-database";
 import { processRawEvents } from "@/pipeline/merge";
 
 const PROBE_TITLE = "PROBE_DISPLAY: Cherry City × OH3 step-5 visibility";
-const LOCAL_DB_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal", "postgres", "db"]);
-
-function assertLocalDb(): void {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL not set");
-  const host = new URL(url.replace(/^postgresql:/, "http:")).hostname;
-  if (!LOCAL_DB_HOSTS.has(host)) {
-    throw new Error(`Refusing to run live verification against non-local host ${host}.`);
-  }
-}
 
 async function main() {
-  assertLocalDb();
+  assertLocalDatabase();
 
   // 1. Find Cherry City + OH3 + Oregon Calendar source.
   const [cch3, oh3] = await Promise.all([

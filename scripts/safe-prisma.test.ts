@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 const SCRIPT = path.resolve(__dirname, "safe-prisma.mjs");
 const PROD_URL = "postgres://u:p@trolley.proxy.rlwy.net:18763/railway";
@@ -12,7 +14,7 @@ const RANDOM_REMOTE_URL = "postgres://u:p@db.somewhere.example.com:5432/x";
 
 // SAFE_PRISMA_SKIP_DOTENV=1 prevents the wrapper from loading .env / .env.local,
 // so tests aren't sensitive to whatever DATABASE_URL the dev machine has set.
-function run(args: string[], env: Record<string, string | undefined> = {}) {
+function run(args: string[], env: Record<string, string | undefined> = {}, cwd?: string) {
   // Pass `DATABASE_URL: undefined` to delete the key (so the child sees it
   // truly unset); spawnSync would otherwise serialize it as the string
   // "undefined".
@@ -26,6 +28,7 @@ function run(args: string[], env: Record<string, string | undefined> = {}) {
     else merged[k] = v;
   }
   return spawnSync("node", [SCRIPT, ...args], {
+    cwd,
     encoding: "utf-8",
     env: merged as NodeJS.ProcessEnv,
   });
@@ -94,11 +97,100 @@ describe("safe-prisma wrapper", () => {
     });
   });
 
-  describe("allows non-destructive commands against any host", () => {
-    it("allows `migrate deploy` against prod", () => {
-      const r = run(["migrate", "deploy"], { DATABASE_URL: PROD_URL });
+  describe("judges the database Prisma would really connect to", () => {
+    // Prisma prints "localhost" for these and connects to the parameter's host.
+    it("blocks `migrate reset` for a localhost URL with a host parameter", () => {
+      const r = run(["migrate", "reset"], { DATABASE_URL: `${LOCAL_URL}?host=db.example.com` });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/host parameter/);
+    });
+
+    it("blocks `mcp`, whose tools run migrate dev and reset without the wrapper", () => {
+      expect(run(["mcp"], { DATABASE_URL: PROD_URL }).status).toBe(1);
+    });
+
+    it("prisma.config.ts keeps the DATABASE_URL the wrapper checked, whatever DOTENV_CONFIG_* says", async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "safe-prisma-"));
+      const envFile = path.join(dir, "remote.env");
+      writeFileSync(envFile, `DATABASE_URL=${PROD_URL}\n`);
+      vi.stubEnv("DATABASE_URL", LOCAL_URL);
+      vi.stubEnv("DOTENV_CONFIG_PATH", envFile);
+      vi.stubEnv("DOTENV_CONFIG_OVERRIDE", "true");
+      try {
+        const { default: config } = await import("../prisma.config");
+        expect(config.datasource?.url).toBe(LOCAL_URL);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true });
+      }
+    });
+
+    it.each([
+      ["--url", PROD_URL],
+      [`--url=${PROD_URL}`],
+      ["--config", "other.config.ts"],
+      ["--config=other.config.ts"],
+    ])("blocks `db push` with a flag that can pick another database: %s", (...flag) => {
+      const r = run(["db", "push", ...flag], { DATABASE_URL: LOCAL_URL });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/can point Prisma at another database/);
+    });
+
+    it("blocks a destructive command that follows a flag's value", () => {
+      const r = run(["--config", "prisma.config.ts", "migrate", "reset"], { DATABASE_URL: PROD_URL });
+      expect(r.status).toBe(1);
+    });
+
+    it("never prints the password", () => {
+      const secret = "postgres://u:s3cret@db.example.com/x";
+      const r = run(["db", "push", "--url", secret], { DATABASE_URL: secret });
+      expect(r.status).toBe(1);
+      expect(r.stderr).not.toContain("s3cret");
+    });
+  });
+
+  describe("`migrate deploy`", () => {
+    it("is blocked against prod, whatever VERCEL_ENV says", () => {
+      // `vercel env pull` writes VERCEL_ENV=production into .env.local.
+      const r = run(["migrate", "deploy"], { DATABASE_URL: PROD_URL, VERCEL_ENV: "production" });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/ALLOW_REMOTE_MIGRATE_DEPLOY=1/);
+    });
+
+    it("runs against prod with the override", () => {
+      const r = run(["migrate", "deploy"], { DATABASE_URL: PROD_URL, ALLOW_REMOTE_MIGRATE_DEPLOY: "1" });
       expect(r.status).toBe(0);
       expect(r.stdout).toMatch(/DRY RUN: npx prisma migrate deploy/);
+    });
+
+    it("runs against a local database", () => {
+      expect(run(["migrate", "deploy"], { DATABASE_URL: LOCAL_URL }).status).toBe(0);
+    });
+
+    it("ignores an override that comes from a .env file", () => {
+      const cwd = mkdtempSync(path.join(tmpdir(), "safe-prisma-"));
+      try {
+        writeFileSync(path.join(cwd, ".env"), `DATABASE_URL=${PROD_URL}\nALLOW_REMOTE_MIGRATE_DEPLOY=1\n`);
+        const r = run(["migrate", "deploy"], { DATABASE_URL: undefined, SAFE_PRISMA_SKIP_DOTENV: undefined }, cwd);
+        expect(r.status).toBe(1);
+        expect(r.stderr).toMatch(/trolley\.proxy\.rlwy\.net/);
+      } finally {
+        rmSync(cwd, { recursive: true });
+      }
+    });
+
+    it("doesn't extend the override to a destructive command or an unclear URL", () => {
+      const env = { ALLOW_REMOTE_MIGRATE_DEPLOY: "1" };
+      expect(run(["migrate", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
+      expect(run(["migrate", "deploy", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
+      expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: "not-a-url" }).status).toBe(1);
+      expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: `${LOCAL_URL}?host=db.example.com` }).status).toBe(1);
+    });
+  });
+
+  describe("allows other commands against any host", () => {
+    it("allows `migrate status` against prod", () => {
+      expect(run(["migrate", "status"], { DATABASE_URL: PROD_URL }).status).toBe(0);
     });
 
     it("allows `migrate resolve` against prod (rollback path)", () => {

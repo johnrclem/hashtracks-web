@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { databaseHost } from "./database-host.mjs";
 
 /**
  * The oldest tzdata that agrees with prod's for every zone HashTracks uses:
@@ -12,14 +13,14 @@ export function isTzdataCurrent(tz: string | undefined = process.versions.tz): b
     return tz !== undefined && /^\d{4}[a-z]+$/.test(tz) && tz >= MIN_TZDATA;
 }
 
-// URL.hostname keeps IPv6 brackets. Narrower than scripts/safe-prisma.mjs's
-// list (no 0.0.0.0, host.docker.internal, postgres, db): a docker-compose
-// database counts as non-local here, the cautious side.
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// Narrower than scripts/safe-prisma.mjs's list (no 0.0.0.0, host.docker.internal,
+// postgres, db): a docker-compose database counts as non-local here, the cautious side.
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
-/** True for a database on this machine. A key=value connection string isn't a URL and isn't local. */
+/** True for a database on this machine. False whenever `databaseHost` can't be sure, e.g. for a key=value string. */
 export function isLocalDatabaseUrl(url: string): boolean {
-    return URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname.toLowerCase());
+    const host = databaseHost(url);
+    return host !== null && LOCAL_HOSTS.has(host);
 }
 
 /**
