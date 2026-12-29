@@ -288,14 +288,13 @@ function resolveEndDateOrTime(
   return end.date > startDate ? { endDate: end.date } : { endTime: end.time };
 }
 
-/** The event body as text: one line, or one line per paragraph. */
-function readBody(body: string, keepLines = false): string {
-  if (!keepLines) return decodeEntities(stripHtmlTags(body));
-  return decodeEntities(stripHtmlTags(body, "\n"))
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join("\n");
+/**
+ * The event body as text: one line, or one line per paragraph. `decodeEntities` after
+ * `stripHtmlTags` covers double-encoded entities, which cheerio decodes only once.
+ */
+function readBody(body: string, keepLines?: boolean): string {
+  const text = decodeEntities(stripHtmlTags(body, keepLines ? "\n" : " "));
+  return keepLines ? text.replaceAll(/\n{2,}/g, "\n") : text;
 }
 
 /** The body's "Hash Cash:" value. A lone "$" (the amount was never typed) is no cost. */
@@ -339,10 +338,6 @@ export function parseSquarespaceEvent(
 
   const title = event.title?.trim() || undefined;
   const loc = event.location ?? {};
-  // `decodeEntities` after `stripHtmlTags` is the documented convention
-  // (`feedback_use_decode_entities`). Cheerio's `.text()` decodes most
-  // entities natively, but defense-in-depth covers numeric (`&#039;`) and
-  // less-common named entities that may slip through.
   const description = event.body
     ? readBody(event.body, config.readBodyLines)
     : undefined;
