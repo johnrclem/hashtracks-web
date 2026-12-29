@@ -528,8 +528,12 @@ export function deduplicateAgainstConfirmed(
     const slots = projectedTimes.get(key)!;
     return !confirmed.some((run) => {
       if (run === null) return true;
-      const nearest = Math.min(...slots.map((slot) => Math.abs(slot - run)));
-      return Math.abs(time - run) <= Math.max(SAME_RUN_WINDOW_MINUTES, nearest);
+      // One nearest slot; on a tie the earlier one.
+      const nearest = slots.reduce((best, slot) => {
+        const closer = Math.abs(slot - run) - Math.abs(best - run);
+        return closer < 0 || (closer === 0 && slot < best) ? slot : best;
+      });
+      return time === nearest || Math.abs(time - run) <= SAME_RUN_WINDOW_MINUTES;
     });
   });
 }

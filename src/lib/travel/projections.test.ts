@@ -535,6 +535,7 @@ describe("deduplicateAgainstConfirmed", () => {
     ["a second rule far from the run", ["10:00", "18:00"], ["10:30"], ["18:00"]],
     ["only the nearest slot when the run is far from both", ["14:00", "19:00"], ["09:00"], ["19:00"]],
     ["each of two runs covering its own slot", ["10:00", "18:00"], ["11:00", "19:00"], []],
+    ["only one of two slots equally far from the run", ["09:00", "19:00"], ["14:00"], ["19:00"]],
   ])("drops %s", (_name, slots, confirmedTimes, left) => {
     expect(timesLeft(slots, confirmedTimes)).toEqual(left);
   });
