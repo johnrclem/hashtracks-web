@@ -40,6 +40,8 @@ describe("COUNTED_DETAILS", () => {
     ["Pre-lube", "Prelube: “Dos Amigos”"],
     ["On-after", "On-After: @ Full Tilt"],
     ["On-after", "On-after: 腳下飲食店"],
+    ["On-after", "On-in: Pay your own way at Murphy's"],
+    ["On-after", "On-in: Pay your own way (London rules)\nOn-After: Full Tilt"],
     // An open slot elsewhere doesn't hide a named hare.
     ["Hares", "Hares: needed\nHare: Hurry Curry"],
   ])("%s: counts %j", (label, text) => {
@@ -62,6 +64,10 @@ describe("COUNTED_DETAILS", () => {
     ["On-after", "On-After: TBD"],
     ["On-after", "On-After: (TBD)"],
     ["On-after", "on-after: ?"],
+    // Who pays at the on-in, not where it is (HashNYC).
+    ["On-after", "Hash cash: $10\nOn-in: Pay your own way (London rules)"],
+    ["On-after", "On-in: Pay your own way (London rules)\nMap: https://maps.app.goo.gl/x"],
+    ["On-after", "On-in: On us: Lot's of beer! And whatever you bring to the party"],
     ["Pre-lube", "Prelube: none"],
     ["Trail Type", "Type: Social"],
     ["Trail Type", "Trail: 5pm sharp"],
