@@ -2,11 +2,18 @@
 // npm install --save-dev prisma dotenv
 import dotenv from "dotenv";
 import { defineConfig } from "prisma/config";
+import { isRemoteDeployAllowed, prismaRefusal } from "./scripts/lib/prisma-guard.mjs";
+
+const remoteDeployAllowed = isRemoteDeployAllowed();
 
 // Not `import "dotenv/config"`: that also obeys DOTENV_CONFIG_OVERRIDE and
 // `dotenv_config_*` arguments, which would swap the DATABASE_URL that
 // scripts/safe-prisma.mjs just checked for the one in .env.
 dotenv.config();
+
+// Every Prisma command loads this file, so this also stops `npx prisma migrate reset`.
+const refusal = prismaRefusal(process.argv.slice(2), { url: process.env.DATABASE_URL, remoteDeployAllowed });
+if (refusal) throw new Error(refusal);
 
 export default defineConfig({
   schema: "prisma/schema.prisma",

@@ -8,7 +8,8 @@ import { afterAll, describe, it, expect } from "vitest";
  * The Vercel build command gates `prisma migrate deploy` on VERCEL_ENV so
  * preview builds (which share the prod DATABASE_URL) never migrate prod
  * (PR #2675). These tests run the exact command string from vercel.json under
- * `sh` against stub `prisma` / `next` binaries that just log their arguments.
+ * `sh` against stub `prisma` / `next` binaries that just log
+ * their arguments, after "allowed" when the command lets prisma.config.ts migrate a remote database.
  */
 const ROOT = path.resolve(__dirname, "..");
 const BUILD_COMMAND: string = JSON.parse(readFileSync(path.join(ROOT, "vercel.json"), "utf-8")).buildCommand;
@@ -19,7 +20,7 @@ for (const bin of ["prisma", "next"]) {
   const exitVar = `${bin.toUpperCase()}_STUB_EXIT`;
   writeFileSync(
     path.join(STUB_DIR, bin),
-    `#!/bin/sh\necho "${bin} $*" >> "${LOG}"\nexit \${${exitVar}:-0}\n`,
+    `#!/bin/sh\necho "\${ALLOW_REMOTE_MIGRATE_DEPLOY:+allowed }${bin} $*" >> "${LOG}"\nexit \${${exitVar}:-0}\n`,
   );
   chmodSync(path.join(STUB_DIR, bin), 0o755);
 }
@@ -33,6 +34,7 @@ function build(env: Record<string, string | undefined>) {
     PATH: `${STUB_DIR}:${process.env.PATH ?? ""}`,
   };
   delete merged.VERCEL_ENV;
+  delete merged.ALLOW_REMOTE_MIGRATE_DEPLOY;
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) delete merged[k];
     else merged[k] = v;
@@ -56,13 +58,13 @@ describe("Vercel build command", () => {
   it("runs migrate deploy then next build on production", () => {
     const r = build({ VERCEL_ENV: "production" });
     expect(r.status).toBe(0);
-    expect(r.calls).toEqual(["prisma migrate deploy", "next build"]);
+    expect(r.calls).toEqual(["allowed prisma migrate deploy", "next build"]);
   });
 
   it("fails the build (and skips next build) when migrate deploy fails on production", () => {
     const r = build({ VERCEL_ENV: "production", PRISMA_STUB_EXIT: "1" });
     expect(r.status).not.toBe(0);
-    expect(r.calls).toEqual(["prisma migrate deploy"]);
+    expect(r.calls).toEqual(["allowed prisma migrate deploy"]);
   });
 
   it.each(["preview", "development", undefined])(

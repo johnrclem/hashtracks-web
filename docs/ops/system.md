@@ -524,7 +524,7 @@ anyway before pasting, because the repo is public. Snapshots are not scrubbed: n
 
 A branch whose migration only adds things: apply it to the copy first, then take both snapshots from
 that copy. Give the local URL in the command itself: without one, Prisma takes `DATABASE_URL` from
-`.env`, which may be production. The `npm run prisma` wrapper then refuses; `npx prisma` would not.
+`.env`, which may be production, and refuses to run.
 
 ```bash
 DATABASE_URL=postgresql://<you>@localhost:5432/<copy> npm run prisma -- migrate deploy
