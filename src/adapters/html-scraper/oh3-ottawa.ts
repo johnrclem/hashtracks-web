@@ -15,6 +15,7 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import { namedOnAfterVenue } from "../on-after-text";
 import {
   fetchHTMLPage,
   chronoParseDate,
@@ -49,7 +50,7 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   // A block with no theme on the R*n line can flow the next labelled field
   // onto it ("R*n # 2238 When: Monday, 30 November 2026 @ 6:45 p.m.") — cut
   // the title at the first field label so a "When:" line never becomes a title.
-  const titleRaw = runMatch[2].split(/\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Note(?:\s*\d+)?)\s*:/i)[0];
+  const titleRaw = runMatch[2].split(/\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?(?:\s*\d+)?)\s*:/i)[0];
   const title = titleRaw.trim() || undefined;
 
   // Parse labeled fields
@@ -59,7 +60,6 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   const onInMatch = /ON\s*IN:\s*(.+?)(?=\n|$)/i.exec(text);
   const hashCashMatch = /Hash\s*Cash:\s*(.+?)(?=\n|$)/i.exec(text);
   const mapMatch = /Map:\s*(https?:\/\/\S+)/i.exec(text);
-  const noteMatch = /Note(?:\s*\d+)?:\s*(.+?)(?=\n|$)/i.exec(text);
 
   // Parse date from "When:" field — format: "Monday, 30 March 2026 @ 6:45 p.m."
   if (!whenMatch) return null;
@@ -78,8 +78,12 @@ export function parseDetailedBlock(text: string): RawEventData | null {
   }
 
   const descParts: string[] = [];
-  if (noteMatch) descParts.push(noteMatch[1].trim());
-  if (onInMatch) descParts.push(`ON IN: ${onInMatch[1].trim()}`);
+  const notes = parseNotes(text);
+  if (notes) descParts.push(notes);
+  // The ON IN venue is the on-after; a line that is more than a venue stays in the description.
+  const onInText = stripPlaceholder(onInMatch?.[1]);
+  const onAfter = onInMatch ? namedOnAfterVenue(onInText) : undefined;
+  if (onInText && onAfter === null) descParts.push(`ON IN: ${onInText}`);
   if (hashCashMatch) descParts.push(`Hash cash: ${hashCashMatch[1].trim()}`);
 
   return {
@@ -92,7 +96,26 @@ export function parseDetailedBlock(text: string): RawEventData | null {
     locationUrl: mapMatch?.[1],
     startTime,
     description: descParts.length > 0 ? descParts.join(" | ") : undefined,
+    onAfter,
   };
+}
+
+const NOTE_LINE_RE = /^Notes?(?: ?\d+)? ?:(.*)$/i;
+/** A line that ends a note: the next field, the "Planning ahead" list or one of its rows. */
+const NOTE_END_RE = /^(?:(?:When|Hares?|Start|ON ?IN|Hash ?Cash|Map) ?:|Planning ahead\b|\*{4}|\d{4} \w+,)/i;
+
+/** The "Note:" / "Note 1:" / "Notes:" text of a block. A note may run over several lines (#4200). */
+function parseNotes(text: string): string {
+  const parts: string[] = [];
+  let inNote = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.replaceAll(/\s+/g, " ").trim();
+    const note = NOTE_LINE_RE.exec(line);
+    if (note) inNote = true;
+    else if (NOTE_END_RE.test(line)) inNote = false;
+    if (inNote) parts.push(note ? note[1].trim() : line);
+  }
+  return parts.filter(Boolean).join(" ");
 }
 
 /**

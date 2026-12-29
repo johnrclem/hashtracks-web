@@ -99,10 +99,34 @@ Hash Cash:                   $5`;
     expect(result!.location).toBe("Coliseum Theatre   Carling Ave");
   });
 
-  it("includes ON IN in description", () => {
+  it("reads ON IN as the on-after, not the description (#4200)", () => {
     const result = parseDetailedBlock(fullBlock);
-    expect(result!.description).toContain("ON IN:");
-    expect(result!.description).toContain("Lorenzo's Pizza");
+    expect(result!.onAfter).toBe("Lorenzo's Pizza, (just opposite at 3007)");
+    expect(result!.description).toBe("Hash cash: $5");
+  });
+
+  it.each([
+    ["TBD", null],
+    ["", undefined],
+  ])("ON IN %j gives onAfter %j", (value, expected) => {
+    const block = fullBlock.replace(/ON IN:.*\n/, value ? `ON IN: ${value}\n` : "");
+    expect(parseDetailedBlock(block)!.onAfter).toBe(expected);
+  });
+
+  it.each([
+    ["Notes:                Wear your tartan!", "Wear your tartan! | Hash cash: $5"],
+    ["Note 1: Expect shiggy!\nNote 2: Bring a light", "Expect shiggy! Bring a light | Hash cash: $5"],
+    [
+      "Notes:                Forgot some appetizers? \nBring it!    No chips please.\nPlanning ahead    SIGN UP\n2254    Monday, 22 March    2027    NEED A HARE",
+      "Forgot some appetizers? Bring it! No chips please. | Hash cash: $5",
+    ],
+    ["Notes: Bring a gift\nMap: https://example.org/m", "Bring a gift | Hash cash: $5"],
+  ])("reads the notes %j (#4200)", (notes, expected) => {
+    expect(parseDetailedBlock(`${fullBlock}\n${notes}`)!.description).toBe(expected);
+  });
+
+  it("never takes a flowed-on 'Notes:' field as the title", () => {
+    expect(parseDetailedBlock("R*n # 2246 Notes: Wear tartan\nWhen: Monday, 25 January 2027 @ 6:45 p.m.")!.title).toBeUndefined();
   });
 
   it("sets kennelTag to oh3-ca", () => {
@@ -134,7 +158,7 @@ Map:                         https://goo.gl/maps/FYEiY8a4Td7LDT1b6`;
     expect(result).not.toBeNull();
     expect(result!.locationUrl).toBe("https://goo.gl/maps/FYEiY8a4Td7LDT1b6");
     expect(result!.description).toContain("Expect shiggy!");
-    expect(result!.description).toContain("ON IN:");
+    expect(result!.onAfter).toBeTruthy();
   });
 
   it("handles TBD start location as undefined", () => {

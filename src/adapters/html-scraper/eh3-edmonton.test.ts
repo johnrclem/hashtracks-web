@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as cheerio from "cheerio";
-import { fixStaleYear, groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime, yearFromWeekday } from "./eh3-edmonton";
+import { crossingStreet, fixStaleYear, groupEventBlocks, pageBlocks, parseEh3EventBlock, parseDate, parseLineTime, yearFromWeekday } from "./eh3-edmonton";
 import type { Source } from "@/generated/prisma/client";
 
 const EH3_PAGE_HTML = `<p><span style="color: #ff0000;"><strong>EH3 Run # 1845 &#8211; Monday April 6 &#8211; Test Run</strong></span><br />
@@ -754,5 +754,27 @@ describe("EH3 theme on its own line under the header (#3878)", () => {
   it("leaves the other kennels' pages alone", () => {
     const snash = parseEh3EventBlock(["SNASH #294 – Post Christmas Frolic", "A LINE OF ITS OWN", "Hares: A"], "snash-eh3", "18:30", NOW)!;
     expect(snash.title).toBe("Post Christmas Frolic");
+  });
+});
+
+describe("SNASH crossings and repeated lines (#4239)", () => {
+  it.each([
+    ["36 Ave & 38 St", "36 Ave & 38 St, Edmonton, AB"],
+    ["35Ave & 36 St", "35Ave & 36 St, Edmonton, AB"],
+    ["105 Ave NW & 70 St NW", "105 Ave NW & 70 St NW, Edmonton, AB"],
+    ["Riverdale Park 100 Ave. and 92 Street", undefined],
+    ["36 Ave & 38 St, Leduc", undefined],
+    ["11605 74 Ave", undefined],
+    [undefined, undefined],
+  ])("crossingStreet(%j) is %j", (location, expected) => {
+    expect(crossingStreet(location)).toBe(expected);
+  });
+
+  it("says a repeated note once", () => {
+    const run = parseEh3EventBlock(
+      ["SNASH #294 – Frolic", "December 29, 2026 6:30pm", "NOTES: Bring a light", "Location: 36 Ave & 38 St", "NOTES: Bring a light"],
+      "snash-eh3", "18:30",
+    )!;
+    expect(run.description).toBe("Bring a light");
   });
 });

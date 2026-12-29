@@ -1,4 +1,4 @@
-import { cleanKljTitle, parseKljBody, parseKljTitleDate } from "./klj-h3";
+import { cleanKljTitle, parseKljBody, parseKljTitleDate, parseKljPost } from "./klj-h3";
 
 describe("cleanKljTitle", () => {
   it("strips Run # + date prefix", () => {
@@ -122,5 +122,55 @@ describe("parseKljBody", () => {
 
   it("handles empty body", () => {
     expect(parseKljBody("")).toEqual({});
+  });
+});
+
+describe("KLJ write-up and directions (#4254)", () => {
+  // Shape of a real post; the contact and bank details are made up.
+  const CONTENT = `<p>Happy New Year!</p>
+<!-- <p>Call Someone on 012-345 6789</p><h2>Directions</h2><p>Old road</p> -->
+<p>Run-site: Sungei Batangsi, probably (waiting for hares to confirm)<br />
+Travel Time: probably about an hour<br />
+Date: Sunday 10th January, 2027<br />
+Hares: A family<br />
+Registration: 1:00 onwards<br />
+Run Starts at: 2:00 pm</p>
+<p>As usual, we will have hot-dogs after the run.</p>
+<p>Questions? Mail someone@example.org</p>
+<h2>Registration &#038; Membership Renewal</h2>
+<p>Bank transfer to account number 1234567890.</p>
+<h2>Directions</h2>
+<p>Coordinates: 3.016235, 101.875244</p>
+<p>&nbsp;</p>
+<p>After 8.1km turn right and cross the bridge.<br />
+After 8.3km turn left.</p>`;
+  const parse = (content: string) => {
+    const result = parseKljPost({ title: "Run # 533, 10th January @ Batangsi", content, url: "u", date: "2026-12-14T00:00:00" });
+    if (!result.ok) throw new Error(result.reason);
+    return result.event;
+  };
+
+  it("keeps the travel time, write-up and directions, and leaves out sign-in, payment, contacts and comments", () => {
+    expect(parse(CONTENT).description?.split("\n")).toEqual([
+      "Run-site: Sungei Batangsi, probably (waiting for hares to confirm)",
+      "Travel Time: probably about an hour",
+      "Registration: 1:00 onwards",
+      "Happy New Year!",
+      "As usual, we will have hot-dogs after the run.",
+      "Directions:",
+      "Coordinates: 3.016235, 101.875244",
+      "After 8.1km turn right and cross the bridge.",
+      "After 8.3km turn left.",
+    ]);
+  });
+
+  it("takes the venue without its hedge and the pin from the stated coordinates", () => {
+    expect(parse(CONTENT)).toMatchObject({ location: "Sungei Batangsi", latitude: 3.016235, longitude: 101.875244 });
+  });
+
+  it("drops an empty Directions section and leaves the pin alone", () => {
+    const event = parse("<p>Run-site: TBD<br />Date: Sunday 10th January, 2027</p><h2>Directions</h2><p>TBD</p><p>On On!</p>");
+    expect(event.description).toBe("On On!");
+    expect(event).not.toHaveProperty("latitude");
   });
 });

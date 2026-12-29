@@ -151,6 +151,18 @@ function splitMapLink(text: string): { place: string; rest: string } {
   };
 }
 
+/** "36 Ave & 38 St", "35Ave & 36 St", "105 Ave NW & 70 St NW": a crossing and nothing else. */
+const BARE_CROSSING_RE = /^\d{1,3}[A-Z]? ?(?:Ave|St)\w*\.?(?: [NS][EW])? (?:&|and) \d{1,3}[A-Z]? ?(?:Ave|St)\w*\.?(?: [NS][EW])?$/i;
+
+/**
+ * Address line for a crossing of two numbered streets. Every town around Edmonton has a
+ * "36 Ave & 38 St", so without the city the pin landed in Leduc (#4239). A venue that says
+ * more than the crossing is left alone: it may name its own town.
+ */
+export function crossingStreet(location: string | undefined): string | undefined {
+  return location && BARE_CROSSING_RE.test(location) ? `${location}, Edmonton, AB` : undefined;
+}
+
 /** "On On:", "ONON:" (BASH/SNASH), "On-On:" (RASH), "ON IN:". */
 const ON_ON_RE = /^(?:On[ -]?On|On In) ?:(.*)$/i;
 
@@ -403,7 +415,8 @@ export function parseEh3EventBlock(
 
   // Build description
   if (onOn) descParts.unshift(...onOn.notes);
-  const description = descParts.length > 0 ? descParts.join(" | ") : null;
+  // SNASH #294 types its field lines twice; say each thing once.
+  const description = descParts.length > 0 ? [...new Set(descParts)].join(" | ") : null;
 
   // EH3-specific: derive start time from day of week if Monday/Saturday in header
   if (kennelTag === "eh3-ab" && !startTime) {
@@ -586,6 +599,7 @@ export class Eh3EdmontonAdapter implements SourceAdapter {
               title: parsed.title,
               hares: parsed.hares,
               location: parsed.location,
+              locationStreet: crossingStreet(parsed.location),
               locationUrl: parsed.locationUrl,
               startTime: parsed.startTime,
               description: parsed.description,
