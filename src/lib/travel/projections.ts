@@ -17,7 +17,7 @@ import {
   parseRRule,
   generateOccurrences,
 } from "@/adapters/static-schedule/adapter";
-import { formatTime, ordinal } from "@/lib/format";
+import { formatTime, ordinal, timeToMinutes } from "@/lib/format";
 import {
   isWithinSeason,
   windowOverlapsSeason,
@@ -287,7 +287,7 @@ function deduplicateProjectionsByKennelDate<T extends ProjectedTrail>(projection
     // that changes, widen the null-date key (e.g. include the rrule) so distinct
     // occasional days each surface.
     const key = proj.date
-      ? `${proj.kennelId}:${proj.date.toISOString().slice(0, 10)}:${proj.startTime ?? ""}`
+      ? `${kennelDateKey(proj.kennelId, proj.date)}:${proj.startTime ?? ""}`
       : `${proj.kennelId}:__possible__`;
     const existing = best.get(key);
     if (!existing || (CONFIDENCE_RANK[proj.confidence] ?? 0) > (CONFIDENCE_RANK[existing.confidence] ?? 0)) {
@@ -467,7 +467,7 @@ export function applyAgreementGate(
 // Deduplication
 // ============================================================================
 
-/** A confirmed run this close to a projected time is that run (merge uses the same two hours). */
+/** A confirmed run this close to a projected time is that run. */
 const SAME_RUN_WINDOW_MINUTES = 120;
 
 /**
@@ -479,8 +479,9 @@ const SAME_RUN_WINDOW_MINUTES = 120;
  *     a confirmed run on the same kennel and date removes the projected time
  *     nearest to it, plus any other within `SAME_RUN_WINDOW_MINUTES`. A rule's
  *     time is only the usual one, so a run that starts later, or has moved to
- *     lunchtime for a holiday, is still that run. A second rule further from
- *     every confirmed run keeps its projection (a morning run doesn't hide the
+ *     lunchtime for a holiday, is still that run. So with one projected time
+ *     that day, any confirmed run removes it. A second rule further from every
+ *     confirmed run keeps its projection (a morning run doesn't hide the
  *     evening one). Without a time on either side, the date alone decides.
  *   - CADENCE projections (`date: null` — e.g. "Full moon schedule",
  *     biweekly/monthly sentinels): these are a vague "this kennel usually
@@ -502,13 +503,16 @@ export function deduplicateAgainstConfirmed(
   const confirmedKennelIds = new Set<string>();
   for (const evt of confirmedEvents) {
     confirmedKennelIds.add(evt.kennelId);
-    pushTo(confirmedTimes, kennelDateKey(evt.kennelId, evt.date), minutesOfDay(evt.startTime));
+    pushTo(confirmedTimes, kennelDateKey(evt.kennelId, evt.date), timeToMinutes(evt.startTime ?? ""));
   }
 
   const projectedTimes = new Map<string, number[]>();
   for (const proj of projections) {
-    const time = minutesOfDay(proj.startTime);
-    if (proj.date && time !== null) pushTo(projectedTimes, kennelDateKey(proj.kennelId, proj.date), time);
+    if (!proj.date) continue;
+    const key = kennelDateKey(proj.kennelId, proj.date);
+    if (!confirmedTimes.has(key)) continue;
+    const time = timeToMinutes(proj.startTime ?? "");
+    if (time !== null) pushTo(projectedTimes, key, time);
   }
 
   return projections.filter((proj) => {
@@ -519,9 +523,9 @@ export function deduplicateAgainstConfirmed(
     const confirmed = confirmedTimes.get(key);
     if (!confirmed) return true;
 
-    const time = minutesOfDay(proj.startTime);
+    const time = timeToMinutes(proj.startTime ?? "");
     if (time === null) return false;
-    const slots = projectedTimes.get(key) ?? [];
+    const slots = projectedTimes.get(key)!;
     return !confirmed.some((run) => {
       if (run === null) return true;
       const nearest = Math.min(...slots.map((slot) => Math.abs(slot - run)));
@@ -532,12 +536,6 @@ export function deduplicateAgainstConfirmed(
 
 function kennelDateKey(kennelId: string, date: Date): string {
   return `${kennelId}:${date.toISOString().slice(0, 10)}`;
-}
-
-/** Minutes after midnight for "HH:MM", or null when there is no usable time. */
-function minutesOfDay(time: string | null | undefined): number | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(time ?? "");
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
 
 function pushTo<V>(map: Map<string, V[]>, key: string, value: V): void {
