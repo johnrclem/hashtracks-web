@@ -113,8 +113,12 @@ const LABELS = [LANE_LABELS.defect, PATTERN_LIST_LABEL, "audit-fixer:skip"];
 /** Most open pattern issues one run reads. */
 const LIST_LIMIT = 300;
 
-const marker = (key: string): string => `<!-- audit-pattern: ${key} -->`;
+/** Marks a pattern issue's body with its key. The label can't: the session that takes the issue removes it. */
+export const patternMarker = (key: string): string => `<!-- audit-pattern: ${key} -->`;
 const MARKER_RE = /<!-- audit-pattern: (\S+) -->/;
+
+/** The key of the pattern issue with this body; undefined when it isn't one. */
+export const patternKeyOf = (issueBody: string): string | undefined => MARKER_RE.exec(issueBody)?.[1];
 
 const body = (key: string): string => `One fault that the audits found at more than one kennel. Each comment is one kennel's evidence: the runs, the source page, what HashTracks shows and what the source says.
 
@@ -122,7 +126,7 @@ const body = (key: string): string => `One fault that the audits found at more t
 
 A finding that touches a run still to come is not added here: it has its own issue with the \`upcoming\` label.
 
-${marker(key)}`;
+${patternMarker(key)}`;
 
 /** Adds findings to their pattern issue, opening one when there is none. Make one per promoter run. */
 export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "postComment">) {
@@ -138,7 +142,7 @@ export function createPatternLists(actions: Pick<FilerActions, "createIssue" | "
       // Oldest wins when two carry one key, so findings keep landing on the same issue.
       const byKey = new Map<string, number>();
       for (const issue of listed.filter((i) => !i.pull).sort((a, b) => a.number - b.number)) {
-        const found = MARKER_RE.exec(issue.body)?.[1];
+        const found = patternKeyOf(issue.body);
         if (found && !byKey.has(found)) byKey.set(found, issue.number);
       }
       open = byKey;
