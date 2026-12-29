@@ -116,7 +116,8 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
 - **A title the source moves to another run leaves the run it was on.** A row without a title keeps the stored
   one, except on an upcoming run whose title only this source ever gave and which the scrape now lists on another
   upcoming run of the kennel (`hasMovedTitle` in `src/pipeline/merge.ts`, #4227). A title that is only blanked
-  stays; correct it by migration.
+  stays; correct it by migration. On an unchanged row only the title is written, and it returns if the source
+  moves it back.
 - **A source that goes back to an earlier version of a row is merged again.** A's RawEvent already exists, so
   A, then B, then A used to leave the event on B. `findReturnedRow` in `src/pipeline/merge.ts` compares what the
   event shows with the row listed now; `scrapedAt` still dates A's first scrape, so "the newest RawEvent" is not

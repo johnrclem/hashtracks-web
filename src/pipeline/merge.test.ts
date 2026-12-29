@@ -8523,20 +8523,22 @@ describe("a title the source has moved to another run (#4227)", () => {
   const fromCalendar: Stored = { ...fromSheet, sourceId: "src_gcal" };
 
   /**
-   * Run 2957 is stored with the title, and `stored` are its RawEvents. With `unchanged`, the sheet's
-   * emptied row for it is stored too, so merge would skip that row.
+   * Run 2957 is stored with the title, and `stored` are its RawEvents. With `unchanged`, the row
+   * `listed` (its fingerprint, the emptied one by default) is stored too, so merge would skip it.
    */
-  function given({ event = {}, stored = [fromSheet], unchanged = false }: { event?: Record<string, unknown>; stored?: Stored[]; unchanged?: boolean } = {}) {
+  function given({ event = {}, stored = [fromSheet], unchanged = false, listed = "2099-03-15|" }: {
+    event?: Record<string, unknown>; stored?: Stored[]; unchanged?: boolean; listed?: string;
+  } = {}) {
     linkKennel1({ shortName: "Kowloon H3", fullName: "Kowloon Hash House Harriers" }, { type: "GOOGLE_SHEETS" });
     const shown = {
       id: "evt_2957", kennelId: "kennel_1", date: new Date("2099-03-15T12:00:00Z"), trustLevel: 5, status: "CONFIRMED",
       isCanonical: true, title: TITLE, runNumber: 2957, sourceUrl: SHEET, ...event,
     };
     mockFingerprint.mockImplementation((r) => `${r.date}|${r.title ?? ""}`);
-    const emptiedRaw = { id: "raw_1", fingerprint: "2099-03-15|", processed: true, eventId: "evt_2957" };
+    const listedRaw = { id: "raw_1", fingerprint: listed, processed: true, eventId: "evt_2957" };
     vi.mocked(prisma.rawEvent.findMany).mockImplementation((({ where }: { where: { eventId?: string } }) => {
       if (where.eventId) return Promise.resolve(where.eventId === "evt_2957" ? stored : []);
-      return Promise.resolve(unchanged ? [emptiedRaw] : []);
+      return Promise.resolve(unchanged ? [listedRaw] : []);
     }) as never);
     const own = [...stored, { sourceId: "src_sheet", rawData: emptied() }]
       .map(({ rawData }) => ({ rawData, fingerprint: `${rawData.date}|${rawData.title ?? ""}` }));
@@ -8546,10 +8548,13 @@ describe("a title the source has moved to another run (#4227)", () => {
     mockRawEventCreate.mockResolvedValue({ id: "raw_new" } as RawEventCreateReturn);
     mockEventCreate.mockResolvedValue(eventRow("evt_new", { kennelId: "kennel_1" }));
     mockEventUpdate.mockResolvedValue(eventRow("evt_2957", shown));
+    vi.mocked(prisma.event.updateMany).mockResolvedValue({ count: 1 });
   }
-  const titleOf2957 = () => mockEventUpdate.mock.calls
-    .filter(([call]) => call.where.id === "evt_2957")
-    .map(([call]) => (call.data as Record<string, unknown>).title)
+  const writesTo2957 = () => [...mockEventUpdate.mock.calls, ...vi.mocked(prisma.event.updateMany).mock.calls]
+    .filter(([call]) => call.where?.id === "evt_2957")
+    .map(([call]) => call.data as Record<string, unknown>);
+  const titleOf2957 = () => writesTo2957()
+    .map((data) => data.title)
     .filter((title) => title !== undefined);
 
   it.each([
@@ -8566,6 +8571,41 @@ describe("a title the source has moved to another run (#4227)", () => {
     given();
     await processRawEvents("src_sheet", [row(undefined, "2099-03-15"), named()]);
     expect(titleOf2957()).toEqual(["Kowloon H3 Trail #2957"]);
+  });
+
+  it("comes back when the source moves it back", async () => {
+    given({ event: { title: "Kowloon H3 Trail #2957" }, unchanged: true, listed: `2099-03-15|${TITLE}` });
+    const back = row(2957, "2099-03-15", TITLE);
+    await processRawEvents("src_sheet", [back, named()]);
+    expect(titleOf2957()).toEqual([TITLE]);
+
+    // No other run has the title or had it: the default was put there on purpose.
+    vi.clearAllMocks();
+    given({ event: { title: "Kowloon H3 Trail #2957" }, unchanged: true, listed: `2099-03-15|${TITLE}` });
+    await processRawEvents("src_sheet", [{ ...back }, row(2959, "2099-03-29")]);
+    expect(titleOf2957()).toEqual([]);
+  });
+
+  it("comes back when the other run no longer has it", async () => {
+    const event = { title: "Kowloon H3 Trail #2957" };
+    given({ event, unchanged: true, listed: `2099-03-15|${TITLE}` });
+    const run = (id: string, runNumber: number, date: string, listedTitle: string, oldTitle: string) => ({
+      id, kennelId: "kennel_1", date: new Date(`${date}T12:00:00Z`), trustLevel: 5, title: `Kowloon H3 Trail #${runNumber}`, runNumber,
+      rawEvents: [listedTitle, oldTitle].map((title) => ({ rawData: row(runNumber, date, title), fingerprint: `${date}|${title}` })),
+    });
+    mockEventFindMany.mockResolvedValue([run("evt_2957", 2957, "2099-03-15", TITLE, ""), run("evt_2959", 2959, "2099-03-29", "", TITLE)] as never);
+    vi.mocked(prisma.rawEvent.findMany).mockResolvedValue([
+      { id: "raw_1", fingerprint: `2099-03-15|${TITLE}`, processed: true, eventId: "evt_2957" },
+      { id: "raw_2", fingerprint: "2099-03-29|", processed: true, eventId: "evt_2959" },
+    ] as never);
+    await processRawEvents("src_sheet", [row(2957, "2099-03-15", TITLE), row(2959, "2099-03-29")]);
+    expect(titleOf2957()).toEqual([TITLE]);
+  });
+
+  it("writes only the title when the row itself is unchanged", async () => {
+    given({ unchanged: true, event: { locationName: "Named by the calendar" } });
+    await processRawEvents("src_sheet", [{ ...emptied(), location: null as never }, named()]);
+    expect(writesTo2957()).toEqual([{ title: "Kowloon H3 Trail #2957" }]);
   });
 
   it("writes nothing more once the default is back", async () => {

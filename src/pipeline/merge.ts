@@ -1125,6 +1125,12 @@ function groupRowsByTitle(rows: RawEventData[]): Map<string, RawEventData[]> {
   return byTitle;
 }
 
+/** The batch's rows with this title for the kennel of `event`. */
+function rowsTitled(title: string | null, event: RawEventData, ctx: MergeContext): RawEventData[] {
+  ctx.rowsByTitle ??= groupRowsByTitle(ctx.eventBatch.rows);
+  return (ctx.rowsByTitle.get(title ?? "") ?? []).filter((row) => row.kennelTags.includes(event.kennelTags[0]));
+}
+
 /**
  * Whether the event shows a title its source has since moved to another run (#4227).
  *
@@ -1144,8 +1150,7 @@ async function hasMovedTitle(
   if (!title || event.date < today || isReplaceableDefaultTitle(title, kennel)) return false;
   if (!isReplaceableDefaultTitle(sanitizeTitle(event.title), kennel)) return false;
 
-  ctx.rowsByTitle ??= groupRowsByTitle(ctx.eventBatch.rows);
-  const titled = (ctx.rowsByTitle.get(title) ?? []).filter((row) => row.kennelTags.includes(event.kennelTags[0]));
+  const titled = rowsTitled(title, event, ctx);
   const run = runKey(event);
   const isThisRun = (row: RawEventData) => row.date === event.date || (run !== null && runKey(row) === run);
   if (titled.some(isThisRun) || !titled.some((row) => row.date >= today)) return false;
@@ -1159,6 +1164,54 @@ async function hasMovedTitle(
 }
 
 /**
+ * Whether the row has its title back after a version without one, while the event shows only a default:
+ * what `hasMovedTitle` took off has returned. Another run of the source must have the title or have had
+ * it, so a default that a migration put in place of a bad title stays.
+ */
+function hasReturnedTitle(
+  event: RawEventData,
+  { event: shown, versions }: { event: EventRow; versions: RawEventData[] },
+  kennel: TitleKennelData,
+  ctx: MergeContext,
+): boolean {
+  const isUntitled = (row: RawEventData) => isReplaceableDefaultTitle(sanitizeTitle(row.title), kennel);
+  if (!isReplaceableDefaultTitle(shown.title, kennel) || isUntitled(event) || !versions.some(isUntitled)) return false;
+  const title = sanitizeTitle(event.title);
+  return rowsTitled(title, event, ctx).some((row) => row.date !== event.date)
+    || [...(ctx.withdrawnVersions?.values() ?? [])].some((other) =>
+      other.event.id !== shown.id
+      && other.event.kennelId === shown.kennelId
+      && other.versions.some((row) => sanitizeTitle(row.title) === title));
+}
+
+/**
+ * Move a title off or back onto the event of an unchanged row. Only the title is written: merging the
+ * whole row again would undo details that another source has given the run since.
+ */
+async function settleMovedTitle(
+  event: RawEventData,
+  withdrawn: { event: EventRow; versions: RawEventData[] },
+  kennel: TitleKennelData,
+  ctx: MergeContext,
+): Promise<void> {
+  const { event: shown } = withdrawn;
+  if (!ctx.linkedKennelIds.has(shown.kennelId)) return;
+  const settles = hasReturnedTitle(event, withdrawn, kennel, ctx) || (await hasMovedTitle(event, shown, kennel, ctx));
+  if (!settles) return;
+  const title = resolveUpdatedTitle(event.title, null, kennel, shown.runNumber, event.kennelTags[0]);
+  // Guarded on the title read at the start of the batch: an admin or another scrape may have changed it.
+  const { count } = await prisma.event.updateMany({
+    where: { id: shown.id, title: shown.title, adminCancelledAt: null },
+    data: { title },
+  });
+  if (count === 0) return;
+  ctx.result.updated += count;
+  ctx.eventsWrittenInBatch.add(shown.id);
+  invalidateKennelEventCache(shown.kennelId, ctx);
+  console.info(`[merge] source ${ctx.sourceId} moved a title off or back onto event ${shown.id}`);
+}
+
+/**
  * The stored RawEvent of an unchanged row that has to be merged again, or null.
  *
  * A source can go back to an earlier version of a row: A, then B, then A. A's fingerprint is
@@ -1168,9 +1221,10 @@ async function hasMovedTitle(
  * It looks at what the event shows, not at which version came last: a value the row now states
  * otherwise, which only a version the source no longer lists gives. Once merged the event shows
  * the row's own value, so the next scrape finds nothing to do, and a value another source
- * also gives is left alone. A field the row leaves out is no claim, as everywhere in merge, except
- * a title that has moved to another run (`hasMovedTitle`): the source may have emptied this row in
- * one scrape and named the other run in a later one.
+ * also gives is left alone. A field the row leaves out is no claim, as everywhere in merge.
+ *
+ * A title is the exception (#4227): the source may have emptied this row in one scrape and named
+ * another run in a later one. `settleMovedTitle` then writes the title alone, and the row is skipped.
  */
 async function findReturnedRow(
   event: RawEventData,
@@ -1194,12 +1248,12 @@ async function findReturnedRow(
     const says = (row: RawEventData) => isSameValue(stated(row, kennel), value);
     return withdrawn.versions.some(says) ? [says] : [];
   });
-  if (!(await hasMovedTitle(event, withdrawn.event, kennel, ctx))) {
-    if (stale.length === 0) return null;
-    const others = await currentRowsOfOtherSources(stored.eventId, ctx);
-    if (stale.every((says) => others.some(says))) return null;
+  const others = stale.length > 0 ? await currentRowsOfOtherSources(stored.eventId, ctx) : [];
+  if (stale.every((says) => others.some(says))) {
+    await settleMovedTitle(event, withdrawn, kennel, ctx);
+    return null;
   }
-  console.info(`[merge] source ${ctx.sourceId} went back to an earlier version of event ${stored.eventId}, or moved its title`);
+  console.info(`[merge] source ${ctx.sourceId} went back to an earlier version of event ${stored.eventId}`);
   return stored;
 }
 
