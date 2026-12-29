@@ -1634,6 +1634,9 @@ export const SOURCES = [
         // A few runs are all-day entries (Galveston #303), among birthdays,
         // campout weekends and jokes: admit only the numbered ones.
         includeNumberedAllDayEvents: true,
+        // #4099: an H4 Sunday slot that has no number yet names its hare after the dash
+        // ("H4 Run #25XX— Sticky Knickers"). Numbered runs put themes there, so only "XX" slots.
+        titleHarePattern: String.raw`(?<=^H4 Run #\d+XX)\s*[—–-]\s*(.+?)(?=\s+-\s|$)`,
         // #3837 hares and #3838 fees that Galveston and its sister kennels write in sentences.
         proseHarePatterns: [
           String.raw`\b[Hh]ared by ([A-Z][^.!?\n]{1,60})`,
@@ -5863,6 +5866,8 @@ export const SOURCES = [
           ["^SAH3\\b", "sah3-se"],
         ],
         strictKennelRouting: true,
+        // #3953: the feed's text names the on-after as "On-Inn: Fyrishov, Belgoträffen".
+        onAfterPatterns: [String.raw`^On-Inn:[ \t]*(.*)$`],
       },
       kennelCodes: ["suh3", "sah3-se"],
     },
@@ -5903,6 +5908,10 @@ export const SOURCES = [
           // #2849: "Join X, Y and Z for this hash!" / "… for a fun Labor Day hash".
           // Not "join us/her for…"; an " at <place>" before "for" is skipped.
           String.raw`Join\s+(?!(?:us|her|him|them|me)\b)([A-Za-z0-9][A-Za-z0-9 ,'’&]+?)(?:\s+at\s+[A-Za-z0-9 ,'’&]+?)?\s+for\b`,
+          // #4203: names with a role letter each, for trail, food and beer: "Join A(t), B(f), C(b) for …",
+          // "… with A(t), B(f), and C(b).", "A (t), B (b) and C (f) are helping us …".
+          String.raw`(?:[Jj]oin|with)\s+([A-Z0-9][A-Za-z0-9 ,'’&()]*?\((?:t|f|b)\))(?=[!.]|\s+(?:for|as)\b)`,
+          String.raw`(?:^|- )([A-Z0-9][A-Za-z0-9 ,'’&()]*?\((?:t|f|b)\))\s+are\b`,
         ],
         // NOH3 packs the start location into the title: "Hash #1961, Start @
         // Metairie Ave and Hesper Ave." with an empty GCal LOCATION field
@@ -7728,27 +7737,31 @@ export const SOURCES = [
       type: "HTML_SCRAPER" as const,
       trustLevel: 7,
       scrapeFreq: "daily",
-      scrapeDays: 150,
+      // The hareline page lists dated runs about eight months ahead (#4187).
+      scrapeDays: 240,
       config: {},
       kennelCodes: ["cah3"],
     },
     // --- Cha-Am H3 (STATIC_SCHEDULE — biweekly recurring slot) ---
-    // anchorDate is a confirmed CAH3 Saturday (Run #528 published Mon
-    // 2026-01-05 → Sat 2026-01-10) so the biweekly RRULE expansion picks
-    // the correct week parity. Observed cadence from WP publish dates:
-    // Jan 10, Jan 24, Feb 7, Feb 21, Mar 7, Mar 21, Apr 4, Apr 18, ...
-    staticScheduleSource({
-      name: "Cha-Am H3 Static Schedule",
-      url: "https://cah3.net",
-      kennelTag: "cah3",
-      rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA",
-      anchorDate: "2026-01-10",
-      startTime: "16:00",
-      defaultTitle: "Cha-Am H3 Biweekly Run",
-      defaultLocation: "Hua Hin / Cha-Am, Thailand",
-      defaultDescription: "Biweekly Saturday afternoon trail in the Hua Hin / Cha-Am area. Trail location, hare, and exact start time are posted at https://cah3.net/ ahead of each run.",
-      extra: { trustLevel: 4 },
-    }),
+    // Retired Dec 2026 (#4186): the club moved a week in April 2026 (the Songkran
+    // outstation), so every projected Saturday was the other club's week. The
+    // website now lists dated runs eight months ahead and replaces this source
+    // (replacedById set in the migration). anchorDate is run #553.
+    {
+      ...staticScheduleSource({
+        name: "Cha-Am H3 Static Schedule",
+        url: "https://cah3.net",
+        kennelTag: "cah3",
+        rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA",
+        anchorDate: "2027-01-02",
+        startTime: "16:00",
+        defaultTitle: "Cha-Am H3 Biweekly Run",
+        defaultLocation: "Hua Hin / Cha-Am, Thailand",
+        defaultDescription: "Biweekly Saturday afternoon trail in the Hua Hin / Cha-Am area. Trail location, hare, and exact start time are posted at https://cah3.net/ ahead of each run.",
+        extra: { trustLevel: 4 },
+      }),
+      enabled: false,
+    },
     // --- Chiang Rai H3 (Blogger API) ---
     {
       name: "Chiang Rai H3 Blog",
@@ -8326,6 +8339,9 @@ export const SOURCES = [
           [String.raw`^MH3\b|Memphis`, "mh3-tn"],
         ],
         defaultKennelTag: "mh3-tn",
+        // #4078: Memphis numbers its runs "MH3 Trail 1405" / "(MH3 Trail 1404)", without a "#".
+        // Four digits only: GyNO's "Trail 16" was given to two runs (#4129), so it stays unread.
+        titleRunNumberPatterns: [String.raw`(?:MH3 |\()Trail (\d{4})\b`],
       },
       kennelCodes: ["mh3-tn", "gynoh3"],
     },
