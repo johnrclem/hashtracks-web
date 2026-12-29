@@ -463,6 +463,7 @@ function stripNavBleed(title: string | undefined): string | undefined {
  * prose reads as a run. The day-of-week sits before the boundary scan's match,
  * so it never appears here. Bounded quantifiers only (Sonar S5852).
  */
+// eslint-disable-next-line -- security/detect-unsafe-regex (Codacy's ESLint plugin, not loaded locally): anchored at the start, bounded repeats, and the optional year can't overlap the month word
 const RUN_ENTRY_RE = /^\d{1,2}[a-z]{0,2}\s+([A-Za-z]+)(?:\s+\d{2,4})?\s*-/;
 
 /**
