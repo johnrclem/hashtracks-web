@@ -28,7 +28,7 @@ const DEFAULT_START_TIME = "18:45";
 const KENNEL_TAG = "oh3-ca";
 
 /** The field labels of a block, for finding where the text before one ends. */
-const FIELD_LABEL_RE = /\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?(?:\s*\d+)?)\s*:/i;
+const FIELD_LABEL_RE = /\b(?:When|Hares?|Start|ON\s*IN|Hash\s*Cash|Map|Notes?)[\s\d]*:/i;
 
 /**
  * Parse a detailed event block (text between <hr> tags).

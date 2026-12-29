@@ -56,11 +56,18 @@ function splitRunSiteHedge(raw: string | undefined): { venue?: string; hedge?: s
 }
 
 /** Marks a heading line in the flattened post text. */
-const HEADING_MARK = "\u0001";
+const HEADING_MARK = "\uE000";
 const HEADING_LINE_RE = new RegExp(String.raw`^${HEADING_MARK}(\d)(.*)`); // nosemgrep: detect-non-literal-regexp — constant above
 /** Sections about signing in and paying: they carry bank details and a personal address. */
 const ADMIN_HEADING_RE = /regist|member|payment|\bfees?\b/i;
-const FIELD_LINE_RE = /^(?:run[- ]?site|travel time|date|(?:co[- ]?)?hares?|registration|run starts?(?: at)?|on[- ]?after) ?:/i;
+const DIRECTIONS_HEADING_RE = /^ ?directions\b/i;
+/** The labelled fields `parseKljBody` reads. */
+const FIELD_LINE_RES = [
+  /^(?:run[- ]?site|travel time|date|registration) ?:/i,
+  /^(?:co[- ]?)?hares? ?:/i,
+  /^(?:run starts?(?: at)?|on[- ]?after) ?:/i,
+];
+const isFieldLine = (line: string) => FIELD_LINE_RES.some((re) => re.test(line));
 const PRIVATE_LINE_RES = [
   /\bbank(?: account| transfer| details| ?:)/i,
   /\bacc(?:ount)?(?: name| number| no\b| ?:)/i,
@@ -74,6 +81,12 @@ const PRIVATE_LINE_RES = [
 ];
 /** Whether a line holds bank details or somebody's contact details. */
 const isPrivateLine = (line: string) => containsHarePii(line) || PRIVATE_LINE_RES.some((re) => re.test(line));
+
+/** The level of the sign-in heading that `level`/`text` is or stands under; 0 for none. */
+function nextAdminLevel(current: number, level: number, text: string): number {
+  if (current > 0 && level > current) return current;
+  return ADMIN_HEADING_RE.test(text) ? level : 0;
+}
 
 /**
  * The post's lines, headings marked, without its sign-in sections and their subheadings. A
@@ -89,9 +102,8 @@ function writeUpLines(bodyHtml: string): string[] {
     const line = raw.trim();
     const heading = HEADING_LINE_RE.exec(line);
     if (heading) {
-      const level = Number(heading[1]);
-      if (level <= adminLevel || !adminLevel) adminLevel = ADMIN_HEADING_RE.test(heading[2]) ? level : 0;
-      hidden = adminLevel > 0 && !/^ ?directions\b/i.test(heading[2]);
+      adminLevel = nextAdminLevel(adminLevel, Number(heading[1]), heading[2]);
+      hidden = adminLevel > 0 && !DIRECTIONS_HEADING_RE.test(heading[2]);
       if (!hidden) lines.push(HEADING_MARK + heading[2]);
     } else if (line && !hidden) {
       lines.push(line);
@@ -112,15 +124,15 @@ export function parseKljWriteUp(bodyHtml: string): string | undefined {
   const out: string[] = [];
   let directionsPending = false;
   for (const line of writeUpLines(bodyHtml)) {
-    if (/^\u0001 ?directions\b/i.test(line)) {
-      directionsPending = true;
+    if (line.startsWith(HEADING_MARK)) {
+      directionsPending = DIRECTIONS_HEADING_RE.test(line.slice(HEADING_MARK.length));
       continue;
     }
-    if (line.startsWith(HEADING_MARK) || isPlaceholder(line)) {
+    if (isPlaceholder(line)) {
       directionsPending = false; // "Directions / TBD": nothing under the heading yet
       continue;
     }
-    if (FIELD_LINE_RE.test(line) || isPrivateLine(line)) continue;
+    if (isFieldLine(line) || isPrivateLine(line)) continue;
     if (directionsPending) out.push("Directions:");
     directionsPending = false;
     out.push(line);
