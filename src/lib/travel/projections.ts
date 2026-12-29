@@ -532,7 +532,7 @@ export function deduplicateAgainstConfirmed(
       const nearest = slots.reduce((best, slot) => {
         const closer = Math.abs(slot - run) - Math.abs(best - run);
         return closer < 0 || (closer === 0 && slot < best) ? slot : best;
-      });
+      }, slots[0]);
       return time === nearest || Math.abs(time - run) <= SAME_RUN_WINDOW_MINUTES;
     });
   });
