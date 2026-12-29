@@ -7,7 +7,7 @@ import { COUNTED_DETAILS, postgresPattern } from "@/lib/counted-details";
 import { prisma } from "@/lib/db";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import type { OpsGithub } from "@/lib/ops-github";
-import { isPatternFilingOn } from "@/pipeline/audit-pattern-list";
+import { isPatternFilingOn, patternKeyOf } from "@/pipeline/audit-pattern-list";
 
 import type { Values } from "./config";
 import { DAY_MS, DEFECT_READ_LIMIT, guarded, issuesOnly, lowerBoundIfCut, unavailable } from "./measures";
@@ -15,9 +15,6 @@ import { DAY_MS, DEFECT_READ_LIMIT, guarded, issuesOnly, lowerBoundIfCut, unavai
 const DETAILS_IDS = ["r1_details_left_in_text"];
 const PROFILE_IDS = ["r1_profile_list_kennels"];
 const PATTERN_IDS = ["r1_pattern_issues_open", "r1_pattern_kennels_week"];
-
-/** Opens the marker in every pattern issue's body (`marker` in `src/pipeline/audit-pattern-list.ts`). */
-const PATTERN_MARKER_PREFIX = "<!-- audit-pattern:";
 
 /** Sources named in the note, largest first: enough to see one jump from week to week. */
 const TOP_SOURCES = 15;
@@ -100,7 +97,7 @@ async function patternIssues(github: OpsGithub, now: Date): Promise<Values> {
     github.listIssues({ labels: PATTERN_LIST_LABEL, state: "open", limit: DEFECT_READ_LIMIT }),
     github.listIssues({ labels: LANE_LABELS.defect, state: "all", sort: "updated", since, limit: DEFECT_READ_LIMIT }),
   ]);
-  const numbers = issuesOnly(touched).filter((i) => i.body.includes(PATTERN_MARKER_PREFIX)).map((i) => i.number);
+  const numbers = issuesOnly(touched).filter((i) => patternKeyOf(i.body) !== undefined).map((i) => i.number);
   // A RECURRED draft was already on the issue, so it added no comment.
   const rows = numbers.length
     ? await prisma.$queryRaw<Array<{ n: bigint }>>`

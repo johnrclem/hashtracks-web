@@ -4,6 +4,7 @@ vi.mock("@/lib/db", () => ({ prisma: { $queryRaw: vi.fn() } }));
 
 import { prisma } from "@/lib/db";
 import type { OpsGithub } from "@/lib/ops-github";
+import { patternMarker } from "@/pipeline/audit-pattern-list";
 
 import { leftDetailValues, repeatFindingMeasures } from "./repeat-findings";
 
@@ -73,7 +74,7 @@ describe("repeatFindingMeasures", () => {
   it("counts open pattern issues, and the week's kennels on taken ones too", async () => {
     vi.stubEnv("AUDIT_PATTERN_FILING", "on");
     answerPatterns(5);
-    const body = "One fault\n<!-- audit-pattern: ICAL_FEED/hares-not-read -->";
+    const body = `One fault\n${patternMarker("ICAL_FEED/hares-not-read")}`;
     const v = await repeatFindingMeasures(
       githubWith({
         "pattern-list": [{ number: 4300, pull: null }, { number: 4302, pull: {} }],
