@@ -38,7 +38,7 @@ UPDATE "Kennel" SET "foundedYear" = 1986, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kch3' AND "foundedYear" = 1992;
 UPDATE "Kennel" SET "scheduleNotes" = 'On or near each full moon, all year. The weekday varies.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'ffmh3' AND "scheduleNotes" = 'Friday closest to the full moon, all year long.';
-UPDATE "Kennel" SET "scheduleNotes" = 'Sundays: 2 PM from November to early March, 3 PM March to May and in October, 4 PM June to early October.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "scheduleNotes" = 'Sundays: 2 PM November to early March, 3 PM March to May, 4 PM June to September, 3 PM in October.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'h4-tx' AND "scheduleNotes" IS NULL;
 UPDATE "Kennel" SET "founder" = 'Captain Lewd', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'h4-tx' AND "founder" = 'Jay ''Captain Lewd'' Gore';
@@ -106,6 +106,8 @@ UPDATE "Kennel" SET "logoUrl" = '/kennel-logos/duhhh.png', "updatedAt" = NOW() A
  WHERE "kennelCode" = 'duhhh' AND "logoUrl" IS NULL;
 UPDATE "Kennel" SET "logoUrl" = '/kennel-logos/fwh3.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fwh3' AND "logoUrl" IS NULL;
+UPDATE "Kennel" SET "description" = 'Frankfurt''s full moon pub crawl hash, started in August 1999 and reloaded in January 2014. Meets on or near each full moon, year-round.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'ffmh3' AND "description" = 'Frankfurt''s full moon pub crawl hash, started in August 1999 and reloaded in January 2014. Meets the Friday closest to each full moon, year-round.';
 
 -- Travel Mode rules that follow from the schedule fixes, as the seed backfill derives them.
 INSERT INTO "ScheduleRule" (id, "kennelId", rrule, "startTime", "anchorDate", confidence, source, "sourceReference", "lastValidatedAt", "isActive", notes, label, "displayOrder", "createdAt", "updatedAt")

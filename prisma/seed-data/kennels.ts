@@ -2195,7 +2195,7 @@ export const KENNELS: KennelSeed[] = [
     // --- Houston ---
     {
       kennelCode: "h4-tx", shortName: "Houston H3", fullName: "Houston Hash House Harriers", region: "Houston, TX",
-      scheduleNotes: "Sundays: 2 PM from November to early March, 3 PM March to May and in October, 4 PM June to early October.",
+      scheduleNotes: "Sundays: 2 PM November to early March, 3 PM March to May, 4 PM June to September, 3 PM in October.",
       hashCash: "$7 (virgins free)", paymentLink: "https://linktr.ee/houstonh3", founder: "Captain Lewd", parentKennelCode: "philly-h3",
       website: "https://h4.org",
       logoUrl: "/kennel-logos/h4-tx.jpg",
@@ -3412,7 +3412,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "kimchi-h3", shortName: "Kimchi", fullName: "Colorado Kimchi Hash House Harriers", region: "Colorado Springs, CO",
       logoUrl: "https://coloradoh3.com/wp-content/uploads/2023/03/228161.png", hashCash: "$7 (some special runs $10-$12)", founder: "Nuthin' But Net (co-founder Crying Game)",
-      website: "https://coloradoh3.com/", // NOSONAR — source is HTTP-only; HTTPS returns ERR_SSL_VERSION_OR_CIPHER_MISMATCH (#1380)
+      website: "https://coloradoh3.com/",
       facebookUrl: "https://www.facebook.com/groups/2147541855493092/",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-05-30", startTime: "14:00" }],
@@ -3921,7 +3921,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "On or near each full moon, all year. The weekday varies.",
       hashCash: "5€ (includes hash, beer/drinks, snacks)",
       foundedYear: 1999,
-      description: "Frankfurt's full moon pub crawl hash, started in August 1999 and reloaded in January 2014. Meets the Friday closest to each full moon, year-round.",
+      description: "Frankfurt's full moon pub crawl hash, started in August 1999 and reloaded in January 2014. Meets on or near each full moon, year-round.",
       latitude: 50.11, longitude: 8.68,
     },
     {
@@ -4462,7 +4462,7 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "https://kansascityh3.com/wp-content/uploads/2017/02/cropped-feet.jpg",
       facebookUrl: "https://www.facebook.com/KansasCityH3",
       hashCash: "$5",
-      // Approximate; derived from run-number archaeology (KCH3 #1385 in May 2018 → ~late 1991 founding).
+      // Half-Mind listing #266; the kennel's own site states no year.
       foundedYear: 1986,
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Saturdays 2 PM (regular); Wednesdays 6 PM in summer; Full Moon hashes 6 PM in winter. Mature adults only.",
