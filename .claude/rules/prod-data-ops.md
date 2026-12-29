@@ -119,7 +119,9 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   "the current version". Upcoming runs only: correct a past one by migration.
 - **A venue that is still open ("TBD, but TTC accessible") gives way to one a less trusted source names**
   (`isOpenVenue` in `merge.ts`), and the trusted source's next edit doesn't bring the TBD back while the other
-  source still names the venue. A STATIC_SCHEDULE's default place never counts as naming one.
+  source still names the venue. A STATIC_SCHEDULE's default place never counts as naming one. In the same way a
+  bare name ("crystal lake") gives way to the full address of that place ("Crystal Lake Camp Grounds, State Rte 39,
+  Azusa, CA 91702"; `isFullerAddress`, #3804); the pin and city stored with the name stay.
 - **Restoring wrongly cancelled runs:** skip any row whose (kennel, date) or run number already
   has a CONFIRMED event, since that is a reschedule or duplicate. Never touch admin-cancelled
   rows. `scripts/uncancel-stale-by-source.ts` only accepts events with 2+ RawEvents, but a
