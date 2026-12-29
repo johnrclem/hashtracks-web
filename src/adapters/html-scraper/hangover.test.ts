@@ -794,3 +794,67 @@ describe("HangoverAdapter Ghost API — post #212 trail-before-hr", () => {
     expect(result.events[0].location).not.toContain("Hyattstown");
   });
 });
+
+// #4026: posts written with no whitespace between paragraphs ("</p><p>") and no
+// <hr>. Fixtures are cut from the Ghost API `html` of posts #223 and #207.
+describe("paragraphs with no whitespace between them (#4026)", () => {
+  const POST_223 =
+    `<p><strong>H4 Trail #223</strong><br>Sunday, October 11th, 2026<br>$7.00 US<br>A to A<br><em>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
+    `<p><strong>Theme:</strong><br>Hangover H3 Red Dress Recovery 2026</p>` +
+    `<p><strong>Hare(s):</strong><br>Special Red and Straight in the Navy</p>` +
+    `<p><strong>Start:</strong><br>The Green at Parkside<br>650 Parkside Pl NE, Washington, DC 20019</p>\n` +
+    `<p><strong>Metro Accessibility:</strong><br>Minnesota Avenue Metro Station (Orange/Silver)<br>Start is a 5min walk from the metro station</p>` +
+    `<p><strong>D'Erections:</strong><br>Follow the flour</p>`;
+  const POST_207 =
+    `<p><strong>H4 Trail #207</strong><br>Sunday, August 17th, 2025<br>$7.00 US<br><em>A to A'<br>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
+    `<p><strong>Theme:</strong><br>The Random Things We Find in our Backyard!</p>` +
+    `<p><strong>Hare(s):</strong><br>Have You Blown My Stapler?<br>Straight in the Navy<br>Seven Queer Stitch</p>` +
+    `<p><strong>Trail Start:</strong><br>Izaak Walton League of America, National HQ<br>707 Conservation Ln Ste 300, Gaithersburg, MD 20878</p>\n` +
+    `<p><strong>Metro Accessibility:</strong><br>Shady Grove Metro (Red Line) 4.5 miles from start</p>`;
+
+  it("keeps each paragraph on its own line", () => {
+    const text = extractTrailSection(POST_223);
+    expect(text).toContain("Hangover H3 Red Dress Recovery 2026\nHare(s):");
+    expect(text).toContain("Special Red and Straight in the Navy\nStart:");
+  });
+
+  it("reads the hares and the start of post #223", () => {
+    const fields = parseHangoverBody(extractTrailSection(POST_223));
+    expect(fields.date).toBe("2026-10-11");
+    expect(fields.hares).toBe("Special Red and Straight in the Navy");
+    expect(fields.location).toBe("The Green at Parkside 650 Parkside Pl NE, Washington, DC 20019");
+  });
+
+  it("reads hares listed one per line as a list (post #207)", () => {
+    const fields = parseHangoverBody(extractTrailSection(POST_207));
+    expect(fields.date).toBe("2025-08-17");
+    expect(fields.hares).toBe("Have You Blown My Stapler?, Straight in the Navy, Seven Queer Stitch");
+    expect(fields.location).toBe(
+      "Izaak Walton League of America, National HQ 707 Conservation Ln Ste 300, Gaithersburg, MD 20878",
+    );
+  });
+
+  it("doesn't put a comma before a line that starts with 'and' (post #209)", () => {
+    const html =
+      `<p><strong>Hare(s):</strong><br>Straight in the Navy<br>Seedless Asian Man<br>and possibly another mystery hare</p>` +
+      `<p><strong>Start:</strong><br>The Howard Theatre</p>`;
+    expect(parseHangoverBody(extractTrailSection(html)).hares).toBe(
+      "Straight in the Navy, Seedless Asian Man and possibly another mystery hare",
+    );
+  });
+
+  it("ends the hares at a 'Recommended Prelube:' paragraph (post #214)", () => {
+    const html =
+      `<p><strong>Hare(s):</strong><br>Just Rebekah and Grinding Nemo</p>` +
+      `<p><strong>Recommended Prelube:</strong><br>Buford's Biscuits for an awesome breakfast right near start... 7 W Market St, Leesburg, VA 20176</p>` +
+      `<p><strong>Start:</strong><br>Leesburg Town Hall Garage<br>10 Loudoun St SW Leesburg, VA 20175</p>`;
+    const fields = parseHangoverBody(extractTrailSection(html));
+    expect(fields.hares).toBe("Just Rebekah and Grinding Nemo");
+    expect(fields.location).toBe("Leesburg Town Hall Garage 10 Loudoun St SW Leesburg, VA 20175");
+  });
+
+  it("leaves hares written on one line as they are", () => {
+    expect(parseHangoverBody("Hares: Alice, Bob & Carol\nLocation: The Pub").hares).toBe("Alice, Bob & Carol");
+    expect(parseHangoverBody("Hares: Alice\nand Bob\nLocation: The Pub").hares).toBe("Alice and Bob");
+  });
+});
