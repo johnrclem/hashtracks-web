@@ -35,6 +35,7 @@ import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createScriptPool } from "./lib/db-pool";
+import { databaseHostLabel } from "./lib/local-database";
 
 const dryRun = !process.argv.includes("--apply");
 
@@ -145,14 +146,13 @@ async function applyDeletes(prisma: PrismaClient, candidates: Candidate[]): Prom
 }
 
 async function main() {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error("DATABASE_URL is required");
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
   const pool = createScriptPool({ readOnly: dryRun });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 
   console.log(dryRun ? "🔍 DRY RUN — no changes will be made" : "✏️  APPLYING changes");
-  console.log(`DATABASE_URL host: ${new URL(databaseUrl).host}\n`);
+  console.log(`DATABASE_URL host: ${databaseHostLabel()}\n`);
 
   const candidates = await findCandidates(prisma);
   summarize(candidates);

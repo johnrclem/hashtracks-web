@@ -38,6 +38,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { prisma } from "@/lib/db";
+import { databaseHostLabel } from "./lib/local-database";
 
 const APPLY = process.argv.includes("--apply");
 const DELETE_CHUNK_SIZE = 500;
@@ -89,19 +90,10 @@ export function pickSurvivor(rows: RawEventRow[]): RawEventRow {
   )[0];
 }
 
-function extractHost(databaseUrl: string | undefined): string {
-  if (!databaseUrl) return "<unknown>";
-  try {
-    return new URL(databaseUrl).hostname || "<unknown>";
-  } catch {
-    return "<unparseable>";
-  }
-}
-
 async function main() {
   // Surface the target host before the first DB write — the user has to
   // confirm the script is pointed at the intended environment.
-  const host = extractHost(process.env.DATABASE_URL);
+  const host = databaseHostLabel();
   console.log(`Target DB host: ${host}`);
   console.log(`Mode: ${APPLY ? "APPLY (will DELETE)" : "DRY RUN (no writes)"}`);
 
