@@ -561,7 +561,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "fcmh3", shortName: "FCMH3", fullName: "First Crack of the Moon Hash House Harriers", region: "Chicago, IL",
-      foundedYear: 1999, website: "http://hhhinchicago.com/", hashCash: "$5",
+      foundedYear: 1999, website: "https://hhhinchicago.com/", hashCash: "$5",
       facebookUrl: "https://www.facebook.com/groups/570636943051356/",
       scheduleFrequency: "Monthly", scheduleNotes: "Evenings near the new moon",
       description: "Monthly hash near the new moon. Sister kennel to Chicago Full Moon H3.",

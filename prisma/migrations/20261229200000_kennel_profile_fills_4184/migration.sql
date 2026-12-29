@@ -239,7 +239,7 @@ UPDATE "Kennel" SET "founder" = 'Ray ''Rambo'' Edwards', "updatedAt" = NOW() AT 
  WHERE "kennelCode" = 'dcfmh3' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "foundedYear" = 1999, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fcmh3' AND "foundedYear" IS NULL;
-UPDATE "Kennel" SET "website" = 'http://hhhinchicago.com/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "website" = 'https://hhhinchicago.com/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fcmh3' AND NULLIF(BTRIM("website"), '') IS NULL;
 UPDATE "Kennel" SET "hashCash" = '$5', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fcmh3' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
