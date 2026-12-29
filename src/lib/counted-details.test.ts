@@ -41,6 +41,9 @@ describe("COUNTED_DETAILS", () => {
     ["On-after", "On-After: @ Full Tilt"],
     ["On-after", "On-after: 腳下飲食店"],
     ["On-after", "On-in: Pay your own way at Murphy's"],
+    ["On-after", "On-in: Pay your own way 東京"],
+    ["On-after", "On-in: On us: at Murphy's"],
+    ["On-after", "On-in: On us: Lot's of beer! On-After: Full Tilt"],
     ["On-after", "On-in: Pay your own way (London rules)\nOn-After: Full Tilt"],
     // An open slot elsewhere doesn't hide a named hare.
     ["Hares", "Hares: needed\nHare: Hurry Curry"],
