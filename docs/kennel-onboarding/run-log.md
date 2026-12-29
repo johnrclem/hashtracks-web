@@ -1978,3 +1978,10 @@ _(latest handoff: Taoyuan Metro H3 2026-06-23 — 🇹🇼 Taiwan's 5th kennel, 
 - Events verified: **5** runs, 2024-10-20 → 2025-04-20. The 2025-02-16 memorial gathering is left out.
 - Follow-ups: prod DB not queried; loader not run. Queue refill still owed (`queued` is 0), not attempted this run.
 - *(Corrected the same day in a follow-up PR: the handoff said a wide-window scrape would store the memorial gathering; the current config drops it. Candidates passed over as before: #3019, #3034, #3286, #3429 and #3467 among others.)*
+
+
+## 2026-12-29 — ColH3 website history backfill, 2007–2019 (Columbia, SC 🇺🇸) — ✅ handed off
+- Scheduled desktop run. Preflight: login `hashtracks-agent[bot]`, no `onboarding-blocked` issue, no open handoff PRs, backlog 8 (< 10), no no-op streak. Target: **#3586**, the next `onboarding-candidate` by number after #3561 without a handoff (#3019, #3034, #3286, #3429 and #3467 were skipped or held earlier, as before).
+- Source: the kennel's classic Google Site, two index pages (`…/columbianhhh/p480` and `…/hash-trash`, curl). Frozen JSON + loader bound to a **new disabled source** "Columbian H3 Website Archive" (the kennel has only static-schedule sources); no adapter. Handoff: `handoffs/2026-12-29-colh3-history.md`, data in `handoffs/2026-12-29-colh3-history.data.json`.
+- Events verified: **206** runs, 2007-06-30 (#479) → 2019-10-26 (#883). 68 state the year; 138 have it pinned between dated neighbours. 65 single-run numbers held out (57 with no day and month, 3 where the pages disagree, 1 contradicted by its write-up, 1 two-day event, 3 sharing a date with another number).
+- Follow-ups: prod DB not queried; loader not run. Hares on 6 rows only; the write-ups hold the rest in prose and were not transcribed. Queue refill still owed (`queued` is 0), not attempted this run.

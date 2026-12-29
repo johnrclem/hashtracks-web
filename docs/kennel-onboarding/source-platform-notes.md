@@ -3430,3 +3430,10 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - A numbered kennel gives a cheap completeness test: after removing non-runs, rows should equal `last - first + 1` with no repeats (257 rows, #2104–#2360).
 - The adapter returned no run number for "HASH 2123" (no `#`), "HASH *2257" (asterisk) and "Hash 2273".
 - The adapter returned no hares for values containing "1/4 MILE" or under the label "WHO ARE THEHARES". Cause UNVERIFIED: not investigated, confirm at implementation time.
+
+## Classic Google Sites run index with links to Google Docs write-ups (2026-12-29, ColH3 — verified with curl)
+- A classic `sites.google.com/site/<name>/` index page is server-rendered: one `<a>` per run, text like `Run 787 31 Jan`. Most rows omit the year. Order by run number, then take the earliest year that keeps dates in order counting forward and the latest counting backward; load a row only when both agree.
+- Two index pages for the same runs (photo list and write-up list) disagreed on the date for 6 of the 85 runs both pages date. Compare them before picking one.
+- Write-up links: `docs.google.com/document/d/<id>/export?format=txt` returned text for 51 docs and `/document/d/<id>/pub` for 30 more (old `document/pub?id=<id>` links redirect there); 9 returned 401. The two old `docs.google.com/Doc?id=dfk…` links tried and one Drive file returned 404. `docs.google.com/robots.txt` allows `/document` and sets `Crawl-delay: 1`.
+- Write-up headings often carry the full date, which makes them a check on inferred years. Hares were mostly in prose; about 10 of the docs and site pages read had a labelled `Hare:` line. Also search the opening text for weekday names: one index date was a day off from its write-up ("Monday night" against a Sunday date).
+- A kennel with only `STATIC_SCHEDULE` sources needs a disabled archive Source row for a history load (precedent: "West London Hash Previous-Runs Archive").
