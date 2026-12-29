@@ -108,9 +108,7 @@ npx prisma db seed   # optional — seeds 390+ kennels, 265 sources, 225 regions
 
 ## Safety guarantees
 
-- `scripts/safe-prisma.mjs` blocks `migrate dev`/`migrate reset`/`migrate deploy`/`db push`/`db execute`/`mcp` against any host not on the local-safe allowlist (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`, `host.docker.internal`, `postgres`, `db`)
-- Every `npm run prisma` call goes through the wrapper. What it covers, what it doesn't, and the shell override for `migrate deploy` are in `.claude/rules/database.md`
-- Running `npx prisma migrate dev` directly bypasses the wrapper and is **forbidden** — this is how PR #480 wiped `AuditLog` twice. Always use `npm run prisma -- migrate dev`.
+- Use `npm run prisma -- migrate dev`, not `npx prisma`: only the wrapper reads `.env.local`. Both refuse a non-local host. What is refused, what isn't, and the override for `migrate deploy`: `.claude/rules/database.md`. An unguarded `migrate dev` is how PR #480 wiped `AuditLog` twice.
 
 ## Version pinning
 

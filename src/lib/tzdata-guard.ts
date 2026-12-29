@@ -13,7 +13,7 @@ export function isTzdataCurrent(tz: string | undefined = process.versions.tz): b
     return tz !== undefined && /^\d{4}[a-z]+$/.test(tz) && tz >= MIN_TZDATA;
 }
 
-// Narrower than scripts/safe-prisma.mjs's list (no 0.0.0.0, host.docker.internal,
+// Narrower than scripts/lib/prisma-guard.mjs's list (no 0.0.0.0, host.docker.internal,
 // postgres, db): a docker-compose database counts as non-local here, the cautious side.
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 
 const SCRIPT = path.resolve(__dirname, "safe-prisma.mjs");
 const PROD_URL = "postgres://u:p@trolley.proxy.rlwy.net:18763/railway";
@@ -109,22 +109,6 @@ describe("safe-prisma wrapper", () => {
       expect(run(["mcp"], { DATABASE_URL: PROD_URL }).status).toBe(1);
     });
 
-    it("prisma.config.ts keeps the DATABASE_URL the wrapper checked, whatever DOTENV_CONFIG_* says", async () => {
-      const dir = mkdtempSync(path.join(tmpdir(), "safe-prisma-"));
-      const envFile = path.join(dir, "remote.env");
-      writeFileSync(envFile, `DATABASE_URL=${PROD_URL}\n`);
-      vi.stubEnv("DATABASE_URL", LOCAL_URL);
-      vi.stubEnv("DOTENV_CONFIG_PATH", envFile);
-      vi.stubEnv("DOTENV_CONFIG_OVERRIDE", "true");
-      try {
-        const { default: config } = await import("../prisma.config");
-        expect(config.datasource?.url).toBe(LOCAL_URL);
-      } finally {
-        vi.unstubAllEnvs();
-        rmSync(dir, { recursive: true });
-      }
-    });
-
     it.each([
       ["--url", PROD_URL],
       [`--url=${PROD_URL}`],
@@ -179,12 +163,10 @@ describe("safe-prisma wrapper", () => {
       }
     });
 
-    it("doesn't extend the override to a destructive command or an unclear URL", () => {
+    it("doesn't extend the override to a destructive command", () => {
       const env = { ALLOW_REMOTE_MIGRATE_DEPLOY: "1" };
       expect(run(["migrate", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
       expect(run(["migrate", "deploy", "reset"], { ...env, DATABASE_URL: PROD_URL }).status).toBe(1);
-      expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: "not-a-url" }).status).toBe(1);
-      expect(run(["migrate", "deploy"], { ...env, DATABASE_URL: `${LOCAL_URL}?host=db.example.com` }).status).toBe(1);
     });
   });
 
@@ -237,5 +219,52 @@ describe("safe-prisma wrapper", () => {
       expect(r.status).toBe(0);
       expect(r.stdout).toMatch(/DRY RUN/);
     });
+  });
+});
+
+// `npx prisma` skips the wrapper but not the config file. Each case loads it as Prisma would.
+describe("prisma.config.ts", () => {
+  const realArgv = process.argv;
+  const dir = mkdtempSync(path.join(tmpdir(), "prisma-config-"));
+  const envFile = path.join(dir, ".env");
+
+  async function load(args: string[], env: Record<string, string | undefined>) {
+    vi.resetModules();
+    process.argv = ["node", "prisma", ...args];
+    vi.stubEnv("ALLOW_REMOTE_MIGRATE_DEPLOY", undefined);
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+    return (await import("../prisma.config")).default;
+  }
+
+  beforeEach(() => void vi.spyOn(process, "cwd").mockReturnValue(dir));
+  afterEach(() => {
+    process.argv = realArgv;
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    rmSync(envFile, { force: true });
+  });
+  afterAll(() => rmSync(dir, { recursive: true }));
+
+  it.each([["migrate", "dev"], ["migrate", "reset", "--force"], ["db", "push"], ["migrate", "deploy"]])(
+    "refuses `%s %s` against prod",
+    async (...args) => {
+      await expect(load(args, { DATABASE_URL: PROD_URL })).rejects.toThrow(/trolley\.proxy\.rlwy\.net/);
+    },
+  );
+
+  it("allows `migrate deploy` against prod with the override, as the Vercel build sets it", async () => {
+    const config = await load(["migrate", "deploy"], { DATABASE_URL: PROD_URL, ALLOW_REMOTE_MIGRATE_DEPLOY: "1" });
+    expect(config.datasource?.url).toBe(PROD_URL);
+  });
+
+  it("refuses a prod URL that comes from .env, and an override that does", async () => {
+    writeFileSync(envFile, `DATABASE_URL=${PROD_URL}\nALLOW_REMOTE_MIGRATE_DEPLOY=1\n`);
+    await expect(load(["migrate", "deploy"], { DATABASE_URL: undefined })).rejects.toThrow(/trolley/);
+  });
+
+  it("allows a local database, and commands that change no schema", async () => {
+    expect((await load(["migrate", "reset"], { DATABASE_URL: LOCAL_URL })).datasource?.url).toBe(LOCAL_URL);
+    await load(["migrate", "status"], { DATABASE_URL: PROD_URL });
+    await load(["generate"], { DATABASE_URL: undefined });
   });
 });

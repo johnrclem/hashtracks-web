@@ -2,11 +2,16 @@
 // npm install --save-dev prisma dotenv
 import dotenv from "dotenv";
 import { defineConfig } from "prisma/config";
+import { prismaRefusal } from "./scripts/lib/prisma-guard.mjs";
 
-// Not `import "dotenv/config"`: that also obeys DOTENV_CONFIG_OVERRIDE and
-// `dotenv_config_*` arguments, which would swap the DATABASE_URL that
-// scripts/safe-prisma.mjs just checked for the one in .env.
+// Not `import "dotenv/config"`: that runs before prisma-guard.mjs reads its
+// override, and obeys DOTENV_CONFIG_OVERRIDE, which lets .env replace the
+// shell's DATABASE_URL.
 dotenv.config();
+
+// Prisma loads this file for every command run here, so this stops `npx prisma migrate reset` too.
+const refusal = prismaRefusal(process.argv.slice(2), process.env.DATABASE_URL);
+if (refusal) throw new Error(refusal);
 
 export default defineConfig({
   schema: "prisma/schema.prisma",

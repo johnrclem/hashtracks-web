@@ -1,8 +1,8 @@
 /**
  * The host a Postgres URL connects to, lower case and without IPv6 brackets, or
  * null when that isn't certain. Shared by the guards that keep commands and
- * script writes away from production: scripts/safe-prisma.mjs (plain Node, so
- * this file is .mjs) and src/lib/tzdata-guard.ts.
+ * script writes away from production: scripts/lib/prisma-guard.mjs (plain Node,
+ * so this file is .mjs) and src/lib/tzdata-guard.ts.
  *
  * A `host` parameter overrides the URL's own host in node-postgres and in
  * Prisma, and Prisma still prints the URL's. libpq also reads `hostaddr`. Any
