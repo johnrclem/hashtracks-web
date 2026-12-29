@@ -4618,7 +4618,7 @@ export const SOURCES = [
       type: "GOOGLE_CALENDAR" as const,
       trustLevel: 7,
       scrapeFreq: "every_6h",
-      scrapeDays: 90,
+      scrapeDays: 365, // #3804: the August campout is posted most of a year ahead
       config: {
         defaultKennelTag: "fth3",
         // #3801 hares and #3802 fee / on-after, written in sentences.
@@ -8340,8 +8340,11 @@ export const SOURCES = [
         ],
         defaultKennelTag: "mh3-tn",
         // #4078: Memphis numbers its runs "MH3 Trail 1405" / "(MH3 Trail 1404)", without a "#".
-        // Four digits only: GyNO's "Trail 16" was given to two runs (#4129), so it stays unread.
-        titleRunNumberPatterns: [String.raw`(?:MH3 |\()Trail (\d{4})\b`],
+        // #4129: GyNO's "Trail 12" too. A number the Page gives to two runs ("Trail 16") is read for neither.
+        titleRunNumberPatterns: [
+          String.raw`(?:MH3 |\()Trail (\d{4})\b`,
+          String.raw`\bGyNO\b.*\bTrail (\d{1,3})\b`,
+        ],
       },
       kennelCodes: ["mh3-tn", "gynoh3"],
     },
@@ -10286,6 +10289,20 @@ export const SOURCES = [
       trustLevel: 6,
       scrapeFreq: "daily",
       scrapeDays: 120,
+      config: { upcomingOnly: true },
+      kennelCodes: ["nh4-cy"],
+    },
+    {
+      // Never scraped (#3026): the club announces its 2000th-run weekend (19-21 Mar 2027) only on this
+      // page. Migration 20261229160000 made the event by hand and hangs it on this row, so reconcile on
+      // the hareline above doesn't cancel it.
+      name: "Nicosia H4 Run 2000 Page",
+      url: "https://nh4.com.cy/index.php/hare-line/run-2000",
+      type: "HTML_SCRAPER" as const,
+      enabled: false,
+      trustLevel: 6,
+      scrapeFreq: "weekly",
+      scrapeDays: 90,
       config: { upcomingOnly: true },
       kennelCodes: ["nh4-cy"],
     },
