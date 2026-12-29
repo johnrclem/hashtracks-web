@@ -1,6 +1,7 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createScriptPool } from "./db-pool";
+import { databaseHostLabel } from "./local-database";
 
 /**
  * Shared CLI scaffolding for the one-shot `cleanup-*.ts` scripts: the
@@ -86,15 +87,14 @@ export async function runFieldPatchCleanup(
   collect: (prisma: PrismaClient) => Promise<FieldPatch[]>,
   sampleSize = 8,
 ): Promise<void> {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) throw new Error("DATABASE_URL is required");
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
   const dryRun = !process.argv.includes("--apply");
   const pool = createScriptPool({ readOnly: dryRun });
   try {
     const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
     console.log(dryRun ? "🔍 DRY RUN — no changes will be made" : "✏️  APPLYING changes");
-    console.log(`DATABASE_URL host: ${new URL(databaseUrl).host}\n`);
+    console.log(`DATABASE_URL host: ${databaseHostLabel()}\n`);
 
     const patches = await collect(prisma);
     summarizeFieldPatches(patches, sampleSize);

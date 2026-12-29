@@ -13,6 +13,7 @@
  */
 import "dotenv/config";
 import { prisma } from "../src/lib/db";
+import { databaseHostLabel } from "./lib/local-database";
 
 const APPLY = process.argv.includes("--apply");
 
@@ -54,8 +55,7 @@ function extractLabels(segments: string[]): { cost?: string; trailType?: string;
 
 async function main() { // NOSONAR S3776
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL environment variable is required");
-  const host = new URL(process.env.DATABASE_URL).host;
-  console.log(`DB: ${host} | mode: ${APPLY ? "APPLY" : "DRY-RUN"}`);
+  console.log(`DB: ${databaseHostLabel()} | mode: ${APPLY ? "APPLY" : "DRY-RUN"}`);
 
   const kennels = await prisma.kennel.findMany({
     where: { kennelCode: { in: SDH3_KENNELS } },

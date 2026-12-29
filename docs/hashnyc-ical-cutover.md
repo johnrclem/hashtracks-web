@@ -166,13 +166,13 @@ catches up, merge will match them on kennel + date and enrich them in place. Ver
 the migration all six survive and **zero** duplicate run numbers remain across the 12 NYC
 kennels.
 
-> ⚠️ **Vercel preview builds run `prisma migrate deploy` against the production
-> database.** A migration in an open PR is applied to prod at preview-build time, before
-> review or merge. Once that happens the file is immutable: editing it changes its
-> checksum and every later `migrate deploy` fails with a checksum mismatch, blocking all
-> deploys. That is exactly what happened here — the fix was to restore
-> `20260810120000` byte-for-byte to the applied version and move the follow-up work into
-> a new migration. **Never edit a migration after pushing it to an open PR.**
+> ⚠️ **At the time, Vercel preview builds ran `prisma migrate deploy` against the
+> production database**, so a migration in an open PR reached prod before review or merge.
+> An applied file is immutable: editing it changes its checksum and every later
+> `migrate deploy` fails, blocking all deploys. That is exactly what happened here — the
+> fix was to restore `20260810120000` byte-for-byte to the applied version and move the
+> follow-up work into a new migration. Since #2675 only the production build migrates, so
+> a migration can be edited until it merges. **Never edit one that has been applied.**
 
 ## Timeline
 
