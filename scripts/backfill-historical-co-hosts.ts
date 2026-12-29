@@ -22,7 +22,7 @@
  */
 import "dotenv/config";
 import { prisma } from "@/lib/db";
-import { databaseHostLabel } from "./lib/local-database";
+import { databaseHost } from "@/lib/database-host.mjs";
 import { isLocalDatabaseUrl } from "@/lib/tzdata-guard";
 import { HISTORICAL_CO_HOST_ENTRIES } from "./data/historical-co-hosts";
 
@@ -43,7 +43,7 @@ function assertLocalDbOrProdFlag(args: string[]): void {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL not set");
   if (isLocalDatabaseUrl(url)) return;
-  const host = databaseHostLabel(url);
+  const host = databaseHost(url) ?? "(unclear from the URL)";
   if (!args.includes("--prod")) {
     throw new Error(
       `Refusing to run against non-local host ${host}. Pass --prod to override (production runs).`,
