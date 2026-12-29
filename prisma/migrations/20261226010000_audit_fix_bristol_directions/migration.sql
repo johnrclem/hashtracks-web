@@ -8,7 +8,7 @@ SET config = jsonb_set(
       '{directions}',
       '{"afterComment": "hpageEND", "skipSelector": "span[style*=\"color:blue\"], span[style*=\"#c0c0c0\"]", "gridRefSelector": "td:nth-child(4)"}'::jsonb
     ),
-    "updatedAt" = NOW()
+    "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE name = 'West of England Hash Run List'
   AND url = 'https://bristolhash.org.uk/allprint.php'
   AND config IS NOT NULL

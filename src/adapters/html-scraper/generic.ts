@@ -96,6 +96,7 @@ export interface GenericRowPatterns {
 }
 
 /** UK phone numbers, which the shared patterns don't all cover. */
+// eslint-disable-next-line -- security/detect-unsafe-regex (Codacy's ESLint plugin, not loaded locally): the separator class and \d can't match the same character, so the repeat is linear
 const UK_PHONE_RE = /(?<![\dA-Za-z])\(?0\d(?:[ ().-]*\d){8,9}(?!\d)/g;
 
 /** The notes that follow the marker comment in the venue cell, plus the grid reference. */
