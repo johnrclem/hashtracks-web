@@ -520,6 +520,24 @@ describe("deduplicateAgainstConfirmed", () => {
     ];
     expect(deduplicateAgainstConfirmed([], confirmed)).toEqual([]);
   });
+
+  // Times of the projections left after confirmed runs on the same day.
+  const timesLeft = (slots: string[], confirmedTimes: string[]) =>
+    deduplicateAgainstConfirmed(
+      slots.map((startTime, i) => ({ kennelId: "k1", date: utcNoon("2026-04-08"), confidence: "medium" as const, startTime, scheduleRuleId: `r${i}`, explanation: "", evidenceWindow: "" })),
+      confirmedTimes.map((startTime) => ({ kennelId: "k1", date: utcNoon("2026-04-08"), startTime })),
+    ).map((p) => p.startTime);
+
+  it.each([
+    ["a run a few minutes off the rule time", ["17:15"], ["17:30"], []],
+    ["the only slot of a day whose run moved hours away", ["19:00"], ["12:15"], []],
+    ["two near-identical rules covered by one run", ["17:00", "18:00"], ["17:30"], []],
+    ["a second rule far from the run", ["10:00", "18:00"], ["10:30"], ["18:00"]],
+    ["only the nearest slot when the run is far from both", ["14:00", "19:00"], ["09:00"], ["19:00"]],
+    ["each of two runs covering its own slot", ["10:00", "18:00"], ["11:00", "19:00"], []],
+  ])("drops %s", (_name, slots, confirmedTimes, left) => {
+    expect(timesLeft(slots, confirmedTimes)).toEqual(left);
+  });
 });
 
 // ============================================================================
