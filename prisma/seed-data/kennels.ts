@@ -244,7 +244,7 @@ export const KENNELS: KennelSeed[] = [
     // --- Ithaca ---
     {
       kennelCode: "ih3", shortName: "Ithaca H3", fullName: "Ithaca Hash House Harriers", region: "Ithaca, NY",
-      logoUrl: "https://ithacah3.org/wp-content/uploads/2022/10/IH3-mug.png", founder: "Kevin 'Hollywood' Candee (co-founder Marc 'Crotchsmear' Kratschmar)",
+      logoUrl: "https://ithacah3.org/wp-content/uploads/2022/10/IH3-mug.png", founder: "Hollywood (co-founder Crotchsmear)",
       website: "http://ithacah3.org/hare-line/",
       facebookUrl: "https://www.facebook.com/IthacaH3/",
       contactEmail: "ih3goddess@gmail.com",
@@ -1880,7 +1880,7 @@ export const KENNELS: KennelSeed[] = [
       // is the proving ground for the seasonal-swap case (Wed/summer ↔
       // Sat/winter). Pass 2 backfill opts out structurally (PR #1405).
       kennelCode: "hockessin", shortName: "Hockessin H3", fullName: "Hockessin Hash House Harriers", region: "Wilmington, DE",
-      foundedYear: 1995, founder: "Robert 'Cribsnatcher' Auer",
+      foundedYear: 1995, founder: "Cribsnatcher",
       website: "https://www.hockessinhash.org/",
       logoUrl: "https://www.hockessinhash.org/logo.GIF",
       scheduleFrequency: "Weekly",
@@ -2277,7 +2277,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "duhhh", shortName: "DUHHH", fullName: "Dallas Urban Hash House Harriers", region: "Dallas-Fort Worth, TX",
-      facebookUrl: "https://www.facebook.com/groups/1645429635716687", founder: "Aaron '71-1' Podraza (co-founder Jaclyn 'Sucks 4 U' Arpin)",
+      facebookUrl: "https://www.facebook.com/groups/1645429635716687", founder: "71-1 (co-founder Sucks 4 U)",
       website: "http://www.dfwhhh.org",
       scheduleDayOfWeek: "Wednesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Meet 6:30 PM, pack off 7:00 PM. A-to-A trails close to downtown Dallas (inside 635, except inside I-35/Loop 12 on the west).",
@@ -2299,7 +2299,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "fwh3", shortName: "Fort Worth H3", fullName: "Fort Worth Hash House Harriers", region: "Dallas-Fort Worth, TX",
-      facebookUrl: "https://www.facebook.com/groups/1645429635716687", contactEmail: "Ftworthh3@gmail.com", founder: "Clark 'Tinkerbell' Briggs (co-founders Ron 'More Head' Morehead, Tony 'Pea Shooter' Parone)", parentKennelCode: "dh3-tx",
+      facebookUrl: "https://www.facebook.com/groups/1645429635716687", contactEmail: "Ftworthh3@gmail.com", founder: "Tinkerbell (co-founders More Head, Pea Shooter)", parentKennelCode: "dh3-tx",
       website: "http://www.dfwhhh.org",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Biweekly",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-06-06" }],
@@ -2505,7 +2505,7 @@ export const KENNELS: KennelSeed[] = [
     // --- Florida Keys ---
     {
       kennelCode: "kwh3", shortName: "Key West H3", fullName: "Key West Hash House Harriers", region: "Florida Keys",
-      foundedYear: 1993, founder: "Tom 'Bridge Bandit' Scow (co-founder Maura 'Slomo' Smith)",
+      foundedYear: 1993, founder: "Bridge Bandit (co-founder Slomo)",
       website: "https://keywesthash.com",
       logoUrl: "https://keywesthash.com/uploads/3/5/0/4/35048257/kwh3-happi-coat-logo_orig.jpg",
       contactEmail: "keywesthash@gmail.com",
@@ -3120,7 +3120,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "eh3-or", shortName: "Eugene H3", fullName: "Eugene Hash House Harriers",
       region: "Eugene, OR",
-      foundedYear: 1990, founder: "Joe 'Questionable Gender' Moyle (co-founder Todd 'Hugh Mungus' Bosworth)",
+      foundedYear: 1990, founder: "Questionable Gender (co-founder Hugh Mungus)",
       website: "https://sites.google.com/site/eugenehasher/",
       facebookUrl: "https://www.facebook.com/groups/EugeneH3/",
       logoUrl: "https://lh3.googleusercontent.com/sitesv/AA5AbUDh2cX75TVuiSJd8hIE4rROKSEXUYr60ji12i4QrBu3OT2ORcqVndNMnbm1bHaCpp10WpBFqZJYRNJtcoJ1QpaY8LHD66pziIu2zVx_v9YI_gUuDx72e-8mIHd-P1uYYqZiTEHW1DGbrJ4n_k8A9v05MMg1DCczASkzjkbDEOpdnNN5zSoWbw=w16383",
@@ -3906,7 +3906,6 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "ffmh3", shortName: "FFMH3", fullName: "Frankfurt Full Moon Hash", region: "Frankfurt", country: "Germany",
-      facebookUrl: "https://www.facebook.com/groups/FrankfurtH3/",
       website: "https://frankfurt-hash.de",
       logoUrl: "https://frankfurt-hash.de/favicon.ico",
       contactEmail: "fullmoon@frankfurt-hash.de",
@@ -4099,7 +4098,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "hayama-4h", shortName: "Hayama 4H", fullName: "Hayama Hash House Harriers", region: "Tokyo", country: "Japan",
-      founder: "Fullerair and Sweetie", scheduleTime: "3:00 PM",
+      founder: "Fullerair and Sweetie",
       website: "https://sites.google.com/site/hayama4h",
       facebookUrl: "https://www.facebook.com/groups/166489046749822",
       contactEmail: "run4h@yahoo.com",
@@ -4123,7 +4122,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "kyoto-h3", shortName: "Kyoto H3", fullName: "Kyoto Hash House Harriers", region: "Kansai", country: "Japan",
-      contactName: "Grand Master: Dances with Sheep",
+      gm: "Dances with Sheep",
       website: "https://kfmh3.github.io/Home/Kyoto_H3.html",
       facebookUrl: "https://www.facebook.com/groups/kyoh3",
       scheduleDayOfWeek: "Sunday", scheduleTime: "3:00 PM", scheduleFrequency: "Monthly",
@@ -4932,7 +4931,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "gch3", shortName: "Gulf Coast H3", fullName: "Gulf Coast Hash House Harriers", region: "Mobile, AL",
-      founder: "Wes 'P.M. Wes' Williams",
+      founder: "P.M. Wes",
       website: "https://gch3.com",
       logoUrl: "https://gch3.com/wp-content/uploads/2025/01/onon.png",
       facebookUrl: "https://www.facebook.com/GulfCoastHashHouseHarriers/",
@@ -5219,7 +5218,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "kljhhh", shortName: "KLJ H3", fullName: "KL Junior Hash House Harriers",
       region: "Kuala Lumpur, MY", country: "Malaysia",
-      facebookUrl: "https://facebook.com/kljhhh", instagramHandle: "kljuniorhash", hashCash: "Guests RM10 per child per run; adults free", contactEmail: "onsec.kljhhh@gmail.com", mailingListUrl: "https://KLJHHH.us12.list-manage.com/subscribe?u=32d99278630c2a9569858ab8c&id=e2d3c6bdc6",
+      facebookUrl: "https://facebook.com/kljhhh", instagramHandle: "kljuniorhash", hashCash: "RM10 per guest child", contactEmail: "onsec.kljhhh@gmail.com", mailingListUrl: "https://KLJHHH.us12.list-manage.com/subscribe?u=32d99278630c2a9569858ab8c&id=e2d3c6bdc6",
       website: "https://www.kljhhh.org",
       logoUrl: "https://kljhhh.org/wp/wp-content/uploads/2016/03/cropped-bunnyclr-192x192.gif",
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Monthly",
@@ -5348,7 +5347,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "gch3-au", shortName: "Gold Coast H3", fullName: "Gold Coast Hash House Harriers",
       region: "Gold Coast, QLD", country: "Australia",
-      founder: "Terry Morrow (co-founder Geoff Lewis)", parentKennelCode: "sh3-au",
+      founder: "Terry Morrow (co-founder Geoff Lewis)",
       website: "https://www.goldcoasthash.org",
       facebookUrl: "https://www.facebook.com/groups/gch3thegourmehash",
       logoUrl: "https://www.goldcoasthash.org/wp-content/uploads/The-Royal-Header1.png",
@@ -5591,7 +5590,7 @@ export const KENNELS: KennelSeed[] = [
       // Apr 2026. Men only. Weekly Monday evenings 18:00.
       kennelCode: "hkh3", shortName: "HK H3", fullName: "Hong Kong Hash House Harriers",
       region: "Hong Kong", country: "Hong Kong",
-      hashCash: "First visit free; second HK$150; then HK$400/month (bus HK$60 return, HK$30 one way)",
+      hashCash: "HK$400/month (first visit free, second HK$150)",
       website: "https://hkhash.com",
       logoUrl: "https://hkhash.com/wp-content/uploads/2019/08/Hashlogov3.png",
       facebookUrl: "https://www.facebook.com/h4hongkonghash",
@@ -5907,7 +5906,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "iron-pussy", shortName: "Iron Pussy", fullName: "Iron Pussy Hash House Harriers",
       region: "Phuket", country: "Thailand",
-      foundedYear: 2003, founder: "Mud Pie and Fishballs", logoUrl: "https://www.phuket-hhh.com/images/ironpussy-logo.png", hashCash: "500 THB (includes bus and food)", facebookUrl: "https://www.facebook.com/PhuketHashHouseHarriers/", contactName: "GM: Open Plug",
+      foundedYear: 2003, founder: "Mud Pie and Fishballs", logoUrl: "https://www.phuket-hhh.com/images/ironpussy-logo.png", hashCash: "500 THB (includes bus and food)", facebookUrl: "https://www.facebook.com/PhuketHashHouseHarriers/", gm: "Open Plug",
       website: "https://www.phuket-hhh.com",
       scheduleDayOfWeek: "Wednesday", scheduleFrequency: "Monthly",
       scheduleTime: "4:00 PM",

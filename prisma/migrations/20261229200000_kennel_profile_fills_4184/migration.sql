@@ -33,13 +33,13 @@ UPDATE "Kennel" SET "foundedYear" = 1994, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'jhav-h3' AND "foundedYear" IS NULL;
 UPDATE "Kennel" SET "founder" = 'Patrick ''No$cents'' Cash (co-founders Tim ''Cowboy Schlize'' Minnehan, Joseph ''Two by Four'' Beam, Cindy ''Callgirl'' Castro-Minnehan)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'jhav-h3' AND NULLIF(BTRIM("founder"), '') IS NULL;
-UPDATE "Kennel" SET "contactName" = 'Grand Master: Dances with Sheep', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'kyoto-h3' AND NULLIF(BTRIM("contactName"), '') IS NULL;
+UPDATE "Kennel" SET "gm" = 'Dances with Sheep', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'kyoto-h3' AND NULLIF(BTRIM("gm"), '') IS NULL;
 UPDATE "Kennel" SET "facebookUrl" = 'https://facebook.com/kljhhh', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kljhhh' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
 UPDATE "Kennel" SET "instagramHandle" = 'kljuniorhash', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kljhhh' AND NULLIF(BTRIM("instagramHandle"), '') IS NULL;
-UPDATE "Kennel" SET "hashCash" = 'Guests RM10 per child per run; adults free', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "hashCash" = 'RM10 per guest child', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kljhhh' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
 UPDATE "Kennel" SET "contactEmail" = 'onsec.kljhhh@gmail.com', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kljhhh' AND NULLIF(BTRIM("contactEmail"), '') IS NULL;
@@ -53,13 +53,13 @@ UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/16454296357
  WHERE "kennelCode" = 'fwh3' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
 UPDATE "Kennel" SET "contactEmail" = 'Ftworthh3@gmail.com', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fwh3' AND NULLIF(BTRIM("contactEmail"), '') IS NULL;
-UPDATE "Kennel" SET "founder" = 'Clark ''Tinkerbell'' Briggs (co-founders Ron ''More Head'' Morehead, Tony ''Pea Shooter'' Parone)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'Tinkerbell (co-founders More Head, Pea Shooter)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fwh3' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "parentKennelCode" = 'dh3-tx', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'fwh3' AND NULLIF(BTRIM("parentKennelCode"), '') IS NULL;
 UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/1645429635716687', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'duhhh' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
-UPDATE "Kennel" SET "founder" = 'Aaron ''71-1'' Podraza (co-founder Jaclyn ''Sucks 4 U'' Arpin)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = '71-1 (co-founder Sucks 4 U)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'duhhh' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "foundedYear" = 2004, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'gatr-h3' AND "foundedYear" IS NULL;
@@ -93,7 +93,7 @@ UPDATE "Kennel" SET "contactEmail" = 'webmaster@bristolhash.org.uk', "updatedAt"
  WHERE "kennelCode" = 'bristol-grey' AND NULLIF(BTRIM("contactEmail"), '') IS NULL;
 UPDATE "Kennel" SET "foundedYear" = 1990, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'eh3-or' AND "foundedYear" IS NULL;
-UPDATE "Kennel" SET "founder" = 'Joe ''Questionable Gender'' Moyle (co-founder Todd ''Hugh Mungus'' Bosworth)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'Questionable Gender (co-founder Hugh Mungus)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'eh3-or' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/1868795496725512/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'eh3-ab' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
@@ -107,12 +107,8 @@ UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/17324805669
  WHERE "kennelCode" = 'giggity-h3' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
 UPDATE "Kennel" SET "hashCash" = '$5', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'giggity-h3' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
-UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/FrankfurtH3/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'ffmh3' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
 UPDATE "Kennel" SET "founder" = 'Terry Morrow (co-founder Geoff Lewis)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'gch3-au' AND NULLIF(BTRIM("founder"), '') IS NULL;
-UPDATE "Kennel" SET "parentKennelCode" = 'sh3-au', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'gch3-au' AND NULLIF(BTRIM("parentKennelCode"), '') IS NULL;
 UPDATE "Kennel" SET "logoUrl" = 'https://hawaii.gotothehash.net/i/h5.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'h5-hi' AND NULLIF(BTRIM("logoUrl"), '') IS NULL;
 UPDATE "Kennel" SET "founder" = 'Castel Myers (co-founders Russ Hoylman, Hutch Hutchinson, Dave Benson, Dick Hoyer)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
@@ -127,7 +123,7 @@ UPDATE "Kennel" SET "instagramHandle" = 'hashhousehorrors', "updatedAt" = NOW() 
  WHERE "kennelCode" = 'hhhorrors' AND NULLIF(BTRIM("instagramHandle"), '') IS NULL;
 UPDATE "Kennel" SET "contactEmail" = 'hhhorrors@gmail.com', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hhhorrors' AND NULLIF(BTRIM("contactEmail"), '') IS NULL;
-UPDATE "Kennel" SET "founder" = 'Wes ''P.M. Wes'' Williams', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'P.M. Wes', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'gch3' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "hashCash" = '$5 (virgins free)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'gsh3' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
@@ -137,9 +133,7 @@ UPDATE "Kennel" SET "parentKennelCode" = 'savh3', "updatedAt" = NOW() AT TIME ZO
  WHERE "kennelCode" = 'gsh3' AND NULLIF(BTRIM("parentKennelCode"), '') IS NULL;
 UPDATE "Kennel" SET "founder" = 'Fullerair and Sweetie', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hayama-4h' AND NULLIF(BTRIM("founder"), '') IS NULL;
-UPDATE "Kennel" SET "scheduleTime" = '3:00 PM', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'hayama-4h' AND NULLIF(BTRIM("scheduleTime"), '') IS NULL;
-UPDATE "Kennel" SET "hashCash" = 'First visit free; second HK$150; then HK$400/month (bus HK$60 return, HK$30 one way)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "hashCash" = 'HK$400/month (first visit free, second HK$150)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hkh3' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
 UPDATE "Kennel" SET "foundedYear" = 1982, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hagueh3' AND "foundedYear" IS NULL;
@@ -179,7 +173,7 @@ UPDATE "Kennel" SET "parentKennelCode" = 'mvh3', "updatedAt" = NOW() AT TIME ZON
  WHERE "kennelCode" = 'h4' AND NULLIF(BTRIM("parentKennelCode"), '') IS NULL;
 UPDATE "Kennel" SET "foundedYear" = 1995, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hockessin' AND "foundedYear" IS NULL;
-UPDATE "Kennel" SET "founder" = 'Robert ''Cribsnatcher'' Auer', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'Cribsnatcher', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hockessin' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "founder" = 'Duncan ''Plunger'' Plastow', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hogtownh3' AND NULLIF(BTRIM("founder"), '') IS NULL;
@@ -189,7 +183,7 @@ UPDATE "Kennel" SET "contactEmail" = 'ironcityh3@gmail.com', "updatedAt" = NOW()
  WHERE "kennelCode" = 'ich3' AND NULLIF(BTRIM("contactEmail"), '') IS NULL;
 UPDATE "Kennel" SET "logoUrl" = 'https://ithacah3.org/wp-content/uploads/2022/10/IH3-mug.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'ih3' AND NULLIF(BTRIM("logoUrl"), '') IS NULL;
-UPDATE "Kennel" SET "founder" = 'Kevin ''Hollywood'' Candee (co-founder Marc ''Crotchsmear'' Kratschmar)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'Hollywood (co-founder Crotchsmear)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'ih3' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "founder" = 'Ima Luuuger (co-founders Heiferfearzen, Allofher Fist)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'hump-d' AND NULLIF(BTRIM("founder"), '') IS NULL;
@@ -211,7 +205,7 @@ UPDATE "Kennel" SET "parentKennelCode" = 'sdh3', "updatedAt" = NOW() AT TIME ZON
  WHERE "kennelCode" = 'kch3' AND NULLIF(BTRIM("parentKennelCode"), '') IS NULL;
 UPDATE "Kennel" SET "foundedYear" = 1993, "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kwh3' AND "foundedYear" IS NULL;
-UPDATE "Kennel" SET "founder" = 'Tom ''Bridge Bandit'' Scow (co-founder Maura ''Slomo'' Smith)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'Bridge Bandit (co-founder Slomo)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'kwh3' AND NULLIF(BTRIM("founder"), '') IS NULL;
 UPDATE "Kennel" SET "hashCash" = '$7 (virgins free)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'h4-tx' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
@@ -271,8 +265,8 @@ UPDATE "Kennel" SET "hashCash" = '500 THB (includes bus and food)', "updatedAt" 
  WHERE "kennelCode" = 'iron-pussy' AND NULLIF(BTRIM("hashCash"), '') IS NULL;
 UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/PhuketHashHouseHarriers/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'iron-pussy' AND NULLIF(BTRIM("facebookUrl"), '') IS NULL;
-UPDATE "Kennel" SET "contactName" = 'GM: Open Plug', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'iron-pussy' AND NULLIF(BTRIM("contactName"), '') IS NULL;
+UPDATE "Kennel" SET "gm" = 'Open Plug', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'iron-pussy' AND NULLIF(BTRIM("gm"), '') IS NULL;
 
 -- Travel Mode rules for the schedule fills above, as scripts/backfill-schedule-rules.ts
 -- derives them (prod never runs the seed). Only adds what is missing.
@@ -284,7 +278,7 @@ WHERE k."kennelCode" = 'galh3' AND k."scheduleDayOfWeek" = 'Saturday' AND k."sch
 ON CONFLICT ("kennelId", rrule, source) DO NOTHING;
 
 UPDATE "ScheduleRule" r SET "startTime" = v.start_time, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-FROM (VALUES ('hayama-4h', '3:00 PM', '15:00'), ('bkk-harriettes', '5:15 PM', '17:15')) AS v(kennel_code, display_time, start_time)
+FROM (VALUES ('bkk-harriettes', '5:15 PM', '17:15')) AS v(kennel_code, display_time, start_time)
 JOIN "Kennel" k ON k."kennelCode" = v.kennel_code AND k."scheduleTime" = v.display_time
 WHERE r."kennelId" = k.id AND r.source = 'SEED_DATA' AND r."sourceReference" = 'Kennel.scheduleDayOfWeek/Frequency' AND r."startTime" IS NULL;
 
