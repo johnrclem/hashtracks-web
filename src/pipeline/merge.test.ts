@@ -8511,6 +8511,101 @@ describe("a source that goes back to an earlier version of a row", () => {
   });
 });
 
+describe("a title the source has moved to another run (#4227)", () => {
+  const TITLE = "Family Run - Easter Mondy";
+  const SHEET = "https://sheet.example/pub";
+  const row = (runNumber: number | undefined, date: string, title?: string, over: Partial<RawEventData> = {}) =>
+    buildRawEvent({ runNumber, date, title, sourceUrl: SHEET, ...over });
+  const emptied = () => row(2957, "2099-03-15");
+  const named = () => row(2959, "2099-03-29", TITLE);
+  type Stored = { sourceId: string; rawData: RawEventData };
+  const fromSheet: Stored = { sourceId: "src_sheet", rawData: row(2957, "2099-03-15", TITLE) };
+  const fromCalendar: Stored = { ...fromSheet, sourceId: "src_gcal" };
+
+  /**
+   * Run 2957 is stored with the title, and `stored` are its RawEvents. With `unchanged`, the sheet's
+   * emptied row for it is stored too, so merge would skip that row.
+   */
+  function given({ event = {}, stored = [fromSheet], unchanged = false }: { event?: Record<string, unknown>; stored?: Stored[]; unchanged?: boolean } = {}) {
+    linkKennel1({ shortName: "Kowloon H3", fullName: "Kowloon Hash House Harriers" }, { type: "GOOGLE_SHEETS" });
+    const shown = {
+      id: "evt_2957", kennelId: "kennel_1", date: new Date("2099-03-15T12:00:00Z"), trustLevel: 5, status: "CONFIRMED",
+      isCanonical: true, title: TITLE, runNumber: 2957, sourceUrl: SHEET, ...event,
+    };
+    mockFingerprint.mockImplementation((r) => `${r.date}|${r.title ?? ""}`);
+    const emptiedRaw = { id: "raw_1", fingerprint: "2099-03-15|", processed: true, eventId: "evt_2957" };
+    vi.mocked(prisma.rawEvent.findMany).mockImplementation((({ where }: { where: { eventId?: string } }) => {
+      if (where.eventId) return Promise.resolve(where.eventId === "evt_2957" ? stored : []);
+      return Promise.resolve(unchanged ? [emptiedRaw] : []);
+    }) as never);
+    const own = [...stored, { sourceId: "src_sheet", rawData: emptied() }]
+      .map(({ rawData }) => ({ rawData, fingerprint: `${rawData.date}|${rawData.title ?? ""}` }));
+    mockEventFindMany.mockImplementation((({ where }: { where: Record<string, unknown> }) =>
+      Promise.resolve(where.rawEvents ? [{ ...shown, rawEvents: own }] : [shown])) as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValue(shown as never);
+    mockRawEventCreate.mockResolvedValue({ id: "raw_new" } as RawEventCreateReturn);
+    mockEventCreate.mockResolvedValue(eventRow("evt_new", { kennelId: "kennel_1" }));
+    mockEventUpdate.mockResolvedValue(eventRow("evt_2957", shown));
+  }
+  const titleOf2957 = () => mockEventUpdate.mock.calls
+    .filter(([call]) => call.where.id === "evt_2957")
+    .map(([call]) => (call.data as Record<string, unknown>).title)
+    .filter((title) => title !== undefined);
+
+  it.each([
+    ["in the scrape that moves it", false, [emptied(), named()]],
+    ["whatever the order of the rows", false, [named(), emptied()]],
+    ["when the row was emptied in an earlier scrape", true, [emptied(), named()]],
+  ])("goes back to the default %s", async (_, unchanged, batch) => {
+    given({ unchanged });
+    await processRawEvents("src_sheet", batch);
+    expect(titleOf2957()).toEqual(["Kowloon H3 Trail #2957"]);
+  });
+
+  it("names the stored run number when the row leaves it out", async () => {
+    given();
+    await processRawEvents("src_sheet", [row(undefined, "2099-03-15"), named()]);
+    expect(titleOf2957()).toEqual(["Kowloon H3 Trail #2957"]);
+  });
+
+  it("writes nothing more once the default is back", async () => {
+    given({ unchanged: true, event: { title: "Kowloon H3 Trail #2957" } });
+    await processRawEvents("src_sheet", [emptied(), named()]);
+    expect(titleOf2957()).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof given>[0], RawEventData[]]>([
+    ["the title is on no other run", {}, [emptied(), row(2959, "2099-03-29")]],
+    ["another source gave it too", { stored: [fromSheet, fromCalendar] }, [emptied(), named()]],
+    ["only another source gave it", { stored: [fromCalendar] }, [emptied(), named()]],
+    ["no source gave it", { stored: [] }, [emptied(), named()]],
+    ["a second row of that day still gives it", {}, [emptied(), named(), row(undefined, "2099-03-15", TITLE)]],
+    ["the other row is the same run on another date", {}, [emptied(), row(2957, "2099-03-29", TITLE)]],
+    ["the other run is another kennel's", {}, [emptied(), row(2959, "2099-03-29", TITLE, { kennelTags: ["OTHER"] })]],
+    ["the other run is over", {}, [emptied(), row(2900, "2020-03-29", TITLE)]],
+  ])("stays when %s", async (_, setUp, batch) => {
+    for (const unchanged of [false, true]) {
+      vi.clearAllMocks();
+      given({ ...setUp, unchanged });
+      await processRawEvents("src_sheet", batch.map((r) => ({ ...r })));
+      if (!unchanged) expect(titleOf2957()).toContain(TITLE);
+      expect(titleOf2957().filter((title) => title !== TITLE)).toEqual([]);
+    }
+  });
+
+  it("stays on a past run", async () => {
+    given({ event: { date: new Date("2020-03-15T12:00:00Z") } });
+    await processRawEvents("src_sheet", [row(2957, "2020-03-15"), named()]);
+    expect(titleOf2957()).toEqual([TITLE]);
+  });
+
+  it("stays on an event a more trusted source holds", async () => {
+    given({ event: { trustLevel: 8 } });
+    await processRawEvents("src_sheet", [emptied(), named()]);
+    expect(titleOf2957()).toEqual([]);
+  });
+});
+
 describe("a venue that is still open", () => {
   const TBD = "Memphis, TN (TBD)";
   const NAMED = "Spoken For, 477 S Main St, Memphis, TN";
