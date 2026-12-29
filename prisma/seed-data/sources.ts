@@ -347,8 +347,12 @@ export const SOURCES = [
         // becomes the full-moon kennel's event title (#2334, #2336, #2711).
         // Season tabs are not laid out alike (2009-10 has Photos at col 7), so
         // columnHeaders drops each column from any tab whose header disagrees.
-        columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9, onAfter: 7, moonName: 6 },
-        columnHeaders: { onAfter: ["On-After", "On-On"], moonName: ["Notes"] },
+        // startTime (col 5) is "Pack Size": a head count, or the start of a run that differs
+        // from the usual one ("11AM start" for New Year's Day, #3949). Only a time is read.
+        columns: { runNumber: 0, specialRun: 1, date: 2, hares: 3, location: 4, description: 9, onAfter: 7, moonName: 6, startTime: 5 },
+        columnHeaders: { onAfter: ["On-After", "On-On"], moonName: ["Notes"], startTime: ["Pack Size"] },
+        // The other export blanks text in a mostly numeric column, "11AM start" included.
+        exportTabs: true,
         defaultTitle: "Summit",
         kennelTagRules: { default: "summit", specialRunMap: { "ASSSH3": "asssh3" }, numericSpecialTag: "sfm" },
         startTimeRules: { byDayOfWeek: { "Mon": "19:00", "Sat": "15:00", "Fri": "19:00" }, default: "15:00" },
@@ -5895,6 +5899,8 @@ export const SOURCES = [
         strictKennelRouting: true,
         // #3953: the feed's text names the on-after as "On-Inn: Fyrishov, Belgoträffen".
         onAfterPatterns: [String.raw`^On-Inn:[ \t]*(.*)$`],
+        // #3952: the price and the Comment are only on the run pages the feed links.
+        readRunPages: true,
       },
       kennelCodes: ["suh3", "sah3-se"],
     },
@@ -8340,6 +8346,9 @@ export const SOURCES = [
           String.raw`^Hollyweird Hash House Harriers,?\s*`,
           String.raw`\s*~\s*(?:aka:\s*)?H6\s*#\s*\d+\b.*$`,
         ],
+        // #4018: "On-After: Drink & Food @ the party", "🏁 A to A Trail", "Trail will be A-B ending near …".
+        onAfterPatterns: [String.raw`^On-After:[ \t]*(.*)$`],
+        trailTypePatterns: [String.raw`^🏁[ \t]*(A to [A-Z])\b`, String.raw`\bTrail(?::| will be) (A-[A-Z])\b`],
       },
       kennelCodes: ["h6"],
     },
