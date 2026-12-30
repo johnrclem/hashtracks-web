@@ -98,12 +98,14 @@ logbook + kennel directory.
 - POSTHOG_API_KEY=       # PostHog project API key (server-side event capture)
 - NEXT_PUBLIC_SENTRY_DSN= # Sentry DSN (client + server error tracking)
 - SENTRY_AUTH_TOKEN=     # Sentry auth token (build-time only, source map upload to Vercel)
-- SENTRY_ORG=            # Sentry organization slug (build-time)
+- SENTRY_ORG=            # Sentry organization slug (build-time; also read at runtime by the weekly scorecard)
 - SENTRY_PROJECT=        # Sentry project slug (build-time)
+- SENTRY_READ_TOKEN=     # Sentry API token with `event:read` (Production only) for the weekly scorecard's Sentry rows (src/lib/scorecard/measures.ts). Unset = those rows say "not available".
 - BLOB_READ_WRITE_TOKEN= # Vercel Blob store token — server-only, powers the kennel logo upload route (`/api/admin/kennels/logo/upload`, #1414). Without it the admin logo *URL* field still works; only the file-upload button is inert.
 - INDEXNOW_KEY=           # IndexNow API key (production only) — also served at /<key>.txt for ownership verification
 - BING_SITE_VERIFICATION= # Bing Webmaster Tools msvalidate.01 token (optional, fallback if not DNS-verified)
 - GOOGLE_SITE_VERIFICATION= # Google Search Console verification token (optional, fallback if not DNS-verified)
+- GSC_SERVICE_ACCOUNT_JSON= # Whole JSON key of the Search Console service account (Production only), read-only use on `sc-domain:hashtracks.xyz` by the weekly scorecard (src/lib/gsc/client.ts). Unset = the Search Console rows say "not available".
 
 ## Important Files
 - `prisma/schema.prisma` — Full data model, 38 models + 29 enums (THE source of truth for types)
