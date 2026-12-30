@@ -164,24 +164,20 @@ WHERE k.id = e."kennelId" AND k."kennelCode" = 'capital-h3-au' AND e.status = 'C
 -- 3. Runs that didn't happen, or are listed twice ----------------------------------------------------------------
 -- Locked, because their sources still list them: a scrape would turn them back on.
 -- #3328 Charm City #342 and #344: Facebook kept the first date; the kennel's site has the real one (2).
--- #3943 GSH3 (6) and Seven Hills (6): usual-schedule placeholders on days with no run. The numbered runs around them
--- are consecutive, or, for GSH3 on 11 Jul, 21 Nov and 5 Dec, its Facebook page lists none.
+-- #3943 GSH3: usual-schedule placeholders on days with no run (6). The numbered runs around them are consecutive, or,
+-- on 11 Jul, 21 Nov and 5 Dec, its Facebook page lists none.
 UPDATE "Event" e SET status = 'CANCELLED', "adminCancelledAt" = NOW() AT TIME ZONE 'UTC', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
+  -- Charm City
   ('cmtaitzme002p04ii1lw7nd02', DATE '2026-07-05'),
   ('cmtaitzfi002n04ii5uyrhd8e', DATE '2026-08-15'),
+  -- GSH3
   ('cmmgs1i96000z04lb16uzh09x', DATE '2026-03-21'),
   ('cmo0cvd2t000404kw3itvsf9o', DATE '2026-07-11'),
   ('cmokd3o0i001e04ihlltpgncw', DATE '2026-07-25'),
   ('cmp4d9i8d008t04l2mwdpd9sd', DATE '2026-08-08'),
   ('cmw6huctx000b08l26h32mf4l', DATE '2026-11-21'),
-  ('cmw6hud1k000d08l28lavz31b', DATE '2026-12-05'),
-  ('cmmt6i0kg011704l7c52lzxs6', DATE '2026-05-20'),
-  ('cmsqed2hx000904l7xwwtfo93', DATE '2026-11-04'),
-  ('cmt0efzit000504l0izph1egc', DATE '2026-11-11'),
-  ('cmtaeixo1001y04l8kh3ok82o', DATE '2026-11-18'),
-  ('cmtkem06t001z04jp0wius998', DATE '2026-11-25'),
-  ('cmtueoyu3001y04lajaal9gp2', DATE '2026-12-02')
+  ('cmw6hud1k000d08l28lavz31b', DATE '2026-12-05')
 ) AS v(event_id, run_date)
 WHERE e.id = v.event_id AND e.date::date = v.run_date AND e.status = 'CONFIRMED' AND e."adminCancelledAt" IS NULL AND NOT e."isManualEntry"
   AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)
@@ -191,8 +187,10 @@ WHERE e.id = v.event_id AND e.date::date = v.run_date AND e.status = 'CONFIRMED'
 -- #352 and #353 moved to later runs (2). Nuremberg #107: "Santa r*n" dated 12 Oct for 12 Dec (1).
 UPDATE "Event" e SET status = 'CANCELLED', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
+  -- EFMH3
   ('cmng9kfam003a04l5iiwc55uz', DATE '2026-04-03'),
   ('cmtlrx334001c04i95ba0mnlz', DATE '2026-09-25'),
+  -- Nuremberg
   ('cmwjge1vz000i08l50w0dwhiy', DATE '2026-10-12')
 ) AS v(event_id, run_date)
 WHERE e.id = v.event_id AND e.date::date = v.run_date AND e.status = 'CONFIRMED'

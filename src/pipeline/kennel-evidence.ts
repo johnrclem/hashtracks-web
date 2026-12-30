@@ -70,8 +70,8 @@ const PRE_MARKER_GCAL_INSTANCE_SQL = Prisma.sql`(
  * repeating Google Calendar series (`rawData.recurringSeriesId`, or
  * `PRE_MARKER_GCAL_INSTANCE_SQL` for older rows) that carries nothing
  * run-specific: no hares (placeholders count as none) and no run number.
- * A place or a title set for that date also makes it a posted run, which takes the
- * rest of the series to tell: see `ownDetailRowsSql`.
+ * A place, title or start time set for that date also makes it a posted run, which
+ * takes the rest of the series to tell: see `ownDetailRowsSql`.
  * The cheap checks come first, so the link is read only for detail-less rows.
  */
 export const POSTED_RUN_RAW_SQL = Prisma.sql`(
@@ -117,12 +117,18 @@ const VENUE_SQL = Prisma.sql`regexp_replace(regexp_replace(lower(btrim(regexp_re
 /** The title a RawEvent gives, for comparing two of them. */
 const TITLE_SQL = Prisma.sql`lower(btrim(regexp_replace(COALESCE(r."rawData"->>'title', ''), '[[:space:]]+', ' ', 'g')))`;
 
-/** A title that says there is no run that day ("Space City H3 - No trail this week"), only asks for a hare, or asks whether there is one ("Happy Hour?"). */
-const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail|hash|hare|run)[[:>:]]|[[:<:]]hares? (needed|wanted)|[[:<:]]needs? (a )?hare|[?]$'`;
+/**
+ * A title that says there is no run that day ("Space City H3 - No trail this week"), asks
+ * whether there is one ("Happy Hour?"), or still looks for a hare (the forms of
+ * CTA_EMBEDDED_PATTERNS in src/adapters/utils.ts). Broader than `isCancellationNotice` in
+ * src/adapters/cancelled-run.ts on purpose: that one cancels a run, this one only leaves the
+ * entry "usual schedule".
+ */
+const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail|hash|hare|run)[[:>:]]|[?]$|(?<!co-)[[:<:]]hares? (needed|wanted|required|volunteer)|[[:<:]]need(s|ed)? (a )?hares?[[:>:]]|[[:<:]]looking for (a )?hares?[[:>:]]|[[:<:]]claim this trail[[:>:]]'`;
 
 /**
  * The ids of the RawEvents that are an instance of a repeating Google Calendar entry
- * with a place or a title of its own on that date.
+ * with a place, title or start time of its own on that date.
  *
  * A place of its own is one that neither the entry's date before nor
  * its date after has. A place next to itself belongs to the series ("Running & Riding
@@ -134,8 +140,9 @@ const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail
  * repeating entry a posted run, the place of the whole series doesn't, and an entry with
  * no place stays "usual schedule" (#3249).
  *
- * A title of its own is one that no other date of the series has, on a series of three dates
- * or more ("Knightvillain H3 Fearless Freaks"), unless it says the run is off, needs a hare or is a question.
+ * A title or start time of its own is one that no other date of the series has, on a series of
+ * three dates or more ("Knightvillain H3 Fearless Freaks"), unless the title says there may be
+ * no run (`NO_RUN_TITLE_SQL`).
  * Owner's decision, 30 Dec 2026 (#4185).
  *
  * `rows` selects Google Calendar RawEvents (`id`, `sourceId`, `rawData`, `scrapedAt`).
@@ -145,7 +152,8 @@ export function ownDetailRowsSql(rows: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`
     WITH instance AS MATERIALIZED (
       SELECT r.id, r."sourceId", r."scrapedAt", ${INSTANCE_SQL} AS instance,
-        ${SERIES_SQL} AS series, r."rawData"->>'date' AS date, ${VENUE_SQL} AS venue, ${TITLE_SQL} AS title
+        ${SERIES_SQL} AS series, r."rawData"->>'date' AS date, ${VENUE_SQL} AS venue, ${TITLE_SQL} AS title,
+        COALESCE(r."rawData"->>'startTime', '') AS time
       FROM (${rows}) r
     ),
     -- A run moved to another date leaves its old copy behind: only the newest one counts.
@@ -156,7 +164,7 @@ export function ownDetailRowsSql(rows: Prisma.Sql): Prisma.Sql {
       ORDER BY "sourceId", instance, "scrapedAt" DESC
     ),
     newest AS (
-      SELECT DISTINCT ON ("sourceId", series, date) "sourceId", series, date, venue, title
+      SELECT DISTINCT ON ("sourceId", series, date) "sourceId", series, date, venue, title, time
       FROM unmoved
       ORDER BY "sourceId", series, date, "scrapedAt" DESC
     ),
@@ -165,20 +173,22 @@ export function ownDetailRowsSql(rows: Prisma.Sql): Prisma.Sql {
         count(NULLIF(venue, '')) OVER (PARTITION BY "sourceId", series) AS "datesPlaced",
         count(*) OVER (PARTITION BY "sourceId", series, venue) AS "datesHere",
         count(*) OVER (PARTITION BY "sourceId", series) AS dates,
-        count(*) OVER (PARTITION BY "sourceId", series, title) AS "datesTitled"
+        count(*) OVER (PARTITION BY "sourceId", series, title) AS "datesTitled",
+        count(*) OVER (PARTITION BY "sourceId", series, time) AS "datesAtTime"
       FROM newest
       WINDOW per_series AS (PARTITION BY "sourceId", series ORDER BY date)
     )
     SELECT i.id
     FROM instance i
-    JOIN neighbours n USING ("sourceId", series, date, venue, title)
+    JOIN neighbours n USING ("sourceId", series, date, venue, title, time)
     WHERE (
       n.venue <> ''
       AND n.venue IS DISTINCT FROM n."venueBefore"
       AND n.venue IS DISTINCT FROM n."venueAfter"
       AND NOT (n."datesHere" >= 3 AND n."datesHere" * 2 > n."datesPlaced")
     ) OR (
-      n.title <> '' AND n.dates >= 3 AND n."datesTitled" = 1
+      n.dates >= 3
+      AND ((n.title <> '' AND n."datesTitled" = 1) OR (n.time <> '' AND n."datesAtTime" = 1))
       AND n.title !~ ${NO_RUN_TITLE_SQL}
     )`;
 }
@@ -206,8 +216,8 @@ export type ScheduleOnlyScope = "all" | { sourceId: string; since: Date };
 /**
  * Recompute `Event.isScheduleOnly`: the event has ≥1 RawEvent and none of its
  * current RawEvents (the newest per source and `sourceUrl`, see
- * `CURRENT_RAW_SQL`) is a posted run, by `POSTED_RUN_RAW_SQL` or by a place or
- * title set for that date (`ownDetailRowsSql`). An event with no RawEvent is never
+ * `CURRENT_RAW_SQL`) is a posted run, by `POSTED_RUN_RAW_SQL` or by a place,
+ * title or start time set for that date (`ownDetailRowsSql`). An event with no RawEvent is never
  * schedule-only.
  *
  * `"all"` covers every event. A source scope covers the events linked to that

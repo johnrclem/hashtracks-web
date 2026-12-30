@@ -18,6 +18,7 @@ interface Row {
   date: string;
   location?: string | null;
   title?: string;
+  startTime?: string;
   locationUrl?: string;
   recurringSeriesId?: string;
   sourceUrl?: string;
@@ -139,12 +140,18 @@ describe.skipIf(!LOCAL)("ownDetailRowsSql (local database)", () => {
       { id: "a", title: "Space City H3" }, { id: "b", title: "Space City H3 - No trail this week" },
       { id: "c", title: "Space City H3 - *Postponed*" }, { id: "d", title: "CANCELED due to Holiday" },
       { id: "e", title: "Space City H3 - Hare needed" }, { id: "f", title: "Space City H3 - Nola Trail" },
-      { id: "g", title: "Space City H3 Happy Hour?" },
+      { id: "g", title: "Space City H3 Happy Hour?" }, { id: "h", title: "Claim This Trail" },
+      { id: "i", title: "Space City H3 - Co-Hare Needed" },
     );
-    expect(await ownDetail(rows)).toEqual(["a", "f"]);
+    expect(await ownDetail(rows)).toEqual(["a", "f", "i"]);
   });
 
   it("needs three dates before a title can stand out", async () => {
     expect(await ownDetail(series({ id: "a", title: "One" }, { id: "b", title: "Two" }))).toEqual([]);
+  });
+
+  it("finds the date with a start time of its own, unless its title says there is no run", async () => {
+    const at = (id: string, startTime: string, title = "Key West H3 Trail") => ({ id, startTime, title });
+    expect(await ownDetail(series(at("a", "15:00"), at("b", "09:00"), at("c", "15:00"), at("d", "10:00", "No Trail"), { id: "e" }))).toEqual(["b"]);
   });
 });

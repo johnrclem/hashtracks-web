@@ -31,7 +31,8 @@ import { applyDateWindow, chronoParseDate, fetchHTMLPage, stripHtmlTags } from "
  *   - #1400, #3331: when the host matches a seeded kennel, the run is filed under
  *     the host with DCFMH3 as the co-host, so it joins the run the host's own
  *     calendar lists that day instead of adding a second card. The page gives no
- *     time or place, so a hosted row carries none of DCFMH3's defaults. Any other
+ *     time or place, so no row carries one (#4137), and a hosted row leaves out
+ *     DCFMH3's default description too. Any other
  *     host stays in the title only, under DCFMH3. That includes kennels we hide
  *     (Smutty Crab, Hillbilly, DC Red Tent, Over the Hump): a run filed under one
  *     of those would show nowhere.
@@ -39,8 +40,6 @@ import { applyDateWindow, chronoParseDate, fetchHTMLPage, stripHtmlTags } from "
 
 interface DCFMH3Config {
   kennelTag?: string; // primary kennel; defaults to "dcfmh3"
-  startTime?: string; // "HH:MM"; left out when unset: the page gives no time (#4137)
-  defaultLocation?: string;
   defaultDescription?: string;
 }
 
@@ -191,8 +190,6 @@ export class DCFMH3Adapter implements SourceAdapter {
         ? { kennelTags: [e.hostKennelCode, kennelTag] }
         : {
             kennelTags: [kennelTag],
-            startTime: config.startTime,
-            location: config.defaultLocation,
             description: config.defaultDescription,
           }),
     }));

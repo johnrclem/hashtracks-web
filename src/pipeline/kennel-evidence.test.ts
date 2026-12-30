@@ -94,6 +94,14 @@ describe("refreshScheduleOnlyFlags", () => {
     expect(query.values).toEqual([]);
   });
 
+  it("counts a repeating instance with a title or start time of its own, unless the title says there may be no run (#4185)", async () => {
+    await refreshScheduleOnlyFlags("all");
+    const sql = sqlText(lastQuery());
+    expect(sql).toContain(
+      `n.dates >= 3 AND ((n.title <> '' AND n."datesTitled" = 1) OR (n.time <> '' AND n."datesAtTime" = 1)) AND n.title !~ 'cancel|postpone|called off|`,
+    );
+  });
+
   it("counts only each source's newest RawEvent per sourceUrl as a posted run", async () => {
     await refreshScheduleOnlyFlags("all");
     const sql = sqlText(lastQuery());

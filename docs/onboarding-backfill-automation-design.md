@@ -641,7 +641,7 @@ kennel status refreshes `scrapeSource` runs after every scrape. The run calls th
    archive file is turned into an absent key first, so the fingerprint and the stored row match a live
    one-off event's. The `null` exists only to prove the capture kept the field (G21).
 5. Compute each row's expected `isScheduleOnly` by evaluating the rule's own SQL (`POSTED_RUN_RAW_SQL`,
-   or a place or title set for that date: `ownDetailRowsSql`) in the prod database, over the normalised rows as `jsonb` (built with `JSON.stringify` of the same normalised
+   or a place, title or start time set for that date: `ownDetailRowsSql`) in the prod database, over the normalised rows as `jsonb` (built with `JSON.stringify` of the same normalised
    object the merge will store) with the archive source's type. Doing it in SQL means no second copy
    of the rule can drift from it, whether through whitespace, word boundaries, an empty or zero run
    number, or the placeholder list. Each archive event has exactly one RawEvent, so the refresh's
