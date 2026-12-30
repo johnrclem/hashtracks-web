@@ -57,7 +57,9 @@ const TIMETABLE_RE = /(?:^|\s)(\d{1,2})[:.]([0-5]\d)\s/;
  * courtesy of Le Pro" / "12:00 and haggis at 13:00". Its start is the time that opens the second line.
  */
 function readBonusTrail(cell: string | undefined): { title?: string; hares?: string; startTime?: string; notes?: string } {
-  const [title, ...rest] = cellLines(cell);
+  const lines = cellLines(cell);
+  const title = lines.at(0);
+  const rest = lines.slice(1);
   const time = TIMETABLE_RE.exec(`${rest[0] ?? ""} `);
   return {
     title,
@@ -71,7 +73,7 @@ function readBonusTrail(cell: string | undefined): { title?: string; hares?: str
 function splitVenue(cell: string | undefined): { venue?: string; notes?: string } {
   const text = cellLines(cell).join("\n");
   const at = TIMETABLE_RE.exec(text)?.index;
-  if (!at) return { venue: valueOrUndefined(text) };
+  if (at === undefined) return { venue: valueOrUndefined(text) };
   return { venue: valueOrUndefined(text.slice(0, at).replace(/[.,]$/, "")), notes: text.slice(at).trim() };
 }
 

@@ -1042,7 +1042,7 @@ function extractStreetBlock(description: string): { street: string; venueName?: 
     // Only a plain name on a venue line, with the street below it. A digit or comma may be an address
     // itself, and "Start: Park behind the church" is a direction.
     const isName = !seed && !!label && !/[\d,:/]/.test(label) && !isVenueUndecided(label)
-      && /^\W*(?:location|launchpad)\s*:/i.test(lines[i]);
+      && /^\W*(?:location|launchpad)\s*:/i.test(lines.at(i) ?? "");
     return { street: candidate, venueName: isName ? label : undefined };
   }
   return undefined;
