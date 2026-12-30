@@ -79,6 +79,7 @@ BEGIN
     WHERE "kennelId" = v_kennel AND "isActive";
     GET DIAGNOSTICS v_rules = ROW_COUNT;
 
+    -- Event.date is stored at UTC noon, so the cast keeps today's run in the set to cancel.
     UPDATE "Event" e SET status = 'CANCELLED', "updatedAt" = v_now
     WHERE e."kennelId" = v_kennel AND e."isScheduleOnly" AND NOT e."isManualEntry"
       AND e.status <> 'CANCELLED' AND e.date::date >= v_today

@@ -421,7 +421,7 @@ logbook + kennel directory.
 - **PBH3 Static Schedule** → STATIC_SCHEDULE → PBH3
 - **GATR H3 Static Schedule** → STATIC_SCHEDULE → GATR
 
-### Georgia (11 sources)
+### Georgia (10 sources)
 - **Savannah H3 Meetup** → MEETUP → SavH3
 - **Atlanta Hash Board** → HTML_SCRAPER → ATL kennels
 - **SCH3 Static Schedule** → STATIC_SCHEDULE → SCH3
@@ -431,13 +431,11 @@ logbook + kennel directory.
 - **AUGH3 Static Schedule** → STATIC_SCHEDULE → AUGH3
 - **MGH4 Static Schedule** → STATIC_SCHEDULE → MGH4
 - **W3H3 GA Static Schedule** → STATIC_SCHEDULE → W3H3-GA
-- **CVH3 Static Schedule** → STATIC_SCHEDULE → CVH3
 - **R2H3 Static Schedule** → STATIC_SCHEDULE → R2H3
 
-### South Carolina (10 sources)
+### South Carolina (9 sources)
 - **Charleston Heretics Meetup** → MEETUP → CHH3
 - **Charleston H3 Static Schedule** → STATIC_SCHEDULE → CH3-SC
-- **BUDH3 Static Schedule** → STATIC_SCHEDULE → BUDH3
 - **Columbian H3 Static Schedule (1st Sunday)** → STATIC_SCHEDULE → ColH3
 - **Columbian H3 Static Schedule (3rd Sunday)** → STATIC_SCHEDULE → ColH3
 - **Secession H3 Static Schedule** → STATIC_SCHEDULE → SecH3
