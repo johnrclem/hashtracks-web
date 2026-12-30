@@ -1333,7 +1333,7 @@ export const KENNELS: KennelSeed[] = [
       instagramHandle: "glasgowh3",
       scheduleDayOfWeek: "Monday", scheduleTime: "7:00 PM", scheduleFrequency: "Weekly",
       foundedYear: 1985,
-      description: "Founded on 26 August 1985 by Roger McIlroy, Glasgow Hash House Harriers (GH3) was the first Scottish hash to have a website. They run every Monday at 7 PM from pubs and locations in and around Glasgow. Notable hosted events include UK Nash Hash 99 and the Commonwealth Hash 2014.",
+      description: "Founded on 26 August 1985 by 'Big Mac', Glasgow Hash House Harriers (GH3) was the first Scottish hash to have a website. They run every Monday at 7 PM from pubs and locations in and around Glasgow. Notable hosted events include UK Nash Hash 99 and the Commonwealth Hash 2014.",
       latitude: 55.86, longitude: -4.25,
     },
     // HC batch (config-only Harrier Central) — Aberdeen + 3 Edinburgh-area kennels

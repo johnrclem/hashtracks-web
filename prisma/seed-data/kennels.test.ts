@@ -33,7 +33,7 @@ describe("KENNELS seed data — Ipoh H3 profile (#1478)", () => {
   it("ships the new optional profile fields", () => {
     expect(ipoh?.logoUrl).toBe("/kennel-logos/ipoh-h3.jpg");
     expect(ipoh?.contactEmail).toBe("ipohhhh@yahoo.com");
-    expect(ipoh?.founder).toBe("David R. 'Mad Dog' Denning");
+    expect(ipoh?.founder).toBe("Mad Dog");
     expect(ipoh?.parentKennelCode).toBe("motherh3");
   });
 

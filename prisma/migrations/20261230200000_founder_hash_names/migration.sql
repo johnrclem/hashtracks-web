@@ -133,6 +133,8 @@ UPDATE "Kennel" SET "description" = 'Enfield Hash was founded in May 1999 by "Lu
  WHERE "kennelCode" = 'eh3' AND md5("description") = '78a21d6508905ec35e47ac5bb34bc5a4';
 UPDATE "Kennel" SET "description" = 'Grenada Hash House Harriers, founded in 1985 by ''Rigor Mortis''. Every Saturday afternoon runners and walkers follow two trails at rotating locations around the Spice Isle (and Carriacou), then share Stag, Carib and local food. Dogs on a leash welcome; voluntary EC$3 hash cash.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'gh3-gd' AND md5("description") = '72cc0bf7f3431dcec490d914851db440';
+UPDATE "Kennel" SET "description" = 'Founded on 26 August 1985 by ''Big Mac'', Glasgow Hash House Harriers (GH3) was the first Scottish hash to have a website. They run every Monday at 7 PM from pubs and locations in and around Glasgow. Notable hosted events include UK Nash Hash 99 and the Commonwealth Hash 2014.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'glasgowh3' AND md5("description") = '4378f0a55f4f8267e8e62adc79371ed9';
 UPDATE "Kennel" SET "description" = 'Jamaica''s islandwide hash, based in Kingston — a drinking club with a running problem. Co-founded 13 Feb 1998 by ''Nutcase'' and ''Bags''. A family hash laying trails across central and eastern Jamaica, usually every other Sunday afternoon.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'jah3' AND md5("description") = 'eee8e5e1ea2cb5b9b5a0299208ed0198';
 UPDATE "Kennel" SET "scheduleNotes" = 'Weekly Monday runs through the hills and trails around Kota Kinabalu. Founded 22 June 1964.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
