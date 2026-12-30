@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (481)
+# Active Sources (476)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (215 sources)
+## United States (210 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -97,11 +97,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Colorado Springs, CO (1)
 - **Colorado Springs H3 Calendar** -> GOOGLE_CALENDAR -> pph4, kimchi-h3, dim-h3
 
-### Columbia, SC (8)
-- **Columbian H3 Static Schedule (1st Sunday)** -> STATIC_SCHEDULE -> colh3
-- **Columbian H3 Static Schedule (3rd Sunday)** -> STATIC_SCHEDULE -> colh3
-- **Columbian H3 Static Schedule (1st Sunday, Summer)** -> STATIC_SCHEDULE -> colh3
-- **Columbian H3 Static Schedule (3rd Sunday, Summer)** -> STATIC_SCHEDULE -> colh3
+### Columbia, SC (4)
 - **Secession H3 Static Schedule** -> STATIC_SCHEDULE -> sech3
 - **Palmetto H3 Static Schedule** -> STATIC_SCHEDULE -> palh3
 - **Palmetto H3 Static Schedule (4th Saturday)** -> STATIC_SCHEDULE -> palh3
@@ -143,9 +139,6 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Eugene, OR (1)
 - **Eugene H3 Calendar** -> GOOGLE_CALENDAR -> eh3-or
 
-### Fayetteville, NC (1)
-- **Carolina Trash H3 Meetup** -> MEETUP -> ctrh3
-
 ### Florida Keys (1)
 - **Key West H3 Google Calendar** -> GOOGLE_CALENDAR -> kwh3
 
@@ -162,6 +155,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 
 ### Fredericksburg, VA (1)
 - **FUH3 Static Schedule** -> STATIC_SCHEDULE -> fuh3
+
+### Gainesville, FL (1)
+- **GATR H3 WordPress Trail Posts** -> HTML_SCRAPER -> gatr-h3
 
 ### Greenville, SC (1)
 - **Upstate H3 Static Schedule** -> STATIC_SCHEDULE -> uh3
@@ -305,10 +301,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **OCHHH Google Calendar** -> GOOGLE_CALENDAR -> ochhh
 - **OC Hump Google Calendar** -> GOOGLE_CALENDAR -> ochump
 
-### Orlando, FL (4)
+### Orlando, FL (3)
 - **O2H3 Google Calendar** -> GOOGLE_CALENDAR -> o2h3
 - **OKissMe H3 Hareline** -> GOOGLE_SHEETS -> okissme-h3
-- **GATR H3 WordPress Trail Posts** -> HTML_SCRAPER -> gatr-h3
 - **BVD H3 (Melbourne, FL)** -> GOOGLE_CALENDAR -> bvd-h3
 
 ### Philadelphia, PA (6)

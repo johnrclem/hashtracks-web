@@ -1320,6 +1320,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/1343234319067769/",
       foundedYear: 1981,
       scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM", scheduleFrequency: "Weekly",
+      hashCash: "£2", // the club's newcomer page (#3653)
       // #3653: the club's founders page; parent: Half-Mind #1131. The old address was a former On Sec's.
       founder: "Willie Coupar (co-founders Alan Thomson, Susan Thomson, Sara Vye, Ken McGukin)",
       parentKennelCode: "surrey-h3",
@@ -2644,7 +2645,7 @@ export const KENNELS: KennelSeed[] = [
       description: "Weekly Wednesday runs in Brevard County (Mims to Malabar). 21+ only.",
     },
     {
-      kennelCode: "gatr-h3", shortName: "GATR H3", fullName: "Gainesville Area Thirsty Runners", region: "Orlando, FL",
+      kennelCode: "gatr-h3", shortName: "GATR H3", fullName: "Gainesville Area Thirsty Runners", region: "Gainesville, FL",
       scheduleNotes: "Usually the 2nd Saturday monthly, plus one or two extra trails. Start times vary.",
       foundedYear: 2004, facebookUrl: "https://www.facebook.com/gatrh3", logoUrl: "https://secure.gravatar.com/blavatar/1f45d3bbd84ab88a7db3fe82e911e3016a4670f22c7caf5767ebb4d182c31526?s=200", founder: "Doofus White Boy",
       website: "https://gatrh3.wordpress.com",
@@ -2703,8 +2704,8 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 2001, founder: "Tickle My Twinky (co-founder Turd Bird)", hashCash: "$6",
       facebookUrl: "https://www.facebook.com/SurvivorH3/",
       contactEmail: "mismanagement@survivorh3.com",
-      scheduleFrequency: "Monthly",
-      description: "Monthly trail runs in the Pensacola area. Hosts annual Red Dress Run.",
+      scheduleFrequency: "Irregular", // #4213: two runs listed for 2026
+      description: "Occasional trails in the Pensacola area. Hosts annual Red Dress Run.",
     },
     {
       kennelCode: "ech3-fl", shortName: "ECH3", fullName: "Emerald Coast Hash House Harriers", region: "Florida Panhandle",
@@ -2941,30 +2942,17 @@ export const KENNELS: KennelSeed[] = [
     // --- Columbia ---
     {
       kennelCode: "colh3", shortName: "ColH3", fullName: "Columbian Hash House Harriers", region: "Columbia, SC",
-      scheduleDayOfWeek: "Sunday",
-      scheduleFrequency: "Biweekly", scheduleNotes: "1st & 3rd Sundays, 3:00 PM winter / 5:00 PM summer.",
+      // #3584: Half-Mind #415, 21 Sep 2026: "No set day or time". Listing-only in prod, so no schedule rules.
+      scheduleFrequency: "Irregular", scheduleNotes: "No set day or time; at least one trail a quarter. Check the Facebook group.",
       facebookUrl: "https://www.facebook.com/groups/columbianh3/",
-      hashCash: "$6", foundedYear: 1986,
-      // #1723: 1st & 3rd Sunday year-round, but 3 PM winter / 5 PM summer. Disjoint
-      // BYMONTH keeps the four rrules distinct so each carries its own startTime
-      // (the naive same-rrule encoding collides on @@unique([kennelId,rrule,source])).
-      // These rrules match the four seasonal STATIC_SCHEDULE source configs exactly, so
-      // backfill Pass-3 absorbs the Pass-1 rows cleanly — no duplicate projection
-      // (mirrors Budapest #2096 line ~5305). The STATIC sources generate the actual
-      // events at the correct seasonal time; these rules drive projection + display.
-      scheduleRules: [
-        { rrule: "FREQ=MONTHLY;BYDAY=1SU;BYMONTH=4,5,6,7,8,9", startTime: "17:00", label: "Summer (Apr–Sep)", validFrom: "04-01", validUntil: "09-30", displayOrder: 0 },
-        { rrule: "FREQ=MONTHLY;BYDAY=3SU;BYMONTH=4,5,6,7,8,9", startTime: "17:00", label: "Summer (Apr–Sep)", validFrom: "04-01", validUntil: "09-30", displayOrder: 1 },
-        { rrule: "FREQ=MONTHLY;BYDAY=1SU;BYMONTH=1,2,3,10,11,12", startTime: "15:00", label: "Winter (Oct–Mar)", validFrom: "10-01", validUntil: "03-31", displayOrder: 2 },
-        { rrule: "FREQ=MONTHLY;BYDAY=3SU;BYMONTH=1,2,3,10,11,12", startTime: "15:00", label: "Winter (Oct–Mar)", validFrom: "10-01", validUntil: "03-31", displayOrder: 3 },
-      ],
+      hashCash: "$5", foundedYear: 1986, // cash: Half-Mind #415
       // #3585: the kennel's Google site and pedigree document; parent: Half-Mind #415.
       website: "https://sites.google.com/site/columbianhhh/",
       logoUrl: "/kennel-logos/colh3.jpg", // #3585: Half-Mind #415
       contactEmail: "ch3hashflash@gmail.com",
       founder: "Hash Harlot & Slippery Seaman",
       parentKennelCode: "samurai-h3",
-      description: "Oldest kennel in South Carolina (1986). 1st & 3rd Sunday runs in Columbia. Under-21s need to bring a parent or legal guardian.",
+      description: "Oldest kennel in South Carolina (1986). Under-21s need to bring a parent or legal guardian.",
     },
     {
       kennelCode: "sech3", shortName: "SecH3", fullName: "Secession Hash House Harriers", region: "Columbia, SC",
@@ -3977,11 +3965,10 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/NurembergHashHouseHarriers", // homepage
       // foundedYear omitted — not stated anywhere on the site.
       scheduleDayOfWeek: "Saturday",
-      scheduleTime: "2:00 PM", // run-info detail blocks (13:00–14:00; 14:00 most common)
+      scheduleTime: "1:00 PM", // run-info detail blocks (12:30–14:00; 13:00 most common, #3030)
       scheduleFrequency: "Monthly",
-      scheduleNotes: "Roughly monthly on Saturdays, roving across Franconia (Nürnberg, Bamberg, Bayreuth, Würzburg, Regensburg …).",
-      // 2nd Saturday most months (13 of 17 runs; backtest 83%).
-      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=2SA", startTime: "14:00", confidence: "MEDIUM" }],
+      scheduleNotes: "Roughly monthly, on varying Saturdays; starts between 12:30 and 2:00 PM. Roves across Franconia (Nürnberg, Bamberg, Bayreuth, Würzburg, Regensburg …).",
+      scheduleRules: [{ rrule: "CADENCE=MONTHLY;BYDAY=SA", startTime: "13:00", confidence: "LOW" }],
       hashCash: "€5", // run-info: "Bring €5 and a vessel"
       dogFriendly: true, // run-info: "The trail is dog friendly"
       walkersWelcome: true, // run-info: walkers' trail + runners' trail
@@ -4336,9 +4323,9 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "/kennel-logos/bmph3.jpg",
       facebookUrl: "https://www.facebook.com/groups/BMPH3",
       contactEmail: "bmph3.onon@gmail.com",
-      scheduleDayOfWeek: "Friday", scheduleFrequency: "Weekly",
-      // Travel-prediction fix: independent history is ~weekly Friday (was scheduleDayOfWeek "Sunday").
-      scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=FR" }],
+      scheduleDayOfWeek: "Sunday", scheduleTime: "3:00 PM", scheduleFrequency: "Weekly",
+      // #3176: the trails are on Sundays; the calendar's Fridays are "Friday Night Drinks".
+      scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SU" }],
       scheduleNotes: "14:00 winter / 15:00 summer",
       foundedYear: 1980,
       description: "Brussels' weekly Sunday hash. Meets year-round at 14:00 (winter) or 15:00 (summer) for pre-laid trails in and around Brussels.",
@@ -4553,7 +4540,13 @@ export const KENNELS: KennelSeed[] = [
       website: "https://ah3.nl",
       facebookUrl: "https://www.facebook.com/groups/AmsterdamH3",
       logoUrl: "https://ah3.nl/wp-content/uploads/2022/03/cropped-Amsterdam-original-192x192.png",
-      scheduleDayOfWeek: "Sunday", scheduleTime: "2:45 PM", scheduleFrequency: "Weekly",
+      // ah3.nl/nextrun: "every first and third weekend of the Month, on the Saturday- or Sunday afternoon" (#3209).
+      scheduleTime: "3:00 PM", scheduleFrequency: "Twice monthly",
+      scheduleNotes: "First and third weekend of the month, on Saturday or Sunday afternoon.",
+      scheduleRules: [
+        { rrule: "CADENCE=BIWEEKLY;BYDAY=SA", startTime: "15:00", confidence: "LOW", displayOrder: 0 },
+        { rrule: "CADENCE=BIWEEKLY;BYDAY=SU", startTime: "15:00", confidence: "LOW", displayOrder: 1 },
+      ],
       hashCash: "€7.50",
       description: "Amsterdam's hash, running on the first and third weekend of each month (Saturday or Sunday afternoon, usually 15:00). Trails through parks, streets, and hidden gems, 6-10 km. Annual Canal Hash on boats through UNESCO canals.",
       latitude: 52.37, longitude: 4.90,
@@ -4837,13 +4830,14 @@ export const KENNELS: KennelSeed[] = [
       founder: "Kraft Dinner", // Half-Mind #1232; parent Intreadable Walking Hash is not in HashTracks
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Summer only (approx May-Oct)",
-      foundedYear: 1993,
-      description: "Edmonton's bicycle hash. Tuesday evenings in summer.",
+      foundedYear: 1999, // Half-Mind #1232 (#3417)
+      description: "Edmonton's bicycle hash. Tuesday evenings in summer. Started in 1999, after an earlier Edmonton Bicycle H3 that ran from 1993 to about 1997.",
       latitude: 53.55, longitude: -113.49,
     },
     {
       kennelCode: "snash-eh3", shortName: "SNASH", fullName: "Edmonton Snowshoe & Fat Bike Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       website: "https://www.eh3.org/snash/",
+      facebookUrl: "https://www.facebook.com/groups/2417491059", // the "EH3 Bash and Snash Group" (#3426)
       // eh3.org/hashes: first snowshoe hash Tue 13 Nov 2012, founded by "Pitstop", no fee (#3426).
       foundedYear: 2012, founder: "Pitstop", hashCash: "Free", parentKennelCode: "eh3-ab",
       logoUrl: "https://www.eh3.org/wp-content/uploads/2017/06/Edmonton-SNASH.jpg",
@@ -5677,7 +5671,8 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/ladiesofthehongkonghashhouseharriers/",
       hashCash: "Visitors HK$50 (men) / HK$40 (women)",
       foundedYear: 1971,
-      scheduleDayOfWeek: "Tuesday", scheduleTime: "6:45 PM", scheduleFrequency: "Weekly",
+      scheduleDayOfWeek: "Tuesday", scheduleTime: "7:00 PM", scheduleFrequency: "Weekly",
+      scheduleNotes: "Walkers start at 6:45 PM.", // #3321
       description: "Hong Kong's ladies hash, open to adults (ladies and men), runners and walkers. Weekly Tuesday evening runs of about an hour, with a published hareline showing dates, hares, locations, and on-on venues.",
       latitude: 22.2800, longitude: 114.1600,
     },
@@ -6825,8 +6820,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "Monthly Saturday-afternoon trail (~3:00 PM) through Rio de Janeiro, often starting from a metro station (Leblon / São Conrado / Copacabana). See the Rio Full Moon H3 sibling for the full-moon runs.",
       hashCash: "R$30", // HC price 30; currency inferred BRL
-      // foundedYear intentionally omitted — unverifiable (HC-only; deep run # but no primary founding source).
-      description: "The Rio de Janeiro Hash House Harriers — 'a drinking club with a running problem.' Monthly Saturday-afternoon trails around Rio, frequently starting from a metro station, with beer stops along the way.",
+      foundedYear: 2000, // Half-Mind #35: first run 1993, dormant from 1995, re-founded 2000 (#3058)
+      description: "The Rio de Janeiro Hash House Harriers — 'a drinking club with a running problem.' Monthly Saturday-afternoon trails around Rio, frequently starting from a metro station, with beer stops along the way. First run in 1993, and re-founded in 2000 after a five-year break.",
       latitude: -22.9068, longitude: -43.1729,
     },
     // ===== MEXICO =====

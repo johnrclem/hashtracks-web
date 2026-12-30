@@ -290,7 +290,7 @@ logbook + kennel directory.
 - `infra/browser-render/` — NAS-hosted Playwright rendering service (Dockerfile + server.js). Part of proxy-relay Docker Compose stack.
 - `docs/residential-proxy-spec.md` — Architecture and deployment guide for residential proxy
 
-## Active Sources (155)
+## Active Sources (152)
 
 ### NYC / NJ / Philly (8 sources)
 - **hashnyc.com** → ICAL_FEED → 12 NYC-area kennels (moved off HTML_SCRAPER after the 2026 site relaunch — see `docs/hashnyc-ical-cutover.md`)
@@ -435,11 +435,9 @@ logbook + kennel directory.
 - **W3H3 GA Static Schedule** → STATIC_SCHEDULE → W3H3-GA
 - **R2H3 Static Schedule** → STATIC_SCHEDULE → R2H3
 
-### South Carolina (9 sources)
+### South Carolina (7 sources)
 - **Charleston Heretics Meetup** → MEETUP → CHH3
 - **Charleston H3 Static Schedule** → STATIC_SCHEDULE → CH3-SC
-- **Columbian H3 Static Schedule (1st Sunday)** → STATIC_SCHEDULE → ColH3
-- **Columbian H3 Static Schedule (3rd Sunday)** → STATIC_SCHEDULE → ColH3
 - **Secession H3 Static Schedule** → STATIC_SCHEDULE → SecH3
 - **Palmetto H3 Static Schedule** → STATIC_SCHEDULE → PalH3
 - **Upstate H3 Static Schedule** → STATIC_SCHEDULE → UH3
@@ -488,13 +486,12 @@ logbook + kennel directory.
 - **Tidewater H3 Website Calendar** → HTML_SCRAPER → TWH3 + 5 sub-kennels (T3H3-VA, HOBOH3, VBFMH3, MoSH3, TKDH3) via th3.org/calendar JSON feed (Hampton Roads; moved from tidewaterh3.org; STATIC_SCHEDULE retired #2416)
 - **Seven Hills H3 Static Schedule** → STATIC_SCHEDULE → 7H4 (Lynchburg)
 
-### North Carolina (6 sources)
+### North Carolina (5 sources)
 - **SWH3 Google Calendar** → GOOGLE_CALENDAR → SWH3 (Raleigh)
 - **Carolina Larrikins Google Calendar** → GOOGLE_CALENDAR → Larrikins (Raleigh)
 - **Charlotte H3 Meetup** → MEETUP → CH3 (Charlotte)
 - **Asheville H3 Meetup** → MEETUP → AVLH3 (Asheville)
 - **Cape Fear H3 Website** → HTML_SCRAPER → CFH3 (Wilmington, NC)
-- **Carolina Trash H3 Meetup** → MEETUP → CTrH3 (Fayetteville)
 
 ### New England (5 sources)
 - **Von Tramp H3 Meetup** → MEETUP → VTH3 (Vermont)
