@@ -1,5 +1,5 @@
 ---
-description: Active data sources catalog — 483 sources across 55 countries
+description: Active data sources catalog — 480 sources across 55 countries
 globs:
   - src/adapters/**
   - prisma/seed.ts
@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (484)
+# Active Sources (481)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (217 sources)
+## United States (215 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -66,10 +66,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Capital District, NY (1)
 - **Halve Mein Website** -> HTML_SCRAPER -> halvemein
 
-### Charleston, SC (4)
+### Charleston, SC (3)
 - **Charleston Heretics Meetup** -> MEETUP -> chh3
 - **Charleston H3 Static Schedule** -> STATIC_SCHEDULE -> ch3-sc
-- **BUDH3 Static Schedule** -> STATIC_SCHEDULE -> budh3
 - **Charleston Heretics Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> chh3
 
 ### Charlotte, NC (1)
@@ -107,9 +106,6 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Palmetto H3 Static Schedule** -> STATIC_SCHEDULE -> palh3
 - **Palmetto H3 Static Schedule (4th Saturday)** -> STATIC_SCHEDULE -> palh3
 - **Sumter Hasher Trail Info Calendar** -> GOOGLE_CALENDAR -> palh3
-
-### Columbus, GA (1)
-- **CVH3 Static Schedule** -> STATIC_SCHEDULE -> cvh3
 
 ### Columbus, OH (1)
 - **Renegade H3 Website** -> HTML_SCRAPER -> renh3
@@ -624,9 +620,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Guam (1)
 - **Agana H3 Static Schedule** -> STATIC_SCHEDULE -> ah3-gu
 
-## Hong Kong (14 sources)
+## Hong Kong (13 sources)
 
-### Hong Kong (14)
+### Hong Kong (13)
 - **HK H3 Homepage** -> HTML_SCRAPER -> hkh3
 - **HK H3 Static Schedule** -> STATIC_SCHEDULE -> hkh3
 - **N2TH3 WordPress Blog** -> HTML_SCRAPER -> n2th3
@@ -638,7 +634,6 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Ladies H4 Hareline** -> HTML_SCRAPER -> lh4-hk
 - **Kowloon H3 Hareline Sheet** -> GOOGLE_SHEETS -> kowloon-h3
 - **HKFH3 Static Schedule** -> STATIC_SCHEDULE -> hkfh3
-- **Free China H3 Static Schedule** -> STATIC_SCHEDULE -> fch3-hk
 - **Hebe H3 Static Schedule** -> STATIC_SCHEDULE -> hebe-h3
 - **HK H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> hkh3
 
