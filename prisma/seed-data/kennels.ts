@@ -5327,6 +5327,20 @@ export const KENNELS: KennelSeed[] = [
       description: "Canberra's senior hash kennel, meeting in and around the national capital and the Australian Capital Territory. Mixed kennel with weekly Monday evening runs.",
       latitude: -35.2809, longitude: 149.1300,
     },
+    // #3299: Canberra's Sunday morning bike hash. Its own site and Google Calendar; its rides also
+    // appear as "Bike hash" on Capital H3's calendar. Half-Mind gives 2nd/4th/5th Sundays but the
+    // site's Dec 20, 2026 ride was a 3rd Sunday, so no schedule rule until the calendar settles it.
+    {
+      kennelCode: "canberra-bike-hash", shortName: "Canberra Bike Hash", fullName: "Canberra Sunday Bike Hash",
+      region: "Australian Capital Territory", country: "Australia",
+      website: "https://www.canberrabikehash.com",
+      // contactEmail = the Google Calendar owner inbox (source-derivable), as for Pedal Files.
+      contactEmail: "csbikehash@gmail.com",
+      scheduleDayOfWeek: "Sunday", scheduleTime: "10:30 AM",
+      scheduleNotes: "Sunday mornings at 10:30; ride dates are on the club's calendar.",
+      description: "Canberra's Sunday morning bike hash, a mixed club that rides trail on bikes rather than running it.",
+      latitude: -35.2809, longitude: 149.1300,
+    },
     // ─── Australia Phase 1b: Sydney + Adelaide + Gold Coast ───
     {
       kennelCode: "sh3-au", shortName: "Sydney H3", fullName: "Sydney Hash House Harriers (Posh Hash)",
