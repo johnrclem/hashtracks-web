@@ -36,7 +36,7 @@ WHERE id = 'cmmgfh1v40050unm9lh14zxyf' AND type = 'GOOGLE_CALENDAR'::"SourceType
 -- 2.
 UPDATE "Source"
 SET config = config || jsonb_build_object('skipPatterns', jsonb_build_array(
-      '^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress TYT''?S)$')),
+      '^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress .*TYT[''’]?S)$')),
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmmqb687f0025uom9kdh0s97f' AND type = 'GOOGLE_CALENDAR'::"SourceType"
   AND NOT (COALESCE(config, '{}'::jsonb) ? 'skipPatterns');
@@ -63,7 +63,7 @@ WHERE k.id = e."kennelId"
       OR e.title ~* '^(?:King Mango Strut|Movie|Fantasy Fest|Conch Republic Days|Hemingway Days)$'
       OR e.title ~* '^(?:Brunch at|Reef Relief)\M'))
     OR (k."kennelCode" = 'c2h3'
-      AND e.title ~* '^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress TYT''?S)$')
+      AND e.title ~* '^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress .*TYT[''’]?S)$')
   )
   AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)
   AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" ka WHERE ka."eventId" = e.id)

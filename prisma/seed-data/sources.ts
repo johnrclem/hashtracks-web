@@ -1841,9 +1841,9 @@ export const SOURCES = [
         // without this the generic description fallback surfaced that prose as
         // the title.
         summaryIsCanonicalTitle: true,
-        // #3361: social entries with no run number or hare, not trails.
+        // #3361: social entries with no run number or hare, not trails. The last is "Teal dress 👗 TYT’S".
         skipPatterns: [
-          String.raw`^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress TYT'?S)$`,
+          String.raw`^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress .*TYT['’]?S)$`,
         ],
       },
       kennelCodes: ["c2h3", "balh3", "cbh3-cc"],
