@@ -108,6 +108,27 @@ UPDATE "Kennel" SET "logoUrl" = '/kennel-logos/fwh3.png', "updatedAt" = NOW() AT
  WHERE "kennelCode" = 'fwh3' AND "logoUrl" IS NULL;
 UPDATE "Kennel" SET "description" = 'Frankfurt''s full moon pub crawl hash, started in August 1999 and reloaded in January 2014. Meets on or near each full moon, year-round.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'ffmh3' AND "description" = 'Frankfurt''s full moon pub crawl hash, started in August 1999 and reloaded in January 2014. Meets the Friday closest to each full moon, year-round.';
+-- Founding years, parent kennels and shared Facebook pages (owner approved the suggestions).
+UPDATE "Kennel" SET "foundedYear" = 1989, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'fch3' AND "foundedYear" IS NULL;
+UPDATE "Kennel" SET "foundedYear" = 2005, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'hah3-sd' AND "foundedYear" IS NULL;
+UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/sdhashers', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'hah3-sd' AND "facebookUrl" IS NULL;
+UPDATE "Kennel" SET "parentKennelCode" = 'dh3-tx', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'duhhh' AND "parentKennelCode" IS NULL;
+UPDATE "Kennel" SET "parentKennelCode" = 'dch3', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'eh3-or' AND "parentKennelCode" IS NULL;
+UPDATE "Kennel" SET "parentKennelCode" = 'ochhh', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'indyh3' AND "parentKennelCode" IS NULL;
+UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/PorMeH3/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'knightvillian' AND "facebookUrl" IS NULL;
+UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/PorMeH3/', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'pormeh3' AND "facebookUrl" IS NULL;
+UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/PhoenixHHH.ORG', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'hump-d' AND "facebookUrl" IS NULL;
+UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/PhoenixHHH.ORG', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE "kennelCode" = 'ph3-phx' AND "facebookUrl" IS NULL;
 
 -- Travel Mode rules that follow from the schedule fixes, as the seed backfill derives them.
 INSERT INTO "ScheduleRule" (id, "kennelId", rrule, "startTime", "anchorDate", confidence, source, "sourceReference", "lastValidatedAt", "isActive", notes, label, "displayOrder", "createdAt", "updatedAt")

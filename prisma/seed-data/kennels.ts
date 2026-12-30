@@ -889,6 +889,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "fch3", shortName: "Fog City H3", fullName: "Fog City Hash House Harriers", region: "San Francisco, CA",
+      foundedYear: 1989,
       // fogcityh3.com is unregistered (#3756). Facebook and parent: Half-Mind #665.
       facebookUrl: "https://www.facebook.com/groups/328843553833509/",
       parentKennelCode: "sfh3",
@@ -1088,6 +1089,8 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "hah3-sd", shortName: "HAH3", fullName: "Half-Assed Hash House Harriers", region: "San Diego, CA",
+      foundedYear: 2005,
+      facebookUrl: "https://www.facebook.com/groups/sdhashers",
       hashCash: "$5 (virgins free)",
       website: "https://sdh3.com/hah3/",
       logoUrl: "https://sdh3.com/hah3/images/hah_logo.jpg",
@@ -2279,6 +2282,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "duhhh", shortName: "DUHHH", fullName: "Dallas Urban Hash House Harriers", region: "Dallas-Fort Worth, TX",
+      parentKennelCode: "dh3-tx",
       logoUrl: "/kennel-logos/duhhh.png",
       facebookUrl: "https://www.facebook.com/groups/1645429635716687", founder: "71-1 (co-founder Sucks 4 U)",
       website: "http://www.dfwhhh.org",
@@ -3126,6 +3130,7 @@ export const KENNELS: KennelSeed[] = [
     // --- Eugene ---
     {
       kennelCode: "eh3-or", shortName: "Eugene H3", fullName: "Eugene Hash House Harriers",
+      parentKennelCode: "dch3",
       region: "Eugene, OR",
       foundedYear: 1990, founder: "Questionable Gender (co-founder Hugh Mungus)",
       website: "https://sites.google.com/site/eugenehasher/",
@@ -3508,6 +3513,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "hump-d", shortName: "Hump D", fullName: "Hump D Hash House Harriers", region: "Phoenix, AZ",
+      facebookUrl: "https://www.facebook.com/PhoenixHHH.ORG",
       founder: "Ima Luuuger (co-founders Heiferfearzen, Allofher Fist)",
       parentKennelCode: "ph3-phx",
       website: "https://www.phoenixhhh.org",
@@ -3559,6 +3565,7 @@ export const KENNELS: KennelSeed[] = [
     // umbrella kennel, which is also both Phoenix sources' default (#3103).
     {
       kennelCode: "ph3-phx", shortName: "Phoenix H3", slug: "phoenix-h3", fullName: "Phoenix Hash House Harriers", region: "Phoenix, AZ",
+      facebookUrl: "https://www.facebook.com/PhoenixHHH.ORG",
       website: "https://www.phoenixhhh.org",
       foundedYear: 1988,
       founder: "Wrong Way and Lazarus Arnold",
@@ -4961,6 +4968,7 @@ export const KENNELS: KennelSeed[] = [
     // ── Maine: Portland ──
     {
       kennelCode: "pormeh3", shortName: "PorMEH3", fullName: "Portland Maine Hash House Harriers",
+      facebookUrl: "https://www.facebook.com/groups/PorMeH3/",
       region: "Portland, ME",
       // scheduleTime "5:30 PM" is the modal regular-hash DTSTART (special-event
       // times vary). hashCash "$5" is the base value across event DESCRIPTIONs
@@ -4977,6 +4985,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "knightvillian", shortName: "Knightvillian", fullName: "Knightvillian Hash House Harriers",
+      facebookUrl: "https://www.facebook.com/groups/PorMeH3/",
       logoUrl: "/kennel-logos/knightvillian.jpg",
       region: "Portland, ME",
       foundedYear: 2016, founder: "Mouth Finger Dick", parentKennelCode: "pormeh3", hashCash: "$5",
@@ -5006,6 +5015,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "indyh3", shortName: "IndyScent H3", fullName: "IndyScent Hash House Harriers",
+      parentKennelCode: "ochhh",
       region: "Indianapolis, IN",
       hashCash: "$6", contactEmail: "mom@indyhhh.com", founder: "Trojan Whore",
       website: "https://indyhhh.com",
