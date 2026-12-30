@@ -1967,6 +1967,33 @@ export const SOURCES = [
       },
       kennelCodes: ["bh3"],
     },
+    {
+      // #3231: the kennel's own events page. Its runs after Jan 2026 are only here; the
+      // calendar holds blank repeating entries on those dates.
+      name: "Buffalo H3 Squarespace Events",
+      // The site root: event links are built from it. The page is `collectionPath`.
+      url: "https://www.hashinthebuff.com",
+      type: "HTML_SCRAPER" as const,
+      // Above the calendar's 7, so a posted run's title and venue replace a blank entry's.
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      // The page keeps every run since 2017.
+      scrapeDays: 3650,
+      // No upcomingOnly: the month walk reads every past run, and with it reconcile
+      // could not cancel the past runs whose title says CANCELLED.
+      config: {
+        kennelTag: "bh3",
+        collectionPath: "/new-events",
+        readBodyLines: true,
+        minRunNumber: 100,
+        // Flour City's own events, and a committee meeting.
+        silentlySkipPatterns: [
+          { pattern: String.raw`^FCH3\b`, field: "title" },
+          { pattern: "^Mismanagement Meeting", field: "title" },
+        ],
+      },
+      kennelCodes: ["bh3"],
+    },
     // --- Hudson Valley (Meetup) ---
     {
       name: "Hudson Valley H3 Meetup",

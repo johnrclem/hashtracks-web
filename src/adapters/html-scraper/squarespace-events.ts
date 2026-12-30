@@ -17,6 +17,8 @@ import {
 } from "../utils";
 import { formatYmdInTimezone, isValidTimezone, localDateTimeInZone } from "@/lib/timezone";
 import { withConcurrency } from "@/lib/travel/url";
+import { flagCalledOff } from "../cancelled-run";
+import { extractCostFromDescription } from "../google-calendar/adapter";
 import { extractHares } from "../hare-extraction";
 
 /**
@@ -71,6 +73,14 @@ export interface SquarespaceEventsConfig {
    * timezone string is missing or malformed.
    */
   timezone?: string;
+  /**
+   * Keep the body's paragraphs as lines, and read a "Hash Cash:" line into `cost`.
+   * Without it the body is one line, so a "Hares:" label below the first paragraph
+   * is missed. Opt-in: it changes the description, which re-merges every stored row.
+   */
+  readBodyLines?: boolean;
+  /** Ignore smaller numbers in titles: "6 Months of Hashing #2" is part of a series, not run 2. */
+  minRunNumber?: number;
 }
 
 export interface SquarespaceLocation {
@@ -279,6 +289,21 @@ function resolveEndDateOrTime(
 }
 
 /**
+ * The event body as text: one line, or one line per paragraph. `decodeEntities` after
+ * `stripHtmlTags` covers double-encoded entities, which cheerio decodes only once.
+ */
+function readBody(body: string, keepLines?: boolean): string {
+  const text = decodeEntities(stripHtmlTags(body, keepLines ? "\n" : " "));
+  return keepLines ? text.replaceAll(/\n{2,}/g, "\n") : text;
+}
+
+/** The body's "Hash Cash:" value. A lone "$" (the amount was never typed) is no cost. */
+function readCost(description: string): string | undefined {
+  const cost = extractCostFromDescription(description);
+  return cost && /[a-z0-9]/i.test(cost) ? cost : undefined;
+}
+
+/**
  * Convert one Squarespace event row into RawEventData. Returns null when
  * `startDate` is missing or unparseable — date is the minimum viable field
  * for downstream dedup.
@@ -313,12 +338,8 @@ export function parseSquarespaceEvent(
 
   const title = event.title?.trim() || undefined;
   const loc = event.location ?? {};
-  // `decodeEntities` after `stripHtmlTags` is the documented convention
-  // (`feedback_use_decode_entities`). Cheerio's `.text()` decodes most
-  // entities natively, but defense-in-depth covers numeric (`&#039;`) and
-  // less-common named entities that may slip through.
   const description = event.body
-    ? decodeEntities(stripHtmlTags(event.body))
+    ? readBody(event.body, config.readBodyLines)
     : undefined;
 
   // Coord extraction with default-pin detection. See SquarespaceLocation
@@ -338,12 +359,13 @@ export function parseSquarespaceEvent(
   // locationName instead of rendering "venue TBD". Computed once and reused
   // for both fields so they can't diverge.
   const street = composeLocationStreet(loc);
+  const runNumber = extractHashRunNumber(title);
 
-  return {
+  return flagCalledOff({
     date,
     endDate,
     kennelTags: [config.kennelTag],
-    runNumber: extractHashRunNumber(title),
+    runNumber: runNumber && runNumber < (config.minRunNumber ?? 0) ? undefined : runNumber,
     title,
     description: description || undefined,
     // #3340: SacH3 names the hare only in the body ("Shitmare is your hare.").
@@ -354,9 +376,10 @@ export function parseSquarespaceEvent(
     longitude,
     startTime: start.time,
     endTime,
+    ...(config.readBodyLines && description ? { cost: readCost(description) } : {}),
     sourceUrl: resolveEventUrl(baseUrl, event.fullUrl),
     ...(defaultPinRejected ? { dropCachedCoords: true } : {}),
-  };
+  });
 }
 
 /** Discriminated result of a single Squarespace page fetch. */
