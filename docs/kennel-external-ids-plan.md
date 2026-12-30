@@ -295,3 +295,50 @@ If any kennel shows a pattern, decide questions 1 and 2 then:
 - or a per-kennel exception to Hash Rego's trust.
 
 Otherwise close both questions.
+
+#### Results (2026-12-23)
+
+**Method:** read-only queries on prod, the public Hash Rego pages and API, and pin positions compared with a local copy of prod from 2026-12-08. Covers events dated 2026-11-25 or later for the 58 Hash Rego kennels (PR C shipped; PR B was skipped, so trust is still 8).
+
+**The evidence is thin:** 61 events are backed by Hash Rego (41 upcoming). Only 16 are shared with another source, and EWH3's trust-9 website owns 4 of those.
+
+| Check | Result |
+|---|---|
+| 1. Corrections ignored | **1:** lbh3 01-03 location. Start time 0, hares 0 |
+| 2. Weaker titles | **1 mild** (jhav-h3, kennel slug + year). **2 doubled years** (bfm 2027-03-13 "… 2027 2027", flour-city 2027-01-16 "FCH3 2027 FCH3 AGM 2027"). No "(Day N)" title hides a real name (12 such titles, none with another source) |
+| 3. Date moves | **0** on a shared event. **1 split pair** (bh4) and 1 borderline (summit), counted under 5 |
+| 4. Pins | **1 moved to the wrong place** (lbh3 01-03, about 22 km). 11 of 55 have a location but no pin |
+| 5. Duplicates | **1:** bh4 Green Dress Run. 1 borderline: summit |
+| 6. Health | 30 of 30 scrapes succeeded, 0 held, no `budget_exhausted`, no alerts. 4 events cancelled, **1 of them wrongly** |
+| 7. Held accounts | **Keep both held** |
+
+**Examples**
+- **lbh3 2027-01-03** (`cmpn0if0f01u504jrs3lckc8g`): the pin was on Willow Station, Long Beach, on 12-08. Hash Rego's address now comes from the registration page's payment instructions, not its "Start Location Details" block, and the pin is in Whittier. The LBH3 calendar added the correct station address on 12-15, but it is trust 7.
+- **lbh3 2027-02-13** (`cmwwe9x5s003m08l40fk6dbpp`): the same address is shown as the venue, while the page says "Start Location TBA".
+- **bh4** (check 5): Hash Rego "BigHumpH3 Green Dress Run 2027" on 03-19 (a weekend listing with no end date) and the Big Hump hareline's "Green Dress Run 2027" on 03-20, same hotel.
+- **summit** (check 5, borderline): the Interhash weekend card on 2027-02-26 (to 02-28) and the spreadsheet's Summit #2473 on 02-27.
+- **bfm 2027-03-13** (not counted under 1, because the calendar has not changed): the Hash Rego page is now gone (404), but its 15:49 start and doubled-year title stay. The BFM calendar says 15:00 and can't take the event back.
+- **rch3 2027-02-06:** "Yodeler Lodge patio" replaced Meetup's resort name and street address, and there is no pin.
+- **sdh3 2026-12-05:** Hash Rego's 18:00 and "Marina Village Sunset Room" beat the hareline's older 18:30 and "1936 Olivia Way". Not a later correction.
+- **Odd start times** from Hash Rego: 15:49 (bfm), 15:17 (bh4), 20:53 (ewh3, where the trust-9 website's 18:45 wins) and 16:04 (tbh3-fl). They look like form defaults, but that is not verified.
+
+**Health detail**
+- **False cancel: bh4 "Bungle In The Jungle", 2027-07-30** (`cmwwe9yey004708l4rq0p38hk`). The event is still live on Hash Rego and in the account's API list. The adapter calls the per-account API only for accounts missing from the global index. On 12-19 BigHumpH3 appeared in the index with its Green Dress Run only, so the July event dropped out of the scrape and reconcile cancelled it.
+  - Any account listed in the index with only some of its events is exposed. EWH3's 12-24 trail is also missing from the index today; other sources keep it.
+- The other 3 cancellations are correct: twh3 Gold Dress (page removed), ctrh3 Gispert (moved from 02-14 to 02-07) and clh3-sd Day 4 (the campout now ends 07-11).
+- Total scrape time was 13–38 s, with no upward trend. The fetch time (12–37 s, was 14–19 s before PR C) includes detail pages, which the 45 s budget does not cover.
+
+**Held accounts**
+- **mh3-mn:** unchanged. The calendar has "No Wimps!" on 01-15 (last changed in July, running to 01-17) and Hash Rego has 01-16. Adding the account would still make a second card.
+- **soh4:** the Holiday Party is a separate event (01-16, 19:00–22:00) from Trail #879 (14:09). The 11-23 dry merge showed it replacing the trail; that merge was not re-run.
+
+**Recommendation**
+- **Question 1 (correction rule): close.** The one lost correction comes from a parser bug.
+- **Question 2 (per-kennel exception): close.** No kennel shows a pattern that needs one.
+- Revisit if a kennel's later correction is lost for a reason other than a parser bug.
+
+**Follow-ups outside these two questions**
+1. **lbh3 address (urgent).** #3938 / PR #3989 should fix 01-03. From reading the diff (not run), 02-13 is not covered: an address found loose in the description is still used when the start block is a placeholder. Stored values also need a data fix, because an omitted field keeps the old value.
+2. **Index-listed accounts:** fetch the per-account API for them too, within the time budget, and restore the bh4 event.
+3. **Delisted Hash Rego events** that another source backs keep Hash Rego's values (bfm 03-13).
+4. Related open issues: #3938, #3804 (the Foothill calendar's August event never reached HashTracks), #3630, #3604 (SAH3 not scraped).
