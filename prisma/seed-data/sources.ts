@@ -7344,14 +7344,14 @@ export const SOURCES = [
       config: {
         kennelTag: "kuching-h3",
         // #1535: malaysiahash.com Sarawak listing — Tuesdays evening, first
-        // run 21 May 1963, founded by Harry Howell. gthhh.com (2011) and
+        // run 21 May 1963. gthhh.com (2011) and
         // gotothehash.net (2020) both confirm Tuesday. The earlier SA/17:00
         // config was a placeholder cut-and-paste from neighboring sources.
         rrule: "FREQ=WEEKLY;BYDAY=TU",
         startTime: "17:30",
         defaultTitle: "Kuching H3 Weekly Run",
         defaultLocation: "Kuching, Sarawak, Malaysia",
-        defaultDescription: "Weekly Tuesday evening trail (men's chapter). Founded 21 May 1963 by Harry Howell — one of Malaysia's oldest hash kennels. Check the kennel's Facebook page for trail details.",
+        defaultDescription: "Weekly Tuesday evening trail (men's chapter). Founded 21 May 1963 by God Knows — one of Malaysia's oldest hash kennels. Check the kennel's Facebook page for trail details.",
       },
       kennelCodes: ["kuching-h3"],
     },
@@ -7365,14 +7365,13 @@ export const SOURCES = [
       config: {
         kennelTag: "kk-h3",
         // #1537: malaysiahash.com Sabah listing — Mondays @ 4:30pm, first
-        // run 22 Jun 1964, founded by George Will (gthhh.com adds Jim Ambler
-        // as co-founder). Three sibling Kota Kinabalu kennels share name
+        // run 22 Jun 1964. Three sibling Kota Kinabalu kennels share name
         // prefixes; this row tracks the men-only KKHHH founder kennel.
         rrule: "FREQ=WEEKLY;BYDAY=MO",
         startTime: "16:30",
         defaultTitle: "KK H3 Weekly Run",
         defaultLocation: "Kota Kinabalu, Sabah, Malaysia",
-        defaultDescription: "Weekly Monday afternoon trail (men's chapter). Founded 22 June 1964 by George Will and Jim Ambler — one of Sabah's earliest hash kennels. The schedule comes from the Genealogy of the Hash directory.",
+        defaultDescription: "Weekly Monday afternoon trail (men's chapter). Founded 22 June 1964 — one of Sabah's earliest hash kennels. The schedule comes from the Genealogy of the Hash directory.",
       },
       kennelCodes: ["kk-h3"],
     },
@@ -7453,7 +7452,7 @@ export const SOURCES = [
       config: {
         kennelTag: "kluang-h3",
         // #1431: malaysiahash.com Johor listing — Wednesdays @ 6:00pm, first
-        // run 23 Feb 1967, founded by Richard C. A. McAllister. The earlier
+        // run 23 Feb 1967. The earlier
         // SA/17:00 was a placeholder cut-and-paste from neighboring sources;
         // every emitted event was on the wrong day AND wrong time.
         rrule: "FREQ=WEEKLY;BYDAY=WE",
