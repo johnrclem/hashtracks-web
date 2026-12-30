@@ -12,6 +12,9 @@
  * header is blank).
  * Date format: "04-Jan-27" since Dec 2026, "29 December 2025" before (#4320).
  *
+ * The homepage's "NEXT RUN" block adds the street address, map link and on-on of the coming
+ * Monday's run (#4321). It covers one run, so it only fills in a row the hareline lists.
+ *
  * Single kennel: HHHS (Singapore, founded 1962 — the 2nd hash kennel in the world).
  * Paired with a lower-trust STATIC_SCHEDULE fallback so a Wix outage does not
  * black out coverage for a founder kennel.
@@ -26,9 +29,11 @@
  * surfacing the real run name (#2212). The full Notes text is always preserved
  * in `description`.
  */
+import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { stripPlaceholder, buildDateWindow } from "../utils";
+import { stripPlaceholder, buildDateWindow, fetchHTMLPage, isVenueUndecided } from "../utils";
+import { namedOnAfterVenue } from "../on-after-text";
 import { fetchWixTableMasterCsv, parseDayMonthYearDate } from "./wix-table-master";
 
 const KENNEL_CODE = "hhhs";
@@ -184,6 +189,51 @@ function buildRawEvent(parsed: ParsedHHHSRun, sourceUrl: string): RawEventData {
 }
 
 // ---------------------------------------------------------------------------
+// Homepage "NEXT RUN" block
+// ---------------------------------------------------------------------------
+
+export interface HHHSNextRun {
+  runNumber: number;
+  date: string;
+  details: Pick<RawEventData, "locationStreet" | "locationUrl" | "onAfter">;
+}
+
+/**
+ * Read the homepage's "NEXT RUN" block: one paragraph per line, "Run #3336: Memorial Run",
+ * "Date : 4 January 2027", "Hares : …", the address without a label, "Map: MAP" (a link), "OnOn: TBC".
+ */
+export function parseHHHSNextRun($: CheerioAPI): HHHSNextRun | null {
+  const paragraphs = $("p").toArray().map((el) => ({
+    text: $(el).text().replaceAll(/[\u200B\s]+/g, " ").trim(),
+    href: $(el).find("a").attr("href"),
+  }));
+  const start = paragraphs.findIndex((p) => /^next run$/i.test(p.text));
+  if (start < 0) return null;
+  const block = paragraphs.slice(start + 1, start + 10);
+  const valueOf = (label: RegExp) => block.find((p) => label.test(p.text))?.text.replace(label, "").trim();
+
+  const runNumber = Number.parseInt(valueOf(/^run\s*#\s*/i) ?? "", 10);
+  const date = parseHHHSDate(valueOf(/^date\s*:/i) ?? "");
+  if (!Number.isFinite(runNumber) || !date) return null;
+
+  const mapIdx = block.findIndex((p) => /^map\s*:/i.test(p.text));
+  // The address is the line above the map link. A line with a label is another field.
+  const address = mapIdx > 0 ? stripPlaceholder(block.at(mapIdx - 1)?.text) : undefined;
+  const hasAddress = !!address && !/^[a-z -]{1,12}:/i.test(address) && !isVenueUndecided(address);
+  const mapUrl = block.at(mapIdx)?.href;
+  const onOn = valueOf(/^on[ -]?on\s*:/i);
+  return {
+    runNumber,
+    date,
+    details: {
+      ...(hasAddress ? { locationStreet: address } : {}),
+      ...(hasAddress && mapUrl?.startsWith("https://maps.app.goo.gl/") ? { locationUrl: mapUrl } : {}),
+      ...(onOn === undefined ? {} : { onAfter: namedOnAfterVenue(onOn) }),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Adapter
 // ---------------------------------------------------------------------------
 
@@ -202,7 +252,13 @@ export class HHHSAdapter implements SourceAdapter {
     const { minDate, maxDate } = buildDateWindow(options?.days ?? 365);
 
     const fetchStart = Date.now();
-    const csv = await fetchWixTableMasterCsv(sourceUrl, TABLE_MASTER_COMP_ID);
+    const [csv, homepage] = await Promise.all([
+      fetchWixTableMasterCsv(sourceUrl, TABLE_MASTER_COMP_ID),
+      fetchHTMLPage(new URL("/", sourceUrl).href),
+    ]);
+    // Extra detail only: without it the rows go out as the hareline has them, and merge keeps
+    // the address it has stored.
+    const nextRun = homepage.ok ? parseHHHSNextRun(homepage.$) : null;
     const fetchDurationMs = Date.now() - fetchStart;
     if (!csv.ok) {
       const message = `HHHS Table Master fetch failed: ${csv.error}`;
@@ -228,7 +284,8 @@ export class HHHSAdapter implements SourceAdapter {
       const eventDate = new Date(parsed.date + "T12:00:00Z");
       if (eventDate < minDate || eventDate > maxDate) continue;
 
-      events.push(buildRawEvent(parsed, sourceUrl));
+      const isNextRun = nextRun?.runNumber === parsed.runNumber && nextRun?.date === parsed.date;
+      events.push({ ...buildRawEvent(parsed, sourceUrl), ...(isNextRun ? nextRun?.details : {}) });
     }
 
     return {
@@ -237,6 +294,7 @@ export class HHHSAdapter implements SourceAdapter {
       diagnosticContext: {
         fetchMethod: "table-master-csv",
         rowsFetched: rows.length,
+        nextRunOnHomepage: nextRun?.runNumber ?? null,
         totalEvents: events.length,
         fetchDurationMs,
         adapter: "HHHSAdapter",

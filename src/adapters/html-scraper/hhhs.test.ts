@@ -1,3 +1,4 @@
+import * as cheerio from "cheerio";
 import {
   parseHHHSDate,
   parseHHHSRow,
@@ -5,6 +6,7 @@ import {
   buildTitle,
   extractRunName,
   HHHSAdapter,
+  parseHHHSNextRun,
 } from "./hhhs";
 import type { Source } from "@/generated/prisma/client";
 import { readFileSync } from "node:fs";
@@ -81,7 +83,43 @@ const FIXTURE_HTML = `
 </html>
 `;
 
+/** The homepage's "NEXT RUN" paragraphs, as on 30 December 2026. */
+function homepage({ run = "3336", date = "4 January 2027", address = "Mandai Road, Track 16, Singapore 729760", onOn = "TBC" } = {}) {
+  return ["NEXT RUN", `<span>\u200B</span>Run #${run}: Memorial Run`, `Date : ${date}`, "Hares : Comittee", address,
+    `<a href="https://maps.app.goo.gl/abc">Map: MAP</a>`, `OnOn: &nbsp;${onOn}`, "T-Shirt: BYO"]
+    .map((line) => `<div><p>${line}</p></div>`).join("");
+}
+
 describe("HHHSAdapter", () => {
+  describe("parseHHHSNextRun (#4321)", () => {
+    const parse = (html: string) => parseHHHSNextRun(cheerio.load(html));
+
+    it("reads the block", () => {
+      expect(parse(homepage())).toEqual({
+        runNumber: 3336,
+        date: "2027-01-04",
+        details: {
+          locationStreet: "Mandai Road, Track 16, Singapore 729760",
+          locationUrl: "https://maps.app.goo.gl/abc",
+          onAfter: null,
+        },
+      });
+    });
+
+    it.each(["TBC", "", "Location TBA"])("takes neither address nor pin while the venue reads %j", (address) => {
+      expect(parse(homepage({ address }))?.details).toEqual({ onAfter: null });
+    });
+
+    it("does not take the hares' line when the address line is missing", () => {
+      expect(parse(homepage().replace(/<div><p>Mandai.*?<\/div>/, ""))?.details).toEqual({ onAfter: null });
+    });
+
+    it("reads nothing without the block or its date", () => {
+      expect(parse("<p>Checking your request</p>")).toBeNull();
+      expect(parse(homepage({ date: "TBC" }))).toBeNull();
+    });
+  });
+
   describe("parseHHHSDate", () => {
     it.each([
       ["29 December 2025", "2025-12-29"],
@@ -266,15 +304,40 @@ describe("HHHSAdapter", () => {
       type: "HTML_SCRAPER",
     } as unknown as Source;
 
-    async function runFetch(opts?: { days?: number; file?: Response; tokens?: Response }) {
-      vi.mocked(safeFetch)
-        .mockReset()
-        .mockResolvedValueOnce(opts?.tokens ?? new Response(ACCESS_TOKENS))
-        .mockResolvedValueOnce(opts?.file ?? new Response(TABLE_MASTER_FILE));
+    async function runFetch(opts?: { days?: number; file?: Response; tokens?: Response; home?: string }) {
+      vi.mocked(safeFetch).mockReset().mockImplementation(async (url) => {
+        if (String(url).includes("access-tokens")) return opts?.tokens ?? new Response(ACCESS_TOKENS);
+        if (String(url) === "https://www.hhhs.org.sg/") {
+          return opts?.home ? new Response(opts.home) : new Response("", { status: 403 });
+        }
+        return opts?.file ?? new Response(TABLE_MASTER_FILE);
+      });
       const fetchOpts =
         opts?.days === undefined ? undefined : { days: opts.days };
       return new HHHSAdapter().fetch(source, fetchOpts);
     }
+
+    it("adds the homepage's address, map link and on-on to the next run only (#4321)", async () => {
+      const { events } = await runFetch({ home: homepage({ run: "3290", date: "16 February 2026", onOn: "Adam Road Food Centre" }) });
+      expect(events.find((e) => e.runNumber === 3290)).toMatchObject({
+        location: "42 Ridout Road - Pasi's place",
+        locationStreet: "Mandai Road, Track 16, Singapore 729760",
+        locationUrl: "https://maps.app.goo.gl/abc",
+        onAfter: "Adam Road Food Centre",
+      });
+      expect(events.filter((e) => "locationStreet" in e)).toHaveLength(1);
+    });
+
+    it.each([
+      ["is about another date", homepage({ run: "3290", date: "23 February 2026" })],
+      ["is a bot check", "<p>Checking your request</p>"],
+      ["does not load", undefined],
+    ])("lists the hareline as it is when the homepage %s", async (_name, home) => {
+      const { events, errors } = await runFetch({ home });
+      expect(errors).toEqual([]);
+      expect(events).toHaveLength(5);
+      expect(events.some((e) => "locationStreet" in e || "onAfter" in e)).toBe(false);
+    });
 
     it("reports an error when no row has a readable date (#4320)", async () => {
       const result = await runFetch({ file: new Response(TABLE_MASTER_FILE.replaceAll(/\d{1,2} [A-Z][a-z]+ 20\d\d/g, "2026.02.16")) });
@@ -336,8 +399,9 @@ describe("HHHSAdapter", () => {
 
     it("calls the Table Master file API with the site's instance token and Referer", async () => {
       await runFetch();
-      const [tokenUrl] = vi.mocked(safeFetch).mock.calls[0];
-      const [fileUrl, init] = vi.mocked(safeFetch).mock.calls[1];
+      const calls = vi.mocked(safeFetch).mock.calls.filter(([url]) => url !== "https://www.hhhs.org.sg/");
+      const [tokenUrl] = calls[0];
+      const [fileUrl, init] = calls[1];
       expect(tokenUrl).toBe("https://www.hhhs.org.sg/_api/v1/access-tokens");
       expect(fileUrl).toBe(
         "https://wix-visual-data.appspot.com/api/file?instance=test-instance&compId=comp-jxzijgcm&originCompId=&isSite=true",
