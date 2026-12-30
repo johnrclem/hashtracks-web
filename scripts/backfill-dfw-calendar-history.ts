@@ -16,6 +16,8 @@
  * - Titles that had lost a leading number get it back ("th Analversary" → "26th Analversary"),
  *   and words run together at a line break are split. Titles that were only a time are unset.
  * - Phone numbers, and real names printed beside a hash name, removed from descriptions.
+ * - Hashers' home addresses removed from 75 rows: the street and number go, and any map link
+ *   or coordinates to the house; the house's nickname and the town stay.
  * - 20 start times filled from the event pages: the crawler skipped "2:00 P.M." (with full stops),
  *   and two pages give an afternoon time with no am/pm. Two placeholder times (12:00 AM on
  *   2012-05-05, 1:00 AM on 2018-03-24) are unset.
