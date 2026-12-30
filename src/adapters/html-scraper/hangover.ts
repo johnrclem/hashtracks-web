@@ -177,7 +177,7 @@ export function extractTrailSection(html: string): string {
     // No <hr> separator: the whole post is the trail (older posts may not have
     // prelubes). A line per <p> and <br>, so "</p><p>" with no whitespace
     // between never glues a value to the next label ("…2026Hare(s):", #4026).
-    return htmlToNewlineText(html).trim();
+    return htmlToNewlineText($("body").html() ?? "").trim();
   }
 
   const beforeText = collectSiblingText($, hr.get(0)?.previousSibling, "backward");
@@ -224,17 +224,11 @@ function joinHareLines(hares: string, text: string): string {
 }
 
 /**
- * Labels that start a field in a post. Kept as a list, and compiled once, so
- * adding one ("Recommended Prelube", "More Info", #4026) doesn't grow one long
- * hand-written alternation.
+ * Labels that start a field in a post ("Recommended Prelube", "More Info", #4026).
+ * A literal, so the pattern is fixed at load time.
  */
-const FIELD_LABELS = [
-  "Date", "When", String.raw`Hare(?:\(s\)|s)?`, "(?:Recommended )?Pre[- ]?lube", "Trail Start", "Start",
-  "Location", "Where", "Hash Cash", "Cost", "Directions", "Trail (?:Type|Length)", "On[- ]?After",
-  "On On(?: Brunch)?", "More Info", "Metro Accessibility", "D.Erections", "Parking", "Shiggy Rating",
-  "Dog Friendly", "Stroller Friendly",
-];
-const FIELD_LABEL_BREAK_RE = new RegExp(String.raw`\s+(${FIELD_LABELS.join("|")})\s*:`, "gi");
+const FIELD_LABEL_BREAK_RE =
+  /\s+(Date|When|Hare(?:\(s\)|s)?|(?:Recommended )?Pre[- ]?lube|Trail Start|Start|Location|Where|Hash Cash|Cost|Directions|Trail (?:Type|Length)|On[- ]?After|On On(?: Brunch)?|More Info|Metro Accessibility|D.Erections|Parking|Shiggy Rating|Dog Friendly|Stroller Friendly)\s*:/gi; // NOSONAR
 
 export function parseHangoverBody(text: string): {
   date?: string;
