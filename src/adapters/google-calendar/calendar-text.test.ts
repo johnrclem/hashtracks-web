@@ -228,17 +228,19 @@ describe("LAH3 hares named only in the title (#4307)", () => {
   const config = SOURCES.find((s) => s.name === "LAH3 Google Calendar")?.config as Config;
 
   it.each([
-    ["LAH3 - Naughty Ice and Dandy Man Cam", "Naughty Ice and Dandy Man Cam", "LAH3 Trail"],
-    ["LAH3 - Cervix-A-Lot", "Cervix-A-Lot", "LAH3 Trail"],
-    ["LAH3 - EARLY START! Cell Yor Ass & Hard In The Saddle", "Cell Yor Ass & Hard In The Saddle", "LAH3 - EARLY START!"],
-    ["LAH3 - Open contact Scooby to Hare", undefined, "LAH3 - Open contact Scooby to Hare"],
-    ["LAH3 - Superhero Hash 2027", undefined, "LAH3 - Superhero Hash 2027"],
-    ["LAH3 - Return to El Seguendo!", undefined, "LAH3 - Return to El Seguendo!"],
-    ["LAH3 - Chalk of Many Colors Trail", undefined, "LAH3 - Chalk of Many Colors Trail"],
-  ])("%j → %j", (summary, hares, title) => {
+    ["LAH3 - Naughty Ice and Dandy Man Cam", "Naughty Ice and Dandy Man Cam"],
+    ["LAH3 - Cervix-A-Lot", "Cervix-A-Lot"],
+    ["LAH3 - EARLY START! Cell Yor Ass & Hard In The Saddle", "Cell Yor Ass & Hard In The Saddle"],
+    ["LAH3 - Open contact Scooby to Hare", undefined],
+    ["LAH3 - OPEN", undefined],
+    ["LAH3 - Dandy Man Cam's Annalversary Death-March", undefined],
+    ["LAH3 - Superhero Hash 2027", undefined],
+    ["LAH3 - Return to El Seguendo!", undefined],
+    ["LAH3 - Chalk of Many Colors Trail", undefined],
+  ])("%j → %j", (summary, hares) => {
     const event = build({ summary }, config);
     expect(event.hares ?? undefined).toBe(hares);
-    expect(event.title).toBe(title);
+    expect(event.title).toBe(summary);
   });
 });
 
@@ -248,6 +250,7 @@ describe("Houston joint runs (#4313)", () => {
   it.each([
     ["Space City H3 #334 - Joint Trail with Galveston H3", ["space-city-h3", "galh3"]],
     ["Galveston H3 #21 - Joint Trail with Space City H3", ["galh3", "space-city-h3"]],
+    ["Space City H3 #340 w/ Galveston H3", ["space-city-h3"]],
     ["Galveston H3 #22", ["galh3"]],
     ["Space City H3 #335", ["space-city-h3"]],
   ])("files %j under %j", (summary, kennels) => {

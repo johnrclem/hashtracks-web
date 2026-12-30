@@ -29,6 +29,10 @@ SET config = config || $cfg${
       ]
     ],
     [
+      "^(?:Space City H3|SCH3)\\b",
+      "space-city-h3"
+    ],
+    [
       "GALVESTON H3|Galveston H3|GH3\\s*#|#\\d+\\s*Galveston",
       "galh3"
     ],
@@ -54,7 +58,7 @@ UPDATE "Source"
 SET config = config || $cfg${
   "kennelPatterns": [
     [
-      "^HAPPY NEW BEERS! RH3\\b",
+      "\\bRH3\\s?#\\d+, BIB(?:H3)?\\s?#.*, (?:TMFMH3|TITANIC)\\s?#.*, CH(?:GH3|AIN)\\s?#",
       [
         "rvah3",
         "bibh3",
@@ -82,7 +86,7 @@ SET config = config || $cfg${
   "titleRunNumberPatterns": [
     "^Chain Gang (?:Hash House Harriers|H3)\\b[^#]{0,8}#\\s*(\\d{1,4})\\b",
     "^Chain Gang Hash House Harriers: Our (\\d{1,3})(?:st|nd|rd|th) Ride\\b",
-    "^HAPPY NEW BEERS! RH3\\s?#(\\d{4})\\b"
+    "\\bRH3\\s?#(\\d{4}), BIB(?:H3)?\\s?#"
   ]
 }$cfg$::jsonb,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
@@ -92,11 +96,11 @@ WHERE id = 'cmmse551u001svkm9kczsxfcl' AND jsonb_array_length(config->'kennelPat
 -- 3. LAH3 (#4307): hares named only in the title. 1 row.
 UPDATE "Source"
 SET config = config || $cfg${
-  "defaultTitle": "LAH3 Trail",
-  "titleHarePattern": "^LAH3 - (?:EARLY START!? ?-? ?)?(?!.*(?:[\\d:!]|\\b(?:hash|trail|run|campout|contact|hares?|birthday|return|rsvp|party|start|marathon|meeting|TB[ACD])\\b))(\\S.*)$"
+  "titleHarePattern": "^LAH3 - (?:EARLY START!? ?-? ?)?(?!.*(?:[\\d:!]| - |\\b(?:hash|trail|run|march|campout|contact|open|hares?|birthday|annalversary|memorial|dress|beer|return|rsvp|party|start|marathon|meeting|TMATC|TB[ACD])\\b))(\\S.*)$",
+  "keepTitleHareSpan": true
 }$cfg$::jsonb,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmmzbln7d002is9m9tecnq115' AND NOT config ? 'titleHarePattern' AND NOT config ? 'defaultTitle';
+WHERE id = 'cmmzbln7d002is9m9tecnq115' AND NOT config ? 'titleHarePattern';
 
 -- 4. Bull Moon (#4310): skip the page's courtesy rows for Brum & Black Country H3. 1 row.
 UPDATE "Source"

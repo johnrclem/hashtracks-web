@@ -1615,6 +1615,7 @@ export const SOURCES = [
           // #4313: "Space City H3 #334 - Joint Trail with Galveston H3" is the first kennel's run.
           [String.raw`^(?:Space City H3|SCH3)\b.*\bJoint\b.*\bGalveston H3\b`, ["space-city-h3", "galh3"]],
           [String.raw`^Galveston H3\b.*\bJoint\b.*\b(?:Space City H3|SCH3)\b`, ["galh3", "space-city-h3"]],
+          [String.raw`^(?:Space City H3|SCH3)\b`, "space-city-h3"],
           ["GALVESTON H3|Galveston H3|GH3\\s*#|#\\d+\\s*Galveston", "galh3"],
           ["Space City H3|Space City Hash|SCH3", "space-city-h3"],
           ["Moooouston H3|Moooo?uston", "moooouston-h3"],
@@ -2215,7 +2216,7 @@ export const SOURCES = [
         titleRunNumberPatterns: [
           String.raw`^Chain Gang (?:Hash House Harriers|H3)\b[^#]{0,8}#\s*(\d{1,4})\b`,
           String.raw`^Chain Gang Hash House Harriers: Our (\d{1,3})(?:st|nd|rd|th) Ride\b`,
-          String.raw`^HAPPY NEW BEERS! RH3\s?#(\d{4})\b`,
+          String.raw`\bRH3\s?#(\d{4}), BIB(?:H3)?\s?#`,
         ],
         // Word-boundary patterns (not anchored) so prefixed Meetup titles like
         // "ANNUAL GENERAL MEEING: Chain Gang ... Trail #40" route correctly.
@@ -2225,7 +2226,7 @@ export const SOURCES = [
         // and "BIB # 48", which fell through to rvah3 — route those short forms too.
         kennelPatterns: [
           // #4315: the New Year's Day run all four kennels host, "HAPPY NEW BEERS! RH3 #1727, BIBH3 #??, …".
-          [String.raw`^HAPPY NEW BEERS! RH3\b`, ["rvah3", "bibh3", "tmfmh3", "chain-gang-hhh"]],
+          [String.raw`\bRH3\s?#\d+, BIB(?:H3)?\s?#.*, (?:TMFMH3|TITANIC)\s?#.*, CH(?:GH3|AIN)\s?#`, ["rvah3", "bibh3", "tmfmh3", "chain-gang-hhh"]],
           // #3213: a leading TMFMH3 prefix wins over a sister's name later in the
           // title ("TMFMH3 Trail 303: The Haunting of Belle Isle").
           [String.raw`^(?:TMFMH3|TMFM|TFMH3?)\b`, "tmfmh3"],
@@ -4617,14 +4618,14 @@ export const SOURCES = [
       scrapeDays: 90,
       config: {
         defaultKennelTag: "lah3",
-        defaultTitle: "LAH3 Trail",
         // #3527: "LAH3 - EARLY START – Trail 2422 Wankler & …", or the same words on the
         // description's first line. No "#", so the shared parser misses them.
         summaryRunNumberPatterns: [String.raw`^LAH3\b.*\bTrail\s+(\d{4})\b`],
         runNumberPatterns: [String.raw`^\s*LAH3\s*[-–—]\s*Trail\s+(\d{4})\b`],
         // #4307: with no hare line, the title names the hares: "LAH3 - Naughty Ice and Dandy Man Cam",
         // "LAH3 - EARLY START! Cell Yor Ass & …". Not a theme ("Superhero Hash 2027") or an open date.
-        titleHarePattern: String.raw`^LAH3 - (?:EARLY START!? ?-? ?)?(?!.*(?:[\d:!]|\b(?:hash|trail|run|campout|contact|hares?|birthday|return|rsvp|party|start|marathon|meeting|TB[ACD])\b))(\S.*)$`,
+        titleHarePattern: String.raw`^LAH3 - (?:EARLY START!? ?-? ?)?(?!.*(?:[\d:!]| - |\b(?:hash|trail|run|march|campout|contact|open|hares?|birthday|annalversary|memorial|dress|beer|return|rsvp|party|start|marathon|meeting|TMATC|TB[ACD])\b))(\S.*)$`,
+        keepTitleHareSpan: true,
       },
       kennelCodes: ["lah3"],
     },
