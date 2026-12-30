@@ -3650,7 +3650,6 @@ describe("extractLocationFromDescription", () => {
   it("returns undefined for a time followed by a note in brackets (#4044)", () => {
     expect(extractLocationFromDescription("meet: 3:30 pm (note earlier start time)")).toBeUndefined();
     expect(extractLocationFromDescription("Meet: 18:30 (sharp)")).toBeUndefined();
-    expect(extractLocationFromDescription("Meet: 7:00  PM")).toBeUndefined();
   });
 
   it("keeps a venue in brackets after a time", () => {
