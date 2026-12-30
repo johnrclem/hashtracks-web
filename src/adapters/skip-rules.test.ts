@@ -159,13 +159,14 @@ describe("Capital Hash Calendar silentlySkipPatterns (#2023)", () => {
     (capitalSource.config as { silentlySkipPatterns?: unknown }).silentlySkipPatterns,
   );
 
-  it("compiles both rules", () => {
-    expect(rules).toHaveLength(2);
+  it("compiles every rule", () => {
+    expect(rules).toHaveLength(3);
   });
 
   it.each([
     "Me Bank Interest 5.35%",
     "Daylight savings starts. Clocks go forward.",
+    "Canberra Sunday Bike Hash", // #3299
   ])("drops non-hash entry: %s", (title) => {
     expect(matchSilentSkip(ev({ title }), rules)).not.toBeNull();
   });

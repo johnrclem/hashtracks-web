@@ -116,8 +116,6 @@ describe("DCFMH3Adapter", () => {
       url: "https://sites.google.com/site/dcfmh3/home/dc-kennel-calendar",
       config: {
         kennelTag: "dcfmh3",
-        startTime: "18:30",
-        defaultLocation: "Washington, DC",
         defaultDescription: "Monthly full-moon hash.",
       },
     } as unknown as Source;
@@ -139,13 +137,11 @@ describe("DCFMH3Adapter", () => {
       });
     });
 
-    it("keeps a run whose host has no public page under DCFMH3 with its defaults", async () => {
+    it("keeps a run whose host has no public page under DCFMH3, with no time or place the page doesn't give (#4137)", async () => {
       expect(await fetchRow("Full Flower Moon")).toEqual({
         date: "2026-05-02",
         title: "Full Flower Moon - Hillbilly H3",
         kennelTags: ["dcfmh3"],
-        startTime: "18:30",
-        location: "Washington, DC",
         description: "Monthly full-moon hash.",
         sourceUrl: source.url,
       });

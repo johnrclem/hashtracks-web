@@ -1396,8 +1396,7 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         kennelTag: "dcfmh3",
-        startTime: "18:30",
-        defaultLocation: "Washington, DC",
+        // No startTime or defaultLocation: the page gives neither (#4137).
         defaultDescription: "Monthly full-moon hash hosted by a rotating DC-area kennel. Check Hash Rego or the kennel website for hare and start details.",
       },
       kennelCodes: ["dcfmh3", "ewh3", "dch3", "dch4", "cch3", "mvh3", "fuh3", "h4", "wh4"],
@@ -2543,6 +2542,7 @@ export const SOURCES = [
       name: "Carolina Trash H3 Meetup",
       url: "https://www.meetup.com/fayetteville-running-training-meetup-group/",
       type: "MEETUP" as const,
+      enabled: false, // #3628: Meetup closed the group
       trustLevel: 7,
       scrapeFreq: "daily",
       scrapeDays: 180,
@@ -3116,6 +3116,7 @@ export const SOURCES = [
       name: "Columbian H3 Static Schedule (1st Sunday)",
       url: "https://www.facebook.com/groups/columbianh3/#1st-sunday",
       type: "STATIC_SCHEDULE" as const,
+      enabled: false, // #3584: no set day or time, so the kennel is listing-only
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -3134,6 +3135,7 @@ export const SOURCES = [
       name: "Columbian H3 Static Schedule (3rd Sunday)",
       url: "https://www.facebook.com/groups/columbianh3/#3rd-sunday",
       type: "STATIC_SCHEDULE" as const,
+      enabled: false, // #3584: no set day or time, so the kennel is listing-only
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -3152,6 +3154,7 @@ export const SOURCES = [
       name: "Columbian H3 Static Schedule (1st Sunday, Summer)",
       url: "https://www.facebook.com/groups/columbianh3/#1st-sunday-summer",
       type: "STATIC_SCHEDULE" as const,
+      enabled: false, // #3584: no set day or time, so the kennel is listing-only
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -3170,6 +3173,7 @@ export const SOURCES = [
       name: "Columbian H3 Static Schedule (3rd Sunday, Summer)",
       url: "https://www.facebook.com/groups/columbianh3/#3rd-sunday-summer",
       type: "STATIC_SCHEDULE" as const,
+      enabled: false, // #3584: no set day or time, so the kennel is listing-only
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -7124,6 +7128,8 @@ export const SOURCES = [
         silentlySkipPatterns: [
           { pattern: String.raw`\bMe Bank Interest\b`, field: "title" },
           { pattern: String.raw`\bDaylight savings\b`, field: "title" },
+          // #3299: the Canberra Sunday Bike Hash is a club of its own.
+          { field: "title", pattern: String.raw`\bbike hash\b` },
         ],
       },
       kennelCodes: ["capital-h3-au"],
