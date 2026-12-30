@@ -139,6 +139,7 @@ describe.skipIf(!LOCAL)("ownDetailRowsSql (local database)", () => {
       { id: "a", title: "Space City H3" }, { id: "b", title: "Space City H3 - No trail this week" },
       { id: "c", title: "Space City H3 - *Postponed*" }, { id: "d", title: "CANCELED due to Holiday" },
       { id: "e", title: "Space City H3 - Hare needed" }, { id: "f", title: "Space City H3 - Nola Trail" },
+      { id: "g", title: "Space City H3 Happy Hour?" },
     );
     expect(await ownDetail(rows)).toEqual(["a", "f"]);
   });

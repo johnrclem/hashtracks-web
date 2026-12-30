@@ -1,5 +1,5 @@
 ---
-description: Active data sources catalog — 480 sources across 55 countries
+description: Active data sources catalog — 476 sources across 55 countries
 globs:
   - src/adapters/**
   - prisma/seed.ts

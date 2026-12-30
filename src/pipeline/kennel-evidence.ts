@@ -117,8 +117,8 @@ const VENUE_SQL = Prisma.sql`regexp_replace(regexp_replace(lower(btrim(regexp_re
 /** The title a RawEvent gives, for comparing two of them. */
 const TITLE_SQL = Prisma.sql`lower(btrim(regexp_replace(COALESCE(r."rawData"->>'title', ''), '[[:space:]]+', ' ', 'g')))`;
 
-/** A title that says there is no run that day ("Space City H3 - No trail this week"), or only asks for a hare. */
-const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail|hash|hare|run)[[:>:]]|[[:<:]]hares? (needed|wanted)|[[:<:]]needs? (a )?hare'`;
+/** A title that says there is no run that day ("Space City H3 - No trail this week"), only asks for a hare, or asks whether there is one ("Happy Hour?"). */
+const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail|hash|hare|run)[[:>:]]|[[:<:]]hares? (needed|wanted)|[[:<:]]needs? (a )?hare|[?]$'`;
 
 /**
  * The ids of the RawEvents that are an instance of a repeating Google Calendar entry
@@ -135,7 +135,7 @@ const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail
  * no place stays "usual schedule" (#3249).
  *
  * A title of its own is one that no other date of the series has, on a series of three dates
- * or more ("Knightvillain H3 Fearless Freaks"), unless it says the run is off or needs a hare.
+ * or more ("Knightvillain H3 Fearless Freaks"), unless it says the run is off, needs a hare or is a question.
  * Owner's decision, 30 Dec 2026 (#4185).
  *
  * `rows` selects Google Calendar RawEvents (`id`, `sourceId`, `rawData`, `scrapedAt`).
