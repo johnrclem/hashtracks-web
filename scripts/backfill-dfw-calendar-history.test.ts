@@ -39,6 +39,10 @@ describe("DFW Hash Calendar history", () => {
     expect(JSON.stringify(rows)).not.toMatch(/&(?:amp|nbsp|quot|#\d+);/);
   });
 
+  it("has a start time on every row but the two whose page shows a placeholder", () => {
+    expect(rows.filter((r) => !r.startTime).map((r) => r.date)).toEqual(["2012-05-05", "2018-03-24"]);
+  });
+
   it("carries no emails or phone numbers", () => {
     expect(scanArchiveForPii(rows)).toEqual([]);
   });

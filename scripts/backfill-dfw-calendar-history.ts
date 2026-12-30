@@ -16,6 +16,9 @@
  * - Titles that had lost a leading number get it back ("th Analversary" → "26th Analversary"),
  *   and words run together at a line break are split. Titles that were only a time are unset.
  * - Phone numbers, and real names printed beside a hash name, removed from descriptions.
+ * - 20 start times filled from the event pages: the crawler skipped "2:00 P.M." (with full stops),
+ *   and two pages give an afternoon time with no am/pm. Two placeholder times (12:00 AM on
+ *   2012-05-05, 1:00 AM on 2018-03-24) are unset.
  * - HTML entities decoded.
  * - `endDate: ""` on campout days the site lists one page per day, so the merge doesn't guess
  *   an end date that overlaps the next day's row.
