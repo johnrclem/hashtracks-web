@@ -837,7 +837,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$6",
       foundedYear: 1979,
       // #3466: Half-Mind #105 (verified 2026-10-17).
-      founder: "Old English",
+      founder: "Old English (co-founder)",
       parentKennelCode: "motherh3",
       description: "One of the longest-running active hashes in the U.S., founded in 1979 (originally as the Alamo H3). Biweekly Sunday afternoon runs through East Bay open-space and parks, usually live trails, with circle and on-on-on at a nearby pub afterwards.",
     },
@@ -1280,7 +1280,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", anchorDate: "2026-11-09", startTime: "19:30" }],
       foundedYear: 1986, hashCash: "€2",
       // #3473: Half-Mind #1023. Parent hash Athlone H3 is not in HashTracks.
-      founder: "OGM",
+      founder: "OGM (co-founder)",
       description: "Ireland's longest-running hash, founded in 1986. Runs every other Monday at 19:30 from a pub in the Dublin area; the Mondays in between belong to its sister series, I ♥ Monday.",
       latitude: 53.3498, longitude: -6.2603,
     },

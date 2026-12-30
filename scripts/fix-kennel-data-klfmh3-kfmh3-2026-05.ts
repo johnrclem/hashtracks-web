@@ -31,7 +31,7 @@ async function main() {
   const klfmh3 = await prisma.kennel.update({
     where: { kennelCode: "klfmh3" },
     data: {
-      founder: "Chuck 'Titanic' Pollock",
+      founder: "Titanic",
       logoUrl: "https://klfullmoonhash.com/klfm_images/icon-klfm.png",
       // "Varies" rendered as "Variess" via formatSchedule's blind +"s" and
       // also leaked into the day filter via collectKennelWeekdays. The
@@ -41,7 +41,7 @@ async function main() {
       scheduleNotes:
         "Runs once per lunar month on the Sunday closest to the full moon. Hareline at klfullmoonhash.com/index.php?r=site/hareline.",
       description:
-        "Founded 11 September 1992 in Kuala Lumpur by Chuck 'Titanic' Pollock. A monthly full-moon hash — runs are scheduled on the Sunday closest to the full moon rather than a fixed weekday. Approximately 144 runs since founding.",
+        "Founded 11 September 1992 in Kuala Lumpur by 'Titanic'. A monthly full-moon hash — runs are scheduled on the Sunday closest to the full moon rather than a fixed weekday. Approximately 144 runs since founding.",
     },
     select: {
       kennelCode: true,

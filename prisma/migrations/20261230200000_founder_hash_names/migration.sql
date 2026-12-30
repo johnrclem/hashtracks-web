@@ -62,7 +62,7 @@ UPDATE "Kennel" SET "founder" = 'Animal', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'dafth3' AND md5("founder") = '15660ec35ae99d5ed5a9f38a02cc7281';
 UPDATE "Kennel" SET "founder" = 'Black Traka (co-founder Beast of Bahai)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'devonport-h3' AND md5("founder") = '9710c3475eef8750fb5dc1a230b7f80b';
-UPDATE "Kennel" SET "founder" = 'OGM', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'OGM (co-founder)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'dh3' AND md5("founder") = '6f356b52b5bbf96ce6b71598cc9b0109';
 UPDATE "Kennel" SET "founder" = 'Little Tooter', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'dh3-oh' AND md5("founder") = '5f1da07e375c0748f4147f32989c7824';
@@ -70,7 +70,7 @@ UPDATE "Kennel" SET "founder" = 'Rambo', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'dlh3-gb' AND md5("founder") = 'dcf82356fe8d306a178ebb2c4bdc3adf';
 UPDATE "Kennel" SET "founder" = 'Hazukashii', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'dst-h3' AND md5("founder") = '52900f580a147d285981d36e1a53db06';
-UPDATE "Kennel" SET "founder" = 'Old English', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "founder" = 'Old English (co-founder)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'ebh3' AND md5("founder") = 'deddc6fc380e9ae3a0993564cdeee708';
 UPDATE "Kennel" SET "founder" = 'Meatless (co-founder Splash & Dash)', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'efmh3' AND md5("founder") = '0b9e87eba5816d3e90c95a14f971b626';
