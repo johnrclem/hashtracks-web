@@ -738,6 +738,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "dcfullmoonh3@gmail.com",
       signatureEvent: "Tour Duh Hash",
       description: "Monthly hash on or near the full moon — the 'Gathering of the Clans' hosted by rotating DC-area kennels.",
+      logoUrl: "/kennel-logos/dcfmh3.png",
     },
     {
       kennelCode: "gfh3", shortName: "GFH3", fullName: "Great Falls Hash House Harriers", region: "Northern Virginia",
@@ -2628,7 +2629,7 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "bvd-h3", shortName: "BVDH3", fullName: "BVD Hash House Harriers", region: "Orlando, FL",
-      website: "https://www.bvdh3.com",
+      website: "https://www.bvdh3.net",
       facebookUrl: "https://www.facebook.com/groups/506635549502193/",
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Biweekly",
       // #3337: seasonal times from Half-Mind #180; drinking practice from bvdh3.net/about.
@@ -4955,6 +4956,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$6", foundedYear: 1990,
       description: "Mobile, Alabama's hash kennel — monthly Saturday trails along the Gulf Coast.",
       latitude: 30.69, longitude: -88.04,
+      logoUrl: "/kennel-logos/gch3.jpg",
     },
     {
       kennelCode: "wsh3", shortName: "Wandering Soul H3", fullName: "Wandering Soul Hash House Harriers", region: "Birmingham, AL",
