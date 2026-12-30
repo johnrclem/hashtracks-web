@@ -123,7 +123,7 @@ async function ensureRegionRecords(prisma: any) {
     "Maine": ["Portland, ME"],
     // ── US Southeast ──
     "Florida": [
-      "Miami, FL", "Tampa Bay, FL", "Orlando, FL", "Jacksonville, FL",
+      "Miami, FL", "Tampa Bay, FL", "Orlando, FL", "Gainesville, FL", "Jacksonville, FL",
       "Daytona Beach, FL", "Tallahassee, FL", "Florida Keys", "Florida Panhandle",
     ],
     "Georgia": [
