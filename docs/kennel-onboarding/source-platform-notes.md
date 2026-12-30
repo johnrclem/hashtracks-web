@@ -3437,3 +3437,10 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - Write-up links: `docs.google.com/document/d/<id>/export?format=txt` returned text for 51 docs and `/document/d/<id>/pub` for 30 more (old `document/pub?id=<id>` links redirect there); 9 returned 401. The two old `docs.google.com/Doc?id=dfk…` links tried and one Drive file returned 404. `docs.google.com/robots.txt` allows `/document` and sets `Crawl-delay: 1`.
 - Write-up headings often carry the full date, which makes them a check on inferred years. Hares were mostly in prose; about 10 of the docs and site pages read had a labelled `Hare:` line. Also search the opening text for weekday names: one index date was a day off from its write-up ("Monday night" against a Sunday date).
 - A kennel with only `STATIC_SCHEDULE` sources needs a disabled archive Source row for a history load (precedent: "West London Hash Previous-Runs Archive").
+
+## Hash Rego: the per-kennel events API omits finished events (2026-12-30, sah3 — verified with curl)
+- `/api/kennels/SAH3/events/` returned `[]` while two of that account's 2026 event pages still load with "This event is over." `?past=true` made no difference. An empty list means nothing upcoming, not a dead account. (Settles the UNVERIFIED line in the 2026-12-10 circus-h3 note, for this account.)
+- No past-event listing was found on `/kennels/<slug>/` or `/kennels/<slug>/events`. Finished event pages are reachable only if you already have the slug.
+- Linking an account needs three things: `kennelCodes`, `kennelSlugMap` and a `SourceKennel` migration with `externalSlug`. The scraper reads only the last one.
+- Cost comes from the index or API row, unless the description has a labelled `Cost:` line. Parsing a saved page alone can return no cost.
+- The API profile's `logo_image_url` is a signed S3 link that expires and carries temporary credentials: never paste it.

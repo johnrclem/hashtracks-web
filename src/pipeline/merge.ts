@@ -492,6 +492,8 @@ interface MergeContext {
   /** Events with an unlisted earlier version of their one listed row
    *  (`findReturnedRow`), by event id. Read the first time an unchanged upcoming row turns up. */
   withdrawnVersions?: Map<string, { event: EventRow; versions: RawEventData[] }>;
+  /** The batch's rows by the title merge would store (`hasMovedTitle`). Built the first time it is needed. */
+  rowsByTitle?: Map<string, RawEventData[]>;
   /** Per-kennel event-cache + write buffers driving the #1287 batching
    *  (one `event.findMany` per kennel touched, one `kennel.updateMany` per
    *  kennel after the loop). Lazily populated by `ensureKennelEventCache`;
@@ -550,6 +552,8 @@ interface EventBatchState {
    *  after the per-event loop (Sentry JAVASCRIPT-NEXTJS-3 — EventLink
    *  write-side N+1 follow-up to #1287). */
   pendingEventLinks: Map<string, { eventId: string; url: string; label: string; sourceId: string }>;
+  /** Every row of the batch. */
+  rows: RawEventData[];
   /** How many of the batch's rows carry each `sourceUrl` (`detectSourceUrlMove`). */
   sourceUrlCounts: Map<string, number>;
   /** The batch's numbered rows by `runKey` (`otherListedDates`, `callsOffAnotherRun`, `isMovedRunsOldEntry`). */
@@ -1109,6 +1113,104 @@ async function loadWithdrawnVersions(ctx: MergeContext): Promise<NonNullable<Mer
   return byEvent;
 }
 
+function groupRowsByTitle(rows: RawEventData[]): Map<string, RawEventData[]> {
+  const byTitle = new Map<string, RawEventData[]>();
+  for (const row of rows) {
+    const title = sanitizeTitle(row.title);
+    if (!title) continue;
+    const titled = byTitle.get(title);
+    if (titled) titled.push(row);
+    else byTitle.set(title, [row]);
+  }
+  return byTitle;
+}
+
+/** The batch's rows with this title for the kennel of `event`. */
+function rowsTitled(title: string | null, event: RawEventData, ctx: MergeContext): RawEventData[] {
+  ctx.rowsByTitle ??= groupRowsByTitle(ctx.eventBatch.rows);
+  return (ctx.rowsByTitle.get(title ?? "") ?? []).filter((row) => row.kennelTags.includes(event.kennelTags[0]));
+}
+
+/**
+ * Whether the event shows a title its source has since moved to another run (#4227).
+ *
+ * Kowloon's sheet moved "Family Run - Easter Mondy" from run 2957 to 2959. A row without a title
+ * is no claim, so 2957 kept the name and both runs showed it. A missing title alone proves nothing.
+ * It counts only for an upcoming run, when the batch gives the title to another upcoming run of the
+ * kennel and no longer to this one, and this source is the only one that ever gave it to this event.
+ */
+async function hasMovedTitle(
+  event: RawEventData,
+  existing: Pick<EventRow, "id" | "title">,
+  kennel: TitleKennelData,
+  ctx: MergeContext,
+): Promise<boolean> {
+  const { title } = existing;
+  const today = toIsoDateString(new Date());
+  if (!title || event.date < today || isReplaceableDefaultTitle(title, kennel)) return false;
+  if (!isReplaceableDefaultTitle(sanitizeTitle(event.title), kennel)) return false;
+
+  const titled = rowsTitled(title, event, ctx);
+  const run = runKey(event);
+  const isThisRun = (row: RawEventData) => row.date === event.date || (run !== null && runKey(row) === run);
+  if (titled.some(isThisRun) || !titled.some((row) => row.date >= today)) return false;
+
+  const raws = await prisma.rawEvent.findMany({
+    where: { eventId: existing.id },
+    select: { sourceId: true, rawData: true },
+  });
+  const gaveIt = raws.filter((raw) => sanitizeTitle((raw.rawData as unknown as RawEventData).title) === title);
+  return gaveIt.length > 0 && gaveIt.every((raw) => raw.sourceId === ctx.sourceId);
+}
+
+/**
+ * Whether the row has its title back after a version without one, while the event shows only a default:
+ * what `hasMovedTitle` took off has returned. Another run of the source must have the title or have had
+ * it, so a default that a migration put in place of a bad title stays.
+ */
+function hasReturnedTitle(
+  event: RawEventData,
+  { event: shown, versions }: { event: EventRow; versions: RawEventData[] },
+  kennel: TitleKennelData,
+  ctx: MergeContext,
+): boolean {
+  const isUntitled = (row: RawEventData) => isReplaceableDefaultTitle(sanitizeTitle(row.title), kennel);
+  if (!isReplaceableDefaultTitle(shown.title, kennel) || isUntitled(event) || !versions.some(isUntitled)) return false;
+  const title = sanitizeTitle(event.title);
+  return rowsTitled(title, event, ctx).some((row) => row.date !== event.date)
+    || [...(ctx.withdrawnVersions?.values() ?? [])].some((other) =>
+      other.event.id !== shown.id
+      && other.event.kennelId === shown.kennelId
+      && other.versions.some((row) => sanitizeTitle(row.title) === title));
+}
+
+/**
+ * Move a title off or back onto the event of an unchanged row. Only the title is written: merging the
+ * whole row again would undo details that another source has given the run since.
+ */
+async function settleMovedTitle(
+  event: RawEventData,
+  withdrawn: { event: EventRow; versions: RawEventData[] },
+  kennel: TitleKennelData,
+  ctx: MergeContext,
+): Promise<void> {
+  const { event: shown } = withdrawn;
+  if (!ctx.linkedKennelIds.has(shown.kennelId)) return;
+  const settles = hasReturnedTitle(event, withdrawn, kennel, ctx) || (await hasMovedTitle(event, shown, kennel, ctx));
+  if (!settles) return;
+  const title = resolveUpdatedTitle(event.title, null, kennel, shown.runNumber, event.kennelTags[0]);
+  // Guarded on the title read at the start of the batch: an admin or another scrape may have changed it.
+  const { count } = await prisma.event.updateMany({
+    where: { id: shown.id, title: shown.title, adminCancelledAt: null },
+    data: { title },
+  });
+  if (count === 0) return;
+  ctx.result.updated += count;
+  ctx.eventsWrittenInBatch.add(shown.id);
+  invalidateKennelEventCache(shown.kennelId, ctx);
+  console.info(`[merge] source ${ctx.sourceId} moved a title off or back onto event ${shown.id}`);
+}
+
 /**
  * The stored RawEvent of an unchanged row that has to be merged again, or null.
  *
@@ -1120,6 +1222,9 @@ async function loadWithdrawnVersions(ctx: MergeContext): Promise<NonNullable<Mer
  * otherwise, which only a version the source no longer lists gives. Once merged the event shows
  * the row's own value, so the next scrape finds nothing to do, and a value another source
  * also gives is left alone. A field the row leaves out is no claim, as everywhere in merge.
+ *
+ * A title is the exception (#4227): the source may have emptied this row in one scrape and named
+ * another run in a later one. `settleMovedTitle` then writes the title alone, and the row is skipped.
  */
 async function findReturnedRow(
   event: RawEventData,
@@ -1143,10 +1248,11 @@ async function findReturnedRow(
     const says = (row: RawEventData) => isSameValue(stated(row, kennel), value);
     return withdrawn.versions.some(says) ? [says] : [];
   });
-  if (stale.length === 0) return null;
-
-  const others = await currentRowsOfOtherSources(stored.eventId, ctx);
-  if (stale.every((says) => others.some(says))) return null;
+  const others = stale.length > 0 ? await currentRowsOfOtherSources(stored.eventId, ctx) : [];
+  if (stale.every((says) => others.some(says))) {
+    await settleMovedTitle(event, withdrawn, kennel, ctx);
+    return null;
+  }
   console.info(`[merge] source ${ctx.sourceId} went back to an earlier version of event ${stored.eventId}`);
   return stored;
 }
@@ -2885,6 +2991,7 @@ async function upsertCanonicalEvent(
       // null clears the time, and noon is then right.
       const updateDateUtc = composeUtcStart(eventDate, effectiveStartTime, timezone) ?? eventDate;
 
+      const titleMoved = await hasMovedTitle(event, existingEvent, kennelData, ctx);
       const updated = await prisma.event.update({
         where: { id: existingEvent.id },
         data: {
@@ -2896,9 +3003,10 @@ async function upsertCanonicalEvent(
             : {}),
           title: resolveUpdatedTitle(
             event.title,
-            existingEvent.title,
+            titleMoved ? null : existingEvent.title,
             kennelData,
-            event.runNumber,
+            // The default that replaces a moved title names the run number the event keeps.
+            titleMoved && event.runNumber === undefined ? existingEvent.runNumber : event.runNumber,
             event.kennelTags[0],
           ),
           // Preserve existing fields when source doesn't provide them (undefined)
@@ -4546,6 +4654,7 @@ async function processBackfillBatch(
     prefetched,
     batchDates,
     // Backfill mode never updates a matched event, so it never reads these.
+    rows: [],
     sourceUrlCounts: new Map(),
     rowsByRun: new Map(),
     entriesByDay: new Map(),
@@ -4675,6 +4784,7 @@ function createMergeContext(args: {
   linkedKennelIds: Set<string>;
   prefetched: ExistingRawEventEntry[];
   batchDates: Date[];
+  rows: RawEventData[];
   sourceUrlCounts: Map<string, number>;
   rowsByRun: Map<string, RawEventData[]>;
   entriesByDay: EntriesByDay;
@@ -4703,6 +4813,7 @@ function createMergeContext(args: {
       kennelMaxDates: new Map(),
       processedRawEvents: new Map(),
       pendingEventLinks: new Map(),
+      rows: args.rows,
       sourceUrlCounts: args.sourceUrlCounts,
       rowsByRun: args.rowsByRun,
       entriesByDay: args.entriesByDay,
@@ -4810,6 +4921,7 @@ export async function processRawEvents(
     linkedKennelIds,
     prefetched: prefetchedRawEvents,
     batchDates,
+    rows: events,
     sourceUrlCounts,
     rowsByRun: groupRowsByRun(events.filter((e) => fingerprintByEvent.has(e))),
     entriesByDay: groupEntriesByDay(fingerprintByEvent, sourceUrlCounts),
