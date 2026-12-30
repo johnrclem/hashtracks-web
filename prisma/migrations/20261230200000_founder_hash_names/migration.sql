@@ -1,4 +1,5 @@
 -- Founder names: hash names, and a legal name only where the kennel itself publishes it.
+-- Refs #4184.
 -- Guards compare a hash of the old value, so the replaced names are not written here again.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -157,5 +158,17 @@ UPDATE "Kennel" SET "description" = 'The VH3 Monthly Bicycle Hash — an out-of-
  WHERE "kennelCode" = 'vbikeh3-la' AND md5("description") = '48d4acb0fbb28e3b03213920288237da';
 UPDATE "Kennel" SET "description" = 'Zagreb''s hash, founded on 2 January 1975 by a Washington DC H3 hasher, and one of the oldest kennels in Europe. Trails run fortnightly on Saturday mornings from autumn to spring and on Monday evenings in summer, mostly in the Medvednica hills above the city, with an anniversary run every 2 January from the top of Pantovčak.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'zh4' AND md5("description") = '0333d27312ad5a3f66b7ed795d6e67c5';
+
+-- The same names in the Kuching and KK schedule sources and the events built from them.
+UPDATE "Source" SET config = jsonb_set(config, '{defaultDescription}', to_jsonb('Weekly Tuesday evening trail (men''s chapter). Founded 21 May 1963 by God Knows — one of Malaysia''s oldest hash kennels. Check the kennel''s Facebook page for trail details.'::text)), "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE id = 'cmntn2jkn001u93hnka83jr0k' AND md5(config->>'defaultDescription') = 'a1d3353a179bbae8dcc090c0414444aa';
+UPDATE "Event" e SET description = 'Weekly Tuesday evening trail (men''s chapter). Founded 21 May 1963 by God Knows — one of Malaysia''s oldest hash kennels. Check the kennel''s Facebook page for trail details.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ FROM "Kennel" k
+ WHERE e."kennelId" = k.id AND k."kennelCode" = 'kuching-h3' AND md5(e.description) = 'a1d3353a179bbae8dcc090c0414444aa';
+UPDATE "Source" SET config = jsonb_set(config, '{defaultDescription}', to_jsonb('Weekly Monday afternoon trail (men''s chapter). Founded 22 June 1964 — one of Sabah''s earliest hash kennels. The schedule comes from the Genealogy of the Hash directory.'::text)), "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ WHERE id = 'cmntn2jre001w93hnoogg4s2a' AND md5(config->>'defaultDescription') = '634410feef86dd93c837998c903821d0';
+UPDATE "Event" e SET description = 'Weekly Monday afternoon trail (men''s chapter). Founded 22 June 1964 — one of Sabah''s earliest hash kennels. The schedule comes from the Genealogy of the Hash directory.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+ FROM "Kennel" k
+ WHERE e."kennelId" = k.id AND k."kennelCode" = 'kk-h3' AND md5(e.description) = '634410feef86dd93c837998c903821d0';
 
 COMMIT;

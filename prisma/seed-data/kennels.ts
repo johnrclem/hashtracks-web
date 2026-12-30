@@ -2631,9 +2631,10 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.bvdh3.com",
       facebookUrl: "https://www.facebook.com/groups/506635549502193/",
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Biweekly",
-      // #3337: founder and seasonal times from Half-Mind #180; drinking practice from bvdh3.net/about.
+      // #3337: seasonal times from Half-Mind #180; drinking practice from bvdh3.net/about.
       scheduleNotes: "Every other Saturday: 4:00 PM during daylight saving time, 2:00 PM in winter. Drinking practice most Thursdays at various venues.",
-      hashCash: "$5", foundedYear: 1999, description: "Hashing in the Melbourne / Palm Bay / Brevard County area.",
+      hashCash: "$5", foundedYear: 1999,
+      description: "Hashing in the Melbourne / Palm Bay / Brevard County area.",
     },
     {
       kennelCode: "h3sc", shortName: "Space Coast H3", fullName: "Space Coast Hash House Harriers", region: "Orlando, FL",
@@ -3334,7 +3335,7 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=MONTHLY;BYDAY=3SA", confidence: "MEDIUM", label: "3rd Saturday (usual)", displayOrder: 0 },
       ],
       foundedYear: 2002, // HHH Genealogy: "First Run: 30 Sep 2002"; 100th trail 2015-01-17
-      founder: "Clark Kunt", // Half-Mind #317: "Founded Aug 2002 by Brian \"Clark Kunt\" Kerns, formerly from Houston HHH"
+      founder: "Clark Kunt", // Half-Mind #317: founded Aug 2002 by a former Houston HHH member
       parentKennelCode: "h4-tx", // Half-Mind #317 parent hash: Houston H3
       hashCash: "$5",
       dogFriendly: true, // post "Trail:" lines ("A to A; Dog friendly")
@@ -4842,7 +4843,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "snash-eh3", shortName: "SNASH", fullName: "Edmonton Snowshoe & Fat Bike Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       website: "https://www.eh3.org/snash/",
-      // eh3.org/hashes: first snowshoe hash Tue 13 Nov 2012, founded by Estelle "Pitstop", no fee (#3426).
+      // eh3.org/hashes: first snowshoe hash Tue 13 Nov 2012, founded by "Pitstop", no fee (#3426).
       foundedYear: 2012, founder: "Pitstop", hashCash: "Free", parentKennelCode: "eh3-ab",
       logoUrl: "https://www.eh3.org/wp-content/uploads/2017/06/Edmonton-SNASH.jpg",
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
@@ -5529,7 +5530,7 @@ export const KENNELS: KennelSeed[] = [
       latitude: 1.5497, longitude: 110.3444,
     },
     {
-      // #1537: schedule strings, description, and founder are mirrored in
+      // #1537: schedule strings and description were first set in
       // prisma/migrations/20260521020000_fix_se_asia_static_schedules/migration.sql
       // so seed and prod stay in sync. Three sibling Kota Kinabalu kennels
       // share name prefixes; this row tracks the men-only KKHHH founder kennel.
@@ -6165,7 +6166,9 @@ export const KENNELS: KennelSeed[] = [
       walkersWelcome: true, // general-info.html: "two courses, one for runners and the other for walkers"
       // logoUrl omitted — the site header is a rotating banner photo, not a logo.
       description:
-        "Puerto Galera Hash House Harriers — a mixed hash founded in October 1990 by 'Moby Dick', running every Saturday afternoon from Capt'n Greggs Dive Resort on Sabang Beach. A-to-B trails of 4–6 km for runners and walkers around Puerto Galera, Oriental Mindoro.",
+        "Puerto Galera Hash House Harriers — a mixed hash founded in October 1990 by 'Moby Dick', running " +
+        "every Saturday afternoon from Capt'n Greggs Dive Resort on Sabang Beach. A-to-B trails of 4–6 km for" +
+        " runners and walkers around Puerto Galera, Oriental Mindoro.",
       latitude: 13.5167, // Puerto Galera / Sabang Beach
       longitude: 120.9667,
     },
@@ -6284,7 +6287,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=-1SU", startTime: "09:30", confidence: "MEDIUM" }],
       hashCash: "250,000 Kip", // /monthly-bicycle-hash/: includes drinks at the beer stops and lunch
       description:
-        "The VH3 Monthly Bicycle Hash — an out-of-town bike hash founded by 'Mother Trucker', with Run #1 on 30 May 2010; held on the last Sunday of the month.",
+        "The VH3 Monthly Bicycle Hash — an out-of-town bike hash founded by 'Mother Trucker', with Run #1 on " +
+        "30 May 2010; held on the last Sunday of the month.",
       latitude: 17.9757,
       longitude: 102.6331,
     },
@@ -7229,7 +7233,9 @@ export const KENNELS: KennelSeed[] = [
       walkersWelcome: true, // "walk/run", family hash "from one year old"
       logoUrl: "/kennel-logos/jah3.gif", // self-hosted site icon (cropped-jah3 GIF, 512x512; magic bytes confirmed)
       description:
-        "Jamaica's islandwide hash, based in Kingston — a drinking club with a running problem. Co-founded 13 Feb 1998 by 'Nutcase' and 'Bags'. A family hash laying trails across central and eastern Jamaica, usually every other Sunday afternoon.",
+        "Jamaica's islandwide hash, based in Kingston — a drinking club with a running problem. Co-founded 13" +
+        " Feb 1998 by 'Nutcase' and 'Bags'. A family hash laying trails across central and eastern Jamaica, " +
+        "usually every other Sunday afternoon.",
       latitude: 18.0179, // Kingston anchor (runs are islandwide; no per-event coords published)
       longitude: -76.8099,
     },
@@ -7242,8 +7248,8 @@ export const KENNELS: KennelSeed[] = [
       country: "Grenada", // canonical NAME — code "GD" lives in region.ts
       website: "https://grenadahash.com/",
       facebookUrl: "https://www.facebook.com/groups/grenadahash", // gotothehash.net/caribbean.html (Feb 2026)
-      foundedYear: 1985, // /about-us/: "founded by Paul “Rigor Mortis” Slinger in 1985"
-      founder: "Rigor Mortis", // /about-us/; co-founder from Half-Mind #48
+      foundedYear: 1985, // /about-us/: founded in 1985
+      founder: "Rigor Mortis", // /about-us/
       // Parent hash (Half-Mind #48): Port of Spain H3 — not in HashTracks. Half-Mind's club email is not
       // published on grenadahash.com (contact form only), so contactEmail stays unset.
       // No scheduleTime: the On On moves with the season (4:00 PM in Aug, 3:30 PM in Nov).
@@ -7255,7 +7261,9 @@ export const KENNELS: KennelSeed[] = [
       walkersWelcome: true, // /next-hash/: "2 Trails: Walkers & Runners"
       logoUrl: "/kennel-logos/gh3-gd.png", // self-hosted GH3-GaryLogoSmall (PNG 260x282; magic bytes confirmed)
       description:
-        "Grenada Hash House Harriers, founded in 1985 by 'Rigor Mortis'. Every Saturday afternoon runners and walkers follow two trails at rotating locations around the Spice Isle (and Carriacou), then share Stag, Carib and local food. Dogs on a leash welcome; voluntary EC$3 hash cash.",
+        "Grenada Hash House Harriers, founded in 1985 by 'Rigor Mortis'. Every Saturday afternoon runners and" +
+        " walkers follow two trails at rotating locations around the Spice Isle (and Carriacou), then share " +
+        "Stag, Carib and local food. Dogs on a leash welcome; voluntary EC$3 hash cash.",
       latitude: 12.0561, // St George's (runs rotate island-wide)
       longitude: -61.7488,
     },
@@ -7304,7 +7312,10 @@ export const KENNELS: KennelSeed[] = [
       ],
       // hashCash / gm / hareRaiser left blank: unverifiable or stale (2019 election post).
       description:
-        "Zagreb's hash, founded on 2 January 1975 by a Washington DC H3 hasher, and one of the oldest kennels in Europe. Trails run fortnightly on Saturday mornings from autumn to spring and on Monday evenings in summer, mostly in the Medvednica hills above the city, with an anniversary run every 2 January from the top of Pantovčak.",
+        "Zagreb's hash, founded on 2 January 1975 by a Washington DC H3 hasher, and one of the oldest kennels" +
+        " in Europe. Trails run fortnightly on Saturday mornings from autumn to spring and on Monday evenings" +
+        " in summer, mostly in the Medvednica hills above the city, with an anniversary run every 2 January " +
+        "from the top of Pantovčak.",
       latitude: 45.81,
       longitude: 15.98,
     },
@@ -8157,7 +8168,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://c2h3.co.uk",
       logoUrl: "/kennel-logos/c2h3-gb.png", // self-hosted from c2h3.co.uk; magic bytes confirm PNG
       foundedYear: 1981, // History page: "established on 25th January 1981" (the 1984 meta tag is boilerplate)
-      // New to Hashing: "established on 25th January 1981 by PMW and Basil" (Half-Mind #1110: PMW = Mike Wallace;
+      // New to Hashing: "established on 25th January 1981 by PMW and Basil" (Half-Mind #1110;
       // its co-founder list names others — the kennel's own site wins).
       founder: "PMW & Basil",
       parentKennelCode: "lsw-h3", // Half-Mind #1110 parent hash: Little Sai Wan H3
