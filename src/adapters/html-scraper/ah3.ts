@@ -36,6 +36,7 @@ import type {
 import { hasAnyErrors } from "../types";
 import { fetchHTMLPage, decodeEntities, stripHtmlTags, filterEventsByWindow, chronoParseDate, parse12HourTime, normalizeHaresField, WEEKDAY_NAMES } from "../utils";
 import { inferUpcomingDate } from "../year-inference";
+import { onAfterFromPatterns } from "../on-after-text";
 
 // ── Constants ──
 
@@ -68,6 +69,15 @@ const TEASER_BANNER_RE = /^We Have A Run\b[^–—\-]*[–—-]\s*/i;
 
 /** Heading the site puts on a run that has no hare yet, in place of a name. */
 const HARE_WANTED_RE = /^Are you the hare\b/i;
+
+/**
+ * The on-after line of a run: "• On After at Brouwerij Wispe", "On-after: The Duke of Oz." (#4314).
+ * "On After, food" names no venue.
+ */
+const ON_AFTER_PATTERNS = [
+  /^[ •–-]*On[ -]After(?::| @| at\b| will be at\b| drinks at\b)(.*?)\.?$/im,
+  /^[ •–-]*On[ -]After\b/im, // no capture: the line names no venue
+];
 
 /** A complete Dutch postcode: "1077 XS" */
 const POSTCODE_RE = /\d{4}\s*[A-Z]{2}/;
@@ -211,10 +221,10 @@ export function parseEventSection(
   const nextRunIdx = lines.findIndex((l, i) => i > descStartIdx && RUN_NUMBER_RE.test(l));
   const nextRunHeadingIdx = nextRunIdx > descStartIdx ? nextRunIdx - 1 : -1;
   const nextDateIdx = lines.findIndex((l, i) => i > descStartIdx && DATE_TIME_RE.test(l));
-  const bounds = [goodToKnowIdx, nextRunHeadingIdx, nextRunIdx, nextDateIdx].filter(
-    (x) => x > descStartIdx,
-  );
-  const descEndIdx = bounds.length > 0 ? Math.min(...bounds) : lines.length;
+  const endBefore = (...idxs: number[]) => Math.min(lines.length, ...idxs.filter((x) => x > descStartIdx));
+  // The run's own lines, its good-to-know list included, end where the next run in the block starts.
+  const ownEndIdx = endBefore(nextRunHeadingIdx, nextRunIdx, nextDateIdx);
+  const descEndIdx = endBefore(goodToKnowIdx, ownEndIdx);
   const descLines = lines.slice(descStartIdx, descEndIdx).filter((l) => {
     // Skip venue name (already captured as location)
     if (location && l === venueLine) return false;
@@ -235,6 +245,7 @@ export function parseEventSection(
     if (l.length < 3) return false;
     return true;
   });
+  const onAfter = onAfterFromPatterns(lines.slice(descStartIdx, ownEndIdx).join("\n"), ON_AFTER_PATTERNS);
   const descText = descLines.join("\n").trim();
   const description = descText.length > 5 ? descText : undefined;
 
@@ -260,6 +271,7 @@ export function parseEventSection(
     location,
     locationStreet,
     startTime,
+    onAfter,
     description,
     // One link per run, never the bare page. After the run its /previous/ tile
     // has a new link, and merge swaps the old one out only if no other row still

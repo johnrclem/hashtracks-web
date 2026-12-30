@@ -28,7 +28,7 @@ import type { CancelledRun, RawEventData } from "../types";
 import { isCalledOff, toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
-import { extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, compilePatterns } from "../utils";
+import { extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, compilePatterns, isVenueUndecided } from "../utils";
 import { extractHares } from "../hare-extraction";
 import { parseDecimalCoordPair } from "@/lib/geo";
 import {
@@ -721,6 +721,8 @@ export interface FacebookDescriptionFields {
    */
   hares?: string | null;
   locationStreet?: string;
+  /** The venue named on the location line, above the street ("Location: Phone Booth Lounge"). #4317. */
+  venueName?: string;
   /** Run fee, free-form (`Hash Cash: $6` → `"$6"`). #1930. */
   cost?: string;
   /** Shiggy Scale 1–5 (`Shiggy: 3` → `3`); placeholder/non-numeric omitted. #1930. */
@@ -784,8 +786,10 @@ export function extractFieldsFromFbDescription(description: string): FacebookDes
     out.hares = null;
   }
 
-  const street = extractStreetBlock(trimmed);
-  if (street) {
+  const block = extractStreetBlock(trimmed);
+  if (block) {
+    const { street, venueName } = block;
+    if (venueName) out.venueName = venueName;
     // Belt-and-suspenders: strip any residual leading emoji/symbol decoration
     // from the final street. extractStreetBlock already filters per-line, but
     // a same-line "Location: 📍 123 Main St" path would slip through.
@@ -1025,7 +1029,7 @@ function buildAddressFromContinuation(continuation: string[]): string | undefine
   return joined;
 }
 
-function extractStreetBlock(description: string): string | undefined {
+function extractStreetBlock(description: string): { street: string; venueName?: string } | undefined {
   const lines = description.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const remainder = parseLocationLabel(lines[i]);
@@ -1033,7 +1037,13 @@ function extractStreetBlock(description: string): string | undefined {
     const seed = pickAddressRemainder(remainder);
     const continuation = collectAddressContinuation(lines, i + 1, seed ? [seed] : []);
     const candidate = buildAddressFromContinuation(continuation);
-    if (candidate) return candidate;
+    if (!candidate) continue;
+    const label = stripLeadingDecoration(remainder).replace(FB_TRAILING_PUNCT_RE, "");
+    // Only a plain name on a venue line, with the street below it. A digit or comma may be an address
+    // itself, and "Start: Park behind the church" is a direction.
+    const isName = !seed && !!label && !/[\d,:/]/.test(label) && !isVenueUndecided(label)
+      && /^\W*(?:location|launchpad)\s*:/i.test(lines.at(i) ?? "");
+    return { street: candidate, venueName: isName ? label : undefined };
   }
   return undefined;
 }

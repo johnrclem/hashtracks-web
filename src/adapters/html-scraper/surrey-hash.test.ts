@@ -74,9 +74,21 @@ describe("parseSurreyGridRow", () => {
     const row = parseSurreyGridRow(["2658 03 January 2027", "Dr Death", "TBC"], undefined, NOW);
     expect(row).toMatchObject({ runNumber: 2658, date: "2027-01-03", location: undefined });
   });
-  it("accepts a run-less bonus row", () => {
-    const row = parseSurreyGridRow(["01 January 2027", "Bonus trail", "Guildford"], undefined, NOW);
-    expect(row).toMatchObject({ runNumber: undefined, date: "2027-01-01" });
+  it("reads a run-less bonus row's name, hare, start and timetable (#4311)", () => {
+    const row = parseSurreyGridRow([
+      "01 January 2027",
+      "Bonus Haggis trail, courtesy of Le Pro\n12:00 and haggis at 13:00",
+      "Manor Farm Village Shop, Normandy, GU3 2DT. 11:15 coffee & cake\n12.00 Hash run and walk starts",
+    ], undefined, NOW);
+    expect(row).toMatchObject({
+      date: "2027-01-01",
+      title: "Bonus Haggis trail, courtesy of Le Pro",
+      hares: "Le Pro",
+      startTime: "12:00",
+      location: "Manor Farm Village Shop, Normandy, GU3 2DT",
+      notes: "12:00 and haggis at 13:00\n11:15 coffee & cake\n12.00 Hash run and walk starts",
+    });
+    expect(row?.runNumber).toBeUndefined();
   });
   it("rejects the header row and invalid dates", () => {
     expect(parseSurreyGridRow(["Run no. / Date", "Hare(s)", "Location"], undefined, NOW)).toBeNull();
@@ -115,9 +127,11 @@ describe("buildSurreyEvent", () => {
     );
     expect(e.date).toBe("2027-01-03");
   });
-  it("names run-less bonus trails from the hares cell and leaves hares empty", () => {
-    const e = buildSurreyEvent({ date: "2027-01-01", hares: "Bonus Haggis trail", location: "Guildford" });
-    expect(e).toMatchObject({ title: "Bonus Haggis trail", hares: undefined, runNumber: undefined });
+  it("keeps a bonus trail's own start and notes", () => {
+    const e = buildSurreyEvent({ date: "2027-01-01", title: "Bonus Haggis trail", startTime: "12:00", notes: "Haggis at 13:00" });
+    expect(e).toMatchObject({ title: "Bonus Haggis trail", startTime: "12:00", description: "Haggis at 13:00" });
+    expect(e.hares).toBeUndefined();
+    expect(buildSurreyEvent({ runNumber: 2650, date: "2026-11-08" }).startTime).toBe("11:00");
   });
 });
 

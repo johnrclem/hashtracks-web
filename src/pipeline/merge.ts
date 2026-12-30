@@ -2984,6 +2984,9 @@ async function upsertCanonicalEvent(
       // `null`, which is not "implausible") still flows through.
       const effectiveStartTime = event.startTime !== undefined ? event.startTime : existingEvent.startTime;
       const skipInvertedEndTime = isImplausibleEndTime(effectiveStartTime, event.endTime, event);
+      // #4312 SWH3 — the stored end came with an earlier start ("8:00 – 9:00"): a row that moves the
+      // start to 12:30 and names no end leaves it before the start.
+      const staleEndTime = !existingEvent.endDate && isImplausibleEndTime(effectiveStartTime, existingEvent.endTime);
       // dateUtc must follow the start time this update leaves on the event.
       // A raw with no startTime keeps the existing one (below), so composing
       // from the raw alone reset dateUtc to UTC noon while startTime kept its
@@ -3041,6 +3044,7 @@ async function upsertCanonicalEvent(
           ...(event.endTime !== undefined && !skipInvertedEndTime
             ? { endTime: event.endTime ?? null }
             : {}),
+          ...((event.endTime === undefined || skipInvertedEndTime) && staleEndTime ? { endTime: null } : {}),
           ...(event.cost !== undefined
             ? { cost: event.cost ?? null }
             : {}),

@@ -89,6 +89,8 @@ describe("HHHSAdapter", () => {
       ["9 February 2026", "2026-02-09"],
       ["16 February 2026", "2026-02-16"],
       ["1 May 2027", "2027-05-01"],
+      ["04-Jan-27", "2027-01-04"], // #4320: the sheet's format since Dec 2026
+      ["16 Feb 26", "2026-02-16"],
     ])("parses %s", (input, expected) => {
       expect(parseHHHSDate(input)).toBe(expected);
     });
@@ -99,7 +101,7 @@ describe("HHHSAdapter", () => {
       ["16/02/2026", "slash format"],
       ["16 Foo 2026", "invalid month"],
       ["32 March 2026", "invalid day"],
-      ["16 Feb 26", "abbreviated month + 2-digit year"],
+      ["16-Feb-126", "3-digit year"],
     ])("returns null for %s (%s)", (input) => {
       expect(parseHHHSDate(input)).toBeNull();
     });
@@ -273,6 +275,12 @@ describe("HHHSAdapter", () => {
         opts?.days === undefined ? undefined : { days: opts.days };
       return new HHHSAdapter().fetch(source, fetchOpts);
     }
+
+    it("reports an error when no row has a readable date (#4320)", async () => {
+      const result = await runFetch({ file: new Response(TABLE_MASTER_FILE.replaceAll(/\d{1,2} [A-Z][a-z]+ 20\d\d/g, "2026.02.16")) });
+      expect(result.events).toEqual([]);
+      expect(result.errors).toEqual([expect.stringContaining("readable date")]);
+    });
 
     it("parses the hareline table end-to-end", async () => {
       const result = await runFetch();

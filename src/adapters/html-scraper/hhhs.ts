@@ -10,7 +10,7 @@
  *
  * Table columns: Run#, Date, Hares, Location, Notes (the CSV's run-number
  * header is blank).
- * Date format: "29 December 2025" (D MMMM YYYY — full month, 4-digit year)
+ * Date format: "04-Jan-27" since Dec 2026, "29 December 2025" before (#4320).
  *
  * Single kennel: HHHS (Singapore, founded 1962 — the 2nd hash kennel in the world).
  * Paired with a lower-trust STATIC_SCHEDULE fallback so a Wix outage does not
@@ -45,10 +45,10 @@ const TABLE_MASTER_COMP_ID = "comp-jxzijgcm";
 // Date parsing
 // ---------------------------------------------------------------------------
 
-const HHHS_DATE_RE = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/;
+const HHHS_DATE_RE = /^(\d{1,2})[\s-]+([A-Za-z]+)[\s-]+(\d{4}|\d{2})$/;
 
 /**
- * Strict "D MMMM YYYY" parse → `YYYY-MM-DD` or `null`. Delegates to the
+ * Strict "D MMMM YYYY" / "DD-Mon-YY" parse → `YYYY-MM-DD` or `null`. Delegates to the
  * shared `parseDayMonthYearDate` helper with an HHHS-specific regex.
  */
 export function parseHHHSDate(text: string): string | null {
@@ -142,12 +142,14 @@ export function parseHHHSRow(
  * ("Pizza on site", "Indian Delights on site"). See file-header title policy.
  */
 const RUN_NAME_RE = /\b(?:run|hash)\b/i;
+/** An idea for a run nobody has named yet ("Suggestion: Raffles' Landing Run"), not its name. */
+const SUGGESTION_RE = /^suggestion\b/i;
 export function extractRunName(notes?: string): string | undefined {
   if (!notes) return undefined;
   const segment = notes
     .split(" - ")
     .map((s) => s.trim())
-    .find((s) => RUN_NAME_RE.test(s));
+    .find((s) => RUN_NAME_RE.test(s) && !SUGGESTION_RE.test(s));
   return segment || undefined;
 }
 
@@ -185,6 +187,10 @@ function buildRawEvent(parsed: ParsedHHHSRun, sourceUrl: string): RawEventData {
 // Adapter
 // ---------------------------------------------------------------------------
 
+function parseFailure(message: string): ScrapeResult {
+  return { events: [], errors: [message], errorDetails: { parse: [{ row: 0, error: message }] } };
+}
+
 export class HHHSAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -208,15 +214,17 @@ export class HHHSAdapter implements SourceAdapter {
     // A header drift (no Date column) or an empty sheet must not read as "no
     // runs": reconcile would cancel the whole hareline.
     if (!columnMap.has("date") || rows.length === 0) {
-      const message = `HHHS Table Master CSV has no Date column or no rows (headers: ${headers.join("|")})`;
-      return { events: [], errors: [message], errorDetails: { parse: [{ row: 0, error: message }] } };
+      return parseFailure(`HHHS Table Master CSV has no Date column or no rows (headers: ${headers.join("|")})`);
+    }
+
+    const parsedRows = rows.map((cells) => parseHHHSRow(cells, columnMap)).filter((row) => row !== null);
+    // The date format changed once without a word (#4320), and 0 runs looked like a healthy scrape.
+    if (parsedRows.length === 0) {
+      return parseFailure(`HHHS Table Master CSV: none of ${rows.length} rows has a readable date`);
     }
 
     const events: RawEventData[] = [];
-    for (const cells of rows) {
-      const parsed = parseHHHSRow(cells, columnMap);
-      if (!parsed) continue;
-
+    for (const parsed of parsedRows) {
       const eventDate = new Date(parsed.date + "T12:00:00Z");
       if (eventDate < minDate || eventDate > maxDate) continue;
 

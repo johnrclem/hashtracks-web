@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MeetupAdapter, extractApolloEvents, resolveVenue, isNumericId, dedupByDate, stripTrailingState, deduplicateWords, isStateFullName, buildRawEventFromApollo, extractHaresFromMeetupDescription, cleanMeetupTitle, detectBoilerplateBlocks, stripBoilerplateBlocks, extractRunNumberFromMeetupDescription, extractMeetupCost, extractMeetupTrailType, apolloEventsToRawEvents, stripSentencePeriod, extractMeetupDescriptionLocation, unescapeMarkdown, type ApolloEvent } from "./adapter";
 import { compilePatterns, normalizeDescriptionKey } from "../utils";
+import { compileKennelPatterns, type KennelPattern } from "../kennel-patterns";
 import { SOURCES } from "../../../prisma/seed-data/sources";
 import type { Source } from "@/generated/prisma/client";
 
@@ -2137,10 +2138,11 @@ function buildFromSeed(sourceName: string, title: string, kennelTag = "stub") {
     anchorTrailRunNumber?: boolean;
     runNumberPrefix?: string;
     titleRunNumberPatterns?: string[];
+    kennelPatterns?: KennelPattern[];
   };
   return buildRawEventFromApollo(
     { __typename: "Event", id: title, title, dateTime: "2026-11-21T14:00:00-05:00" },
-    {}, kennelTag, undefined, cfg.extractRunNumber === true, cfg.runNumberPrefix,
+    {}, kennelTag, compileKennelPatterns(cfg.kennelPatterns ?? []), cfg.extractRunNumber === true, cfg.runNumberPrefix,
     {
       anchorTrail: cfg.anchorTrailRunNumber === true,
       titleRunNumberPatterns: compilePatterns(cfg.titleRunNumberPatterns ?? [], "i"),
@@ -2234,6 +2236,16 @@ describe("buildRawEventFromApollo — runNumber (Richmond H3 rvah3, anchored)", 
 
   // #3284: Chain Gang's own full-name titles, which the trail anchor rejects,
   // are read by Richmond's seeded titleRunNumberPatterns.
+  it.each([
+    ["HAPPY NEW BEERS! RH3 #1727, BIBH3 #??, TMFMH3 #??, CHGH3 #??", 1727],
+    ["HAPPY NEW BEERS! RH3#1674, BIB#239, TITANIC#292, CHAIN#36, &OnOnAnon 6", 1674],
+  ])("files %j under all four kennels, with RH3's number (#4315)", (title, runNumber) => {
+    expect(buildFromSeed("Richmond H3 Meetup", title, "rvah3")).toMatchObject({
+      kennelTags: ["rvah3", "bibh3", "tmfmh3", "chain-gang-hhh"],
+      runNumber,
+    });
+  });
+
   const buildChainGang = (title: string) => buildFromSeed("Richmond H3 Meetup", title, "chain-gang-hhh");
 
   it.each([

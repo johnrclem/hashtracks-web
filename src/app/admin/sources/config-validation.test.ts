@@ -100,14 +100,15 @@ describe("validateSourceConfig", () => {
     });
 
     // #1023 step 4: multi-kennel array tag values — gated by source type
-    it("accepts a multi-kennel array tag pattern for GOOGLE_CALENDAR (migrated to matchKennelPatterns)", () => {
-      const errors = validateSourceConfig("GOOGLE_CALENDAR", {
+    it.each(["GOOGLE_CALENDAR", "MEETUP"])("accepts a multi-kennel array tag pattern for %s (migrated to matchKennelPatterns)", (type) => {
+      const errors = validateSourceConfig(type, {
+        groupUrlname: "g", kennelTag: "k", // required for Meetup
         kennelPatterns: [["Cherry City.*OH3", ["cch3-or", "oh3"]]],
       });
       expect(errors).toEqual([]);
     });
 
-    it.each(["MEETUP", "ICAL_FEED", "HTML_SCRAPER", "RSS_FEED"])(
+    it.each(["ICAL_FEED", "HTML_SCRAPER", "RSS_FEED"])(
       "rejects a multi-kennel array tag pattern for non-migrated source type %s",
       (type) => {
         const errors = validateSourceConfig(type, {
@@ -294,13 +295,13 @@ describe("validateSourceConfig", () => {
     });
   });
 
-  describe("alwaysStripTitleHareSpan validation", () => {
+  describe.each(["alwaysStripTitleHareSpan", "keepTitleHareSpan"])("%s validation", (key) => {
     it("accepts a boolean", () => {
-      expect(validateSourceConfig("GOOGLE_CALENDAR", { alwaysStripTitleHareSpan: true })).toEqual([]);
+      expect(validateSourceConfig("GOOGLE_CALENDAR", { [key]: true })).toEqual([]);
     });
 
     it("rejects a non-boolean", () => {
-      const errors = validateSourceConfig("GOOGLE_CALENDAR", { alwaysStripTitleHareSpan: "yes" });
+      const errors = validateSourceConfig("GOOGLE_CALENDAR", { [key]: "yes" });
       expect(errors).toHaveLength(1);
       expect(errors[0]).toContain("must be a boolean");
     });

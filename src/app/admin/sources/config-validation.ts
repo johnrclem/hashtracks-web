@@ -56,6 +56,7 @@ function validateRegex(
 const TYPES_SUPPORTING_MULTI_KENNEL_PATTERNS = new Set([
   "GOOGLE_CALENDAR",
   "FACEBOOK_HOSTED_EVENTS", // #1996 — FB adapter routes per-event via matchKennelPatterns
+  "MEETUP", // #4315: Richmond's joint New Year run
 ]);
 
 /** Per-entry tag-value validation for `validateKennelPatterns`. Extracted to
@@ -633,6 +634,9 @@ export function validateSourceConfig(
     && obj.alwaysStripTitleHareSpan !== undefined
     && typeof obj.alwaysStripTitleHareSpan !== "boolean") {
     errors.push("alwaysStripTitleHareSpan must be a boolean");
+  }
+  if (obj.keepTitleHareSpan !== undefined && typeof obj.keepTitleHareSpan !== "boolean") {
+    errors.push("keepTitleHareSpan must be a boolean");
   }
 
   // Type-specific validation

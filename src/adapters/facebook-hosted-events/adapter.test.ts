@@ -498,6 +498,21 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     expect(plain).not.toHaveProperty("trailType");
   });
 
+  it.each([
+    ["names the venue when the page's place is only its street", "1912 E Whipp Rd, Dayton, OH 45440-2921, United States", "Phone Booth Lounge"],
+    ["keeps a place at another house number", "44 Main St, Dayton, OH 45402, United States", "44 Main St, Dayton, OH 45402, United States"],
+    ["keeps a named place", "The Phone Booth", "The Phone Booth"],
+  ])("%s (#4317)", async (_name, place, expected) => {
+    const post = String.raw`Hare: A\nLocation: Phone Booth Lounge\n1912 E Whipp Rd #2920\nKettering, OH 45440`;
+    mockedFetch
+      .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML.replaceAll('"Big Air Myrtle Beach"', JSON.stringify(place))))
+      .mockResolvedValueOnce(htmlResponse(DETAIL_FIXTURE_HTML.replace(/("event_description":\{[^}]*?"text":")(?:[^"\\]|\\.)*"/, `$1${post}"`)));
+    const source = makeSource({ kennelTag: "gsh3", pageHandle: "GrandStrandHashing", timezone: "America/New_York", upcomingOnly: true });
+    const [event] = (await new FacebookHostedEventsAdapter().fetch(source, { days: 365 })).events;
+    expect(event.location?.startsWith(expected)).toBe(true);
+    expect(event.locationStreet).toBe("1912 E Whipp Rd #2920, Kettering, OH 45440");
+  });
+
   it("survives a detail-page fetch failure without dropping the listing event", async () => {
     mockedFetch
       .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML))

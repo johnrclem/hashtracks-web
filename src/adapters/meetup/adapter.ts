@@ -7,6 +7,7 @@ import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, 
 import { safeFetch } from "../safe-fetch";
 import { extractTemplateFields } from "../google-calendar/template-fields";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
+import { compileKennelPatterns, matchCompiledKennelPatterns, type CompiledKennelPattern, type KennelPattern } from "../kennel-patterns";
 import { isDeparturePhraseTitle, isFarewellNotice } from "../skip-rules";
 import { stripTrailingCtas } from "../title-cta";
 import { dropSeriesCopies, type SeriesPost } from "./series-copies";
@@ -73,7 +74,7 @@ export interface MeetupConfig {
   /** Kennel shortName to assign all events to. */
   kennelTag: string;
   /** Optional per-event kennel routing: [[regexPattern, kennelTag], ...] */
-  kennelPatterns?: [string, string][];
+  kennelPatterns?: KennelPattern[];
   /**
    * Opt-in: extract `#NNN` from event titles into `runNumber` (#1562). Off by
    * default — Meetup titles are free-form user prose and the shared
@@ -554,19 +555,6 @@ function extractDateTime(dateTime: string): { date: string; startTime: string } 
   };
 }
 
-/** Pre-compile kennel pattern strings into RegExp objects. */
-function compileKennelPatterns(
-  patterns?: [string, string][],
-): [RegExp, string][] | undefined {
-  if (!patterns) return undefined;
-  const compiled: [RegExp, string][] = [];
-  for (const [pattern, tag] of patterns) {
-    try { compiled.push([new RegExp(pattern, "i"), tag]); }
-    catch (e) { console.warn(`Malformed kennel pattern skipped: "${pattern}"`, e); }
-  }
-  return compiled.length > 0 ? compiled : undefined;
-}
-
 /**
  * Trail-context run-number *locator* for aggregate Meetup feeds (opt in via
  * `anchorTrailRunNumber`). Matches the prefix up to and including the "#" when it
@@ -1004,7 +992,7 @@ export function buildRawEventFromApollo(
   ev: ApolloEvent,
   state: Record<string, Record<string, unknown>>,
   kennelTag: string,
-  compiledPatterns?: [RegExp, string][],
+  compiledPatterns?: readonly CompiledKennelPattern[],
   extractRunNumber = false,
   runNumberPrefix?: string,
   // Per-fetch context, bundled into one object so the signature stays within the
@@ -1031,16 +1019,8 @@ export function buildRawEventFromApollo(
 
   const venueInfo = resolveVenue(state, ev.venue);
 
-  // Override kennelTag if title matches a kennel pattern
-  let resolvedKennelTag = kennelTag;
-  if (compiledPatterns && ev.title) {
-    for (const [re, tag] of compiledPatterns) {
-      if (re.test(ev.title)) {
-        resolvedKennelTag = tag;
-        break;
-      }
-    }
-  }
+  // Override kennelTag if title matches a kennel pattern; one with several kennels names co-hosts
+  const matchedTags = matchCompiledKennelPatterns(ev.title ?? "", compiledPatterns ?? []);
 
   const { hares, titleForDisplay } = resolveMeetupHares(ev.description, ev.title);
   const cleanedDesc = opts?.preCleaned
@@ -1076,7 +1056,7 @@ export function buildRawEventFromApollo(
 
   return {
     date,
-    kennelTags: [resolvedKennelTag],
+    kennelTags: matchedTags.length > 0 ? matchedTags : [kennelTag],
     title: cleanMeetupTitle(titleForDisplay),
     // Run-number extraction (with optional "R*n"-style prefix normalization)
     // lives in resolveRunNumber so this builder stays under the cognitive-
@@ -1200,7 +1180,7 @@ export function apolloEventsToRawEvents(
       ? new Set<string>()
       : detectBoilerplateBlocks(cleanedDescriptions);
 
-  const compiledPatterns = compileKennelPatterns(config.kennelPatterns);
+  const compiledPatterns = compileKennelPatterns(config.kennelPatterns ?? []);
   const anchorTrailRunNumber = config.anchorTrailRunNumber === true;
   const titleRunNumberPatterns = compilePatterns(config.titleRunNumberPatterns ?? [], "i");
   const skipTitleRes = compilePatterns(config.skipTitlePatterns ?? [], "i");

@@ -275,6 +275,30 @@ describe("parseEventSection — DOM-based event parsing", () => {
   });
 });
 
+describe("parseEventSection — on-after line (#4314)", () => {
+  const onAfter = (line: string, extra = "") => {
+    const $ = cheerio.load(`<div class="sec"><p><b>OlieBollen Cross</b></p>
+      <p>Run № <b>1505</b> by <b>Layher</b><br/><b>Sunday 03 January, 2027</b> at <b>15:00</b>h<br/>
+      <b>Station Weesp</b></p><p>_________________<br/>• Hash Cash €7.50<br/>${line}</p>${extra}</div>`);
+    return parseEventSection($("div.sec"), $, SOURCE_URL)?.onAfter;
+  };
+  it.each([
+    ["• On After at Brouwerij Wispe", "Brouwerij Wispe"],
+    ["On-after: The Duke of Oz.", "The Duke of Oz"],
+    ["On After will be at Cafe X", "Cafe X"],
+    ["On After:<br/>Bring €5 for the bag", null],
+    ["– On After TBD", null],
+    ["– On After, food", null],
+    ["• Bag Drop ?", undefined],
+  ])("reads %j as %j", (line, expected) => {
+    expect(onAfter(line)).toBe(expected);
+  });
+  it("does not take the next run's line", () => {
+    expect(onAfter("• Bag Drop ?", `<p>Run № <b>1506</b> by <b>Pink</b><br/><b>Saturday 16 January, 2027</b> at <b>15:00</b>h</p>
+      <p>• On After at De Kroeg</p>`)).toBeUndefined();
+  });
+});
+
 // ── #2311: teaser-banner conflation (current ah3.nl markup, no <p id>) ──
 
 describe("parseEventSection — teaser/run-block binding (#2311)", () => {

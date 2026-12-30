@@ -1475,6 +1475,11 @@ interface CalendarSourceConfig {
    */
   alwaysStripTitleHareSpan?: boolean;
   /**
+   * LAH3 (#4307): the title is the hares' names ("LAH3 - Dandy Man Cam"). Read them with
+   * `titleHarePattern` and keep the title, which has nothing else to say.
+   */
+  keepTitleHareSpan?: boolean;
+  /**
    * When true, strip a trailing dangling hare label ("…Walkers. Hare:" /
    * "…Walkers. Hare") from the title when NO hare was extracted (#2146 RDH3:
    * TBA rows are "RDH3 XX Walkers. Hare: " with an empty hare, so the
@@ -2242,7 +2247,7 @@ export function buildRawEventFromGCalItem(
   // and suffix patterns (hares at end: "AH3 #1833 - Location - Hare Name").
   // The prior code assumed prefix-only and did title.slice(captureGroup.length),
   // which mangled titles when the capture group was at the end.
-  if (matchedTitleHarePattern && (haresFromTitle || sourceConfig?.alwaysStripTitleHareSpan === true)) {
+  if (matchedTitleHarePattern && !sourceConfig?.keepTitleHareSpan && (haresFromTitle || sourceConfig?.alwaysStripTitleHareSpan === true)) {
     const titleMatch = matchedTitleHarePattern.exec(title);
     if (titleMatch && titleMatch[1]) {
       const hareText = titleMatch[1];
