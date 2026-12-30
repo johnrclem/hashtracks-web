@@ -296,8 +296,7 @@ function parseRunBody(blocks: Block[], start: number, end: number, leadLines: st
   for (let i = start + 1; i < end; i++) {
     const block = blocks[i];
     if (HARES_LABEL_RE.test(block.text)) {
-      const next = blocks[i + 1];
-      if (next && i + 1 < end) labelHares = parseHaresBlock(next.text);
+      if (i + 1 < end) labelHares = parseHaresBlock(blocks[i + 1].text);
       i += 1; // consume the hares value block
       continue;
     }
