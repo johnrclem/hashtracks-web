@@ -187,6 +187,13 @@ describe.each([
     kept: ["Run 2957- Chunda", "Run 2953 - XMAS", "3000 runs Celebration", "Run 2956- Not the Kings Park run by Hamersley HHH"],
     ruleCount: 2,
   },
+  {
+    // #4310: courtesy rows for a neighbour with its own sources.
+    name: "Bull Moon Upcoming Runs",
+    dropped: ["This is not at Bull Moon Hash, but another local group; more details can be found on https://www.bbch3.co.uk. Brum & Black Country H3 100"],
+    kept: ["Bull Moon 250", "T3 #232", "Not the usual Bull Moon Hash"],
+    ruleCount: 1,
+  },
 ])("$name silentlySkipPatterns (alert fixes)", ({ name, dropped, kept, ruleCount }) => {
   const source = SOURCES.find((s) => s.name === name);
   if (!source) throw new Error(`${name} seed source missing`);
