@@ -90,7 +90,6 @@ export function extractHares(hareHtml: string): string | undefined {
   const names = text
     .split(/[\n\r]+/)
     .map((l) => l.trim())
-    .filter(Boolean)
     .map((l) => l.replace(/^(?:and|&)(?:\s+|$)/i, "").replace(/\s(?:and|&)$/i, "").trim())
     .filter((n) => n.length > 1 && !isPlaceholder(n));
 

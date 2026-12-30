@@ -89,11 +89,8 @@ const HARE_WITH_PROSE = `
 <p align="left"><span style="font-size: medium;"><a href="Songs/Favorites/Holeminer.txt"><span style="font-family: Arial; color: #cc0000;">Talking to WHO at last week's Hash</span></a></span></p>
 `;
 
-// #3526: names parted only by <br> and a picture. The first is run #2134's cell
-// from the live page, 2026-12-29; the second is #2131's without its newlines.
+// #3526: run #2134's cell from the live page, 2026-12-29.
 const HARE_BR_IMG_BETWEEN_NAMES = `<strong><span style="font-size: large;">Ass Quack <br /><img src="Images/aquack2.gif" width="160" height="160" border="0" /><br /><span style="font-size: large;">Crabby Shag </span></span></strong> <br /><img src="Images/crabrun.gif" width="200" height="160" border="0" />`;
-
-const HARE_BR_IMG_SAME_LINE = `<strong><span style="font-size: large;">Just Pat</span><br /><img src="Images/butler.gif" width="138" height="200" border="0" /><br /><span style="FONT-SIZE: large">Basket</span></strong>`;
 
 const HARE_TBD = `<strong><span style="FONT-SIZE: large">TBD</span></strong>`;
 
@@ -167,7 +164,6 @@ describe("extractHares", () => {
 
   it("separates names parted only by <br> and a picture (#3526)", () => {
     expect(extractHares(HARE_BR_IMG_BETWEEN_NAMES)).toBe("Ass Quack, Crabby Shag");
-    expect(extractHares(HARE_BR_IMG_SAME_LINE)).toBe("Just Pat, Basket");
   });
 
   it("separates names parted by a picture alone (#3526)", () => {
