@@ -686,6 +686,17 @@ describe("extractFieldsFromFbDescription (#1319)", () => {
     expect(f.locationStreet).toBe("300 S Pine Island Rd Plantation FL 33324");
   });
 
+  it.each([
+    ["Location: Phone Booth Lounge", "Phone Booth Lounge"],
+    ["Start: Park behind the church", undefined],
+    ["Location: TBD", undefined],
+    ["Location: https://maps.app.goo.gl/x", undefined],
+  ])("reads the venue above the street from %j as %j (#4317)", (line, venueName) => {
+    const f = extractFieldsFromFbDescription(`${line}\n1912 E Whipp Rd #2920\nKettering, OH 45440`);
+    expect(f.locationStreet).toBe("1912 E Whipp Rd #2920, Kettering, OH 45440");
+    expect(f.venueName).toBe(venueName);
+  });
+
   it("does not split a venue-only Location value without a ZIP", () => {
     expect(extractFieldsFromFbDescription("Location: Studio 54, Broadway\nPre Lube: x").locationStreet).toBeUndefined();
   });

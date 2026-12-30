@@ -187,6 +187,10 @@ function buildRawEvent(parsed: ParsedHHHSRun, sourceUrl: string): RawEventData {
 // Adapter
 // ---------------------------------------------------------------------------
 
+function parseFailure(message: string): ScrapeResult {
+  return { events: [], errors: [message], errorDetails: { parse: [{ row: 0, error: message }] } };
+}
+
 export class HHHSAdapter implements SourceAdapter {
   type = "HTML_SCRAPER" as const;
 
@@ -210,20 +214,17 @@ export class HHHSAdapter implements SourceAdapter {
     // A header drift (no Date column) or an empty sheet must not read as "no
     // runs": reconcile would cancel the whole hareline.
     if (!columnMap.has("date") || rows.length === 0) {
-      const message = `HHHS Table Master CSV has no Date column or no rows (headers: ${headers.join("|")})`;
-      return { events: [], errors: [message], errorDetails: { parse: [{ row: 0, error: message }] } };
+      return parseFailure(`HHHS Table Master CSV has no Date column or no rows (headers: ${headers.join("|")})`);
     }
 
     const parsedRows = rows.map((cells) => parseHHHSRow(cells, columnMap)).filter((row) => row !== null);
     // The date format changed once without a word (#4320), and 0 runs looked like a healthy scrape.
     if (parsedRows.length === 0) {
-      const message = `HHHS Table Master CSV: none of ${rows.length} rows has a readable date`;
-      return { events: [], errors: [message], errorDetails: { parse: [{ row: 0, error: message }] } };
+      return parseFailure(`HHHS Table Master CSV: none of ${rows.length} rows has a readable date`);
     }
 
     const events: RawEventData[] = [];
     for (const parsed of parsedRows) {
-
       const eventDate = new Date(parsed.date + "T12:00:00Z");
       if (eventDate < minDate || eventDate > maxDate) continue;
 

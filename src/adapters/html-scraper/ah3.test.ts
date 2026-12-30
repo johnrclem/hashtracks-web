@@ -285,6 +285,8 @@ describe("parseEventSection — on-after line (#4314)", () => {
   it.each([
     ["• On After at Brouwerij Wispe", "Brouwerij Wispe"],
     ["On-after: The Duke of Oz.", "The Duke of Oz"],
+    ["On After will be at Cafe X", "Cafe X"],
+    ["On After:<br/>Bring €5 for the bag", null],
     ["– On After TBD", null],
     ["– On After, food", null],
     ["• Bag Drop ?", undefined],

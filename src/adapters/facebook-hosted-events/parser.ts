@@ -28,7 +28,7 @@ import type { CancelledRun, RawEventData } from "../types";
 import { isCalledOff, toCancelledRun } from "../cancelled-run";
 import { formatYmdInTimezone, formatTimeInZone, isValidTimezone } from "@/lib/timezone";
 import { FB_EVENT_ID_RE, isAdminNoticeTitle, isPlaceholderTitle } from "./constants";
-import { extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, compilePatterns } from "../utils";
+import { extractHashRunNumber, extractNumberFromPatterns, hasPlaceholderRunNumber, compilePatterns, isVenueUndecided } from "../utils";
 import { extractHares } from "../hare-extraction";
 import { parseDecimalCoordPair } from "@/lib/geo";
 import {
@@ -1039,8 +1039,11 @@ function extractStreetBlock(description: string): { street: string; venueName?: 
     const candidate = buildAddressFromContinuation(continuation);
     if (!candidate) continue;
     const label = stripLeadingDecoration(remainder).replace(FB_TRAILING_PUNCT_RE, "");
-    // Only a plain name with the street on the next line; with a digit or comma it may be an address itself.
-    return { street: candidate, venueName: !seed && label && !/[\d,]/.test(label) ? label : undefined };
+    // Only a plain name on a venue line, with the street below it. A digit or comma may be an address
+    // itself, and "Start: Park behind the church" is a direction.
+    const isName = !seed && !!label && !/[\d,:/]/.test(label) && !isVenueUndecided(label)
+      && /^\W*(?:location|launchpad)\s*:/i.test(lines[i]);
+    return { street: candidate, venueName: isName ? label : undefined };
   }
   return undefined;
 }

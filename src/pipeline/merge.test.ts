@@ -3332,6 +3332,7 @@ describe("time/cost field clearing on update (#530)", () => {
   // #4312 SWH3 #1826 — the calendar's 08:00–09:00, then the blog's 12:30 without an end.
   it.each([
     ["clears a stored end that the new start leaves behind", "09:00", null, {}, { endTime: null }],
+    ["clears it when the row's own end is before its start too", "09:00", null, { endTime: "09:00" }, { endTime: null }],
     ["keeps a stored end after the new start", "16:00", null, {}, {}],
     ["keeps an end past midnight", "00:15", null, {}, {}],
     ["keeps the end of a run that ends on a later day", "09:00", new Date("2026-08-16T12:00:00Z"), {}, {}],

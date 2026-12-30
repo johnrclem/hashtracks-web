@@ -3044,7 +3044,7 @@ async function upsertCanonicalEvent(
           ...(event.endTime !== undefined && !skipInvertedEndTime
             ? { endTime: event.endTime ?? null }
             : {}),
-          ...(event.endTime === undefined && staleEndTime ? { endTime: null } : {}),
+          ...((event.endTime === undefined || skipInvertedEndTime) && staleEndTime ? { endTime: null } : {}),
           ...(event.cost !== undefined
             ? { cost: event.cost ?? null }
             : {}),
