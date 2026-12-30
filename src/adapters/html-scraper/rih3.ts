@@ -85,11 +85,13 @@ export function extractHares(hareHtml: string): string | undefined {
   $("br, img").replaceWith("\n");
 
   const text = $("body").text();
+  // An open slot can run over two lines ("Hare / Needed").
+  if (isPlaceholder(text.replaceAll(/\s+/g, " "))) return undefined;
   const names = text
     .split(/[\n\r]+/)
     .map((l) => l.trim())
     .filter(Boolean)
-    .map((l) => l.replace(/^(?:and|&)\s+/i, "").trim())
+    .map((l) => l.replace(/^(?:and|&)(?:\s+|$)/i, "").replace(/\s(?:and|&)$/i, "").trim())
     .filter((n) => n.length > 1 && !isPlaceholder(n));
 
   return names.length > 0 ? names.join(", ") : undefined;
