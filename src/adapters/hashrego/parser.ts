@@ -307,7 +307,7 @@ export function parseEventDetail(
     cleanHashRegoLocation(descAddress.labeled) ||
     // A note typed in the block's address line does not outrank a real address.
     addressLike(blockAddress) ||
-    cleanHashRegoLocation(descAddress.loose) ||
+    looseStartAddress(domLocation.venue, blockAddress, descAddress.loose) ||
     blockAddress;
   const locationUrl = descLocationUrl || domLocation.mapsUrl;
 
@@ -551,6 +551,20 @@ function extractLocationFromDom(
  */
 function addressLike(value: string | undefined): string | undefined {
   return value && /[\d,]/.test(value) ? value : undefined;
+}
+
+/**
+ * An address found loose in the description, unless the start block says the
+ * start isn't announced ("Start Location TBA"). Then a loose address is not the
+ * start either: it is usually a mailing address for payment.
+ */
+function looseStartAddress(
+  blockVenue: string | undefined,
+  blockAddress: string | undefined,
+  loose: string | undefined,
+): string | undefined {
+  const startUnannounced = blockVenue !== undefined && !cleanHashRegoLocation(blockVenue) && !addressLike(blockAddress);
+  return startUnannounced ? undefined : cleanHashRegoLocation(loose);
 }
 
 /**

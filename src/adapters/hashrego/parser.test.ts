@@ -352,6 +352,16 @@ describe("start address against the description's other addresses (#3938)", () =
     );
   });
 
+  it("takes no loose address when the block says the start is TBA", () => {
+    const location = `<div class="col-sm-6 location"><h4><strong>Start Location Details</strong></h4>
+    <div class="tab-content"><div class="tab-pane active" id="location"><p>Start Location TBA</p></div></div></div>`;
+    const description = "Dinner and dancing.\n\nPay by check, made out and mailed to 12 Example Way, Ithaca, NY 14850.";
+    const entry = indexEntry();
+    const parsed = parseEventDetail(page({ ogDescription: description, location }), entry.slug, entry);
+    expect(parsed.location).toBeUndefined();
+    expect(parsed.locationAddress).toBeUndefined();
+  });
+
   it("still reads an address typed straight after a colon", () => {
     const entry = indexEntry();
     const parsed = parseEventDetail(page({ ogDescription: "Address:123 Main St, Ithaca, NY 14850" }), entry.slug, entry);
