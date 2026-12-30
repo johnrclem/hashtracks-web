@@ -19,16 +19,13 @@ SET "locationName" = NULL,
     latitude = NULL,
     longitude = NULL,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM "RawEvent" r
+JOIN "Source" s ON s.id = r."sourceId" AND s.type = 'HASHREGO'
 WHERE e.id = 'cmwwe9x5s003m08l40fk6dbpp'
+  AND r."eventId" = e.id
   AND e."locationAddress" IS NOT NULL
   AND e."locationName" = e."locationAddress"
   AND e."adminAuditLog" IS NULL
-  AND EXISTS (
-    SELECT 1
-    FROM "RawEvent" r
-    JOIN "Source" s ON s.id = r."sourceId" AND s.type = 'HASHREGO'
-    WHERE r."eventId" = e.id
-      AND strpos(r."rawData"->>'description', e."locationAddress") > 0
-  );
+  AND strpos(r."rawData"->>'description', e."locationAddress") > 0;
 
 COMMIT;
