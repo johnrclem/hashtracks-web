@@ -89,6 +89,9 @@ const HARE_WITH_PROSE = `
 <p align="left"><span style="font-size: medium;"><a href="Songs/Favorites/Holeminer.txt"><span style="font-family: Arial; color: #cc0000;">Talking to WHO at last week's Hash</span></a></span></p>
 `;
 
+// #3526: run #2134's cell from the live page, 2026-12-29.
+const HARE_BR_IMG_BETWEEN_NAMES = `<strong><span style="font-size: large;">Ass Quack <br /><img src="Images/aquack2.gif" width="160" height="160" border="0" /><br /><span style="font-size: large;">Crabby Shag </span></span></strong> <br /><img src="Images/crabrun.gif" width="200" height="160" border="0" />`;
+
 const HARE_TBD = `<strong><span style="FONT-SIZE: large">TBD</span></strong>`;
 
 const DIRECTION_WITH_MAPS = `
@@ -157,6 +160,35 @@ describe("extractHares", () => {
     expect(result).toBe("Hairy Kirschner, Luxury Box");
     expect(result).not.toContain("Talking");
     expect(result).not.toContain("Holeminer");
+  });
+
+  it("separates names parted only by <br> and a picture (#3526)", () => {
+    expect(extractHares(HARE_BR_IMG_BETWEEN_NAMES)).toBe("Ass Quack, Crabby Shag");
+  });
+
+  it("separates names parted by a picture alone (#3526)", () => {
+    expect(extractHares(`<span>Shemale</span><img src="Images/x.gif"/>Pussy Galore`)).toBe("Shemale, Pussy Galore");
+  });
+
+  it("drops a conjunction beside a break (#3526)", () => {
+    expect(extractHares("<span>Hym <br/>and <br/>Basket</span>")).toBe("Hym, Basket");
+    expect(extractHares("<span>Donkey and<br/>Basket &amp;<br/>Rusty</span>")).toBe("Donkey, Basket, Rusty");
+    expect(extractHares("<span>Andy<br/>Brand</span>")).toBe("Andy, Brand");
+  });
+
+  it("keeps a name whole across inline tags", () => {
+    expect(extractHares(`<strong><span>Hym <b>Wrng</b> Gye</span><br/></strong>`)).toBe("Hym Wrng Gye");
+  });
+
+  it("returns undefined for an open slot written over two lines (#3526)", () => {
+    expect(extractHares("<span>Hare <br/>Needed</span>")).toBeUndefined();
+    expect(extractHares(`<span>Need a</span><br/><img src="Images/x.gif"/>Hare`)).toBeUndefined();
+  });
+
+  it("keeps the named hare beside an open slot (#3526)", () => {
+    expect(extractHares("<span>Hare Needed</span><br/><span>Basket</span>")).toBe("Basket");
+    expect(extractHares("<span>Hare <br/>Needed</span><br/><span>Basket</span>")).toBe("Basket");
+    expect(extractHares("<span>Basket</span><br/><span>Hare <br/>Needed</span>")).toBe("Basket");
   });
 
   it("returns undefined for TBD placeholder", () => {

@@ -77,17 +77,37 @@ export function extractHares(hareHtml: string): string | undefined {
 
   // Remove non-hare content
   $("p").remove();
-  $("img").remove();
   $("a").remove();
   $("font").remove();
 
-  const text = $("body").text();
-  const names = text
+  // Each hare has a line of their own, often with a picture under it. The source
+  // doesn't always put a newline by those tags, so the tags mark the breaks. #3526
+  $("br, img").replaceWith("\n");
+
+  const lines = $("body")
+    .text()
     .split(/[\n\r]+/)
     .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => l.replace(/^(?:and|&)\s+/i, "").trim())
-    .filter((n) => n.length > 1 && !isPlaceholder(n));
+    .map((l) => l.replace(/^(?:and|&)(?:\s+|$)/i, "").replace(/\s(?:and|&)$/i, "").trim())
+    .filter((l) => l.length > 1);
+
+  const names: string[] = [];
+  let skipNext = false;
+  for (const [i, line] of lines.entries()) {
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
+    if (isPlaceholder(line)) continue;
+    // An open slot can run over two lines ("Hare / Needed"). Skip only those two:
+    // a named hare may share the cell.
+    const next = lines.at(i + 1);
+    if (next !== undefined && isPlaceholder(`${line} ${next}`)) {
+      skipNext = true;
+      continue;
+    }
+    names.push(line);
+  }
 
   return names.length > 0 ? names.join(", ") : undefined;
 }
