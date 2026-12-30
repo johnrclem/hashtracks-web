@@ -3647,21 +3647,14 @@ describe("extractLocationFromDescription", () => {
     expect(extractLocationFromDescription("Start: 18:30")).toBeUndefined();
   });
 
-  // #4044 KAW!H3 #661: the venue is a "start location:" link; "meet:" is a time with a note.
-  it("reads 'start location:' and not a 'meet:' time (#4044)", () => {
-    const desc = "start location: https://maps.app.goo.gl/NRLhwx1jRyEkRVgH6?g_st=ic\n\nmeet: 3:30 pm (note earlier start time)\nhares off: 4:00 pm";
-    expect(extractLocationFromDescription(desc)).toBe("https://maps.app.goo.gl/NRLhwx1jRyEkRVgH6?g_st=ic");
-  });
-
-  it("leaves 'start location:' prose alone (#4044)", () => {
-    expect(extractLocationFromDescription("Start Location: Back yard, text the hare for the address")).toBeUndefined();
-    expect(extractLocationFromDescription("Start Location: North end of the lot\nAddress: 4101 Main St")).toBe("4101 Main St");
-  });
-
   it("returns undefined for a time followed by a note in brackets (#4044)", () => {
     expect(extractLocationFromDescription("meet: 3:30 pm (note earlier start time)")).toBeUndefined();
     expect(extractLocationFromDescription("Meet: 18:30 (sharp)")).toBeUndefined();
     expect(extractLocationFromDescription("Meet: 7:00  PM")).toBeUndefined();
+  });
+
+  it("keeps a venue in brackets after a time", () => {
+    expect(extractLocationFromDescription("Meet: 7:00 pm (at the Tipsy Cow, 123 Main St)")).toBe("7:00 pm (at the Tipsy Cow, 123 Main St)");
   });
 
   it("keeps a venue that only opens with a time-like number", () => {
@@ -5946,6 +5939,42 @@ describe("buildRawEventFromGCalItem — single-event audit-stream cases", () => 
     const event = buildRawEventFromGCalItem(testGCalEvent(overrides), { defaultKennelTag: kennel });
     expect(event).not.toBeNull();
     assert(event!);
+  });
+});
+
+describe("buildRawEventFromGCalItem — 'start location:' maps link (#4044 KAW!H3)", () => {
+  const LINK = "https://maps.app.goo.gl/NRLhwx1jRyEkRVgH6?g_st=ic";
+  const build = (description: string, over: { summary?: string; location?: string } = {}, compiled = {}) =>
+    buildRawEventFromGCalItem(
+      { summary: "KAW!H3 #661", description, start: { dateTime: "2026-12-24T15:30:00-06:00" }, status: "confirmed", ...over },
+      { defaultKennelTag: "kawh3" },
+      compiled,
+    );
+
+  it("uses the link as the pin and leaves the venue empty", () => {
+    const event = build(`start location: ${LINK}\n\nmeet: 3:30 pm (note earlier start time)\nhares off: 4:00 pm`);
+    expect(event?.location).toBeUndefined();
+    expect(event?.locationUrl).toBe(LINK);
+  });
+
+  it("takes only the link when text follows it", () => {
+    expect(build(`Start location: ${LINK} (park behind)`)?.locationUrl).toBe(LINK);
+  });
+
+  it("ignores words, and links that are not maps", () => {
+    expect(build("Start location: Back yard, text the hare for the address")?.locationUrl).toBeUndefined();
+    expect(build("Start location: https://w3w.co/a.b.c")?.locationUrl).toBeUndefined();
+  });
+
+  it("never displaces a venue given another way", () => {
+    expect(build(`Start location: ${LINK}\nAddress: 123 Main St, Austin`)?.location).toBe("123 Main St, Austin");
+    expect(build(`Start location: ${LINK}`, { location: "30.290552, -97.772365" })?.location).toBe("30.290552, -97.772365");
+    expect(build(`Start location: ${LINK}`, { summary: "Hash #1983 - Start @ Henry Thomas Dr." }, { compiledTitleLocationPatterns: [/Start @ (.+)$/i] })?.location)
+      .toContain("Henry Thomas Dr");
+  });
+
+  it("gives no pin when the venue is undecided", () => {
+    expect(build(`Start location: ${LINK}`, { location: "Somewhere in Austin -- Location is TBD for now!" })?.locationUrl).toBeUndefined();
   });
 });
 
