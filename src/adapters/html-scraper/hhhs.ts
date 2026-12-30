@@ -32,7 +32,7 @@
 import type { CheerioAPI } from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { stripPlaceholder, buildDateWindow, fetchHTMLPage, isVenueUndecided } from "../utils";
+import { stripPlaceholder, buildDateWindow, fetchHTMLPage, stripZeroWidth } from "../utils";
 import { namedOnAfterVenue } from "../on-after-text";
 import { fetchWixTableMasterCsv, parseDayMonthYearDate } from "./wix-table-master";
 
@@ -195,8 +195,13 @@ function buildRawEvent(parsed: ParsedHHHSRun, sourceUrl: string): RawEventData {
 export interface HHHSNextRun {
   runNumber: number;
   date: string;
-  details: Pick<RawEventData, "locationStreet" | "locationUrl" | "onAfter">;
+  details: Pick<RawEventData, "location" | "locationUrl" | "onAfter">;
 }
+
+/** A full street address, which every venue line on the homepage has ended in. */
+const SG_ADDRESS_RE = /^\S.*\bSingapore \d{6}$/i;
+const GOOGLE_MAPS_RE = /^https:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.|maps\.)?google\.com(?:\.sg)?\/maps)\b/;
+const TO_BE_ADVISED_RE = /\bto be (?:advised|confirmed)\b/i;
 
 /**
  * Read the homepage's "NEXT RUN" block: one paragraph per line, "Run #3336: Memorial Run",
@@ -204,9 +209,9 @@ export interface HHHSNextRun {
  */
 export function parseHHHSNextRun($: CheerioAPI): HHHSNextRun | null {
   const paragraphs = $("p").toArray().map((el) => ({
-    text: $(el).text().replaceAll(/[\u200B\s]+/g, " ").trim(),
+    text: stripZeroWidth($(el).text()).replaceAll(/\s+/g, " ").trim(),
     href: $(el).find("a").attr("href"),
-  }));
+  })).filter((p) => p.text);
   const start = paragraphs.findIndex((p) => /^next run$/i.test(p.text));
   if (start < 0) return null;
   const block = paragraphs.slice(start + 1, start + 10);
@@ -216,21 +221,29 @@ export function parseHHHSNextRun($: CheerioAPI): HHHSNextRun | null {
   const date = parseHHHSDate(valueOf(/^date\s*:/i) ?? "");
   if (!Number.isFinite(runNumber) || !date) return null;
 
-  const mapIdx = block.findIndex((p) => /^map\s*:/i.test(p.text));
-  // The address is the line above the map link. A line with a label is another field.
-  const address = mapIdx > 0 ? stripPlaceholder(block.at(mapIdx - 1)?.text) : undefined;
-  const hasAddress = !!address && !/^[a-z -]{1,12}:/i.test(address) && !isVenueUndecided(address);
-  const mapUrl = block.at(mapIdx)?.href;
+  const location = block.map((p) => p.text.replace(/^(?:location|venue|address)\s*:\s*/i, "")).find((line) => SG_ADDRESS_RE.test(line));
+  const mapUrl = block.find((p) => /^map\s*:/i.test(p.text))?.href;
   const onOn = valueOf(/^on[ -]?on\s*:/i);
   return {
     runNumber,
     date,
     details: {
-      ...(hasAddress ? { locationStreet: address } : {}),
-      ...(hasAddress && mapUrl?.startsWith("https://maps.app.goo.gl/") ? { locationUrl: mapUrl } : {}),
-      ...(onOn === undefined ? {} : { onAfter: namedOnAfterVenue(onOn) }),
+      ...(location ? { location } : {}),
+      ...(location && mapUrl && GOOGLE_MAPS_RE.test(mapUrl) ? { locationUrl: mapUrl } : {}),
+      ...(onOn === undefined ? {} : { onAfter: TO_BE_ADVISED_RE.test(onOn) ? null : namedOnAfterVenue(onOn) }),
     },
   };
+}
+
+/**
+ * What the homepage says about a run. While it can't be read, or has moved on to a later run, the
+ * coming run goes out without a venue: merge then keeps the address and pin it has, which the
+ * hareline's shorter text would replace.
+ */
+function nextRunDetails(run: ParsedHHHSRun, comingDate: string | undefined, nextRun: HHHSNextRun | null) {
+  if (nextRun && nextRun.date === run.date && nextRun.runNumber === run.runNumber) return nextRun.details;
+  const isUnread = !nextRun || nextRun.date > run.date;
+  return isUnread && run.date === comingDate ? { location: undefined } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -256,8 +269,6 @@ export class HHHSAdapter implements SourceAdapter {
       fetchWixTableMasterCsv(sourceUrl, TABLE_MASTER_COMP_ID),
       fetchHTMLPage(new URL("/", sourceUrl).href),
     ]);
-    // Extra detail only: without it the rows go out as the hareline has them, and merge keeps
-    // the address it has stored.
     const nextRun = homepage.ok ? parseHHHSNextRun(homepage.$) : null;
     const fetchDurationMs = Date.now() - fetchStart;
     if (!csv.ok) {
@@ -279,13 +290,14 @@ export class HHHSAdapter implements SourceAdapter {
       return parseFailure(`HHHS Table Master CSV: none of ${rows.length} rows has a readable date`);
     }
 
+    const today = new Date().toISOString().slice(0, 10);
+    const comingDate = parsedRows.map((row) => row.date).filter((date) => date >= today).sort((a, b) => a.localeCompare(b)).at(0);
     const events: RawEventData[] = [];
     for (const parsed of parsedRows) {
       const eventDate = new Date(parsed.date + "T12:00:00Z");
       if (eventDate < minDate || eventDate > maxDate) continue;
 
-      const isNextRun = nextRun?.runNumber === parsed.runNumber && nextRun?.date === parsed.date;
-      events.push({ ...buildRawEvent(parsed, sourceUrl), ...(isNextRun ? nextRun?.details : {}) });
+      events.push({ ...buildRawEvent(parsed, sourceUrl), ...nextRunDetails(parsed, comingDate, nextRun) });
     }
 
     return {

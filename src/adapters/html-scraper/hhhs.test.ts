@@ -99,19 +99,24 @@ describe("HHHSAdapter", () => {
         runNumber: 3336,
         date: "2027-01-04",
         details: {
-          locationStreet: "Mandai Road, Track 16, Singapore 729760",
+          location: "Mandai Road, Track 16, Singapore 729760",
           locationUrl: "https://maps.app.goo.gl/abc",
           onAfter: null,
         },
       });
     });
 
-    it.each(["TBC", "", "Location TBA"])("takes neither address nor pin while the venue reads %j", (address) => {
+    it.each(["TBC", "", "Location TBA", "To be advised", "Singapore 729760", "Bring a torch"])("takes neither address nor pin while the venue reads %j", (address) => {
       expect(parse(homepage({ address }))?.details).toEqual({ onAfter: null });
     });
 
-    it("does not take the hares' line when the address line is missing", () => {
-      expect(parse(homepage().replace(/<div><p>Mandai.*?<\/div>/, ""))?.details).toEqual({ onAfter: null });
+    it("reads a labelled address above a blank paragraph", () => {
+      const html = homepage({ address: "Location: Mandai Road, Track 16, Singapore 729760</p><p>\u200B" });
+      expect(parse(html)?.details).toMatchObject({ location: "Mandai Road, Track 16, Singapore 729760", locationUrl: "https://maps.app.goo.gl/abc" });
+    });
+
+    it.each(["to be advised by the Hares", "To be confirmed", "TBC"])("names no on-on for %j", (onOn) => {
+      expect(parse(homepage({ onOn }))?.details.onAfter).toBeNull();
     });
 
     it("reads nothing without the block or its date", () => {
@@ -320,23 +325,36 @@ describe("HHHSAdapter", () => {
     it("adds the homepage's address, map link and on-on to the next run only (#4321)", async () => {
       const { events } = await runFetch({ home: homepage({ run: "3290", date: "16 February 2026", onOn: "Adam Road Food Centre" }) });
       expect(events.find((e) => e.runNumber === 3290)).toMatchObject({
-        location: "42 Ridout Road - Pasi's place",
-        locationStreet: "Mandai Road, Track 16, Singapore 729760",
+        location: "Mandai Road, Track 16, Singapore 729760",
         locationUrl: "https://maps.app.goo.gl/abc",
         onAfter: "Adam Road Food Centre",
       });
-      expect(events.filter((e) => "locationStreet" in e)).toHaveLength(1);
+      expect(events.filter((e) => e.locationUrl)).toHaveLength(1);
     });
 
-    it.each([
-      ["is about another date", homepage({ run: "3290", date: "23 February 2026" })],
-      ["is a bot check", "<p>Checking your request</p>"],
-      ["does not load", undefined],
-    ])("lists the hareline as it is when the homepage %s", async (_name, home) => {
-      const { events, errors } = await runFetch({ home });
-      expect(errors).toEqual([]);
-      expect(events).toHaveLength(5);
-      expect(events.some((e) => "locationStreet" in e || "onAfter" in e)).toBe(false);
+    describe("on the days before run 3290", () => {
+      beforeEach(() => { vi.useFakeTimers({ now: new Date("2026-02-14T04:00:00Z") }); });
+      afterEach(() => { vi.useRealTimers(); });
+      const venueOf = async (home?: string) => {
+        const { events, errors } = await runFetch({ home });
+        expect(errors).toEqual([]);
+        return events.find((e) => e.runNumber === 3290)?.location;
+      };
+
+      it.each([
+        ["is a bot check", "<p>Checking your request</p>"],
+        ["does not load", undefined],
+        ["has moved on to a later run", homepage({ run: "3291", date: "23 February 2026" })],
+      ])("leaves the stored venue alone when the homepage %s", async (_name, home) => {
+        expect(await venueOf(home)).toBeUndefined();
+      });
+
+      it.each([
+        ["still shows last week's run", homepage({ run: "3289", date: "9 February 2026" })],
+        ["names no venue yet", homepage({ run: "3290", date: "16 February 2026", address: "TBC" })],
+      ])("takes the hareline's venue when the homepage %s", async (_name, home) => {
+        expect(await venueOf(home)).toBe("42 Ridout Road - Pasi's place");
+      });
     });
 
     it("reports an error when no row has a readable date (#4320)", async () => {
