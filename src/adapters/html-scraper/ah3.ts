@@ -76,7 +76,7 @@ const HARE_WANTED_RE = /^Are you the hare\b/i;
  */
 const ON_AFTER_PATTERNS = [
   /^[ •–-]*On[ -]After(?::| @| at\b| will be at\b| drinks at\b)(.*?)\.?$/im,
-  /^[ •–-]*On[ -]After\b()/im,
+  /^[ •–-]*On[ -]After\b/im, // no capture: the line names no venue
 ];
 
 /** A complete Dutch postcode: "1077 XS" */
