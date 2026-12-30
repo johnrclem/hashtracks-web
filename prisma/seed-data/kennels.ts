@@ -114,7 +114,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Random",
       scheduleNotes: "Random Saturdays or Sundays; mostly retired, runs occasional holiday and themed hashes (Friendsgiving, Super Bowl, Mardi Gras).",
       foundedYear: 1997,
-      founder: "Paul Ashlin, Roy Gilbert & Joyce Saltalamachia",
+      founder: "Paul Ashlin, Dogface & Joyce Saltalamachia",
       description:
         "Founded as New Amsterdam Summer Sunday H3 on 27 Apr 1997. Runs the outer " +
         "boroughs of NYC, Westchester, Northern New Jersey and beyond — \"the bits " +
@@ -178,7 +178,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "Originally biweekly Wednesdays at 7:00 PM, Oct–Apr (\"Winter Wednesdays\"); resurrected post-COVID as \"Weekend Wankers\" running Sundays at 2:00 PM.",
       foundedYear: 1997,
-      founder: "Geoff Baldwin & Alice Harrison",
+      founder: "Steamer & Four Wheel Drive",
       description:
         "Founded on 22 Oct 1997 as New Amsterdam Winter Wednesday H3, running " +
         "biweekly Wednesday evenings through the colder months. Resurrected after " +
@@ -271,7 +271,7 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=WEEKLY;BYDAY=SU", startTime: "13:09", label: "Winter", validFrom: "10-16", validUntil: "03-31", displayOrder: 1 },
       ],
       hashCash: "$5", foundedYear: 1988,
-      founder: "Charlie 'Ace' Kellogg (co-founder Todd 'Moon' Dunn)", // Half-Mind #361 (#3751)
+      founder: "Ace (co-founder Moon)", // Half-Mind #361 (#3751)
       description: "Weekly hash in Rochester with seasonal schedule: Thursday evenings in summer, Sunday afternoons in winter.",
       latitude: 43.16, longitude: -77.61,
     },
@@ -537,7 +537,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
       // #3312: chicagohash.org says every Sunday; 2026 summer ran 22 Sundays, 2 Mondays.
       scheduleNotes: "Every Sunday at 2:00 PM, year-round.",
-      founder: "Guy \"Sir Guy of Guy\" Woodford", // #3310: chicagohash.org founding page
+      founder: "Sir Guy of Guy", // #3310: chicagohash.org founding page
       description: "Chicago's original kennel, founded June 19, 1978. Weekly Sunday afternoon runs.",
     },
     {
@@ -555,7 +555,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$5",
       scheduleFrequency: "Monthly", scheduleNotes: "Evenings near the full moon",
       // #3576: Half-Mind #251.
-      founder: "Cable 'Downwind' Spence (co-founders E 'Horn-E' Foertsch, Vince 'Cosmo' Orazatti)",
+      founder: "Downwind (co-founders Horn-E, Cosmo)",
       parentKennelCode: "ch3",
       description: "Monthly hash near the full moon (est. 1987). Day of week varies with the lunar cycle. Prelaid A-to-A trails of about 4–5 miles from local pubs, with a small mixed pack; visitors welcome.",
     },
@@ -837,7 +837,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$6",
       foundedYear: 1979,
       // #3466: Half-Mind #105 (verified 2026-10-17).
-      founder: "Dave Davis (co-founder Bob 'Old English' English)",
+      founder: "Old English",
       parentKennelCode: "motherh3",
       description: "One of the longest-running active hashes in the U.S., founded in 1979 (originally as the Alamo H3). Biweekly Sunday afternoon runs through East Bay open-space and parks, usually live trails, with circle and on-on-on at a nearby pub afterwards.",
     },
@@ -870,7 +870,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Alternates Thursdays with FHAC-U",
       description: "Biweekly Thursday evening hash in the South Bay. Longer trails, more family-friendly. Alternates with FHAC-U.",
       foundedYear: 1984,
-      founder: "Eron 'No Hands' Flory",
+      founder: "No Hands",
       parentKennelCode: "svh3",
     },
     {
@@ -971,7 +971,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "contact@lbh3.org",
       logoUrl: "/kennel-logos/lbh3.png",
       foundedYear: 1985,
-      description: "Founded January 6, 1985 by Dal \"Jock\" Trader, Jerry \"Eject\" Templeman, and Andy \"Zapata\" Limon. Runs Thursday evening during Spring/Summer and Sunday morning in the Fall/Winter, often with 50+ attendance. Visitors and virgins always welcome. Also hosts the Southern California kennel directory at lbh3.org/socal.",
+      description: "Founded January 6, 1985 by \"Jock\", \"Eject\" and \"Zapata\". Runs Thursday evening during Spring/Summer and Sunday morning in the Fall/Winter, often with 50+ attendance. Visitors and virgins always welcome. Also hosts the Southern California kennel directory at lbh3.org/socal.",
       latitude: 33.77, longitude: -118.19,
     },
     {
@@ -1043,7 +1043,7 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "/kennel-logos/clh3-sd.png", // #3509: sdh3.com hareline
       foundedYear: 1980,
       contactEmail: "clh3@sdh3.com",
-      founder: "Mark 'Gnog Gnog' Carass (co-founder Bob 'Dogfish' Fenner)",
+      founder: "Gnog Gnog (co-founder Dogfish)",
       parentKennelCode: "sdh3",
       hashCash: "$5", description: "San Diego's weekly Monday evening hash, with starts all over the city. Meet at 6:15 PM, hares off at 6:30. Trails run 2–5 miles, usually with Turkey and Eagle options and a beer check about halfway, and normally end at a bar.",
       latitude: 32.72, longitude: -117.16,
@@ -1172,7 +1172,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "GM@cityhash.org.uk",
       foundedYear: 1989,
       // #3334: cityhash.org.uk/hashtory and /faq.
-      founder: "Phil \"Myrtle\" Mertell",
+      founder: "Myrtle",
       mailingListUrl: "https://mailchi.mp/8389e2a30f2c/signup",
       whatsappUrl: "https://chat.whatsapp.com/IGxObk8EhnkKgbZmUvlen7",
     },
@@ -1251,11 +1251,11 @@ export const KENNELS: KennelSeed[] = [
       website: "https://enfieldhash.org", foundedYear: 1999, // run 1: 20/05/99
       logoUrl: "https://www.enfieldhash.org/eh3_logo.gif",
       contactEmail: "webmaster@enfieldhash.org", // home page, written "webmaster AT enfieldhash DOT org"
-      founder: "Tim 'Lunchbox' Hall (co-founder Adam 'Mouse' Shepherd)", // /new-runners
+      founder: "Lunchbox (co-founder Mouse)", // /new-runners
       parentKennelCode: "cityh3", // Half-Mind #1134 (#3738)
       scheduleFrequency: "Monthly", scheduleNotes: "3rd Wednesday, 7:30 PM",
       hashCash: "£1 (first run free)",
-      description: "Enfield Hash was founded in May 1999 by Tim \"Lunchbox\" Hall and Adam \"Mouse\" Shepherd, because no existing hash club was making use of the excellent hash territory that is the woods and parks of north London. Each Enfield Hash run typically has a group of 12-15 runners.",
+      description: "Enfield Hash was founded in May 1999 by \"Lunchbox\" and \"Mouse\", because no existing hash club was making use of the excellent hash territory that is the woods and parks of north London. Each Enfield Hash run typically has a group of 12-15 runners.",
     },
     {
       kennelCode: "ch4", shortName: "CH4", fullName: "Catch the Hare Hash House Harriers", region: "London", country: "UK",
@@ -1280,7 +1280,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", anchorDate: "2026-11-09", startTime: "19:30" }],
       foundedYear: 1986, hashCash: "€2",
       // #3473: Half-Mind #1023. Parent hash Athlone H3 is not in HashTracks.
-      founder: "Tom Balzer (co-founder Kevin 'OGM' Lynch)",
+      founder: "OGM",
       description: "Ireland's longest-running hash, founded in 1986. Runs every other Monday at 19:30 from a pub in the Dublin area; the Mondays in between belong to its sister series, I ♥ Monday.",
       latitude: 53.3498, longitude: -6.2603,
     },
@@ -1355,7 +1355,7 @@ export const KENNELS: KennelSeed[] = [
     { kennelCode: "dafth3", shortName: "DAFT H3", fullName: "Dunfermline and Fife Tuesday Hash House Harriers",
       region: "Edinburgh", country: "UK", logoUrl: "/kennel-logos/dafth3.png",
       website: "https://www.edinburghh3.com/dunfermline--fife-daft-h3.html",
-      founder: "Rod 'Animal' Nisbit", foundedYear: 1994, // genealogy.gotothehash.net: First Run 08 Nov 1994
+      founder: "Animal", foundedYear: 1994, // genealogy.gotothehash.net: First Run 08 Nov 1994
       scheduleDayOfWeek: "Tuesday", scheduleTime: "7:00 PM", scheduleFrequency: "Monthly", // first Tuesday monthly, not weekly (#2571)
       scheduleNotes: "Monthly first-Tuesday-evening hash based in Dunfermline / Fife; trails around Fife and West Edinburgh (e.g. South Queensferry).",
       hashCash: "£1", description: "The Dunfermline and Fife Tuesday hash.",
@@ -1654,7 +1654,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       // #3516: stuttgarthash.de/history.html; fee: dsth3.gotothehash.net; the mailing list serves all Stuttgart kennels.
       foundedYear: 2009,
-      founder: "Ed 'Hazukashii' Howell",
+      founder: "Hazukashii",
       hashCash: "Free (bring your own drinks and snacks)",
       mailingListUrl: "https://groups.io/g/stuttgarthash",
       description: "Stuttgart's weekly Tuesday evening hash: free and no-frills, so bring your own drinks and snacks. Founded in 2009 to run on Wednesdays, it moved to Tuesdays by popular demand.",
@@ -1737,7 +1737,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "onsec-bsh3@harrier.eu.org", // On-Sec role alias, the kennel RSS feed's managingEditor
       mailingListUrl: "https://basel.harrier.eu.org/lists/",
       foundedYear: 1996, // contacts page: "GM 1996-2003 (Runs #1 - #94)"; Half-Mind #1073 first hash 1996-01-13
-      founder: "Richard 'Jammies' Rader (co-founders Mel 'Mad Max' Byron, Martin 'Mealticket' Palmer)", // Half-Mind #1073
+      founder: "Jammies (co-founders Mad Max, Mealticket)", // Half-Mind #1073
       // Parent hash (Half-Mind): Orlando H3 — not in HashTracks, so no parentKennelCode.
       hashCash: "CHF 5",
       walkersWelcome: true,
@@ -1944,7 +1944,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://rh3.run/",
       facebookUrl: "https://www.facebook.com/groups/2606571919485199",
       // #3285: Half-Mind #866 (Alive and Verified).
-      founder: "Walter \"I-Feel Tower\" Moore (co-founders Beth \"2nd Cumming\" Moore, Ira \"Choo Choo\" Birch, Serenity \"17/18\" Rowland)",
+      founder: "I-Feel Tower (co-founders 2nd Cumming, Choo Choo, 17/18)",
       parentKennelCode: "rvah3",
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "Monthly Saturday ride near the new moon.",
@@ -2115,7 +2115,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.meetup.com/charlotte-hash-house-harriers/",
       facebookUrl: "https://www.facebook.com/groups/CharlotteH3/",
       // #3275: founder, parent and Hornets Nest origin from Half-Mind #323 (unverified).
-      founder: "Paul \"Fleet Stryder\" Meyer (co-founder Stephenie \"Honey Thighs\" Meyer)", parentKennelCode: "bah3",
+      founder: "Fleet Stryder (co-founder Honey Thighs)", parentKennelCode: "bah3",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Biweekly", scheduleTime: "2:00 PM",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-05-30", startTime: "14:00" }],
       hashCash: "$10 (first visit free)", foundedYear: 1992,
@@ -2163,7 +2163,7 @@ export const KENNELS: KennelSeed[] = [
       // #3631: ctrh3.com; founders and parent: Half-Mind #322.
       website: "https://www.ctrh3.com",
       logoUrl: "/kennel-logos/ctrh3.png", // #3631: event image on ctrh3.com
-      founder: "Byron 'Hoot' Hooten & Terry 'Bush Whacker' Brady",
+      founder: "Hoot & Bush Whacker",
       parentKennelCode: "lrh3",
       description: "Weekly Sunday runs in the Fayetteville area since 1984. The kennel calls itself \"the shiggiest, most rowdy kennel on the Eastern Seaboard\".",
       latitude: 35.05, longitude: -78.88,
@@ -2277,7 +2277,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1978,
       logoUrl: "/kennel-logos/dh3-tx.png",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
-      description: "Biweekly Saturday runs in the Dallas area. Founded 1 October 1978 by Dewey 'Pockets' Dethrow as a daughter of Singapore H3 — one of the older active kennels in North America.",
+      description: "Biweekly Saturday runs in the Dallas area. Founded 1 October 1978 by 'Pockets' as a daughter of Singapore H3 — one of the older active kennels in North America.",
       latitude: 32.78, longitude: -96.80,
     },
     {
@@ -2338,7 +2338,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$5",
       // #3603: Half-Mind #455; gotothehash.net agrees on 1987.
       foundedYear: 1987,
-      founder: "Robert 'Captain Naked' Holden (co-founders John 'Puke' Smith II, Barry 'Dr. Pocket Rocket' Jarvis)",
+      founder: "Captain Naked (co-founders Puke, Dr. Pocket Rocket)",
       parentKennelCode: "h4-tx",
       description: "Weekly runs in San Antonio. Schedule switches seasonally between Friday evenings and Sunday afternoons.",
       latitude: 29.42, longitude: -98.49,
@@ -2633,8 +2633,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Biweekly",
       // #3337: founder and seasonal times from Half-Mind #180; drinking practice from bvdh3.net/about.
       scheduleNotes: "Every other Saturday: 4:00 PM during daylight saving time, 2:00 PM in winter. Drinking practice most Thursdays at various venues.",
-      hashCash: "$5", foundedYear: 1999, founder: "Nick Green",
-      description: "Hashing in the Melbourne / Palm Bay / Brevard County area.",
+      hashCash: "$5", foundedYear: 1999, description: "Hashing in the Melbourne / Palm Bay / Brevard County area.",
     },
     {
       kennelCode: "h3sc", shortName: "Space Coast H3", fullName: "Space Coast Hash House Harriers", region: "Orlando, FL",
@@ -2886,7 +2885,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "11:00 AM", scheduleFrequency: "Biweekly",
       // #3565: founder: Half-Mind #15; email: Hash Rego kennel page. Parent hash Yong-San H3 is not in HashTracks.
       contactEmail: "ChattValleyHash@yahoo.com",
-      founder: "Gwen 'Seaman Shower' Pedigo (co-founders Bloody Mary, Astroglide)",
+      founder: "Seaman Shower (co-founders Bloody Mary, Astroglide)",
       description: "Alternate Saturday morning runs in the Columbus/Chattahoochee Valley area.",
     },
     // --- Rome ---
@@ -2925,7 +2924,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$5", foundedYear: 1997,
       logoUrl: "/kennel-logos/chh3.jpg", // #3344: Meetup group crest
       // #3344: Half-Mind #416.
-      founder: "Chuck \"Shit Happens\" Magera (co-founders Larry \"Melon Molester\" Ford, Laurie \"Bo Peep\" Smith)",
+      founder: "Shit Happens (co-founders Melon Molester, Bo Peep)",
       parentKennelCode: "ch3-sc",
       description: "Biweekly Saturday runs in Charleston. Free for virgins.",
     },
@@ -2933,7 +2932,7 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "budh3", shortName: "BUDH3", fullName: "Beaufort Ugly Dog Hash House Harriers", region: "Charleston, SC",
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
       foundedYear: 2008,
-      founder: "Soraja \"MoneyShot\" Davis", // #3258: Half-Mind #413 only (unverified)
+      founder: "MoneyShot", // #3258: Half-Mind #413 only (unverified)
       // #3258: lineage per Half-Mind #413
       description: "Alternate Saturday runs in Beaufort and the surrounding area. Parented by Iwakuni White Snake H3; no longer part of Savannah H3.",
     },
@@ -2961,7 +2960,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://sites.google.com/site/columbianhhh/",
       logoUrl: "/kennel-logos/colh3.jpg", // #3585: Half-Mind #415
       contactEmail: "ch3hashflash@gmail.com",
-      founder: "Debra 'Hash Harlot' Stakes & Clay 'Slippery Seaman' Kelley",
+      founder: "Hash Harlot & Slippery Seaman",
       parentKennelCode: "samurai-h3",
       description: "Oldest kennel in South Carolina (1986). 1st & 3rd Sunday runs in Columbia. Under-21s need to bring a parent or legal guardian.",
     },
@@ -3086,7 +3085,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1987,
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Biweekly + Full Moon",
       scheduleNotes: "2nd & 4th Saturdays at 1pm plus Full Moon evening runs. Hotline 866-656-5477 for run info.",
-      description: "Founded 17 May 1987 by Wrong Way Corrigan — THE Mother Hash of Oregon. Biweekly Saturday afternoon trails plus Full Moon evening runs in the Portland metro area. Tyrant I and founder: Mark 'Wrong Way Corrigan' Cook.",
+      description: "Founded 17 May 1987 by Wrong Way Corrigan — THE Mother Hash of Oregon. Biweekly Saturday afternoon trails plus Full Moon evening runs in the Portland metro area.",
       latitude: 45.52, longitude: -122.68,
     },
     {
@@ -3335,7 +3334,7 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=MONTHLY;BYDAY=3SA", confidence: "MEDIUM", label: "3rd Saturday (usual)", displayOrder: 0 },
       ],
       foundedYear: 2002, // HHH Genealogy: "First Run: 30 Sep 2002"; 100th trail 2015-01-17
-      founder: "Brian 'Clark Kunt' Kerns", // Half-Mind #317: "Founded Aug 2002 by Brian \"Clark Kunt\" Kerns, formerly from Houston HHH"
+      founder: "Clark Kunt", // Half-Mind #317: "Founded Aug 2002 by Brian \"Clark Kunt\" Kerns, formerly from Houston HHH"
       parentKennelCode: "h4-tx", // Half-Mind #317 parent hash: Houston H3
       hashCash: "$5",
       dogFriendly: true, // post "Trail:" lines ("A to A; Dog friendly")
@@ -3474,7 +3473,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly, Saturday or Sunday early afternoon (2pm/2:30pm)",
       hashCash: "$10", foundedYear: 1987,
-      founder: "John 'Dr. Death' Hain (Motown H3, 1987); Anne 'Babe' Hiltner née Kirschke (Ann Arbor H3, 1989). Kennels merged 8 May 2004.",
+      founder: "Dr. Death (Motown H3, 1987); Babe (Ann Arbor H3, 1989). Kennels merged 8 May 2004.",
       description: "Metro Detroit and Ann Arbor's weekly hash, rotating Saturday/Sunday afternoons. Founded as Motown H3 in 1987 and merged with Ann Arbor H3 in 2004 — the largest kennel in Michigan.",
       latitude: 42.33, longitude: -83.05,
     },
@@ -3568,7 +3567,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/PhoenixHHH.ORG",
       website: "https://www.phoenixhhh.org",
       foundedYear: 1988,
-      founder: "Wrong Way and Lazarus Arnold",
+      founder: "Wrong Way & Lazarus",
       description: "The Phoenix Hash House Harriers, founded in October 1988 at North Mountain Park. It is the umbrella for the valley's hashes (Wrong Way, Hump D, LBH, Full Moon, JHOT and others); its specials, such as the Red Dress Run, campouts and anniversary hashes, are listed here.",
       latitude: 33.45, longitude: -112.07,
     },
@@ -3695,7 +3694,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1991, hashCash: "$5",
       description: "Oahu's flagship weekly Saturday hash. Hashing in paradise since 1991.",
       latitude: 21.31, longitude: -157.86,
-      founder: "Ed 'Hazukashii' Howell (co-founders Scott 'Anal Farmer' Sheldon, Kip 'DOT' Carpenter)",
+      founder: "Hazukashii (co-founders Anal Farmer, DOT)",
     },
     {
       // #644: Fool Moon H3 runs its own full-moon trails (own run numbering, e.g.
@@ -3765,7 +3764,7 @@ export const KENNELS: KennelSeed[] = [
       ],
       hashCash: "$8 ($4 non-drinkers)",
       foundedYear: 1987,
-      founder: "Geoff 'Little Tooter' Jumper", // homepage: "DH3's inaugural run was held on June 28, 1987, when founder, Geoff “Little Tooter” Jumper…"
+      founder: "Little Tooter", // homepage: "DH3's inaugural run was held on June 28, 1987, when founder, Geoff “Little Tooter” Jumper…"
       parentKennelCode: "lrh3", // Half-Mind #376 parent hash: Little Rock H3
       mailingListUrl: "https://eepurl.com/be8tcf", // homepage "Join The Email List" (Mailchimp)
       logoUrl: "/kennel-logos/dh3-oh.png", // self-hosted WP site icon (cropped-favicon512, resized to 160px); magic bytes confirmed PNG
@@ -3906,7 +3905,7 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "https://frankfurt-hash.de/images/jem/categories/fh3_logo-round_1929773731.jpg",
       facebookUrl: "https://www.facebook.com/groups/FrankfurtH3/", // /index.php/social-media (private group)
       // Half-Mind #1009: first hash 1987-04-27, founder and co-founder; parent Baghdad H3 is not in HashTracks (#3740).
-      foundedYear: 1987, founder: "Jürgen 'Double D' Decker (co-founder Alfred-Kurt 'Gutten Tite' Zuber)",
+      foundedYear: 1987, founder: "Double D (co-founder Gutten Tite)",
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Thursdays 7:00 PM (May–Aug); Sundays 2:30 PM (Sep–Apr).",
       // Seasonal (corrected — a prior fix wrongly flattened this to year-round Thursday):
@@ -4067,7 +4066,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "2nd and 4th Fridays",
       hashCash: "¥1,000", foundedYear: 2004,
       // #3678: f3h3.net (founder, GM); gotothehash.net (founder, parent).
-      founder: "John 'Old Sock' Antweiler",
+      founder: "Old Sock",
       gm: "Grand Canyon",
       parentKennelCode: "tokyo-h3",
       description: "Tokyo biweekly Friday evening hash running on the 2nd and 4th Fridays. A-to-A trails, 7-8 km, starting near central Tokyo train stations.",
@@ -4396,7 +4395,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Saturday trails + Thursday drinking practice + monthly Moonlight trail",
       hashCash: "$5",
       foundedYear: 1982,
-      founder: "'Barnacle Bill' Butler & Chris 'Flip Flop' Stovall",
+      founder: "Barnacle Bill & Flip Flop",
       description: "Memphis' primary hash kennel since 1982. Saturday afternoon trails, Thursday drinking practice, and first-Friday moonlight trails. Home of the annual Dead Elvis celebration (since 1993). Hotline: 901-818-9732 option 3.",
       latitude: 35.15, longitude: -90.05,
     },
@@ -4615,7 +4614,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1995,
       // #3499: ch4.dk and ch4.dk/wtf; founder and parent: Half-Mind #989.
       contactEmail: "codpiece@ch4.dk",
-      founder: "Morten 'Pretty Boy' Bromose",
+      founder: "Pretty Boy",
       parentKennelCode: "ch3-dk",
       scheduleTime: "8:00 PM",
       description: "Copenhagen's full-moon hash: Friday evening pub crawls in the Copenhagen area.",
@@ -4820,7 +4819,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Friday closest to full moon",
       foundedYear: 1993,
       // #3489: founder, parent and fee: Half-Mind #1233; time, sporadic runs, hare contact: eh3.org/efmh3.
-      founder: "Bruce 'Meatless' Thomas (co-founder John 'Splash & Dash' Cosco)",
+      founder: "Meatless (co-founder Splash & Dash)",
       parentKennelCode: "eh3-ab",
       hashCash: "Free (pay as you go)",
       hareRaiser: "Dr. Diddle",
@@ -4833,7 +4832,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://www.eh3.org/bash/",
       logoUrl: "https://www.eh3.org/wp-content/uploads/2017/06/Edm_bash-full.jpg", // eh3.org/hashes (#3416)
       facebookUrl: "https://www.facebook.com/groups/2417491059", // eh3.org/bash-fbash
-      founder: "Michel 'Kraft Dinner' Lamontagne", // Half-Mind #1232; parent Intreadable Walking Hash is not in HashTracks
+      founder: "Kraft Dinner", // Half-Mind #1232; parent Intreadable Walking Hash is not in HashTracks
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Summer only (approx May-Oct)",
       foundedYear: 1993,
@@ -4844,7 +4843,7 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "snash-eh3", shortName: "SNASH", fullName: "Edmonton Snowshoe & Fat Bike Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       website: "https://www.eh3.org/snash/",
       // eh3.org/hashes: first snowshoe hash Tue 13 Nov 2012, founded by Estelle "Pitstop", no fee (#3426).
-      foundedYear: 2012, founder: "Estelle 'Pitstop'", hashCash: "Free", parentKennelCode: "eh3-ab",
+      foundedYear: 2012, founder: "Pitstop", hashCash: "Free", parentKennelCode: "eh3-ab",
       logoUrl: "https://www.eh3.org/wp-content/uploads/2017/06/Edmonton-SNASH.jpg",
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Winter only (approx Nov-Apr)",
@@ -4896,7 +4895,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "oh3-no", shortName: "OH3", fullName: "Oslo Hash House Harriers", region: "Oslo", country: "Norway",
       website: "https://www.oh3.no",
-      foundedYear: 1989, founder: "Ahluetta and Nye Hughes",
+      foundedYear: 1989, founder: "Ahluetta and His Excellency",
       logoUrl: "https://www.oh3.no/local/images/oh3/oh3-logo-2024-troll-color-d.png",
       contactEmail: "onsec@oh3.no",
       hashCash: "kr. 40 (without food) / kr. 70 (with food)",
@@ -4928,7 +4927,7 @@ export const KENNELS: KennelSeed[] = [
       description: "Albuquerque's hash kennel. Saturday trails + Tuesday CLiT + monthly Full Moon Wednesdays.",
       latitude: 35.08, longitude: -106.65,
       foundedYear: 1983,
-      founder: "Ray 'Vegemite' Cody (co-founder Dick 'Penile Anchor' Danforth)",
+      founder: "Vegemite (co-founder Penile Anchor)",
     },
 
     // ── Alabama ──
@@ -5062,7 +5061,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly Sunday afternoons around 3–4 PM and weekly Wednesday evenings at 7 PM. Trail locations are posted on Facebook the day of each run — or call the hotline 501-666-HASH at noon on Sundays.",
       foundedYear: 1974,
-      description: "One of the oldest hashes in the United States — the 3rd US kennel, founded August 1974 by Bob 'Hazardous Waste' Rooke out of the Seoul H3 lineage. Still running twice a week, every week, 50+ years later.",
+      description: "One of the oldest hashes in the United States — the 3rd US kennel, founded August 1974 by 'Hazardous Waste' out of the Seoul H3 lineage. Still running twice a week, every week, 50+ years later.",
       latitude: 34.75, longitude: -92.29,
     },
 
@@ -5226,11 +5225,11 @@ export const KENNELS: KennelSeed[] = [
       region: "Kuala Lumpur, MY", country: "Malaysia",
       website: "https://klfullmoonhash.com",
       logoUrl: "https://klfullmoonhash.com/klfm_images/icon-klfm.png",
-      founder: "Chuck 'Titanic' Pollock",
+      founder: "Titanic",
       scheduleDayOfWeek: "Sunday", scheduleTime: "6:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "Runs once per lunar month on the Sunday closest to the full moon. Hareline at klfullmoonhash.com/index.php?r=site/hareline.",
       foundedYear: 1992,
-      description: "Founded 11 September 1992 in Kuala Lumpur by Chuck 'Titanic' Pollock. A monthly full-moon hash — runs are scheduled on the Sunday closest to the full moon rather than a fixed weekday. Approximately 144 runs since founding.",
+      description: "Founded 11 September 1992 in Kuala Lumpur by 'Titanic'. A monthly full-moon hash — runs are scheduled on the Sunday closest to the full moon rather than a fixed weekday. Approximately 144 runs since founding.",
       latitude: 3.139, longitude: 101.687,
     },
     {
@@ -5319,7 +5318,7 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "https://www.capitalhash.com/images/cap_head.jpg",
       contactEmail: "capitalhash82@gmail.com",
       hashCash: "$15 AUD", // #3300: capitalhash.com
-      founder: "Brian \"Ewor\" Rowe",
+      founder: "Ewor",
       scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Mondays 6 PM most of the year; Sundays in the austral winter (May–Aug).",
       // Seasonal (southern hemisphere): austral-winter Sundays (May–Aug), Mondays 6 PM otherwise (Sep–Apr).
@@ -5440,7 +5439,7 @@ export const KENNELS: KennelSeed[] = [
         "north-west coast, running around Devonport, Ulverstone, Latrobe, Port Sorell and the surrounding area. " +
         "6:30pm for a 6:45pm sharp start; bring a torch.",
       foundedYear: 1980, // Half-Mind #1539 first hash 1980-11-01; run #2341 on 2026-11-09 fits a weekly ~1980 start
-      founder: "Tony 'Black Traka' Morrell (co-founder Clive 'Beast of Bahai' Olberry)", // Half-Mind #1539; spelling per dhash.com
+      founder: "Black Traka (co-founder Beast of Bahai)", // Half-Mind #1539; spelling per dhash.com
       // Parent hash (Half-Mind): Burnie H3 — not in HashTracks. contactEmail omitted: the only address is an individual's.
       logoUrl: "/kennel-logos/devonport-h3.jpg", // self-hosted Half-Mind c1539 footprints (same motif as the FB avatar); magic bytes confirmed JPEG
       latitude: -41.1789,
@@ -5470,7 +5469,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/201723250489804",
       // Run #1: 25 June 2000 per the site's origin page (18 June in the run #300 write-up). #3449.
       foundedYear: 2000,
-      founder: "Mike 'Father' Lyons",
+      founder: "Father",
       parentKennelCode: "klfmh3", // Kuala Lumpur Full Moon H3 (Half-Mind #1584)
       hashCash: "Free",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Full Moon",
@@ -5522,9 +5521,9 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "kuching-h3", shortName: "Kuching H3", fullName: "Kuching Hash House Harriers",
       region: "Kuching, MY", country: "Malaysia",
       scheduleDayOfWeek: "Tuesday", scheduleTime: "5:30 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Tuesday runs around Kuching in Sarawak (East Malaysia). Founded 21 May 1963 by Harry Howell.",
+      scheduleNotes: "Weekly Tuesday runs around Kuching in Sarawak (East Malaysia). Founded 21 May 1963 by God Knows.",
       foundedYear: 1963,
-      founder: "Harry Howell",
+      founder: "God Knows",
       facebookUrl: "https://www.facebook.com/kuchinghashhouseharrier/",
       description: "Founded 21 May 1963 in Sarawak (East Malaysia), Kuching H3 is one of the oldest hash kennels in Borneo and among the earliest in Malaysia outside the peninsula. Weekly Tuesday evening trails around Kuching (men's chapter).",
       latitude: 1.5497, longitude: 110.3444,
@@ -5537,9 +5536,8 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "kk-h3", shortName: "KK H3", fullName: "Kota Kinabalu Hash House Harriers",
       region: "Kota Kinabalu, MY", country: "Malaysia",
       scheduleDayOfWeek: "Monday", scheduleTime: "4:30 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Monday runs through the hills and trails around Kota Kinabalu. Founded 22 June 1964 by George Will and Jim Ambler.",
+      scheduleNotes: "Weekly Monday runs through the hills and trails around Kota Kinabalu. Founded 22 June 1964.",
       foundedYear: 1964,
-      founder: "George Will & Jim Ambler",
       description: "Founded 22 June 1964 in Sabah (East Malaysia), KK H3 is one of the earliest hash kennels in Borneo. Weekly Monday afternoon trails through the hills and trails around Kota Kinabalu (men's chapter).",
       latitude: 5.9804, longitude: 116.0735,
     },
@@ -5554,7 +5552,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Weekly Monday evening trails (men's chapter). Founded 31 Jan 1965.",
       foundedYear: 1965,
       description: "Founded in 1965 in Perak, Ipoh H3 is one of Malaysia's oldest hash kennels — a men-only chapter exploring the limestone hills and jungle trails around Ipoh. Trail details are typically shared by phone or WhatsApp the day of the run; the kennel's Facebook page has its news.",
-      founder: "David R. 'Mad Dog' Denning",
+      founder: "Mad Dog",
       parentKennelCode: "motherh3",
       contactEmail: "ipohhhh@yahoo.com",
       facebookUrl: "https://www.facebook.com/profile.php?id=61579346970540",
@@ -5582,7 +5580,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Wednesday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly Wednesday evening trails through Seberang Perai and the mainland Penang hinterland. Founded 1980 as a daughter kennel of Penang H3.",
       foundedYear: 1980,
-      description: "Founded 29 May 1980 by Peter 'Jonsi' Jones as a daughter kennel of Penang H3, Butterworth H3 is the men-only mainland-Penang hash. Weekly Wednesday-evening trails through Seberang Perai and the mainland Penang hinterland.",
+      description: "Founded 29 May 1980 by 'Jonsi' as a daughter kennel of Penang H3, Butterworth H3 is the men-only mainland-Penang hash. Weekly Wednesday-evening trails through Seberang Perai and the mainland Penang hinterland.",
       latitude: 5.3987, longitude: 100.3649,
     },
     {
@@ -5595,9 +5593,9 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/Kluangh3",
       logoUrl: "https://genealogy.gotothehash.net/logos/17.jpg",
       scheduleDayOfWeek: "Wednesday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Wednesday runs through the palm oil plantations and jungle trails around Kluang. Founded 23 Feb 1967 by Richard C. A. McAllister.",
+      scheduleNotes: "Weekly Wednesday runs through the palm oil plantations and jungle trails around Kluang. Founded 23 Feb 1967 by Mountain Rescue.",
       foundedYear: 1967,
-      founder: "Richard C. A. McAllister [RCT]",
+      founder: "Mountain Rescue",
       description: "Founded 23 Feb 1967 in the Johor interior, Kluang H3 predates the larger Johor Bahru kennel by two years. Weekly Wednesday evening runs through the palm oil plantations and jungle trails around Kluang.",
       latitude: 2.0251, longitude: 103.3328,
     },
@@ -6167,9 +6165,7 @@ export const KENNELS: KennelSeed[] = [
       walkersWelcome: true, // general-info.html: "two courses, one for runners and the other for walkers"
       // logoUrl omitted — the site header is a rotating banner photo, not a logo.
       description:
-        "Puerto Galera Hash House Harriers — a mixed hash founded in October 1990 by Dave 'Moby Dick' Austin, " +
-        "running every Saturday afternoon from Capt'n Greggs Dive Resort on Sabang Beach. A-to-B trails of " +
-        "4–6 km for runners and walkers around Puerto Galera, Oriental Mindoro.",
+        "Puerto Galera Hash House Harriers — a mixed hash founded in October 1990 by 'Moby Dick', running every Saturday afternoon from Capt'n Greggs Dive Resort on Sabang Beach. A-to-B trails of 4–6 km for runners and walkers around Puerto Galera, Oriental Mindoro.",
       latitude: 13.5167, // Puerto Galera / Sabang Beach
       longitude: 120.9667,
     },
@@ -6288,8 +6284,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=-1SU", startTime: "09:30", confidence: "MEDIUM" }],
       hashCash: "250,000 Kip", // /monthly-bicycle-hash/: includes drinks at the beer stops and lunch
       description:
-        "The VH3 Monthly Bicycle Hash — an out-of-town bike hash founded by Graeme 'Mother Trucker' Bolger, " +
-        "with Run #1 on 30 May 2010; held on the last Sunday of the month.",
+        "The VH3 Monthly Bicycle Hash — an out-of-town bike hash founded by 'Mother Trucker', with Run #1 on 30 May 2010; held on the last Sunday of the month.",
       latitude: 17.9757,
       longitude: 102.6331,
     },
@@ -6912,7 +6907,6 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "50 Lei", // carrd: "Cost: 50 Lei"
       walkersWelcome: true, // carrd: "drinking/running/walking club"
       whatsappUrl: "https://chat.whatsapp.com/FqSN2eIcR2U9UoxpM6Tha0", // carrd: "We use WhatsApp as our primary source for trail information"
-      founder: "Leo Henneberry", // Half-Mind #1051 (which dates the first hash 1987-09-09; the carrd's own "1986" is kept)
       parentKennelCode: "warsaw-h3", // Half-Mind #1051 parent hash: Warsaw
       // logoUrl omitted — the Carrd site has photos only; Half-Mind's c1051 "logo" is a 2025 Brewfest graphic.
       description:
@@ -7235,9 +7229,7 @@ export const KENNELS: KennelSeed[] = [
       walkersWelcome: true, // "walk/run", family hash "from one year old"
       logoUrl: "/kennel-logos/jah3.gif", // self-hosted site icon (cropped-jah3 GIF, 512x512; magic bytes confirmed)
       description:
-        "Jamaica's islandwide hash, based in Kingston — a drinking club with a running problem. " +
-        "Co-founded 13 Feb 1998 by Goran 'Nutcase' Engdahl and Bill 'Bags' Hetherington. A family hash " +
-        "laying trails across central and eastern Jamaica, usually every other Sunday afternoon.",
+        "Jamaica's islandwide hash, based in Kingston — a drinking club with a running problem. Co-founded 13 Feb 1998 by 'Nutcase' and 'Bags'. A family hash laying trails across central and eastern Jamaica, usually every other Sunday afternoon.",
       latitude: 18.0179, // Kingston anchor (runs are islandwide; no per-event coords published)
       longitude: -76.8099,
     },
@@ -7251,7 +7243,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://grenadahash.com/",
       facebookUrl: "https://www.facebook.com/groups/grenadahash", // gotothehash.net/caribbean.html (Feb 2026)
       foundedYear: 1985, // /about-us/: "founded by Paul “Rigor Mortis” Slinger in 1985"
-      founder: "Paul 'Rigor Mortis' Slinger (co-founder John Kelly)", // /about-us/; co-founder from Half-Mind #48
+      founder: "Rigor Mortis", // /about-us/; co-founder from Half-Mind #48
       // Parent hash (Half-Mind #48): Port of Spain H3 — not in HashTracks. Half-Mind's club email is not
       // published on grenadahash.com (contact form only), so contactEmail stays unset.
       // No scheduleTime: the On On moves with the season (4:00 PM in Aug, 3:30 PM in Nov).
@@ -7263,9 +7255,7 @@ export const KENNELS: KennelSeed[] = [
       walkersWelcome: true, // /next-hash/: "2 Trails: Walkers & Runners"
       logoUrl: "/kennel-logos/gh3-gd.png", // self-hosted GH3-GaryLogoSmall (PNG 260x282; magic bytes confirmed)
       description:
-        "Grenada Hash House Harriers, founded in 1985 by Paul 'Rigor Mortis' Slinger. Every Saturday afternoon " +
-        "runners and walkers follow two trails at rotating locations around the Spice Isle (and Carriacou), " +
-        "then share Stag, Carib and local food. Dogs on a leash welcome; voluntary EC$3 hash cash.",
+        "Grenada Hash House Harriers, founded in 1985 by 'Rigor Mortis'. Every Saturday afternoon runners and walkers follow two trails at rotating locations around the Spice Isle (and Carriacou), then share Stag, Carib and local food. Dogs on a leash welcome; voluntary EC$3 hash cash.",
       latitude: 12.0561, // St George's (runs rotate island-wide)
       longitude: -61.7488,
     },
@@ -7278,7 +7268,7 @@ export const KENNELS: KennelSeed[] = [
       // FB group + founder + founding year verified via #2568 (linked from pivoslavija.com;
       // genealogy.gotothehash.net: First Run 02 Oct 2004, Father John 'Overdrive' Miller).
       facebookUrl: "https://www.facebook.com/groups/1765268473729733", // "Belgrade Hash House Harriers" group
-      founder: "John 'Overdrive' Miller",
+      founder: "Overdrive",
       foundedYear: 2004,
       // Schedule varies per run (Sat/Fri/Sun across the sampled runs) — flat fields omitted;
       // per-run times flow from the Harrier Central feed.
@@ -7302,7 +7292,6 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/1057978007592892/",
       logoUrl: "/kennel-logos/zh4.png", // self-hosted from genealogy.gotothehash.net/logos/79.png; magic bytes PNG
       foundedYear: 1975, // first run 2 Jan 1975 (genealogy, Half-Mind #980, site tagline agree)
-      founder: "Paul Redmond",
       signatureEvent: "Anniversary run every 2 January (Šumski prečac, top of Pantovčak)",
       // Flat fields are the fallback; scheduleRules is authoritative.
       scheduleDayOfWeek: "Saturday",
@@ -7315,9 +7304,7 @@ export const KENNELS: KennelSeed[] = [
       ],
       // hashCash / gm / hareRaiser left blank: unverifiable or stale (2019 election post).
       description:
-        "Zagreb's hash, founded on 2 January 1975 by Paul Redmond of the Washington DC H3, and one of the oldest kennels in Europe. " +
-        "Trails run fortnightly on Saturday mornings from autumn to spring and on Monday evenings in summer, mostly in the Medvednica hills above the city, " +
-        "with an anniversary run every 2 January from the top of Pantovčak.",
+        "Zagreb's hash, founded on 2 January 1975 by a Washington DC H3 hasher, and one of the oldest kennels in Europe. Trails run fortnightly on Saturday mornings from autumn to spring and on Monday evenings in summer, mostly in the Medvednica hills above the city, with an anniversary run every 2 January from the top of Pantovčak.",
       latitude: 45.81,
       longitude: 15.98,
     },
@@ -7508,7 +7495,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/OkinawaH3",
       instagramHandle: "okinawah3",
       foundedYear: 1980, // okinawah3.wixsite.com/okih3/history: February 1980
-      founder: "Dal \"Jock\" Trader", // same history page
+      founder: "Jock", // same history page
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Saturdays at 1pm (2pm in summer), 18 and over. Also a monthly Family Trail at noon and a monthly Full Moon Trail at 7pm on the Friday nearest the full moon.",
       scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "13:00" }],
@@ -7551,7 +7538,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://devonatobh3.blogspot.com/",
       facebookUrl: "https://www.facebook.com/groups/268975896556665/", // "Devon A To B Hash" group (Half-Mind #1121)
       foundedYear: 2007, // Half-Mind #1121 first hash 2007-06-02; blog "Archived words and photos 2007-2010"
-      founder: "Richard 'Cathusalem' Padmore", // Half-Mind #1121
+      founder: "Cathusalem", // Half-Mind #1121
       parentKennelCode: "isca-h3", // Half-Mind #1121 parent hash: Isca H3
       // contactEmail omitted: the blog Contacts page (archive ends 2018) can't confirm the Hare Raiser box is still read.
       logoUrl: "/kennel-logos/da2b.png", // self-hosted from HC blob; magic bytes confirmed PNG
@@ -7614,7 +7601,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "₦3,000", // HC price 3000, currency NGN
       // First run 15 Nov 1997 (HHH Genealogy + Half-Mind #930); HC run #700 on 2022-11-25 is the "Silver Jubilee".
       foundedYear: 1997,
-      founder: "Tony 'Hash Mouth' Bowles (co-founder Brian Smith)", // HHH Genealogy + Half-Mind #930
+      founder: "Hash Mouth", // HHH Genealogy + Half-Mind #930
       latitude: 9.0765, longitude: 7.3986,
       description:
         "Abuja Hash House Harriers — the Hash House Harriers kennel of Nigeria's Federal Capital Territory. 'A drinking " +
@@ -7648,7 +7635,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "12:00 PM", scheduleFrequency: "Twice monthly",
       scheduleNotes: "Second and last Sunday of the month; per-event dates and times come from Harrier Central.",
       foundedYear: 1984, // Half-Mind #1011 first hash 1984-12-27; run #1091 in Dec 2026 fits
-      founder: "Jürgen 'Old Rock' Ruder", // Half-Mind #1011. Parent hash Yangon H3 is not in HashTracks.
+      founder: "Old Rock", // Half-Mind #1011. Parent hash Yangon H3 is not in HashTracks.
       description:
         "Hannover Hash House Harriers — 'a drinking club with a running problem', hashing in and around " +
         "Hannover since 1984 on the second and last Sunday of each month.",
@@ -7662,7 +7649,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Full Moon", scheduleTime: "7:00 PM", // full-moon cadence → Pass-2 FREQ=LUNAR LOW rule; no weekday
       description: "Moon Over Barbados H3 — the Barbados full-moon hash, running monthly on or near the full moon.",
       foundedYear: 2001,
-      founder: "Francie 'China Brush' Ammon (co-founder Carlos 'Bandana' Freitas)",
+      founder: "China Brush (co-founder Bandana)",
       parentKennelCode: "barbados-h3",
       facebookUrl: "https://www.facebook.com/groups/256241394710860/",
     },
@@ -7678,7 +7665,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://hashcruise2020.simplesite.com/313623591", // BBH3 hareline page (Half-Mind #765)
       facebookUrl: "https://www.facebook.com/groups/776267715843858/", // "Barbados Bike Hash House Harriers" group
       foundedYear: 2016, // Half-Mind #765 first hash 2016-03-27 (the last Sunday of March 2016)
-      founder: "Francie 'China Brush' Ammon", // Half-Mind #765; admin of the FB group
+      founder: "China Brush", // Half-Mind #765; admin of the FB group
       parentKennelCode: "barbados-h3", // Half-Mind #765 parent hash: Barbados H3
       description:
         "Barbados Bike H3 — the Barbados bike hash ('bike bash'), a mountain-bike sibling of the " +
@@ -7716,7 +7703,7 @@ export const KENNELS: KennelSeed[] = [
       // Kennel GCal: "10th Birthday Hash" 2020-10-31 and "100th Hash" 2018-11-23 → 2010. Half-Mind #1122's
       // 1996-11-27 first-hash date conflicts with the kennel's own calendar, which wins.
       foundedYear: 2010,
-      founder: "Stuart 'Rambo' Bondi", // Half-Mind #1122; the GCal has "Rambo's Full Moon Memorial Hash" (2022-10-09)
+      founder: "Rambo", // Half-Mind #1122; the GCal has "Rambo's Full Moon Memorial Hash" (2022-10-09)
       parentKennelCode: "tvh3", // Half-Mind #1122 parent hash: Teign Valley H3 [GB 1984]
       description:
         "Devon Lunatics Hash House Harriers — a full-moon hash running throughout Devon (Exeter and the surrounding East/South Devon area). 'A drinking club with a running problem.'",
@@ -7804,7 +7791,7 @@ export const KENNELS: KennelSeed[] = [
       instagramHandle: "coe.h3",
       whatsappUrl: "https://chat.whatsapp.com/FJSBEQQ7eHA29uhwELBlVS", // blog header "join our WhatsApp group"
       contactEmail: "info@cityofexeterh3.org.uk", // intro page: "please contact us … info@CityofExeterH3.org.uk"
-      founder: "Mike 'Groucho' Rock", // Half-Mind #1114. Parent hash Laarbruch H3 is not in HashTracks.
+      founder: "Groucho", // Half-Mind #1114. Parent hash Laarbruch H3 is not in HashTracks.
       // GM omitted: the blog sidebar's "Wide Receiver" is headed "2024/25 mismanagement" (stale).
       scheduleDayOfWeek: "Sunday",
       scheduleTime: "11:00 AM", // 12-hr seed convention; adapter startTime stays 24-hr "11:00"
@@ -8082,7 +8069,7 @@ export const KENNELS: KennelSeed[] = [
       description:
         "Weekly Tuesday-evening hash through the Chilterns countryside, starting from a pub within about 10 miles of High Wycombe. Long (~5 mi) and short (~3.4 mi) trails; dogs and walkers welcome. Running since 1991.",
       // hashCash: unpublished. lat/lng: omitted — the kennel roams between pubs.
-      founder: "Mike Gilby & Gill Gilby (co-founder Robin Higgons)",
+      founder: "Mouth & Gill Gilby (co-founder Robin Higgons)",
     },
     {
       kennelCode: "worthy-h3",
@@ -8096,7 +8083,6 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1984, // /about: "founded at Worthy Down, Hampshire on 18th January 1984" (Half-Mind #1221 says 17 Jan)
       facebookUrl: "https://www.facebook.com/groups/theveryworthywinchesterhhh/", // /about (#3430)
       contactEmail: "worthyh384@gmail.com", // /contact-us
-      founder: "David Kirkwood", // Half-Mind #1221; parent Episkopi H3 is not in HashTracks
       hashCash: "Pay as you go (first run free)", // /about and home page; no amount published
       dogFriendly: true, // /about: "Dogs are welcome too!"
       walkersWelcome: true, // /about: walkers' route 2-2.5 mi
@@ -8173,7 +8159,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1981, // History page: "established on 25th January 1981" (the 1984 meta tag is boilerplate)
       // New to Hashing: "established on 25th January 1981 by PMW and Basil" (Half-Mind #1110: PMW = Mike Wallace;
       // its co-founder list names others — the kennel's own site wins).
-      founder: "Mike 'PMW' Wallace & Basil",
+      founder: "PMW & Basil",
       parentKennelCode: "lsw-h3", // Half-Mind #1110 parent hash: Little Sai Wan H3
       walkersWelcome: true,
       // Fallback only — the iCal carries the real per-run day/time (Sunday daytimes in winter).
@@ -8206,7 +8192,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/chichesterhhh",
       logoUrl: "/kennel-logos/ch3-gb.avif", // self-hosted from the kennel's Harrier Central upload; magic bytes confirm AVIF
       foundedYear: 1983,
-      founder: "Phil Spooner (co-founder Andrew Tarry)", // Half-Mind #1112 (first hash 1983-09-11)
+      founder: "Phil Spooner", // Half-Mind #1112 (first hash 1983-09-11)
       parentKennelCode: "motherh3", // Half-Mind #1112 parent hash: Kuala Lumpur H3
       gm: "Cock Burns & Bika", // contacts.php "Joint Masters" (page updated 10 Nov 2026)
       hareRaiser: "Bambi", // contacts.php "Hare Razor"
