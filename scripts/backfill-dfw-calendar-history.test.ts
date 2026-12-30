@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import history from "./data/dfw-calendar-history-2012-2024.json";
 import type { RawEventData } from "@/adapters/types";
+import { decodeEntities, isoDate } from "@/adapters/utils";
 import { checkRowDates, checkRowShape } from "@/lib/backfill/guards";
 import { scanArchiveForPii } from "@/lib/backfill/pii";
 
@@ -12,8 +13,8 @@ describe("DFW Hash Calendar history", () => {
   it("has the expected rows per kennel, one kennel each", () => {
     const counts: Record<string, number> = {};
     for (const r of rows) {
-      expect(r.kennelTags).toHaveLength(1);
-      counts[r.kennelTags[0]] = (counts[r.kennelTags[0]] ?? 0) + 1;
+      const tags = r.kennelTags.join();
+      counts[tags] = (counts[tags] ?? 0) + 1;
     }
     expect(counts).toEqual({ duhhh: 558, "dh3-tx": 314, fwh3: 300, yakh3: 54, noduhhh: 1 });
   });
@@ -27,8 +28,7 @@ describe("DFW Hash Calendar history", () => {
   it("dates every row as its own event page link does", () => {
     const mismatched = rows.filter((r) => {
       const q = new URL(r.sourceUrl ?? "").searchParams;
-      const linked = [q.get("year"), q.get("month")?.padStart(2, "0"), q.get("day")?.padStart(2, "0")].join("-");
-      return linked !== r.date;
+      return isoDate(Number(q.get("year")), Number(q.get("month")), Number(q.get("day"))) !== r.date;
     });
     expect(mismatched).toEqual([]);
   });
@@ -36,7 +36,8 @@ describe("DFW Hash Calendar history", () => {
   it("has no title cut off at its leading number, and no HTML entities", () => {
     const cut = /^(?:(?:nd|rd|th|years?|yrs|pm)\b|st anal)/i;
     expect(rows.filter((r) => cut.test(r.title ?? "")).map((r) => r.title)).toEqual([]);
-    expect(JSON.stringify(rows)).not.toMatch(/&(?:amp|nbsp|quot|#\d+);/);
+    const encoded = rows.filter((r) => [r.title, r.hares, r.location, r.cost, r.description].some((t) => t && decodeEntities(t) !== t));
+    expect(encoded.map((r) => r.date)).toEqual([]);
   });
 
   it("has a start time on every row but the two whose page shows a placeholder", () => {
