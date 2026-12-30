@@ -1,9 +1,11 @@
+import { SOURCES } from "../../../prisma/seed-data/sources";
 import { buildRawEventFromGCalItem, compileSourceConfigPatterns } from "./adapter";
 import { extractTrailProse } from "./trail-prose";
 import { extractTemplateFields } from "./template-fields";
 import { buildRawEventFromApollo } from "../meetup/adapter";
 import { isVenueUndecided } from "../utils";
 import { extractHares } from "../hare-extraction";
+import { compileSilentSkipRules, matchSilentSkip } from "../skip-rules";
 
 type Config = NonNullable<Parameters<typeof buildRawEventFromGCalItem>[1]>;
 
@@ -219,5 +221,41 @@ describe("calendar text edge cases found in review", () => {
 
   it("ends hare names at a street", () => {
     expect(extractHares("Hares are Just Bob at Main St. Bring dogs")).toBe("Just Bob at Main St");
+  });
+});
+
+describe("Larryville H3 calendar (#4279, #4280)", () => {
+  const config = SOURCES.find((s) => s.name === "Larryville H3 Google Calendar")?.config as Config;
+
+  it.each([
+    ["Join MIA for the 715th running of the Larryville Hash House Harriers!", "MIA"],
+    ["Dress up and join your hares Pussy Patrol and Just Zack for the 698th running", "Pussy Patrol and Just Zack"],
+    ["Join your belated birthday-gorl hare, Creams4Streams, for the 683rd-Y running", "Creams4Streams"],
+    ["Dip your bill with hares Inspect Her Hot Pocket and Liquor Up Front, Jimmy in the Back for the 711th running", "Inspect Her Hot Pocket and Liquor Up Front, Jimmy in the Back"],
+    ["Join Pussy Patrol and an undetermined number of cohares for a long ass run", "Pussy Patrol"],
+  ])("reads the hares in %j", (description, hares) => {
+    expect(build({ description }, config).hares).toBe(hares);
+  });
+
+  it.each([
+    "Join [REDACTED] for the 707th running of the Larryville Hash House Harriers!",
+    "Join the Larryville Hash House Harriers and Cupid for our 669th trail.",
+    "Join Larryville H3 for the 720th running",
+  ])("reads no hares in %j", (description) => {
+    expect(build({ description }, config).hares).toBeUndefined();
+  });
+
+  it.each(["MISMANAGEMENT", "LH3 MISMAN MEETING", "Misman / necklace making party"])(
+    "does not list %j",
+    (summary) => expect(() => build({ summary }, config)).toThrow("event was dropped"),
+  );
+
+  it.each([
+    ["Secret Satan", "*Private Event*", true],
+    ["TaTa Game Night!", "This is a LH3 TaTa event/Private-ish party.", true],
+    ["LH3 #720 - Trail", "Private party in the back room afterwards", false],
+  ])("skips a private party: %j", (summary, description, skipped) => {
+    const rules = compileSilentSkipRules((config as Record<string, unknown>).silentlySkipPatterns);
+    expect(matchSilentSkip(build({ summary, description }, config), rules) !== null).toBe(skipped);
   });
 });
