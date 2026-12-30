@@ -17,7 +17,7 @@ import {
   parseRRule,
   generateOccurrences,
 } from "@/adapters/static-schedule/adapter";
-import { formatTime, ordinal } from "@/lib/format";
+import { formatTime, ordinal, timeToMinutes } from "@/lib/format";
 import {
   isWithinSeason,
   windowOverlapsSeason,
@@ -287,7 +287,7 @@ function deduplicateProjectionsByKennelDate<T extends ProjectedTrail>(projection
     // that changes, widen the null-date key (e.g. include the rrule) so distinct
     // occasional days each surface.
     const key = proj.date
-      ? `${proj.kennelId}:${proj.date.toISOString().slice(0, 10)}:${proj.startTime ?? ""}`
+      ? `${kennelDateKey(proj.kennelId, proj.date)}:${proj.startTime ?? ""}`
       : `${proj.kennelId}:__possible__`;
     const existing = best.get(key);
     if (!existing || (CONFIDENCE_RANK[proj.confidence] ?? 0) > (CONFIDENCE_RANK[existing.confidence] ?? 0)) {
@@ -467,15 +467,22 @@ export function applyAgreementGate(
 // Deduplication
 // ============================================================================
 
+/** A confirmed run this close to a projected time is that run. */
+const SAME_RUN_WINDOW_MINUTES = 120;
+
 /**
  * Remove projected trails where a CONFIRMED event already exists for the
  * same kennel.
  *
  * Two granularities:
  *   - DATED projections (HIGH/MEDIUM, and LOW projections that carry a date):
- *     dedup by (kennelId, date, startTime) when BOTH sides have a startTime —
- *     so a confirmed afternoon run doesn't suppress a projected evening run —
- *     falling back to (kennelId, date) when either side lacks a startTime.
+ *     a confirmed run on the same kennel and date removes the projected time
+ *     nearest to it, plus any other within `SAME_RUN_WINDOW_MINUTES`. A rule's
+ *     time is only the usual one, so a run that starts later, or has moved to
+ *     lunchtime for a holiday, is still that run. So with one projected time
+ *     that day, any confirmed run removes it. A second rule further from every
+ *     confirmed run keeps its projection (a morning run doesn't hide the
+ *     evening one). Without a time on either side, the date alone decides.
  *   - CADENCE projections (`date: null` — e.g. "Full moon schedule",
  *     biweekly/monthly sentinels): these are a vague "this kennel usually
  *     runs" hint with no specific occurrence, so suppress them whenever the
@@ -489,42 +496,56 @@ export function deduplicateAgainstConfirmed(
   projections: ProjectedTrail[],
   confirmedEvents: ConfirmedEventRef[],
 ): ProjectedTrail[] {
-  // Two key sets: one with startTime for precise matching, one date-only for fallback
-  const confirmedWithTime = new Set<string>();
-  const confirmedDateOnly = new Set<string>();
+  // Confirmed start times per kennel+date; `null` for a run with no time.
+  const confirmedTimes = new Map<string, (number | null)[]>();
   // Kennel-level set: any kennel with ≥1 confirmed event in the window, used to
   // suppress its dateless cadence projections.
   const confirmedKennelIds = new Set<string>();
   for (const evt of confirmedEvents) {
     confirmedKennelIds.add(evt.kennelId);
-    const dateKey = evt.date.toISOString().slice(0, 10);
-    if (evt.startTime) {
-      confirmedWithTime.add(`${evt.kennelId}:${dateKey}:${evt.startTime}`);
-    } else {
-      // No startTime on confirmed event → suppress all projections for this kennel+date
-      confirmedDateOnly.add(`${evt.kennelId}:${dateKey}`);
-    }
+    pushTo(confirmedTimes, kennelDateKey(evt.kennelId, evt.date), timeToMinutes(evt.startTime ?? ""));
+  }
+
+  const projectedTimes = new Map<string, number[]>();
+  for (const proj of projections) {
+    if (!proj.date) continue;
+    const key = kennelDateKey(proj.kennelId, proj.date);
+    if (!confirmedTimes.has(key)) continue;
+    const time = timeToMinutes(proj.startTime ?? "");
+    if (time !== null) pushTo(projectedTimes, key, time);
   }
 
   return projections.filter((proj) => {
     // Cadence sentinel (no specific date): redundant once the kennel has a
     // concrete confirmed run anywhere in the window.
     if (!proj.date) return !confirmedKennelIds.has(proj.kennelId);
-    const dateKey = proj.date.toISOString().slice(0, 10);
-    const kennelDate = `${proj.kennelId}:${dateKey}`;
+    const key = kennelDateKey(proj.kennelId, proj.date);
+    const confirmed = confirmedTimes.get(key);
+    if (!confirmed) return true;
 
-    // If any confirmed event for this kennel+date had no startTime, suppress all
-    if (confirmedDateOnly.has(kennelDate)) return false;
-
-    // If projection has a startTime, check for exact match
-    if (proj.startTime) {
-      return !confirmedWithTime.has(`${kennelDate}:${proj.startTime}`);
-    }
-
-    // Projection has no startTime — suppress if any confirmed event exists for this date
-    return confirmedWithTime.size === 0 ||
-      ![...confirmedWithTime].some((k) => k.startsWith(kennelDate + ":"));
+    const time = timeToMinutes(proj.startTime ?? "");
+    if (time === null) return false;
+    const slots = projectedTimes.get(key)!;
+    return !confirmed.some((run) => {
+      if (run === null) return true;
+      // One nearest slot; on a tie the earlier one.
+      const nearest = slots.reduce((best, slot) => {
+        const closer = Math.abs(slot - run) - Math.abs(best - run);
+        return closer < 0 || (closer === 0 && slot < best) ? slot : best;
+      }, slots[0]);
+      return time === nearest || Math.abs(time - run) <= SAME_RUN_WINDOW_MINUTES;
+    });
   });
+}
+
+function kennelDateKey(kennelId: string, date: Date): string {
+  return `${kennelId}:${date.toISOString().slice(0, 10)}`;
+}
+
+function pushTo<V>(map: Map<string, V[]>, key: string, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
 }
 
 // ============================================================================
