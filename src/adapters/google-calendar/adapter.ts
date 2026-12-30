@@ -500,6 +500,9 @@ const LOCATION_LABEL_TOKENS = [
   String.raw`WHERE`,
   String.raw`Location`,
   String.raw`Start\s+Address`,
+  // #4044 KAW!H3: "start location: <link>". Only a link: other calendars put
+  // directions, or a phone number to text for the address, after this label.
+  String.raw`Start\s+Location(?=[ \t]*:[ \t]*https?:)`,
   String.raw`Address`,
   String.raw`Meet(?:ing)?\s*(?:spot|point|at)?`,
   "De['’]?erections", // #3157 BAH3 types a curly apostrophe
@@ -573,8 +576,9 @@ const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(\S.*)/im;
 // The value can sit on the line below (#3527 LAH3), unless that line has a label of its own
 // ("Start:\nTheme: Red dress"): a colon near its start that isn't a time's or a URL's.
 const LOCATION_START_BELOW_RE = /^[ \t]*Start[ \t]*:[ \t]*\n[ \t]*(?![^\n:]{0,40}:(?![\d/]))(\S.*)/im;
-// Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
-const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}(\s*(?:am|pm))?\s*$/i;
+// Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00"),
+// also with a note in brackets ("3:30 pm (note earlier start time)", #4044).
+const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}\s*(?:[ap]m\s*)?(?:\([^()]*\))?$/i;
 // #924 Chicagoland: WHERE: lines often contain themed instruction prose
 // ("Slashie themed, so start is Ola's on Damen. Carry your shit & bring cash")
 // rather than a geocodable address. Anchored to noun-objects + thematic

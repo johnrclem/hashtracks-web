@@ -3647,6 +3647,27 @@ describe("extractLocationFromDescription", () => {
     expect(extractLocationFromDescription("Start: 18:30")).toBeUndefined();
   });
 
+  // #4044 KAW!H3 #661: the venue is a "start location:" link; "meet:" is a time with a note.
+  it("reads 'start location:' and not a 'meet:' time (#4044)", () => {
+    const desc = "start location: https://maps.app.goo.gl/NRLhwx1jRyEkRVgH6?g_st=ic\n\nmeet: 3:30 pm (note earlier start time)\nhares off: 4:00 pm";
+    expect(extractLocationFromDescription(desc)).toBe("https://maps.app.goo.gl/NRLhwx1jRyEkRVgH6?g_st=ic");
+  });
+
+  it("leaves 'start location:' prose alone (#4044)", () => {
+    expect(extractLocationFromDescription("Start Location: Back yard, text the hare for the address")).toBeUndefined();
+    expect(extractLocationFromDescription("Start Location: North end of the lot\nAddress: 4101 Main St")).toBe("4101 Main St");
+  });
+
+  it("returns undefined for a time followed by a note in brackets (#4044)", () => {
+    expect(extractLocationFromDescription("meet: 3:30 pm (note earlier start time)")).toBeUndefined();
+    expect(extractLocationFromDescription("Meet: 18:30 (sharp)")).toBeUndefined();
+    expect(extractLocationFromDescription("Meet: 7:00  PM")).toBeUndefined();
+  });
+
+  it("keeps a venue that only opens with a time-like number", () => {
+    expect(extractLocationFromDescription("Meet: 5:30 Club (upstairs)")).toBe("5:30 Club (upstairs)");
+  });
+
   it("returns undefined for Start: with bare time (no am/pm)", () => {
     expect(extractLocationFromDescription("Start: 7:00")).toBeUndefined();
   });
