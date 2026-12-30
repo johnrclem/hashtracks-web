@@ -6526,8 +6526,18 @@ export const SOURCES = [
         defaultKennelTag: "lh3-ks",
         // Drop KCH3 events that leak into this calendar. KCH3 has its own
         // source via HashRego (trust 8). Anchored so joint titles stay put.
-        // Closes #608.
-        skipPatterns: ["^KCH3\\b"],
+        // Closes #608. #4280: committee meetings.
+        skipPatterns: ["^KCH3\\b", "^(?:LH3 )?Misman"],
+        // #4280: parties the calendar calls "Private Event" or "Private-ish party".
+        silentlySkipPatterns: [
+          { pattern: String.raw`\bprivate(?:-ish)? (?:event|party)\b`, field: "description", unlessHashSignal: true },
+        ],
+        // #4279: "Join your hares Pussy Patrol and Just Zack for the 698th running", "Dip your
+        // bill with hares X for the 711th running", "Join X and an undetermined number of cohares".
+        proseHarePatterns: [
+          String.raw`\b[Jj]oin (?:your [a-z -]{0,25}hares?,? +)?(?!The |Larryville|Us\b)([A-Z][^.!?\n]{1,80}?),? (?:for the|and an undetermined)\b`,
+          String.raw`\bwith hares ([A-Z][^.!?\n]{1,80}?),? for the\b`,
+        ],
       },
       kennelCodes: ["lh3-ks"],
     },
