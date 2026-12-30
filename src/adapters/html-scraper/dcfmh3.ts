@@ -39,7 +39,7 @@ import { applyDateWindow, chronoParseDate, fetchHTMLPage, stripHtmlTags } from "
 
 interface DCFMH3Config {
   kennelTag?: string; // primary kennel; defaults to "dcfmh3"
-  startTime?: string; // "HH:MM"; defaults to "18:30"
+  startTime?: string; // "HH:MM"; left out when unset: the page gives no time (#4137)
   defaultLocation?: string;
   defaultDescription?: string;
 }
@@ -171,7 +171,6 @@ export class DCFMH3Adapter implements SourceAdapter {
     const url = source.url || "https://sites.google.com/site/dcfmh3/home/dc-kennel-calendar";
     const config = (source.config ?? {}) as DCFMH3Config;
     const kennelTag = config.kennelTag ?? "dcfmh3";
-    const startTime = config.startTime ?? "18:30";
 
     const page = await fetchHTMLPage(url);
     if (!page.ok) return page.result;
@@ -192,7 +191,7 @@ export class DCFMH3Adapter implements SourceAdapter {
         ? { kennelTags: [e.hostKennelCode, kennelTag] }
         : {
             kennelTags: [kennelTag],
-            startTime,
+            startTime: config.startTime,
             location: config.defaultLocation,
             description: config.defaultDescription,
           }),

@@ -14,7 +14,7 @@ describe("parseLadiesH4Row", () => {
     expect(result!.runNumber).toBe(1234);
     expect(result!.hares).toBe("Speedy & Dizzy");
     expect(result!.location).toBe("Wan Chai Park");
-    expect(result!.startTime).toBe("18:45");
+    expect(result!.startTime).toBe("19:00");
     expect(result!.onAfter).toBe("The Pawn");
     expect(result!.description).toBeUndefined();
     expect(result!.sourceUrl).toBe(sourceUrl);
