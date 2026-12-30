@@ -483,6 +483,8 @@ function venueWithStreetForGeocode(
   return { location: `${event.location}, ${street}` };
 }
 
+const houseNumber = (street: string): string | undefined => /^\d+/.exec(street)?.[0];
+
 /**
  * Mine structured fields (#1319) out of the post body and merge into the
  * event. Only backfills fields the parser hasn't already populated, so a
@@ -490,9 +492,14 @@ function venueWithStreetForGeocode(
  */
 function applyDetailDescription(event: RawEventData, description: string): RawEventData {
   const extra = extractFieldsFromFbDescription(description);
-  const folded = venueWithStreetForGeocode(event, extra.locationStreet);
+  // #4317: the page's place is only the street ("1912 E Whipp Rd, Dayton, OH 45440-2921, United
+  // States"), and the post names the venue at it.
+  const isStreetOnly = !!event.location && /^\d+\s/.test(event.location) && !!extra.venueName && !!extra.locationStreet
+    && houseNumber(event.location) === houseNumber(extra.locationStreet);
+  const placed = isStreetOnly ? { ...event, location: extra.venueName } : event;
+  const folded = venueWithStreetForGeocode(placed, extra.locationStreet);
   return {
-    ...event,
+    ...placed,
     ...folded,
     description,
     // `extra.hares` is tri-state: string (real), null (explicit clear, #2032

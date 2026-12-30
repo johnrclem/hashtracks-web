@@ -21,7 +21,7 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
-import { fetchHTMLPage, buildDateWindow, MONTHS } from "../utils";
+import { fetchHTMLPage, buildDateWindow, stripHtmlTags, MONTHS } from "../utils";
 
 const KENNEL_TAG = "surrey-h3";
 const DEFAULT_URL = "https://surreyhashhouseharriers.com/receding-hareline/";
@@ -42,6 +42,37 @@ function valueOrUndefined(text: string | undefined): string | undefined {
   if (text === undefined) return undefined;
   const t = clean(text);
   return PLACEHOLDERS.has(t.toLowerCase()) ? undefined : t;
+}
+
+/** The lines of a cell: hares and venues can carry a second one ("12:00 and haggis at 13:00", #4311). */
+function cellLines(text: string | undefined): string[] {
+  return (text ?? "").split("\n").map(clean).filter((line) => !PLACEHOLDERS.has(line.toLowerCase()));
+}
+
+/** Where a timetable starts in a cell line: "… GU3 2DT. 11:15 coffee & cake", "12.00 Hash run". */
+const TIMETABLE_RE = /(?:^|\s)(\d{1,2})[:.]([0-5]\d)\s/;
+
+/**
+ * A bonus trail has no run number, and its cells say more than a name: "Bonus Haggis trail,
+ * courtesy of Le Pro" / "12:00 and haggis at 13:00". Its start is the time that opens the second line.
+ */
+function readBonusTrail(cell: string | undefined): { title?: string; hares?: string; startTime?: string; notes?: string } {
+  const [title, ...rest] = cellLines(cell);
+  const time = TIMETABLE_RE.exec(`${rest[0] ?? ""} `);
+  return {
+    title,
+    hares: /\bcourtesy of ([A-Z].*)$/.exec(title ?? "")?.[1],
+    startTime: time?.index === 0 ? `${time[1].padStart(2, "0")}:${time[2]}` : undefined,
+    notes: rest.join("\n") || undefined,
+  };
+}
+
+/** Split a venue cell from the timetable some hares type after it. */
+function splitVenue(cell: string | undefined): { venue?: string; notes?: string } {
+  const text = cellLines(cell).join("\n");
+  const at = TIMETABLE_RE.exec(text)?.index;
+  if (!at) return { venue: valueOrUndefined(text) };
+  return { venue: valueOrUndefined(text.slice(0, at).replace(/[.,]$/, "")), notes: text.slice(at).trim() };
 }
 
 function toIsoDate(year: number, month: number, day: number): string | null {
@@ -70,8 +101,12 @@ export function inferYear(month: number, day: number, now = new Date()): number 
 export interface SurreyGridRow {
   runNumber?: number;
   date: string;
+  /** Only a bonus trail, which has no run number. */
+  title?: string;
+  startTime?: string;
   hares?: string;
   location?: string;
+  notes?: string;
   detailUrl?: string;
 }
 
@@ -90,11 +125,15 @@ export function parseSurreyGridRow(
   const year = m[4] ? Number.parseInt(m[4], 10) : inferYear(month, day, now);
   const date = toIsoDate(year, month, day);
   if (!date) return null;
+  const { venue, notes } = splitVenue(cells[2]);
+  const who = m[1]
+    ? { runNumber: Number.parseInt(m[1], 10), hares: valueOrUndefined(cells[1]), notes: undefined }
+    : readBonusTrail(cells[1]);
   return {
-    runNumber: m[1] ? Number.parseInt(m[1], 10) : undefined,
+    ...who,
     date,
-    hares: valueOrUndefined(cells[1]),
-    location: valueOrUndefined(cells[2]),
+    location: venue,
+    notes: [who.notes, notes].filter(Boolean).join("\n") || undefined,
     detailUrl,
   };
 }
@@ -179,6 +218,7 @@ export function buildSurreyEvent(row: SurreyGridRow, detail?: SurreyDetail): Raw
   const locationStreet = detail?.from && detail.from !== location ? detail.from : undefined;
 
   const descParts = [
+    row.notes,
     detail?.notes,
     detail?.onOn ? `On On: ${detail.onOn}` : undefined,
     detail?.directions,
@@ -188,14 +228,12 @@ export function buildSurreyEvent(row: SurreyGridRow, detail?: SurreyDetail): Raw
     date,
     kennelTags: [KENNEL_TAG],
     runNumber: row.runNumber,
-    // One-off bonus trails have no run number; their "hares" cell is the
-    // event's name ("Bonus Haggis trail, courtesy of Le Pro").
-    title: row.runNumber === undefined ? row.hares : undefined,
-    hares: row.runNumber === undefined ? undefined : (row.hares ?? detail?.hares),
+    title: row.title,
+    hares: row.hares ?? detail?.hares,
     location,
     locationStreet,
     locationUrl: detail?.mapUrl,
-    startTime: START_TIME,
+    startTime: row.startTime ?? START_TIME,
     description: descParts.length > 0 ? descParts.join("\n\n") : undefined,
     sourceUrl: row.detailUrl ?? DEFAULT_URL,
   };
@@ -216,7 +254,7 @@ export class SurreyHashAdapter implements SourceAdapter {
       const $s = $(el);
       const cells = $s
         .find(".elementor-widget-text-editor")
-        .map((_j, w) => $(w).text())
+        .map((_j, w) => stripHtmlTags($(w).html() ?? "", "\n"))
         .get();
       const href = $s.find(".elementor-widget-text-editor").first().find("a").attr("href");
       const row = parseSurreyGridRow(cells, href && /\/trail-\d+/.test(href) ? href : undefined);

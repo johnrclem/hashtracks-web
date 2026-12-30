@@ -36,6 +36,7 @@ import type {
 import { hasAnyErrors } from "../types";
 import { fetchHTMLPage, decodeEntities, stripHtmlTags, filterEventsByWindow, chronoParseDate, parse12HourTime, normalizeHaresField, WEEKDAY_NAMES } from "../utils";
 import { inferUpcomingDate } from "../year-inference";
+import { onAfterFromPatterns } from "../on-after-text";
 
 // ── Constants ──
 
@@ -68,6 +69,12 @@ const TEASER_BANNER_RE = /^We Have A Run\b[^–—\-]*[–—-]\s*/i;
 
 /** Heading the site puts on a run that has no hare yet, in place of a name. */
 const HARE_WANTED_RE = /^Are you the hare\b/i;
+
+/**
+ * The on-after line of a run: "• On After at Brouwerij Wispe", "On-after: The Duke of Oz." (#4314).
+ * "On After, food" names no venue.
+ */
+const ON_AFTER_PATTERNS = [/^[\s•–-]*On[ -]After(?:\s*:|\s+at\b)\s*(.*?)\.?$/im, /^[\s•–-]*On[ -]After\b()/im];
 
 /** A complete Dutch postcode: "1077 XS" */
 const POSTCODE_RE = /\d{4}\s*[A-Z]{2}/;
@@ -235,6 +242,10 @@ export function parseEventSection(
     if (l.length < 3) return false;
     return true;
   });
+  // The run's own lines end where the next run in the same block starts.
+  const nextRun = [nextRunHeadingIdx, nextRunIdx, nextDateIdx].filter((x) => x > descStartIdx);
+  const ownLines = lines.slice(descStartIdx, nextRun.length > 0 ? Math.min(...nextRun) : lines.length);
+  const onAfter = onAfterFromPatterns(ownLines.join("\n"), ON_AFTER_PATTERNS);
   const descText = descLines.join("\n").trim();
   const description = descText.length > 5 ? descText : undefined;
 
@@ -260,6 +271,7 @@ export function parseEventSection(
     location,
     locationStreet,
     startTime,
+    onAfter,
     description,
     // One link per run, never the bare page. After the run its /previous/ tile
     // has a new link, and merge swaps the old one out only if no other row still

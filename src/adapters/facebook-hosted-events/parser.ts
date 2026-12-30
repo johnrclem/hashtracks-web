@@ -721,6 +721,8 @@ export interface FacebookDescriptionFields {
    */
   hares?: string | null;
   locationStreet?: string;
+  /** The venue named on the location line, above the street ("Location: Phone Booth Lounge"). #4317. */
+  venueName?: string;
   /** Run fee, free-form (`Hash Cash: $6` → `"$6"`). #1930. */
   cost?: string;
   /** Shiggy Scale 1–5 (`Shiggy: 3` → `3`); placeholder/non-numeric omitted. #1930. */
@@ -784,8 +786,10 @@ export function extractFieldsFromFbDescription(description: string): FacebookDes
     out.hares = null;
   }
 
-  const street = extractStreetBlock(trimmed);
-  if (street) {
+  const block = extractStreetBlock(trimmed);
+  if (block) {
+    const { street, venueName } = block;
+    if (venueName) out.venueName = venueName;
     // Belt-and-suspenders: strip any residual leading emoji/symbol decoration
     // from the final street. extractStreetBlock already filters per-line, but
     // a same-line "Location: 📍 123 Main St" path would slip through.
@@ -1025,7 +1029,7 @@ function buildAddressFromContinuation(continuation: string[]): string | undefine
   return joined;
 }
 
-function extractStreetBlock(description: string): string | undefined {
+function extractStreetBlock(description: string): { street: string; venueName?: string } | undefined {
   const lines = description.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const remainder = parseLocationLabel(lines[i]);
@@ -1033,7 +1037,10 @@ function extractStreetBlock(description: string): string | undefined {
     const seed = pickAddressRemainder(remainder);
     const continuation = collectAddressContinuation(lines, i + 1, seed ? [seed] : []);
     const candidate = buildAddressFromContinuation(continuation);
-    if (candidate) return candidate;
+    if (!candidate) continue;
+    const label = stripLeadingDecoration(remainder).replace(FB_TRAILING_PUNCT_RE, "");
+    // Only a plain name with the street on the next line; with a digit or comma it may be an address itself.
+    return { street: candidate, venueName: !seed && label && !/[\d,]/.test(label) ? label : undefined };
   }
   return undefined;
 }
