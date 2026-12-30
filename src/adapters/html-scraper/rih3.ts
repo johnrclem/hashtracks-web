@@ -77,9 +77,12 @@ export function extractHares(hareHtml: string): string | undefined {
 
   // Remove non-hare content
   $("p").remove();
-  $("img").remove();
   $("a").remove();
   $("font").remove();
+
+  // Each hare has a line of their own, often with a picture under it. The source
+  // doesn't always put a newline by those tags, so the tags mark the breaks. #3526
+  $("br, img").replaceWith("\n");
 
   const text = $("body").text();
   const names = text

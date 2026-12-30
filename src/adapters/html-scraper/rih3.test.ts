@@ -89,6 +89,12 @@ const HARE_WITH_PROSE = `
 <p align="left"><span style="font-size: medium;"><a href="Songs/Favorites/Holeminer.txt"><span style="font-family: Arial; color: #cc0000;">Talking to WHO at last week's Hash</span></a></span></p>
 `;
 
+// #3526: hare cells from the live page, 2026-12-29 (#2134, and #2131's two
+// names on one source line). The names are parted only by <br> and a picture.
+const HARE_BR_IMG_BETWEEN_NAMES = `<strong><span style="font-size: large;">Ass Quack <br /><img src="Images/aquack2.gif" width="160" height="160" border="0" /><br /><span style="font-size: large;">Crabby Shag </span></span></strong> <br /><img src="Images/crabrun.gif" width="200" height="160" border="0" />`;
+
+const HARE_BR_IMG_SAME_LINE = `<strong><span style="font-size: large;">Just Pat</span><br /><img src="Images/butler.gif" width="138" height="200" border="0" /><br /><span style="FONT-SIZE: large">Basket</span></strong>`;
+
 const HARE_TBD = `<strong><span style="FONT-SIZE: large">TBD</span></strong>`;
 
 const DIRECTION_WITH_MAPS = `
@@ -157,6 +163,19 @@ describe("extractHares", () => {
     expect(result).toBe("Hairy Kirschner, Luxury Box");
     expect(result).not.toContain("Talking");
     expect(result).not.toContain("Holeminer");
+  });
+
+  it("separates names parted only by <br> and a picture (#3526)", () => {
+    expect(extractHares(HARE_BR_IMG_BETWEEN_NAMES)).toBe("Ass Quack, Crabby Shag");
+    expect(extractHares(HARE_BR_IMG_SAME_LINE)).toBe("Just Pat, Basket");
+  });
+
+  it("separates names parted by a picture alone (#3526)", () => {
+    expect(extractHares(`<span>Shemale</span><img src="Images/x.gif"/>Pussy Galore`)).toBe("Shemale, Pussy Galore");
+  });
+
+  it("keeps a name whole across inline tags", () => {
+    expect(extractHares(`<strong><span>Hym <b>Wrng</b> Gye</span><br/></strong>`)).toBe("Hym Wrng Gye");
   });
 
   it("returns undefined for TBD placeholder", () => {
