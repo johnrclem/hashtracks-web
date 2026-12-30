@@ -4,7 +4,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import { safeFetch } from "../safe-fetch";
-import { chronoParseDate, parse12HourTime, googleMapsSearchUrl } from "../utils";
+import { chronoParseDate, parse12HourTime, googleMapsSearchUrl, htmlToNewlineText, stripUrls } from "../utils";
 
 const DEFAULT_START_TIME = "10:15";
 const TRAIL_MARKER = /H4 Trail\s*#\d+/i;
@@ -70,7 +70,8 @@ const HANGOVER_TRAILING_PUNCT_RE = /[\s,;.!?]+$/; // NOSONAR
  * usable address.
  */
 export function cleanHangoverLocation(raw: string): string | undefined {
-  let cleaned = raw;
+  // The Start paragraph often ends with the post's own map link (#4026).
+  let cleaned = stripUrls(raw);
 
   // Map widget vomit (#211): "<addr>**<dup-addr> · <dup-addr>, États-Unis**".
   // The `**` markdown-bold pair is the reliable widget signal; we cut there.
@@ -138,23 +139,34 @@ const parseTime = parse12HourTime;
  *
  * Exported for testing.
  */
-/** Collect text from consecutive siblings, preserving <br> as newlines. */
+/** Top-level elements that start a line of their own; inline siblings stay on one line. */
+const BLOCK_TAGS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "figure", "table", "pre", "section"]);
+
+/**
+ * Collect text from consecutive siblings: a line per block element and per
+ * <br>. Inline siblings ("Alice <em>Long</em> Name") stay on one line.
+ */
 function collectSiblingText(
   $: cheerio.CheerioAPI,
   start: DomHandlerChildNode | undefined | null,
   direction: "forward" | "backward",
 ): string {
-  const parts: string[] = [];
-  let node = start;
-  while (node) {
+  const nodes: DomHandlerChildNode[] = [];
+  for (let node = start; node; node = direction === "forward" ? node.nextSibling : node.previousSibling) {
+    nodes.push(node);
+  }
+  if (direction === "backward") nodes.reverse();
+
+  let text = "";
+  for (const node of nodes) {
+    const tag = node.type === "tag" ? node.name : undefined;
     const $n = $(node as AnyNode);
     $n.find?.("br").replaceWith("\n");
-    const t = $n.text().trim();
-    if (t) parts.push(t);
-    node = direction === "forward" ? node.nextSibling : node.previousSibling;
+    if (tag === "br") text += "\n";
+    else if (tag && BLOCK_TAGS.has(tag)) text += `\n${$n.text()}\n`;
+    else text += $n.text();
   }
-  if (direction === "backward") parts.reverse();
-  return parts.join("\n");
+  return text.split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
 }
 
 export function extractTrailSection(html: string): string {
@@ -162,9 +174,10 @@ export function extractTrailSection(html: string): string {
   const hr = $("hr").first();
 
   if (hr.length === 0) {
-    // No <hr> separator — return full text (older posts may not have prelubes)
-    $("br").replaceWith("\n");
-    return $.text().trim();
+    // No <hr> separator: the whole post is the trail (older posts may not have
+    // prelubes). A line per <p> and <br>, so "</p><p>" with no whitespace
+    // between never glues a value to the next label ("…2026Hare(s):", #4026).
+    return htmlToNewlineText($("body").html() ?? "").trim();
   }
 
   const beforeText = collectSiblingText($, hr.get(0)?.previousSibling, "backward");
@@ -180,6 +193,43 @@ export function extractTrailSection(html: string): string {
   return afterText;
 }
 
+/** The hare label, at the start of the text or after whitespace, as `parseHangoverBody` finds it. */
+const HARE_LABEL_RE = /(?:^|\s)Hare(?:\(s\)|s)?\s*:\s*/i;
+/** A hare line that carries on from the one before ("and possibly a mystery hare"). */
+const HARE_LINE_CONTINUES_RE = /^(?:and\b|&)/i;
+/** A hare line that the next one finishes ("Sorest Rump," / "Alice and"). */
+const HARE_LINE_OPEN_END_RE = /(?:[,&]|\band)$/i;
+
+/**
+ * Hares listed one per line ("A<br>B<br>C") become "A, B, C". `hares` was read from
+ * text with its line breaks collapsed ("A B C", #4026), so find its lines again in
+ * `text`, from the hare label on. Hares written on one line are returned as is.
+ */
+function joinHareLines(hares: string, text: string): string {
+  const label = HARE_LABEL_RE.exec(text);
+  if (!label) return hares;
+  const lines = text
+    .slice(label.index + label[0].length)
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const end = lines.findIndex((_, i) => lines.slice(0, i + 1).join(" ") === hares);
+  if (end === -1) return hares;
+  let list = lines[0];
+  for (const line of lines.slice(1, end + 1)) {
+    const sameName = HARE_LINE_CONTINUES_RE.test(line) || HARE_LINE_OPEN_END_RE.test(list);
+    list += sameName ? ` ${line}` : `, ${line}`;
+  }
+  return list;
+}
+
+/**
+ * Labels that start a field in a post ("Recommended Prelube", "More Info", #4026).
+ * A literal, so the pattern is fixed at load time.
+ */
+const FIELD_LABEL_BREAK_RE =
+  /\s+(Date|When|Hare(?:\(s\)|s)?|(?:Recommended )?Pre[- ]?lube|Trail Start|Start|Location|Where|Hash Cash|Cost|Directions|Trail (?:Type|Length)|On[- ]?After|On On(?: Brunch)?|More Info|Metro Accessibility|D.Erections|Parking|Shiggy Rating|Dog Friendly|Stroller Friendly)\s*:/gi; // NOSONAR
+
 export function parseHangoverBody(text: string): {
   date?: string;
   hares?: string;
@@ -194,7 +244,7 @@ export function parseHangoverBody(text: string): {
     .replace(/\r/g, "") // Normalize Windows newlines.
     .replace(/\s+/g, " ") // Collapse inconsistent spacing from extracted HTML text.
     // Put labeled fields on their own logical lines so downstream field regexes are reliable.
-    .replace(/\s+(Date|When|Hare(?:\(s\)|s)?|Trail Start|Start|Location|Where|Hash Cash|Cost|Directions|Trail (?:Type|Length)|On[- ]?After|On On(?: Brunch)?|Metro Accessibility|D.Erections|Parking|Shiggy Rating|Dog Friendly|Stroller Friendly)\s*:/gi, "\n$1: ")
+    .replace(FIELD_LABEL_BREAK_RE, "\n$1: ")
     // Normalize compact "Pack Away at" / "Hare Away at" variants into a line boundary.
     .replace(/\s+(Pack Away|Hares? Away)\s+at\s+/gi, "\n$1 at ")
     // Normalize distance labels so Eagle/Turkey/Penguin can be extracted independently.
@@ -237,7 +287,7 @@ export function parseHangoverBody(text: string): {
 
   return {
     date: date ?? undefined,
-    hares: hareMatch ? hareMatch[1].trim() : undefined,
+    hares: hareMatch ? joinHareLines(hareMatch[1].trim(), text) : undefined,
     location,
     hashCash: cashMatch ? cashMatch[1].trim() : undefined,
     startTime,

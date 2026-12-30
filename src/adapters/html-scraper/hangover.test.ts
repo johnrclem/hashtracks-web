@@ -794,3 +794,93 @@ describe("HangoverAdapter Ghost API — post #212 trail-before-hr", () => {
     expect(result.events[0].location).not.toContain("Hyattstown");
   });
 });
+
+// #4026: posts written with no whitespace between paragraphs ("</p><p>") and no
+// <hr>. Fixtures are cut from the Ghost API `html` of posts #223 and #207.
+describe("paragraphs with no whitespace between them (#4026)", () => {
+  const parsePost = (html: string) => parseHangoverBody(extractTrailSection(html));
+  const POST_223 =
+    `<p><strong>H4 Trail #223</strong><br>Sunday, October 11th, 2026<br>$7.00 US<br>A to A<br><em>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
+    `<p><strong>Theme:</strong><br>Hangover H3 Red Dress Recovery 2026</p>` +
+    `<p><strong>Hare(s):</strong><br>Special Red and Straight in the Navy</p>` +
+    `<p><strong>Start:</strong><br>The Green at Parkside<br>650 Parkside Pl NE, Washington, DC 20019<br><a href="https://maps.app.goo.gl/6mezUByFwkqh5ki77?ref=hangoverhash.digitalpress.blog">https://maps.app.goo.gl/6mezUByFwkqh5ki77</a></p>\n` +
+    `<p><strong>Metro Accessibility:</strong><br>Minnesota Avenue Metro Station (Orange/Silver)<br>Start is a 5min walk from the metro station</p>` +
+    `<p><strong>D'Erections:</strong><br>Follow the flour</p>` +
+    `<p><strong>On-After:</strong><br>Sala Thai Minnesota Ave</p>` +
+    `<p><strong>More Info:</strong><br>Its time for the annual Hangover Red Dress Recovery trail.</p>`;
+  const POST_207 =
+    `<p><strong>H4 Trail #207</strong><br>Sunday, August 17th, 2025<br>$7.00 US<br><em>A to A'<br>Hares away – 10:00am<br>Pack away – 10:15am</em></p>` +
+    `<p><strong>Theme:</strong><br>The Random Things We Find in our Backyard!</p>` +
+    `<p><strong>Hare(s):</strong><br>Have You Blown My Stapler?<br>Straight in the Navy<br>Seven Queer Stitch</p>` +
+    `<p><strong>Trail Start:</strong><br>Izaak Walton League of America, National HQ<br>707 Conservation Ln Ste 300, Gaithersburg, MD 20878</p>\n` +
+    `<p><strong>Metro Accessibility:</strong><br>Shady Grove Metro (Red Line) 4.5 miles from start</p>`;
+
+  it("keeps each paragraph on its own line", () => {
+    const text = extractTrailSection(POST_223);
+    expect(text).toContain("Hangover H3 Red Dress Recovery 2026\nHare(s):");
+    expect(text).toContain("Special Red and Straight in the Navy\nStart:");
+  });
+
+  it("reads the hares, the start (without its map link) and the on-after of post #223", () => {
+    const fields = parsePost(POST_223);
+    expect(fields.date).toBe("2026-10-11");
+    expect(fields.hares).toBe("Special Red and Straight in the Navy");
+    expect(fields.location).toBe("The Green at Parkside 650 Parkside Pl NE, Washington, DC 20019");
+    expect(fields.onAfter).toBe("Sala Thai Minnesota Ave");
+  });
+
+  it("reads hares listed one per line as a list (post #207)", () => {
+    const fields = parsePost(POST_207);
+    expect(fields.date).toBe("2025-08-17");
+    expect(fields.hares).toBe("Have You Blown My Stapler?, Straight in the Navy, Seven Queer Stitch");
+    expect(fields.location).toBe(
+      "Izaak Walton League of America, National HQ 707 Conservation Ln Ste 300, Gaithersburg, MD 20878",
+    );
+  });
+
+  it("doesn't put a comma before a line that starts with 'and' (post #209)", () => {
+    const html =
+      `<p><strong>Hare(s):</strong><br>Straight in the Navy<br>Seedless Asian Man<br>and possibly another mystery hare</p>` +
+      `<p><strong>Start:</strong><br>The Howard Theatre</p>`;
+    expect(parsePost(html).hares).toBe(
+      "Straight in the Navy, Seedless Asian Man and possibly another mystery hare",
+    );
+  });
+
+  it("ends the hares at a 'Recommended Prelube:' paragraph (post #214)", () => {
+    const html =
+      `<p><strong>Hare(s):</strong><br>Just Rebekah and Grinding Nemo</p>` +
+      `<p><strong>Recommended Prelube:</strong><br>Buford's Biscuits for an awesome breakfast right near start... 7 W Market St, Leesburg, VA 20176</p>` +
+      `<p><strong>Start:</strong><br>Leesburg Town Hall Garage<br>10 Loudoun St SW Leesburg, VA 20175</p>`;
+    const fields = parsePost(html);
+    expect(fields.hares).toBe("Just Rebekah and Grinding Nemo");
+    expect(fields.location).toBe("Leesburg Town Hall Garage 10 Loudoun St SW Leesburg, VA 20175");
+  });
+
+  it("keeps text split across inline tags together", () => {
+    const html = `<strong>Hare(s):</strong> Al<em>ice</em> and Bob<br><strong>Start:</strong> The Pub`;
+    const fields = parsePost(html);
+    expect(fields.hares).toBe("Alice and Bob");
+    expect(fields.location).toBe("The Pub");
+  });
+
+  it("reads the hare lines from the hare label on, not from the same words earlier in the post", () => {
+    const html =
+      `<p><strong>Theme:</strong><br>Alice<br>Bob</p>` +
+      `<p><strong>Hare(s):</strong><br>Alice Bob</p>` +
+      `<p><strong>Start:</strong><br>The Pub</p>`;
+    expect(parsePost(html).hares).toBe("Alice Bob");
+  });
+
+  it("keeps a name split across inline tags whole next to an <hr>", () => {
+    const html = `<p>Prelube: Friday at the pub</p><hr><strong>Hare(s):</strong> Alice <em>Long</em> Name<br><strong>Start:</strong> The Pub`;
+    const fields = parsePost(html);
+    expect(fields.hares).toBe("Alice Long Name");
+    expect(fields.location).toBe("The Pub");
+  });
+
+  it("leaves hares written on one line as they are", () => {
+    expect(parseHangoverBody("Hares: Alice, Bob & Carol\nLocation: The Pub").hares).toBe("Alice, Bob & Carol");
+    expect(parseHangoverBody("Hares: Alice\nand Bob\nLocation: The Pub").hares).toBe("Alice and Bob");
+  });
+});
