@@ -78,7 +78,7 @@ describe("refreshScheduleOnlyFlags", () => {
     expect(query.values).toEqual([]);
   });
 
-  // What the rule decides is tested on real rows in own-venue.db.test.ts (local database only).
+  // What the rule decides is tested on real rows in own-detail.db.test.ts (local database only).
   it("counts a repeating instance with a place its neighbours don't have as a posted run", async () => {
     await refreshScheduleOnlyFlags("all");
     const query = lastQuery();
@@ -87,11 +87,19 @@ describe("refreshScheduleOnlyFlags", () => {
     expect(sql).toContain(`WINDOW per_series AS (PARTITION BY "sourceId", series ORDER BY date)`);
     expect(sql).toContain(`n.venue <> '' AND n.venue IS DISTINCT FROM n."venueBefore" AND n.venue IS DISTINCT FROM n."venueAfter"`);
     // Only a current RawEvent's place counts, looked up once per event: per RawEvent it took minutes.
-    const event = sql.slice(sql.indexOf("own_venue_event AS MATERIALIZED"), sql.indexOf(`UPDATE "Event"`));
-    expect(event).toContain(`JOIN own_venue v ON v.id = r.id WHERE NOT EXISTS ( SELECT 1 FROM "RawEvent" newer`);
-    expect(sql).toContain("LEFT JOIN own_venue_event o ON o.id = ev.id");
+    const event = sql.slice(sql.indexOf("own_detail_event AS MATERIALIZED"), sql.indexOf(`UPDATE "Event"`));
+    expect(event).toContain(`JOIN own_detail v ON v.id = r.id WHERE NOT EXISTS ( SELECT 1 FROM "RawEvent" newer`);
+    expect(sql).toContain("LEFT JOIN own_detail_event o ON o.id = ev.id");
     expect(sql).toContain("o.id IS NULL AND EXISTS (");
     expect(query.values).toEqual([]);
+  });
+
+  it("counts a repeating instance with a title or start time of its own, unless the title says there may be no run (#4185)", async () => {
+    await refreshScheduleOnlyFlags("all");
+    const sql = sqlText(lastQuery());
+    expect(sql).toContain(
+      `n.dates >= 3 AND ((n.title <> '' AND n."datesTitled" = 1) OR (n.time <> '' AND n."datesAtTime" = 1)) AND n.title !~ 'cancel|postpone|called off|`,
+    );
   });
 
   it("counts only each source's newest RawEvent per sourceUrl as a posted run", async () => {

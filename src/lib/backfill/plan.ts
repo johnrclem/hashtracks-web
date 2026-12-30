@@ -10,7 +10,7 @@ import { prisma } from "@/lib/db";
 import { formatYmdInTimezone } from "@/lib/timezone";
 import { kennelPageEventWhere } from "@/lib/kennel-page-events";
 import { prepareRowForMerge, simulateBackfillMerge } from "@/pipeline/merge";
-import { CURRENT_RAW_SQL, POSTED_RUN_RAW_SQL, ownVenueRowsSql } from "@/pipeline/kennel-evidence";
+import { CURRENT_RAW_SQL, POSTED_RUN_RAW_SQL, ownDetailRowsSql } from "@/pipeline/kennel-evidence";
 import { canonicalJson, isoDay, sha256 } from "./canonical";
 import { checkDeclaredFields, compareManifest, orderedIndexes, parseArchive, type BackfillManifest, type ExpectedGap } from "./manifest";
 import { scanArchiveForPii } from "./pii";
@@ -188,8 +188,8 @@ async function expectedScheduleOnly(rows: ReadonlyArray<{ i: number; d: RawEvent
         now() + (x->>'i')::int * interval '1 millisecond' AS "scrapedAt"
       FROM jsonb_array_elements(${JSON.stringify(rows)}::jsonb) AS x
     ),
-    own_venue AS MATERIALIZED (${ownVenueRowsSql(Prisma.sql`SELECT * FROM input`)})
-    SELECT r.id AS idx, (${POSTED_RUN_RAW_SQL} OR r.id IN (SELECT id FROM own_venue)) AS posted
+    own_detail AS MATERIALIZED (${ownDetailRowsSql(Prisma.sql`SELECT * FROM input`)})
+    SELECT r.id AS idx, (${POSTED_RUN_RAW_SQL} OR r.id IN (SELECT id FROM own_detail)) AS posted
     FROM input r
     CROSS JOIN (SELECT ${type}::"SourceType" AS type) s
   `;

@@ -5,7 +5,7 @@ import { hasAnyErrors } from "../types";
 import { applyDateWindow, chronoParseDate, isPlaceholder, fetchBrowserRenderedPage, stripPlaceholder } from "../utils";
 
 const KENNEL_TAG = "lh4-hk";
-const DEFAULT_START_TIME = "18:45"; // Weekly Tuesdays 6:45pm per research
+const DEFAULT_START_TIME = "19:00"; // The home page and hares' guide say 7:00pm; walkers start at 6:45 (#3321)
 
 /**
  * Parse a single Ladies H4 hareline table row into RawEventData.

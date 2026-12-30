@@ -6,7 +6,7 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { kennelPageEventWhere } from "@/lib/kennel-page-events";
-import { POSTED_RUN_RAW_SQL, ownVenueRowsSql } from "@/pipeline/kennel-evidence";
+import { POSTED_RUN_RAW_SQL, ownDetailRowsSql } from "@/pipeline/kennel-evidence";
 import { canonicalJson, isoDay, sha256 } from "./canonical";
 import { checkLiveCoverage } from "./guards";
 import type { StoredPlan } from "./plan";
@@ -166,11 +166,11 @@ async function flagMatchesChangedRule(
 ): Promise<boolean> {
   if (!rawEventId || !deployedSha || deployedSha === plannedOnSha) return false;
   const rows = await prisma.$queryRaw<Array<{ fingerprint: string; posted: boolean }>>(Prisma.sql`
-    WITH own_venue AS MATERIALIZED (${ownVenueRowsSql(Prisma.sql`
+    WITH own_detail AS MATERIALIZED (${ownDetailRowsSql(Prisma.sql`
       SELECT c.id, c."sourceId", c."rawData", c."scrapedAt"
       FROM "RawEvent" c
       WHERE c."sourceId" = (SELECT "sourceId" FROM "RawEvent" WHERE id = ${rawEventId})`)})
-    SELECT r.fingerprint, (${POSTED_RUN_RAW_SQL} OR r.id IN (SELECT id FROM own_venue)) AS posted
+    SELECT r.fingerprint, (${POSTED_RUN_RAW_SQL} OR r.id IN (SELECT id FROM own_detail)) AS posted
     FROM "RawEvent" r JOIN "Source" s ON s.id = r."sourceId"
     WHERE r.id = ${rawEventId}
   `);

@@ -1,9 +1,9 @@
 /**
- * `ownVenueRowsSql` on literal rows, in a real Postgres. Reads only.
+ * `ownDetailRowsSql` on literal rows, in a real Postgres. Reads only.
  *
  * Runs only when BACKFILL_E2E_DATABASE_URL points at a LOCAL database, never in CI:
  *
- *   BACKFILL_E2E_DATABASE_URL=postgresql://<you>@localhost:5432/hashtracks_dev npx vitest run src/pipeline/own-venue.db.test.ts
+ *   BACKFILL_E2E_DATABASE_URL=postgresql://<you>@localhost:5432/hashtracks_dev npx vitest run src/pipeline/own-detail.db.test.ts
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { Prisma } from "@/generated/prisma/client";
@@ -17,6 +17,8 @@ interface Row {
   id: string;
   date: string;
   location?: string | null;
+  title?: string;
+  startTime?: string;
   locationUrl?: string;
   recurringSeriesId?: string;
   sourceUrl?: string;
@@ -26,21 +28,21 @@ interface Row {
 const series = (...rows: Array<Partial<Row> & { id: string }>): Row[] =>
   rows.map((r, i) => ({ date: `2027-0${i + 1}-08`, recurringSeriesId: "s1", ...r }));
 
-describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
+describe.skipIf(!LOCAL)("ownDetailRowsSql (local database)", () => {
   let prisma: typeof import("@/lib/db").prisma;
-  let ownVenueRowsSql: typeof import("./kennel-evidence").ownVenueRowsSql;
+  let ownDetailRowsSql: typeof import("./kennel-evidence").ownDetailRowsSql;
 
   beforeAll(async () => {
     ({ prisma } = await import("@/lib/db"));
-    ({ ownVenueRowsSql } = await import("./kennel-evidence"));
+    ({ ownDetailRowsSql } = await import("./kennel-evidence"));
   });
 
-  async function ownVenue(rows: Row[]): Promise<string[]> {
+  async function ownDetail(rows: Row[]): Promise<string[]> {
     const input = Prisma.sql`
       SELECT x->>'id' AS id, 'src' AS "sourceId", x AS "rawData",
         COALESCE(x->>'scrapedAt', '2026-12-01')::timestamp AS "scrapedAt"
       FROM jsonb_array_elements(${JSON.stringify(rows)}::jsonb) AS x`;
-    const found = await prisma.$queryRaw<Array<{ id: string }>>(ownVenueRowsSql(input));
+    const found = await prisma.$queryRaw<Array<{ id: string }>>(ownDetailRowsSql(input));
     return found.map((r) => r.id).sort((a, b) => a.localeCompare(b));
   }
 
@@ -53,7 +55,7 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "d" },
       { id: "e", location: null },
     );
-    expect(await ownVenue(rows)).toEqual(["a", "b", "c"]);
+    expect(await ownDetail(rows)).toEqual(["a", "b", "c"]);
   });
 
   it("leaves out the place of the whole series, but not a date that moved away from it", async () => {
@@ -62,7 +64,7 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "a", location: park }, { id: "b", location: ` memorial  PARK ` }, { id: "c", location: "Porch Swing Pub" },
       { id: "d", location: park }, { id: "e", location: park },
     );
-    expect(await ownVenue(rows)).toEqual(["c"]);
+    expect(await ownDetail(rows)).toEqual(["c"]);
   });
 
   it("reads a map link when there is no location, and no place from 'TBD'", async () => {
@@ -77,7 +79,7 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "h", location: "https://www.plymptonh3.org/sundaydiary.html" },
       { id: "i", location: "https://maps.app.goo.gl/two" },
     );
-    expect(await ownVenue(rows)).toEqual(["a", "e", "i"]);
+    expect(await ownDetail(rows)).toEqual(["a", "e", "i"]);
   });
 
   it("leaves out the usual place on a date whose neighbours are elsewhere", async () => {
@@ -86,7 +88,7 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "a", location: statue }, { id: "b", location: statue }, { id: "c", location: "Bar" },
       { id: "d", location: statue }, { id: "e", location: "Park" }, { id: "f", location: statue },
     );
-    expect(await ownVenue(rows)).toEqual(["c", "e"]);
+    expect(await ownDetail(rows)).toEqual(["c", "e"]);
   });
 
   it("compares within one series, and takes an older row's series from its link", async () => {
@@ -98,7 +100,7 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "oneOff", date: "2025-02-08", location: "Pub", sourceUrl: link("oneoff") },
       { id: "override", date: "2025-02-08", location: "Pub", recurringSeriesId: "", sourceUrl: link("x_20250208") },
     ];
-    expect(await ownVenue(rows)).toEqual(["c"]);
+    expect(await ownDetail(rows)).toEqual(["c"]);
   });
 
   it("keeps a series together across a 'this and following events' edit", async () => {
@@ -107,7 +109,7 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "b", location: "Pub", recurringSeriesId: "s1_R20270208T083000" },
       { id: "c", location: "Bar", recurringSeriesId: "s1_R20270308" },
     );
-    expect(await ownVenue(rows)).toEqual(["c"]);
+    expect(await ownDetail(rows)).toEqual(["c"]);
   });
 
   it("doesn't compare a moved run with its own old copy", async () => {
@@ -116,12 +118,45 @@ describe.skipIf(!LOCAL)("ownVenueRowsSql (local database)", () => {
       { id: "old", location: "Cherryhurst Park", sourceUrl, scrapedAt: "2026-11-01" },
       { id: "moved", location: "Cherryhurst Park", sourceUrl },
     );
-    expect(await ownVenue(rows)).toEqual(["moved"]);
+    expect(await ownDetail(rows)).toEqual(["moved"]);
   });
 
   it("compares the newest row of each date", async () => {
     const rows = series({ id: "a", location: "Pub" }, { id: "b", location: "Pub", scrapedAt: "2026-11-01" });
-    expect(await ownVenue(rows)).toEqual([]);
-    expect(await ownVenue([...rows, { ...rows[1], id: "b2", location: "Bar", scrapedAt: "2026-12-02" }])).toEqual(["a", "b2"]);
+    expect(await ownDetail(rows)).toEqual([]);
+    expect(await ownDetail([...rows, { ...rows[1], id: "b2", location: "Bar", scrapedAt: "2026-12-02" }])).toEqual(["a", "b2"]);
+  });
+
+  it("finds the dates with a title of their own (#4185)", async () => {
+    const rows = series(
+      { id: "a", title: "Knightvillian H3" }, { id: "b", title: "Knightvillain H3 Fearless Freaks" },
+      { id: "c", title: " knightvillian  H3 " }, { id: "d" },
+    );
+    expect(await ownDetail(rows)).toEqual(["b"]);
+  });
+
+  it("doesn't take a title for a run when it says there is none, or only asks for a hare", async () => {
+    const rows = series(
+      { id: "a", title: "Space City H3" }, { id: "b", title: "Space City H3 - No trail this week" },
+      { id: "c", title: "Space City H3 - *Postponed*" }, { id: "d", title: "CANCELED due to Holiday" },
+      { id: "e", title: "Space City H3 - Hare needed" }, { id: "f", title: "Space City H3 - Nola Trail" },
+      { id: "g", title: "Space City H3 Happy Hour?" }, { id: "h", title: "Claim This Trail" },
+      { id: "i", title: "Space City H3 - Co-Hare Needed" },
+    );
+    expect(await ownDetail(rows)).toEqual(["a", "f", "i"]);
+  });
+
+  it("needs three dates before a title can stand out", async () => {
+    expect(await ownDetail(series({ id: "a", title: "One" }, { id: "b", title: "Two" }))).toEqual([]);
+  });
+
+  it("finds the date with a start time of its own, unless its title says there is no run", async () => {
+    const at = (id: string, startTime: string, title = "Key West H3 Trail") => ({ id, startTime, title });
+    expect(await ownDetail(series(at("a", "15:00"), at("b", "09:00"), at("c", "15:00"), at("d", "10:00", "No Trail"), { id: "e" }))).toEqual(["b"]);
+  });
+
+  it("leaves out the other ways calendars say there is no run", async () => {
+    const titles = ["No KWH3 Trail today", "!!!NO DST this week due to weather", "Bash - moved to Oct. 29", "DH4 #1xxx Hash Event", "No Name Hash: Red Dress"];
+    expect(await ownDetail(series(...titles.map((title, i) => ({ id: `t${i}`, title }))))).toEqual(["t4"]);
   });
 });
