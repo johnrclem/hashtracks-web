@@ -573,8 +573,10 @@ const LOCATION_START_RE = /(?:^|\n)[ \t]*Start[ \t]*:[ \t]*(\S.*)/im;
 // The value can sit on the line below (#3527 LAH3), unless that line has a label of its own
 // ("Start:\nTheme: Red dress"): a colon near its start that isn't a time's or a URL's.
 const LOCATION_START_BELOW_RE = /^[ \t]*Start[ \t]*:[ \t]*\n[ \t]*(?![^\n:]{0,40}:(?![\d/]))(\S.*)/im;
-// Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00")
-const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}(\s*(?:am|pm))?\s*$/i;
+// Filters bare time values from location results (e.g., "6:30pm", "18:30", "7:00"),
+// also with a note about the time in brackets ("3:30 pm (note earlier start time)", #4044).
+// Other brackets can hold the venue: "7:00 pm (at the Tipsy Cow)".
+const LOCATION_TIME_ONLY_RE = /^\d{1,2}:\d{2}\s*(?:[ap]m\s*)?(?:\((?:note|early|earlier|late|later|sharp)\b[^()]*\))?$/i;
 // #924 Chicagoland: WHERE: lines often contain themed instruction prose
 // ("Slashie themed, so start is Ola's on Damen. Carry your shit & bring cash")
 // rather than a geocodable address. Anchored to noun-objects + thematic
@@ -598,6 +600,14 @@ function mapLinkIn(description: string | undefined): string | undefined {
   return text ? MAPS_LINK_IN_TEXT_RE.exec(text)?.[0] : undefined;
 }
 const MAPS_URL_RE = /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|google\.\w+\/maps)\//i;
+// #4044 KAW!H3: "start location: <maps link>". Only the link is read: other calendars
+// put directions, or a phone number to text for the address, after this label.
+const START_LOCATION_LINK_RE = /^[ \t]*start[ \t]+location[ \t]*:[ \t]*(https?:\/\/[^\s,()]+)/im;
+/** The maps link on a "start location:" line. It names no place, so it is only a pin. */
+function startLocationLink(description: string | undefined): string | undefined {
+  const link = description ? START_LOCATION_LINK_RE.exec(description)?.[1] : undefined;
+  return link && MAPS_URL_RE.test(link) ? link : undefined;
+}
 
 // Pre-compiled regex for extractTimeFromDescription
 const TIME_LABEL_RE = /(?:^|\n)\s*(?:Pack\s*Meet|Circle|Time|(?:Run\s*)?Start|When|Chalk\s*Talk)\s*:?\s*.*?(\d{1,2}:\d{2}\s*[ap]m)/im; // NOSONAR — a flat list of labels, anchored to a line start
@@ -2682,6 +2692,7 @@ export function buildRawEventFromGCalItem(
   }
 
   const clearedVenue = venueUndecided ? null : undefined;
+  if (!location && !venueUndecided) locationUrlFromField ??= startLocationLink(rawDescription);
   const event: RawEventData = {
     date: dateISO,
     // Pass the full multi-kennel set (#1023): for single-tag patterns this
