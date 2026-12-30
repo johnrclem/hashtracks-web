@@ -1841,6 +1841,10 @@ export const SOURCES = [
         // without this the generic description fallback surfaced that prose as
         // the title.
         summaryIsCanonicalTitle: true,
+        // #3361: social entries with no run number or hare, not trails.
+        skipPatterns: [
+          String.raw`^(?:Crafting and singing|Barefoot Mardi Gras|Icbinm|Teal dress TYT'?S)$`,
+        ],
       },
       kennelCodes: ["c2h3", "balh3", "cbh3-cc"],
     },
@@ -2594,6 +2598,10 @@ export const SOURCES = [
           // The same for timed entries: the stops of a Balkan trip, then other trips, cruises and a booking reminder.
           String.raw`\b(?:Balkan Hash Tour|Sofia, Bulgaria|Serbia Hash|N\. Macedonia|Lefkas)\b`,
           String.raw`\b(?:Vancouver PreLube|Dubrovnik|IAH \d{4}|Airbnb|Babe's Hash Cruise|Pan-Asia)\b`,
+          // #4090: the town's own events, not kennel runs. "Hash Fantasy Fest" and the Fantasy Fest 5K stay.
+          String.raw`\b(?:Christmas Lights Parade|Seafood Festival)\b`,
+          String.raw`^(?:King Mango Strut|Movie|Fantasy Fest|Conch Republic Days|Hemingway Days)$`,
+          String.raw`^(?:Brunch at|Reef Relief)\b`,
         ],
       },
       kennelCodes: ["kwh3"],
