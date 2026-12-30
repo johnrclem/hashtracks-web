@@ -2978,6 +2978,8 @@ export const SOURCES = [
       name: "CVH3 Static Schedule",
       url: "https://www.facebook.com/groups/cvh3columbus",
       type: "STATIC_SCHEDULE" as const,
+      // Off since 30 Dec 2026 (#3566): its only source can't be opened, so the kennel is listing-only.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -3048,6 +3050,8 @@ export const SOURCES = [
       name: "BUDH3 Static Schedule",
       url: "https://www.facebook.com/groups/beaufortuglydog/",
       type: "STATIC_SCHEDULE" as const,
+      // Off since 30 Dec 2026 (#3257): its only source can't be opened, so the kennel is listing-only.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -7676,6 +7680,8 @@ export const SOURCES = [
       name: "Free China H3 Static Schedule",
       url: "https://www.facebook.com/groups/freechinah3",
       type: "STATIC_SCHEDULE" as const,
+      // Off since 30 Dec 2026 (#3798): its only source can't be opened, so the kennel is listing-only.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
