@@ -61,7 +61,7 @@ UPDATE "Kennel" SET "logoUrl" = '/kennel-logos/galh3.jpg', "updatedAt" = NOW() A
 UPDATE "Kennel" SET "description" = 'Phuket''s women-only hash (no men, no kids), second Wednesday monthly. A-to-B trails with bus pick-ups in Kamala, Patong and Kathu; 4 PM start, bus back around 9 PM.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'iron-pussy' AND "description" = 'Phuket''s monthly women''s hash chapter. Part of the Phuket hash community shared hareline.';
 UPDATE "Kennel" SET "website" = 'https://www.phuket-hhh.com/ironpussy-hhh.php', "updatedAt" = NOW() AT TIME ZONE 'UTC'
- WHERE "kennelCode" = 'iron-pussy' AND "website" = 'http://www.phuket-hhh.com';
+ WHERE "kennelCode" = 'iron-pussy' AND "website" IN ('http://www.phuket-hhh.com', 'https://www.phuket-hhh.com');
 UPDATE "Kennel" SET "description" = 'Oldest continuously running hash in the US, since 1971. Every other Saturday at 3 PM on the Virginia Peninsula, Williamsburg to Hampton. Runners and walkers welcome; many trails suit dogs and strollers. Not recommended for under-18s.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
  WHERE "kennelCode" = 'feh3' AND "description" = 'Oldest continuously running hash in the US, est. 1971. Biweekly Saturdays in the Hampton Roads area.';
 UPDATE "Kennel" SET "founder" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
