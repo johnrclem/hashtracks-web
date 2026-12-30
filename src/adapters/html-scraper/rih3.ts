@@ -84,14 +84,24 @@ export function extractHares(hareHtml: string): string | undefined {
   // doesn't always put a newline by those tags, so the tags mark the breaks. #3526
   $("br, img").replaceWith("\n");
 
-  const text = $("body").text();
-  // An open slot can run over two lines ("Hare / Needed").
-  if (isPlaceholder(text.replaceAll(/\s+/g, " "))) return undefined;
-  const names = text
+  const lines = $("body")
+    .text()
     .split(/[\n\r]+/)
     .map((l) => l.trim())
     .map((l) => l.replace(/^(?:and|&)(?:\s+|$)/i, "").replace(/\s(?:and|&)$/i, "").trim())
-    .filter((n) => n.length > 1 && !isPlaceholder(n));
+    .filter((l) => l.length > 1);
+
+  const names: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (isPlaceholder(lines[i])) continue;
+    // An open slot can run over two lines ("Hare / Needed"). Skip only those two:
+    // a named hare may share the cell.
+    if (i + 1 < lines.length && isPlaceholder(`${lines[i]} ${lines[i + 1]}`)) {
+      i++;
+      continue;
+    }
+    names.push(lines[i]);
+  }
 
   return names.length > 0 ? names.join(", ") : undefined;
 }

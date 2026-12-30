@@ -185,6 +185,12 @@ describe("extractHares", () => {
     expect(extractHares(`<span>Need a</span><br/><img src="Images/x.gif"/>Hare`)).toBeUndefined();
   });
 
+  it("keeps the named hare beside an open slot (#3526)", () => {
+    expect(extractHares("<span>Hare Needed</span><br/><span>Basket</span>")).toBe("Basket");
+    expect(extractHares("<span>Hare <br/>Needed</span><br/><span>Basket</span>")).toBe("Basket");
+    expect(extractHares("<span>Basket</span><br/><span>Hare <br/>Needed</span>")).toBe("Basket");
+  });
+
   it("returns undefined for TBD placeholder", () => {
     expect(extractHares(HARE_TBD)).toBeUndefined();
   });
