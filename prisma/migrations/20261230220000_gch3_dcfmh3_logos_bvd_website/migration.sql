@@ -5,10 +5,10 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 UPDATE "Kennel" SET "logoUrl" = '/kennel-logos/gch3.jpg', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'gch3' AND COALESCE("logoUrl", '') = '';
+WHERE "kennelCode" = 'gch3' AND NULLIF("logoUrl", '') IS NULL;
 
 UPDATE "Kennel" SET "logoUrl" = '/kennel-logos/dcfmh3.png', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE "kennelCode" = 'dcfmh3' AND COALESCE("logoUrl", '') = '';
+WHERE "kennelCode" = 'dcfmh3' AND NULLIF("logoUrl", '') IS NULL;
 
 UPDATE "Kennel" SET "website" = 'https://www.bvdh3.net', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'bvd-h3' AND "website" = 'http://www.bvdh3.net';
