@@ -92,15 +92,21 @@ export function extractHares(hareHtml: string): string | undefined {
     .filter((l) => l.length > 1);
 
   const names: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (isPlaceholder(lines[i])) continue;
-    // An open slot can run over two lines ("Hare / Needed"). Skip only those two:
-    // a named hare may share the cell.
-    if (i + 1 < lines.length && isPlaceholder(`${lines[i]} ${lines[i + 1]}`)) {
-      i++;
+  let skipNext = false;
+  for (const [i, line] of lines.entries()) {
+    if (skipNext) {
+      skipNext = false;
       continue;
     }
-    names.push(lines[i]);
+    if (isPlaceholder(line)) continue;
+    // An open slot can run over two lines ("Hare / Needed"). Skip only those two:
+    // a named hare may share the cell.
+    const next = lines.at(i + 1);
+    if (next !== undefined && isPlaceholder(`${line} ${next}`)) {
+      skipNext = true;
+      continue;
+    }
+    names.push(line);
   }
 
   return names.length > 0 ? names.join(", ") : undefined;
