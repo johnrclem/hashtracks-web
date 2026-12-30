@@ -96,7 +96,7 @@ WHERE id = 'cmmse551u001svkm9kczsxfcl' AND jsonb_array_length(config->'kennelPat
 -- 3. LAH3 (#4307): hares named only in the title. 1 row.
 UPDATE "Source"
 SET config = config || $cfg${
-  "titleHarePattern": "^LAH3 - (?:EARLY START!? ?-? ?)?(?!.*(?:[\\d:!]| - |\\b(?:hash|trail|run|march|campout|contact|open|hares?|birthday|annalversary|memorial|dress|beer|return|rsvp|party|start|marathon|meeting|TMATC|TB[ACD])\\b))(\\S.*)$",
+  "titleHarePattern": "^LAH3 - (?:EARLY START! |EARLY START - )?(?!.*(?:[\\d:!]| - |\\b(?:hash|trail|run|march|campout|contact|open|hares?|birthday|annalversary|memorial|dress|beer|return|rsvp|party|start|marathon|meeting|TMATC|TB[ACD])\\b))(\\S.*)$",
   "keepTitleHareSpan": true
 }$cfg$::jsonb,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'

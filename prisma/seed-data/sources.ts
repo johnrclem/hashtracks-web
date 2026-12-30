@@ -4628,7 +4628,7 @@ export const SOURCES = [
         runNumberPatterns: [String.raw`^\s*LAH3\s*[-–—]\s*Trail\s+(\d{4})\b`],
         // #4307: with no hare line, the title names the hares: "LAH3 - Naughty Ice and Dandy Man Cam",
         // "LAH3 - EARLY START! Cell Yor Ass & …". Not a theme ("Superhero Hash 2027") or an open date.
-        titleHarePattern: String.raw`^LAH3 - (?:EARLY START!? ?-? ?)?(?!.*(?:[\d:!]| - |\b(?:hash|trail|run|march|campout|contact|open|hares?|birthday|annalversary|memorial|dress|beer|return|rsvp|party|start|marathon|meeting|TMATC|TB[ACD])\b))(\S.*)$`,
+        titleHarePattern: String.raw`^LAH3 - (?:EARLY START! |EARLY START - )?(?!.*(?:[\d:!]| - |\b(?:hash|trail|run|march|campout|contact|open|hares?|birthday|annalversary|memorial|dress|beer|return|rsvp|party|start|marathon|meeting|TMATC|TB[ACD])\b))(\S.*)$`,
         keepTitleHareSpan: true,
       },
       kennelCodes: ["lah3"],
