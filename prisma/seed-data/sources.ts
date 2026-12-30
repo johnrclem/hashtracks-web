@@ -7128,6 +7128,17 @@ export const SOURCES = [
       },
       kennelCodes: ["capital-h3-au"],
     },
+    // #3299: the Canberra Sunday Bike Hash's own Google Calendar, embedded on canberrabikehash.com.
+    {
+      name: "Canberra Sunday Bike Hash Calendar",
+      url: "csbikehash@gmail.com",
+      type: "GOOGLE_CALENDAR" as const,
+      trustLevel: 7,
+      scrapeFreq: "every_6h",
+      scrapeDays: 365,
+      config: { defaultKennelTag: "canberra-bike-hash" },
+      kennelCodes: ["canberra-bike-hash"],
+    },
 
     // ─── Australia Phase 1b: Sydney + Adelaide + Gold Coast ───
     {

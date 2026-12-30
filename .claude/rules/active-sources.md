@@ -1,5 +1,5 @@
 ---
-description: Active data sources catalog — 480 sources across 55 countries
+description: Active data sources catalog — 481 sources across 55 countries
 globs:
   - src/adapters/**
   - prisma/seed.ts
@@ -7,7 +7,7 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (481)
+# Active Sources (482)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
@@ -442,14 +442,15 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Cape Fear H3 Website** -> HTML_SCRAPER -> cfh3
 - **Cape Fear H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> cfh3
 
-## Australia (13 sources)
+## Australia (14 sources)
 
 ### Adelaide, SA (2)
 - **Adelaide H3 admin-ajax** -> HTML_SCRAPER -> ah3-au
 - **Adelaide H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> ah3-au
 
-### Australian Capital Territory (1)
+### Australian Capital Territory (2)
 - **Capital Hash Calendar** -> GOOGLE_CALENDAR -> capital-h3-au
+- **Canberra Sunday Bike Hash Calendar** -> GOOGLE_CALENDAR -> canberra-bike-hash
 
 ### Devonport, TAS (1)
 - **Devonport H3 Blogger Feed** -> HTML_SCRAPER -> devonport-h3
