@@ -15,6 +15,9 @@
  * is not what was reviewed, if the kennel already has an event that day, or if a
  * placeholder changed or has attendance.
  *
+ * Applied to prod on 16 December 2026 (UTC): 10 runs added, 5 placeholders cancelled. Kept as the record of
+ * that change; it aborts if run again.
+ *
  *   Dry run:  BACKFILL_ALLOW_SELF_SIGNED_CERT=1 npx tsx scripts/backfill-missing-runs-dec-2026.ts
  *   Apply:    BACKFILL_APPLY=1 BACKFILL_ALLOW_SELF_SIGNED_CERT=1 npx tsx scripts/backfill-missing-runs-dec-2026.ts
  */

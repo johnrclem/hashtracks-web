@@ -13,6 +13,9 @@
  *
  * Aborts before writing if a source or prod row is not what was reviewed.
  *
+ * Applied to prod on 16 December 2026: 3 runs added, 1 restored. Kept as the record of
+ * that change; it aborts if run again.
+ *
  *   Dry run:  BACKFILL_ALLOW_SELF_SIGNED_CERT=1 npx tsx scripts/backfill-choochoo-early-2026.ts
  *   Apply:    BACKFILL_APPLY=1 BACKFILL_ALLOW_SELF_SIGNED_CERT=1 npx tsx scripts/backfill-choochoo-early-2026.ts
  */
