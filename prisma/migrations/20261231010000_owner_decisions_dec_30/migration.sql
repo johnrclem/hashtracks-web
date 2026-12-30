@@ -183,7 +183,7 @@ WHERE e.id = v.event_id AND e.date::date = v.run_date AND e.status = 'CONFIRMED'
   AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)
   AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" a WHERE a."eventId" = e.id);
 
--- Pages that list upcoming runs only, so nothing brings these back. #3491 EFMH3: slots nobody hared, whose numbers
+-- Their pages no longer list these dates, so nothing brings them back. #3491 EFMH3: slots nobody hared, whose numbers
 -- #352 and #353 moved to later runs (2). Nuremberg #107: "Santa r*n" dated 12 Oct for 12 Dec (1).
 UPDATE "Event" e SET status = 'CANCELLED', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES

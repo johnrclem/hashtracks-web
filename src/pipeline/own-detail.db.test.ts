@@ -154,4 +154,9 @@ describe.skipIf(!LOCAL)("ownDetailRowsSql (local database)", () => {
     const at = (id: string, startTime: string, title = "Key West H3 Trail") => ({ id, startTime, title });
     expect(await ownDetail(series(at("a", "15:00"), at("b", "09:00"), at("c", "15:00"), at("d", "10:00", "No Trail"), { id: "e" }))).toEqual(["b"]);
   });
+
+  it("leaves out the other ways calendars say there is no run", async () => {
+    const titles = ["No KWH3 Trail today", "!!!NO DST this week due to weather", "Bash - moved to Oct. 29", "DH4 #1xxx Hash Event", "No Name Hash: Red Dress"];
+    expect(await ownDetail(series(...titles.map((title, i) => ({ id: `t${i}`, title }))))).toEqual(["t4"]);
+  });
 });

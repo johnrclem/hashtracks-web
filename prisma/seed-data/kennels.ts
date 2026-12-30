@@ -4325,7 +4325,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "bmph3.onon@gmail.com",
       scheduleDayOfWeek: "Sunday", scheduleTime: "3:00 PM", scheduleFrequency: "Weekly",
       // #3176: the trails are on Sundays; the calendar's Fridays are "Friday Night Drinks".
-      scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SU" }],
+      scheduleRules: [{ rrule: "FREQ=WEEKLY;BYDAY=SU", confidence: "MEDIUM" }],
       scheduleNotes: "14:00 winter / 15:00 summer",
       foundedYear: 1980,
       description: "Brussels' weekly Sunday hash. Meets year-round at 14:00 (winter) or 15:00 (summer) for pre-laid trails in and around Brussels.",

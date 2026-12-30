@@ -119,12 +119,12 @@ const TITLE_SQL = Prisma.sql`lower(btrim(regexp_replace(COALESCE(r."rawData"->>'
 
 /**
  * A title that says there is no run that day ("Space City H3 - No trail this week"), asks
- * whether there is one ("Happy Hour?"), or still looks for a hare (the forms of
+ * whether there is one ("Happy Hour?"), says only "Hash Event", or still looks for a hare (the forms of
  * CTA_EMBEDDED_PATTERNS in src/adapters/utils.ts). Broader than `isCancellationNotice` in
  * src/adapters/cancelled-run.ts on purpose: that one cancels a run, this one only leaves the
  * entry "usual schedule".
  */
-const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no (trail|hash|hare|run)[[:>:]]|[?]$|(?<!co-)[[:<:]]hares? (needed|wanted|required|volunteer)|[[:<:]]need(s|ed)? (a )?hares?[[:>:]]|[[:<:]]looking for (a )?hares?[[:>:]]|[[:<:]]claim this trail[[:>:]]'`;
+const NO_RUN_TITLE_SQL = Prisma.sql`'cancel|postpone|called off|[[:<:]]no ([a-z0-9]*h3 )?(trail|hash|hare|run)[[:>:]]|[[:<:]]no [^ ]+ (today|tonight|this week)[[:>:]]|[[:<:]]moved to[[:>:]]|[[:<:]]hash event$|[?]$|(?<!co-)[[:<:]]hares? (needed|wanted|required|volunteer)|[[:<:]]need(s|ed)? (a )?hares?[[:>:]]|[[:<:]]looking for (a )?hares?[[:>:]]|[[:<:]]claim this trail[[:>:]]'`;
 
 /**
  * The ids of the RawEvents that are an instance of a repeating Google Calendar entry
