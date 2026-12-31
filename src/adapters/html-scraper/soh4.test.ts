@@ -309,12 +309,13 @@ describe("SOH4Adapter.fetch", () => {
 
   it.each([
     ["Asil's Pub", "Asil's Pub", false],
-    ["TBD", null, true],
-  ])("stores On-After %j in its own field; without a venue the text stays in the description (#4007)", async (value, onAfter, inDescription) => {
+    ["TBD", null, false],
+    ["TBD - maybe Asil's Pub", null, true],
+  ])("reads On-After %j as %j; only undecided text stays in the description (#4007)", async (value, onAfter, inDescription) => {
     mockFeedAndTrails([{ url: "https://www.soh4.com/trails/822/", html: COMPLETE_TRAIL_HTML.replace("Asil's Pub", value) }]);
     const [event] = (await new SOH4Adapter().fetch(soh4Source())).events;
     expect(event.onAfter).toBe(onAfter);
-    expect(event.description?.includes(`On-After: ${value}`)).toBe(inDescription);
+    expect(event.description?.includes("On-After:")).toBe(inDescription);
     expect(event.description).toContain("Theme: Spring Flours");
   });
 

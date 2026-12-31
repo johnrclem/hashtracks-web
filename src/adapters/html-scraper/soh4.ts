@@ -333,7 +333,8 @@ export class SOH4Adapter implements SourceAdapter {
           const descParts: string[] = [];
           if (fields.description) descParts.push(fields.description);
           if (fields.theme) descParts.push(`Theme: ${fields.theme}`);
-          if (fields.onAfter && !onAfter) descParts.push(`On-After: ${fields.onAfter}`);
+          // Text that names no venue but says more than "TBD" stays readable here.
+          if (onAfter === null && !isPlaceholder(fields.onAfter ?? "")) descParts.push(`On-After: ${fields.onAfter}`);
 
           const event: RawEventData = {
             date,
