@@ -19,40 +19,43 @@ import "dotenv/config";
 import { parseArgs } from "node:util";
 import { GoogleCalendarAdapter } from "@/adapters/google-calendar/adapter";
 import type { RawEventData } from "@/adapters/types";
+import { addDays, isoDay } from "@/lib/backfill/canonical";
 import { scanArchiveForPii } from "@/lib/backfill/pii";
+import { occupiedDates } from "@/lib/backfill/plan";
 import { prisma } from "@/lib/db";
 import { mergeAndReport } from "./lib/backfill-reporting";
 import { digestOf, pickRuns, type ClubHistory } from "./lib/calendar-history";
-import { homeAddressMentions } from "./lib/home-address";
+import { hasContact, homeAddressMentions } from "./lib/home-address";
 
 /** Reaches back to January 2010; the oldest of these calendars starts in February 2012. */
 const DAYS = 6200;
-const DAY_MS = 86_400_000;
-const MEETING = String.raw`mis-?\s?man|mis\s?management|\bmeeting\b|\bmtg\b|bored m`;
+const MEETING = String.raw`mis-?\s?man|\bmeeting\b|\bmtg\b|bored m`;
 
 export const CLUBS: ClubHistory[] = [
   {
     kennel: "flour-city",
-    approved: { rows: 315, digest: "78fbb5419f1a0dc8" },
+    approved: { rows: 315, digest: "0374b65402ce432f" },
+    atHome: ["2020-09-17", "2023-07-20", "2024-06-27", "2024-12-01", "2025-02-23"],
     sourceName: "Flour City H3 Google Calendar",
-    timezone: "America/New_York",
     before: "2025-03-16",
     notRuns: new RegExp(`${MEETING}|cheap bastards|holiday party|flour city weekend$|winterhash prelube|winter hash in ithaca|moved to|postponed|trail needed|mcc presents|drinking practice`, "i"),
     unsure: /central ny easter/i,
   },
   {
     kennel: "h5-hi",
-    approved: { rows: 79, digest: "a8fa7eed656ddfee" },
+    approved: { rows: 79, digest: "40ad329fa988ee5a" },
+    atHome: ["2014-02-11"],
     sourceName: "Honolulu H5 Google Calendar",
-    timezone: "Pacific/Honolulu",
     before: "2014-11-01",
     numbers: [1600, 1757],
   },
   {
     kennel: "kwh3",
-    approved: { rows: 298, digest: "76168db57911cec4" },
+    approved: { rows: 294, digest: "e2f4dd16b407972c" },
+    // A booked cruise, a wedding, the town's bike ride and a festival listing.
+    notOn: ["2018-07-02", "2018-09-02", "2018-10-21", "2019-04-20"],
+    atHome: ["2013-12-21"],
     sourceName: "Key West H3 Google Calendar",
-    timezone: "America/New_York",
     before: "2020-10-10",
     notRuns: new RegExp(`${MEETING}|\\bparty\\b|parade|happy hour|burlesque|snorkel|cruise|snowballs|jrh3|savannah|brc hash|south florida|^miami|orphans|choir practice|drinking pra|elections|erections$|erecctions|no hash|cancelled|banquet|social|conch train|meet-n-greet|meetup|bogo|brunch|pirate bash|bike ride|begging brother|conch salute|muster|bridge run|market|masquerade|fantasy fest 20|hash weekend$|wedding`, "i"),
     // The second half names hares: the club titled some 2012-13 runs with nothing else.
@@ -61,9 +64,11 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kawh3",
-    approved: { rows: 554, digest: "b1471b6e79e9872b" },
+    approved: { rows: 553, digest: "8417b7c0738e0ea4" },
+    // A member's New Year open house.
+    notOn: ["2022-12-31"],
+    atHome: ["2015-05-07", "2017-01-05", "2019-09-19"],
     sourceName: "Keep Austin Weird H3 Calendar",
-    timezone: "America/Chicago",
     before: "2025-03-27",
     notRuns: new RegExp(`${MEETING}|^ah3|austin h3|full moon|moon trail|moontrail|moonie|houston h3|eatme|sah3|on the rag|\\botr\\b|ragnarok|ch3 hash ball|kiss my h|hill country|guano|wolf moon|cold moon|winter moon|buck moon|snow moon|moon-eve|bark at the moon|south lamar slam|atx|kaw! social|happy hour|kawmmunity|munnity|erections|elections|postponed|taco hash|recruitment|movie and|planning|\\bparty$|pre-lube$|bdsmh3|tour de hash|nbh5|cow print|rainbow campout 2023`, "i"),
     numbers: [14, 600],
@@ -71,9 +76,8 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kimchi-h3",
-    approved: { rows: 156, digest: "e6446e7f9b51c9f7" },
+    approved: { rows: 156, digest: "f9166ab480e366fc" },
     sourceName: "Colorado Springs H3 Calendar",
-    timezone: "America/Denver",
     before: "2025-12-27",
     notRuns: new RegExp(`${MEETING}|choir|moved to`, "i"),
     numbers: [326, 598],
@@ -82,16 +86,17 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "knightvillian",
-    approved: { rows: 16, digest: "56643e849a5b80c5" },
+    approved: { rows: 16, digest: "ef8132bea2c0b593" },
     sourceName: "PorMe H3 Google Calendar",
-    timezone: "America/New_York",
     before: "2025-05-15",
   },
   {
     kennel: "jhav-h3",
-    approved: { rows: 390, digest: "a940f6edf9176f3f" },
+    approved: { rows: 392, digest: "263af25e2534f70d" },
+    // Mr. Happy's H3 hosted that day.
+    notOn: ["2024-05-25"],
+    atHome: ["2018-07-07", "2021-04-24", "2021-06-19", "2021-09-11", "2022-01-08", "2022-03-19"],
     sourceName: "jHavelina H3 Google Calendar",
-    timezone: "America/Phoenix",
     before: "2025-12-26",
     notRuns: new RegExp(`${MEETING}|miss?.?man|hash?h?y hour|hahsy|hash hour|splatty hour|sky bar @|kon tiki @|depot bar|borderlands brewing|drinking practice|choir practice|honey badger|hbh3|otoh?3|oto h3|cholla|happy['’]?s|homeless hasher|pot ?luck|gift exchange|super sport|screening|oktoberfest|planning|hops and pizza|danny['’]s delight|disc golf|non hash|next jh3|valentines|bar crawl hashy|new crew|xxxmas$|slosh ball|huachuca|isol?ated hash #4 alt`, "i"),
     unsure: /club crawl|christmas eve pub crawl|rdr pub crawl|blow shit up|blowing up|world peace|visitors at the hash|red\.\.\.dress|hangover hash|horrible hashy|camp ?out|bigelow/i,
@@ -99,9 +104,8 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "larrikins",
-    approved: { rows: 69, digest: "727b3312745e43ec" },
+    approved: { rows: 69, digest: "eb449f1c436fa092" },
     sourceName: "Carolina Larrikins Google Calendar",
-    timezone: "America/New_York",
     // From April 2020 the calendar holds only its bare repeating entry.
     before: "2020-03-19",
     notRuns: new RegExp(`${MEETING}|swh3|burvegas|black ?beard|southern pines|cape fear|ctrh3|poppycock|gimpy|trivia|flyer saucer|world cup|committee|social|brunch|pre-lube$|^campout$|plan 20|thirsty thursday|404 hunt|trash float|party$|fifth wedn\\.?$|farewell`, "i"),
@@ -109,9 +113,9 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "lah3",
-    approved: { rows: 693, digest: "9bd454dde8492d91" },
+    approved: { rows: 695, digest: "6977a71894321c1a" },
+    atHome: ["2015-05-18", "2020-05-16", "2021-12-27"],
     sourceName: "LAH3 Google Calendar",
-    timezone: "America/Los_Angeles",
     before: "2025-12-20",
     notRuns: new RegExp(`${MEETING}|^(?!.*\\bhash$).*e?rr?ections!?$|marathon$|marathon (?:beer|21)|m@rathon|m['’]thon|goats?\\b|drinking practice|moontain|going away party|jth3|east los h3|get a life|canadian thanksgiving|see mon|lah3 campout$`, "i"),
     unsure: /retributions|full moon|campout 20|mermaid campout$/i,
@@ -119,22 +123,13 @@ export const CLUBS: ClubHistory[] = [
   },
 ];
 
-/** Days on which the club already has an event, whatever its status. */
-async function takenDays(kennel: string): Promise<Set<string>> {
-  const events = await prisma.event.findMany({
-    where: { OR: [{ kennel: { kennelCode: kennel } }, { eventKennels: { some: { kennel: { kennelCode: kennel } } } }] },
-    select: { date: true },
-  });
-  return new Set(events.map((e) => e.date.toISOString().slice(0, 10)));
-}
-
 /** The first day that a scrape of any of the club's sources can still reconcile. */
 async function reconcileFloor(kennel: string): Promise<string> {
   const { _max } = await prisma.source.aggregate({
     where: { enabled: true, kennels: { some: { kennel: { kennelCode: kennel } } } },
     _max: { scrapeDays: true },
   });
-  return new Date(Date.now() - ((_max.scrapeDays ?? 90) + 1) * DAY_MS).toISOString().slice(0, 10);
+  return addDays(isoDay(new Date()), -((_max.scrapeDays ?? 90) + 1));
 }
 
 function report(club: ClubHistory, runs: RawEventData[], leftOut: ReturnType<typeof pickRuns>["leftOut"], list: boolean): void {
@@ -156,18 +151,24 @@ async function loadClub(club: ClubHistory, apply: boolean, list: boolean): Promi
 
   const picked = pickRuns(result.events, club);
   report(club, picked.runs, picked.leftOut, list);
-  // The calendar's own links hold its id, which can be an email address the page shows anyway.
+  // `sourceUrl` holds the calendar's id, which can be the club's public email address.
   const pii = scanArchiveForPii(picked.runs.map((run) => ({ ...run, sourceUrl: undefined })));
-  if (pii.length > 0) throw new Error(`${club.kennel}: private details left in ${pii.length} fields: ${JSON.stringify(pii.slice(0, 5))}`);
-  const homes = picked.runs.filter((run) => homeAddressMentions(`${run.location ?? ""}\n${run.description ?? ""}`).length > 0);
-  if (homes.length > 0) throw new Error(`${club.kennel}: a home address may be left on ${homes.map((run) => run.date).join(", ")}`);
+  const left = picked.runs.filter((run) => {
+    const texts = [run.title, run.location, run.description].filter((text) => text !== undefined);
+    return texts.some(hasContact) || homeAddressMentions(texts.join("\n")).length > 0;
+  });
+  if (pii.length + left.length > 0) throw new Error(`${club.kennel}: private details left in ${pii.length} fields and on ${left.map((run) => run.date).join(", ")}`);
   const floor = await reconcileFloor(club.kennel);
   const reachable = picked.runs.filter((run) => run.date >= floor);
   if (reachable.length > 0) throw new Error(`${club.kennel}: ${reachable.length} rows from ${floor} on, where a scrape could cancel them`);
 
-  const taken = await takenDays(club.kennel);
+  const { id: kennelId } = await prisma.kennel.findUniqueOrThrow({ where: { kennelCode: club.kennel }, select: { id: true } });
+  const taken = await occupiedDates(kennelId, picked.runs.map((run) => run.date));
   const runs = picked.runs.filter((run) => !taken.has(run.date));
   console.log(`  to add: ${runs.length} (${picked.runs.length - runs.length} on days that already have an event)`);
+  // Merge moves an event that has a row's link to the row's date, so a link that is already stored stops the load.
+  const known = await prisma.event.count({ where: { sourceUrl: { in: runs.flatMap((run) => run.sourceUrl ?? []) } } });
+  if (known > 0) throw new Error(`${club.kennel}: ${known} of these entries are already stored on another day`);
   if (!apply || runs.length === 0) return;
   if (club.approved?.digest !== digestOf(picked.runs)) {
     throw new Error(`${club.kennel}: not the ${club.approved?.rows ?? 0} rows that were approved (${club.approved?.digest ?? "none"})`);

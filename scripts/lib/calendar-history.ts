@@ -6,22 +6,24 @@
  * back, while a run left out can still be loaded later. So whatever isn't clearly the club's
  * own run is left out, with the reason.
  */
-import { createHash } from "node:crypto";
 import type { RawEventData } from "@/adapters/types";
-import { scanArchiveForPii } from "@/lib/backfill/pii";
-import { homeAddressMentions } from "./home-address";
+import { canonicalJson, sha256 } from "@/lib/backfill/canonical";
+import { homesIn, withoutPrivateDetails } from "./home-address";
 
 export interface ClubHistory {
   /** Kennel code. Rows the adapter files under any other club are never loaded. */
   kennel: string;
   sourceName: string;
-  timezone: string;
   /** Only runs before this day. */
   before: string;
   /** Titles that aren't this club's runs: meetings, socials, other clubs. */
   notRuns?: RegExp;
   /** Titles nobody but the club can place. Left out and listed. */
   unsure?: RegExp;
+  /** Days whose entry isn't the club's run although its title reads like one. */
+  notOn?: readonly string[];
+  /** Days whose run is at a home that the text doesn't call one: the venue goes. */
+  atHome?: readonly string[];
   /** When set, an entry without its own number or named hares needs one of these words to be a run. */
   runWords?: RegExp;
   /** The run numbers that can be the club's own in this period; any other ("Taco Hash #69") is dropped from the row. */
@@ -60,64 +62,25 @@ function repeatedTexts(rows: readonly RawEventData[]): Set<string> {
 /** Even with a run number these need the club's word: some clubs count their socials. */
 const NEVER_A_RUN = /meeting|drinking pra|brunch|happy hour|party viewing|muster|cancelled|postponed|moved to|lights tour/i;
 
-const hasPii = (text: string): boolean => scanArchiveForPii([text]).length > 0;
-/** Words that put a run at someone's home; "Home Depot", "stay home" and "Hash House Harriers" don't. */
-const AT_HOME = [
-  /(?:\b(?:my|our|his|her|their)|['’]s|\b\w+s) (?:\w+ ){0,2}(?:house|home|casa|pad|crib|driveway|backyard|residence|apartment|condo|garage)\b/i,
-  /\bcasa (?:de|del)\b|\bhash house\b(?! harr)|\bhouse (?:party|@|at)|\bwhore house\b|\(house\b/i,
-  /\(home of\b|\bhome of the\b(?! best)|\b(?:residence|backyard|driveway|condo)\b(?! bistro)/i,
-];
-const STREET_ADDRESS = /\b\d{2,5}(?: 1\/2)? (?:[NSEW]\.? )?\p{Lu}[\p{L}'.]+/u;
-
-/** A map link or coordinates, which lead to a home as well as its street address does. */
-const MAP_POSITION = /maps\.|goo\.gl|\/maps|-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}|\d{1,3}°\d/i;
-/** For titles, where "#1994 Halloween" is no address. */
-const STREET_WITH_SUFFIX = /\b\d{2,5} .{1,25}\b(?:st|street|rd|road|dr|drive|ln|lane|ct|court|ave|avenue|way|blvd)\b/i;
-const saysHome = (text: string): boolean => homeAddressMentions(text).length > 0 || AT_HOME.some((words) => words.test(text));
-
-const allText = (row: RawEventData): string => [row.title, row.location, row.locationStreet, row.description].filter(Boolean).join("\n");
-/** "1234 N Example" as "1234 example", so "1234 Example Ct" elsewhere is the same place. */
-const addressKeys = (text: string): string[] =>
-  [...text.matchAll(/\b(\d{2,5}) (?:[NSEW]\.? |(?:North|South|East|West) )?(\p{L}{3,}|\d+(?:st|nd|rd|th))/giu)].map((m) => `${m[1]} ${m[2].toLowerCase()}`);
-/** "Shipe Park, 4400 Avenue G" isn't a home because the text mentions one: it names the public place it is. */
-const isHomeVenue = (location: string): boolean => /^\s*[-\d]/.test(location) || saysHome(location);
-
-/** The addresses that any of the rows calls someone's home; other dates give them without saying so. */
-export function homesIn(rows: readonly RawEventData[]): Set<string> {
-  return new Set(rows.filter((row) => saysHome(allText(row)) && isHomeVenue(row.location ?? "")).flatMap((row) => addressKeys(row.location ?? "")));
-}
-
-/** The row without phone numbers, emails and hashers' home addresses. */
-export function withoutPrivateDetails(row: RawEventData, homes: ReadonlySet<string> = new Set()): RawEventData {
-  const clean = { ...row, title: row.title?.replace(/\s+/g, " ").trim() || undefined };
-  const isKnownHome = (text: string): boolean => addressKeys(text).some((key) => homes.has(key));
-  const everything = allText(row);
-  // Which address in the text is the home can't be told, so all of them go.
-  const isHome = saysHome(everything) || isKnownHome(everything);
-  const isPrivate = (text: string): boolean => hasPii(text) || (isHome && (STREET_ADDRESS.test(text) || MAP_POSITION.test(text)));
-
-  const location = row.location ?? "";
-  if ((isHome && (!location || isHomeVenue(location))) || isKnownHome(location) || hasPii(location) || /^https?:/.test(location)) {
-    delete clean.location;
-    delete clean.locationStreet;
-    delete clean.locationUrl;
-    delete clean.latitude;
-    delete clean.longitude;
-  }
-  const description = (row.description ?? "").split("\n").filter((line) => !isPrivate(line)).join("\n").trim();
-  if (description) clean.description = description;
-  else delete clean.description;
-  for (const field of ["title", "hares", "cost", "onAfter", "trailLengthText", "locationUrl"] as const) {
-    if (hasPii(clean[field] ?? "")) delete clean[field];
-  }
-  if (isHome && STREET_WITH_SUFFIX.test(clean.title ?? "")) delete clean.title;
-  if (isPrivate(clean.onAfter ?? "")) delete clean.onAfter;
-  return clean;
-}
-
 /** How much a row says about its run; the fuller of two entries on one day is kept. */
 function detail(row: RawEventData): number {
   return (row.runNumber ? 4 : 0) + (row.hares ? 2 : 0) + (row.location ? 2 : 0) + (row.description ? 1 : 0);
+}
+
+/** Hares that are a sentence about who to call ("…if you have any questions call …"). */
+const NOT_HARES = /\bquestions?\b|\bcall\b|…/i;
+
+/** Why an entry isn't loaded, or undefined for a run of the club. `own` is true when it carries the club's own run number. */
+function reasonToLeave(row: RawEventData, club: ClubHistory, own: boolean, isRepeated: boolean): LeftOut["reason"] | undefined {
+  const title = row.title ?? "";
+  if (club.notOn?.includes(row.date)) return "not a run";
+  // A run number of the club's own beats a word in the title ("KAW!H3 #43 - Flannel Pajama Party").
+  if (own) return club.notRuns?.test(title) && NEVER_A_RUN.test(title) ? "unsure" : undefined;
+  if (club.notRuns?.test(title)) return "not a run";
+  if (club.unsure?.test(title)) return "unsure";
+  if (isRepeated || !(row.location || row.hares || row.description)) return "nothing posted";
+  if (club.runWords && !row.hares && !club.runWords.test(title)) return "unsure";
+  return undefined;
 }
 
 /** Sort a wide calendar read into the club's runs, oldest first, and what was left out. */
@@ -128,36 +91,30 @@ export function pickRuns(all: readonly RawEventData[], club: ClubHistory): { run
   const repeated = repeatedTexts(mine);
   const homes = homesIn(mine);
   const leftOut: LeftOut[] = [];
-  const byDay = new Map<string, RawEventData>();
+  const byDay = new Map<string, { row: RawEventData; run: RawEventData }>();
+  const leave = (row: RawEventData, reason: LeftOut["reason"]) => leftOut.push({ date: row.date, title: row.title ?? "", reason });
 
   for (const row of mine) {
-    const title = row.title ?? "";
-    const leave = (reason: LeftOut["reason"], of = title) => leftOut.push({ date: row.date, title: of, reason });
-    const [min, max] = club.numbers ?? [Infinity, 0];
-    const isOwn = (n: number): boolean => n >= min && n <= max && (club.numberedAs?.test(title) ?? true);
-    const runNumber = row.runNumber && isOwn(row.runNumber) ? row.runNumber : undefined;
-    const numbered = runNumber !== undefined || (title.match(/\b\d{3,4}\b/g) ?? []).some((n) => isOwn(+n));
-
-    // A run number of the club's own beats a word in the title ("KAW!H3 #43 - Flannel Pajama Party").
-    if (club.notRuns?.test(title) && (!numbered || NEVER_A_RUN.test(title))) { leave(numbered ? "unsure" : "not a run"); continue; }
-    if (club.unsure?.test(title)) { leave("unsure"); continue; }
-    const says = row.location || row.hares || row.description;
-    if (!numbered && (!says || repeated.has(`${seriesOf(row)} ${textOf(row)}`))) { leave("nothing posted"); continue; }
-    if (club.runWords && !numbered && !row.hares && !club.runWords.test(title)) { leave("unsure"); continue; }
-
-    const run = withoutPrivateDetails({ ...row, kennelTags: [club.kennel], runNumber }, homes);
-    const other = byDay.get(row.date);
-    if (!other || detail(run) > detail(other)) {
-      if (other) leave("second entry that day", other.title);
-      byDay.set(row.date, run);
-    } else {
-      leave("second entry that day");
+    const isOwn = (n: number | null | undefined): n is number =>
+      !!n && !!club.numbers && n >= club.numbers[0] && n <= club.numbers[1] && (club.numberedAs?.test(row.title ?? "") ?? true);
+    const runNumber = isOwn(row.runNumber) ? row.runNumber : undefined;
+    const own = runNumber !== undefined || (row.title?.match(/\b\d{3,4}\b/g) ?? []).some((n) => isOwn(Number(n)));
+    const reason = reasonToLeave(row, club, own, repeated.has(`${seriesOf(row)} ${textOf(row)}`));
+    if (reason) {
+      leave(row, reason);
+      continue;
     }
+    const hares = NOT_HARES.test(row.hares ?? "") ? undefined : row.hares;
+    const run = withoutPrivateDetails({ ...row, hares, kennelTags: [club.kennel], runNumber }, homes, club.atHome?.includes(row.date));
+    const other = byDay.get(row.date);
+    const isFuller = !other || detail(run) > detail(other.run);
+    if (other) leave(isFuller ? other.row : row, "second entry that day");
+    if (isFuller) byDay.set(row.date, { row, run });
   }
-  return { runs: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)), leftOut };
+  return { runs: [...byDay.values()].map(({ run }) => run).sort((a, b) => a.date.localeCompare(b.date)), leftOut };
 }
 
 /** A short fingerprint of the rows as they would be loaded, to tell whether a later read gives the same ones. */
 export function digestOf(runs: readonly RawEventData[]): string {
-  return createHash("sha256").update(JSON.stringify(runs)).digest("hex").slice(0, 16);
+  return sha256(canonicalJson(runs)).slice(0, 16);
 }

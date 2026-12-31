@@ -1,9 +1,10 @@
 import type { RawEventData } from "@/adapters/types";
 import { CLUBS } from "../backfill-calendar-history";
-import { digestOf, pickRuns, withoutPrivateDetails, type ClubHistory } from "./calendar-history";
+import { digestOf, pickRuns, type ClubHistory } from "./calendar-history";
+import { withoutPrivateDetails } from "./home-address";
 
 const club: ClubHistory = {
-  kennel: "kawh3", sourceName: "KAW", timezone: "America/Chicago", before: "2025-03-27",
+  kennel: "kawh3", sourceName: "KAW", before: "2025-03-27",
   notRuns: /meeting|party$|taco hash/i, unsure: /pub crawl/i, numbers: [14, 600], numberedAs: /kaw/i,
 };
 const row = (over: Partial<RawEventData> = {}): RawEventData => ({ date: "2020-01-02", kennelTags: ["kawh3"], title: "KAW!H3 trail", location: "Shipe Park", ...over });
@@ -48,6 +49,16 @@ describe("pickRuns", () => {
     expect(leftOut).toEqual([{ date: "2020-01-02", title: "KAW", reason: "second entry that day" }]);
   });
 
+  it("drops hares that are a sentence about who to call", () => {
+    expect(pickRuns([row({ hares: "…if you have questions call Some Hasher" })], club).runs[0].hares).toBeUndefined();
+  });
+
+  it("follows the days listed by hand", () => {
+    const { runs, leftOut } = pickRuns([row(), row({ date: "2020-01-09" })], { ...club, notOn: ["2020-01-02"], atHome: ["2020-01-09"] });
+    expect(leftOut.map((r) => r.date)).toEqual(["2020-01-02"]);
+    expect(runs[0].location).toBeUndefined();
+  });
+
   it("files a run the source gave a sibling under the club", () => {
     const { runs } = pickRuns([row({ kennelTags: ["pph4"], title: "Doctor Hash: CKH3 #594" })], { ...club, alsoMine: /CKH3 #\d/ });
     expect(runs[0].kennelTags).toEqual(["kawh3"]);
@@ -77,6 +88,30 @@ describe("withoutPrivateDetails", () => {
     ["Shipe Park, 4400 Avenue G, Austin", "On-after at my house"],
   ])("keeps a public place: %s", (location, description) => {
     expect(withoutPrivateDetails(row({ location, description })).location).toBe(location);
+  });
+
+  it.each([
+    ["a phone number that ends a sentence", "Call the hare at 555-286-0444."],
+    ["a cut-off email", "Pay someone@examp"],
+    ["a payment handle", "$5 via Venmo: @Some-Hasher"],
+    ["a home with a lower-case direction", "at my house\n1234 n Example ct"],
+    ["a home on an ordinal street", "Trail from Some Hasher's place\n1234 E 5th St"],
+    ["a home on a lower-case street", "On-after in the back yard, 1234 example st"],
+  ])("removes %s", (_name, description) => {
+    expect(withoutPrivateDetails(row({ description })).description ?? "").not.toMatch(/\d{3}|@/);
+  });
+
+  it("removes any street from the text except the venue's own", () => {
+    const clean = withoutPrivateDetails(row({ location: "Some Pub, 100 Main St", description: "Some Pub, 100 Main St. Then 1234 N Example Hill Dr. Meet 6:30 PM on the way" }));
+    expect(clean.description).toBe("Some Pub, 100 Main St. Then  Meet 6:30 PM on the way");
+  });
+
+  it("removes a home that another date's text gives", () => {
+    const { runs } = pickRuns([
+      row({ description: "On-after at my house, 1234 Example Ct" }),
+      row({ date: "2020-01-09", location: "1234 Example Ct, Tucson" }),
+    ], club);
+    expect(runs[1].location).toBeUndefined();
   });
 
   it("removes a home on the dates that don't call it one", () => {
