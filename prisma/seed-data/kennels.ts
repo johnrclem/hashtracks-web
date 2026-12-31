@@ -786,7 +786,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "hillbillyh3", shortName: "HillbillyH3", fullName: "Hillbilly Hash House Harriers", region: "Washington, DC",
       website: "https://sites.google.com/site/hillbillyh3/home",
-      scheduleFrequency: "Twice monthly", scheduleNotes: "Sundays, ~12:00 PM (3:00 PM in summer).",
+      scheduleDayOfWeek: "Sunday", scheduleFrequency: "Twice monthly", scheduleNotes: "Sundays, ~12:00 PM (3:00 PM in summer).",
       description: "Twice-monthly Sunday hash in the DC metro / western Maryland area.",
     },
     {

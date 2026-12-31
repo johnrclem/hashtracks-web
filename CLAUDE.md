@@ -434,7 +434,7 @@ logbook + kennel directory.
 - **W3H3 GA Static Schedule** → STATIC_SCHEDULE → W3H3-GA
 - **R2H3 Static Schedule** → STATIC_SCHEDULE → R2H3
 
-### South Carolina (6 sources)
+### South Carolina (7 sources)
 - **Charleston Heretics Meetup** → MEETUP → CHH3
 - **Charleston H3 Static Schedule** → STATIC_SCHEDULE → CH3-SC
 - **Secession H3 Static Schedule** → STATIC_SCHEDULE → SecH3

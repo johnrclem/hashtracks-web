@@ -3,14 +3,16 @@
 --
 --  1. fuh3, saintlyh3, pbh3, uh3 run every other week and no source says which week, so their projected dates were
 --     guesses (fuh3's fell on Sundays; it runs on Saturdays). Their static schedules go off, their upcoming
---     projected runs are cancelled, and an undated rule says "every other <day>" instead.
+--     projected runs are cancelled (fuh3's past ones too), and an undated rule says "every other <day>" instead.
 --  2. mvh3, gfh3, dch3 (hidden until now) and b2b-h3 have a schedule that gives dates: they get a static schedule.
 --     gfh3 and dch3 change day with the season; April and October are an approximation.
 --  3. fuh3, mvh3, gfh3 and dch3 are shown. hillbillyh3, smuttycrab, ch4 and cunth3 are shown as listing-only: we
 --     have no run of theirs and no dates, the case Kennel.listingOnly exists for.
 --  4. Website links that no longer belong to the club go: fuh3.net is parked, gfh3.org is a gambling site and
 --     h3sc.com an adult site. h3sc stays hidden: its group has been paused since Nov 2025.
---  5. cunth3's map pin was in New York; the club is in London. circus-h3 and sph3-fl get a start time.
+--  5. Each kennel gets its Half-Mind listing and the latest dated sign that it is running, so the directory's "active"
+--     view and Travel show it. hillbillyh3 has no dated sign and stays "No runs seen".
+--  6. cunth3's map pin was in New York; the club is in London. circus-h3 and sph3-fl get a start time.
 --
 -- The cancellations carry no admin lock. To bring a kennel's projected dates back, set `anchorDate` in its static
 -- schedule to a real run date and enable it. Idempotent: every statement is guarded on the old value.
@@ -33,7 +35,8 @@ UPDATE "Event" e SET status = 'CANCELLED'::"EventStatus", "updatedAt" = NOW() AT
 FROM "Kennel" k
 WHERE k.id = e."kennelId" AND k."kennelCode" IN ('fuh3', 'saintlyh3', 'pbh3', 'uh3')
   AND e."isScheduleOnly" AND NOT e."isManualEntry" AND e.status = 'CONFIRMED'::"EventStatus"
-  AND e.date::date >= (NOW() AT TIME ZONE 'UTC')::date
+  -- fuh3's past ones go too: all Sundays, and never public while the kennel was hidden.
+  AND (e.date::date >= (NOW() AT TIME ZONE 'UTC')::date OR k."kennelCode" = 'fuh3')
   AND NOT EXISTS (SELECT 1 FROM "EventKennel" ek WHERE ek."eventId" = e.id AND ek."kennelId" <> k.id)
   AND NOT EXISTS (SELECT 1 FROM "Attendance" a WHERE a."eventId" = e.id)
   AND NOT EXISTS (SELECT 1 FROM "KennelAttendance" ka WHERE ka."eventId" = e.id)
@@ -97,7 +100,7 @@ FROM (VALUES
 JOIN "Kennel" k ON k."kennelCode" = v.code
 ON CONFLICT ("kennelId", rrule, source) DO NOTHING;
 
--- 3 to 5. Profiles.
+-- 3, 4 and 6. Profiles.
 UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/fuh3va', "scheduleDayOfWeek" = 'Saturday', "scheduleTime" = '3:00 PM', "scheduleNotes" = 'Every other Saturday. Dates and start locations are posted in the Facebook group.', "description" = 'Every-other-Saturday hash in Fredericksburg, VA (~50 miles south of DC). First run in 1995; restarted in 2013.', website = NULL, "foundedYear" = 2013, "isHidden" = false,
   "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'fuh3' AND website = 'https://fuh3.net';
@@ -126,7 +129,7 @@ UPDATE "Kennel" SET "facebookUrl" = 'https://www.facebook.com/groups/11815566839
   "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'mvh3' AND "isHidden";
 
-UPDATE "Kennel" SET "scheduleFrequency" = 'Twice monthly', "scheduleNotes" = 'Sundays, ~12:00 PM (3:00 PM in summer).', "isHidden" = false, "listingOnly" = true,
+UPDATE "Kennel" SET "scheduleDayOfWeek" = 'Sunday', "scheduleFrequency" = 'Twice monthly', "scheduleNotes" = 'Sundays, ~12:00 PM (3:00 PM in summer).', "isHidden" = false, "listingOnly" = true,
   "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'hillbillyh3' AND "isHidden";
 
@@ -157,5 +160,38 @@ WHERE "kennelCode" = 'circus-h3' AND "scheduleTime" IS NULL;
 UPDATE "Kennel" SET "scheduleTime" = '6:00 PM',
   "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'sph3-fl' AND "scheduleTime" IS NULL;
+
+UPDATE "ScheduleRule" r SET "startTime" = v.start, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM (VALUES ('circus-h3', 'CADENCE=BIWEEKLY;BYDAY=SU', '15:00'), ('sph3-fl', 'CADENCE=BIWEEKLY;BYDAY=FR', '18:00')) AS v(code, rrule, start)
+JOIN "Kennel" k ON k."kennelCode" = v.code
+WHERE r."kennelId" = k.id AND r.rrule = v.rrule AND r."isActive" AND r."startTime" IS NULL;
+
+-- 5. Listings and signs of life. The nightly evidence refresh turns these into the cached dates.
+UPDATE "Kennel" k SET "halfMindListingId" = v.listing, "updatedAt" = NOW() AT TIME ZONE 'UTC'
+FROM (VALUES
+  ('fuh3', '468'), ('saintlyh3', '1239'), ('pbh3', '207'), ('uh3', '418'), ('gfh3', '471'), ('mvh3', '170'),
+  ('dch3', '168'), ('hillbillyh3', '513'), ('smuttycrab', '564'), ('ch4', '1108'), ('cunth3', '1119')
+) AS v(code, listing)
+WHERE k."kennelCode" = v.code AND k."halfMindListingId" IS NULL
+  AND NOT EXISTS (SELECT 1 FROM "Kennel" o WHERE o."halfMindListingId" = v.listing);
+
+INSERT INTO "KennelConfirmation" (id, "kennelId", kind, via, "observedAt", note, url, "createdById", "createdAt")
+SELECT 'kc_hm_' || v.code, k.id, 'RUNNING'::"KennelConfirmationKind", v.via::"ConfirmationVia", v.observed::timestamp, v.note, v.url,
+       u.id, NOW() AT TIME ZONE 'UTC'
+FROM (VALUES
+  ('saintlyh3', 'HALF_MIND', '2026-11-09 12:00', 'Half-Mind listing checked Nov 9, 2026', 'https://half-mind.com/regionalwebsite/p_list1.php?ID=1239'),
+  ('pbh3', 'HALF_MIND', '2026-10-19 12:00', 'Half-Mind listing checked Oct 19, 2026', 'https://half-mind.com/regionalwebsite/p_list1.php?ID=207'),
+  ('uh3', 'HALF_MIND', '2026-10-19 12:00', 'Half-Mind listing checked Oct 19, 2026', 'https://half-mind.com/regionalwebsite/p_list1.php?ID=418'),
+  ('gfh3', 'HALF_MIND', '2026-10-19 12:00', 'Half-Mind listing checked Oct 19, 2026', 'https://half-mind.com/regionalwebsite/p_list1.php?ID=471'),
+  ('ch4', 'HALF_MIND', '2026-10-17 12:00', 'Half-Mind listing checked Oct 17, 2026', 'https://half-mind.com/regionalwebsite/p_list1.php?ID=1108'),
+  ('cunth3', 'HALF_MIND', '2026-10-15 12:00', 'Half-Mind listing checked Oct 15, 2026', 'https://half-mind.com/regionalwebsite/p_list1.php?ID=1119'),
+  ('fuh3', 'ADMIN', '2026-12-31 12:00', 'Private Facebook group: 13 posts in the last month. Half-Mind: Alive and Verified, undated.', 'https://www.facebook.com/groups/fuh3va'),
+  ('mvh3', 'ADMIN', '2026-12-31 12:00', 'Facebook group: 54 posts in the last month. Half-Mind: Alive and Verified, undated.', 'https://www.facebook.com/groups/118155668390181'),
+  ('dch3', 'ADMIN', '2026-07-31 12:00', 'Last event on its Facebook Page, 31 Jul 2026. Half-Mind: Alive and Verified, undated.', 'https://www.facebook.com/DCHashHouseHarriers/'),
+  ('smuttycrab', 'ADMIN', '2026-06-20 12:00', 'Last trail posted on its website, 20 Jun 2026. Half-Mind: Alive and Verified, undated.', NULL)
+) AS v(code, via, observed, note, url)
+JOIN "Kennel" k ON k."kennelCode" = v.code
+JOIN "User" u ON u.id = 'cmleicrt5000004lazq9u0bly' -- the owner; no row on a database without them
+ON CONFLICT (id) DO NOTHING;
 
 COMMIT;
