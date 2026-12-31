@@ -1,8 +1,34 @@
+import * as Sentry from "@sentry/nextjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { withCronRun } from "@/lib/cron-run";
+import { HARELINE_EVENTS_TAG } from "@/lib/cache-tags";
 import { getQStashClient } from "@/lib/qstash";
+import { safeRevalidateTag } from "@/lib/safe-revalidate";
+import { refreshJointRuns } from "@/pipeline/joint-runs";
 import { shouldScrape, staggerDelaySeconds } from "@/pipeline/schedule";
+
+/** The refresh takes about a second. Waiting longer, on a lock or a dead connection, would cost the hour's scrapes. */
+const JOINT_RUNS_TIMEOUT_MS = 20_000;
+
+/** Links runs two kennels listed separately. Rides on this hourly route, so neither a failure nor a hang may stop the scrapes. */
+async function updateJointRuns(): Promise<{ jointAdded: number; jointRemoved: number } | { jointError: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("joint-run refresh timed out")), JOINT_RUNS_TIMEOUT_MS);
+    });
+    const { added, removed } = await Promise.race([refreshJointRuns(prisma), timeout]);
+    if (added + removed > 0) safeRevalidateTag(HARELINE_EVENTS_TAG, { expire: 0 });
+    return { jointAdded: added, jointRemoved: removed };
+  } catch (err) {
+    console.error("[cron/dispatch] joint-run refresh failed:", err);
+    Sentry.captureException(err);
+    return { jointError: err instanceof Error ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Fan-out dispatcher: queries all enabled sources, filters to those due for scraping,
@@ -22,6 +48,9 @@ export const POST = withCronRun("cron:dispatch", async (request, auth) => {
       { status: 500 },
     );
   }
+
+  // Before the early returns: runs change in hours when no source is due, too.
+  const jointRuns = await updateJointRuns();
 
   // Ordered by id so the stagger index maps deterministically to the same source
   // across runs — makes timing-sensitive debugging reproducible.
@@ -61,6 +90,7 @@ export const POST = withCronRun("cron:dispatch", async (request, auth) => {
         failed: 0,
         skipped: skippedSources.length,
         total: sources.length,
+        ...jointRuns,
       },
     });
   }
@@ -115,6 +145,7 @@ export const POST = withCronRun("cron:dispatch", async (request, auth) => {
       failed,
       skipped: skippedSources.length,
       total: sources.length,
+      ...jointRuns,
       results,
     },
   });

@@ -2,6 +2,8 @@ import { POST } from "./route";
 import { prisma } from "@/lib/db";
 import { verifyCronAuth } from "@/lib/cron-auth";
 import { getQStashClient } from "@/lib/qstash";
+import { safeRevalidateTag } from "@/lib/safe-revalidate";
+import { refreshJointRuns } from "@/pipeline/joint-runs";
 import { shouldScrape } from "@/pipeline/schedule";
 import { buildSource } from "@/test/factories";
 
@@ -13,6 +15,8 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/lib/cron-auth");
 vi.mock("@/lib/qstash");
+vi.mock("@/lib/safe-revalidate");
+vi.mock("@/pipeline/joint-runs");
 vi.mock("@/pipeline/schedule", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/pipeline/schedule")>()),
   shouldScrape: vi.fn(),
@@ -40,6 +44,7 @@ describe("POST /api/cron/dispatch", () => {
     process.env.NEXT_PUBLIC_APP_URL = APP_URL;
     vi.mocked(verifyCronAuth).mockResolvedValue({ authenticated: true, method: "bearer" });
     vi.mocked(prisma.automationRun.create).mockResolvedValue({ id: "run-1" } as never);
+    vi.mocked(refreshJointRuns).mockResolvedValue({ added: 0, removed: 0 });
     mockPublishJSON = vi.fn().mockResolvedValue({ messageId: "msg-1" });
     vi.mocked(getQStashClient).mockReturnValue({ publishJSON: mockPublishJSON } as never);
   });
@@ -182,6 +187,56 @@ describe("POST /api/cron/dispatch", () => {
     expect(data.data.force).toBe(false);
     expect(data.data.dispatched).toBe(0);
     expect(shouldScrape).toHaveBeenCalledTimes(3);
+  });
+
+  describe("joint runs", () => {
+    beforeEach(() => {
+      vi.mocked(prisma.source.findMany).mockResolvedValue([mockSources[0]] as never);
+    });
+
+    it("refreshes them when no source is due, and clears the hareline when a link changed", async () => {
+      vi.mocked(shouldScrape).mockReturnValue(false);
+      vi.mocked(refreshJointRuns).mockResolvedValue({ added: 2, removed: 0 });
+
+      const { data } = await (await POST(makeRequest())).json();
+
+      expect(data).toMatchObject({ dispatched: 0, jointAdded: 2, jointRemoved: 0 });
+      expect(safeRevalidateTag).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the hareline cached when no link changed", async () => {
+      vi.mocked(shouldScrape).mockReturnValue(false);
+      await POST(makeRequest());
+      expect(safeRevalidateTag).not.toHaveBeenCalled();
+    });
+
+    it("still dispatches when the refresh hangs", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.mocked(shouldScrape).mockReturnValue(true);
+        vi.mocked(refreshJointRuns).mockReturnValue(new Promise(() => {}));
+
+        const response = POST(makeRequest());
+        await vi.advanceTimersByTimeAsync(20_000);
+
+        expect((await (await response).json()).data).toMatchObject({ dispatched: 1, jointError: "joint-run refresh timed out" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("still dispatches when the refresh fails, and records why", async () => {
+      vi.mocked(shouldScrape).mockReturnValue(true);
+      vi.mocked(refreshJointRuns).mockRejectedValue(new Error("connection lost"));
+
+      const res = await POST(makeRequest());
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).data).toMatchObject({ dispatched: 1, jointError: "connection lost" });
+      expect(prisma.automationRun.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", metrics: expect.objectContaining({ jointError: "connection lost" }) }) }),
+      );
+    });
   });
 
   describe("stagger delays", () => {

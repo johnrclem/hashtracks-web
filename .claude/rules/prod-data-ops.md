@@ -98,6 +98,10 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   must share no word of their own and the starts be over two hours apart (`areSeparateByName`, #4095), so a "Happy
   Hour" at the same time as a run shares its event. On a day that has two events, a further row that matches
   neither by page, number, time or title gets a third: guessing there can write over a run.
+- **One run that two kennels post on their own sites stays two events, linked in `JointRun`** (`src/pipeline/joint-run-rule.ts`,
+  #4316). The hourly dispatch recomputes the links of runs from a week ago onward (`jointAdded` / `jointRemoved` / `jointError` on
+  the `cron:dispatch` run row), so don't write rows by hand: they go again within the hour. Set `dismissedAt` on both rows to
+  keep a wrong pair apart. Read every pair with `scripts/link-joint-runs.ts <from> <to>` after a change to the rule.
 - **To split entries that already share an event, use a migration.** An entry stays with the event it was folded
   into, even after the rule changes (`holdsEntry`). Take the entry's RawEvents off the event (`eventId` NULL,
   `processed` false); the next scrape that lists it makes its event.
