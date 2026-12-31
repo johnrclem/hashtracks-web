@@ -42,7 +42,12 @@ void runOneShot(async ({ prisma, apply }) => {
   print("Possible, not linked", pairs.filter((p) => p.match === "possible"));
   if (!apply) return;
   const dismissedAt = new Date();
-  const data = [...toJointRows(accepted), ...toJointRows(rejected).map((row) => ({ ...row, dismissedAt }))];
-  const { count } = await prisma.jointRun.createMany({ data, skipDuplicates: true });
-  console.log(`\n${count} rows written (two per pair)`);
+  const rejectedRows = toJointRows(rejected);
+  const data = [...toJointRows(accepted), ...rejectedRows.map((row) => ({ ...row, dismissedAt }))];
+  const [added, dismissed] = await prisma.$transaction([
+    prisma.jointRun.createMany({ data, skipDuplicates: true }),
+    // A rejected pair may be linked already, and createMany skips those rows.
+    prisma.jointRun.updateMany({ where: { dismissedAt: null, OR: rejectedRows }, data: { dismissedAt } }),
+  ]);
+  console.log(`\n${added.count} rows added, ${dismissed.count} existing links dismissed (two rows per pair)`);
 });
