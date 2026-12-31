@@ -80,10 +80,9 @@ function leadingLength(value: string): (Omit<TrailLength, "trail"> & { rest: str
     return isKm ? Math.round((n / KM_PER_MILE) * 100) / 100 : n;
   };
   const figures = range ? `${first[1]}-${range[1]}` : first[1];
-  const singular = !isKm && figures === "1";
-  const unitText = isKm ? "km" : `mile${singular ? "" : "s"}`;
+  const miles = figures === "1" ? "mile" : "miles";
   return {
-    text: `${figures} ${unitText}`,
+    text: `${figures} ${isKm ? "km" : miles}`,
     min: toMiles(first[1]),
     max: toMiles(range?.[1] ?? first[1]),
     rest: afterFigures.slice(unit[0].length),

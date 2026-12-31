@@ -348,7 +348,7 @@ export function extractTemplateFields(description: string): TemplateFields {
   return fields;
 }
 
-const HASH_CASH_HEADING_RE = /^#{1,6} [^A-Za-z]*hash cash\W*$/i;
+const HASH_CASH_HEADING_RE = /^#{1,6} [^a-z]*hash cash\W*$/i;
 const LEADING_PRICE_RE = /^[£$€](?:\d{1,3}\.\d{2}|\d{1,3})(?![\d.])/;
 
 /**

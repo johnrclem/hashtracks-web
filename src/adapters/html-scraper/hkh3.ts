@@ -210,7 +210,7 @@ function findNextRunContainer($: cheerio.CheerioAPI) {
 }
 
 /** "***BRING HEAD TORCH***": the committee's notes stand between rows of asterisks. */
-const STARRED_NOTE_RE = /\*{2,}([^*\n]{3,120})\*{2,}/g;
+const STARRED_NOTE_RE = /\*{2,9}([^*\n]{3,120})\*{2,9}/g;
 /** The trail type that opens the Format line ("A to A. Bag drop 5:30pm for Walkers"). */
 const FORMAT_TRAIL_TYPE_RE = /^A to [A-Z]\b'?/i;
 /** "ONONON: Yes" / "No" answers whether there is one; it names no venue. */
