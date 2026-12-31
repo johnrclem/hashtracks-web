@@ -84,7 +84,7 @@ describe("routeLvh3Event (#4345)", () => {
     "files %s under Las Vegas H3 when the site gave it no category",
     (title) => expect(route(title)).toBe("lv-h3"),
   );
-  it.each(["SCH3 #179", "Rat Pack# 27 – Year of the horse", "Trail clean-up day", "LVHHH Green Mess Weekend"])(
+  it.each(["SCH3 #179", "Rat Pack# 27 – Year of the horse", "Trail clean-up day", "LVHHH Green Mess Weekend", "LVHHH & Rat Pack: RPHHH #28"])(
     "leaves %s out",
     (title) => expect(route(title)).toBeNull(),
   );

@@ -3,17 +3,19 @@ import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "..
 import { hasAnyErrors } from "../types";
 import { fetchWordPressPosts } from "../wordpress-api";
 import { isCalledOff } from "../cancelled-run";
+import { findClockTime } from "../clock-time";
 import { containsHarePii } from "../hare-pii";
 import { parseDecimalCoordPair } from "@/lib/geo";
 import {
   applyDateWindow,
+  chronoParseDate,
   decodeEntities,
   isoDate,
   isPlaceholder,
   MONTHS,
   normalizeHaresField,
-  parse12HourTime,
   stripHtmlTags,
+  WEEKDAY_NAMES,
 } from "../utils";
 
 /**
@@ -44,13 +46,17 @@ const DEFAULT_START_TIME = "14:00"; // 2:00 PM, first Sunday monthly
 const TITLE_RUN_NUMBER_RE = /Run\s*#\s*(\d+)/i;
 /** "Run # 532", "KLJHHH run #434", and the punctuation after it. */
 const RUN_PREFIX_RE = /^(?:KLJ\w*\s+)?Run\s*#\s*\d+[\s,.:\-–—]*/i;
-/** "Run # 471 CANCELED10th January": the word typed right after the number, sometimes glued to the date. */
-const OPENS_CANCELLED_RE = /^cancell?ed(?:\b|(?=\d))[\s,:\-–—]*/i;
+/** "Run # 471 CANCELED10th January": the word glued to the date. */
+const GLUED_CANCELLED_RE = /\b(cancell?ed)(?=\d)/i;
+const OPENS_CANCELLED_RE = /^cancell?ed\b[\s,:\-–—]*/i;
 /** "6th December 2026", "9 August 2020", "4th Feb". Not the end of a run number ("#428 Routes"). */
-const DAY_FIRST_RE = /(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3,9})\b(?:,?\s+(\d{4}))?/gi;
+const DAY_FIRST_RE = /(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\b(?:,?\s+(\d{4}))?/gi;
 /** "November 6 2016". */
 const MONTH_FIRST_RE = /\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s+(\d{4}))?/gi;
 const WEEKDAY_RE = /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i;
+
+/** A title without its run number, and a "CANCELED" typed onto the date set apart. */
+const afterRunNumber = (title: string) => title.replace(RUN_PREFIX_RE, "").replace(GLUED_CANCELLED_RE, "$1 - ");
 
 interface StatedDate {
   day: number;
@@ -62,25 +68,20 @@ interface StatedDate {
 
 /** The first calendar date named in `text`, with its year when the text gives one. */
 function findStatedDate(text: string): StatedDate | undefined {
-  const dayFirst = [...text.matchAll(DAY_FIRST_RE)].map(([typed, day, month, year]) => ({ typed, day, month, year }));
-  const monthFirst = [...text.matchAll(MONTH_FIRST_RE)].map(([typed, month, day, year]) => ({ typed, day, month, year }));
-  for (const { typed, day, month, year } of [...dayFirst, ...monthFirst]) {
-    const monthNumber = MONTHS[month.toLowerCase()];
-    if (!monthNumber) continue;
-    return { day: Number(day), month: monthNumber, year: year ? Number(year) : undefined, text: typed };
+  const matches = [...text.matchAll(DAY_FIRST_RE), ...text.matchAll(MONTH_FIRST_RE)].sort((a, b) => a.index - b.index);
+  for (const [typed, first, second, year] of matches) {
+    const [day, name] = /^\d/.test(first) ? [first, second.toLowerCase()] : [second, first.toLowerCase()];
+    const month = name === "sept" ? 9 : MONTHS[name];
+    if (month) return { day: Number(day), month, year: year ? Number(year) : undefined, text: typed };
   }
   return undefined;
 }
 
-/** `stated` in `year` as "YYYY-MM-DD", or undefined for a day that month doesn't have. */
-function inYear({ day, month }: StatedDate, year: number): string | undefined {
-  return isoDate(year, month, day) ?? undefined;
-}
-
-/** `stated` on its first occurrence from the day the post was published: posts announce runs to come. */
-function nextAfter(stated: StatedDate, publishedOn: string): string | undefined {
+/** `stated` on either side of the day the post was published, the coming one first: posts announce runs to come. */
+function occurrencesAround({ day, month }: StatedDate, publishedOn: string): string[] {
   const year = Number(publishedOn.slice(0, 4));
-  return [inYear(stated, year), inYear(stated, year + 1)].find((date) => date !== undefined && date >= publishedOn);
+  const dates = [year - 1, year, year + 1].map((y) => isoDate(y, month, day)).filter((d) => d !== null);
+  return [dates.find((d) => d >= publishedOn), dates.findLast((d) => d < publishedOn)].filter((d) => d !== undefined);
 }
 
 /**
@@ -89,20 +90,20 @@ function nextAfter(stated: StatedDate, publishedOn: string): string | undefined 
  * ("Sunday 1st July 2017" for 2018, #4249), so when one names a weekday, the first reading
  * that falls on it wins.
  */
-function resolveRunDate(texts: readonly string[], publishDateIso: string): string | undefined {
+function resolveRunDate(dateLine: string, title: string, publishDateIso: string): string | undefined {
   const publishedOn = publishDateIso.slice(0, 10);
-  const stated = texts.map(findStatedDate).filter((d) => d !== undefined);
-  const upcoming = stated.map((d) => nextAfter(d, publishedOn));
-  const asTyped = stated.map((d, i) => (d.year ? inYear(d, d.year) : upcoming[i]));
-  const readings = [...asTyped, ...upcoming].filter((d) => d !== undefined);
+  const stated = [dateLine, title].map(findStatedDate).filter((d) => d !== undefined);
+  const nearby = stated.map((d) => occurrencesAround(d, publishedOn));
+  const asTyped = stated.map((d, i) => (d.year ? isoDate(d.year, d.month, d.day) : nearby[i][0]));
+  const readings = [...asTyped, ...nearby.flat()].filter((d) => d != null);
 
-  const weekday = texts.map((text) => WEEKDAY_RE.exec(text)?.[0].toLowerCase()).find(Boolean);
-  const onWeekday = readings.find((d) => weekdayName(d) === weekday);
-  return onWeekday ?? readings[0];
+  const weekday = WEEKDAY_RE.exec(`${dateLine} ${title}`)?.[0].toUpperCase();
+  const onWeekday = weekday
+    ? readings.find((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === WEEKDAY_NAMES[weekday])
+    : undefined;
+  // "Date: Sunday, 01/08/2027": a form not read above.
+  return onWeekday ?? readings[0] ?? chronoParseDate(dateLine, "en-GB", new Date(publishDateIso)) ?? undefined;
 }
-
-const weekdayName = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" }).toLowerCase();
 
 /** Split "probably Bukit Kiara" or "Sungei Batangsi, probably (waiting …)" into the place and the line as typed. */
 function splitRunSiteHedge(raw: string | undefined): { venue?: string; hedge?: string } {
@@ -253,14 +254,7 @@ export function parseKljBody(bodyHtml: string): {
   const startRaw = grab("Run\\s*Starts?(?:\\s*at)?");
   const registration = grab("Registration");
 
-  let startTime: string | undefined;
-  if (startRaw) {
-    const normalized = startRaw
-      .replace(/a\.m\./gi, "am")
-      .replace(/p\.m\./gi, "pm")
-      .replace(/(?<![\d:])(\d{1,2}) ?(am|pm)\b/i, "$1:00 $2"); // "3pm"
-    startTime = parse12HourTime(normalized);
-  }
+  const startTime = startRaw ? findClockTime(startRaw)?.time : undefined;
 
   const pin = parseDecimalCoordPair(COORDINATES_RE.exec(text)?.[1] ?? "");
 
@@ -301,7 +295,7 @@ export function cleanKljTitle(title: string): string | undefined {
   const withoutTags = decoded.replace(/<[^>]+>/g, "").trim();
   if (!RUN_PREFIX_RE.test(withoutTags)) return withoutTags || undefined;
 
-  let rest = withoutTags.replace(RUN_PREFIX_RE, "").replace(OPENS_CANCELLED_RE, "");
+  let rest = afterRunNumber(withoutTags).replace(OPENS_CANCELLED_RE, "");
   // Drop the date that opens the title ("6th December 2026 – ", "Sunday 2nd July 2017 ").
   const dateFirst = rest.replace(/^(?:on\s+)?(?:[a-z]+day,?\s+)?/i, "");
   const stated = findStatedDate(dateFirst);
@@ -367,14 +361,13 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
   const runNumber = runNumMatch ? Number.parseInt(runNumMatch[1], 10) : undefined;
 
   const body = parseKljBody(post.content);
-  const date = resolveRunDate([body.dateText ?? "", rawTitle], post.date);
+  const date = resolveRunDate(body.dateText ?? "", rawTitle, post.date);
   if (!date) return { ok: false, reason: "no-date", title: rawTitle };
 
-  const themedTitle = cleanKljTitle(rawTitle);
-  const calledOff =
-    OPENS_CANCELLED_RE.test(stripHtmlTags(rawTitle).replace(RUN_PREFIX_RE, "")) || isCalledOff(rawTitle);
+  const calledOff = isCalledOff(afterRunNumber(stripHtmlTags(rawTitle)));
+  let title = cleanKljTitle(rawTitle);
   // The name keeps the word, for the case where the run can't be cancelled (its day has come).
-  const title = calledOff ? `${themedTitle ?? `Run #${runNumber}`} - CANCELLED` : themedTitle;
+  if (calledOff && !/cancell?ed/i.test(title ?? "")) title = `${title ?? "Run #" + runNumber} - CANCELLED`;
   // Combine the source's "probably <venue>" hedge (stripped from the
   // location field for clean geocoding — see parseKljBody) with the
   // registration line so neither signal is lost downstream. Sorted in

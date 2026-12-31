@@ -1,7 +1,7 @@
 /**
  * One-shot load of single runs that a source lists but a normal scrape can no longer reach.
  *
- *   klj   KL Junior H3, 11 runs of 2016-2020 whose posts had no readable date (#4249)
+ *   klj   KL Junior H3, 11 runs of 2016-2020 whose posts were undated or misdated (#4249)
  *   lvh3  Las Vegas H3 #1717 and #1746, posted without a category (#4345)
  *   gsh3  Grand Strand H3 #199: Facebook hides the event from logged-out visitors, so the
  *         scraper never sees it. Copied by hand from the event page (#3939)
@@ -13,9 +13,8 @@
  */
 import "dotenv/config";
 import type { RawEventData } from "@/adapters/types";
-import { safeFetch } from "@/adapters/safe-fetch";
 import { fetchTribeEvents } from "@/adapters/tribe-events";
-import { decodeEntities } from "@/adapters/utils";
+import { fetchAllWordPressPosts } from "@/adapters/wordpress-api";
 import { parseKljPost } from "@/adapters/html-scraper/klj-h3";
 import { buildLvh3RawEvent, LVH3_MAX_EVENTS, routeLvh3Event } from "@/adapters/html-scraper/lvh3";
 import { runBackfillScript, type RunBackfillScriptOptions } from "./lib/backfill-runner";
@@ -31,31 +30,12 @@ function exactly(runNumbers: readonly number[], events: RawEventData[]): RawEven
   return events;
 }
 
-interface WpRow {
-  title: { rendered: string };
-  content: { rendered: string };
-  link: string;
-  date: string;
-}
-
 async function fetchKlj(): Promise<RawEventData[]> {
-  const pages = await Promise.all([1, 2].map(async (page) => {
-    const res = await safeFetch(
-      `https://www.kljhhh.org/wp-json/wp/v2/posts?per_page=100&page=${page}&_fields=title,content,link,date`,
-      { headers: { Accept: "application/json" } },
-    );
-    if (!res.ok) throw new Error(`KLJ posts page ${page}: HTTP ${res.status}`);
-    const rows: unknown = await res.json();
-    if (!Array.isArray(rows)) throw new Error(`KLJ posts page ${page}: not a list`);
-    return rows as WpRow[];
-  }));
   // Oldest post first: #431 was posted again in June, after it was held.
-  const posts = pages.flat().sort((a, b) => a.date.localeCompare(b.date));
+  const posts = (await fetchAllWordPressPosts("https://www.kljhhh.org")).sort((a, b) => a.date.localeCompare(b.date));
   const byRun = new Map<number, RawEventData>();
   for (const post of posts) {
-    const parsed = parseKljPost({
-      title: decodeEntities(post.title.rendered), content: post.content.rendered, url: post.link, date: post.date,
-    });
+    const parsed = parseKljPost(post);
     const run = parsed.ok ? parsed.event.runNumber : undefined;
     if (parsed.ok && run && KLJ_RUNS.includes(run) && !byRun.has(run)) byRun.set(run, parsed.event);
   }
@@ -71,7 +51,7 @@ async function fetchLvh3(): Promise<RawEventData[]> {
   const result = await fetchTribeEvents(baseUrl, { perPage: 50, maxEvents: LVH3_MAX_EVENTS, startDate: "2025-02-01" });
   if (result.error) throw new Error(`Tribe API failed: ${result.error.message}`);
   const events = result.events
-    .filter((e) => e.categorySlugs.length === 0 && routeLvh3Event(e, () => null) === "lv-h3")
+    .filter((e) => routeLvh3Event(e, () => null) === "lv-h3")
     .map((e) => buildLvh3RawEvent(e, "lv-h3", baseUrl))
     .filter((e) => !!e.runNumber && LVH3_RUNS.includes(e.runNumber));
   return exactly(LVH3_RUNS, events);

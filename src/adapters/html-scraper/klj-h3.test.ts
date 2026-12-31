@@ -80,6 +80,12 @@ describe("run dates (#4249)", () => {
     ["Run #464, 12th January 2019 @ Kem Rimba Tamu", "2019-12-10", "Sunday 12th January", "2020-01-12"],
     ["Run #463, 8th December 2019 – Christmas Party", "2019-11-27", "Sunday 8th December, 2018", "2019-12-08"],
     ["Run #463, 8th December 2019 – Christmas Party", "2023-11-05", "Sunday 8th December, 2018", "2019-12-08"],
+    ["Run # 540, 5th Sept 2027 – Theme", "2027-08-01", undefined, "2027-09-05"],
+    ["Run # 540 – November 7 2027 – Halloween, not 31st October", "2027-08-01", undefined, "2027-11-07"],
+    ["Run # 540 @ Ulu Rening", "2027-07-01", "1st of August 2027", "2027-08-01"],
+    ["Run # 540 @ Ulu Rening", "2027-07-01", "Sunday, 01/08/2027", "2027-08-01"],
+    // Posted the day after the run.
+    ["Run # 540 @ Ulu Rening", "2027-08-02", "Sunday 1st August", "2027-08-01"],
     // The body corrects the title; a weekday that fits no reading changes nothing.
     ["Run # 532, 6th December 2026 – Christmas Party", "2025-12-08", "Sunday 13th December, 2026", "2026-12-13"],
     ["Run # 532, 6th December 2026 – Christmas Party", "2025-12-08", "Friday 6th December, 2026", "2026-12-06"],
@@ -91,6 +97,17 @@ describe("run dates (#4249)", () => {
     "finds no date in %s",
     (title) => expect(parse(title, "2017-01-10")).toBeUndefined(),
   );
+
+  it.each([
+    ["Run # 540, 1st August 2027 – Christmas Party - CANCELLED", "Christmas Party - CANCELLED", true],
+    ["Run # 540, 1st August 2027 – CANCELLED", "CANCELLED", true],
+    ["Run # 540 CANCELLED - now back on, 1st August 2027", "now back on, 1st August 2027", undefined],
+    ["Run # 540 CANCELLED/POSTPONED to 8th August 2027", "/POSTPONED to 8th August 2027", undefined],
+  ])("%s: only a run that is off is marked", (typed, title, calledOff) => {
+    const event = parse(typed, "2027-07-01");
+    expect(event?.title).toBe(title);
+    expect(event?.calledOff).toBe(calledOff);
+  });
 
   it.each([["3pm (please be there early)", "15:00"], ["1:30 pm", "13:30"], ["12 pm", "12:00"]])(
     "reads a start typed as \"Run starts: %s\"",

@@ -128,8 +128,8 @@ export function compileKennelRouter(
   };
 }
 
-/** "LVHHH Green Mess: Trail# 1746", "LVH3 #1684", "Trail# 1717 BMC Fetch": Las Vegas H3's own numbered runs. */
-const UNCATEGORIZED_LVH3_TITLE_RE = /\bLVH(?:3|HH)\b.*#\s*\d|\bTrail\s*#\s*\d{4}\b/i;
+/** "LVHHH Trail# 1746", "LVHHH #1684", "Trail# 1717 BMC & Fetch": only Las Vegas H3 has four-digit run numbers. */
+const LVH3_RUN_TITLE_RE = /\b(?:LVHHH|LVH3|Trail) ?# ?\d{4}\b/i;
 
 /**
  * Route one event. The site sometimes posts a numbered Las Vegas H3 run without
@@ -140,7 +140,7 @@ export function routeLvh3Event(
   routeByCategory: (categories: string[]) => string | null,
 ): string | null {
   if (event.categorySlugs.length > 0) return routeByCategory(event.categorySlugs);
-  return UNCATEGORIZED_LVH3_TITLE_RE.test(event.title) ? "lv-h3" : null;
+  return LVH3_RUN_TITLE_RE.test(event.title) ? "lv-h3" : null;
 }
 
 /** Extract a run number from a title like "#1748 Boys Gone wild" or "Trail# 27" */
