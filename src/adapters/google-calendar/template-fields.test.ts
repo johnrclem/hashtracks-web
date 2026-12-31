@@ -392,6 +392,10 @@ describe("extractTemplateFields: Charlotte H3 (#3276) and jHavelina H3 (#4220)",
     expect(readLine(line)).toEqual({ prelube: expected });
   });
 
+  it("reads the template's own prompt as no on-after venue", () => {
+    expect(readLine("On After: Post one in the group!")).toEqual({ onAfter: null });
+  });
+
   it("leaves pre-lube out when no line names it", () => {
     expect(readLine("Hash Cash: $5")).toEqual({});
   });

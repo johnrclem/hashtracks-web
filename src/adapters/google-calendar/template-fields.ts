@@ -288,21 +288,16 @@ export function dogFriendlyFrom(friendliness: string): boolean | null {
 
 /** Case-insensitive: phone autocorrect capitalises a link that starts a line ("Https://maps.app.goo.gl/…"). */
 const LINK_RE = /https?:\/\/\S+/gi;
+/** "Post one in the group!" is jHavelina's template asking for a venue, not naming one (#4220). */
+const VENUE_WANTED_RE = /^post one\b/i;
 /**
- * The venue of an On After line, or null when the hares have not named one. A map link
+ * The venue of a Pre-lube or On After line, or null when the hares have not named one. A map link
  * pasted after the venue ("The Hopper https://maps.app.goo.gl/…") is dropped from the
  * column; the description still has it.
  */
-function onAfterVenue(lines: string[]): string | null {
-  return namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
-}
-
-/** "Post one in the group!" is jHavelina's template asking for a pre-lube, not naming one (#4220). */
-const PRELUBE_WANTED_RE = /^post one\b/i;
-
-function prelubeVenue(lines: string[]): string | null {
-  const venue = onAfterVenue(lines);
-  return venue && !PRELUBE_WANTED_RE.test(venue) ? venue : null;
+function namedVenue(lines: string[]): string | null {
+  const venue = namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
+  return venue && !VENUE_WANTED_RE.test(venue) ? venue : null;
 }
 
 /** The Type line, or a Trail line that starts with a type; undefined when neither says anything. */
@@ -346,9 +341,9 @@ export function extractTemplateFields(description: string): TemplateFields {
   if (dog) fields.dogFriendly = dogAnswer(dog[0]);
 
   const prelube = lines.get("prelube");
-  if (prelube) fields.prelube = prelubeVenue(prelube);
+  if (prelube) fields.prelube = namedVenue(prelube);
 
   const onAfter = lines.get("onAfter");
-  if (onAfter) fields.onAfter = onAfterVenue(onAfter);
+  if (onAfter) fields.onAfter = namedVenue(onAfter);
   return fields;
 }

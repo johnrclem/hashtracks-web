@@ -8,9 +8,9 @@ SET LOCAL lock_timeout = '5s';
 UPDATE "Source"
 SET config = COALESCE(config, '{}'::jsonb) || jsonb_build_object('readTemplateFields', true),
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE (type, url) IN (
-    ('MEETUP'::"SourceType", 'https://www.meetup.com/charlotte-hash-house-harriers/'),
-    ('GOOGLE_CALENDAR'::"SourceType", 'jhavelinahhh@gmail.com')
+WHERE (type, name) IN (
+    ('MEETUP'::"SourceType", 'Charlotte H3 Meetup'),
+    ('GOOGLE_CALENDAR'::"SourceType", 'jHavelina H3 Google Calendar')
   )
   AND NOT (COALESCE(config, '{}'::jsonb) ? 'readTemplateFields');
 
