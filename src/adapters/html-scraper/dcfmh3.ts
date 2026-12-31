@@ -73,10 +73,10 @@ const SCHEDULE_LINE_RE =
  * The page's schedule rows, matched. A row typed day-first ("30 May, 2026 - BAH3A",
  * #4134) is read as if it were month-first like the rest.
  */
-function matchScheduleRows(html: string): RegExpExecArray[] {
+function matchScheduleRows(page: string): RegExpExecArray[] {
   // stripHtmlTags flattens each <p>/block to its own line, removes script/style,
   // decodes entities, and collapses internal whitespace: one entry per line.
-  return stripHtmlTags(html, "\n")
+  return stripHtmlTags(page, "\n")
     .split("\n")
     .map((line) => SCHEDULE_LINE_RE.exec(line.trim().replace(/^(\d{1,2}) ([A-Z]+)(?=[\s,:-])/i, "$2 $1")))
     // The regex matches any leading word; only real month names are schedule rows.
@@ -122,12 +122,12 @@ export interface ParsedScheduleEntry {
  * each `<date>: <title>` entry. `fallbackYear` fills year-less rows ("March 6").
  */
 export function parseDCFMH3Schedule(
-  html: string,
+  page: string,
   fallbackYear: number,
 ): ParsedScheduleEntry[] {
   const seen = new Set<string>();
   const entries: ParsedScheduleEntry[] = [];
-  for (const [, month, startDay, endDay, year, rawTitle] of matchScheduleRows(html)) {
+  for (const [, month, startDay, endDay, year, rawTitle] of matchScheduleRows(page)) {
     const title = rawTitle.trim();
     if (!title) continue;
     const yr = year ?? fallbackYear;
@@ -153,8 +153,8 @@ export function parseDCFMH3Schedule(
  * actual SCHEDULE rows — not every `20xx` in the page source (script islands and
  * Google Sites boilerplate would otherwise outvote the real schedule year).
  */
-function inferScheduleYear(html: string): number {
-  const years = matchScheduleRows(html)
+function inferScheduleYear(page: string): number {
+  const years = matchScheduleRows(page)
     .map((m) => m[4]) // group 4 = explicit year, if present
     .filter((y): y is string => Boolean(y))
     .map((y) => Number.parseInt(y, 10));
