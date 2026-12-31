@@ -660,3 +660,18 @@ describe("NorfolkH3Adapter", () => {
     });
   });
 });
+
+describe("a note after the venue's postcode (#4367)", () => {
+  const run = (...venue: string[]) =>
+    parseNorfolkRunBlock(["Sunday 3rd January 2027, 11am", "Venue:", ...venue, "Hare(s):", "Mr Poo & Knockout."].join("\n"));
+
+  it("goes to the notes, not the address", () => {
+    const parsed = run("From Peepoo’s and Mr Poo’s house", "Le Strange Close", "Norwich", "NR2 3PZ", "For house number contact Hares", "or Woolly");
+    expect(parsed?.location).toBe("From Peepoo’s and Mr Poo’s house, Le Strange Close, Norwich, NR2 3PZ");
+    expect(parsed?.notes).toBe("For house number contact Hares or Woolly");
+  });
+
+  it("keeps an address whose postcode is not its last line's end", () => {
+    expect(run("The King's Arms NR29 5QQ Ludham", "High Street")?.location).toBe("The King's Arms NR29 5QQ Ludham, High Street");
+  });
+});

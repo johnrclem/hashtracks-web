@@ -349,6 +349,9 @@ function collectContinuationLines(normalized: string, match: RegExpExecArray): s
   return collected;
 }
 
+/** What the hares will do, after their names: "Homeo and Nut Mechanic will have some refreshing…" (#4361). */
+const WILL_CLAUSE_RE = / will (?:be (?=[a-z])|(?:bring|give|have|lay|lead|provide|set|take) ).*$/;
+
 /**
  * Apply trimming, punctuation/asterisk truncation, boilerplate/phone/label
  * regexes, and the final prepositional/generic filters. Tri-state return:
@@ -366,6 +369,7 @@ function collectContinuationLines(normalized: string, match: RegExpExecArray): s
  */
 export function cleanAndFilterHares(raw: string): string | null | undefined {
   let hares = stripTrailingRoleClause(stripHareRoleLabels(raw))
+    .replace(WILL_CLAUSE_RE, "")
     .replace(LEADING_HARE_LABEL_RE, "")
     .trim()
     .replace(ASTERISK_TAIL_RE, "")

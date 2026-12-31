@@ -686,3 +686,12 @@ describe("calendar text round (Dec 2026)", () => {
     expect(extractHares("Who: Hounds, Hares and Half Minds of all persuasions")).toBeUndefined();
   });
 });
+
+describe("cleanAndFilterHares — what the hares will do (#4361)", () => {
+  it.each([
+    ["Homeo and Nut Mechanic will have some refreshing Mimosa Juice waiting for you.", "Homeo and Nut Mechanic"],
+    ["Free Will Have Mercy", "Free Will Have Mercy"],
+  ])("reads the hares of %j", (raw, expected) => {
+    expect(cleanAndFilterHares(raw)).toBe(expected);
+  });
+});

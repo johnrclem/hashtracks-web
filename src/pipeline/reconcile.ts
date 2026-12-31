@@ -64,9 +64,14 @@ export interface ReconcileResult {
    */
   markedCancelledEventIds?: string[];
   /**
+   * Sorted IDs of the upcoming events this scrape's coverage includes but doesn't list, and
+   * another source keeps on. That source reads the list from the scrape's log on its next pass.
+   */
+  droppedEventIds?: string[];
+  /**
    * Number of missing events no other source shields any more, because every
-   * other source backing them marked them cancelled in its latest finished
-   * scrape (see {@link sourcesThatCancelledToo}). Present only when non-zero.
+   * other source backing them marked them cancelled or stopped listing them in its
+   * latest finished scrape (see {@link sourcesThatCancelledToo}). Present only when non-zero.
    */
   cancelledElsewhere?: number;
   /** Number of kennels actually in reconciliation scope. */
@@ -216,7 +221,15 @@ function completedPass(diagnosticContext: unknown): Partial<ReconcileResult> | n
  * count against another source's runs either.
  */
 export function markedCancelledIn(diagnosticContext: unknown): string[] {
-  const ids: unknown = completedPass(diagnosticContext)?.markedCancelledEventIds;
+  return idList(completedPass(diagnosticContext)?.markedCancelledEventIds);
+}
+
+/** The same for `droppedEventIds`: upcoming runs the scrape covered but no longer listed. */
+function droppedIn(diagnosticContext: unknown): string[] {
+  return idList(completedPass(diagnosticContext)?.droppedEventIds);
+}
+
+function idList(ids: unknown): string[] {
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
@@ -224,7 +237,9 @@ export function markedCancelledIn(diagnosticContext: unknown): string[] {
  * For each event in `shielded`, the other sources whose latest finished scrape
  * marked it cancelled too. Each source reconciles alone, so when two sources
  * list a run and both cancel it, each one's RawEvent would keep it on for the
- * other. A source that marks the run cancelled no longer vouches for it.
+ * other. A source that marks the run cancelled no longer vouches for it. Nor does one
+ * that stopped listing it, for a run in `dropped` (upcoming, covered and missing here
+ * too): SFH3's page and calendar kept a deleted run on for each other (#4364).
  *
  * Only runs `sourceId` reported itself: a partial source must not cancel a run
  * it never listed on another source's word, nor on a paused source's last one.
@@ -241,6 +256,7 @@ async function sourcesThatCancelledToo(
   sourceId: string,
   shielded: ReadonlySet<string>,
   backing: readonly EventBacking[],
+  dropped: ReadonlySet<string>,
 ): Promise<Map<string, Set<string>>> {
   const own = new Set(backing.filter((b) => b.sourceId === sourceId).map((b) => b.eventId));
   const others = backing.filter((b) =>
@@ -251,7 +267,10 @@ async function sourcesThatCancelledToo(
     orderBy: { startedAt: "desc" },
     select: { diagnosticContext: true },
   })));
-  const marked = new Map(sources.map((id, i) => [id, new Set(markedCancelledIn(logs[i]?.diagnosticContext))]));
+  const marked = new Map(sources.map((id, i) => [id, new Set([
+    ...markedCancelledIn(logs[i]?.diagnosticContext),
+    ...droppedIn(logs[i]?.diagnosticContext).filter((eventId) => dropped.has(eventId)),
+  ])]));
   const cancelledBy = new Map<string, Set<string>>();
   for (const { eventId, sourceId: other } of others) {
     if (eventId !== null && marked.get(other)?.has(eventId)) addTo(cancelledBy, eventId, other);
@@ -904,8 +923,10 @@ export async function reconcileStaleEvents(
   // A source that marks a run cancelled no longer shields it. That covers one
   // this pass marks too, and one this source just stopped listing.
   let cancelledElsewhereDiag = {};
+  const dropped = [...eventsWithOtherSources].filter((id) => upcomingInCoverage.has(id));
+  const droppedDiag = dropped.length > 0 ? { droppedEventIds: sortedUnique(dropped) } : {};
   if (eventsWithOtherSources.size > 0) {
-    const cancelledToo = await sourcesThatCancelledToo(sourceId, eventsWithOtherSources, backing);
+    const cancelledToo = await sourcesThatCancelledToo(sourceId, eventsWithOtherSources, backing, new Set(dropped));
     if (cancelledToo.size > 0) {
       const released = new Map<string, Set<string>>();
       for (const [eventId, sources] of [...followedMove, ...cancelledToo]) {
@@ -981,6 +1002,7 @@ export async function reconcileStaleEvents(
         ...baseDiag,
         ...movedDiag,
         ...cancelledElsewhereDiag,
+    ...droppedDiag,
         massCancelBlocked: {
           wouldCancel,
           candidatesExamined: sourceCandidates,
@@ -1006,5 +1028,6 @@ export async function reconcileStaleEvents(
     ...baseDiag,
     ...movedDiag,
     ...cancelledElsewhereDiag,
+    ...droppedDiag,
   };
 }

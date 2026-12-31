@@ -14,7 +14,9 @@ import {
   chronoParseDate,
   extractHashRunNumber,
   fetchHTMLPage,
+  MS_PER_DAY,
   normalizeHaresField,
+  parse12HourTime,
   stripPlaceholder,
 } from "../utils";
 
@@ -40,6 +42,22 @@ import {
  * previously stored values rather than clearing them.
  */
 
+const CELL_TIME_RE = /\b\d{1,2}(?:[:.]\d{2})? ?[ap]m\b/i;
+const JOINT_RUN_RE = /^(?:combined|joint) run\b/i;
+
+/** "3pm" / "3.30 pm" → "HH:MM". */
+function parseClockTime(text: string): string | undefined {
+  const [, hour, minutes = "00", half] = /^(\d{1,2})(?:[:.](\d{2}))? ?([ap]m)$/i.exec(text) ?? [];
+  return hour ? parse12HourTime(`${hour}:${minutes} ${half}`) : undefined;
+}
+
+/** A cell's text with its `<br>` line breaks kept. */
+function cellText($: cheerio.CheerioAPI, el: Element): string {
+  const $cell = $(el).clone();
+  $cell.find("br").replaceWith("\n");
+  return $cell.text();
+}
+
 /** Trim + collapse whitespace + drop common placeholders. */
 function cleanCellText(value: string | undefined): string | undefined {
   if (value == null) return undefined;
@@ -63,7 +81,10 @@ export function parseMiteriRow(
   row: { runText?: string; dateText?: string; hareText?: string; locationText?: string },
   opts: { kennelTag: string; referenceDate?: Date; sourceUrl: string; prevDate?: string; forwardDate?: boolean },
 ): RawEventData | null {
-  const dateClean = cleanCellText(row.dateText);
+  // A start of its own shares the date cell: "5 Jan" / "3pm" (#4357).
+  const dateCell = cleanCellText(row.dateText);
+  const timeText = CELL_TIME_RE.exec(dateCell ?? "")?.[0];
+  const dateClean = timeText ? dateCell?.replace(timeText, "").replace(/[\s,]+$/, "") : dateCell;
   if (!dateClean) return null;
 
   // Collapse multi-day ranges ("22-24 May", "22 – 24 May") to the start date.
@@ -84,7 +105,11 @@ export function parseMiteriRow(
     { forwardDate: opts.forwardDate ?? false },
   );
   if (!parsed) return null;
-  const date = bumpYearIfBefore(parsed, opts.prevDate);
+  // The first row has no neighbour. The table lists runs to come, so "5 Jan" read on 31 December
+  // is next year's.
+  const reference = opts.referenceDate ?? new Date();
+  const halfYearAgo = new Date(reference.getTime() - 183 * MS_PER_DAY).toISOString().slice(0, 10);
+  const date = bumpYearIfBefore(parsed, opts.prevDate ?? halfYearAgo);
 
   const runClean = cleanCellText(row.runText);
   let runNumber = extractHashRunNumber(row.runText);
@@ -96,7 +121,10 @@ export function parseMiteriRow(
     if (Number.isFinite(parsed)) runNumber = parsed;
   }
 
-  const hares = normalizeHaresField(cleanCellText(row.hareText));
+  // "Combined Run (GCH3)" under the hare's name is about the run, not a hare.
+  const hareLines = (row.hareText ?? "").split("\n").map((line) => line.trim());
+  const joint = hareLines.find((line) => JOINT_RUN_RE.test(line));
+  const hares = normalizeHaresField(cleanCellText(hareLines.filter((line) => line !== joint).join(" ")));
   const location = cleanCellText(row.locationText);
 
   return {
@@ -105,6 +133,8 @@ export function parseMiteriRow(
     runNumber,
     hares,
     location,
+    ...(timeText ? { startTime: parseClockTime(timeText) } : {}),
+    ...(joint ? { description: joint } : {}),
     sourceUrl: opts.sourceUrl,
   };
 }
@@ -122,13 +152,17 @@ function findColumnIndex(headers: string[], patterns: RegExp[]): number {
 }
 
 /**
- * Parse the Gutenberg wp-block-table layout (CHH3 shape).
+ * Parse the hareline table: a Gutenberg wp-block-table (CHH3 shape), or since Dec 2026 a plain
+ * `<table>` in a text widget (GCH3, #4357). It is the first table with Run and Date headers.
  * Returns the parsed rows; caller filters/converts to RawEventData.
  */
 export function parseGutenbergTable(
   $: cheerio.CheerioAPI,
 ): Array<{ runText?: string; dateText?: string; hareText?: string; locationText?: string }> {
-  const $table = $('figure.wp-block-table table').first();
+  const $table = $("table").filter((_i, table) => {
+    const headers = $(table).find("tr").first().find("th, td").toArray().map((el) => $(el).text().trim());
+    return headers.some((h) => /^run\b/i.test(h)) && headers.some((h) => /^date\b/i.test(h));
+  }).first();
   if ($table.length === 0) return [];
 
   const rows = $table.find("tr").toArray();
@@ -150,7 +184,7 @@ export function parseGutenbergTable(
   for (let i = 1; i < rows.length; i++) {
     const row = rows.at(i);
     if (!row) continue;
-    const cells = $(row).find("td, th").toArray().map((el) => $(el).text());
+    const cells = $(row).find("td, th").toArray().map((el) => cellText($, el));
     out.push({
       runText: runIdx >= 0 ? cells.at(runIdx) : undefined,
       dateText: dateIdx >= 0 ? cells.at(dateIdx) : undefined,

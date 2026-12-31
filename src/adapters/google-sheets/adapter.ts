@@ -6,6 +6,7 @@ import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12Hou
 import { safeFetch } from "../safe-fetch";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
+import { parseNextRunCell } from "./next-run-cell";
 
 /**
  * Titles starting with these verbs are instructions/notes, not event names.
@@ -236,6 +237,12 @@ export interface GoogleSheetsConfig {
    * repeat is read as that run's number again.
    */
   dropRepeatedRunNumbers?: boolean;
+  /**
+   * #4362 RS2H3: the first tab's "Next run" block holds the coming run, which the tab in `gid`
+   * no longer lists. It replaces that tab's row for the same day. A block that can't be read is
+   * an error, so reconcile doesn't cancel the coming run.
+   */
+  nextRunCell?: boolean;
 }
 
 /** Month abbreviation → 1-based month number lookup. */
@@ -1271,6 +1278,17 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       }
     }
 
+    if (config.nextRunCell) {
+      const url = `https://docs.google.com/spreadsheets/d/${config.sheetId}/export?format=csv`;
+      try {
+        await this.addNextRun(url, config, source.url, minISO, maxISO, events);
+      } catch (err) {
+        const message = `"Next run" block: ${err instanceof Error ? err.message : String(err)}`;
+        errors.push(message);
+        errorDetails.fetch = [...(errorDetails.fetch ?? []), { url, message }];
+      }
+    }
+
     applyRollout(config, events, moons, tabOf, Boolean(errorDetails.fetch?.length));
     if (config.dropRepeatedRunNumbers) dropRepeatedRunNumbers(events);
 
@@ -1287,6 +1305,26 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       },
       sampleRows,
     };
+  }
+
+  /** Put the first tab's "Next run" in `events`, in place of a row for the same day (`nextRunCell`). */
+  private async addNextRun(
+    url: string, config: GoogleSheetsConfig, sourceUrl: string, minISO: string, maxISO: string, events: RawEventData[],
+  ): Promise<void> {
+    const res = await safeFetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const next = parseNextRunCell(parseCSV(await res.text()));
+    if (!next) throw new Error("no run found");
+    if (next.date < minISO || next.date > maxISO) return;
+    const sameDay = events.findIndex((event) => event.date === next.date);
+    const listed = sameDay < 0 ? undefined : events.splice(sameDay, 1)[0];
+    events.unshift({
+      ...next,
+      title: next.title ?? listed?.title,
+      hares: next.hares ?? listed?.hares,
+      kennelTags: [config.kennelTagRules.default],
+      sourceUrl,
+    });
   }
 
   /** Process parsed CSV rows into events, returning results + parse errors.

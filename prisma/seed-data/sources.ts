@@ -1119,6 +1119,8 @@ export const SOURCES = [
           ["^SUPER\\b", "super-h3"],
         ],
         defaultKennelTag: "sh3-de",
+        // #4360: "Raiba anrufen" is a reminder to call the bank.
+        skipPatterns: [String.raw`\banrufen\b`],
         // SH3 titles embed hare + (optional) neighborhood: "SH3 #880 Hare:
         // Kiss Me- Degerloch" or "SH3 # 874 Hare: Kiss Me". Capture the hare
         // name after "Hare:" up to the neighborhood delimiter or end of
@@ -4544,6 +4546,10 @@ export const SOURCES = [
         // events before the organizer fills in the full description).
         // Closes #575.
         titleHarePattern: "^AH3\\s*#\\d+.*-\\s+(.+)$",
+        // #4366: "your NYE Hares Parentis Interruptis and International Dicklomat have lined up …".
+        proseHarePatterns: [
+          String.raw`\b[Yy]our (?:[A-Z]+ )?[Hh]ares?,? ([A-Z][^.!?\n]{1,70}?),? (?:has|have|will)\b`,
+        ],
         // Campout runs are all-day entries (AH3 #1838), beside open "#18nn"
         // slots and the kennel's birthday: admit only the numbered ones.
         includeNumberedAllDayEvents: true,
@@ -7613,6 +7619,8 @@ export const SOURCES = [
         // sheet title surfaces directly (no GCal to out-trust it).
         columns: { date: 0, runNumber: 1, hares: 2, title: 3 },
         kennelTagRules: { default: "rs2h3" },
+        // #4362: a run leaves that tab a week ahead, when it becomes the first tab's "Next run".
+        nextRunCell: true,
       },
       kennelCodes: ["rs2h3"],
     },

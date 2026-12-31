@@ -423,3 +423,25 @@ describe("MiteriHarelineAdapter.fetch (GCH3-style page) — legacy", () => {
     expect(result.errors[0]).toMatch(/kennelTag/);
   });
 });
+
+describe("Garden City's plain table (#4357)", () => {
+  const html = `<div class="textwidget"><p><strong>Receding Hare-line</strong></p><table border="1"><tbody>
+    <tr><td><strong>Run:</strong></td><td><strong>Date:</strong></td><td><strong>Hares:</strong></td><td><strong>Location:</strong></td></tr>
+    <tr><td>2392</td><td><span>5 Jan<br /><strong>3pm</strong></span></td><td>Dogs Bollocks<br /> Combined Run (GCH3)</td><td>Carpark Breezes/Avondale Rds</td></tr>
+    <tr><td>2394</td><td>19 Jan</td><td></td><td></td></tr>
+    <tr><td></td><td>09 March</td><td>Pippi</td><td>TBA</td></tr></tbody></table></div>`;
+
+  beforeEach(() => { vi.useFakeTimers({ now: new Date("2026-12-31T04:00:00Z") }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("lists every dated row, in the new year", async () => {
+    mockedSafeFetch.mockResolvedValueOnce(new Response(html));
+    const { events, errors } = await new MiteriHarelineAdapter().fetch(makeSource());
+    expect(errors).toEqual([]);
+    expect(events).toMatchObject([
+      { date: "2027-01-05", runNumber: 2392, startTime: "15:00", hares: "Dogs Bollocks", location: "Carpark Breezes/Avondale Rds", description: "Combined Run (GCH3)" },
+      { date: "2027-01-19", runNumber: 2394 },
+      { date: "2027-03-09", hares: "Pippi", location: undefined },
+    ]);
+  });
+});
