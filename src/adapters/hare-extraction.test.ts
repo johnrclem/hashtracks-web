@@ -692,7 +692,13 @@ describe("cleanAndFilterHares — what the hares will do (#4361)", () => {
     ["Homeo and Nut Mechanic will have some refreshing Mimosa Juice waiting for you.", "Homeo and Nut Mechanic"],
     ["Free Will Have Mercy", "Free Will Have Mercy"],
     ["Corn on the Cock and MRJ. Hares will provide beer", "Corn on the Cock and MRJ"],
+    ["Alice. Trail will be fun today", "Alice"],
   ])("reads the hares of %j", (raw, expected) => {
     expect(cleanAndFilterHares(raw)).toBe(expected);
   });
+});
+
+it("doesn't take a sentence about nobody for a hare", () => {
+  expect(extractHares("Hares Nobody knows who will set the trail")).toBeUndefined();
+  expect(extractHares("Hares Alice and Bob will have the trail")).toBe("Alice and Bob");
 });

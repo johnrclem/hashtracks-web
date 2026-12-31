@@ -424,6 +424,11 @@ describe("MiteriHarelineAdapter.fetch (GCH3-style page) — legacy", () => {
   });
 });
 
+it("keeps the year a date states, however old the page", () => {
+  const opts = { kennelTag: "garden-city-h3", referenceDate: new Date("2026-12-31T04:00:00Z"), sourceUrl: "https://x" };
+  expect(parseMiteriRow({ dateText: "18 May 2026" }, opts)?.date).toBe("2026-05-18");
+});
+
 describe("Garden City's plain table (#4357)", () => {
   const html = `<div class="textwidget"><p><strong>Next Run: # 2390</strong></p><p><strong>Date:</strong> MONDAY 28 December, 3pm</p></div>
     <div class="textwidget"><p><strong>Receding Hare-line</strong></p><table border="1"><tbody>

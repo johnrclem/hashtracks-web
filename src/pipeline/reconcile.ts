@@ -64,8 +64,9 @@ export interface ReconcileResult {
    */
   markedCancelledEventIds?: string[];
   /**
-   * Sorted IDs of the events after today that this scrape's coverage includes but doesn't list,
-   * and another source keeps on. Absent when there are more than {@link MASS_CANCEL_MIN}. That source reads the list from the scrape's log on its next pass.
+   * Sorted IDs of the events after today that this source listed before, this scrape covers but
+   * doesn't list, and another source keeps on. Absent when the source dropped more than
+   * {@link MASS_CANCEL_MIN} such runs, shared or not. That source reads the list from the scrape's log on its next pass.
    */
   droppedEventIds?: string[];
   /**
@@ -268,8 +269,8 @@ async function sourcesThatCancelledToo(
     select: { diagnosticContext: true },
   })));
   const marked = new Map(sources.map((id, i) => [id, new Set([
-    ...markedCancelledIn(logs[i]?.diagnosticContext),
-    ...droppedIn(logs[i]?.diagnosticContext).filter((eventId) => dropped.has(eventId)),
+    ...markedCancelledIn(logs.at(i)?.diagnosticContext),
+    ...droppedIn(logs.at(i)?.diagnosticContext).filter((eventId) => dropped.has(eventId)),
   ])]));
   const cancelledBy = new Map<string, Set<string>>();
   for (const { eventId, sourceId: other } of others) {
@@ -926,9 +927,11 @@ export async function reconcileStaleEvents(
   // Not today's: a page that lists only runs to come drops one as soon as it has been held.
   // Nor when many went missing at once, which looks like a broken scrape.
   const today = toIsoDateString(now);
-  const later = new Set(orphaned.filter((c) => toIsoDateString(c.date) > today).map((c) => c.id));
-  const missingHere = [...eventsWithOtherSources].filter((id) => upcomingInCoverage.has(id) && later.has(id));
-  const dropped = missingHere.length > MASS_CANCEL_MIN ? [] : missingHere;
+  const own = new Set(backing.filter((b) => b.sourceId === sourceId).map((b) => b.eventId));
+  const missingHere = orphaned
+    .filter((c) => own.has(c.id) && upcomingInCoverage.has(c.id) && toIsoDateString(c.date) > today)
+    .map((c) => c.id);
+  const dropped = missingHere.length > MASS_CANCEL_MIN ? [] : missingHere.filter((id) => eventsWithOtherSources.has(id));
   const droppedDiag = dropped.length > 0 ? { droppedEventIds: sortedUnique(dropped) } : {};
   if (eventsWithOtherSources.size > 0) {
     const cancelledToo = await sourcesThatCancelledToo(sourceId, eventsWithOtherSources, backing, new Set(dropped));

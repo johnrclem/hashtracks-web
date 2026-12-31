@@ -13,7 +13,7 @@ function nextRunLines(rows: readonly string[][]): string[] {
   for (const [rowIdx, row] of rows.entries()) {
     const column = row.findIndex((cell) => /^next run$/i.test(cell.trim()));
     if (column < 0) continue;
-    const cells = rows.slice(rowIdx + 1).map((below) => below[column]?.trim() ?? "");
+    const cells = rows.slice(rowIdx + 1).map((below) => below.at(column)?.trim() ?? "");
     const end = cells.findIndex((cell) => cell === "." || /\bhareline$/i.test(cell));
     return cells.slice(0, end < 0 ? undefined : end).flatMap((cell) => cell.split("\n")).map((line) => line.trim()).filter(Boolean);
   }
@@ -34,7 +34,7 @@ function nextRunLines(rows: readonly string[][]): string[] {
 export function parseNextRunCell(rows: readonly string[][]): NextRun | null {
   const lines = nextRunLines(rows);
   const headIdx = lines.findIndex((line) => NEXT_RUN_LINE_RE.test(line));
-  const head = NEXT_RUN_LINE_RE.exec(lines[headIdx] ?? "");
+  const head = headIdx < 0 ? null : NEXT_RUN_LINE_RE.exec(lines.at(headIdx) ?? "");
   if (!head) return null;
   const [, runNumber, day, monthName, year, rest] = head;
   const date = isoDate(Number(year), MONTHS[monthName.toLowerCase()] ?? 0, Number(day));
@@ -42,19 +42,21 @@ export function parseNextRunCell(rows: readonly string[][]): NextRun | null {
 
   const body = lines.slice(headIdx + 1);
   const hareIdx = body.findIndex((line) => HARE_RE.test(line));
+  const hareLine = body.find((line) => HARE_RE.test(line));
   const headline = body.slice(0, hareIdx < 0 ? 1 : hareIdx).join(" ");
   const notes = hareIdx < 0 ? body.slice(1) : body.slice(hareIdx + 1);
   const at = headline.lastIndexOf("@");
   const place = at < 0 ? undefined : stripPlaceholder(headline.slice(at + 1).trim());
   // The first note can spell the place out: "Repulse Bay beach - Family Day Run".
-  const fuller = notes[0]?.split(" - ")[0].trim();
-  const venue = place && fuller?.toLowerCase().startsWith(place.toLowerCase()) ? fuller : place;
+  const fuller = (notes.at(0) ?? "").split(" - ", 1).join("").trim();
+  const venue = place && fuller.toLowerCase().startsWith(place.toLowerCase()) ? fuller : place;
 
   return {
     date,
     runNumber: Number.parseInt(runNumber, 10),
     title: stripPlaceholder((at < 0 ? headline : headline.slice(0, at)).trim()),
-    hares: hareIdx < 0 ? undefined : stripPlaceholder(body[hareIdx].replace(HARE_RE, "").trim()),
+    // A label with no name behind it ("Hare :TBA") clears a hare who has dropped out.
+    hares: hareLine === undefined ? undefined : stripPlaceholder(hareLine.replace(HARE_RE, "").trim()) ?? null,
     location: venue && !isVenueUndecided(venue) ? cleanLocationName(venue) ?? undefined : undefined,
     startTime: findClockTime(rest)?.time,
     description: notes.join("\n") || undefined,

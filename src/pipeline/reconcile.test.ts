@@ -2149,15 +2149,18 @@ describe("a run two sources list, and both mark cancelled", () => {
     expect(result.droppedEventIds).toBeUndefined();
   });
 
-  it("doesn't count more than ten missing runs as dropped", async () => {
+  it.each([
+    ["all shared", () => ["src_1", "src_other"], 11],
+    ["one shared", (i: number) => (i === 0 ? ["src_1", "src_other"] : ["src_1"]), 1],
+  ])("doesn't count more than ten missing runs as dropped (%s)", async (_name, backers, preserved) => {
     const runs = Array.from({ length: 11 }, (_, i) =>
       mockEvent(`gone_${i}`, "kennel_1", `2026-11-${10 + i}`, { sourceUrl: page(100 + i), runNumber: 100 + i }));
     mockEventFindMany.mockResolvedValueOnce([...runs, run11] as never);
-    mockRawEventFindMany.mockResolvedValueOnce(runs.flatMap((run) => ["src_1", "src_other"].map((sourceId) => ({
+    mockRawEventFindMany.mockResolvedValueOnce(runs.flatMap((run, i) => backers(i).map((sourceId) => ({
       eventId: run.id, sourceId, source: { enabled: true, replacedById: null },
     }))) as never);
     const result = await reconcileStaleEvents("src_1", [listed11], 90, undefined, true);
-    expect(result.multiSourcePreserved).toBe(11);
+    expect(result.multiSourcePreserved).toBe(preserved);
     expect(result.droppedEventIds).toBeUndefined();
   });
 

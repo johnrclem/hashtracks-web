@@ -1322,7 +1322,9 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const listed = events.find((event) => event.date === next.date);
     const others = events.filter((event) => !isNext(event));
     const base = { date: next.date, kennelTags: [config.kennelTagRules.default], sourceUrl };
-    events.splice(0, events.length, overlayKnownFields(listed ?? base, next), ...others);
+    const merged = overlayKnownFields(listed ?? base, next);
+    if (next.hares === null) merged.hares = null;
+    events.splice(0, events.length, merged, ...others);
   }
 
   /** Process parsed CSV rows into events, returning results + parse errors.

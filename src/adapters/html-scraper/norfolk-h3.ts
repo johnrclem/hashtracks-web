@@ -111,7 +111,7 @@ export function joinFieldSegments(raw: string): string {
     .join(", ");
 }
 
-const LINE_END_POSTCODE_RE = /[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\W*$/i;
+const LINE_END_POSTCODE_RE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\W*$/i;
 
 /**
  * Split a venue capture after the line that ends in its postcode: what follows is a note, not the

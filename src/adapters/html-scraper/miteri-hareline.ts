@@ -96,7 +96,8 @@ export function parseMiteriRow(
   // is next year's (#1503), but a "28 December" panel still up on the 31st is not (#4357).
   const reference = opts.referenceDate ?? new Date();
   const halfYearAgo = new Date(reference.getTime() - 183 * MS_PER_DAY).toISOString().slice(0, 10);
-  const date = bumpYearIfBefore(parsed, opts.prevDate ?? halfYearAgo);
+  const statesYear = /\b20\d{2}\b/.test(dateToParse);
+  const date = bumpYearIfBefore(parsed, opts.prevDate ?? (statesYear ? undefined : halfYearAgo));
 
   const runClean = cleanCellText(row.runText);
   let runNumber = extractHashRunNumber(row.runText);

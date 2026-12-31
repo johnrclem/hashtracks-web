@@ -1121,6 +1121,11 @@ describe("GoogleSheetsAdapter.fetch — nextRunCell (#4362)", () => {
     ]);
   });
 
+  it("clears the hare when the block no longer names one", async () => {
+    const { events } = await fetchTabs(longRange("2863,1/1/27,Hopeless,,"), new Response(nextRunTab.replace("Hopeless", "TBA")));
+    expect(events).toMatchObject([{ date: "2027-01-01", hares: null }]);
+  });
+
   it("drops the long-range row of a run that moved a day, but not another run with its number", async () => {
     const { events } = await fetchTabs(longRange("2863,12/31/26,Hopeless,,", "2863,1/7/27,BA,,"), new Response(nextRunTab));
     expect(events.map((e) => [e.date, e.hares])).toEqual([["2027-01-01", "Hopeless"], ["2027-01-07", "BA"]]);
