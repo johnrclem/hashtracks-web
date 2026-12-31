@@ -8,7 +8,10 @@ import { safeRevalidateTag } from "@/lib/safe-revalidate";
 import { refreshJointRuns } from "@/pipeline/joint-runs";
 import { shouldScrape, staggerDelaySeconds } from "@/pipeline/schedule";
 
-/** The refresh takes about a second. Waiting longer, on a lock or a dead connection, would cost the hour's scrapes. */
+/**
+ * The refresh takes about a second. Waiting longer, on a lock or a dead connection, would cost the hour's
+ * scrapes. This stops the waiting, not the refresh, which may still write; the next hour's run evens that out.
+ */
 const JOINT_RUNS_TIMEOUT_MS = 20_000;
 
 /** Links runs two kennels listed separately. Rides on this hourly route, so neither a failure nor a hang may stop the scrapes. */

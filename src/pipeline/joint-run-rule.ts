@@ -57,7 +57,7 @@ const IDENTIFYING_WORD_RE = /^(?:\d{2,}|.{4,})$/;
 /** Each hare as a set of lower-case words, without notes in brackets. */
 function hareNames(haresText: string | null): Set<string>[] {
   return (haresText ?? "")
-    .replace(/\([^)]*\)/g, " ")
+    .replace(/\([^()]*\)/g, " ")
     .split(/[,;:&+/\n]| and | with /i)
     .filter((name) => !isPlaceholder(name))
     .map((name) => new Set(words(name)))
@@ -131,14 +131,24 @@ function areKennelsNearby(a: JointRunCandidate["kennel"], b: JointRunCandidate["
   return km === null ? a.region === b.region : km <= MAX_KENNEL_DISTANCE_KM;
 }
 
+/** Whether the hares and texts say it is one run. The further apart the pins, the more they have to say. */
+function textsSayOneRun(a: JointRunCandidate, b: JointRunCandidate, km: number | null): boolean {
+  const sharedHare = shareAHare(a, b);
+  if (km === null) {
+    if (sharedHare) return eitherNames(a, b, ["title", "haresText", "description"]);
+    return mentions(a, ["title"], b.kennel) && mentions(b, ["title"], a.kennel);
+  }
+  if (km > SAME_PLACE_KM) return sharedHare && eitherNames(a, b, ["title", "haresText"]);
+  return sharedHare || eitherNames(a, b, ["title"], true);
+}
+
 /**
  * Whether two kennels' events are one run that each listed on its own site
  * (#4235, #4316, #4365). They stay two events, with their own run numbers and
  * sources; each card links to the other.
  *
- * The further apart the pins, the more the texts have to say. A description
- * counts only when a pin is missing: kennels paste each other's posts (#2536 of
- * Houston carries the text of a run 17 km away).
+ * A description counts only when a pin is missing: kennels paste each other's
+ * posts (#2536 of Houston carries the text of a run 17 km away).
  */
 export function matchJointRun(a: JointRunCandidate, b: JointRunCandidate): JointRunMatch {
   if (a.date.getTime() !== b.date.getTime() || shareAKennel(a, b) || isOnePosting(a, b)) return null;
@@ -146,17 +156,9 @@ export function matchJointRun(a: JointRunCandidate, b: JointRunCandidate): Joint
   if (gap !== null && gap > MAX_START_GAP_MIN) return null;
 
   const km = distanceKm(a, b);
-  if (km === null) {
-    if (!areKennelsNearby(a.kennel, b.kennel)) return null;
-    const named = shareAHare(a, b)
-      ? eitherNames(a, b, ["title", "haresText", "description"])
-      : mentions(a, ["title"], b.kennel) && mentions(b, ["title"], a.kennel);
-    return named ? "linked" : null;
-  }
-  if (km > OTHER_PLACE_KM) return null;
-  if (km > SAME_PLACE_KM) {
-    return shareAHare(a, b) && eitherNames(a, b, ["title", "haresText"]) ? "linked" : null;
-  }
-  if (shareAHare(a, b) || eitherNames(a, b, ["title"], true)) return "linked";
-  return km <= POSSIBLE_KM && gap !== null && gap <= POSSIBLE_START_GAP_MIN ? "possible" : null;
+  const isWithinReach = km === null ? areKennelsNearby(a.kennel, b.kennel) : km <= OTHER_PLACE_KM;
+  if (!isWithinReach) return null;
+  if (textsSayOneRun(a, b, km)) return "linked";
+  const isSameSpot = km !== null && km <= POSSIBLE_KM;
+  return isSameSpot && gap !== null && gap <= POSSIBLE_START_GAP_MIN ? "possible" : null;
 }

@@ -17,7 +17,7 @@ const notJoint = new Set(process.argv.find((arg) => arg.startsWith("--not="))?.s
 const isRejected = ({ a, b }: JointPair) => notJoint.has(a.id) || notJoint.has(b.id);
 
 const describeRun = (e: JointRunCandidate) =>
-  [`${e.kennel.shortName}${e.runNumber ? ` #${e.runNumber}` : ""}`, e.startTime ?? "no time", e.title ?? "", e.haresText ?? "no hares", e.id].join(" | ");
+  [e.kennel.shortName + (e.runNumber ? ` #${e.runNumber}` : ""), e.startTime ?? "no time", e.title ?? "", e.haresText ?? "no hares", e.id].join(" | ");
 
 /** The same number on two pages can be a copy of the other kennel's post. */
 const isMaybeCopy = ({ a, b }: JointPair) => a.runNumber !== null && a.runNumber === b.runNumber;
