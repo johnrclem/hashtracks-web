@@ -77,7 +77,7 @@ export function parseMiteriRow(
   // A start of its own shares the date cell: "5 Jan" / "3pm" (#4357).
   const dateCell = cleanCellText(row.dateText);
   const clock = findClockTime(dateCell ?? "");
-  const dateClean = clock ? dateCell?.slice(0, clock.start).replace(/[\s,]+$/, "") : dateCell;
+  const dateClean = clock ? dateCell?.slice(0, clock.start).trim().replace(/,$/, "") : dateCell;
   if (!dateClean) return null;
 
   // Collapse multi-day ranges ("22-24 May", "22 – 24 May") to the start date.
