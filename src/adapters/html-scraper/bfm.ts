@@ -40,8 +40,8 @@ function extractBfmField(bodyText: string, labelPattern: RegExp): string | null 
 }
 
 /** The hash cash in a "Bring:" list, as written: "Hash cash $10", "$10 hash cash", "Hash cash $5 or $10". */
-const HASH_CASH_THEN_PRICE_RE = /\bhash cash:?[ \t]+(\$\d+(?:\.\d{2})?(?:[ \t]?(?:[-–]|or|to)[ \t]?\$?\d+)?)/i;
-const PRICE_THEN_HASH_CASH_RE = /(\$\d+(?:\.\d{2})?(?:[ \t]?(?:[-–]|or|to)[ \t]?\$?\d+)?)[ \t]+hash cash\b/i;
+const HASH_CASH_THEN_PRICE_RE = /\bhash cash:?[ \t]+(\$\d+(?:\.\d+)?(?:(?:[ \t]?[-–][ \t]?\$?|[ \t](?:or|to)[ \t]\$)\d+(?:\.\d+)?)?)/i;
+const PRICE_THEN_HASH_CASH_RE = /(\$\d+(?:\.\d+)?(?:(?:[ \t]?[-–][ \t]?\$?|[ \t](?:or|to)[ \t]\$)\d+(?:\.\d+)?)?)[ \t]+hash cash\b/i;
 
 function readBringHashCash(bringText: string | null): string | undefined {
   if (!bringText) return undefined;
