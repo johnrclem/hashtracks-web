@@ -2,10 +2,11 @@ import { findClockTime } from "../clock-time";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle, MS_PER_DAY } from "../utils";
+import { googleMapsSearchUrl, validateSourceConfig, overlayKnownFields, stripPlaceholder, parse12HourTime, buildRunHareTitle, MS_PER_DAY } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
+import { parseNextRunCell } from "./next-run-cell";
 
 /**
  * Titles starting with these verbs are instructions/notes, not event names.
@@ -236,6 +237,12 @@ export interface GoogleSheetsConfig {
    * repeat is read as that run's number again.
    */
   dropRepeatedRunNumbers?: boolean;
+  /**
+   * #4362 RS2H3: the first tab's "Next run" block holds the coming run, which the tab in `gid`
+   * no longer lists. It replaces that tab's row for the same day or the same run. A block that can't be read is
+   * an error, so reconcile doesn't cancel the coming run.
+   */
+  nextRunCell?: boolean;
 }
 
 /** Month abbreviation → 1-based month number lookup. */
@@ -1271,6 +1278,17 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       }
     }
 
+    if (config.nextRunCell) {
+      const url = `https://docs.google.com/spreadsheets/d/${config.sheetId}/export?format=csv`;
+      try {
+        await this.addNextRun(url, config, source.url, minISO, maxISO, events);
+      } catch (err) {
+        const message = `"Next run" block: ${err instanceof Error ? err.message : String(err)}`;
+        errors.push(message);
+        errorDetails.fetch = [...(errorDetails.fetch ?? []), { url, message }];
+      }
+    }
+
     applyRollout(config, events, moons, tabOf, Boolean(errorDetails.fetch?.length));
     if (config.dropRepeatedRunNumbers) dropRepeatedRunNumbers(events);
 
@@ -1287,6 +1305,26 @@ export class GoogleSheetsAdapter implements SourceAdapter {
       },
       sampleRows,
     };
+  }
+
+  /** Put the first tab's "Next run" in `events`, in place of the row for that day or that run (`nextRunCell`). */
+  private async addNextRun(
+    url: string, config: GoogleSheetsConfig, sourceUrl: string, minISO: string, maxISO: string, events: RawEventData[],
+  ): Promise<void> {
+    const res = await safeFetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const next = parseNextRunCell(parseCSV(await res.text()));
+    if (!next) throw new Error("no run found");
+    if (next.date < minISO || next.date > maxISO) return;
+    // The sheet can give two runs one number (2863 on 1 and 7 January), so the hare has to agree too.
+    const isNext = (event: RawEventData) => event.date === next.date
+      || (event.runNumber === next.runNumber && !!next.hares && event.hares === next.hares);
+    const listed = events.find((event) => event.date === next.date);
+    const others = events.filter((event) => !isNext(event));
+    const base = { date: next.date, kennelTags: [config.kennelTagRules.default], sourceUrl };
+    const merged = overlayKnownFields(listed ?? base, next);
+    if (next.hares === null) merged.hares = null;
+    events.splice(0, events.length, merged, ...others);
   }
 
   /** Process parsed CSV rows into events, returning results + parse errors.
