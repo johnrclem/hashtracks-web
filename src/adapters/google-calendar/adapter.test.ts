@@ -8357,6 +8357,8 @@ describe("GoogleCalendarAdapter — Memphis's calendar names hares in a sentence
     ["at 6pm. Hared by Cl*terature & This Little Piggy!\n\n📍 On-Start: 51 N Cooper St.", "Cl*terature & This Little Piggy"],
     ["Join MH3 for a trail hared by Knock First and Skip-a-Dee-Hoo-Ha, on Saturday, April 11th!", "Knock First and Skip-a-Dee-Hoo-Ha"],
     ["a trail hared by DNF, Strap Off & Ballseye, on Saturday, Feb. 28th!", "DNF, Strap Off & Ballseye"],
+    ["a trail hared by Dr. Strange Glove & Taint, on Saturday, Feb. 28th!", "Dr. Strange Glove & Taint"],
+    ["Hared by Young Buck at 6pm on Saturday!", "Young Buck"],
   ])("reads %j", (description, expected) => {
     expect(hares(description)).toBe(expected);
   });
@@ -8364,6 +8366,7 @@ describe("GoogleCalendarAdapter — Memphis's calendar names hares in a sentence
   it("names nobody when the sentence doesn't", () => {
     expect(hares("Join us for our monthly Harriette Happy Hour at Cameo on Thursday, Nov. 5, at 6pm.")).toBeUndefined();
     expect(hares("This trail will be hared by one of our finest!")).toBeUndefined();
+    expect(hares("Hared by YOU! Message us to volunteer.")).toBeUndefined();
   });
 
   it("keeps a labelled hare ahead of the sentence", () => {

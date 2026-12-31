@@ -7,7 +7,7 @@ SET LOCAL lock_timeout = '5s';
 
 UPDATE "Source"
 SET config = COALESCE(config, '{}'::jsonb) || jsonb_build_object('proseHarePatterns', jsonb_build_array(
-      $re$\b[Hh]ared by ([A-Z][^.!?\n]{1,100}?)(?=,? on (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|[.!?\n]|$)$re$
+      $re$\b[Hh]ared by (?=[A-Z])(?!(?:You|YOU|TB[AD])\b)((?:(?:Dr|Mrs?|Ms)\.|[^.!?\n]){2,100}?)(?=,? (?:on (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|at \d)|[.!?\n]|$)$re$
     )),
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE type = 'GOOGLE_CALENDAR'::"SourceType"
