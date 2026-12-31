@@ -2,6 +2,7 @@ import * as _cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails } from "../types";
 import { hasAnyErrors } from "../types";
+import { isTrailTypeOnly } from "../trail-metrics";
 import { applyDateWindow, chronoParseDate, isPlaceholder, fetchBrowserRenderedPage, stripPlaceholder } from "../utils";
 
 const KENNEL_TAG = "lh4-hk";
@@ -31,7 +32,10 @@ export function parseLadiesH4Row(
   const hares = haresCell?.trim();
   const validHares = hares && !isPlaceholder(hares) ? hares : undefined;
 
-  const location = locationCell?.trim() || undefined;
+  const place = locationCell?.trim() || undefined;
+  // #3323: "A~B" in the LOCATION cell is the trail type; null clears a place stored from it.
+  const trailType = place && isTrailTypeOnly(place) ? place : undefined;
+  const location = trailType ? null : place;
   // The ON ON column is the on-after venue. When the column is there but says nothing usable
   // ("TBC", blank), emit null; only a row without the column leaves it undefined (#2711).
   const onAfter = onOnCell === undefined ? undefined : (stripPlaceholder(onOnCell) ?? null);
@@ -43,6 +47,7 @@ export function parseLadiesH4Row(
     title: runNumber ? `Ladies H4 Run #${runNumber}` : "Ladies H4 Run",
     hares: validHares,
     location,
+    ...(trailType && { trailType }),
     startTime: DEFAULT_START_TIME,
     onAfter,
     sourceUrl,

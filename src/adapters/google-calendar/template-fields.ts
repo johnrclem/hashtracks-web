@@ -20,7 +20,7 @@
  * shows there in full.
  */
 import { namedOnAfterVenue } from "../on-after-text";
-import { parseShiggy } from "../trail-metrics";
+import { parseShiggy, readTrailLengths } from "../trail-metrics";
 import { normalizeDescriptionKey, stripPlaceholder } from "../utils";
 
 export interface TemplateFields {
@@ -327,7 +327,7 @@ export function extractTemplateFields(description: string): TemplateFields {
   if (trailType !== undefined) fields.trailType = trailType;
 
   const length = lines.get("length");
-  if (length) Object.assign(fields, lengthFields(length[0]));
+  Object.assign(fields, length ? lengthFields(length[0]) : readTrailLengths(description));
 
   // "Shiggy: 0.69" is off the 1–5 scale and "?" is no level: both clear the field.
   const shiggy = lines.get("shiggy");
@@ -347,4 +347,17 @@ export function extractTemplateFields(description: string): TemplateFields {
   const onAfter = lines.get("onAfter");
   if (onAfter) fields.onAfter = namedVenue(onAfter);
   return fields;
+}
+
+const HASH_CASH_HEADING_RE = /^#{1,6} [^A-Za-z]*hash cash\W*$/i;
+const LEADING_PRICE_RE = /^[£$€](?:\d{1,3}\.\d{2}|\d{1,3})(?![\d.])/;
+
+/**
+ * The price that opens a headed section: "### 💰 HASH CASH" / "**£5 per hasher**, covering:" (BBCH3, #3807).
+ * A section that opens with anything else ("Two beers, £5 for more") gives nothing.
+ */
+export function headedHashCash(description: string): string | undefined {
+  const lines = description.split("\n").map((line) => line.replaceAll("**", "").trim()).filter(Boolean);
+  const heading = lines.findIndex((line) => HASH_CASH_HEADING_RE.test(line));
+  return heading < 0 ? undefined : LEADING_PRICE_RE.exec(lines.at(heading + 1) ?? "")?.[0];
 }

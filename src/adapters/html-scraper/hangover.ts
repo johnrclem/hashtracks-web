@@ -126,6 +126,8 @@ export function parseHangoverDate(text: string): string | null {
 }
 
 const parseTime = parse12HourTime;
+const PACK_AWAY_TIME_RE = /Pack Away ?(?:at|[:–—-]) ?(\d{1,2}:\d{2} ?(?:am|pm))/i;
+const HARES_AWAY_TIME_RE = /Hares? Away ?(?:at|[:–—-]) ?(\d{1,2}:\d{2} ?(?:am|pm))/i;
 
 /**
  * Extract the trail section from a Hangover H4 post's HTML body.
@@ -269,7 +271,8 @@ export function parseHangoverBody(text: string): {
   const hareMatch = normalized.match(/(?:^|\n)\s*Hare(?:\(s\)|s)?\s*:\s*(.+?)(?=\n|$)/im);
   const locationMatch = normalized.match(/(?:^|\n)\s*(?:Trail Start|Start|Location|Where)\s*:\s*(.+?)(?=\n|$)/im);
   const cashMatch = normalized.match(/(?:^|\n)\s*Hash Cash\s*:\s*(.+?)(?=\n|$)/im);
-  const timeMatch = normalized.match(/(?:Pack Away|Hares? Away)\s*(?:at|:)\s*(\d{1,2}:\d{2}\s*(?:am|pm))/im);
+  // "Pack away – 7:15pm" (#4027). The pack's time is the start; the hares leave before it.
+  const timeMatch = PACK_AWAY_TIME_RE.exec(normalized) ?? HARES_AWAY_TIME_RE.exec(normalized);
   const startTime = timeMatch ? parseTime(timeMatch[1]) : undefined;
   const trailTypeMatch = normalized.match(/(?:^|\n)\s*Trail Type\s*:\s*(.+?)(?=\n|$)/im);
   const onAfterMatch = normalized.match(/(?:^|\n)\s*(?:On[- ]?After|On On|On On Brunch)\s*:\s*(.+?)(?=\n|$)/im);

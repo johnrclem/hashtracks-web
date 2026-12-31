@@ -195,7 +195,11 @@ interface DraftEntry {
   needsSpecialEvents?: boolean;
 }
 
-/** Read every <p> element in document order, returning its trimmed text
+/** Fields the page sometimes sets in one paragraph, a `<br>` apart: "Hare: Tailring" / "Date / Time: Thursday …" (#4040). */
+const FIELD_LINE_RE = /^(?:Hares?|Date \/ Time|Start Location|Cost|RSVP)\s*:/i;
+const DATE_LABEL_RE = /^Date \/ Time\s*:\s*/i;
+
+/** Read every <p> element in document order (split where a line opens a field), returning its trimmed text
  * with NBSP/named entities decoded and whitespace collapsed. Defensive
  * against Google Sites rotating its `zfr3Q`-style class names — we key on
  * content shape, not class. */
@@ -203,9 +207,19 @@ function collectParagraphs(html: string): string[] {
   const $ = cheerio.load(html);
   $("script, style").remove();
   const out: string[] = [];
+  $("br").replaceWith("\n");
   $("p").each((_i, el) => {
-    const text = decodeEntities($(el).text()).replaceAll(/\s+/g, " ").trim();
-    if (text) out.push(text);
+    let current = "";
+    for (const line of decodeEntities($(el).text()).split("\n")) {
+      const text = line.replaceAll(/\s+/g, " ").trim();
+      // A line that opens a field stands alone; any other carries on from the one before.
+      if (current && FIELD_LINE_RE.test(text)) {
+        out.push(current);
+        current = "";
+      }
+      current = `${current} ${text}`.trim();
+    }
+    if (current) out.push(current);
   });
   return out;
 }
@@ -312,8 +326,9 @@ function finalizeEntry(
  * setting the matching field. Extracted to keep `parseHogtownEvents`
  * under the cognitive-complexity bound (Sonar S3776). */
 function applyParagraphToDraft(draft: DraftEntry, p: string): void {
-  if (WEEKDAY_PREFIXES.some((w) => p.startsWith(w))) {
-    draft.dateLine = p;
+  const dateLine = p.replace(DATE_LABEL_RE, "");
+  if (WEEKDAY_PREFIXES.some((w) => dateLine.startsWith(w))) {
+    draft.dateLine = dateLine;
     return;
   }
   const hares = tryExtractLabel(p, "Hares:", "Hare:");

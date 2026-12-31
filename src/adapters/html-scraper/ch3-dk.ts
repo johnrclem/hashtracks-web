@@ -22,6 +22,7 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult } from "../types";
+import { onAfterFromPatterns } from "../on-after-text";
 import { fetchHTMLPage, decodeEntities, stripHtmlTags, stripPlaceholder, filterEventsByWindow } from "../utils";
 
 const KENNEL_TAG = "ch3-dk";
@@ -37,6 +38,8 @@ const RE_XMP = /<xmp>[^<]*<\/xmp>/gi;
 const RE_LABEL = /^(Time|Hares?|Location):\s*(.*)$/i;
 const RE_EMPTY_PARENS = /^\(\s*\)$/;
 const RE_LEADING_TIME = /^(\d{1,2})[:.]?(\d{2})(?!\d)/;
+/** "On In at Hviids Vinstue, Kongens Nytorv 19." in the note (#4008). */
+const ON_AFTER_PATTERNS = [/^On[- ]In at ([^\n]+?)\.?$/im];
 const RE_EXTRA_PLACEHOLDER = /^(?:live hare|x+)$/i;
 
 /**
@@ -96,6 +99,8 @@ function parseCh3Entry(heading: string, body: string, sourceUrl: string): RawEve
     fields.set(key, value);
   }
 
+  const description = notes.length ? notes.join("\n") : undefined;
+  const onAfter = description && onAfterFromPatterns(description, ON_AFTER_PATTERNS);
   return {
     date,
     kennelTags: [KENNEL_TAG],
@@ -104,7 +109,8 @@ function parseCh3Entry(heading: string, body: string, sourceUrl: string): RawEve
     startTime: parseCh3Time(fields.get("time")),
     hares: cleanValue(fields.get("hare")),
     location: cleanValue(fields.get("location")),
-    description: notes.length ? notes.join("\n") : undefined,
+    description,
+    ...(onAfter && { onAfter }),
     sourceUrl,
   };
 }

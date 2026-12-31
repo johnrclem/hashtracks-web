@@ -884,3 +884,14 @@ describe("paragraphs with no whitespace between them (#4026)", () => {
     expect(parseHangoverBody("Hares: Alice\nand Bob\nLocation: The Pub").hares).toBe("Alice and Bob");
   });
 });
+
+describe("start time (#4027)", () => {
+  it.each([
+    ["Pack away – 7:15pm", "19:15"],
+    ["Hares away - 7:00pm\nPack away - 7:15pm", "19:15"],
+    ["Hares Away at 10:00am", "10:00"],
+    ["Pack Away: 10:15am", "10:15"],
+  ])("%j starts at %s", (text, startTime) => {
+    expect(parseHangoverBody(text).startTime).toBe(startTime);
+  });
+});

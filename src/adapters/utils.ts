@@ -1034,6 +1034,16 @@ export function isPlaceholder(value: string): boolean {
   return isPlaceholderText(value.trim());
 }
 
+/** Two-letter USPS codes of the states, DC and the territories. */
+export const US_STATE_CODES = new Set([
+  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+  "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+  "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+  "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+  "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+  "DC", "PR", "VI", "GU", "AS", "MP",
+]);
+
 // "TBC (The Brewing Company)" can be a name, so only TBD and TBA may be followed by more text.
 const TBD_VENUE_RE = /^tb[adc]\.? ?$|^tb[ad]\.? ?[@(]/i;
 const VENUE_LABEL_RE = /^(?:location|venue|details) ?:? ?/i;

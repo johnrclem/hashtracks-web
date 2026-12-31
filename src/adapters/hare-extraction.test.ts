@@ -702,3 +702,7 @@ it("doesn't take a sentence about nobody for a hare", () => {
   expect(extractHares("Hares Nobody knows who will set the trail")).toBeUndefined();
   expect(extractHares("Hares Alice and Bob will have the trail")).toBe("Alice and Bob");
 });
+
+it("cuts a call for help after the names (#4004)", () => {
+  expect(cleanAndFilterHares("¿COMING OR GOING? — WE NEED YOU! 🚨")).toBe("¿COMING OR GOING?");
+});

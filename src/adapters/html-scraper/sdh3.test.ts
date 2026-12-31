@@ -672,6 +672,16 @@ describe("SDH3Adapter", () => {
     await expect(adapter.fetch(source)).rejects.toThrow("source.config is null");
   });
 
+  it("reads each trail's length from the notes (#4197)", async () => {
+    const html = HARELINE_HTML.replace("Bring a headlamp", "Turkey Trail: 4 miles Eagle Trail: 5 miles");
+    expect(html).not.toBe(HARELINE_HTML);
+    mockFetchResponse(html);
+    const { events } = await adapter.fetch(makeSource(), { days: 36500 });
+    expect(events.filter((e) => e.trailLengthText)).toEqual([
+      expect.objectContaining({ trailLengthText: "Turkey 4 miles / Eagle 5 miles", trailLengthMinMiles: 4, trailLengthMaxMiles: 5 }),
+    ]);
+  });
+
   it("fetches and parses hareline events", async () => {
     mockFetchResponse(HARELINE_HTML);
 

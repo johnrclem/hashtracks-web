@@ -924,6 +924,15 @@ export function extractTitleFromDescription(description: string): string | undef
   return undefined;
 }
 
+/** "July 11th @ 8amWhere: 100 River RdHash cash: $10It's a float" (#4212): labels pasted without their line breaks. */
+const GLUED_LABEL_RE = /([a-z0-9])(Where|When|Hash [Cc]ash):/g;
+const GLUED_PRICE_RE = /(\$\d{1,3})(?=[A-Z][a-z])/g;
+
+/** The description with each glued label on a line of its own, for the readers of time, place and cost. */
+function unglueLabels(description: string): string {
+  return description.replaceAll(GLUED_LABEL_RE, "$1\n$2:").replaceAll(GLUED_PRICE_RE, "$1\n");
+}
+
 /**
  * Extract a location from the event description when `item.location` is missing.
  * Looks for common label patterns (WHERE:, Location:, Address:, Meet at:, etc.)
@@ -2105,7 +2114,7 @@ export function buildRawEventFromGCalItem(
   // link (the #3157 block below reuses it).
   const describedVenue = rawDescription && (!location || URL_PREFIX_RE.test(location))
     ? firstCapture(rawDescription, compiledLocationPatterns)
-      ?? extractLocationFromDescription(rawDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
+      ?? extractLocationFromDescription(unglueLabels(rawDescription), { venueBelowBlankLines: coordOnlyDisplay !== undefined })
     : undefined;
   const describedUndecided = Boolean(describedVenue && isVenueUndecided(describedVenue));
   const descriptionLocation = describedUndecided ? undefined : describedVenue;
@@ -2493,7 +2502,8 @@ export function buildRawEventFromGCalItem(
     // Guard: require the prefix to match either the resolved kennelTag or one
     // of the configured kennelPatterns — otherwise legit titles like
     // "Picnic 2026" get rewritten to "{defaultTitle} #2026".
-    const bareKennelRunMatch = /^([A-Za-z][A-Za-z0-9-]{0,19})\s*#?\s*(\d+)$/.exec(title);
+    // The number stands apart from the code: "HSWTFH3" has no run #3 (#4152).
+    const bareKennelRunMatch = /^([A-Za-z][A-Za-z0-9-]{0,19})(?:\s*#\s*|\s+)(\d+)$/.exec(title);
     const prefix = bareKennelRunMatch?.[1];
     const prefixMatchesKennel = !!prefix && (
       titleMatchesKennelTag(prefix, kennelTag)
@@ -2539,20 +2549,20 @@ export function buildRawEventFromGCalItem(
     resolvedStartTime = extractTimeFromTitle(summary);
   }
   if (!resolvedStartTime && rawDescription) {
-    resolvedStartTime = extractTimeFromDescription(rawDescription, sourceConfig?.goTimeWins);
+    resolvedStartTime = extractTimeFromDescription(unglueLabels(rawDescription), sourceConfig?.goTimeWins);
   }
   if (!resolvedStartTime && sourceConfig?.defaultStartTime && VALID_HHMM_RE.test(sourceConfig.defaultStartTime)) {
     resolvedStartTime = sourceConfig.defaultStartTime;
   }
   if (!resolvedStartTime && rawDescription) {
-    resolvedStartTime = extractLooseTimeFromDescription(rawDescription);
+    resolvedStartTime = extractLooseTimeFromDescription(unglueLabels(rawDescription));
   }
 
   // Any URL as location (Maps or otherwise) gets routed to locationUrl for geocoding,
   // not stored as display location. resolveCoords handles URL → address resolution.
   const locationIsUrl = location && URL_PREFIX_RE.test(location);
   const cost = rawDescription
-    ? extractCostFromDescription(rawDescription) ?? costFromPatterns(rawDescription, compiledCostPatterns)
+    ? extractCostFromDescription(unglueLabels(rawDescription)) ?? costFromPatterns(rawDescription, compiledCostPatterns)
     : undefined;
   const onAfter = rawDescription ? onAfterFromPatterns(rawDescription, compiledOnAfterPatterns) : undefined;
   const proseKennels = Array.isArray(sourceConfig?.readTrailProse) ? sourceConfig.readTrailProse : [];

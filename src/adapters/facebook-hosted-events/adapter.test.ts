@@ -498,6 +498,38 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
     expect(plain).not.toHaveProperty("trailType");
   });
 
+  describe("the post and the source's settings", () => {
+    const post = String.raw`$5 hash cash\nLaunchpad: 📍 3 Sons Brewing Co\n236 N Federal Hwy #104, Dania Beach, FL 33004`;
+    const run = async (place: string | null, extra: object = {}) => {
+      mockedFetch
+        .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML.replaceAll('"Big Air Myrtle Beach"', JSON.stringify(place))))
+        .mockResolvedValueOnce(htmlResponse(DETAIL_FIXTURE_HTML.replace(/("event_description":\{[^}]*?"text":")(?:[^"\\]|\\.)*"/, `$1${post}"`)));
+      const source = makeSource({ kennelTag: "gsh3", pageHandle: "GrandStrandHashing", timezone: "America/New_York", upcomingOnly: true, ...extra });
+      return (await new FacebookHostedEventsAdapter().fetch(source, { days: 365 })).events[0];
+    };
+
+    it("takes the post's venue when the page has no place (#4013)", async () => {
+      expect(await run(null)).toMatchObject({
+        // With no pin on the page, the street goes along for the geocoder (#2756).
+        location: "3 Sons Brewing Co, 236 N Federal Hwy #104, Dania Beach, FL 33004",
+        locationStreet: "236 N Federal Hwy #104, Dania Beach, FL 33004",
+      });
+    });
+
+    it("drops a place the source lists as none, with its pin (#4356)", async () => {
+      const setting = { locationOmitIfMatches: [String.raw`\bThere and Every ?Where\b`] };
+      const event = await run("Here, There and Every Where, Hollywood, FL", setting);
+      expect(event.latitude).toBeUndefined();
+      expect(event.location).toMatch(/^3 Sons Brewing Co,/);
+      expect((await run("Eppleman Park", setting)).location).toMatch(/^Eppleman Park/);
+    });
+
+    it("reads a price in prose only for a source with patterns (#3941)", async () => {
+      expect(await run("Eppleman Park", { costPatterns: [String.raw`(\$\d{1,3}) hash cash\b`] })).toMatchObject({ cost: "$5" });
+      expect((await run("Eppleman Park")).cost).toBeUndefined();
+    });
+  });
+
   it.each([
     ["names the venue when the page's place is only its street", "1912 E Whipp Rd, Dayton, OH 45440-2921, United States", "Phone Booth Lounge"],
     ["keeps a place at another house number", "44 Main St, Dayton, OH 45402, United States", "44 Main St, Dayton, OH 45402, United States"],

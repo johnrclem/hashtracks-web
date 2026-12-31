@@ -148,7 +148,7 @@ describe("parseHkh3Homepage — prose containing a label word (#2584)", () => {
     const html = FIXTURE.replace("Hollywood Park Road", venue).replace("Run Number 2969", "Run Number 2979");
     const ev = parseHkh3Homepage(html, "https://hkhash.com/", new Date(Date.UTC(2026, 6, 1)));
     expect(ev?.location).toBe(venue);
-    expect(ev?.description).toBe("Run #2979 — Format: A to A. Bag drop 5:30pm for Walkers");
+    expect(ev?.description).toBe("Run #2979 — Format: A to A. Bag drop 5:30pm for Walkers — BRING HEAD TORCH");
   });
 });
 
@@ -237,5 +237,18 @@ describe("runNumberAnchor stale-homepage guard (G7)", () => {
   it("keeps the old behavior when no anchor is configured", async () => {
     const r = await fetchWith("2026-11-03T04:00:00Z", null);
     expect(r.events).toHaveLength(1);
+  });
+});
+
+describe("ONONON, notes and trail type (#3985)", () => {
+  const parse = (onOnOn: string) =>
+    parseHkh3Homepage(FIXTURE.replace("<b>ONONON</b>: Yes", `<b>ONONON</b>: ${onOnOn}`), "https://hkhash.com/", new Date(Date.UTC(2026, 4, 1)));
+
+  it("reads the on-after venue", () => {
+    expect(parse("Local Tucker")?.onAfter).toBe("Local Tucker");
+  });
+
+  it("clears it when the line only says there is one", () => {
+    expect(parse("Yes")?.onAfter).toBeNull();
   });
 });

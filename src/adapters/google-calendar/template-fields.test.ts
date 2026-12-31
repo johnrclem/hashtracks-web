@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { normalizeGCalDescription } from "./adapter";
-import { dogFriendlyFrom, extractTemplateFields, leadingMiles } from "./template-fields";
+import { dogFriendlyFrom, extractTemplateFields, headedHashCash, leadingMiles } from "./template-fields";
 
 /** ABQ H3's own event bodies, as the Calendar API returns them (`<strong>` labels). */
 const DOGGY_STYLE_HTML =
@@ -392,4 +392,9 @@ describe("extractTemplateFields: Charlotte H3 (#3276) and jHavelina H3 (#4220)",
   ])("reads %j as %j", (line, expected) => {
     expect(readLine(line)).toEqual({ prelube: expected });
   });
+});
+
+it("reads the price under a HASH CASH heading (#3807)", () => {
+  expect(headedHashCash("### 💰 HASH CASH\n£5 per hasher")).toBe("£5");
+  expect(headedHashCash("Bring hash cash")).toBeUndefined();
 });

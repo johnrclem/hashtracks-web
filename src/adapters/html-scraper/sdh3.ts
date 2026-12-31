@@ -26,6 +26,7 @@ import type {
 } from "../types";
 import { flagCalledOff, isCancellationNotice, toCancelledRun } from "../cancelled-run";
 import { safeFetch } from "../safe-fetch";
+import { readTrailLengths } from "../trail-metrics";
 import {
   type FetchHTMLResult,
   chronoParseDate,
@@ -816,7 +817,9 @@ export class SDH3Adapter implements SourceAdapter {
     const allEvents = [...harelineEvents, ...dedupedHistory];
 
     // ── Step 4: Filter by date window ──
-    const filteredEvents = allEvents.filter(isInWindow).map(flagCalledOff);
+    const filteredEvents = allEvents.filter(isInWindow).map(flagCalledOff)
+      // #4197: "Turkey Trail: 4 miles Eagle Trail: 5 miles" in the notes.
+      .map((e) => ({ ...e, ...readTrailLengths(e.description ?? "") }));
     const cancelledRuns: CancelledRun[] = cancelled
       .filter(isInWindow)
       .map((run) => toCancelledRun(run, { ownPage: true }));

@@ -189,6 +189,10 @@ export interface FacebookHostedEventsConfig {
    */
   onAfterPatterns?: string[];
   trailTypePatterns?: string[];
+  /** Regexes (as `onAfterPatterns`) for a price outside a "Hash cash:" line (#3941 Grand Strand: "$5 hash cash"). */
+  costPatterns?: string[];
+  /** Regexes (case-insensitive) for a place that isn't one (#4356 Hollyweird: "Here, There and Every Where"). */
+  locationOmitIfMatches?: string[];
 }
 
 /**
@@ -302,7 +306,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // `usedProxy` already implies `forceProxy` (the forceProxy branch of
     // fetchFbListing returns usedProxy:true), so it's the single source of
     // truth for "did this scrape need the proxy?".
-    const enriched = await enrichWithDetails(windowed.events, { useProxy: usedProxy });
+    const enriched = await enrichWithDetails(omitPlaces(windowed.events, config.locationOmitIfMatches), { useProxy: usedProxy });
     enriched.events = readPostPatterns(enriched.events, config);
 
     // Past-events backfill (#1940). Best-effort and isolated: a past-tab
@@ -326,7 +330,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
 
     // Merge upcoming + past, deduping by FB event id so an event appearing on
     // both tabs (e.g. "today") keeps its enriched upcoming copy.
-    const combinedEvents = dedupeByEventId([...enriched.events, ...past.events]);
+    const combinedEvents = dedupeByEventId([...enriched.events, ...omitPlaces(past.events, config.locationOmitIfMatches)]);
     if (config.titleRunNumberPatterns?.length) clearRepeatedRunNumbers(combinedEvents);
 
     return {
@@ -497,7 +501,9 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
   const placeNumber = houseNumber(event.location ?? "");
   const namesPlace = !!extra.venueName && !!placeNumber && US_ZIP_AT_END_RE.test(extra.locationStreet ?? "")
     && placeNumber === houseNumber(extra.locationStreet ?? "");
-  const placed = namesPlace ? { ...event, location: extra.venueName } : event;
+  // #4013: a page with no place of its own. Without this the event keeps the venue of an earlier post.
+  const fillsPlace = !event.location && !!extra.venueName && US_ZIP_AT_END_RE.test(extra.locationStreet ?? "");
+  const placed = namesPlace || fillsPlace ? { ...event, location: extra.venueName } : event;
   const folded = venueWithStreetForGeocode(placed, extra.locationStreet);
   return {
     ...placed,
@@ -527,15 +533,30 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
 }
 
 /** Read `onAfterPatterns` / `trailTypePatterns` from each post; without them the events are unchanged. */
+/** Drop a place the source lists as none, with its pin. Null clears one stored before. */
+function omitPlaces(events: RawEventData[], patterns: string[] | undefined): RawEventData[] {
+  const omit = compilePatterns(patterns ?? [], "i");
+  if (omit.length === 0) return events;
+  return events.map((event) => {
+    const { location } = event;
+    if (!location || !omit.some((re) => re.test(location))) return event;
+    return { ...event, location: null, latitude: undefined, longitude: undefined };
+  });
+}
+
 function readPostPatterns(events: RawEventData[], config: FacebookHostedEventsConfig): RawEventData[] {
   const onAfterPatterns = compilePatterns(config.onAfterPatterns ?? []);
   const trailTypePatterns = compilePatterns(config.trailTypePatterns ?? []);
-  if (onAfterPatterns.length + trailTypePatterns.length === 0) return events;
+  const costPatterns = compilePatterns(config.costPatterns ?? []);
+  if (onAfterPatterns.length + trailTypePatterns.length + costPatterns.length === 0) return events;
   return events.map((event) => {
     if (!event.description) return event;
-    const onAfter = onAfterFromPatterns(event.description, onAfterPatterns);
+    const { description } = event;
+    const onAfter = onAfterFromPatterns(description, onAfterPatterns);
+    const cost = event.cost ?? costPatterns.map((re) => re.exec(description)?.[1]).find(Boolean);
     return {
       ...event,
+      ...(cost && { cost }),
       ...trailTypeFrom(event.description, trailTypePatterns),
       ...(onAfter === undefined ? {} : { onAfter }),
     };
