@@ -39,13 +39,13 @@ function extractBfmField(bodyText: string, labelPattern: RegExp): string | null 
   return value || null;
 }
 
-/** The hash cash in a "Bring:" list: "Hash cash $10" or "$10 hash cash". "$5-10" and "$5 or $10" name no single price. */
-const BRING_HASH_CASH_RE = /\bhash cash:?[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?!\d|\.\d|[ \t]?[-–]|[ \t](?:or|to)[ \t]\$?\d)/i;
-const BRING_CASH_FIRST_RE = /(?<![-–][ \t]?|\b(?:or|to)[ \t])(\$\d{1,3}(?:\.\d{2})?)[ \t]+hash cash\b/i;
+/** The hash cash in a "Bring:" list, as written: "Hash cash $10", "$10 hash cash", "Hash cash $5 or $10". */
+const HASH_CASH_THEN_PRICE_RE = /\bhash cash:?[ \t]+(\$\d+(?:\.\d{2})?(?:[ \t]?(?:[-–]|or|to)[ \t]?\$?\d+)?)/i;
+const PRICE_THEN_HASH_CASH_RE = /(\$\d+(?:\.\d{2})?(?:[ \t]?(?:[-–]|or|to)[ \t]?\$?\d+)?)[ \t]+hash cash\b/i;
 
 function readBringHashCash(bringText: string | null): string | undefined {
   if (!bringText) return undefined;
-  return (BRING_HASH_CASH_RE.exec(bringText) ?? BRING_CASH_FIRST_RE.exec(bringText))?.[1];
+  return (HASH_CASH_THEN_PRICE_RE.exec(bringText) ?? PRICE_THEN_HASH_CASH_RE.exec(bringText))?.[1];
 }
 
 /**
