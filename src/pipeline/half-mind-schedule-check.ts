@@ -384,8 +384,8 @@ function renderIssueBody(findings: HalfMindFinding[], result: HalfMindCheckResul
 }
 
 /**
- * File one issue (`half-mind-check`, `lane:defect`) with the findings no closed issue listed already,
- * unless one is open. A GitHub failure throws, so the run counts as failed: the next one is a month away.
+ * File one issue (`half-mind-check`, `lane:decision`) with the findings no closed issue listed already,
+ * unless one is open. Not `lane:defect`: the audit fixer works those alone, and each line here needs a look first. A GitHub failure throws, so the run counts as failed: the next one is a month away.
  */
 export async function fileHalfMindCheckIssue(result: HalfMindCheckResult): Promise<{ filed: boolean; reason: string }> {
   if (result.findings.length === 0) return { filed: false, reason: "no differences" };
@@ -399,7 +399,7 @@ export async function fileHalfMindCheckIssue(result: HalfMindCheckResult): Promi
   await github.createIssue({
     title: `Half-Mind schedule check: ${fresh.length} kennel(s) to look at`,
     body: renderIssueBody(fresh, result),
-    labels: [HALF_MIND_CHECK_LABEL, LANE_LABELS.defect],
+    labels: [HALF_MIND_CHECK_LABEL, LANE_LABELS.decision],
   });
   return { filed: true, reason: "issue created" };
 }

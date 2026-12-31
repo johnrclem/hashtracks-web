@@ -253,10 +253,10 @@ describe("fileHalfMindCheckIssue", () => {
     github.createIssue.mockResolvedValue(1);
   });
 
-  it("files one issue in the defect lane", async () => {
+  it("files one issue that waits for a decision", async () => {
     expect(await fileHalfMindCheckIssue(result())).toEqual({ filed: true, reason: "issue created" });
     const issue = github.createIssue.mock.calls[0][0];
-    expect(issue.labels).toEqual(["half-mind-check", "lane:defect"]);
+    expect(issue.labels).toEqual(["half-mind-check", "lane:decision"]);
     expect(issue.body).toContain("| FUH3 (`fuh3`) | weekday | Biweekly Sunday 15:00 | [Every Other Saturday 15:00 All Year](https://half-mind.com/regionalwebsite/p_list1.php?ID=468) | Facebook page |");
   });
 

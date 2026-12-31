@@ -9,7 +9,7 @@ export const maxDuration = 300;
 
 /**
  * Monthly check of the kennels whose runs we don't see against Half-Mind's listings. Files at most
- * one GitHub issue (labels `half-mind-check` and `lane:defect`) and changes no data.
+ * one GitHub issue (labels `half-mind-check` and `lane:decision`) and changes no data.
  *
  * Ships OFF, behind the same switch as the weekly refresh: it runs only when HALF_MIND_SYNC_ENABLED
  * is exactly "true", which the owner sets once Half-Mind's maintainer is comfortable with scheduled reads.
