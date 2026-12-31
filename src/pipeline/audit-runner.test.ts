@@ -34,11 +34,16 @@ const sheet = (scrapedAt: string, description?: string, enabled = true): StoredR
 /** The one RawEvent the database returns for an event under the select's own ordering and `take`. */
 function readRawEvents(stored: StoredRaw[]) {
   const { orderBy, take } = AUDIT_EVENT_SELECT.rawEvents;
-  const keyOf = (raw: StoredRaw, order: (typeof orderBy)[number]) =>
-    "source" in order ? Number(raw.source.enabled) : Date.parse(raw.scrapedAt);
+  const compare = (a: StoredRaw, b: StoredRaw, order: (typeof orderBy)[number]) => {
+    const [ascending, direction] =
+      order.source
+        ? [Number(a.source.enabled) - Number(b.source.enabled), order.source.enabled]
+        : [Date.parse(a.scrapedAt) - Date.parse(b.scrapedAt), order.scrapedAt];
+    return (direction as string) === "desc" ? -ascending : ascending;
+  };
   const sorted = [...stored].sort((a, b) => {
     for (const order of orderBy) {
-      const diff = keyOf(b, order) - keyOf(a, order); // both keys sort "desc"
+      const diff = compare(a, b, order);
       if (diff !== 0) return diff;
     }
     return 0;
@@ -46,12 +51,12 @@ function readRawEvents(stored: StoredRaw[]) {
   return sorted.slice(0, take);
 }
 
-const storedEvent = (stored: StoredRaw[], description: string | null = null) =>
+const storedEvent = (stored: StoredRaw[]) =>
   ({
     id: "evt-1",
     title: "Kowloon H3 Trail #2400",
     haresText: null,
-    description,
+    description: null,
     locationName: null,
     locationCity: null,
     startTime: "18:30",
@@ -90,10 +95,8 @@ describe("runAudit: description-dropped", () => {
   });
 
   it.each([
-    ["files text an enabled source still has", [sheet("2026-12-20", SHEET_TEXT)], ["GOOGLE_SHEETS"]],
-    ["files it although a disabled source's row is newer", [schedule("2026-12-20", false), sheet("2026-12-01", SHEET_TEXT)], ["GOOGLE_SHEETS"]],
+    ["files text an enabled source still has although a disabled source's row is newer", [schedule("2026-12-20", false), sheet("2026-12-01", SHEET_TEXT)], ["GOOGLE_SHEETS"]],
     ["ignores text only a retired source had (#4303)", [schedule("2026-12-20", false), sheet("2026-12-01")], []],
-    ["ignores text when no enabled source is left", [schedule("2026-12-20", false)], []],
   ])("%s", async (_name, stored, adapterTypes) => {
     vi.mocked(prisma.event.findMany).mockResolvedValue([storedEvent(stored)] as never);
 

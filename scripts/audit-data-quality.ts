@@ -15,7 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AuditFinding } from "../src/pipeline/audit-checks";
-import { AUDIT_EVENT_SELECT, toAuditRow, runChecks, loadSuppressions, isSuppressed, computeSummary } from "../src/pipeline/audit-runner";
+import { AUDIT_EVENT_SELECT, toAuditRow, getAuditWindow, runChecks, loadSuppressions, isSuppressed, computeSummary } from "../src/pipeline/audit-runner";
 import { formatIssueTitle, formatIssueBody } from "../src/pipeline/audit-format";
 
 const postIssue = process.argv.includes("--post-issue");
@@ -55,10 +55,7 @@ async function main() {
 
   console.log(postIssue ? "📋 AUDIT — will post GitHub issue\n" : "🔍 AUDIT — dry run\n");
 
-  const cutoffDate = new Date();
-  cutoffDate.setDate(cutoffDate.getDate() - 7);
-  const futureDate = new Date();
-  futureDate.setDate(futureDate.getDate() + 90);
+  const { cutoffDate, futureDate } = getAuditWindow();
 
   const events = await prisma.event.findMany({
     where: { date: { gte: cutoffDate, lte: futureDate }, status: "CONFIRMED" },
