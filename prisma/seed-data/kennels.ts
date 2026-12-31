@@ -484,7 +484,7 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "rumson", shortName: "Rumson", fullName: "Rumson Hash House Harriers", region: "New Jersey",
       scheduleDayOfWeek: "Saturday", scheduleTime: "10:17 AM", scheduleFrequency: "Weekly",
       facebookUrl: "https://www.facebook.com/p/Rumson-H3-100063637060523/",
-      description: "Weekly Saturday morning trail in the Rumson area. Email mecovitz@gmail.com for location info.",
+      description: "Weekly Saturday morning trail in the Rumson area. Check Facebook for start location.",
     },
     {
       kennelCode: "princeton-h3", shortName: "Princeton H3", fullName: "Princeton Hash House Harriers",
@@ -870,7 +870,7 @@ export const KENNELS: KennelSeed[] = [
       twitterHandle: "SiliconValleyH3",
       scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM", scheduleFrequency: "Biweekly",
       hashCash: "$6",
-      description: "Biweekly Saturday afternoon runs from South Bay to mid-peninsula. Run #1266+. Note: deliberate 'Silicone' spelling.",
+      description: "Biweekly Saturday afternoon runs from South Bay to mid-peninsula. The 'Silicone' spelling is deliberate.",
     },
     {
       kennelCode: "fhac-u", shortName: "FHAC-U", fullName: "FHAC-U Hash House Harriers", region: "San Jose, CA",
@@ -906,7 +906,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "marinh3", shortName: "MarinH3", fullName: "Marin Hash House Harriers", region: "Marin County, CA",
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Monthly",
-      description: "Monthly Saturday afternoon hash in Marin County. Run #290+. No dedicated website.",
+      description: "Monthly Saturday afternoon hash in Marin County. No dedicated website.",
     },
     {
       kennelCode: "fch3", shortName: "Fog City H3", fullName: "Fog City Hash House Harriers", region: "San Francisco, CA",
@@ -973,8 +973,8 @@ export const KENNELS: KennelSeed[] = [
       logoUrl: "https://hash.beer/wp-content/uploads/2026/03/lah3.hare_.gif",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Weekly",
       scheduleNotes: "Saturdays — start time varies, typically 1–3 PM.",
-      hashCash: "$5", foundedYear: 1977,
-      description: "LA's flagship Saturday afternoon hash, running every Saturday somewhere in LA county since 1977.",
+      hashCash: "$5", foundedYear: 1980,
+      description: "LA's flagship Saturday afternoon hash, out somewhere in LA county every week. Running since December 1980.",
       latitude: 34.05, longitude: -118.24,
     },
     {
@@ -1071,8 +1071,10 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "ljh3", shortName: "La Jolla H3", fullName: "La Jolla Hash House Harriers", region: "San Diego, CA",
-      scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
-      hashCash: "$8", description: "La Jolla weekly Monday evening hash.",
+      scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Biweekly",
+      // #4349: the club's own note on its 16 Nov 2026 run announces the change from every week to every other week.
+      scheduleRules: [{ rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", anchorDate: "2026-11-16", startTime: "18:00" }],
+      hashCash: "$8", description: "La Jolla's Monday evening hash, running every other week.",
       latitude: 32.84, longitude: -117.28,
     },
     {
@@ -1522,7 +1524,7 @@ export const KENNELS: KennelSeed[] = [
       region: "Lancaster", country: "UK", website: "https://www.lvh3.org.uk/", facebookUrl: "https://www.facebook.com/lunevalleyh3/",
       logoUrl: "/kennel-logos/lvh3-gb.png", scheduleDayOfWeek: "Sunday", scheduleTime: "11:00 AM",
       scheduleFrequency: "Twice monthly", // 2nd & 4th Sundays — not a strict 14-day "Biweekly" cadence
-      scheduleNotes: "2nd & 4th Sundays at 11:00, plus a Full Moon evening run (~16:00 winter / 18:00 summer). Per-run times flow from Harrier Central.",
+      scheduleNotes: "2nd & 4th Sundays at 11:00, plus a Full Moon evening run (~16:00 winter / 18:00 summer). Start times are posted on Harrier Central.",
       hashCash: "£3 adults (daytime) / £2 full moon / £1 juniors; first run free", // lvh3.org.uk verbatim rates
       foundedYear: 2000, // lvh3.org.uk: "running since October 2000"
       description: "Lune Valley Hash House Harriers (est. October 2000) run in North Lancashire, South Cumbria and the southern Lake District — 2nd & 4th Sundays at 11am plus a Full Moon evening run.",
@@ -1578,7 +1580,7 @@ export const KENNELS: KennelSeed[] = [
     { kennelCode: "titsh3", shortName: "Try it Thursdays H3", fullName: "Try it Thursdays Hash House Harriers",
       region: "Cornwall", country: "UK", logoUrl: "/kennel-logos/titsh3.png",
       scheduleDayOfWeek: "Thursday", scheduleTime: "7:30 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Thursday-evening trail around Callington, Cornwall and the Plymouth/Tamar-valley border. Per-run times flow from Harrier Central.",
+      scheduleNotes: "Weekly Thursday-evening trail around Callington, Cornwall and the Plymouth/Tamar-valley border. Start times are posted on Harrier Central.",
       // foundedYear / hashCash / website / socials: unverifiable (HC-only kennel) — left unset + flagged in the PR.
       description: "A weekly Thursday-evening Hash House Harriers kennel based around Callington, Cornwall and the Plymouth/Tamar-valley border in south-west England.",
       latitude: 50.503, longitude: -4.313 },
@@ -1795,7 +1797,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "Roughly weekly. Monday 18:30 in summer, Sunday 14:30 in winter; dates shift, so trust the published hareline. The Full Moon Hash (sibling Vienna FMH3) runs Friday ~19:00 nearest the full moon.",
       foundedYear: 1982,
       dogFriendly: true, walkersWelcome: true,
-      description: "Founded 25 April 1982, Vindobona H3 is Vienna's original hash — 'the drinking club with a running problem' and self-styled 'World's Wurst Hash.' On Run #2363+ in 2026. Runs roughly weekly: Monday evenings (18:30) in summer, Sunday afternoons (14:30) in winter, plus a Full Moon Hash. Run fee €5; dogs and walkers welcome.",
+      description: "Founded 25 April 1982, Vindobona H3 is Vienna's original hash — 'the drinking club with a running problem' and self-styled 'World's Wurst Hash.' Runs roughly weekly: Monday evenings (18:30) in summer, Sunday afternoons (14:30) in winter, plus a Full Moon Hash. Run fee €5; dogs and walkers welcome.",
       latitude: 48.21, longitude: 16.37,
     },
     {
@@ -2130,7 +2132,7 @@ export const KENNELS: KennelSeed[] = [
           displayOrder: 1,
         },
       ],
-      hashCash: "$1", foundedYear: 2022,
+      hashCash: "$1", foundedYear: 2000,
       description: "Debauchery by moonlight done on the fortnight — biweekly Wednesday evening hash in the Triangle area.",
       latitude: 35.78, longitude: -78.64,
     },
@@ -3512,7 +3514,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
       scheduleNotes: "1st Saturday, $10 hash cash",
       hashCash: "$10",
-      description: "Greater Lansing biweekly Saturday hash. Trail #1042+ and counting.",
+      description: "Greater Lansing biweekly Saturday hash.",
       latitude: 42.73, longitude: -84.56,
     },
     // ===== ARIZONA =====
@@ -3674,10 +3676,17 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1994, founder: "No$cents (co-founders Cowboy Schlize, Two by Four, Callgirl)",
       website: "https://tucsonhash.com",
       logoUrl: "https://tucsonhash.com/sites/default/files/jHavelina.gif",
-      scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "3 PM in winter, 4 PM in spring/fall",
+      scheduleDayOfWeek: "Saturday", scheduleFrequency: "Weekly",
+      scheduleNotes: "3 PM in winter, 4 PM in spring, 5 PM in summer. In October it varies between 3 and 5 PM.",
+      // #4224: Saturday start times on the club's calendar, 2024–2026. October differs from year to year, so no time.
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=11,12,1,2", startTime: "15:00", label: "Winter", validFrom: "11-01", validUntil: "02-29", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=3,4", startTime: "16:00", label: "Spring", validFrom: "03-01", validUntil: "04-30", displayOrder: 1 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=5,6,7,8,9", startTime: "17:00", label: "Summer", validFrom: "05-01", validUntil: "09-30", displayOrder: 2 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10", label: "October", displayOrder: 3 },
+      ],
       hashCash: "$5",
-      description: "Tucson's original weekly Saturday hash. The jHavelina HHH, founded as the original Hash of Tucson. Trail #2070+ and counting.",
+      description: "Tucson's original weekly Saturday hash. The jHavelina HHH, founded as the original Hash of Tucson.",
       latitude: 32.22, longitude: -110.97,
     },
     {
@@ -3734,7 +3743,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Tuesday", scheduleTime: "5:45 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Manuwahi (no cost) — bring your own beverages and pupus.",
       hashCash: "Free (BYOB)", foundedYear: 1978,
-      description: "Hawaii's first Hash House Harriers kennel, running on Tuesday evenings since March 16, 1978. Manuwahi (no cost) hash — bring your own beverages and pupus. From the Hee Hing Chop Suey shop in Kapahulu to today's Run #2300+, the H5 is the granddaddy of Hawaii hashing.",
+      description: "Hawaii's first Hash House Harriers kennel, running on Tuesday evenings since March 16, 1978. Manuwahi (no cost) hash — bring your own beverages and pupus. From the Hee Hing Chop Suey shop in Kapahulu to today, the H5 is the granddaddy of Hawaii hashing.",
       latitude: 21.31, longitude: -157.86,
     },
     {
@@ -4014,7 +4023,7 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "lh3-pt", shortName: "Lisbon H3", fullName: "Lisbon Hash House Harriers", region: "Lisbon", country: "Portugal",
       foundedYear: 1987, // First run 06 Jun 1987 (genealogy.gotothehash.net; founders Kevin & Anne O'Neill, Jeff van Etten)
       scheduleDayOfWeek: "Saturday", scheduleTime: "1:00 PM", scheduleFrequency: "Biweekly",
-      scheduleNotes: "Biweekly Saturday runs (~1:00 PM). Meeting point traditionally the semicircular car park behind the Estoril Casino, Praça de Almeida Garrett, Estoril. Per-run venues announced day-of by the hares. (Older sources list 2pm / Sunday — superseded by the live Harrier Central schedule.)",
+      scheduleNotes: "Biweekly Saturday runs (~1:00 PM). Meeting point traditionally the semicircular car park behind the Estoril Casino, Praça de Almeida Garrett, Estoril. Per-run venues announced day-of by the hares.",
       description: "Lisbon Hash House Harriers (LH3) is a family hash founded in 1987, running fortnightly on Saturdays year-round around Lisbon and the Estoril coast. Rambos run, wimps walk, dogs run free — followed by the usual beer. On On!",
       hashCash: "€5 (adults) / €2 (kids) / €12 (family); dogs free",
       dogFriendly: true,
@@ -4032,7 +4041,7 @@ export const KENNELS: KennelSeed[] = [
       contactEmail: "invictahash@gmail.com",
       foundedYear: 2025, // ononinvicta.club: "Serving Porto's running and social community since 2025" (a few 2024 soft-launch photos noted)
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
-      scheduleNotes: "Alternate (biweekly) Saturday afternoons around Porto and Northern Portugal, reachable by metro/urban rail. 5–10km trails (60–90 min) for runners and walkers, with a mid-run refreshment 'Pitstop'. Exact start time varies and is announced per-run via Harrier Central / Facebook (seeded ~3:00 PM from photo timestamps; HC per-event times are authoritative). Per-run venues announced day-of by the hares.",
+      scheduleNotes: "Alternate (biweekly) Saturday afternoons around Porto and Northern Portugal, reachable by metro/urban rail. 5–10km trails (60–90 min) for runners and walkers, with a mid-run refreshment 'Pitstop'. Exact start time varies and is announced per-run via Harrier Central / Facebook. Per-run venues announced day-of by the hares.",
       description: "Porto Invicta Hash House Harriers (PIH3) is Porto's social running and walking club, founded in 2025 and part of the global Hash House Harriers network. It hashes on alternate Saturday afternoons around Porto and Northern Portugal — 5–10km trails for runners and walkers, easily reached by metro or urban rail, followed by beer, food and the usual circle. On On!",
       hashCash: "€5",
       dogFriendly: true,
@@ -4184,8 +4193,8 @@ export const KENNELS: KennelSeed[] = [
       region: "Taipei", country: "Taiwan",
       foundedYear: 1975,
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:30 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Sunday around the Taipei / New Taipei area. Hares off at 14:30 (pack off ~3:00pm). Per-run venues announced day-of by the hares via Harrier Central / Facebook; HC per-event start times are authoritative. Run #2664 as of June 2026 (running since 1975). Hash cash is gender-tiered and varies per run (typically ~NT$250 men / NT$200 women; special/joint runs differ — see Event.cost).",
-      description: "Taiwan Hash House Harriers (台灣健龍捷兔, 'TwH³') is one of Asia's oldest hashes — a mixed, English-and-Chinese-speaking 'drinking club with a running problem' that has run every Sunday afternoon around the Taipei / New Taipei area since 1975 (run #2664 as of June 2026). Founded out of the 1973 Taipei Hash, it ran as the China Hash House Harriers until December 2020, when it was renamed to reflect its Taiwanese identity. Hares off at 14:30; trails are followed by down-downs and the usual circle. On On!",
+      scheduleNotes: "Weekly Sunday around the Taipei / New Taipei area. Hares off at 14:30 (pack off ~3:00pm). Per-run venues announced day-of by the hares via Harrier Central / Facebook, with the start time. Hash cash varies per run (typically ~NT$250 men / NT$200 women; special and joint runs differ).",
+      description: "Taiwan Hash House Harriers (台灣健龍捷兔, 'TwH³') is one of Asia's oldest hashes — a mixed, English-and-Chinese-speaking 'drinking club with a running problem' that has run every Sunday afternoon around the Taipei / New Taipei area since 1975. Founded out of the 1973 Taipei Hash, it ran as the China Hash House Harriers until December 2020, when it was renamed to reflect its Taiwanese identity. Hares off at 14:30; trails are followed by down-downs and the usual circle. On On!",
       hashCash: "Approx. NT$250 (men) / NT$200 (women) per run (gender-tiered; varies per run)",
       logoUrl: "/kennel-logos/twh3-tw.png",
       facebookUrl: "https://www.facebook.com/groups/taiwanhash/",
@@ -4198,8 +4207,8 @@ export const KENNELS: KennelSeed[] = [
       region: "Taipei", country: "Taiwan",
       foundedYear: 1973,
       scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Saturday 3:00 PM on mountain trails around greater Taipei. NT$200 per run (beer included, no membership fee). Per-run venue + hares announced on the kennel's run_site.php hareline; meeting points are Google Maps pins. Run #2779 as of June 2026 (running since 1973). NOTE: some editorial directories list Sunday, but the kennel's own current hareline and live run dates are Saturday — Saturday is authoritative.",
-      description: "Taipei Hash House Harriers (台北捷兔) is Taiwan's oldest hash — founded 13 March 1973, the pioneering kennel from which every other Taiwanese hash descends (including the sibling Taiwan H3, the former China Hash). A mixed 'drinking club with a running problem' that runs every Saturday afternoon at 3:00pm on mountain trails around greater Taipei, rain, hail, snow or typhoon. NT$200 a run, beer included; trails end with down-downs and the circle. Run #2779 as of June 2026. On On!",
+      scheduleNotes: "Weekly Saturday 3:00 PM on mountain trails around greater Taipei. NT$200 per run (beer included, no membership fee). Per-run venue + hares announced on the kennel's online hareline, with Google Maps pins for the meeting points.",
+      description: "Taipei Hash House Harriers (台北捷兔) is Taiwan's oldest hash — founded 13 March 1973, the pioneering kennel from which every other Taiwanese hash descends (including the sibling Taiwan H3, the former China Hash). A mixed 'drinking club with a running problem' that runs every Saturday afternoon at 3:00pm on mountain trails around greater Taipei, rain, hail, snow or typhoon. NT$200 a run, beer included; trails end with down-downs and the circle. On On!",
       hashCash: "NT$200 (beer included; no membership fee)",
       logoUrl: "/kennel-logos/taipei-h3.jpg",
       facebookUrl: "https://www.facebook.com/groups/TaipeiHash/",
@@ -4220,8 +4229,8 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=4,5,6,7,8,9", startTime: "15:00", label: "Summer (Apr–Sep)", displayOrder: 0 },
         { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=1,2,3,10,11,12", startTime: "14:30", label: "Winter (Oct–Mar)", displayOrder: 1 },
       ],
-      scheduleNotes: "Weekly Sunday afternoon around greater Taipei / New Taipei. Summer (≈Apr–Sep) 15:00 start, winter (≈Oct–Mar) 14:30 start. Family-friendly; per-run venue + hares are pre-assigned for the year on run_site_YYYY.htm, with route detail on the kennel's Facebook group. Hash cash NT$200 men / NT$150 women / NT$50 youth (6–17); women bringing a man free. Run #690 as of June 2026 (running since run #1 on 6 Jan 2013).",
-      description: "New Taipei Hash House Harriers (新北捷兔) is a family-friendly New Taipei City kennel, founded 2013 (its 14th year in 2026), that runs every Sunday afternoon on trails around greater Taipei and New Taipei. A 'drinking club with a running problem' — youth-priced and welcoming to families (NT$200 men / NT$150 women / NT$50 youth; women bringing a man go free). Hares are pre-assigned for the whole year; per-run meeting points and route detail are posted on the kennel's Facebook group. Run #690 as of June 2026 (running weekly since run #1 on 6 January 2013). On On!",
+      scheduleNotes: "Weekly Sunday afternoon around greater Taipei / New Taipei. Summer (≈Apr–Sep) 15:00 start, winter (≈Oct–Mar) 14:30 start. Family-friendly; per-run venue + hares are pre-assigned for the year on the kennel's website, with route detail on its Facebook group. Hash cash NT$200 men / NT$150 women / NT$50 youth (6–17); women bringing a man free.",
+      description: "New Taipei Hash House Harriers (新北捷兔) is a family-friendly New Taipei City kennel, founded 2013 (its 14th year in 2026), that runs every Sunday afternoon on trails around greater Taipei and New Taipei. A 'drinking club with a running problem' — youth-priced and welcoming to families (NT$200 men / NT$150 women / NT$50 youth; women bringing a man go free). Hares are pre-assigned for the whole year; per-run meeting points and route detail are posted on the kennel's Facebook group. Running weekly since 6 January 2013. On On!",
       hashCash: "NT$200 men / NT$150 women / NT$50 youth (6–17); women bringing a man free",
       logoUrl: "/kennel-logos/nth3-tw.jpg",
       facebookUrl: "https://www.facebook.com/groups/NewTaipeiHash/",
@@ -4238,8 +4247,8 @@ export const KENNELS: KennelSeed[] = [
       scheduleRules: [
         { rrule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA", anchorDate: "2026-10-31", confidence: "MEDIUM" },
       ],
-      scheduleNotes: "Mixed run types around Kaohsiung. Per the kennel: Saturday afternoon runs meet ~1:00pm, Saturday night runs ~7:00pm, and Sunday family runs ~9:00am (runner, walker, and stroller trails). Per-run venue/time/hares posted on the Wix /run-information page; meeting points are Google Maps pins. Run #2732 as of June 2026 (running since 1973). Standard hash cash not published online (a NT$300 cost appeared only on a special 7/11 joint run).",
-      description: "Kaohsiung Hash House Harriers (高雄捷兔) is southern Taiwan's oldest hash — the Kaohsiung chapter of the Hash House Harriers, founded 16 September 1973. A self-described 'drinking club with a running problem' running trails around the island and the city: Saturday afternoon runs (~1:00pm), Saturday night runs (~7:00pm), and Sunday family runs (~9:00am) with runner, walker, and stroller trails. Run #2732 as of June 2026. On On!",
+      scheduleNotes: "Mixed run types around Kaohsiung. Per the kennel: Saturday afternoon runs meet ~1:00pm, Saturday night runs ~7:00pm, and Sunday family runs ~9:00am (runner, walker, and stroller trails). Per-run venue/time/hares posted on the run information page of the kennel's website, with Google Maps pins for the meeting points.",
+      description: "Kaohsiung Hash House Harriers (高雄捷兔) is southern Taiwan's oldest hash — the Kaohsiung chapter of the Hash House Harriers, founded 16 September 1973. A self-described 'drinking club with a running problem' running trails around the island and the city: Saturday afternoon runs (~1:00pm), Saturday night runs (~7:00pm), and Sunday family runs (~9:00am) with runner, walker, and stroller trails. On On!",
       // hashCash omitted — standard per-run price not published (follow up); NT$300 seen only on a special joint run.
       walkersWelcome: true,
       logoUrl: "/kennel-logos/kaohsiung-h3.png",
@@ -4257,7 +4266,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 2022, // verified: HC run #1 = 2022-08-07
       scheduleDayOfWeek: "Sunday", // nominal ("Irregular Sunday"); actual days/times genuinely vary
       scheduleFrequency: "Irregular",
-      scheduleNotes: "Irregular cadence — nominally Sunday but actual run days and times vary (roughly monthly, with gaps of 1–6 months). Per-run details flow from Harrier Central.",
+      scheduleNotes: "Irregular cadence — nominally Sunday but actual run days and times vary (roughly monthly, with gaps of 1–6 months). Run details are posted on Harrier Central.",
       hashCash: "NT$300", // HC fee field 300/300; currency inferred TWD (Taiwan). Occasional FREE specials.
       // website/socials: none found (Harrier Central-only kennel). The older Taichung H3
       // (taichunghash.com, Saturdays, est. 1998) is a DIFFERENT kennel — do not attribute here.
@@ -4320,7 +4329,7 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=6,7,8", startTime: "16:00", label: "Summer", displayOrder: 0 },
         { rrule: "FREQ=WEEKLY;BYDAY=SU;BYMONTH=1,2,3,4,5,9,10,11,12", startTime: "15:00", label: "Autumn/Winter/Spring", displayOrder: 1 },
       ],
-      scheduleNotes: "Weekly Sunday afternoon around Shanghai. ~3:00pm autumn/winter/spring, ~4:00pm summer (summer months approximate — refine). Weekly runs are organised via shanghai-h3.com / WeChat, not Harrier Central; HC currently lists only the Oct 2026 anniversary / 26th All China Nash Hash. Weekly hash cash not published.",
+      scheduleNotes: "Weekly Sunday afternoon around Shanghai. ~3:00pm autumn/winter/spring, ~4:00pm summer. Weekly runs are organised via shanghai-h3.com / WeChat.",
       description: "Shanghai Hash House Harriers (SHH3) is mainland China's original hash — a 'drinking club with a running problem' founded on 4 October 1986. It runs every Sunday afternoon around Shanghai (3pm autumn-spring, 4pm summer) and anchors a large local kennel network. In October 2026 it hosts the 26th All China Nash Hash alongside its 40th Anniversary. On On!",
       // hashCash intentionally omitted — weekly price unverified (homepage shows only ACNH 2026 event fees).
       logoUrl: "/kennel-logos/shh3-cn.png",
@@ -4518,7 +4527,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Wednesday", scheduleFrequency: "Weekly",
       scheduleNotes: "Wednesdays weekly + 2nd & 4th Saturday of each month",
       foundedYear: 1999,
-      description: "St. Louis' primary hash kennel since 1999. Weekly Wednesday + biweekly Saturday trails. ~1,990 runs and counting.",
+      description: "St. Louis' primary hash kennel since 1999. Weekly Wednesday + biweekly Saturday trails.",
       latitude: 38.63, longitude: -90.20,
       facebookUrl: "https://www.facebook.com/groups/BigHump",
     },
@@ -4545,7 +4554,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleFrequency: "Weekly",
       scheduleNotes: "Wednesdays and Saturdays",
       foundedYear: 1997,
-      description: "Wichita's hash kennel since 1997. Trail #2277+.",
+      description: "Wichita's hash kennel since 1997.",
       latitude: 37.69, longitude: -97.34,
     },
 
@@ -4684,7 +4693,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleNotes: "5 PM summer (DST), 3 PM winter",
       foundedYear: 1977,
       hashCash: "$5",
-      description: "Madison's weekly Saturday hash since 1977. Run #2540+. Hash cash is $5.",
+      description: "Madison's weekly Saturday hash since 1977. Hash cash is $5.",
       latitude: 43.07, longitude: -89.40,
     },
     // ── Wisconsin: Milwaukee ──
@@ -4934,7 +4943,7 @@ export const KENNELS: KennelSeed[] = [
         { rrule: "FREQ=WEEKLY;BYDAY=SA", startTime: "14:30", confidence: "MEDIUM", label: "Winter", validFrom: "10-01", validUntil: "03-31", displayOrder: 1 },
         { rrule: "FREQ=MONTHLY;BYDAY=-1WE", startTime: "12:00", confidence: "MEDIUM", label: "Last-Wednesday lunch run", displayOrder: 2 },
       ],
-      description: "Oslo's weekly Monday evening hash. Run #1992+.",
+      description: "Oslo's weekly Monday evening hash.",
       latitude: 59.91, longitude: 10.75,
     },
 
@@ -4974,10 +4983,10 @@ export const KENNELS: KennelSeed[] = [
       website: "https://gch3.com",
       facebookUrl: "https://www.facebook.com/GulfCoastHashHouseHarriers/",
       scheduleDayOfWeek: "Saturday",
-      scheduleFrequency: "Monthly",
-      scheduleNotes: "Approximately monthly, typically the 3rd Saturday",
+      scheduleFrequency: "Biweekly",
+      scheduleNotes: "About every other Saturday; dates and start times vary.",
       hashCash: "$6", foundedYear: 1990,
-      description: "Mobile, Alabama's hash kennel — monthly Saturday trails along the Gulf Coast.",
+      description: "Mobile, Alabama's hash kennel — Saturday trails along the Gulf Coast, about every other week.",
       latitude: 30.69, longitude: -88.04,
       logoUrl: "/kennel-logos/gch3.jpg",
     },
@@ -5009,7 +5018,9 @@ export const KENNELS: KennelSeed[] = [
       latitude: 43.66, longitude: -70.26,
     },
     {
-      kennelCode: "knightvillian", shortName: "Knightvillian", fullName: "Knightvillian Hash House Harriers",
+      kennelCode: "knightvillian", shortName: "Knightvillain", fullName: "Knightvillain Hash House Harriers",
+      // #4179: the code and the slug keep the old spelling, so links still work.
+      slug: "knightvillian",
       facebookUrl: "https://www.facebook.com/groups/PorMeH3/",
       logoUrl: "/kennel-logos/knightvillian.jpg",
       region: "Portland, ME",
@@ -5017,7 +5028,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Thursday",
       scheduleFrequency: "Weekly",
       scheduleNotes: "Thursdays at 6:30 PM. Rain, shine, or nor'easter.",
-      description: "Portland's weekly Thursday-night hash out of the Knightville neighborhood in South Portland. If the night's long enough and the beer's cold enough, the name starts looking like 'Knightvillain' — and nobody's arguing.",
+      description: "Portland's weekly Thursday-night hash out of the Knightville neighborhood in South Portland, with a villain or two added to the name.",
       latitude: 43.64, longitude: -70.24,
     },
 
@@ -5196,9 +5207,9 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Tuesday",
       scheduleFrequency: "Weekly",
       scheduleTime: "6:00 PM",
-      scheduleNotes: "Weekly Tuesday evenings at 6 PM, men only. Run details (number, hares, run site, GPS) come from the SH3 PWA at sh3app.hash.org.sg.",
+      scheduleNotes: "Weekly Tuesday evenings at 6 PM, men only. Run details (number, hares, run site, GPS) are in the kennel's app at sh3app.hash.org.sg.",
       foundedYear: 1980,
-      description: "Singapore's Tuesday hash since June 1980 — 45+ years and 2,300+ trails of weekly men-only running. Run sites stretch across the island and beyond, all catalogued in the kennel's PWA hareline.",
+      description: "Singapore's Tuesday hash since June 1980 — 45+ years and 2,300+ trails of weekly men-only running. Run sites stretch across the island and beyond, all listed in the kennel's own app.",
       latitude: 1.4, longitude: 103.87,
     },
     {
@@ -5230,7 +5241,7 @@ export const KENNELS: KennelSeed[] = [
       foundedYear: 1938,
       hashCash: "RM 50 (RM 80 gazetted runs)",
       logoUrl: "/kennel-logos/motherh3.png",
-      description: "The first hash kennel in the world. Founded 30 November 1938 in Kuala Lumpur by Cecil Lee, A.S. Gispert, 'Horse' Thomson, and 'Torch' Bennett at the Royal Selangor Club. Every other hash kennel on earth is descended from Mother Hash. Now on Run #4250+. Male-only chapter, male guests welcome.",
+      description: "The first hash kennel in the world. Founded 30 November 1938 in Kuala Lumpur by Cecil Lee, A.S. Gispert, 'Horse' Thomson, and 'Torch' Bennett at the Royal Selangor Club. Every other hash kennel on earth is descended from Mother Hash. Male-only chapter, male guests welcome.",
       latitude: 3.139, longitude: 101.687,
     },
     {
@@ -5267,7 +5278,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Monthly",
       scheduleNotes: "First Sunday of every month. Family-oriented hash — kids lead the pack.",
       foundedYear: 1982,
-      description: "Founded 2 January 1982 in Kuala Lumpur. Malaysia's family hash: parents and children run together on the first Sunday of every month at 2pm. Now on Run #530+.",
+      description: "Founded 2 January 1982 in Kuala Lumpur. Malaysia's family hash: parents and children run together on the first Sunday of every month at 2pm.",
       latitude: 3.139, longitude: 101.687,
     },
     {
@@ -5306,7 +5317,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Men-only (batang) chapter based in Kelana Jaya. Run details (runsite, hare, guest fee, RSVP cutoff) are posted on the kennel blog the weekend before each run.",
       foundedYear: 1996,
-      description: "Founded 20 August 1996 in Kelana Jaya, Selangor. A men-only (batang) hash kennel that runs every Tuesday evening. Now on Run #1548+. 'Harimau' means tiger in Malay.",
+      description: "Founded 20 August 1996 in Kelana Jaya, Selangor. A men-only (batang) hash kennel that runs every Tuesday evening. 'Harimau' means tiger in Malay.",
       latitude: 3.105, longitude: 101.596,
     },
     // ─── Australia Phase 1a: Perth + Darwin + Canberra ───
@@ -5410,7 +5421,7 @@ export const KENNELS: KennelSeed[] = [
       hashCash: "$10",
       scheduleDayOfWeek: "Tuesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly Tuesday Larrikin Run. Trail list posted on sydney.larrikins.org.",
-      description: "Sydney South Harbour HHH 'Larrikins' — the Tuesday Beers chapter. Weekly Tuesday runs around southern Sydney, currently around Run #2492+.",
+      description: "Sydney South Harbour HHH 'Larrikins' — the Tuesday Beers chapter. Weekly Tuesday runs around southern Sydney.",
       latitude: -33.8688, longitude: 151.2093,
     },
     {
@@ -5421,7 +5432,7 @@ export const KENNELS: KennelSeed[] = [
       instagramHandle: "sydneythirsty",
       scheduleDayOfWeek: "Thursday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Weekly Thursday hash around inner Sydney. Trail list posted on sth3.org/upcoming-runs.",
-      description: "Sydney Thirsty H3 — the Thursday inner-city kennel. Weekly Thursday evening runs around Redfern, Camperdown, and the inner suburbs. Currently around Run #1842+.",
+      description: "Sydney Thirsty H3 — the Thursday inner-city kennel. Weekly Thursday evening runs around Redfern, Camperdown, and the inner suburbs.",
       latitude: -33.8688, longitude: 151.2093,
     },
     {
@@ -5507,8 +5518,8 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "delinquents-hhh", shortName: "Delinquents HHH", fullName: "Delinquents Hash House Harriers",
       region: "Melbourne, VIC", country: "Australia",
       scheduleFrequency: "Weekly",
-      scheduleNotes: "Posted via Melbourne New Moon Meetup aggregator — full schedule TBD (stub).",
-      description: "Delinquents HHH — Melbourne sibling kennel that publishes via the melbourne-new-moon-running-group Meetup aggregator. Profile is a stub pending full research.",
+      scheduleNotes: "Runs are posted in the Melbourne New Moon Meetup group.",
+      description: "Delinquents HHH — a Melbourne hash that posts its runs in the Melbourne New Moon Meetup group.",
       latitude: -37.8136, longitude: 144.9631,
     },
     {
@@ -5568,14 +5579,10 @@ export const KENNELS: KennelSeed[] = [
       latitude: 5.9804, longitude: 116.0735,
     },
     {
-      // #1478: schedule strings + description are mirrored byte-for-byte in
-      // prisma/migrations/20260521000000_fix_ipoh_h3_profile_1478/migration.sql
-      // so seed and prod stay in sync. Edits here must update the migration
-      // (or author a follow-up) — `ensureKennelRecords` only fills NULLs.
       kennelCode: "ipoh-h3", shortName: "Ipoh H3", fullName: "Ipoh Hash House Harriers",
       region: "Ipoh, MY", country: "Malaysia",
       scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
-      scheduleNotes: "Weekly Monday evening trails (men's chapter). Founded 31 Jan 1965.",
+      scheduleNotes: "Weekly Monday evening trails (men's chapter). When Monday is a public holiday, the run usually moves to Tuesday. Founded 31 Jan 1965.",
       foundedYear: 1965,
       description: "Founded in 1965 in Perak, Ipoh H3 is one of Malaysia's oldest hash kennels — a men-only chapter exploring the limestone hills and jungle trails around Ipoh. Trail details are typically shared by phone or WhatsApp the day of the run; the kennel's Facebook page has its news.",
       founder: "Mad Dog",
@@ -5676,7 +5683,6 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "sekkong-h3", shortName: "Sek Kong H3", fullName: "Sek Kong Hash House Harriers",
       region: "Hong Kong", country: "Hong Kong",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly",
-      scheduleNotes: "",
       description: "Hong Kong's Sek Kong hash, running trails in the New Territories. Extensive run history dating back decades.",
       latitude: 22.4350, longitude: 114.0850,
     },
@@ -5708,7 +5714,6 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "kowloon-h3", shortName: "Kowloon H3", fullName: "Kowloon Hash House Harriers",
       region: "Hong Kong", country: "Hong Kong",
-      website: "https://www.kowloonhash.com",
       facebookUrl: "https://www.facebook.com/kowloonhash",
       scheduleDayOfWeek: "Monday", scheduleTime: "6:00 PM", scheduleFrequency: "Weekly",
       foundedYear: 1970,
@@ -5842,7 +5847,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/ChiangRaiHHH/",
       foundedYear: 2003,
       founder: "Brain Health",
-      description: "Chiang Rai's monthly hash in northern Thailand. Blog posts chronicle each run with emojis, freeform details, and run number in titles like 'CRH3#220'.",
+      description: "Chiang Rai's monthly hash in northern Thailand. Each run is written up on the kennel's blog.",
       latitude: 19.91, longitude: 99.83,
     },
     {
@@ -6125,7 +6130,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://sites.google.com/site/manilah3/manila-hash-house-harriers",
       scheduleDayOfWeek: "Monday", scheduleFrequency: "Weekly",
       scheduleNotes:
-        "Men's Monday hash. Time not published on the current site (inaugural numbered trail 28 Apr 1975 was 6pm Mon). Run numbers anchored on the 28 Apr 1975 first numbered trail; the pack also dates 'since 1972' (Ratcatcher's first un-numbered trail, 21 May 1972).",
+        "Men's Monday hash. The first numbered trail was on Monday 28 Apr 1975 at 6 PM; the pack also dates 'since 1972' (Ratcatcher's first un-numbered trail, 21 May 1972).",
       foundedYear: 1972,
       logoUrl: "/kennel-logos/mh3-ph.png",
       latitude: 14.5995, longitude: 120.9842,
@@ -6209,7 +6214,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://seoulhash.com",
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes:
-        "Korea's Mother Hash, men-only. Historically a Wednesday-evening hash (1979 Arirang article); current runs are Saturday afternoon (~16:00) with a seasonally-shifting start time. Run #2898 as of Jun 2026.",
+        "Korea's Mother Hash, men-only. Historically a Wednesday-evening hash; current runs are Saturday afternoon (~16:00) with a seasonally-shifting start time.",
       foundedYear: 1972,
       hashCash: "₩10,000",
       logoUrl: "https://seoulhash.com/images/shhh_logo_120.png",
@@ -6371,19 +6376,14 @@ export const KENNELS: KennelSeed[] = [
       region: "Las Vegas, NV",
       website: "https://lvh3.org",
       logoUrl: "/kennel-logos/lvh3.jpg",
-      // The kennel describes itself as "running since the 1990s" without a
-      // precise year. 1990 is the earliest year that copy supports — picking
-      // it over leaving the column null avoids the misleading "1 YEAR ACTIVE"
-      // UI stat (issue #1481). Revise if a more precise founding is found.
-      foundedYear: 1990,
+      // The club's own history (lasvegashhh.com/hash-info/hashstory): four Las Vegas hashes became today's
+      // club, whose first run was #652 on 2 Apr 2002. 1990 and 1993 are earlier, separate clubs (#4348).
+      foundedYear: 2002,
       hashCash: "$5",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Biweekly",
-      // Start time alternates seasonally: summer-half (Onniversary→RDR, ~Apr–Oct)
-      // is 5:00 PM show / 5:30 PM go; winter-half (RDR→Onniversary, ~Oct–Apr)
-      // is 3:00 PM show / 3:30 PM go. Leave scheduleTime unset to avoid asserting
-      // one value year-round.
-      scheduleNotes: "1st, 3rd, and 5th Saturdays. Start times shift seasonally: 5:00 PM in summer, 3:00 PM in winter.",
-      description: "Las Vegas's main hash kennel, running since the 1990s. Biweekly trails through Vegas-area desert and shiggy.",
+      // The start time changes with the season, so scheduleTime stays unset.
+      scheduleNotes: "1st, 3rd, and 5th Saturdays. From Easter to mid-October, 5:00 PM show and 5:30 PM go; the rest of the year, 3:00 PM show and 3:30 PM go.",
+      description: "Las Vegas's main hash kennel, formed in April 2002 when four local hashes merged. Hashing in the city goes back to 1990. Biweekly trails through Vegas-area desert and shiggy.",
       latitude: 36.17, longitude: -115.14,
     },
     {
@@ -6628,7 +6628,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Saturdays — arrive 30 min early to pay the run fee; runs start promptly at 4:00 PM (occasionally 3:00 PM).",
       hashCash: "Members Rp.100,000 / Non-drinkers Rp.50,000 / Visitors Rp.150,000 / Kids <15 Rp.10,000",
-      description: "World-famous Bali kennel — 'a drinking club with a running problem.' Weekly Saturday-afternoon trails through rice paddies, temples and villages across Bali. Runs start promptly at 4:00 PM; run number ~1,747 as of mid-2026.",
+      description: "World-famous Bali kennel — 'a drinking club with a running problem.' Weekly Saturday-afternoon trails through rice paddies, temples and villages across Bali. Runs start promptly at 4:00 PM.",
       latitude: -8.41, longitude: 115.19,
     },
     // Second Indonesia kennel — Bandung (BHHH2). kennelCode/slug `bandung-h3`
@@ -6773,7 +6773,7 @@ export const KENNELS: KennelSeed[] = [
       fullName: "Lyon Hash House Harriers",
       region: "Lyon", country: "France", website: "https://lyonh3.blogspot.com/",
       logoUrl: "/kennel-logos/lh3-fr.png", scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM",
-      scheduleFrequency: "Biweekly", scheduleNotes: "Weekend afternoons, roughly biweekly (irregular). Per-run times flow from Harrier Central.",
+      scheduleFrequency: "Biweekly", scheduleNotes: "Weekend afternoons, roughly biweekly (irregular). Start times are posted on Harrier Central.",
       hashCash: "5€", foundedYear: 2024, // HC run #1 "Inaugural run in Confluence" (2024-11-02)
       description: "A drinking club with a running problem, running in and around Lyon, France.",
       latitude: 45.764, longitude: 4.8357 },
@@ -6781,7 +6781,7 @@ export const KENNELS: KennelSeed[] = [
     { kennelCode: "heraultics", shortName: "Heraultics H3", fullName: "Heraultics Hash House Harriers",
       region: "Montpellier", country: "France", website: "https://heraulticsh3.blogspot.com/", facebookUrl: "https://www.facebook.com/HeraulticsH3/",
       logoUrl: "/kennel-logos/heraultics.png", scheduleDayOfWeek: "Saturday", scheduleTime: "2:00 PM",
-      scheduleFrequency: "Sporadic", scheduleNotes: "Runs sporadically (roughly quarterly) across the Hérault — Montpellier, Agde and Sète. Per-run times flow from Harrier Central.",
+      scheduleFrequency: "Sporadic", scheduleNotes: "Runs sporadically (roughly quarterly) across the Hérault — Montpellier, Agde and Sète. Start times are posted on Harrier Central.",
       hashCash: "5€", foundedYear: 2020, // blog Run #1 report (Jan 2020)
       description: "We are a drinking club with a running problem, running sporadically in the south of France Hérault region, through mountains, vineyards, valleys, to the beach!",
       latitude: 43.6108, longitude: 3.8767 },
@@ -6834,7 +6834,7 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/bnhhh/",
       foundedYear: 2000, // hashrego.com/kennels/BrazilNuts: "BrazilNuts (Est. 2000)"
       scheduleFrequency: "Monthly", scheduleTime: "11:00 AM",
-      scheduleNotes: "Monthly São Paulo trail (gotothehash: ~3rd Saturday; observed run days vary). Details on Harrier Central.",
+      scheduleNotes: "Monthly São Paulo trail (usually around the 3rd Saturday, though the day varies). Details on Harrier Central.",
       hashCash: "R$35", description: "São Paulo's monthly English-speaking hash — the second Brazilian kennel after Brasília.",
       latitude: -23.5558, longitude: -46.6396 },
     // Brazil's 3rd kennel / first Rio de Janeiro (HC batch-6)
@@ -6875,7 +6875,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleTime: "1:30 PM", // consistent Meetup start time (Mexico News Daily rounds it to "~2 p.m.")
       scheduleFrequency: "Biweekly", // kennel's stated cadence; observed ~monthly 2025–2026
       scheduleNotes:
-        "Self-described as \"every other Saturday\", though the observed Meetup cadence in 2025–2026 ran roughly monthly. Start time occasionally shifts earlier (~11:30 AM) for away-trip runs.",
+        "Self-described as \"every other Saturday\", though runs in 2025–2026 were roughly monthly. Start time occasionally shifts earlier (~11:30 AM) for away-trip runs.",
       latitude: 19.4326,
       longitude: -99.1332,
       logoUrl: "/kennel-logos/mch3.jpg", // self-hosted from the Meetup cover (tokenized CDN rotates)
@@ -7642,7 +7642,7 @@ export const KENNELS: KennelSeed[] = [
       latitude: 9.0765, longitude: 7.3986,
       description:
         "Abuja Hash House Harriers — the Hash House Harriers kennel of Nigeria's Federal Capital Territory. 'A drinking " +
-        "club with a running problem,' trailing around Abuja (Wuse and beyond). Run #816 as of October 2026.",
+        "club with a running problem,' trailing around Abuja (Wuse and beyond).",
     },
     {
       kennelCode: "blhhh", shortName: "Big Lik H3", fullName: "Big Lik Hash House Harriers",
@@ -7670,7 +7670,7 @@ export const KENNELS: KennelSeed[] = [
       // Sunday noon — both HC runs (#1088 2026-10-25, #1089 2026-11-29) are Sundays (the handoff said Saturday).
       // hannoverhash.de/hareline: "We run every second Sunday and every last Sunday of the month".
       scheduleDayOfWeek: "Sunday", scheduleTime: "12:00 PM", scheduleFrequency: "Twice monthly",
-      scheduleNotes: "Second and last Sunday of the month; per-event dates and times come from Harrier Central.",
+      scheduleNotes: "Second and last Sunday of the month; dates and times are posted on Harrier Central.",
       foundedYear: 1984, // Half-Mind #1011 first hash 1984-12-27; run #1091 in Dec 2026 fits
       founder: "Old Rock", // Half-Mind #1011. Parent hash Yangon H3 is not in HashTracks.
       description:

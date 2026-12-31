@@ -522,7 +522,7 @@ export const KENNEL_ALIASES: Record<string, string[]> = {
 
     // ===== MAINE =====
     "pormeh3": ["PorMEH3", "PorMe H3", "PorMe Hash", "Portland Maine Hash", "Portland Maine H3", "Portland ME H3"],
-    "knightvillian": ["Knightvillian H3", "Knightvillain", "Knightvillain H3", "KV", "KV H3", "Knightvillian Hash", "Knightville H3"],
+    "knightvillian": ["Knightvillian", "Knightvillian Hash House Harriers", "Knightvillian H3", "Knightvillain", "Knightvillain H3", "KV", "KV H3", "Knightvillian Hash", "Knightville H3"],
 
     // ===== INDIANA =====
     "bfh3": ["BFH3", "Blooming Fools", "Blooming Fools H3", "Blooming Fools Hash", "Blooming Fools HHH", "Bloomington Hash", "Bloomington H3"],

@@ -45,3 +45,23 @@ describe("KENNELS seed data — Ipoh H3 profile (#1478)", () => {
     expect(parent?.fullName).toMatch(/Kuala Lumpur/i);
   });
 });
+
+describe("KENNELS seed data — public text", () => {
+  // Both fields are shown on the kennel page. A current run count is out of date within a week (#4293),
+  // and notes about how the data was read are not for visitors (#4189, #4229).
+  const RUN_COUNT = /\b(?:run|trail) #\d[\d,]*\+|\d as of|\b(?:now on|currently around|currently on) run #|\band counting\b/i;
+  const INTERNAL_NOTE =
+    /STATIC_SCHEDULE|admin-ajax|google snippets|modeled as|flow from|\b(?:stub|aggregator|adapter|seeded|plugin|PWA|HC|TBD)\b/i;
+
+  it.each([
+    ["a run count that goes stale", RUN_COUNT],
+    ["a note about how the data was read", INTERNAL_NOTE],
+  ])("no description or schedule note has %s", (_label, pattern) => {
+    const hits = KENNELS.flatMap((k) =>
+      [k.description, k.scheduleNotes]
+        .filter((text) => text && pattern.test(text))
+        .map((text) => `${k.kennelCode}: ${text}`),
+    );
+    expect(hits).toEqual([]);
+  });
+});

@@ -7079,7 +7079,7 @@ export const SOURCES = [
         calendarId: "pormeh3hashcash@gmail.com",
         defaultKennelTag: "pormeh3",
         kennelPatterns: [
-          // Handles both spellings: correct "Knightvillian" (ian) and common misspelling "Knightvillain" (ain)
+          // Handles both spellings: the club's "Knightvillain" (ain) and "Knightvillian" (ian)
           ["Knightvill(ian|ain)", "knightvillian"],
           // #2112: the kennel-code form "KVH3" (e.g. "KVH3 - Space Team
           // Episode 2"). The generic "\bKV(?![A-Za-z])" below rejects it (the
@@ -7770,7 +7770,7 @@ export const SOURCES = [
       kennelCodes: ["lh4-hk"],
     },
     // --- Kowloon H3 (Google Sheets — published KH3Hareline) ---
-    // Upgraded from STATIC_SCHEDULE: kowloonhash.com redirects to a published
+    // Upgraded from STATIC_SCHEDULE: the club publishes a
     // Google Sheet with weekly run details (run #, hares, location, headline).
     // Layout: row 0/1 are notes, row 2 is the header, data rows expose
     //   col 0: blank/run-tag prefix (e.g. "LH13")
