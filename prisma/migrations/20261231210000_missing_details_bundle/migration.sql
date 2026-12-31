@@ -189,9 +189,9 @@ UPDATE "Event" SET "locationAddress" = 'https://' || split_part("locationName", 
 WHERE id = 'cmxw5ndmh005m08ku00lsk3ou' AND "locationName" LIKE 'maps.app.goo.gl/%, %';
 
 -- #4212 Survivor: "When: July 11th @ 8amWhere: … RdHash cash: $10It's …".
-UPDATE "Event" SET "startTime" = '08:00', "dateUtc" = '2026-07-11 13:00:00', cost = '$10',
-    "locationName" = substring(description FROM 'Where: (.+?)Hash cash:'), "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmy6lzvms001p08i8424eflbd' AND "startTime" IS NULL AND "locationName" IS NULL
+UPDATE "Event" SET "startTime" = '08:00', "dateUtc" = '2026-07-11 13:00:00', cost = COALESCE(cost, '$10'),
+    "locationName" = COALESCE("locationName", substring(description FROM 'Where: (.+?)Hash cash:')), "updatedAt" = NOW() AT TIME ZONE 'UTC'
+WHERE id = 'cmy6lzvms001p08i8424eflbd' AND "startTime" IS NULL
   AND description ~ '8amWhere: .+Hash cash: \$10';
 
 -- #4027 Hangover: two evening full-moon runs stored at the club's usual 10:15 (composeUtcStart values).
