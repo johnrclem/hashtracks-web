@@ -960,8 +960,29 @@ describe("extractEventFields — cost and post body (#3880)", () => {
     );
   });
 
-  it("cuts a very long post", () => {
+  it.each([
+    ["Cost: $7.50 for beer", "$7.50"],
+    ["Hash Cash: $10.00", "$10"],
+    ["Rego is $1,000", "$1,000"],
+    // another amount in the post is not the price when a line names it
+    ["Bring a gift under $20.<br>Cost: $10", "$10"],
+    ["Cost: None, just buy your own beers.<br>Hash cash will be $5 for snacks", "$5"],
+    ["Shirts $15, hash cash $5", "$5"],
+    ["Atlanta, GA 30331. $10 hash cash, meet at 12:30", "$10"],
+    ["Bring: $1, headlamp, trail shoes", "$1"],
+  ])("reads the price of %j as %j", (html, cost) => {
+    expect(extractEventFields(html).cost).toBe(cost);
+  });
+
+  it("leaves a link alone when its address holds ten digits", () => {
+    const link = "https://www.facebook.com/events/1234567890/";
+    expect(extractEventFields(`RSVP: ${link} please`).description).toBe(`RSVP: ${link} please`);
+  });
+
+  it("cuts a very long post, never through the middle of an emoji", () => {
     expect(extractEventFields("On on! ".repeat(600)).description?.length).toBeLessThanOrEqual(2000);
+    // Half an emoji can't be stored: Postgres refuses it in a jsonb value.
+    expect(extractEventFields(`${"a".repeat(1999)}😀 tail`).description).toBe("a".repeat(1999));
   });
 
   it("has no description for a post with only a footer", () => {

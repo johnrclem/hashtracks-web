@@ -423,9 +423,31 @@ const POST_FOOTER = "Statistics: Posted by";
  */
 function postDescription(text: string): string | undefined {
   const footerAt = text.lastIndexOf(POST_FOOTER);
-  let body = footerAt >= 0 ? text.slice(0, footerAt) : text;
-  for (const re of HARE_PII_RES) body = body.replace(re, "[see post]");
-  return body.trim().slice(0, MAX_DESCRIPTION_LENGTH).trimEnd() || undefined;
+  const body = footerAt >= 0 ? text.slice(0, footerAt) : text;
+  // The odd pieces are links; an id in one ("/events/1234567890/") is not a phone number.
+  const withoutContacts = body
+    .split(/(https?:\/\/\S+)/)
+    .map((piece, i) => (i % 2 ? piece : HARE_PII_RES.reduce((rest, re) => rest.replace(re, "[see post]"), piece)))
+    .join("");
+  // The cut can fall inside an emoji, and Postgres refuses the half that is left.
+  const cut = withoutContacts.trim().slice(0, MAX_DESCRIPTION_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
+  return cut.trimEnd() || undefined;
+}
+
+const PRICE_RE = /\$\d[\d,]*(?:\.\d\d)?/;
+const PRICE_LABEL_RE = /\b(?:cost|how much|hash cash)\b/i;
+
+/** The price on a line that names it ("Cost: $10", "$10 hash cash"), else the post's first dollar amount. */
+function postPrice(text: string): string | undefined {
+  let price: string | undefined;
+  for (const line of text.split("\n")) {
+    const label = PRICE_LABEL_RE.exec(line);
+    if (!label) continue;
+    price = (PRICE_RE.exec(line.slice(label.index)) ?? PRICE_RE.exec(line))?.[0];
+    if (price) break;
+  }
+  price ??= PRICE_RE.exec(text)?.[0];
+  return price?.replace(/,$/, "").replace(/\.00$/, "");
 }
 
 /**
@@ -562,8 +584,8 @@ export function extractEventFields(
   }
 
   // Cost
-  const costMatch = /\$\d+/.exec(text);
-  if (costMatch) fields.cost = costMatch[0];
+  const cost = postPrice(text);
+  if (cost) fields.cost = cost;
 
   const description = postDescription(text);
   if (description) fields.description = description;
