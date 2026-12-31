@@ -249,12 +249,6 @@ describe("extractEventFields", () => {
     expect(fields.runNumber).toBe(1638);
   });
 
-  it("reads the cost into its own field and keeps the post as the description (#3880)", () => {
-    const fields = extractEventFields("Cost: $10 covers beer<br>");
-    expect(fields.cost).toBe("$10");
-    expect(fields.description).toBe("Cost: $10 covers beer");
-  });
-
   it("strips embedded time from location", () => {
     const fields = extractEventFields("Start: bankhead station at 1:30<br>Time: 1:30 PM");
     expect(fields.location).toBe("bankhead station");
@@ -956,8 +950,9 @@ describe("extractEventFields — cost and post body (#3880)", () => {
     const phone = ["404", "555", "0100"].join("-");
     const email = ["hare", "example.com"].join("@");
     expect(extractEventFields(`Lost? Text ${phone} or write ${email}.<br>On-on!`).description).toBe(
-      "Lost? Text [see post] or write [see post].\nOn-on!",
+      "Lost? Text [redacted] or write [redacted].\nOn-on!",
     );
+    expect(extractEventFields(`Call ${["555", "0100"].join("-")} if lost.`).description).not.toContain("0100");
   });
 
   it.each([

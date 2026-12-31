@@ -12,7 +12,7 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
-import { HARE_PII_RES } from "../hare-pii";
+import { scrubDescriptionPii } from "../harrier-central/adapter";
 import { safeFetch, type ProxyEgress } from "../safe-fetch";
 import { parse12HourTime, validateSourceConfig, decodeEntities, stripHtmlTags, chronoParseDate, buildDateWindow, cleanLocationName, extractHashRunNumber } from "../utils";
 
@@ -419,7 +419,7 @@ const POST_FOOTER = "Statistics: Posted by";
 
 /**
  * The post's own text as the description (#3880), without the feed's footer. A phone number or
- * email address is replaced: hares post them for one trail, and an event page outlives it.
+ * email address is redacted: hares post them for one trail, and an event page outlives it.
  */
 function postDescription(text: string): string | undefined {
   const footerAt = text.lastIndexOf(POST_FOOTER);
@@ -427,27 +427,25 @@ function postDescription(text: string): string | undefined {
   // The odd pieces are links; an id in one ("/events/1234567890/") is not a phone number.
   const withoutContacts = body
     .split(/(https?:\/\/\S+)/)
-    .map((piece, i) => (i % 2 ? piece : HARE_PII_RES.reduce((rest, re) => rest.replace(re, "[see post]"), piece)))
+    .map((piece, i) => (i % 2 ? piece : scrubDescriptionPii(piece)))
     .join("");
   // The cut can fall inside an emoji, and Postgres refuses the half that is left.
-  const cut = withoutContacts.trim().slice(0, MAX_DESCRIPTION_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
-  return cut.trimEnd() || undefined;
+  return withoutContacts.slice(0, MAX_DESCRIPTION_LENGTH).replace(/[\uD800-\uDBFF]$/, "").trim() || undefined;
 }
 
-const PRICE_RE = /\$\d[\d,]*(?:\.\d\d)?/;
+/** "$10", "$7.50", "$1,000"; the cents of "$10.00" are left off. */
+const PRICE_RE = /\$\d+(?:,\d{3})*(?:\.(?!00)\d\d)?/;
 const PRICE_LABEL_RE = /\b(?:cost|how much|hash cash)\b/i;
 
 /** The price on a line that names it ("Cost: $10", "$10 hash cash"), else the post's first dollar amount. */
 function postPrice(text: string): string | undefined {
-  let price: string | undefined;
   for (const line of text.split("\n")) {
-    const label = PRICE_LABEL_RE.exec(line);
-    if (!label) continue;
-    price = (PRICE_RE.exec(line.slice(label.index)) ?? PRICE_RE.exec(line))?.[0];
-    if (price) break;
+    const labelAt = line.search(PRICE_LABEL_RE);
+    if (labelAt < 0) continue;
+    const price = PRICE_RE.exec(line.slice(labelAt)) ?? PRICE_RE.exec(line);
+    if (price) return price[0];
   }
-  price ??= PRICE_RE.exec(text)?.[0];
-  return price?.replace(/,$/, "").replace(/\.00$/, "");
+  return PRICE_RE.exec(text)?.[0];
 }
 
 /**
