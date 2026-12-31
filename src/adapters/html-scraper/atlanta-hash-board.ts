@@ -434,7 +434,7 @@ function postDescription(text: string): string | undefined {
 }
 
 /** "$10", "$7.50", "$1,000"; the cents of "$10.00" are left off. */
-const PRICE_RE = /\$\d+(?:,\d{3})*(?:\.(?!00)\d\d)?/;
+const PRICE_RE = /\$\d+(?:,\d\d\d)?(?:\.(?!00)\d\d)?/;
 const PRICE_LABEL_RE = /\b(?:cost|how much|hash cash)\b/i;
 
 /** The price on a line that names it ("Cost: $10", "$10 hash cash"), else the post's first dollar amount. */
