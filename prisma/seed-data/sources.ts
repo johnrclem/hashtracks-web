@@ -4548,7 +4548,7 @@ export const SOURCES = [
         titleHarePattern: "^AH3\\s*#\\d+.*-\\s+(.+)$",
         // #4366: "your NYE Hares Parentis Interruptis and International Dicklomat have lined up …".
         proseHarePatterns: [
-          String.raw`\b[Yy]our (?:[A-Z]+ )?[Hh]ares?,? ([A-Z][^.!?\n]{1,70}?),? (?:has|have|will)\b`,
+          String.raw`\b[Yy]our (?:[A-Z]+ )?[Hh]ares?,? ([A-Z][^.!?,\n]{1,70}?),? (?:has|have|will)\b`,
         ],
         // Campout runs are all-day entries (AH3 #1838), beside open "#18nn"
         // slots and the kennel's birthday: admit only the numbered ones.

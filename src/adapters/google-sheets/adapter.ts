@@ -239,7 +239,7 @@ export interface GoogleSheetsConfig {
   dropRepeatedRunNumbers?: boolean;
   /**
    * #4362 RS2H3: the first tab's "Next run" block holds the coming run, which the tab in `gid`
-   * no longer lists. It replaces that tab's row for the same day. A block that can't be read is
+   * no longer lists. It replaces that tab's row for the same day or the same run. A block that can't be read is
    * an error, so reconcile doesn't cancel the coming run.
    */
   nextRunCell?: boolean;
@@ -1307,7 +1307,7 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     };
   }
 
-  /** Put the first tab's "Next run" in `events`, in place of a row for the same day (`nextRunCell`). */
+  /** Put the first tab's "Next run" in `events`, in place of the row for that day or that run (`nextRunCell`). */
   private async addNextRun(
     url: string, config: GoogleSheetsConfig, sourceUrl: string, minISO: string, maxISO: string, events: RawEventData[],
   ): Promise<void> {
@@ -1316,10 +1316,13 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     const next = parseNextRunCell(parseCSV(await res.text()));
     if (!next) throw new Error("no run found");
     if (next.date < minISO || next.date > maxISO) return;
-    const sameDay = events.findIndex((event) => event.date === next.date);
-    const listed = sameDay < 0 ? undefined : events.splice(sameDay, 1)[0];
+    // The sheet can give two runs one number (2863 on 1 and 7 January), so the hare has to agree too.
+    const isNext = (event: RawEventData) => event.date === next.date
+      || (event.runNumber === next.runNumber && !!next.hares && event.hares === next.hares);
+    const listed = events.find((event) => event.date === next.date);
+    const others = events.filter((event) => !isNext(event));
     const base = { date: next.date, kennelTags: [config.kennelTagRules.default], sourceUrl };
-    events.unshift(overlayKnownFields(listed ?? base, next));
+    events.splice(0, events.length, overlayKnownFields(listed ?? base, next), ...others);
   }
 
   /** Process parsed CSV rows into events, returning results + parse errors.

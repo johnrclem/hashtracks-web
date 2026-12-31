@@ -64,8 +64,8 @@ export interface ReconcileResult {
    */
   markedCancelledEventIds?: string[];
   /**
-   * Sorted IDs of the upcoming events this scrape's coverage includes but doesn't list, and
-   * another source keeps on. That source reads the list from the scrape's log on its next pass.
+   * Sorted IDs of the events after today that this scrape's coverage includes but doesn't list,
+   * and another source keeps on. Absent when there are more than {@link MASS_CANCEL_MIN}. That source reads the list from the scrape's log on its next pass.
    */
   droppedEventIds?: string[];
   /**
@@ -923,7 +923,12 @@ export async function reconcileStaleEvents(
   // A source that marks a run cancelled no longer shields it. That covers one
   // this pass marks too, and one this source just stopped listing.
   let cancelledElsewhereDiag = {};
-  const dropped = [...eventsWithOtherSources].filter((id) => upcomingInCoverage.has(id));
+  // Not today's: a page that lists only runs to come drops one as soon as it has been held.
+  // Nor when many went missing at once, which looks like a broken scrape.
+  const today = toIsoDateString(now);
+  const later = new Set(orphaned.filter((c) => toIsoDateString(c.date) > today).map((c) => c.id));
+  const missingHere = [...eventsWithOtherSources].filter((id) => upcomingInCoverage.has(id) && later.has(id));
+  const dropped = missingHere.length > MASS_CANCEL_MIN ? [] : missingHere;
   const droppedDiag = dropped.length > 0 ? { droppedEventIds: sortedUnique(dropped) } : {};
   if (eventsWithOtherSources.size > 0) {
     const cancelledToo = await sourcesThatCancelledToo(sourceId, eventsWithOtherSources, backing, new Set(dropped));

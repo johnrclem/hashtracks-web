@@ -8,13 +8,13 @@ const HARE_RE = /^hares? ?:/i;
 
 export type NextRun = Pick<RawEventData, "date" | "runNumber" | "title" | "hares" | "location" | "startTime" | "description">;
 
-/** The lines under the "Next run" heading, down to the "." or empty cell that ends the block. */
+/** The lines under the "Next run" heading, down to the "." or "4-week Hareline" heading. A run without a headline leaves its cell empty. */
 function nextRunLines(rows: readonly string[][]): string[] {
   for (const [rowIdx, row] of rows.entries()) {
     const column = row.findIndex((cell) => /^next run$/i.test(cell.trim()));
     if (column < 0) continue;
     const cells = rows.slice(rowIdx + 1).map((below) => below[column]?.trim() ?? "");
-    const end = cells.findIndex((cell) => cell === "" || cell === ".");
+    const end = cells.findIndex((cell) => cell === "." || /\bhareline$/i.test(cell));
     return cells.slice(0, end < 0 ? undefined : end).flatMap((cell) => cell.split("\n")).map((line) => line.trim()).filter(Boolean);
   }
   return [];

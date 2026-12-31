@@ -34,6 +34,11 @@ describe("parseNextRunCell (#4362, #4363)", () => {
     expect(parse(csv)).toEqual({ date: "2027-01-07", runNumber: 2864, hares: "BA", location: "Tin Hau MTR" });
   });
 
+  it("reads the hare below an empty headline cell", () => {
+    const csv = `,Next run\n,RS2H3 2863 Thu 07 Jan 2027 6:45 pm\n,\n,"Hare :BA\nTin Hau MTR"\n,.\n,4-week Hareline`;
+    expect(parse(csv)).toEqual({ date: "2027-01-07", runNumber: 2863, hares: "BA", startTime: "18:45", description: "Tin Hau MTR" });
+  });
+
   it.each([["TBC"], ["TBA"]])("leaves the venue out while it reads %s", (venue) => {
     expect(parse(FIRST_TAB.replace("@ Repulse Bay", `@ ${venue}`))?.location).toBeUndefined();
   });

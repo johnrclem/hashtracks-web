@@ -1121,6 +1121,11 @@ describe("GoogleSheetsAdapter.fetch — nextRunCell (#4362)", () => {
     ]);
   });
 
+  it("drops the long-range row of a run that moved a day, but not another run with its number", async () => {
+    const { events } = await fetchTabs(longRange("2863,12/31/26,Hopeless,,", "2863,1/7/27,BA,,"), new Response(nextRunTab));
+    expect(events.map((e) => [e.date, e.hares])).toEqual([["2027-01-01", "Hopeless"], ["2027-01-07", "BA"]]);
+  });
+
   it.each([
     ["the tab fails", new Response("", { status: 500 })],
     ["the block can't be read", new Response("4-week Hareline")],

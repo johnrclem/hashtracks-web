@@ -12,7 +12,7 @@ WHERE id = 'cmnufw52o0020kfhn7mvxyr40' AND NOT config ? 'nextRunCell';
 
 -- 2. Aloha H3 calendar (#4366): hares named in a sentence. 1 row.
 UPDATE "Source"
-SET config = config || $cfg${"proseHarePatterns": ["\\b[Yy]our (?:[A-Z]+ )?[Hh]ares?,? ([A-Z][^.!?\\n]{1,70}?),? (?:has|have|will)\\b"]}$cfg$::jsonb,
+SET config = config || $cfg${"proseHarePatterns": ["\\b[Yy]our (?:[A-Z]+ )?[Hh]ares?,? ([A-Z][^.!?,\\n]{1,70}?),? (?:has|have|will)\\b"]}$cfg$::jsonb,
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmn6k231a000lggm9uwrx814b' AND NOT config ? 'proseHarePatterns';
 

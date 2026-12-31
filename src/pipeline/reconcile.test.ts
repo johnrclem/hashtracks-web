@@ -2141,6 +2141,26 @@ describe("a run two sources list, and both mark cancelled", () => {
     expect((await pass("src_other", ["src_1", "src_other"])).cancelledEventIds).toEqual(["run_10"]);
   });
 
+  it("doesn't count a run missing on its own day as dropped", async () => {
+    vi.setSystemTime(new Date("2026-11-14T04:00:00Z"));
+    logs.src_other = [log({ reconciliation: { droppedEventIds: ["run_10"] } })];
+    const result = await pass("src_1", ["src_1", "src_other"]);
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.droppedEventIds).toBeUndefined();
+  });
+
+  it("doesn't count more than ten missing runs as dropped", async () => {
+    const runs = Array.from({ length: 11 }, (_, i) =>
+      mockEvent(`gone_${i}`, "kennel_1", `2026-11-${10 + i}`, { sourceUrl: page(100 + i), runNumber: 100 + i }));
+    mockEventFindMany.mockResolvedValueOnce([...runs, run11] as never);
+    mockRawEventFindMany.mockResolvedValueOnce(runs.flatMap((run) => ["src_1", "src_other"].map((sourceId) => ({
+      eventId: run.id, sourceId, source: { enabled: true, replacedById: null },
+    }))) as never);
+    const result = await reconcileStaleEvents("src_1", [listed11], 90, undefined, true);
+    expect(result.multiSourcePreserved).toBe(11);
+    expect(result.droppedEventIds).toBeUndefined();
+  });
+
   it("keeps a dropped run while a third source backs it", async () => {
     logs.src_other = [log({ reconciliation: { droppedEventIds: ["run_10"] } })];
     const result = await pass("src_1", ["src_1", "src_other", "src_third"]);
