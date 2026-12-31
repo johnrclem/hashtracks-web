@@ -825,6 +825,37 @@ describe("buildEventFromSheetRow", () => {
     expect(event!.hares).toBeNull();
   });
 
+  // KJ Harimau (#4294): Run #, Date, Wk #, Hare, Remark, OC / Replacing Hare, Run Site, Occasion, Run Location.
+  describe("replacementHare and locationFallback", () => {
+    const config = {
+      sheetId: "test",
+      columns: { runNumber: 1, date: 2, hares: 4, replacementHare: 6, location: 7, locationFallback: 9, title: 8 },
+      kennelTagRules: { default: "kj-harimau" },
+      requireRunNumber: true,
+      skipUnplannedRows: ["hares", "title"],
+    } as GoogleSheetsConfig;
+    const build = (cells: string) =>
+      buildEventFromSheetRow(cells.split("|"), config, "https://example.com", "2026-08-04");
+
+    it.each([
+      ["a stand-in", "|1564|04/08/2026|32|Night Rider|Replaced by |Loose Cannon|Bukit Gasing Car Park||", "Loose Cannon"],
+      ["a club run's organiser", "|1586|05/01/2027|2|KHHHKJ||Mojito|Hash Heritage||", "Mojito"],
+      ["the hare when nobody stands in", "|1588|19/01/2027|4|Silver Hai Ho|| ||||", "Silver Hai Ho"],
+    ])("names %s", (_label, cells, hares) => {
+      expect(build(cells)?.hares).toBe(hares);
+    });
+
+    it("reads the second venue column only when the first is blank", () => {
+      expect(build("|1587|12/01/2027|3|Vampire|||||PJ DE Inn Car Park, Petaling Jaya")?.location).toBe("PJ DE Inn Car Park, Petaling Jaya");
+      expect(build("|1585|29/12/2026|53|Noisy|||Radio Cafe||Botanik Park Walk")?.location).toBe("Radio Cafe");
+      expect(build("|1588|19/01/2027|4|Silver Hai Ho|||||")?.location).toBeNull();
+    });
+
+    it("skips a numbered week nobody has taken yet", () => {
+      expect(build("|1622|14/09/2027|38| ||||| ")).toBeNull();
+    });
+  });
+
   it("strips placeholder values from extraHares cells", () => {
     const config = {
       sheetId: "test",

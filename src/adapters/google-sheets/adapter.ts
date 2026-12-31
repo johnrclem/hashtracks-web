@@ -76,6 +76,12 @@ export interface GoogleSheetsConfig {
      */
     extraHares?: number[];
     /**
+     * Optional column naming who hares in place of `hares` (KJ Harimau's "OC / Replacing
+     * Hare", #4294: a stand-in, or the organiser of a run the club itself hosts). A filled
+     * cell replaces the `hares` cell; `extraHares` joins them instead.
+     */
+    replacementHare?: number;
+    /**
      * Optional. Column index for the venue/location label. Most harelines
      * carry a venue column, but some forward-schedule sheets list only
      * date + run # + hare (e.g. NSWHHH, whose venue lives on the website
@@ -84,6 +90,8 @@ export interface GoogleSheetsConfig {
      * at merge.
      */
     location?: number;
+    /** Optional column read as the venue of a row whose `location` cell is blank (KJ Harimau's "Run Location", #4294). */
+    locationFallback?: number;
     /**
      * Optional column index for a separate street-address column. Some sheets
      * split the location across two cells: a short venue/city label (e.g.
@@ -835,7 +843,10 @@ function resolveLocationFields(
   // between scrapes must scrub the canonical `locationName`, not inherit the
   // previous value (#2237). An UNCONFIGURED column stays `undefined` so a
   // sibling source can still enrich it (#1579).
-  let location = locationIdx == null ? undefined : (stripPlaceholder(row[locationIdx]) ?? null);
+  const fallbackIdx = config.columns.locationFallback;
+  let location = locationIdx == null
+    ? undefined
+    : (stripPlaceholder(row[locationIdx]) ?? stripPlaceholder(cellByOptionalIndex(row, fallbackIdx)) ?? null);
   // Drop all-lowercase single-token "city shorthand" values (e.g. "sheperdstown")
   // that aren't real venue names. This is a "don't use as venue but don't clear"
   // signal, so leave it `undefined` (preserve) — the merge pipeline still has the
@@ -863,7 +874,8 @@ function resolveLocationFields(
  *  never `undefined` — a row that loses its hares must scrub the stale canonical
  *  `haresText`, not inherit the neighbouring row's value (#2237). */
 function resolveHares(row: string[], config: GoogleSheetsConfig): string | null {
-  const primaryHare = stripPlaceholder(row[config.columns.hares]);
+  const primaryHare = stripPlaceholder(cellByOptionalIndex(row, config.columns.replacementHare))
+    ?? stripPlaceholder(row[config.columns.hares]);
   const extraHareCols = config.columns.extraHares ?? [];
   if (extraHareCols.length === 0) return primaryHare ?? null;
   const all = [primaryHare, ...extraHareCols.map((idx) => stripPlaceholder(row[idx]))]

@@ -172,6 +172,7 @@ const EXPECTED_SOURCES_BY_ADAPTER: Readonly<Record<string, readonly string[]>> =
   LVH3Adapter: ["Las Vegas H3 Events"],
   LadiesH4HkAdapter: ["Ladies H4 Hareline"],
   LaosHashAdapter: ["Laos HHH Website (hashlaos.com)"],
+  LarrikinsNextHashAdapter: ["Carolina Larrikins Next Trail"],
   LarnacaHashAdapter: ["Larnaca H3 Website (Next Run + Future Hares)"],
   LarrikinsAdapter: ["Sydney Larrikins Upcoming Runs"],
   LionCityH3Adapter: ["Lion City H3 Website"],
