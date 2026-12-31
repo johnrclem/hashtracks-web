@@ -249,11 +249,6 @@ describe("extractEventFields", () => {
     expect(fields.runNumber).toBe(1638);
   });
 
-  it("extracts cost into description", () => {
-    const fields = extractEventFields("Cost: $10 covers beer<br>");
-    expect(fields.description).toContain("Hash Cash: $10");
-  });
-
   it("strips embedded time from location", () => {
     const fields = extractEventFields("Start: bankhead station at 1:30<br>Time: 1:30 PM");
     expect(fields.location).toBe("bankhead station");
@@ -922,5 +917,70 @@ describe("extractEventDate — review follow-ups", () => {
 
   it("never rolls Feb 29 back into a year without one", () => {
     expect(extractEventDate("Atlanta Hash (Saturdays) • Leap Trail 2/29", "", "2027-08-01T12:00:00Z", "Saturday")).toBe("2028-02-29");
+  });
+});
+
+/** AH4's post of 18 Dec 2026 (#3880), shortened. The feed ends every post with a "Statistics:" footer. */
+const AH4_CHRISTMAS_POST =
+  'Come all ye Merry People to celebrate with AH4 &amp; PH3 on 12/19!<br>Start is 2180 Irvindale Way at the corner of Ingersoll Rand Dr. in<br>Chamblee.<br>Cost is a mere $10 for your holiday enjoyment, beer stops and food.<br>Time to gather is the usual 1:30 Trail starts when the elves and Santa says they are ready.<br>See you there!<p>Statistics: Posted by <a href="https://board.atlantahash.com/memberlist.php?mode=viewprofile&amp;u=115">Headnurse</a> — Fri Dec 18, 2026 5:26 am</p><hr />';
+
+describe("extractEventFields — cost and post body (#3880)", () => {
+  it("stores the price and the whole post, without the forum's footer", () => {
+    const fields = extractEventFields(AH4_CHRISTMAS_POST);
+    expect(fields.cost).toBe("$10");
+    expect(fields.description).toBe(
+      [
+        "Come all ye Merry People to celebrate with AH4 & PH3 on 12/19!",
+        "Start is 2180 Irvindale Way at the corner of Ingersoll Rand Dr. in",
+        "Chamblee.",
+        "Cost is a mere $10 for your holiday enjoyment, beer stops and food.",
+        "Time to gather is the usual 1:30 Trail starts when the elves and Santa says they are ready.",
+        "See you there!",
+      ].join("\n"),
+    );
+  });
+
+  it("leaves the cost out when the post names no price", () => {
+    const fields = extractEventFields("Start: Lost Druid Brewery<br>No hash cash, pay as you go.");
+    expect(fields).not.toHaveProperty("cost");
+    expect(fields.description).toBe("Start: Lost Druid Brewery\nNo hash cash, pay as you go.");
+  });
+
+  it("does not publish a phone number or an email address", () => {
+    const phone = ["404", "555", "0100"].join("-");
+    const email = ["hare", "example.com"].join("@");
+    expect(extractEventFields(`Lost? Text ${phone} or write ${email}.<br>On-on!`).description).toBe(
+      "Lost? Text [redacted] or write [redacted].\nOn-on!",
+    );
+    expect(extractEventFields(`Call ${["555", "0100"].join("-")} if lost.`).description).not.toContain("0100");
+  });
+
+  it.each([
+    ["Cost: $7.50 for beer", "$7.50"],
+    ["Hash Cash: $10.00", "$10"],
+    ["Rego is $1,000", "$1,000"],
+    // another amount in the post is not the price when a line names it
+    ["Bring a gift under $20.<br>Cost: $10", "$10"],
+    ["Cost: None, just buy your own beers.<br>Hash cash will be $5 for snacks", "$5"],
+    ["Shirts $15, hash cash $5", "$5"],
+    ["Atlanta, GA 30331. $10 hash cash, meet at 12:30", "$10"],
+    ["Bring: $1, headlamp, trail shoes", "$1"],
+  ])("reads the price of %j as %j", (html, cost) => {
+    expect(extractEventFields(html).cost).toBe(cost);
+  });
+
+  it("leaves a link alone when its address holds ten digits", () => {
+    const link = "https://www.facebook.com/events/1234567890/";
+    expect(extractEventFields(`RSVP: ${link} please`).description).toBe(`RSVP: ${link} please`);
+  });
+
+  it("cuts a very long post, never through the middle of an emoji", () => {
+    expect(extractEventFields("On on! ".repeat(600)).description?.length).toBeLessThanOrEqual(2000);
+    // Half an emoji can't be stored: Postgres refuses it in a jsonb value.
+    expect(extractEventFields(`${"a".repeat(1999)}😀 tail`).description).toBe("a".repeat(1999));
+  });
+
+  it("has no description for a post with only a footer", () => {
+    expect(extractEventFields("<p>Statistics: Posted by Sani — Tue Dec 29, 2026 7:30 pm</p>").description).toBeUndefined();
   });
 });

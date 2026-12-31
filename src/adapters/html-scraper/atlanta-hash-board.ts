@@ -12,6 +12,7 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
+import { scrubDescriptionPii } from "../harrier-central/adapter";
 import { safeFetch, type ProxyEgress } from "../safe-fetch";
 import { parse12HourTime, validateSourceConfig, decodeEntities, stripHtmlTags, chronoParseDate, buildDateWindow, cleanLocationName, extractHashRunNumber } from "../utils";
 
@@ -411,6 +412,42 @@ function nextValueLine(lines: string[], idx: number): string | undefined {
   return undefined;
 }
 
+/** Longest description stored, as for Meetup posts. */
+const MAX_DESCRIPTION_LENGTH = 2000;
+/** The feed ends every post with "Statistics: Posted by Sani — Tue Dec 29, 2026 7:30 pm". */
+const POST_FOOTER = "Statistics: Posted by";
+
+/**
+ * The post's own text as the description (#3880), without the feed's footer. A phone number or
+ * email address is redacted: hares post them for one trail, and an event page outlives it.
+ */
+function postDescription(text: string): string | undefined {
+  const footerAt = text.lastIndexOf(POST_FOOTER);
+  const body = footerAt >= 0 ? text.slice(0, footerAt) : text;
+  // The odd pieces are links; an id in one ("/events/1234567890/") is not a phone number.
+  const withoutContacts = body
+    .split(/(https?:\/\/\S+)/)
+    .map((piece, i) => (i % 2 ? piece : scrubDescriptionPii(piece)))
+    .join("");
+  // The cut can fall inside an emoji, and Postgres refuses the half that is left.
+  return withoutContacts.slice(0, MAX_DESCRIPTION_LENGTH).replace(/[\uD800-\uDBFF]$/, "").trim() || undefined;
+}
+
+/** "$10", "$7.50", "$1,000"; the cents of "$10.00" are left off. */
+const PRICE_RE = /\$\d+(?:,\d\d\d)?(?:\.(?!00)\d\d)?/;
+const PRICE_LABEL_RE = /\b(?:cost|how much|hash cash)\b/i;
+
+/** The price on a line that names it ("Cost: $10", "$10 hash cash"), else the post's first dollar amount. */
+function postPrice(text: string): string | undefined {
+  for (const line of text.split("\n")) {
+    const labelAt = line.search(PRICE_LABEL_RE);
+    if (labelAt < 0) continue;
+    const price = PRICE_RE.exec(line.slice(labelAt)) ?? PRICE_RE.exec(line);
+    if (price) return price[0];
+  }
+  return PRICE_RE.exec(text)?.[0];
+}
+
 /**
  * Extract structured event fields from pre-parsed content.
  * Accepts pre-computed plain text (to avoid re-parsing HTML) and Cheerio instance
@@ -545,11 +582,11 @@ export function extractEventFields(
   }
 
   // Cost
-  const costMatch = /\$(\d+)/i.exec(text);
-  if (costMatch) {
-    const desc = fields.description ? `${fields.description} | Hash Cash: $${costMatch[1]}` : `Hash Cash: $${costMatch[1]}`;
-    fields.description = desc;
-  }
+  const cost = postPrice(text);
+  if (cost) fields.cost = cost;
+
+  const description = postDescription(text);
+  if (description) fields.description = description;
 
   return fields;
 }
@@ -673,6 +710,7 @@ function processForumEntries(
         location: fields.location,
         locationUrl: fields.locationUrl,
         startTime: fields.startTime,
+        cost: fields.cost,
         sourceUrl: entry.link,
         description: fields.description,
       });
