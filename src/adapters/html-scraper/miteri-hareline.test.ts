@@ -94,14 +94,14 @@ describe("parseMiteriRow", () => {
     expect(row?.location).toBeUndefined();
   });
 
-  it("opts into forwardDate for standalone rows (year-rollover safety)", () => {
+  it("reads a January date on 30 December as next year (#1503)", () => {
     // Panel rows have no chronological neighbour to anchor the year. Scraping
     // on Dec 30 with a yearless 'Saturday 3 January' must land in the FUTURE
     // (next-year Jan 3), not the past, otherwise the date window drops it. (#1503)
     const dec30 = new Date("2026-12-30T00:00:00Z");
     const row = parseMiteriRow(
       { runText: "2400", dateText: "Saturday 3 January", hareText: "Hare", locationText: "Loc" },
-      { kennelTag: "garden-city-h3", referenceDate: dec30, sourceUrl: "https://x", forwardDate: true },
+      { kennelTag: "garden-city-h3", referenceDate: dec30, sourceUrl: "https://x" },
     );
     expect(row?.date).toBe("2027-01-03");
   });
@@ -425,7 +425,8 @@ describe("MiteriHarelineAdapter.fetch (GCH3-style page) — legacy", () => {
 });
 
 describe("Garden City's plain table (#4357)", () => {
-  const html = `<div class="textwidget"><p><strong>Receding Hare-line</strong></p><table border="1"><tbody>
+  const html = `<div class="textwidget"><p><strong>Next Run: # 2390</strong></p><p><strong>Date:</strong> MONDAY 28 December, 3pm</p></div>
+    <div class="textwidget"><p><strong>Receding Hare-line</strong></p><table border="1"><tbody>
     <tr><td><strong>Run:</strong></td><td><strong>Date:</strong></td><td><strong>Hares:</strong></td><td><strong>Location:</strong></td></tr>
     <tr><td>2392</td><td><span>5 Jan<br /><strong>3pm</strong></span></td><td>Dogs Bollocks<br /> Combined Run (GCH3)</td><td>Carpark Breezes/Avondale Rds</td></tr>
     <tr><td>2394</td><td>19 Jan</td><td></td><td></td></tr>
@@ -439,6 +440,7 @@ describe("Garden City's plain table (#4357)", () => {
     const { events, errors } = await new MiteriHarelineAdapter().fetch(makeSource());
     expect(errors).toEqual([]);
     expect(events).toMatchObject([
+      { date: "2026-12-28", runNumber: 2390, startTime: "15:00" },
       { date: "2027-01-05", runNumber: 2392, startTime: "15:00", hares: "Dogs Bollocks", location: "Carpark Breezes/Avondale Rds", description: "Combined Run (GCH3)" },
       { date: "2027-01-19", runNumber: 2394 },
       { date: "2027-03-09", hares: "Pippi", location: undefined },

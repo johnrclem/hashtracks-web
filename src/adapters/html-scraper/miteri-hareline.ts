@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import type { Element } from "domhandler";
+import { findClockTime } from "../clock-time";
 import type { Source } from "@/generated/prisma/client";
 import type {
   SourceAdapter,
@@ -16,7 +17,6 @@ import {
   fetchHTMLPage,
   MS_PER_DAY,
   normalizeHaresField,
-  parse12HourTime,
   stripPlaceholder,
 } from "../utils";
 
@@ -42,14 +42,7 @@ import {
  * previously stored values rather than clearing them.
  */
 
-const CELL_TIME_RE = /\b\d{1,2}(?:[:.]\d{2})? ?[ap]m\b/i;
 const JOINT_RUN_RE = /^(?:combined|joint) run\b/i;
-
-/** "3pm" / "3.30 pm" → "HH:MM". */
-function parseClockTime(text: string): string | undefined {
-  const [, hour, minutes = "00", half] = /^(\d{1,2})(?:[:.](\d{2}))? ?([ap]m)$/i.exec(text) ?? [];
-  return hour ? parse12HourTime(`${hour}:${minutes} ${half}`) : undefined;
-}
 
 /** A cell's text with its `<br>` line breaks kept. */
 function cellText($: cheerio.CheerioAPI, el: Element): string {
@@ -79,12 +72,12 @@ function cleanCellText(value: string | undefined): string | undefined {
  */
 export function parseMiteriRow(
   row: { runText?: string; dateText?: string; hareText?: string; locationText?: string },
-  opts: { kennelTag: string; referenceDate?: Date; sourceUrl: string; prevDate?: string; forwardDate?: boolean },
+  opts: { kennelTag: string; referenceDate?: Date; sourceUrl: string; prevDate?: string },
 ): RawEventData | null {
   // A start of its own shares the date cell: "5 Jan" / "3pm" (#4357).
   const dateCell = cleanCellText(row.dateText);
-  const timeText = CELL_TIME_RE.exec(dateCell ?? "")?.[0];
-  const dateClean = timeText ? dateCell?.replace(timeText, "").replace(/[\s,]+$/, "") : dateCell;
+  const clock = findClockTime(dateCell ?? "");
+  const dateClean = clock ? dateCell?.slice(0, clock.start).replace(/[\s,]+$/, "") : dateCell;
   if (!dateClean) return null;
 
   // Collapse multi-day ranges ("22-24 May", "22 – 24 May") to the start date.
@@ -93,20 +86,14 @@ export function parseMiteriRow(
   const rangeMatch = /^(\d+)\s*-\s*\d+\s+(.+)/.exec(normalizedRange);
   const dateToParse = rangeMatch ? `${rangeMatch[1]} ${rangeMatch[2]}` : normalizedRange;
 
-  // forwardDate=false is the table default because the monotonic year-walk in
-  // the caller anchors each row from the previous one. For standalone rows
-  // (Next Run panel — no chronological neighbour) the caller passes
-  // forwardDate=true so a yearless "3 January" parsed on Dec 30 doesn't land
-  // in the past and get dropped by the date window. (#1503 year-rollover)
   const parsed = chronoParseDate(
     dateToParse,
     "en-GB",
     opts.referenceDate,
-    { forwardDate: opts.forwardDate ?? false },
   );
   if (!parsed) return null;
-  // The first row has no neighbour. The table lists runs to come, so "5 Jan" read on 31 December
-  // is next year's.
+  // Each row follows the one before it. The first has no neighbour: "3 January" read on 30 December
+  // is next year's (#1503), but a "28 December" panel still up on the 31st is not (#4357).
   const reference = opts.referenceDate ?? new Date();
   const halfYearAgo = new Date(reference.getTime() - 183 * MS_PER_DAY).toISOString().slice(0, 10);
   const date = bumpYearIfBefore(parsed, opts.prevDate ?? halfYearAgo);
@@ -133,7 +120,7 @@ export function parseMiteriRow(
     runNumber,
     hares,
     location,
-    ...(timeText ? { startTime: parseClockTime(timeText) } : {}),
+    ...(clock ? { startTime: clock.time } : {}),
     ...(joint ? { description: joint } : {}),
     sourceUrl: opts.sourceUrl,
   };
@@ -417,14 +404,10 @@ function processMiteriRow(
     acc: RowAcc;
   },
 ): "emitted" | "skipped" {
-  // Panel rows have no neighbour to anchor the year, so opt into forwardDate
-  // to keep a yearless "Saturday 3 January" parsed on Dec 30 from landing in
-  // the past. (#1503)
   const event = parseMiteriRow(row, {
     kennelTag: ctx.kennelTag,
     sourceUrl: ctx.sourceUrl,
     prevDate: ctx.acc.prevDate,
-    forwardDate: ctx.isPanelRow,
   });
   if (!event) return "skipped";
   ctx.acc.prevDate = event.date;

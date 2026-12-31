@@ -1002,7 +1002,7 @@ export async function reconcileStaleEvents(
         ...baseDiag,
         ...movedDiag,
         ...cancelledElsewhereDiag,
-    ...droppedDiag,
+        ...droppedDiag,
         massCancelBlocked: {
           wouldCancel,
           candidatesExamined: sourceCandidates,

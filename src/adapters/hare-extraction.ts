@@ -350,7 +350,7 @@ function collectContinuationLines(normalized: string, match: RegExpExecArray): s
 }
 
 /** What the hares will do, after their names: "Homeo and Nut Mechanic will have some refreshing…" (#4361). */
-const WILL_CLAUSE_RE = / will (?:be (?=[a-z])|(?:bring|give|have|lay|lead|provide|set|take) ).*$/;
+const WILL_CLAUSE_RE = /(?<!\b(?:there|[Hh]ares?|it|they|we|that|you)) will (?:be (?=[a-z])|(?:bring|give|have|lay|lead|provide|set|take) ).*$/;
 
 /**
  * Apply trimming, punctuation/asterisk truncation, boilerplate/phone/label

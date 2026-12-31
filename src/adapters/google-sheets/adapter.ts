@@ -2,7 +2,7 @@ import { findClockTime } from "../clock-time";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
 import { hasAnyErrors } from "../types";
-import { googleMapsSearchUrl, validateSourceConfig, stripPlaceholder, parse12HourTime, buildRunHareTitle, MS_PER_DAY } from "../utils";
+import { googleMapsSearchUrl, validateSourceConfig, overlayKnownFields, stripPlaceholder, parse12HourTime, buildRunHareTitle, MS_PER_DAY } from "../utils";
 import { safeFetch } from "../safe-fetch";
 import { cleanOnAfterText } from "../on-after-text";
 import { extractMoonName, headerMatches } from "./row-fields";
@@ -1318,13 +1318,8 @@ export class GoogleSheetsAdapter implements SourceAdapter {
     if (next.date < minISO || next.date > maxISO) return;
     const sameDay = events.findIndex((event) => event.date === next.date);
     const listed = sameDay < 0 ? undefined : events.splice(sameDay, 1)[0];
-    events.unshift({
-      ...next,
-      title: next.title ?? listed?.title,
-      hares: next.hares ?? listed?.hares,
-      kennelTags: [config.kennelTagRules.default],
-      sourceUrl,
-    });
+    const base = { date: next.date, kennelTags: [config.kennelTagRules.default], sourceUrl };
+    events.unshift(overlayKnownFields(listed ?? base, next));
   }
 
   /** Process parsed CSV rows into events, returning results + parse errors.

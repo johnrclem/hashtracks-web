@@ -111,17 +111,20 @@ export function joinFieldSegments(raw: string): string {
     .join(", ");
 }
 
+const LINE_END_POSTCODE_RE = /[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\W*$/i;
+
 /**
  * Split a venue capture after the line that ends in its postcode: what follows is a note, not the
  * address ("For house number contact Hares" / "or Woolly", #4367).
  */
 function splitVenueNote(raw: string): { address: string; note: string } {
-  const lines = raw.split("\n");
-  const end = lines.findIndex((line) => extractUkPostcode(line.trim()) !== null && /\d[A-Z]{2}\W*$/i.test(line.trim()));
+  const lines = raw.split("\n").map((line) => line.trim());
+  const end = lines.findIndex((line) => LINE_END_POSTCODE_RE.test(line));
   if (end < 0) return { address: raw, note: "" };
-  const note = lines.slice(end + 1).map((line) => line.trim()).filter(Boolean).join(" ");
+  const note = lines.slice(end + 1).filter(Boolean).join(" ");
   // "NR6 7NH, / T.B.C." qualifies the venue, so the cleaner still has to see it.
-  return /^\W*(?:t\.?\s?b\.?\s?[acd]\b|\?)/i.test(note) ? { address: raw, note: "" } : { address: lines.slice(0, end + 1).join("\n"), note };
+  if (/^\W*(?:t\.?\s?b\.?\s?[acd]\b|\?)/i.test(note)) return { address: raw, note: "" };
+  return { address: lines.slice(0, end + 1).join("\n"), note };
 }
 
 /** Parsed fields from a single Norfolk H3 run block. */

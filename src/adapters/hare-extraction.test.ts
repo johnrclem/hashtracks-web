@@ -691,6 +691,7 @@ describe("cleanAndFilterHares — what the hares will do (#4361)", () => {
   it.each([
     ["Homeo and Nut Mechanic will have some refreshing Mimosa Juice waiting for you.", "Homeo and Nut Mechanic"],
     ["Free Will Have Mercy", "Free Will Have Mercy"],
+    ["Corn on the Cock and MRJ. Hares will provide beer", "Corn on the Cock and MRJ"],
   ])("reads the hares of %j", (raw, expected) => {
     expect(cleanAndFilterHares(raw)).toBe(expected);
   });

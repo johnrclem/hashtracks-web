@@ -1,11 +1,10 @@
 import type { RawEventData } from "../types";
-import { cleanLocationName, isVenueUndecided, parse12HourTime, stripPlaceholder } from "../utils";
+import { findClockTime } from "../clock-time";
+import { cleanLocationName, isoDate, isVenueUndecided, MONTHS, stripPlaceholder } from "../utils";
 
 /** "RS2H3 2863 Fri 01 Jan 2027 2:00 pm": run number, date and, when set, the start. */
 const NEXT_RUN_LINE_RE = /\b(\d{3,5}) [A-Z][a-z]{2},? (\d{1,2}) ([A-Z][a-z]{2})[a-z]* (\d{4})\b(.*)$/;
-const TIME_RE = /\b\d{1,2}:\d{2} ?[ap]m\b/i;
 const HARE_RE = /^hares? ?:/i;
-const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
 
 export type NextRun = Pick<RawEventData, "date" | "runNumber" | "title" | "hares" | "location" | "startTime" | "description">;
 
@@ -38,8 +37,8 @@ export function parseNextRunCell(rows: readonly string[][]): NextRun | null {
   const head = NEXT_RUN_LINE_RE.exec(lines[headIdx] ?? "");
   if (!head) return null;
   const [, runNumber, day, monthName, year, rest] = head;
-  const month = MONTHS.indexOf(monthName) / 3 + 1;
-  if (!Number.isInteger(month) || month < 1) return null;
+  const date = isoDate(Number(year), MONTHS[monthName.toLowerCase()] ?? 0, Number(day));
+  if (!date) return null;
 
   const body = lines.slice(headIdx + 1);
   const hareIdx = body.findIndex((line) => HARE_RE.test(line));
@@ -50,15 +49,14 @@ export function parseNextRunCell(rows: readonly string[][]): NextRun | null {
   // The first note can spell the place out: "Repulse Bay beach - Family Day Run".
   const fuller = notes[0]?.split(" - ")[0].trim();
   const venue = place && fuller?.toLowerCase().startsWith(place.toLowerCase()) ? fuller : place;
-  const time = TIME_RE.exec(rest)?.[0];
 
   return {
-    date: `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`,
+    date,
     runNumber: Number.parseInt(runNumber, 10),
     title: stripPlaceholder((at < 0 ? headline : headline.slice(0, at)).trim()),
     hares: hareIdx < 0 ? undefined : stripPlaceholder(body[hareIdx].replace(HARE_RE, "").trim()),
     location: venue && !isVenueUndecided(venue) ? cleanLocationName(venue) ?? undefined : undefined,
-    startTime: time ? parse12HourTime(time) : undefined,
+    startTime: findClockTime(rest)?.time,
     description: notes.join("\n") || undefined,
   };
 }
