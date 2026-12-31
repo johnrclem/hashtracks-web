@@ -34,8 +34,8 @@ const MEETING = String.raw`mis-?\s?man|\bmeeting\b|\bmtg\b|bored m`;
 export const CLUBS: ClubHistory[] = [
   {
     kennel: "flour-city",
-    approved: { rows: 315, digest: "0374b65402ce432f" },
-    atHome: ["2020-09-17", "2023-07-20", "2024-06-27", "2024-12-01", "2025-02-23"],
+    approved: { rows: 315, digest: "a84e00cd6458f597" },
+    hide: ["2019-06-22", "2020-09-17", "2023-07-20", "2023-10-15", "2024-06-27", "2024-12-01", "2024-12-29", "2025-02-23"],
     sourceName: "Flour City H3 Google Calendar",
     before: "2025-03-16",
     notRuns: new RegExp(`${MEETING}|cheap bastards|holiday party|flour city weekend$|winterhash prelube|winter hash in ithaca|moved to|postponed|trail needed|mcc presents|drinking practice`, "i"),
@@ -43,18 +43,18 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "h5-hi",
-    approved: { rows: 79, digest: "40ad329fa988ee5a" },
-    atHome: ["2014-02-11"],
+    approved: { rows: 79, digest: "ba5e1f7acd33f4b7" },
+    hide: ["2014-02-11", "2014-03-18"],
     sourceName: "Honolulu H5 Google Calendar",
     before: "2014-11-01",
     numbers: [1600, 1757],
   },
   {
     kennel: "kwh3",
-    approved: { rows: 294, digest: "e2f4dd16b407972c" },
+    approved: { rows: 294, digest: "b0d2c77dea23c335" },
     // A booked cruise, a wedding, the town's bike ride and a festival listing.
     notOn: ["2018-07-02", "2018-09-02", "2018-10-21", "2019-04-20"],
-    atHome: ["2013-12-21"],
+    hide: ["2013-12-21", "2014-08-02", "2015-07-04", "2019-01-12", "2019-06-01"],
     sourceName: "Key West H3 Google Calendar",
     before: "2020-10-10",
     notRuns: new RegExp(`${MEETING}|\\bparty\\b|parade|happy hour|burlesque|snorkel|cruise|snowballs|jrh3|savannah|brc hash|south florida|^miami|orphans|choir practice|drinking pra|elections|erections$|erecctions|no hash|cancelled|banquet|social|conch train|meet-n-greet|meetup|bogo|brunch|pirate bash|bike ride|begging brother|conch salute|muster|bridge run|market|masquerade|fantasy fest 20|hash weekend$|wedding`, "i"),
@@ -64,10 +64,10 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kawh3",
-    approved: { rows: 553, digest: "8417b7c0738e0ea4" },
+    approved: { rows: 553, digest: "2d9751fbebd27985" },
     // A member's New Year open house.
     notOn: ["2022-12-31"],
-    atHome: ["2015-05-07", "2017-01-05", "2019-09-19"],
+    hide: ["2015-05-07", "2017-01-05", "2017-10-12", "2018-11-22", "2019-09-19", "2019-11-28", "2021-12-23", "2022-11-24", "2022-12-22", "2023-11-23", "2024-04-13"],
     sourceName: "Keep Austin Weird H3 Calendar",
     before: "2025-03-27",
     notRuns: new RegExp(`${MEETING}|^ah3|austin h3|full moon|moon trail|moontrail|moonie|houston h3|eatme|sah3|on the rag|\\botr\\b|ragnarok|ch3 hash ball|kiss my h|hill country|guano|wolf moon|cold moon|winter moon|buck moon|snow moon|moon-eve|bark at the moon|south lamar slam|atx|kaw! social|happy hour|kawmmunity|munnity|erections|elections|postponed|taco hash|recruitment|movie and|planning|\\bparty$|pre-lube$|bdsmh3|tour de hash|nbh5|cow print|rainbow campout 2023`, "i"),
@@ -76,7 +76,8 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kimchi-h3",
-    approved: { rows: 156, digest: "f9166ab480e366fc" },
+    approved: { rows: 156, digest: "100d52fef7225647" },
+    hide: ["2017-10-06"],
     sourceName: "Colorado Springs H3 Calendar",
     before: "2025-12-27",
     notRuns: new RegExp(`${MEETING}|choir|moved to`, "i"),
@@ -92,10 +93,10 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "jhav-h3",
-    approved: { rows: 392, digest: "263af25e2534f70d" },
+    approved: { rows: 391, digest: "57be21f59475ae6d" },
     // Mr. Happy's H3 hosted that day.
     notOn: ["2024-05-25"],
-    atHome: ["2018-07-07", "2021-04-24", "2021-06-19", "2021-09-11", "2022-01-08", "2022-03-19"],
+    hide: ["2018-07-07", "2020-02-29", "2021-04-24", "2021-06-19", "2021-09-11", "2022-01-08", "2022-03-19", "2024-11-30", "2025-04-19"],
     sourceName: "jHavelina H3 Google Calendar",
     before: "2025-12-26",
     notRuns: new RegExp(`${MEETING}|miss?.?man|hash?h?y hour|hahsy|hash hour|splatty hour|sky bar @|kon tiki @|depot bar|borderlands brewing|drinking practice|choir practice|honey badger|hbh3|otoh?3|oto h3|cholla|happy['’]?s|homeless hasher|pot ?luck|gift exchange|super sport|screening|oktoberfest|planning|hops and pizza|danny['’]s delight|disc golf|non hash|next jh3|valentines|bar crawl hashy|new crew|xxxmas$|slosh ball|huachuca|isol?ated hash #4 alt`, "i"),
@@ -113,8 +114,8 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "lah3",
-    approved: { rows: 695, digest: "6977a71894321c1a" },
-    atHome: ["2015-05-18", "2020-05-16", "2021-12-27"],
+    approved: { rows: 693, digest: "51230ac2c7205f2f" },
+    hide: ["2012-04-23", "2015-05-18", "2020-05-16", "2021-08-28", "2021-12-27", "2024-09-28"],
     sourceName: "LAH3 Google Calendar",
     before: "2025-12-20",
     notRuns: new RegExp(`${MEETING}|^(?!.*\\bhash$).*e?rr?ections!?$|marathon$|marathon (?:beer|21)|m@rathon|m['’]thon|goats?\\b|drinking practice|moontain|going away party|jth3|east los h3|get a life|canadian thanksgiving|see mon|lah3 campout$`, "i"),

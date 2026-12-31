@@ -33,6 +33,11 @@ describe("pickRuns", () => {
     expect(runs[0].runNumber).toBe(43);
   });
 
+  it("doesn't take a year for a run number", () => {
+    const years = { ...club, numbers: [14, 2070] as const };
+    expect(reasons([row({ title: "KAW pub crawl 2020" }), row({ title: "KAW 1980's pub crawl" })], years)).toEqual(["unsure", "unsure"]);
+  });
+
   it("drops a run number that isn't the club's own", () => {
     expect(pickRuns([row({ runNumber: 9000 })], club).runs[0].runNumber).toBeUndefined();
   });
@@ -54,7 +59,7 @@ describe("pickRuns", () => {
   });
 
   it("follows the days listed by hand", () => {
-    const { runs, leftOut } = pickRuns([row(), row({ date: "2020-01-09" })], { ...club, notOn: ["2020-01-02"], atHome: ["2020-01-09"] });
+    const { runs, leftOut } = pickRuns([row(), row({ date: "2020-01-09" })], { ...club, notOn: ["2020-01-02"], hide: ["2020-01-09"] });
     expect(leftOut.map((r) => r.date)).toEqual(["2020-01-02"]);
     expect(runs[0].location).toBeUndefined();
   });
@@ -93,6 +98,8 @@ describe("withoutPrivateDetails", () => {
   it.each([
     ["a phone number that ends a sentence", "Call the hare at 555-286-0444."],
     ["a cut-off email", "Pay someone@examp"],
+    ["a cashtag", "Pay $SomeHasher"],
+    ["a payee on the next line", "Venmo to:\nsome-hasher 123"],
     ["a payment handle", "$5 via Venmo: @Some-Hasher"],
     ["a home with a lower-case direction", "at my house\n1234 n Example ct"],
     ["a home on an ordinal street", "Trail from Some Hasher's place\n1234 E 5th St"],

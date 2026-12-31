@@ -39,10 +39,14 @@ const CONTACTS = [
   // An email cut off before the ending: "someone@examp…".
   /[\w.+-]{2,}@[\w-]{2,}/,
   // Payment and social handles, which are often a legal name.
-  /\b(?:venmo|paypal|cash ?app|zelle)\b.{0,20}@\w/i,
+  /\b(?:venmo|paypal|cash ?app|zelle)\b.{0,20}[@$][a-z]/i,
+  /\bpaypal\.me\b|(?:^|\s)\$[A-Za-z]\w{3,}/i,
   /(?:^|\s)@[A-Z][\w-]{5,}/,
   /facebook\.com\/profile/i,
 ];
+
+/** A line on how to pay, with the next line when it ends in "to" or a colon: without the payee it says nothing. */
+const PAYMENT_LINES = /^.*\b(?:venmo|paypal|cash ?app|zelle)\b.*(?:(?<=[:@]\s*|\bto\s*)\n+.*)?$/gim;
 
 /** True for a phone number, email or handle. The scanner misses a number that ends a sentence, so full stops go first. */
 export const hasContact = (text: string): boolean =>
@@ -72,16 +76,16 @@ export function homesIn(rows: readonly RawEventData[]): Set<string> {
   }));
 }
 
-/** The row without phone numbers, emails and hashers' home addresses. `atHome` says that the run is at a home whatever its text says. */
-export function withoutPrivateDetails(row: RawEventData, homes: ReadonlySet<string> = new Set(), atHome = false): RawEventData {
+/** The row without phone numbers, emails and hashers' home addresses. `hidden` drops the venue and text of a run that people, not patterns, found to give a home or contact. */
+export function withoutPrivateDetails(row: RawEventData, homes: ReadonlySet<string> = new Set(), hidden = false): RawEventData {
   const clean = { ...row, title: row.title?.replace(/\s+/g, " ").trim() || undefined };
   const isKnownHome = (text: string): boolean => addressKeys(text).some((key) => homes.has(key));
   // Which address in the text is the home can't be told, so all of them go.
-  const isHome = atHome || saysHome(allText(row)) || isKnownHome(allText(row));
+  const isHome = hidden || saysHome(allText(row)) || isKnownHome(allText(row));
   const isPrivate = (text: string): boolean => hasContact(text) || (isHome && (LOOSE_STREETS.some((street) => street.test(text)) || MAP_POSITION.test(text)));
 
   const location = row.location ?? "";
-  if (atHome || (isHome && (!location || isHomeVenue(location))) || isKnownHome(location) || hasContact(location) || /^https?:/.test(location)) {
+  if (hidden || (isHome && (!location || isHomeVenue(location))) || isKnownHome(location) || hasContact(location) || /^https?:/.test(location)) {
     delete clean.location;
     delete clean.locationStreet;
     delete clean.locationUrl;
@@ -91,7 +95,7 @@ export function withoutPrivateDetails(row: RawEventData, homes: ReadonlySet<stri
   // Any other street could be a home that the text doesn't call one; the venue's own stays.
   const venue = addressKeys(clean.location ?? "");
   const withoutStreets = (text: string): string => text.replace(STREET, (street) => (addressKeys(street).some((key) => venue.includes(key)) ? street : ""));
-  const description = withoutStreets((row.description ?? "").split("\n").filter((line) => !isPrivate(line)).join("\n")).trim();
+  const description = withoutStreets((hidden ? "" : (row.description ?? "")).replace(PAYMENT_LINES, "").split("\n").filter((line) => !isPrivate(line)).join("\n")).trim();
   if (description) clean.description = description;
   else delete clean.description;
   for (const field of ["hares", "cost", "onAfter", "trailLengthText", "locationUrl"] as const) {

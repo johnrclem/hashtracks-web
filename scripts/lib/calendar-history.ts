@@ -22,8 +22,8 @@ export interface ClubHistory {
   unsure?: RegExp;
   /** Days whose entry isn't the club's run although its title reads like one. */
   notOn?: readonly string[];
-  /** Days whose run is at a home that the text doesn't call one: the venue goes. */
-  atHome?: readonly string[];
+  /** Days whose venue or text gives a home or contact that the patterns in `home-address.ts` miss: both go. */
+  hide?: readonly string[];
   /** When set, an entry without its own number or named hares needs one of these words to be a run. */
   runWords?: RegExp;
   /** The run numbers that can be the club's own in this period; any other ("Taco Hash #69") is dropped from the row. */
@@ -98,14 +98,14 @@ export function pickRuns(all: readonly RawEventData[], club: ClubHistory): { run
     const isOwn = (n: number | null | undefined): n is number =>
       !!n && !!club.numbers && n >= club.numbers[0] && n <= club.numbers[1] && (club.numberedAs?.test(row.title ?? "") ?? true);
     const runNumber = isOwn(row.runNumber) ? row.runNumber : undefined;
-    const own = runNumber !== undefined || (row.title?.match(/\b\d{3,4}\b/g) ?? []).some((n) => isOwn(Number(n)));
+    const own = runNumber !== undefined || (row.title?.match(/\b\d{3,4}\b(?!['’]?s)/g) ?? []).some((n) => !row.date.startsWith(n) && isOwn(Number(n)));
     const reason = reasonToLeave(row, club, own, repeated.has(`${seriesOf(row)} ${textOf(row)}`));
     if (reason) {
       leave(row, reason);
       continue;
     }
     const hares = NOT_HARES.test(row.hares ?? "") ? undefined : row.hares;
-    const run = withoutPrivateDetails({ ...row, hares, kennelTags: [club.kennel], runNumber }, homes, club.atHome?.includes(row.date));
+    const run = withoutPrivateDetails({ ...row, hares, kennelTags: [club.kennel], runNumber }, homes, club.hide?.includes(row.date));
     const other = byDay.get(row.date);
     const isFuller = !other || detail(run) > detail(other.run);
     if (other) leave(isFuller ? other.row : row, "second entry that day");
