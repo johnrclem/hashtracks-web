@@ -20,6 +20,7 @@ export type AuditAction =
   | "link_series"
   | "unlink_series"
   | "reattribute_kennel"
+  | "dismiss_joint_run"
   | "add_cohost"
   | "remove_cohost";
 

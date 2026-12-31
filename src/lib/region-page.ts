@@ -8,6 +8,7 @@ import type { HarelineEvent } from "@/components/hareline/EventCard";
 import { prisma } from "@/lib/db";
 import { DISPLAY_EVENT_WHERE } from "@/lib/event-filters";
 import { haversineDistance } from "@/lib/geo";
+import { JOINT_RUNS_SELECT, toJointRunLinks } from "@/lib/joint-run-links";
 import { upcomingConfirmedEventWhere } from "@/lib/kennel-directory";
 import { getRegionCentroid, type RegionLookup } from "@/lib/region";
 
@@ -66,6 +67,7 @@ const REGION_RUN_SELECT = {
     select: { kennel: RUN_KENNEL_SELECT },
     orderBy: { kennel: { shortName: "asc" } },
   },
+  jointRuns: JOINT_RUNS_SELECT,
 } satisfies Prisma.EventSelect;
 
 export type RegionRun = Prisma.EventGetPayload<{ select: typeof REGION_RUN_SELECT }>;
@@ -107,6 +109,7 @@ export function toRegionRunCard(run: RegionRun): HarelineEvent {
   return {
     ...card,
     coHosts: eventKennels.map((ek) => ek.kennel),
+    jointRuns: toJointRunLinks(run),
     date: run.date.toISOString(),
     endDate: run.endDate ? run.endDate.toISOString() : null,
   };

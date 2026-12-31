@@ -3,6 +3,7 @@ import type { HarelineEvent } from "@/components/hareline/EventCard";
 import { prisma } from "@/lib/db";
 import { getTodayUtcNoon } from "@/lib/date";
 import { eventEndMs, HIDE_STOPPED_SCHEDULE_RUNS, withinScheduleOnlyDisplayHorizon } from "@/lib/event-filters";
+import { JOINT_RUNS_SELECT, toJointRunLinks } from "@/lib/joint-run-links";
 
 /**
  * The events a kennel's public page shows, and how it counts them. Shared by
@@ -243,6 +244,7 @@ const KENNEL_PAGE_CARD_SELECT = {
   endDate: true,
   kennel: EVENT_KENNEL_SELECT,
   eventKennels: CO_HOSTS_SELECT,
+  jointRuns: JOINT_RUNS_SELECT,
   childEvents: SERIES_CHILDREN_SELECT,
 } satisfies Prisma.EventSelect;
 
@@ -255,6 +257,7 @@ function toKennelPageCard(row: KennelPageCardRow): HarelineEvent {
     date: row.date.toISOString(),
     endDate: row.endDate ? row.endDate.toISOString() : null,
     coHosts: eventKennels.map((ek) => ek.kennel),
+    jointRuns: toJointRunLinks(row),
     childEvents: childEvents.map((c) => ({ ...c, date: c.date.toISOString() })),
   };
 }

@@ -86,10 +86,12 @@ describe("toRegionRunCard", () => {
       longitude: -74,
       kennel: kennel("NYCH3"),
       eventKennels: [{ kennel: kennel("BRH3") }],
+      jointRuns: [{ jointEvent: { id: "j1", date: day(5), runNumber: 7, startTime: null, kennel: { shortName: "IH3" } } }],
     } as RegionRun;
     const card = toRegionRunCard(run);
     expect(card.date).toBe(day(5).toISOString());
     expect(card.coHosts).toEqual([kennel("BRH3")]);
+    expect(card.jointRuns).toEqual([{ eventId: "j1", kennelName: "IH3", runNumber: 7, startTime: null }]);
     expect(card).not.toHaveProperty("eventKennels");
     expect(card).not.toHaveProperty("locationStreet");
     expect(card).not.toHaveProperty("latitude");

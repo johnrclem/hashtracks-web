@@ -31,6 +31,7 @@ import {
   endsOnOrAfter,
   withinScheduleOnlyDisplayHorizon,
 } from "@/lib/event-filters";
+import { JOINT_RUNS_SELECT, toJointRunLinks, type JointRunLink } from "@/lib/joint-run-links";
 // Tag constant lives in a plain module — a `"use server"` file can only
 // export async functions, so any non-function export (even a string)
 // makes Next strip all exports and fail the build at import sites.
@@ -61,6 +62,8 @@ export interface HarelineListEvent {
   kennel: HarelineKennelLite | null;
   /** Co-host kennels (#1023 step 5). Empty when the event has only a primary. */
   coHosts: HarelineKennelLite[];
+  /** The same run as other kennels list it; undefined when none, like `isScheduleOnly`. */
+  jointRuns?: JointRunLink[];
   runNumber: number | null;
   title: string | null;
   haresText: string | null;
@@ -255,6 +258,7 @@ const HARELINE_EVENT_SELECT = {
     },
     orderBy: { kennel: { shortName: "asc" } },
   },
+  jointRuns: JOINT_RUNS_SELECT,
 } satisfies Prisma.EventSelect;
 
 /** Row type produced by `HARELINE_EVENT_SELECT`. */
@@ -404,6 +408,7 @@ function mapRowToCachedEvent(e: HarelineEventRow): CachedHarelineEvent {
     kennelId: e.kennelId,
     kennel: e.kennel,
     coHosts: e.eventKennels.map((ek) => ek.kennel),
+    jointRuns: toJointRunLinks(e),
     runNumber: e.runNumber,
     title: e.title,
     eventLabel: e.eventLabel,
@@ -571,7 +576,7 @@ const fetchSlimEventsCached = unstable_cache(
   // limit change (incl. the past page size) OR a return-shape change
   // (array → { events, hasMore }) auto-busts stale cache entries rather than
   // serving an incompatible/old-sized payload (CodeRabbit review).
-  [`hareline:events:v3:g${UPCOMING_GLOBAL_LIMIT}k${UPCOMING_KENNEL_LIMIT}p${PAST_EVENTS_LIMIT}`],
+  [`hareline:events:v4:g${UPCOMING_GLOBAL_LIMIT}k${UPCOMING_KENNEL_LIMIT}p${PAST_EVENTS_LIMIT}`],
   { tags: [HARELINE_EVENTS_TAG], revalidate: 3600 },
 );
 
