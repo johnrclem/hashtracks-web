@@ -98,9 +98,9 @@ UPDATE "Event"
 SET latitude = NULL, longitude = NULL, "locationCity" = 'Kyoto', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmndklrmb001e04jlag6runyp' AND "locationCity" = 'Osaka';
 
--- The Pink n Purple page now gives 06:59 PM; 18:59 in Kansas City is 23:59 UTC.
+-- The Pink n Purple page's schedule has the meet at 10:00; that is 15:00 UTC in Kansas City.
 UPDATE "Event"
-SET "startTime" = '18:59', "dateUtc" = TIMESTAMP '2026-08-29 23:59:00', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+SET "startTime" = '10:00', "dateUtc" = TIMESTAMP '2026-08-29 15:00:00', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id = 'cmnq6y9t3000504jvkxq92hzv' AND "startTime" = '12:00';
 
 -- 3. Cancel two events that are not runs. ---------------------------------------------------------
@@ -115,9 +115,9 @@ FROM (VALUES
 WHERE e.id = t.id AND e.date::date = t.day AND e.status = 'CONFIRMED';
 
 -- 4. KL Junior #463 was held on 8 December 2019; the post's date line says 2018 (#4249). -----------
--- 14:00 in Kuala Lumpur is 06:00 UTC.
+-- The post also gives the start, 12:30, which was stored as the usual 14:00. 12:30 in Kuala Lumpur is 04:30 UTC.
 UPDATE "Event" e
-SET date = TIMESTAMP '2019-12-08 12:00:00', "dateUtc" = TIMESTAMP '2019-12-08 06:00:00',
+SET date = TIMESTAMP '2019-12-08 12:00:00', "dateUtc" = TIMESTAMP '2019-12-08 04:30:00', "startTime" = '12:30',
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE e.id = 'cmp9yo4070019hshnlpe85gnp' AND e.date = TIMESTAMP '2018-12-08 12:00:00'
   AND e."startTime" = '14:00'
