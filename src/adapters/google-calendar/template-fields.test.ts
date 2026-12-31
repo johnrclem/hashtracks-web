@@ -333,9 +333,63 @@ describe("extractTemplateFields: On After", () => {
     "On After: No venue as of yet",
     "On After: No formal on after planned. 4 beers in 30-ish minutes is enough.",
     "On After: Will be deciding at final circle 👌",
+    "On After: Post one in the group!", // jHavelina's template prompt (#4220)
     "On After: https://www.jemezmountainbrewhouse.com/",
     `On After: ${"Casa De Skittles and Dicks, 5208 Corundum Ct. NW. We will provide food and drinks. ".repeat(3)}`,
   ])("is null for %j: no venue named, a bare link, or a paragraph", (block) => {
     expect(onAfterOf(block)).toBeNull();
+  });
+});
+
+/** Charlotte H3 Meetup #1255 (9 Jan 2027): every line is bold Markdown, and lines sit in their own paragraphs. */
+const CHARLOTTE_1255 =
+  "**Trail # 1255 - Elections, Dips, & Spreads!**\n\n**Hare: Leo**\n\n**Shiggy: TBD**\n\n**Turds (dogs): Not this the**\n\n**Extra Credit:**\n\n**Pre-lube: TBD**\n\n**On After: Andrews**";
+/** Charlotte H3 Meetup #1252 (31 Oct 2026): the same labels without bold. */
+const CHARLOTTE_1252 =
+  "**Trail # 1252**\nTheme: Zombie AlpacaLips\nHare: LeoharDead\nTrail Type: Infected Zombie Hares in the Woods\nShiggy: 2.69\nTurds (dogs): Bring em', more meat for the hares.\nExtra Credit: Not Available\nPre-lube: 1:00pm Picasso's Sports Café\n\n230 E Harris Blvd, Charlotte, NC 28262\nOn After: Surf Inn\n\n3549 N Sharon Amity Rd, Charlotte, NC 28205";
+/** jHavelina H3 calendar #2101 (3 Oct 2026). */
+const JHAV_2101 =
+  "Hare(s): Touching Me Softly\nStart Location: Loma Alta Trailhead\nBitch (Dog) Friendly: No\nHash Cash: $5\nTrail Type: A-A\nPre Lube: Rocking K Ranch\nOn Afters: Pack decision at circle\n\nWe're the jHavelina Hash House Harriers";
+
+describe("extractTemplateFields: Charlotte H3 (#3276) and jHavelina H3 (#4220)", () => {
+  it("reads Charlotte's plain labels, pre-lube included", () => {
+    expect(extractTemplateFields(CHARLOTTE_1252)).toEqual({
+      trailType: "Infected Zombie Hares in the Woods",
+      difficulty: 3,
+      dogFriendly: null, // "Bring em'" is no verdict the reader trusts
+      prelube: "1:00pm Picasso's Sports Café",
+      onAfter: "Surf Inn",
+    });
+  });
+
+  it("reads the same labels when the line is bold Markdown", () => {
+    expect(extractTemplateFields(CHARLOTTE_1255)).toEqual({
+      difficulty: null,
+      dogFriendly: null,
+      prelube: null,
+      onAfter: "Andrews",
+    });
+    expect(readLine("**On After:** Surf Inn").onAfter).toBe("Surf Inn");
+    expect(readLine("**Turds (dogs): No**").dogFriendly).toBe(false);
+  });
+
+  it("reads jHavelina's spellings", () => {
+    expect(extractTemplateFields(JHAV_2101)).toEqual({
+      trailType: "A-A",
+      dogFriendly: false,
+      prelube: "Rocking K Ranch",
+      onAfter: "Pack decision at circle",
+    });
+  });
+
+  it.each([
+    ["Pre Lube: BOGI's house @ 11am", "BOGI's house @ 11am"],
+    ["Pre-Lube: The Compound at Check-in, 4:30", "The Compound at Check-in, 4:30"],
+    ["Prelube: Zerai's Bar", "Zerai's Bar"],
+    ["Pre Lube: TBD", null],
+    ["Pre Lube:", null],
+    ["Pre Lube: Post one in the group!", null],
+  ])("reads %j as %j", (line, expected) => {
+    expect(readLine(line)).toEqual({ prelube: expected });
   });
 });

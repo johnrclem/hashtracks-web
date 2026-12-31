@@ -2580,6 +2580,8 @@ export const SOURCES = [
         // carry no number. Anchored to the trail context, as Richmond is.
         extractRunNumber: true,
         anchorTrailRunNumber: true,
+        // #3276: "Shiggy: 2.69", "Turds (dogs): No", "Pre-lube: …", "On After: …".
+        readTemplateFields: true,
       },
       kennelCodes: ["ch3-nc"],
     },
@@ -4543,6 +4545,8 @@ export const SOURCES = [
         // whitespace can't be present, and adjacent `\.?\s*$` is the shape
         // SonarCloud S5852 flags as a potential ReDoS.
         titleStripPatterns: [String.raw`[\s\-:]+jhav\s+trail\s+#?\d+\.?$`],
+        // #4220: "Bitch (Dog) Friendly: No", "Trail Type: A-A", "Pre Lube: …", "On Afters: …".
+        readTemplateFields: true,
       },
       kennelCodes: ["jhav-h3"],
     },

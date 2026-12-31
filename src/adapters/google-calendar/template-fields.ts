@@ -9,7 +9,8 @@
  *
  * ABQ H3 writes every Saturday trail like this (#3126). Opt-in per source with
  * `readTemplateFields: true`; no other calendar's fingerprints move. The Meetup
- * adapter reads the same lines under the same setting (Fort Eustis H3, #3784).
+ * adapter reads the same lines under the same setting (Fort Eustis H3, #3784;
+ * Charlotte H3, #3276).
  *
  * Every field is tri-state, as the merge pipeline reads it: label absent →
  * key absent (the stored value is preserved); label present with a usable value
@@ -29,6 +30,7 @@ export interface TemplateFields {
   trailLengthMaxMiles?: number | null;
   difficulty?: number | null;
   dogFriendly?: boolean | null;
+  prelube?: string | null;
   onAfter?: string | null;
 }
 
@@ -38,10 +40,10 @@ const SHORT_VALUE_MAX_LENGTH = 80;
 /** An address runs to two lines under the venue ("2381 Aztec Rd NE" / "Albuquerque, NM 87107"); more is a paragraph. */
 const ON_AFTER_MAX_FOLLOWING_LINES = 2;
 
-/** `Label: value` line. `:` followed by `//` is a link, not a label. */
-const LABEL_LINE_RE = /^([A-Za-z][A-Za-z' -]{0,23}):(?!\/\/)(.*)$/;
+/** `Label: value` line; a label may hold brackets ("Turds (dogs)"). `:` followed by `//` is a link, not a label. */
+const LABEL_LINE_RE = /^([A-Za-z][A-Za-z'() -]{0,23}):(?!\/\/)(.*)$/;
 
-type TemplateLabel = "type" | "trail" | "length" | "shiggy" | "friendliness" | "dog" | "onAfter";
+type TemplateLabel = "type" | "trail" | "length" | "shiggy" | "friendliness" | "dog" | "prelube" | "onAfter";
 
 const TEMPLATE_LABELS = new Map<string, TemplateLabel>([
   ["type", "type"],
@@ -58,7 +60,13 @@ const TEMPLATE_LABELS = new Map<string, TemplateLabel>([
   // #3710 Whoreman "Dog friendly: Yes", #3780 Fort Collins "DOG FRIENDLY: yes".
   ["dog friendly", "dog"],
   ["dogs", "dog"],
+  // #3276 Charlotte (Meetup) "Turds (dogs): No", #4220 jHavelina "Bitch (Dog) Friendly: Yes".
+  ["turds (dogs)", "dog"],
+  ["bitch (dog) friendly", "dog"],
+  ["pre lube", "prelube"],
+  ["prelube", "prelube"],
   ["on after", "onAfter"],
+  ["on afters", "onAfter"],
 ]);
 
 /** Hyphens read as spaces so "On-After" and "On After" share a key. */
@@ -74,7 +82,8 @@ function readLabelledLines(description: string): Map<TemplateLabel, string[]> {
   const found = new Map<TemplateLabel, string[]>();
   let open: string[] | undefined;
   for (const line of description.split("\n")) {
-    const text = line.trim();
+    // Some Charlotte posts bold the whole line: "**Shiggy: 2.69**" (#3276).
+    const text = line.replaceAll("**", "").trim();
     const match = LABEL_LINE_RE.exec(text);
     if (match) {
       const label = TEMPLATE_LABELS.get(labelKey(match[1]));
@@ -276,17 +285,20 @@ export function dogFriendlyFrom(friendliness: string): boolean | null {
   return verdicts.size === 1 && !verdicts.has("unsure") ? verdicts.has("yes") : null;
 }
 
-// ---- On After ---------------------------------------------------------------
+// ---- Pre-lube and On After --------------------------------------------------
 
 /** Case-insensitive: phone autocorrect capitalises a link that starts a line ("Https://maps.app.goo.gl/…"). */
 const LINK_RE = /https?:\/\/\S+/gi;
+/** "Post one in the group!" is jHavelina's template asking for a venue, not naming one (#4220). */
+const VENUE_WANTED_RE = /^post one\b/i;
 /**
- * The venue of an On After line, or null when the hares have not named one. A map link
+ * The venue of a Pre-lube or On After line, or null when the hares have not named one. A map link
  * pasted after the venue ("The Hopper https://maps.app.goo.gl/…") is dropped from the
  * column; the description still has it.
  */
-function onAfterVenue(lines: string[]): string | null {
-  return namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
+function namedVenue(lines: string[]): string | null {
+  const venue = namedOnAfterVenue(lines.join("\n").replaceAll(LINK_RE, " "));
+  return venue && !VENUE_WANTED_RE.test(venue) ? venue : null;
 }
 
 /** The Type line, or a Trail line that starts with a type; undefined when neither says anything. */
@@ -303,7 +315,7 @@ function trailTypeOf(lines: Map<TemplateLabel, string[]>): string | null | undef
 // ---- Entry point ------------------------------------------------------------
 
 /**
- * Read the Type (or Trail) / Length / Friendliness / Dog friendly / On After lines of a description
+ * Read the Type (or Trail) / Length / Friendliness / Dog friendly / Pre-lube / On After lines of a description
  * (already tag-stripped by `normalizeGCalDescription`, so a label and its value
  * share a line). Returns only the fields whose label is present.
  */
@@ -329,7 +341,10 @@ export function extractTemplateFields(description: string): TemplateFields {
   const dog = lines.get("dog");
   if (dog) fields.dogFriendly = dogAnswer(dog[0]);
 
+  const prelube = lines.get("prelube");
+  if (prelube) fields.prelube = namedVenue(prelube);
+
   const onAfter = lines.get("onAfter");
-  if (onAfter) fields.onAfter = onAfterVenue(onAfter);
+  if (onAfter) fields.onAfter = namedVenue(onAfter);
   return fields;
 }
