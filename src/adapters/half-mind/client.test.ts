@@ -7,6 +7,7 @@ import {
   HALF_MIND_USER_AGENT,
   cleanHalfMindSchedule,
   fetchHalfMindListings,
+  fetchHalfMindNear,
   parseHalfMindResponse,
   passesImportBar,
   scopeKey,
@@ -170,6 +171,12 @@ describe("fetchHalfMindListings", () => {
     expect(init?.headers).toEqual({ "User-Agent": HALF_MIND_USER_AGENT, Accept: "application/json" });
     expect(init?.useResidentialProxy).toBeUndefined();
     expect(init?.egress).toBeUndefined();
+  });
+
+  it("asks for the listings around a point", async () => {
+    mocked.mockResolvedValue(res(200, JSON.stringify(HALF_MIND_GA_FIXTURE)));
+    await fetchHalfMindNear({ latitude: 38.303197, longitude: -77.460517 }, 100, NOW);
+    expect(new URL(mocked.mock.calls[0][0]).search).toBe("?lat=38.303&lng=-77.461&radius=100&dead=1");
   });
 
   it.each([406, 429, 403])("HTTP %i is one error, no retry", async (status) => {

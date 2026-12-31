@@ -35,6 +35,8 @@ export interface HalfMindListing {
   status: HalfMindListingStatus;
   lastVerifiedAt: Date | null;
   schedule: string | null;
+  /** The schedule entries as Half-Mind gives them, e.g. "Every Other Saturday 15:00 All Year". */
+  scheduleEntries: string[];
   website: string | null;
   facebookUrl: string | null;
 }
@@ -185,6 +187,7 @@ export function parseHalfMindResponse(body: unknown, now: Date): HalfMindResult 
       status: mapStatus(row),
       lastVerifiedAt: parseVerifiedAt(row.last_verified, now),
       schedule: cleanHalfMindSchedule(row.schedules),
+      scheduleEntries: scheduleEntries(row.schedules).filter(Boolean),
       website: safeUrl(str(row.website)),
       facebookUrl: safeUrl(str(row.facebook)),
     });
@@ -206,10 +209,25 @@ export function passesImportBar(
   return l.latitude !== null && l.longitude !== null;
 }
 
-export async function fetchHalfMindListings(scope: HalfMindScope, now: Date = new Date()): Promise<HalfMindResult> {
-  const params = new URLSearchParams({ country: scope.country });
-  if (scope.state) params.set("state", scope.state);
-  params.set("dead", "1");
+/** Listings of one country (or state), dead ones included. */
+export function fetchHalfMindListings(scope: HalfMindScope, now: Date = new Date()): Promise<HalfMindResult> {
+  return request({ country: scope.country, ...(scope.state ? { state: scope.state } : {}) }, now);
+}
+
+/** Listings within `radiusMiles` of a point, dead ones included. */
+export function fetchHalfMindNear(
+  point: { latitude: number; longitude: number },
+  radiusMiles: number,
+  now: Date = new Date(),
+): Promise<HalfMindResult> {
+  return request(
+    { lat: point.latitude.toFixed(3), lng: point.longitude.toFixed(3), radius: String(radiusMiles) },
+    now,
+  );
+}
+
+async function request(query: Record<string, string>, now: Date): Promise<HalfMindResult> {
+  const params = new URLSearchParams({ ...query, dead: "1" });
 
   let res: Response;
   try {
