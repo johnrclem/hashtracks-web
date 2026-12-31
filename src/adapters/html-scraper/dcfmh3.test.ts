@@ -19,6 +19,7 @@ const SAMPLE_HTML = `
   <p dir="ltr"><span>March 6 - Worm Blood Moon OTH3</span></p>
   <p dir="ltr"><span>April 3, 2026: Full Pink Moon - White House H3</span></p>
   <p dir="ltr"><span>May 2, 2026: Full Flower Moon - Hillbilly H3</span></p>
+  <p dir="ltr"><span>30 May, 2026 - BAH3A</span></p>
   <p dir="ltr"><span>June 6-14: &iexcl;Tour Duh Hash!</span></p>
   <p dir="ltr"><span>June 27, 2026: Full Strawberry Moon - Hangover</span></p>
   <p dir="ltr"><span>July 31, 2026: Full Buck Moon - DCH3</span></p>
@@ -89,6 +90,10 @@ describe("parseDCFMH3Schedule (#1399)", () => {
     expect(byTitleStarts("Full Buck Moon")?.endDate).toBeUndefined();
   });
 
+  it("reads a row typed day-first, with its host (#4134)", () => {
+    expect(byTitleStarts("BAH3A")).toEqual({ date: "2026-05-30", title: "BAH3A", hostKennelCode: "bah3" });
+  });
+
   it("dedups the repeated banner entry", () => {
     const straw = entries.filter((e) => e.title === "Full Strawberry Moon - Hangover");
     expect(straw).toHaveLength(1);
@@ -133,6 +138,17 @@ describe("DCFMH3Adapter", () => {
         date: "2026-09-26",
         title: "Full Harvest Moon - Charm City",
         kennelTags: ["cch3", "dcfmh3"],
+        sourceUrl: source.url,
+      });
+    });
+
+    it("sends no title for a row that says only which kennel hosts (#4134)", async () => {
+      vi.mocked(safeFetch).mockResolvedValue(new Response(SAMPLE_HTML, { status: 200 }));
+      const { events } = await new DCFMH3Adapter().fetch(source, { days: 365 * 50 });
+      expect(events.find((e) => e.kennelTags[0] === "bah3")).toEqual({
+        date: "2026-05-30",
+        title: undefined,
+        kennelTags: ["bah3", "dcfmh3"],
         sourceUrl: source.url,
       });
     });

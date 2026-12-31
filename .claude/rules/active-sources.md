@@ -422,7 +422,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **EWH3 WordPress Trail News** -> HTML_SCRAPER -> ewh3
 - **DCH4 WordPress Trail Posts** -> HTML_SCRAPER -> dch4
 - **Hangover H3 DigitalPress Blog** -> HTML_SCRAPER -> h4
-- **DCFMH3 Google Sites Calendar** -> HTML_SCRAPER -> dcfmh3, ewh3, dch3, dch4, cch3, mvh3, fuh3, h4, wh4
+- **DCFMH3 Google Sites Calendar** -> HTML_SCRAPER -> dcfmh3, ewh3, bah3, dch3, dch4, cch3, mvh3, fuh3, h4, wh4
 - **White House H3 Hareline** -> GOOGLE_SHEETS -> wh4
 
 ### Wichita, KS (1)

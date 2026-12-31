@@ -22,6 +22,7 @@ import { applyDateWindow, chronoParseDate, fetchHTMLPage, stripHtmlTags } from "
  *   January 3, 2026: Smutty Crab H3            (no moon name — host is the title)
  *   March 6 - Worm Blood Moon                  (dash separator, no year)
  *   June 6-14: ¡Tour Duh Hash!                 (date range — emit on start date)
+ *   30 May, 2026 - BAH3A                       (day first)
  *
  * Replaces the former STATIC_SCHEDULE (lunar) source, which could only synthesize
  * a generic placeholder title ("DCFMH3 Full Moon Run") and drifted 1–3 days off
@@ -69,6 +70,20 @@ const SCHEDULE_LINE_RE =
   /^([A-Z]+)\s+(\d{1,2})(?:-(\d{1,2}))?(?:,\s*(\d{4}))?\s*[-:](.+)$/i;
 
 /**
+ * The page's schedule rows, matched. A row typed day-first ("30 May, 2026 - BAH3A",
+ * #4134) is read as if it were month-first like the rest.
+ */
+function matchScheduleRows(page: string): RegExpExecArray[] {
+  // stripHtmlTags flattens each <p>/block to its own line, removes script/style,
+  // decodes entities, and collapses internal whitespace: one entry per line.
+  return stripHtmlTags(page, "\n")
+    .split("\n")
+    .map((line) => SCHEDULE_LINE_RE.exec(line.trim().replace(/^(\d{1,2}) ([A-Z]+)(?=[\s,:-])/i, "$2 $1")))
+    // The regex matches any leading word; only real month names are schedule rows.
+    .filter((m): m is RegExpExecArray => m != null && MONTH_NAMES.has(m[1].toLowerCase()));
+}
+
+/**
  * Host kennel detection (#1400). Only DC-area kennels with a public page are listed; the
  * matched kennelCode becomes the row's primary tag. Keep in sync with the
  * DCFMH3 source's `kennelCodes` in prisma/seed-data/sources.ts (the merge
@@ -77,6 +92,7 @@ const SCHEDULE_LINE_RE =
  */
 const HOST_KENNEL_PATTERNS: readonly [RegExp, string][] = [
   [/\bEWH3\b/i, "ewh3"],
+  [/\bBAH3/i, "bah3"], // the page types "BAH3A" (#4134)
   [/\bDCH4\b/i, "dch4"],
   [/\bDCH3\b/i, "dch3"],
   [/\bCharm City\b/i, "cch3"],
@@ -106,24 +122,12 @@ export interface ParsedScheduleEntry {
  * each `<date>: <title>` entry. `fallbackYear` fills year-less rows ("March 6").
  */
 export function parseDCFMH3Schedule(
-  html: string,
+  page: string,
   fallbackYear: number,
 ): ParsedScheduleEntry[] {
-  // stripHtmlTags flattens each <p>/block to its own line, removes script/style,
-  // decodes entities, and collapses internal whitespace — one schedule entry per
-  // line, exactly what the per-line regex below needs. Non-schedule lines
-  // (headings, nav, the <title>) simply don't match SCHEDULE_LINE_RE.
-  const text = stripHtmlTags(html, "\n");
-
   const seen = new Set<string>();
   const entries: ParsedScheduleEntry[] = [];
-  for (const rawLine of text.split("\n")) {
-    const line = rawLine.trim();
-    const m = SCHEDULE_LINE_RE.exec(line);
-    if (!m) continue;
-    const [, month, startDay, endDay, year, rawTitle] = m;
-    // The regex matches any leading word; only real month names are schedule rows.
-    if (!MONTH_NAMES.has(month.toLowerCase())) continue;
+  for (const [, month, startDay, endDay, year, rawTitle] of matchScheduleRows(page)) {
     const title = rawTitle.trim();
     if (!title) continue;
     const yr = year ?? fallbackYear;
@@ -149,11 +153,8 @@ export function parseDCFMH3Schedule(
  * actual SCHEDULE rows — not every `20xx` in the page source (script islands and
  * Google Sites boilerplate would otherwise outvote the real schedule year).
  */
-function inferScheduleYear(html: string): number {
-  const years = stripHtmlTags(html, "\n")
-    .split("\n")
-    .map((line) => SCHEDULE_LINE_RE.exec(line.trim()))
-    .filter((m): m is RegExpExecArray => m != null && MONTH_NAMES.has(m[1].toLowerCase()))
+function inferScheduleYear(page: string): number {
+  const years = matchScheduleRows(page)
     .map((m) => m[4]) // group 4 = explicit year, if present
     .filter((y): y is string => Boolean(y))
     .map((y) => Number.parseInt(y, 10));
@@ -184,7 +185,8 @@ export class DCFMH3Adapter implements SourceAdapter {
     const events: RawEventData[] = entries.map((e) => ({
       date: e.date,
       ...(e.endDate ? { endDate: e.endDate } : {}),
-      title: e.title,
+      // A row that says only which kennel hosts ("BAH3A") leaves the host's own name for the run alone.
+      title: e.hostKennelCode && !e.title.includes(" ") ? undefined : e.title,
       sourceUrl: url,
       ...(e.hostKennelCode
         ? { kennelTags: [e.hostKennelCode, kennelTag] }
