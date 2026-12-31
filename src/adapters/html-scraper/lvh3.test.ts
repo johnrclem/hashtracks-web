@@ -1,5 +1,6 @@
 import {
   resolveKennelTag,
+  routeLvh3Event,
   extractLvRunNumber,
   extractLocationFromDescription,
   extractHaresFromDescription,
@@ -72,6 +73,24 @@ describe("resolveKennelTag", () => {
     it("returns null when categories are empty (no LVHHH co-tag)", () => {
       expect(resolveKennelTag([], patterns, null, opts)).toBeNull();
     });
+  });
+});
+
+describe("routeLvh3Event (#4345)", () => {
+  const route = (title: string, categorySlugs: string[] = []) =>
+    routeLvh3Event({ title, categorySlugs }, (c) => (c.includes("assh3") ? "ass-h3" : null));
+
+  it.each(["Green Mess – LVHHH Trail# 1746", "Trail# 1717 – BMC & Fetch", "LVHHH #1684"])(
+    "files %s under Las Vegas H3 when the site gave it no category",
+    (title) => expect(route(title)).toBe("lv-h3"),
+  );
+  it.each(["SCH3 #179", "Rat Pack# 27 – Year of the horse", "Trail clean-up day", "LVHHH Green Mess Weekend"])(
+    "leaves %s out",
+    (title) => expect(route(title)).toBeNull(),
+  );
+  it("goes by the category when there is one", () => {
+    expect(route("Trail# 1746", ["trails"])).toBeNull();
+    expect(route("Trail# 1746", ["assh3"])).toBe("ass-h3");
   });
 });
 
