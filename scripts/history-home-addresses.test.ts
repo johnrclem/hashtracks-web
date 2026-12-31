@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import copenhagen from "./data/ch3-dk-history.json";
+import howling from "./data/ch4-dk-runsheet-2002-2025.json";
 import dallas from "./data/dfw-calendar-history-2012-2024.json";
 import copenhagenHandoff from "../docs/kennel-onboarding/handoffs/2026-12-13-ch3-dk-runlist.data.json";
 import dallasHandoff from "../docs/kennel-onboarding/handoffs/2026-12-20-dfw-calendar-history.data.json";
@@ -34,6 +35,7 @@ describe("history loads keep hashers' home addresses out", () => {
   it.each([
     ["Copenhagen", [...copenhagen.create, ...copenhagen.enrich]],
     ["Copenhagen handoff", [...copenhagenHandoff.create, ...copenhagenHandoff.enrich]],
+    ["Copenhagen Howling", howling],
     ["Copenhagen Howling handoff", howlingHandoff],
     ["Dallas–Fort Worth", dallas],
     ["Dallas–Fort Worth handoff", dallasHandoff],
