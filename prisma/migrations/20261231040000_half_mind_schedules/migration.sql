@@ -4,7 +4,8 @@
 --  1. fuh3, saintlyh3, pbh3, uh3 run every other week and no source says which week, so their projected dates were
 --     guesses (fuh3's fell on Sundays; it runs on Saturdays). Their static schedules go off, their upcoming
 --     projected runs are cancelled (fuh3's past ones too), and an undated rule says "every other <day>" instead.
---  2. mvh3, gfh3, dch3 (hidden until now) and b2b-h3 have a schedule that gives dates: they get a static schedule.
+--  2. mvh3, gfh3 (hidden until now) and b2b-h3 have a schedule that gives dates: they get a static schedule. dch3's
+--     would too, but its page has been silent since 31 Jul 2026, so it gets undated rules (owner, 31 Dec).
 --     gfh3 and dch3 change day with the season; April and October are an approximation.
 --  3. fuh3, mvh3, gfh3 and dch3 are shown. hillbillyh3, smuttycrab, ch4 and cunth3 are shown as listing-only: we
 --     have no run of theirs and no dates, the case Kennel.listingOnly exists for.
@@ -49,8 +50,6 @@ FROM (VALUES
   ('src_mvh3_static', 'Mount Vernon H3 Static Schedule', 'https://www.facebook.com/groups/118155668390181', '{"kennelTag": "mvh3", "rrule": "FREQ=WEEKLY;BYDAY=SA", "startTime": "10:00", "defaultTitle": "Mount Vernon H3 Weekly Run", "defaultLocation": "Alexandria, VA", "defaultDescription": "Every Saturday morning at 10 AM in Alexandria and the surrounding area. Start locations are posted in the Facebook group: https://www.facebook.com/groups/118155668390181"}'),
   ('src_gfh3_static_summer', 'Great Falls H3 Static Schedule (Summer Wednesdays)', 'https://www.facebook.com/groups/233500586739346', '{"kennelTag": "gfh3", "rrule": "FREQ=WEEKLY;BYDAY=WE;BYMONTH=4,5,6,7,8,9", "startTime": "19:00", "defaultTitle": "Great Falls H3 Weekly Run", "defaultLocation": "Great Falls, VA", "defaultDescription": "Wednesday evenings in spring and summer, usually at 7 PM. The season changes around April and October. Start locations are posted in the Facebook group: https://www.facebook.com/groups/233500586739346"}'),
   ('src_gfh3_static_winter', 'Great Falls H3 Static Schedule (Winter Saturdays)', 'https://www.facebook.com/groups/233500586739346', '{"kennelTag": "gfh3", "rrule": "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3", "defaultTitle": "Great Falls H3 Weekly Run", "defaultLocation": "Great Falls, VA", "defaultDescription": "Saturdays in fall and winter; the start time varies. The season changes around April and October. Times and start locations are posted in the Facebook group: https://www.facebook.com/groups/233500586739346"}'),
-  ('src_dch3_static_summer', 'DCH3 Static Schedule (Summer Mondays)', 'https://www.facebook.com/DCHashHouseHarriers/', '{"kennelTag": "dch3", "rrule": "FREQ=WEEKLY;BYDAY=MO;BYMONTH=4,5,6,7,8,9", "startTime": "19:00", "defaultTitle": "DCH3 Weekly Run", "defaultLocation": "Washington, DC", "defaultDescription": "Monday evenings in summer. Men only. The season changes around April and October. Check with the kennel for the start location: https://www.facebook.com/DCHashHouseHarriers/"}'),
-  ('src_dch3_static_winter', 'DCH3 Static Schedule (Winter Saturdays)', 'https://www.facebook.com/DCHashHouseHarriers/', '{"kennelTag": "dch3", "rrule": "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3", "startTime": "15:00", "defaultTitle": "DCH3 Weekly Run", "defaultLocation": "Washington, DC", "defaultDescription": "Saturday afternoons in winter. Men only. The season changes around April and October. Check with the kennel for the start location: https://www.facebook.com/DCHashHouseHarriers/"}'),
   ('src_b2b_h3_static', 'Bay 2 Beaches H3 Static Schedule', 'https://www.facebook.com/groups/1387039994854156', '{"kennelTag": "b2b-h3", "rrule": "FREQ=MONTHLY;BYDAY=1SU", "startTime": "14:00", "defaultTitle": "Bay 2 Beaches H3 Monthly Run", "defaultLocation": "Tampa, FL", "defaultDescription": "First Sunday of each month, around Tampa Bay and the Pinellas beaches. Start locations are posted in the Facebook group: https://www.facebook.com/groups/1387039994854156"}')
 ) AS v(id, name, url, config)
 ON CONFLICT (name, type) DO NOTHING;
@@ -61,8 +60,6 @@ FROM (VALUES
   ('sk_mvh3_static', 'Mount Vernon H3 Static Schedule', 'mvh3'),
   ('sk_gfh3_static_summer', 'Great Falls H3 Static Schedule (Summer Wednesdays)', 'gfh3'),
   ('sk_gfh3_static_winter', 'Great Falls H3 Static Schedule (Winter Saturdays)', 'gfh3'),
-  ('sk_dch3_static_summer', 'DCH3 Static Schedule (Summer Mondays)', 'dch3'),
-  ('sk_dch3_static_winter', 'DCH3 Static Schedule (Winter Saturdays)', 'dch3'),
   ('sk_b2b_h3_static', 'Bay 2 Beaches H3 Static Schedule', 'b2b-h3')
 ) AS v(id, name, code)
 JOIN "Source" s ON s.name = v.name AND s.type = 'STATIC_SCHEDULE'::"SourceType"
@@ -83,8 +80,8 @@ FROM (VALUES
   ('mig_hm_mvh3_6', 'mvh3', 'FREQ=WEEKLY;BYDAY=SA', '10:00', 'HIGH', 'STATIC_SCHEDULE', NULL, NULL, NULL, 0, NULL),
   ('mig_hm_gfh3_7', 'gfh3', 'FREQ=WEEKLY;BYDAY=WE;BYMONTH=4,5,6,7,8,9', '19:00', 'HIGH', 'SEED_DATA', 'Summer', '04-01', '09-30', 0, NULL),
   ('mig_hm_gfh3_8', 'gfh3', 'FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3', NULL, 'HIGH', 'SEED_DATA', 'Winter', '10-01', '03-31', 1, NULL),
-  ('mig_hm_dch3_9', 'dch3', 'FREQ=WEEKLY;BYDAY=MO;BYMONTH=4,5,6,7,8,9', '19:00', 'HIGH', 'SEED_DATA', 'Summer', '04-01', '09-30', 0, NULL),
-  ('mig_hm_dch3_10', 'dch3', 'FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3', '15:00', 'HIGH', 'SEED_DATA', 'Winter', '10-01', '03-31', 1, NULL),
+  ('mig_hm_dch3_9', 'dch3', 'CADENCE=WEEKLY;BYDAY=MO', '19:00', 'LOW', 'SEED_DATA', 'Summer', '04-01', '09-30', 0, NULL),
+  ('mig_hm_dch3_10', 'dch3', 'CADENCE=WEEKLY;BYDAY=SA', '15:00', 'LOW', 'SEED_DATA', 'Winter', '10-01', '03-31', 1, NULL),
   ('mig_hm_b2b-h3_11', 'b2b-h3', 'FREQ=MONTHLY;BYDAY=1SU', '14:00', 'HIGH', 'SEED_DATA', NULL, NULL, NULL, 0, NULL)
 ) AS v(id, code, rrule, start, conf, source, label, vfrom, vuntil, ord, notes)
 JOIN "Kennel" k ON k."kennelCode" = v.code

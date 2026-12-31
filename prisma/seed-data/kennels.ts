@@ -761,10 +761,11 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "dch3", shortName: "DCH3", fullName: "DC Hash House Harriers", region: "Washington, DC",
       facebookUrl: "https://www.facebook.com/DCHashHouseHarriers/",
       foundedYear: 1972,
-      // The Apr/Oct switch is an approximation: no source gives the dates.
+      // Half-Mind's schedule, undated: its Facebook Page has been silent since 31 Jul 2026. The Apr/Oct
+      // switch is an approximation.
       scheduleRules: [
-        { rrule: "FREQ=WEEKLY;BYDAY=MO;BYMONTH=4,5,6,7,8,9", startTime: "19:00", label: "Summer", validFrom: "04-01", validUntil: "09-30", displayOrder: 0 },
-        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3", startTime: "15:00", label: "Winter", validFrom: "10-01", validUntil: "03-31", displayOrder: 1 },
+        { rrule: "CADENCE=WEEKLY;BYDAY=MO", startTime: "19:00", confidence: "LOW", label: "Summer", validFrom: "04-01", validUntil: "09-30", displayOrder: 0 },
+        { rrule: "CADENCE=WEEKLY;BYDAY=SA", startTime: "15:00", confidence: "LOW", label: "Winter", validFrom: "10-01", validUntil: "03-31", displayOrder: 1 },
       ],
       scheduleNotes: "Mondays 7:00 PM in summer; Saturdays 3:00 PM in winter.",
       description: "The original DC kennel (est. 1972). Men only. Monday evenings in summer, Saturday afternoons in winter.",

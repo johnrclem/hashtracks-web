@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (478)
+# Active Sources (476)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (213 sources)
+## United States (211 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -417,10 +417,8 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Burlington H3 Google Calendar** -> GOOGLE_CALENDAR -> burlyh3
 - **Burlington H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> burlyh3
 
-### Washington, DC (9)
+### Washington, DC (7)
 - **Mount Vernon H3 Static Schedule** -> STATIC_SCHEDULE -> mvh3
-- **DCH3 Static Schedule (Summer Mondays)** -> STATIC_SCHEDULE -> dch3
-- **DCH3 Static Schedule (Winter Saturdays)** -> STATIC_SCHEDULE -> dch3
 - **EWH3 Google Calendar** -> GOOGLE_CALENDAR -> ewh3
 - **EWH3 WordPress Trail News** -> HTML_SCRAPER -> ewh3
 - **DCH4 WordPress Trail Posts** -> HTML_SCRAPER -> dch4
