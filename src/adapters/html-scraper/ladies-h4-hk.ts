@@ -20,7 +20,7 @@ export function parseLadiesH4Row(
 ): RawEventData | null {
   if (cells.length < 2) return null;
 
-  const [dateCell, runNoCell, haresCell, locationCell, onOnCell] = cells;
+  const [dateCell, runNoCell, haresCell, locationCell = "", onOnCell] = cells;
 
   // Parse date using chrono-node with en-GB locale (UK-style dates common in HK)
   const date = chronoParseDate(dateCell ?? "", "en-GB", undefined, { forwardDate: true });
@@ -32,7 +32,7 @@ export function parseLadiesH4Row(
   const hares = haresCell?.trim();
   const validHares = hares && !isPlaceholder(hares) ? hares : undefined;
 
-  const place = locationCell?.trim() || undefined;
+  const place = locationCell.trim() || undefined;
   // #3323: "A~B" in the LOCATION cell is the trail type; null clears a place stored from it.
   const trailType = place && isTrailTypeOnly(place) ? place : undefined;
   const location = trailType ? null : place;
