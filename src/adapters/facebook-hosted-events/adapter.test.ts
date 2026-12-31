@@ -524,6 +524,23 @@ describe("FacebookHostedEventsAdapter — fetch", () => {
       expect((await run("Eppleman Park", setting)).location).toMatch(/^Eppleman Park/);
     });
 
+    it("clears the place only once the post was read (#4356)", async () => {
+      const setting = { locationOmitIfMatches: [String.raw`\bThere and Every ?Where\b`] };
+      mockedFetch
+        .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML.replaceAll('"Big Air Myrtle Beach"', '"There and Every Where"')))
+        .mockRejectedValueOnce(new Error("timeout"));
+      const source = makeSource({ kennelTag: "gsh3", pageHandle: "GrandStrandHashing", timezone: "America/New_York", upcomingOnly: true, ...setting });
+      const [unread] = (await new FacebookHostedEventsAdapter().fetch(source, { days: 365 })).events;
+      expect(unread.location).toBeUndefined();
+      const [read] = await (async () => {
+        mockedFetch
+          .mockResolvedValueOnce(htmlResponse(FIXTURE_HTML.replaceAll('"Big Air Myrtle Beach"', '"There and Every Where"')))
+          .mockResolvedValueOnce(htmlResponse(DETAIL_FIXTURE_HTML.replace(/("event_description":\{[^}]*?"text":")(?:[^"\\]|\\.)*"/, `$1More info TBA"`)));
+        return (await new FacebookHostedEventsAdapter().fetch(source, { days: 365 })).events;
+      })();
+      expect(read.location).toBeNull();
+    });
+
     it("reads a price in prose only for a source with patterns (#3941)", async () => {
       expect(await run("Eppleman Park", { costPatterns: [String.raw`(\$\d{1,3}) hash cash\b`] })).toMatchObject({ cost: "$5" });
       expect((await run("Eppleman Park")).cost).toBeUndefined();

@@ -20,7 +20,7 @@
  * shows there in full.
  */
 import { namedOnAfterVenue } from "../on-after-text";
-import { parseShiggy, readTrailLengths } from "../trail-metrics";
+import { LENGTH_QUALIFIER_RE, parseShiggy, readTrailLengths } from "../trail-metrics";
 import { normalizeDescriptionKey, stripPlaceholder } from "../utils";
 
 export interface TemplateFields {
@@ -129,7 +129,6 @@ function sameLineValue(raw: string): string | null {
 /** The Eagle (long) and Turkey (short) trails run side by side; a figure or a verdict may be for just one of them. */
 const TWO_TRAILS_RE = /\b(?:turkeys?|eagles?)\b/i;
 const MILES_WORD_RE = /\b(?:miles?|mi|km|kms|kilomet\w*)\b/i;
-const LENGTH_QUALIFIER_RE = /^(?:~|(?:about|approx\.?|approximately|around|roughly)\s)\s*/i;
 // A figure is "3" or "3.5". Written as an alternation, not `\d+(?:\.\d+)?`, and anchored: no
 // quantifier sits inside another, so none of these can backtrack into a slow match.
 const NUMBER_RE = /^(\d+\.\d+|\d+)/;

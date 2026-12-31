@@ -28,7 +28,7 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, ScrapeResult, RawEventData } from "../types";
-import { validateSourceConfig, applyDateWindow, compilePatterns, trailTypeFrom } from "../utils";
+import { validateSourceConfig, applyDateWindow, compilePatterns, costFromPatterns, trailTypeFrom } from "../utils";
 import { onAfterFromPatterns } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, formatYmdInTimezone } from "@/lib/timezone";
@@ -306,8 +306,13 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // `usedProxy` already implies `forceProxy` (the forceProxy branch of
     // fetchFbListing returns usedProxy:true), so it's the single source of
     // truth for "did this scrape need the proxy?".
-    const enriched = await enrichWithDetails(omitPlaces(windowed.events, config.locationOmitIfMatches), { useProxy: usedProxy });
-    enriched.events = readPostPatterns(enriched.events, config);
+    const omit = compilePatterns(config.locationOmitIfMatches ?? [], "i");
+    const omitted = new Set(windowed.events.filter((e) => isOmittedPlace(e, omit)).map((e) => e.sourceUrl));
+    const listed = windowed.events.map((e) => (omitted.has(e.sourceUrl) ? withoutPlace(e) : e));
+    const enriched = await enrichWithDetails(listed, { useProxy: usedProxy });
+    // Null clears a stored venue, so only once the post was read and names none.
+    enriched.events = readPostPatterns(enriched.events, config)
+      .map((e) => (omitted.has(e.sourceUrl) && e.description && !e.location ? { ...e, location: null } : e));
 
     // Past-events backfill (#1940). Best-effort and isolated: a past-tab
     // failure is recorded in diagnostics only — never added to top-level
@@ -330,7 +335,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
 
     // Merge upcoming + past, deduping by FB event id so an event appearing on
     // both tabs (e.g. "today") keeps its enriched upcoming copy.
-    const combinedEvents = dedupeByEventId([...enriched.events, ...omitPlaces(past.events, config.locationOmitIfMatches)]);
+    const combinedEvents = dedupeByEventId([...enriched.events, ...past.events.map((e) => (isOmittedPlace(e, omit) ? withoutPlace(e) : e))]);
     if (config.titleRunNumberPatterns?.length) clearRepeatedRunNumbers(combinedEvents);
 
     return {
@@ -532,18 +537,18 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
   };
 }
 
-/** Read `onAfterPatterns` / `trailTypePatterns` from each post; without them the events are unchanged. */
-/** Drop a place the source lists as none, with its pin. Null clears one stored before. */
-function omitPlaces(events: RawEventData[], patterns: string[] | undefined): RawEventData[] {
-  const omit = compilePatterns(patterns ?? [], "i");
-  if (omit.length === 0) return events;
-  return events.map((event) => {
-    const { location } = event;
-    if (!location || !omit.some((re) => re.test(location))) return event;
-    return { ...event, location: null, latitude: undefined, longitude: undefined };
-  });
+/** Whether the source lists this place as none (#4356). */
+function isOmittedPlace(event: RawEventData, omit: RegExp[]): boolean {
+  const { location } = event;
+  return !!location && omit.some((re) => re.test(location));
 }
 
+/** The event without its place and pin: undefined, so a venue read from the post earlier stays. */
+function withoutPlace(event: RawEventData): RawEventData {
+  return { ...event, location: undefined, latitude: undefined, longitude: undefined };
+}
+
+/** Read `onAfterPatterns` / `trailTypePatterns` / `costPatterns` from each post; without them the events are unchanged. */
 function readPostPatterns(events: RawEventData[], config: FacebookHostedEventsConfig): RawEventData[] {
   const onAfterPatterns = compilePatterns(config.onAfterPatterns ?? []);
   const trailTypePatterns = compilePatterns(config.trailTypePatterns ?? []);
@@ -553,7 +558,7 @@ function readPostPatterns(events: RawEventData[], config: FacebookHostedEventsCo
     if (!event.description) return event;
     const { description } = event;
     const onAfter = onAfterFromPatterns(description, onAfterPatterns);
-    const cost = event.cost ?? costPatterns.map((re) => re.exec(description)?.[1]).find(Boolean);
+    const cost = event.cost ?? costFromPatterns(description, costPatterns);
     return {
       ...event,
       ...(cost && { cost }),

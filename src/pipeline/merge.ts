@@ -9,7 +9,7 @@ import { isRecordNotFound, isUniqueConstraintViolation } from "@/lib/prisma-erro
 import { generateFingerprint } from "./fingerprint";
 import { resolveKennelTag, resolveKennelTags, clearResolverCache, describeUnmatched, primeSourceKennelCodes } from "./kennel-resolver";
 import { createGeocodeCache, extractCoordsFromMapsUrl, geocodeVenue, isValidCoords, lookupMapsPlace, resolveShortMapsUrl, reverseGeocode, parseDMSFromLocation, stripDMSFromLocation, type GeocodeCache } from "@/lib/geo";
-import { isPlaceholder, US_STATE_CODES, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
+import { isPlaceholder, isThemelessPlaceholderTitle, isKennelRunMarkerTitle, decodeEntities, replaceBrTags, HARE_BOILERPLATE_RE, CTA_EMBEDDED_PATTERNS } from "@/adapters/utils";
 import { containsHarePii, scrubHarePii } from "@/adapters/hare-pii";
 import { LOCATION_EMAIL_CTA_RE } from "./audit-checks";
 import { levenshtein } from "@/lib/fuzzy";
@@ -160,7 +160,7 @@ function sanitizeRawFields(event: RawEventData): void {
 const PICK_UP_HASH_RE = /^pick[\s-]?up\s+hash(?:[!.]*$|\s*[-–—(])/i;
 
 /** "TBD - To volunteer, …", "TBD Volunteer to Hare", "Who knows! (No, …" (#4040): the slot is open. "TBD - SDH3 Mismanagement & other super hares" names some. */
-const OPEN_SLOT_OPENING_RE = /^(?:tb[ad] ?(?:\(|- to volunteer|volunteer)|who knows ?(?:[?!,-]|$))/i;
+const OPEN_SLOT_OPENING_RE = /^(?:tb[ad] ?(?:- to )?volunteer|who knows ?(?:[?!]|- ?it\b))/i;
 /** "Optional – anyone wants to set a run …??" (#3920), "Anyone wanna volunteer?". */
 const ASKS_ANYONE_RE = /\banyone (?:who )?(?:wants? to|wanna) (?:set|lay|hare|volunteer)\b/i;
 
@@ -1749,8 +1749,6 @@ export function sanitizeLocation(location: string | null | undefined): string | 
   // location-only placeholder, so it lives here rather than in isPlaceholder,
   // which titles and hares share.
   if (isLocationPlaceholder(t)) return null;
-  // #4052 "PA": a calendar without a venue fills in the state alone.
-  if (US_STATE_CODES.has(t)) return null;
   // Strip embedded DMS coordinates (e.g., "Fort Misery, 34°08'52.8"N 112°22'05.6"W") — coords stored separately
   t = stripDMSFromLocation(t);
   // Filter "Online event" (Meetup/Calendar default for virtual events — not valid for hash runs)

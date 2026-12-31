@@ -7,7 +7,7 @@ import type {
   SourceAdapter,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { cleanOnAfterText } from "../on-after-text";
+import { namedOnAfterVenue } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 
@@ -214,13 +214,15 @@ const STARRED_NOTE_RE = /\*{2,}([^*\n]{3,120})\*{2,}/g;
 /** The trail type that opens the Format line ("A to A. Bag drop 5:30pm for Walkers"). */
 const FORMAT_TRAIL_TYPE_RE = /^A to [A-Z]\b'?/i;
 /** "ONONON: Yes" / "No" answers whether there is one; it names no venue. */
-const YES_NO_RE = /^(?:yes|no)\b/i;
+const YES_NO_RE = /^(?:yes|no)[.!]?$/i;
+
+const ONONON_RE = /\bONONON\s*:/i;
 
 /** The ONONON line's venue: undefined without the line, null when it is empty or only says yes or no. */
 function onAfterVenue(segText: string): string | null | undefined {
-  if (!/\bONONON\s*:/i.test(segText)) return undefined;
-  const value = extractLabeled(segText.replaceAll(STARRED_NOTE_RE, "\n"), /\bONONON\s*:/i);
-  return value && !YES_NO_RE.test(value) ? (cleanOnAfterText(value) ?? null) : null;
+  if (!ONONON_RE.test(segText)) return undefined;
+  const value = extractLabeled(segText.replaceAll(STARRED_NOTE_RE, "\n"), ONONON_RE);
+  return value && !YES_NO_RE.test(value) ? namedOnAfterVenue(value) : null;
 }
 
 /**

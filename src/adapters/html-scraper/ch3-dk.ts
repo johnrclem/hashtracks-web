@@ -100,7 +100,7 @@ function parseCh3Entry(heading: string, body: string, sourceUrl: string): RawEve
   }
 
   const description = notes.length ? notes.join("\n") : undefined;
-  const onAfter = description && onAfterFromPatterns(description, ON_AFTER_PATTERNS);
+  const onAfter = onAfterFromPatterns(description ?? "", ON_AFTER_PATTERNS);
   return {
     date,
     kennelTags: [KENNEL_TAG],
@@ -110,7 +110,7 @@ function parseCh3Entry(heading: string, body: string, sourceUrl: string): RawEve
     hares: cleanValue(fields.get("hare")),
     location: cleanValue(fields.get("location")),
     description,
-    ...(onAfter && { onAfter }),
+    ...(onAfter === undefined ? {} : { onAfter }),
     sourceUrl,
   };
 }

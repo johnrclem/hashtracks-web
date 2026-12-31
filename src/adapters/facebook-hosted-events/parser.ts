@@ -1029,11 +1029,13 @@ function buildAddressFromContinuation(continuation: string[]): string | undefine
   return joined;
 }
 
+const CLOCK_TIME_START_RE = /^\d{1,2}(?::\d{2}| ?[ap]m\b)/i;
+
 /** "Launchpad: 📍 3 Sons Brewing Co" over "236 N Federal Hwy #104, Dania Beach, FL 33004" (#4013): the number belongs to the name. */
 function venueNameWithNumber(remainder: string, nextLine: string): { street: string; venueName: string } | undefined {
   const name = stripLeadingDecoration(remainder).trim();
   const next = nextLine.trim();
-  if (!/^\d/.test(name) || name.includes(",") || !/^\d/.test(next) || !FB_ZIP_AT_END_RE.test(next)) return undefined;
+  if (!/^\d/.test(name) || CLOCK_TIME_START_RE.test(name) || name.includes(",") || !/^\d/.test(next) || !FB_ZIP_AT_END_RE.test(next)) return undefined;
   const street = buildAddressFromContinuation([next]);
   return street ? { street, venueName: name } : undefined;
 }

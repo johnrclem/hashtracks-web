@@ -48,13 +48,11 @@ export function parseShiggy(raw: string | undefined): { difficulty: number | nul
 
 const KM_PER_MILE = 1.609344;
 /** How each trail is written on the event ("Turkey 4 miles / Eagle 5 miles", "Run 10.69 km / walk 5.69 km"). */
-const TRAIL_NAMES: readonly (readonly [prefix: string, name: string])[] = [
-  ["turkey", "Turkey"], ["eagle", "Eagle"], ["penguin", "Penguin"], ["run", "run"], ["walk", "walk"],
-];
+const TRAIL_NAMES = ["Turkey", "Eagle", "Penguin", "run", "walk"];
 const TRAIL_LABEL_RE = /\b(turkeys?|eagles?|penguins?|runners?|running|walkers?|walking)(?: trail)?: /gi;
 /** "Distance: ~4 miles (Turkey) / ~6 miles (Eagle)": the trail named after its figure. */
 const TRAIL_IN_BRACKETS_RE = /\((turkeys?|eagles?|penguins?|runners?|walkers?)\)/gi;
-const LENGTH_QUALIFIER_RE = /^(?:~ ?|(?:about|approx\.?|approximately|around|roughly) )/i;
+export const LENGTH_QUALIFIER_RE = /^(?:~|(?:about|approx\.?|approximately|around|roughly)\s)\s*/i;
 const FIGURE_RE = /^(\d{1,2}\.\d{1,2}|\d{1,2})(?![\d.])/;
 const RANGE_END_RE = /^ ?[-–] ?(\d{1,2}\.\d{1,2}|\d{1,2})(?![\d.])/;
 const LENGTH_UNIT_RE = /^ ?(miles?|mi|km)\b/i;
@@ -63,16 +61,20 @@ const BEFORE_BRACKET_WORDS = 4;
 
 interface TrailLength { trail: string; text: string; min: number; max: number }
 
-/** "4 miles", "~3-4 miles", "approximately 10.69km" at the start of `value`; `null` for a figure without a unit. */
-function leadingLength(value: string): Omit<TrailLength, "trail"> | null | undefined {
+/**
+ * "4 miles", "~3-4 miles", "approximately 10.69km" at the start of `value`, with the text after it;
+ * `null` for a figure without a unit.
+ */
+function leadingLength(value: string): (Omit<TrailLength, "trail"> & { rest: string }) | null | undefined {
   const body = value.replace(LENGTH_QUALIFIER_RE, "");
   const first = FIGURE_RE.exec(body);
   if (!first) return undefined;
   const afterFirst = body.slice(first[0].length);
   const range = RANGE_END_RE.exec(afterFirst);
-  const unit = LENGTH_UNIT_RE.exec(range ? afterFirst.slice(range[0].length) : afterFirst)?.[1].toLowerCase();
+  const afterFigures = afterFirst.slice(range?.[0].length ?? 0);
+  const unit = LENGTH_UNIT_RE.exec(afterFigures);
   if (!unit) return null;
-  const isKm = unit === "km";
+  const isKm = unit[1].toLowerCase() === "km";
   const toMiles = (figure: string) => {
     const n = Number.parseFloat(figure);
     return isKm ? Math.round((n / KM_PER_MILE) * 100) / 100 : n;
@@ -80,41 +82,35 @@ function leadingLength(value: string): Omit<TrailLength, "trail"> | null | undef
   const figures = range ? `${first[1]}-${range[1]}` : first[1];
   const singular = !isKm && figures === "1";
   const unitText = isKm ? "km" : `mile${singular ? "" : "s"}`;
-  return { text: `${figures} ${unitText}`, min: toMiles(first[1]), max: toMiles(range?.[1] ?? first[1]) };
+  return {
+    text: `${figures} ${unitText}`,
+    min: toMiles(first[1]),
+    max: toMiles(range?.[1] ?? first[1]),
+    rest: afterFigures.slice(unit[0].length),
+  };
 }
 
+/** `word` is one the two label patterns matched, so it starts with one of the names. */
 function trailName(word: string): string {
   const lower = word.toLowerCase();
-  return TRAIL_NAMES.find(([prefix]) => lower.startsWith(prefix))?.[1] ?? word;
+  return TRAIL_NAMES.find((name) => lower.startsWith(name.toLowerCase())) ?? word;
 }
 
 /** Every length a text gives to a named trail, or undefined when one of them can't be read. */
 function namedLengths(text: string): TrailLength[] | undefined {
   const found: TrailLength[] = [];
-  const add = (word: string, value: string): boolean => {
-    const length = leadingLength(value);
-    if (length) found.push({ trail: trailName(word), ...length });
-    return length !== null;
-  };
   for (const label of text.matchAll(TRAIL_LABEL_RE)) {
-    if (!add(label[1], text.slice(label.index + label[0].length))) return undefined;
+    const length = leadingLength(text.slice(label.index + label[0].length));
+    if (length === null) return undefined;
+    if (length) found.push({ trail: trailName(label[1]), ...length });
   }
   for (const bracket of text.matchAll(TRAIL_IN_BRACKETS_RE)) {
     const words = text.slice(0, bracket.index).trimEnd().split(" ").slice(-BEFORE_BRACKET_WORDS);
-    // The longest run of words that opens with a length and holds nothing else: "~4 miles", "about 3 - 4 miles".
-    const value = words.map((_, i) => words.slice(i).join(" ")).find((v) => endsWithItsLength(v));
-    if (value) add(bracket[1], value);
+    // The longest run of words that is a length and nothing else: "~4 miles", "about 3 - 4 miles".
+    const length = words.map((_, i) => leadingLength(words.slice(i).join(" "))).find((l) => l?.rest === "");
+    if (length) found.push({ trail: trailName(bracket[1]), ...length });
   }
   return found;
-}
-
-/** Whether `value` is a length and nothing more. */
-function endsWithItsLength(value: string): boolean {
-  const body = value.replace(LENGTH_QUALIFIER_RE, "").replaceAll(" ", "").toLowerCase();
-  const length = leadingLength(value);
-  if (!length) return false;
-  const unitless = length.text.slice(0, length.text.indexOf(" "));
-  return ["mile", "miles", "mi", "km"].some((unit) => body.replace("–", "-") === unitless + unit);
 }
 
 /**

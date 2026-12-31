@@ -681,7 +681,7 @@ export function cleanMeetupTitle(raw: string | null | undefined): string | undef
 // covers "Hare : BBQ". ReDoS-safe: `(\S.*)`, no `$` anchor, no nested quantifier.
 const TITLE_HARE_RE = /\bhares?\s*:\s*(\S.*)/i;
 // #3785 "Hash # 2576, hare Cow Poke": no colon, so only after a comma and before a capital.
-const TITLE_COMMA_HARE_RE = /, ?[Hh]ares? ([A-Z*].*)/;
+const TITLE_COMMA_HARE_RE = /, ?hares? ([A-Z*].*)/;
 
 /**
  * #1270 — pull hares from a title's explicit "hare:" label and return both the

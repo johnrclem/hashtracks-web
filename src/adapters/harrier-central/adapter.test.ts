@@ -892,7 +892,7 @@ describe("HarrierCentralAdapter", () => {
         mockDescriptionsResponse([{ PublicEventId: hc.publicEventId, EventDescription: "Christmas run\n\nOn After at 17:00: \nHofbräu Wirtshaus, Hamburg" }]);
         return (await adapter.fetch(makeSource({ defaultKennelTag: "h7", ...config }))).events[0];
       };
-      const onAfterPatterns = [String.raw`^On After(?: at \d{1,2}:\d{2})?:[ \t]*\n?([^\n]*)`];
+      const onAfterPatterns = [String.raw`^On After(?: at \d{1,2}:\d{2})?:[ \t]*\r?\n?((?![^\n]*:)[^\n]*)`];
       expect((await run({ onAfterPatterns })).onAfter).toBe("Hofbräu Wirtshaus, Hamburg");
       expect(await run({})).not.toHaveProperty("onAfter");
     });

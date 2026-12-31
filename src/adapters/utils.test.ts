@@ -24,6 +24,7 @@ import {
   hasHalfRunNumber,
   extractHashRunNumber, extractNumberFromPatterns,
   buildRunHareTitle,
+  isVenueUndecided,
   normalizeCostSigil,
   cleanLocationName,
   stripClickHereForMap,
@@ -1378,4 +1379,8 @@ describe("decodeHtmlBytes", () => {
   it("defaults to UTF-8", () => {
     expect(decodeHtmlBytes(new TextEncoder().encode("<p>£6</p>"), null)).toContain("£6");
   });
+});
+
+it.each([["PA", true], ["TN", true], ["DB", false], ["PA Turnpike lot", false]])("isVenueUndecided(%j) is %s: a state alone is no venue (#4052)", (text, expected) => {
+  expect(isVenueUndecided(text)).toBe(expected);
 });

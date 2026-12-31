@@ -8778,11 +8778,12 @@ describe("a venue that is still open", () => {
   });
 });
 
-describe("text that names no hare or venue", () => {
+describe("text that names no hare", () => {
   it.each([
     "TBD - To volunteer, email the hare raiser",
     "TBD Volunteer to Hare",
     "Who knows? It could be you!",
+    "Who knows- it could be you!",
     "Optional – anyone wants to set a run?",
     "Anyone wanna volunteer?",
     "Volunteers please",
@@ -8790,13 +8791,8 @@ describe("text that names no hare or venue", () => {
     expect(sanitizeHares(hares)).toBeNull();
   });
 
-  it.each(["TBD - SDH3 Mismanagement & other super hares", "Spermin Williams & anyone who wants to join", "Tbagger", "Who Knows Best"])("%j names a hare", (hares) => {
+  it.each(["TBD - SDH3 Mismanagement & other super hares", "Spermin Williams & anyone who wants to join", "TBA (co-hare Fluffy)", "Who Knows", "Who Knows, Just Dave"])("%j names a hare", (hares) => {
     expect(sanitizeHares(hares)).toBe(hares);
-  });
-
-  it("a state code alone is no venue (#4052)", () => {
-    expect(sanitizeLocation("PA")).toBeNull();
-    expect(sanitizeLocation("DB")).toBe("DB");
   });
 
   it("a title's 'Hared by' leaves the run number and comma behind (#4130)", () => {
