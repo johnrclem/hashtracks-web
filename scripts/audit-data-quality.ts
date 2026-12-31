@@ -15,7 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AuditFinding } from "../src/pipeline/audit-checks";
-import { runChecks, loadSuppressions, isSuppressed, computeSummary } from "../src/pipeline/audit-runner";
+import { AUDIT_EVENT_SELECT, toAuditRow, runChecks, loadSuppressions, isSuppressed, computeSummary } from "../src/pipeline/audit-runner";
 import { formatIssueTitle, formatIssueBody } from "../src/pipeline/audit-format";
 
 const postIssue = process.argv.includes("--post-issue");
@@ -62,32 +62,12 @@ async function main() {
 
   const events = await prisma.event.findMany({
     where: { date: { gte: cutoffDate, lte: futureDate }, status: "CONFIRMED" },
-    select: {
-      id: true, title: true, haresText: true, description: true,
-      locationName: true, locationCity: true, startTime: true,
-      runNumber: true, date: true, sourceUrl: true,
-      kennel: { select: { shortName: true, kennelCode: true } },
-      rawEvents: {
-        take: 1, orderBy: [{ scrapedAt: "desc" }],
-        select: { rawData: true, source: { select: { type: true, scrapeDays: true } } },
-      },
-    },
+    select: AUDIT_EVENT_SELECT,
   });
 
   console.log(`Queried ${events.length} upcoming events\n`);
 
-  const rows = events.map(e => ({
-    id: e.id, kennelShortName: e.kennel.shortName, kennelCode: e.kennel.kennelCode,
-    haresText: e.haresText, title: e.title, description: e.description,
-    locationName: e.locationName, locationCity: e.locationCity,
-    startTime: e.startTime, runNumber: e.runNumber,
-    date: e.date.toISOString().split("T")[0], sourceUrl: e.sourceUrl,
-    sourceType: e.rawEvents[0]?.source?.type ?? "UNKNOWN",
-    scrapeDays: e.rawEvents[0]?.source?.scrapeDays ?? 90,
-    rawDescription: (e.rawEvents[0]?.rawData as Record<string, unknown>)?.description as string | null ?? null,
-  }));
-
-  const allFindings = runChecks(rows);
+  const allFindings = runChecks(events.map(toAuditRow));
   const suppressions = await loadSuppressions();
   const findings = allFindings.filter(f => !isSuppressed(f, suppressions));
   const summary = computeSummary(findings);
