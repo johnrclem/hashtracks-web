@@ -826,10 +826,11 @@ describe("buildEventFromSheetRow", () => {
   });
 
   // KJ Harimau (#4294): Run #, Date, Wk #, Hare, Remark, OC / Replacing Hare, Run Site, Occasion, Run Location.
-  describe("replacementHare and locationFallback", () => {
+  describe("standInHare and locationFallback", () => {
     const config = {
       sheetId: "test",
-      columns: { runNumber: 1, date: 2, hares: 4, replacementHare: 6, location: 7, locationFallback: 9, title: 8 },
+      columns: { runNumber: 1, date: 2, hares: 4, location: 7, locationFallback: 9, title: 8 },
+      standInHare: { column: 6, unlessRemark: { column: 5, startsWith: "Contracted" }, clubName: "KHHHKJ" },
       kennelTagRules: { default: "kj-harimau" },
       requireRunNumber: true,
       skipUnplannedRows: ["hares", "title"],
@@ -839,6 +840,8 @@ describe("buildEventFromSheetRow", () => {
 
     it.each([
       ["a stand-in", "|1564|04/08/2026|32|Night Rider|Replaced by |Loose Cannon|Bukit Gasing Car Park||", "Loose Cannon"],
+      ["the hare who signed up when the run is contracted out", "|1534|06/01/2026|2|Hi Spirit|Contracted to |Night Rider|Hash Park||", "Hi Spirit"],
+      ["nobody on a club run without an organiser", "|1614|20/07/2027|30|KHHHKJ|| ||AGM Run|", null],
       ["a club run's organiser", "|1586|05/01/2027|2|KHHHKJ||Mojito|Hash Heritage||", "Mojito"],
       ["the hare when nobody stands in", "|1588|19/01/2027|4|Silver Hai Ho|| ||||", "Silver Hai Ho"],
     ])("names %s", (_label, cells, hares) => {

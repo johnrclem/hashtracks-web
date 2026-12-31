@@ -76,12 +76,6 @@ export interface GoogleSheetsConfig {
      */
     extraHares?: number[];
     /**
-     * Optional column naming who hares in place of `hares` (KJ Harimau's "OC / Replacing
-     * Hare", #4294: a stand-in, or the organiser of a run the club itself hosts). A filled
-     * cell replaces the `hares` cell; `extraHares` joins them instead.
-     */
-    replacementHare?: number;
-    /**
      * Optional. Column index for the venue/location label. Most harelines
      * carry a venue column, but some forward-schedule sheets list only
      * date + run # + hare (e.g. NSWHHH, whose venue lives on the website
@@ -184,6 +178,17 @@ export interface GoogleSheetsConfig {
   startTimeRules?: {
     byDayOfWeek?: Record<string, string>;
     default?: string;
+  };
+  /**
+   * A second column that can name who hares in place of `columns.hares` (KJ Harimau's "OC /
+   * Replacing Hare", #4294). A filled cell replaces the hare; `columns.extraHares` joins them.
+   * `unlessRemark`: a remark under which the hare who signed up still counts ("Contracted to").
+   * `clubName`: what the hares column holds for a run the club itself hosts; never a hare.
+   */
+  standInHare?: {
+    column: number;
+    unlessRemark?: { column: number; startsWith: string };
+    clubName?: string;
   };
   /** Fallback title when title cell is empty/placeholder. Use with runNumber: "${defaultTitle} #${runNumber}" */
   defaultTitle?: string;
@@ -868,13 +873,24 @@ function resolveLocationFields(
   };
 }
 
+/** The `hares` cell, or who hares in their place (see `standInHare`). */
+function resolvePrimaryHare(row: string[], config: GoogleSheetsConfig): string | undefined {
+  const signedUp = stripPlaceholder(row[config.columns.hares]);
+  const rule = config.standInHare;
+  if (!rule) return signedUp;
+  const { unlessRemark } = rule;
+  const standsIn = !unlessRemark
+    || !row[unlessRemark.column]?.trim().toLowerCase().startsWith(unlessRemark.startsWith.toLowerCase());
+  const standIn = standsIn ? stripPlaceholder(row[rule.column]) : undefined;
+  return standIn ?? (signedUp === rule.clubName ? undefined : signedUp);
+}
+
 /** Resolve the merged hares string for a sheet row. The hares column is always
  *  configured, so a blank/placeholder cell yields an explicit `null` (clear),
  *  never `undefined` — a row that loses its hares must scrub the stale canonical
  *  `haresText`, not inherit the neighbouring row's value (#2237). */
 function resolveHares(row: string[], config: GoogleSheetsConfig): string | null {
-  const primaryHare = stripPlaceholder(cellByOptionalIndex(row, config.columns.replacementHare))
-    ?? stripPlaceholder(row[config.columns.hares]);
+  const primaryHare = resolvePrimaryHare(row, config);
   const extraHareCols = config.columns.extraHares ?? [];
   if (extraHareCols.length === 0) return primaryHare ?? null;
   const all = [primaryHare, ...extraHareCols.map((idx) => stripPlaceholder(row[idx]))]

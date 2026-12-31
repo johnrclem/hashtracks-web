@@ -20,7 +20,7 @@ VALUES (
   'src_kj_harimau_hareline_sheet', 'KJ Harimau H3 Hareline Sheet',
   'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLBosYTOy4b2HVgQYZxJeN20yLUWSha42xwdQ4ED-PrdvOG1fo2Gth34itlvBzn4YvDccm5J3qJ-PN/pubhtml?gid=739245200&single=true',
   'GOOGLE_SHEETS'::"SourceType",
-  '{"sheetId":"anonymous","csvUrl":"https://docs.google.com/spreadsheets/d/e/2PACX-1vRLBosYTOy4b2HVgQYZxJeN20yLUWSha42xwdQ4ED-PrdvOG1fo2Gth34itlvBzn4YvDccm5J3qJ-PN/pub?gid=739245200&single=true&output=csv","skipRows":4,"dayFirst":true,"columns":{"runNumber":1,"date":2,"hares":4,"replacementHare":6,"location":7,"title":8,"locationFallback":9},"kennelTagRules":{"default":"kj-harimau"},"requireRunNumber":true,"skipUnplannedRows":["hares","title"],"startTimeRules":{"default":"18:00"},"silentlySkipPatterns":[{"pattern":"^(?:MCO|No Run)$","field":"hares"}]}'::jsonb,
+  '{"sheetId":"anonymous","csvUrl":"https://docs.google.com/spreadsheets/d/e/2PACX-1vRLBosYTOy4b2HVgQYZxJeN20yLUWSha42xwdQ4ED-PrdvOG1fo2Gth34itlvBzn4YvDccm5J3qJ-PN/pub?gid=739245200&single=true&output=csv","skipRows":4,"dayFirst":true,"columns":{"runNumber":1,"date":2,"hares":4,"location":7,"title":8,"locationFallback":9},"standInHare":{"column":6,"unlessRemark":{"column":5,"startsWith":"Contracted"},"clubName":"KHHHKJ"},"kennelTagRules":{"default":"kj-harimau"},"requireRunNumber":true,"skipUnplannedRows":["hares","title"],"startTimeRules":{"default":"18:00"},"silentlySkipPatterns":[{"pattern":"^(?:MCO|No Run)$","field":"hares"}]}'::jsonb,
   5, 'daily', 365, true, 'UNKNOWN'::"SourceHealth",
   NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC'
 )

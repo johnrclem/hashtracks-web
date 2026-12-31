@@ -45,8 +45,34 @@ describe("parseLarrikinsNextHash", () => {
     expect(parseLarrikinsNextHash(page("WHEN: January 6th. Meet at 6:30pm."), MODIFIED)?.date).toBe("2027-01-06");
   });
 
-  it("marks a run called off in its name", () => {
-    expect(parseLarrikinsNextHash(page("WHAT: CANCELLED - Third Wednesday Trail", "WHEN: December 16th, 2026."), MODIFIED)?.calledOff).toBe(true);
+  it("keeps this year for a page edited on run day", () => {
+    expect(parseLarrikinsNextHash(page("WHEN: January 6th. Meet at 6:30pm."), "2027-01-06T15:00:00")?.date).toBe("2027-01-06");
+  });
+
+  it.each([
+    ["WHEN: January 6th, 2027. Meet around 6:30. Circle up at 7:00pm", "18:30"],
+    ["WHEN: January 6th, 2027. Meet 6:30-7:00pm", "18:30"],
+    ["WHEN: January 6, 2027 @ 18:30", "18:30"],
+    ["WHEN: January 6, 2027 at 6pm, off at 6:30", "18:00"],
+    ["WHEN: January 6, 2027", undefined],
+  ])("%s starts at %s", (line, startTime) => {
+    expect(parseLarrikinsNextHash(page(line), MODIFIED)?.startTime).toBe(startTime);
+  });
+
+  it("reads labels typed another way, and a value in the next paragraph", () => {
+    const run = parseLarrikinsNextHash(
+      page("WHAT: TBD", "<strong>When </strong>: January 6th, 2027", "WHERE:", "10 N Boylan Ave, Raleigh", "HARE(S): Dr. Example", "Bring a torch"),
+      MODIFIED,
+    );
+    expect(run).toMatchObject({ title: undefined, location: "10 N Boylan Ave, Raleigh", hares: "Dr. Example" });
+    expect(run?.description).toBe("January 6th, 2027\nBring a torch");
+  });
+
+  it.each([
+    [["WHAT: CANCELLED - Third Wednesday Trail", "WHEN: December 16th, 2026."]],
+    [["WHAT: Third Wednesday Trail", "WHEN: December 16th, 2026 - CANCELLED"]],
+  ])("marks a run called off: %s", (lines) => {
+    expect(parseLarrikinsNextHash(page(...lines), MODIFIED)?.calledOff).toBe(true);
   });
 
   it("returns null while the date is open, and throws when there is none to read", () => {

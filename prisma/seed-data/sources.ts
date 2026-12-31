@@ -6635,7 +6635,9 @@ export const SOURCES = [
         csvUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vRLBosYTOy4b2HVgQYZxJeN20yLUWSha42xwdQ4ED-PrdvOG1fo2Gth34itlvBzn4YvDccm5J3qJ-PN/pub?gid=739245200&single=true&output=csv",
         skipRows: 4,
         dayFirst: true,
-        columns: { runNumber: 1, date: 2, hares: 4, replacementHare: 6, location: 7, title: 8, locationFallback: 9 },
+        columns: { runNumber: 1, date: 2, hares: 4, location: 7, title: 8, locationFallback: 9 },
+        // The blog names the stand-in on a "Replaced by" week, and the hare who signed up on a "Contracted to" one.
+        standInHare: { column: 6, unlessRemark: { column: 5, startsWith: "Contracted" }, clubName: "KHHHKJ" },
         kennelTagRules: { default: "kj-harimau" },
         requireRunNumber: true,
         skipUnplannedRows: ["hares", "title"],
