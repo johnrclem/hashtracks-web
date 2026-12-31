@@ -349,6 +349,17 @@ function collectContinuationLines(normalized: string, match: RegExpExecArray): s
   return collected;
 }
 
+/** What the hares will do, after their names: "Homeo and Nut Mechanic will have some refreshing…" (#4361). */
+const WILL_CLAUSE_RE = / will (?:be [a-z]|(?:bring|give|have|lay|lead|provide|set|take) )/;
+/** Words before "will" that name nobody: "so there will be", "nobody knows who will set". */
+const NOT_A_HARE_RE = /\b(?:who|there|hares?|it|they|we|that|you)$/i;
+
+function stripWillClause(text: string): string {
+  const at = text.search(WILL_CLAUSE_RE);
+  const names = text.slice(0, Math.max(at, 0));
+  return names && !NOT_A_HARE_RE.test(names) ? names : text;
+}
+
 /**
  * Apply trimming, punctuation/asterisk truncation, boilerplate/phone/label
  * regexes, and the final prepositional/generic filters. Tri-state return:
@@ -417,6 +428,8 @@ export function cleanAndFilterHares(raw: string): string | null | undefined {
       hares = hares.slice(0, periodIdx).trim();
     }
   }
+  // After the sentence cut, which has to see the whole of "Alice. Trail will be fun today".
+  hares = stripWillClause(hares);
 
   // Low-confidence rejects return `undefined` (no signal — merge PRESERVES any
   // existing hare). These are ambiguous/mis-capture cases, NOT proof the event

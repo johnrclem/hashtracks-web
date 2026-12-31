@@ -1119,6 +1119,8 @@ export const SOURCES = [
           ["^SUPER\\b", "super-h3"],
         ],
         defaultKennelTag: "sh3-de",
+        // #4360: "Raiba anrufen" is a reminder to call the bank.
+        skipPatterns: [String.raw`\banrufen\b`],
         // SH3 titles embed hare + (optional) neighborhood: "SH3 #880 Hare:
         // Kiss Me- Degerloch" or "SH3 # 874 Hare: Kiss Me". Capture the hare
         // name after "Hare:" up to the neighborhood delimiter or end of
@@ -2332,10 +2334,81 @@ export const SOURCES = [
       kennelCodes: ["cvilleh3"],
     },
     // --- Fredericksburg (Static Schedule — kennel already exists, adding source) ---
+    // Clubs that post runs only in a private Facebook group: dates from the schedule they state
+    // there, checked against Half-Mind ("Alive and Verified", Dec 2026).
+    {
+      name: "Mount Vernon H3 Static Schedule",
+      url: "https://www.facebook.com/groups/118155668390181",
+      type: "STATIC_SCHEDULE" as const,
+      trustLevel: 3,
+      scrapeFreq: "weekly",
+      scrapeDays: 90,
+      config: {
+        kennelTag: "mvh3",
+        rrule: "FREQ=WEEKLY;BYDAY=SA",
+        startTime: "10:00",
+        defaultTitle: "Mount Vernon H3 Weekly Run",
+        defaultLocation: "Alexandria, VA",
+        defaultDescription: "Every Saturday morning at 10 AM in Alexandria and the surrounding area. Start locations are posted in the Facebook group: https://www.facebook.com/groups/118155668390181",
+      },
+      kennelCodes: ["mvh3"],
+    },
+    {
+      name: "Great Falls H3 Static Schedule (Summer Wednesdays)",
+      url: "https://www.facebook.com/groups/233500586739346",
+      type: "STATIC_SCHEDULE" as const,
+      trustLevel: 3,
+      scrapeFreq: "weekly",
+      scrapeDays: 90,
+      config: {
+        kennelTag: "gfh3",
+        rrule: "FREQ=WEEKLY;BYDAY=WE;BYMONTH=4,5,6,7,8,9",
+        startTime: "19:00",
+        defaultTitle: "Great Falls H3 Weekly Run",
+        defaultLocation: "Great Falls, VA",
+        defaultDescription: "Wednesday evenings in spring and summer, usually at 7 PM. The season changes around April and October. Start locations are posted in the Facebook group: https://www.facebook.com/groups/233500586739346",
+      },
+      kennelCodes: ["gfh3"],
+    },
+    {
+      name: "Great Falls H3 Static Schedule (Winter Saturdays)",
+      url: "https://www.facebook.com/groups/233500586739346",
+      type: "STATIC_SCHEDULE" as const,
+      trustLevel: 3,
+      scrapeFreq: "weekly",
+      scrapeDays: 90,
+      config: {
+        kennelTag: "gfh3",
+        rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3",
+        defaultTitle: "Great Falls H3 Weekly Run",
+        defaultLocation: "Great Falls, VA",
+        defaultDescription: "Saturdays in fall and winter; the start time varies. The season changes around April and October. Times and start locations are posted in the Facebook group: https://www.facebook.com/groups/233500586739346",
+      },
+      kennelCodes: ["gfh3"],
+    },
+    {
+      name: "Bay 2 Beaches H3 Static Schedule",
+      url: "https://www.facebook.com/groups/1387039994854156",
+      type: "STATIC_SCHEDULE" as const,
+      trustLevel: 3,
+      scrapeFreq: "weekly",
+      scrapeDays: 90,
+      config: {
+        kennelTag: "b2b-h3",
+        rrule: "FREQ=MONTHLY;BYDAY=1SU",
+        startTime: "14:00",
+        defaultTitle: "Bay 2 Beaches H3 Monthly Run",
+        defaultLocation: "Tampa, FL",
+        defaultDescription: "First Sunday of each month, around Tampa Bay and the Pinellas beaches. Start locations are posted in the Facebook group: https://www.facebook.com/groups/1387039994854156",
+      },
+      kennelCodes: ["b2b-h3"],
+    },
     {
       name: "FUH3 Static Schedule",
       url: "https://www.facebook.com/groups/fuh3va/",
       type: "STATIC_SCHEDULE" as const,
+      // Disabled Dec 2026: the club runs every other Saturday and no source says which, so its dates were guesses.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -2737,6 +2810,8 @@ export const SOURCES = [
       name: "PBH3 Static Schedule",
       url: "https://www.facebook.com/groups/pbhhh/",
       type: "STATIC_SCHEDULE" as const,
+      // Disabled Dec 2026: it projected weekly Wednesdays; the club runs every other weekend and no source says which.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -3286,6 +3361,8 @@ export const SOURCES = [
       name: "Upstate H3 Static Schedule",
       url: "https://www.upstatehashers.com/",
       type: "STATIC_SCHEDULE" as const,
+      // Disabled Dec 2026: the club runs every other weekend and no source says which, so its dates were guesses.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 90,
@@ -4546,6 +4623,10 @@ export const SOURCES = [
         // events before the organizer fills in the full description).
         // Closes #575.
         titleHarePattern: "^AH3\\s*#\\d+.*-\\s+(.+)$",
+        // #4366: "your NYE Hares Parentis Interruptis and International Dicklomat have lined up …".
+        proseHarePatterns: [
+          String.raw`\b[Yy]our (?:[A-Z]+ )?[Hh]ares?,? ([A-Z][^.!?,\n]{1,70}?),? (?:has|have|will)\b`,
+        ],
         // Campout runs are all-day entries (AH3 #1838), beside open "#18nn"
         // slots and the kennel's birthday: admit only the numbered ones.
         includeNumberedAllDayEvents: true,
@@ -6798,6 +6879,8 @@ export const SOURCES = [
       name: "Saintly H3 Static Schedule",
       url: "https://www.facebook.com/groups/444202485756219/",
       type: "STATIC_SCHEDULE" as const,
+      // Disabled Dec 2026: it projected every Wednesday; the club runs every other one and no source says which.
+      enabled: false,
       trustLevel: 3,
       scrapeFreq: "weekly",
       scrapeDays: 365,
@@ -7615,6 +7698,8 @@ export const SOURCES = [
         // sheet title surfaces directly (no GCal to out-trust it).
         columns: { date: 0, runNumber: 1, hares: 2, title: 3 },
         kennelTagRules: { default: "rs2h3" },
+        // #4362: a run leaves that tab a week ahead, when it becomes the first tab's "Next run".
+        nextRunCell: true,
       },
       kennelCodes: ["rs2h3"],
     },

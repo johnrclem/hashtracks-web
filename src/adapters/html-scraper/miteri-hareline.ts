@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import type { Element } from "domhandler";
+import { findClockTime } from "../clock-time";
 import type { Source } from "@/generated/prisma/client";
 import type {
   SourceAdapter,
@@ -14,6 +15,7 @@ import {
   chronoParseDate,
   extractHashRunNumber,
   fetchHTMLPage,
+  MS_PER_DAY,
   normalizeHaresField,
   stripPlaceholder,
 } from "../utils";
@@ -40,6 +42,15 @@ import {
  * previously stored values rather than clearing them.
  */
 
+const JOINT_RUN_RE = /^(?:combined|joint) run\b/i;
+
+/** A cell's text with its `<br>` line breaks kept. */
+function cellText($: cheerio.CheerioAPI, el: Element): string {
+  const $cell = $(el).clone();
+  $cell.find("br").replaceWith("\n");
+  return $cell.text();
+}
+
 /** Trim + collapse whitespace + drop common placeholders. */
 function cleanCellText(value: string | undefined): string | undefined {
   if (value == null) return undefined;
@@ -61,9 +72,12 @@ function cleanCellText(value: string | undefined): string | undefined {
  */
 export function parseMiteriRow(
   row: { runText?: string; dateText?: string; hareText?: string; locationText?: string },
-  opts: { kennelTag: string; referenceDate?: Date; sourceUrl: string; prevDate?: string; forwardDate?: boolean },
+  opts: { kennelTag: string; referenceDate?: Date; sourceUrl: string; prevDate?: string },
 ): RawEventData | null {
-  const dateClean = cleanCellText(row.dateText);
+  // A start of its own shares the date cell: "5 Jan" / "3pm" (#4357).
+  const dateCell = cleanCellText(row.dateText);
+  const clock = findClockTime(dateCell ?? "");
+  const dateClean = clock ? dateCell?.slice(0, clock.start).trim().replace(/,$/, "") : dateCell;
   if (!dateClean) return null;
 
   // Collapse multi-day ranges ("22-24 May", "22 – 24 May") to the start date.
@@ -72,19 +86,18 @@ export function parseMiteriRow(
   const rangeMatch = /^(\d+)\s*-\s*\d+\s+(.+)/.exec(normalizedRange);
   const dateToParse = rangeMatch ? `${rangeMatch[1]} ${rangeMatch[2]}` : normalizedRange;
 
-  // forwardDate=false is the table default because the monotonic year-walk in
-  // the caller anchors each row from the previous one. For standalone rows
-  // (Next Run panel — no chronological neighbour) the caller passes
-  // forwardDate=true so a yearless "3 January" parsed on Dec 30 doesn't land
-  // in the past and get dropped by the date window. (#1503 year-rollover)
   const parsed = chronoParseDate(
     dateToParse,
     "en-GB",
     opts.referenceDate,
-    { forwardDate: opts.forwardDate ?? false },
   );
   if (!parsed) return null;
-  const date = bumpYearIfBefore(parsed, opts.prevDate);
+  // Each row follows the one before it. The first has no neighbour: "3 January" read on 30 December
+  // is next year's (#1503), but a "28 December" panel still up on the 31st is not (#4357).
+  const reference = opts.referenceDate ?? new Date();
+  const halfYearAgo = new Date(reference.getTime() - 183 * MS_PER_DAY).toISOString().slice(0, 10);
+  const statesYear = /\b20\d{2}\b/.test(dateToParse);
+  const date = bumpYearIfBefore(parsed, opts.prevDate ?? (statesYear ? undefined : halfYearAgo));
 
   const runClean = cleanCellText(row.runText);
   let runNumber = extractHashRunNumber(row.runText);
@@ -96,7 +109,10 @@ export function parseMiteriRow(
     if (Number.isFinite(parsed)) runNumber = parsed;
   }
 
-  const hares = normalizeHaresField(cleanCellText(row.hareText));
+  // "Combined Run (GCH3)" under the hare's name is about the run, not a hare.
+  const hareLines = (row.hareText ?? "").split("\n").map((line) => line.trim());
+  const joint = hareLines.find((line) => JOINT_RUN_RE.test(line));
+  const hares = normalizeHaresField(cleanCellText(hareLines.filter((line) => line !== joint).join(" ")));
   const location = cleanCellText(row.locationText);
 
   return {
@@ -105,6 +121,8 @@ export function parseMiteriRow(
     runNumber,
     hares,
     location,
+    ...(clock ? { startTime: clock.time } : {}),
+    ...(joint ? { description: joint } : {}),
     sourceUrl: opts.sourceUrl,
   };
 }
@@ -122,13 +140,17 @@ function findColumnIndex(headers: string[], patterns: RegExp[]): number {
 }
 
 /**
- * Parse the Gutenberg wp-block-table layout (CHH3 shape).
+ * Parse the hareline table: a Gutenberg wp-block-table (CHH3 shape), or since Dec 2026 a plain
+ * `<table>` in a text widget (GCH3, #4357). It is the first table with Run and Date headers.
  * Returns the parsed rows; caller filters/converts to RawEventData.
  */
 export function parseGutenbergTable(
   $: cheerio.CheerioAPI,
 ): Array<{ runText?: string; dateText?: string; hareText?: string; locationText?: string }> {
-  const $table = $('figure.wp-block-table table').first();
+  const $table = $("table").filter((_i, table) => {
+    const headers = $(table).find("tr").first().find("th, td").toArray().map((el) => $(el).text().trim());
+    return headers.some((h) => /^run\b/i.test(h)) && headers.some((h) => /^date\b/i.test(h));
+  }).first();
   if ($table.length === 0) return [];
 
   const rows = $table.find("tr").toArray();
@@ -150,7 +172,7 @@ export function parseGutenbergTable(
   for (let i = 1; i < rows.length; i++) {
     const row = rows.at(i);
     if (!row) continue;
-    const cells = $(row).find("td, th").toArray().map((el) => $(el).text());
+    const cells = $(row).find("td, th").toArray().map((el) => cellText($, el));
     out.push({
       runText: runIdx >= 0 ? cells.at(runIdx) : undefined,
       dateText: dateIdx >= 0 ? cells.at(dateIdx) : undefined,
@@ -383,14 +405,10 @@ function processMiteriRow(
     acc: RowAcc;
   },
 ): "emitted" | "skipped" {
-  // Panel rows have no neighbour to anchor the year, so opt into forwardDate
-  // to keep a yearless "Saturday 3 January" parsed on Dec 30 from landing in
-  // the past. (#1503)
   const event = parseMiteriRow(row, {
     kennelTag: ctx.kennelTag,
     sourceUrl: ctx.sourceUrl,
     prevDate: ctx.acc.prevDate,
-    forwardDate: ctx.isPanelRow,
   });
   if (!event) return "skipped";
   ctx.acc.prevDate = event.date;

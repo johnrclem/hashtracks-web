@@ -248,7 +248,8 @@ export function collectKennelWeekdays(k: {
   scheduleRules?: ScheduleSlot[] | null;
 }): string[] {
   const days = new Set<string>();
-  if (k.scheduleDayOfWeek) days.add(k.scheduleDayOfWeek);
+  // "Saturday / Sunday" is two days.
+  for (const day of k.scheduleDayOfWeek?.split(" / ") ?? []) days.add(day);
   for (const rule of k.scheduleRules ?? []) {
     const parsed = safeParseRrule(rule.rrule);
     if (parsed?.byDay) {

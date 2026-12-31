@@ -2130,6 +2130,46 @@ describe("a run two sources list, and both mark cancelled", () => {
     }
   });
 
+  // #4364: SFH3 deleted a run from its page and its calendar.
+  it("cancels a run both sources stopped listing, on the second pass", async () => {
+    // Run 11 is the last row, so run 10 is inside both scrapes' coverage.
+    const first = await pass("src_1", ["src_1", "src_other"]);
+    expect(first.cancelledEventIds).toEqual([]);
+    expect(first.droppedEventIds).toEqual(["run_10"]);
+
+    logs.src_1 = [log({ reconciliation: first })];
+    expect((await pass("src_other", ["src_1", "src_other"])).cancelledEventIds).toEqual(["run_10"]);
+  });
+
+  it("doesn't count a run missing on its own day as dropped", async () => {
+    vi.setSystemTime(new Date("2026-11-14T04:00:00Z"));
+    logs.src_other = [log({ reconciliation: { droppedEventIds: ["run_10"] } })];
+    const result = await pass("src_1", ["src_1", "src_other"]);
+    expect(result.cancelledEventIds).toEqual([]);
+    expect(result.droppedEventIds).toBeUndefined();
+  });
+
+  it.each([
+    ["all shared", () => ["src_1", "src_other"], 11],
+    ["one shared", (i: number) => (i === 0 ? ["src_1", "src_other"] : ["src_1"]), 1],
+  ])("doesn't count more than ten missing runs as dropped (%s)", async (_name, backers, preserved) => {
+    const runs = Array.from({ length: 11 }, (_, i) =>
+      mockEvent(`gone_${i}`, "kennel_1", `2026-11-${10 + i}`, { sourceUrl: page(100 + i), runNumber: 100 + i }));
+    mockEventFindMany.mockResolvedValueOnce([...runs, run11] as never);
+    mockRawEventFindMany.mockResolvedValueOnce(runs.flatMap((run, i) => backers(i).map((sourceId) => ({
+      eventId: run.id, sourceId, source: { enabled: true, replacedById: null },
+    }))) as never);
+    const result = await reconcileStaleEvents("src_1", [listed11], 90, undefined, true);
+    expect(result.multiSourcePreserved).toBe(preserved);
+    expect(result.droppedEventIds).toBeUndefined();
+  });
+
+  it("keeps a dropped run while a third source backs it", async () => {
+    logs.src_other = [log({ reconciliation: { droppedEventIds: ["run_10"] } })];
+    const result = await pass("src_1", ["src_1", "src_other", "src_third"]);
+    expect(result.cancelledEventIds).toEqual([]);
+  });
+
   it("keeps it while the other source's latest scrape lists it as on", async () => {
     logs.src_other = [markedLog()];
 

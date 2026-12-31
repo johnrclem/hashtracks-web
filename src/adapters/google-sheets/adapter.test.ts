@@ -1096,6 +1096,51 @@ describe("GoogleSheetsAdapter.fetch — gid", () => {
   });
 });
 
+describe("GoogleSheetsAdapter.fetch — nextRunCell (#4362)", () => {
+  const config = { ...sheetConfig, gid: 7, nextRunCell: true } as unknown as null;
+  const nextRunTab = "Next run\nRS2H3 2863 Fri 01 Jan 2027 2:00 pm\nFamily Day @ Repulse Bay\nHare :Hopeless\n.";
+  const longRange = (...rows: string[]) => ["Run#,Date,Hares,Location,Title", ...rows].join("\n");
+  const fetchTabs = (list: string, first: Response) => {
+    mockedSafeFetch.mockReset().mockImplementation(async (url) =>
+      String(url).endsWith("format=csv") ? first : mockFetchResponse(list) as Response);
+    return new GoogleSheetsAdapter().fetch(makeSource({ config }));
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");
+    vi.useFakeTimers({ now: new Date("2026-12-31T04:00:00Z") });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("lists the coming run beside the long-range ones, once", async () => {
+    const { events, errors } = await fetchTabs(longRange("2863,1/1/27,Old,,", "2864,1/14/27,BA,,"), new Response(nextRunTab));
+    expect(errors).toEqual([]);
+    expect(events.map((e) => [e.date, e.runNumber, e.hares, e.startTime])).toEqual([
+      ["2027-01-01", 2863, "Hopeless", "14:00"],
+      ["2027-01-14", 2864, "BA", events[1].startTime],
+    ]);
+  });
+
+  it("clears the hare when the block no longer names one", async () => {
+    const { events } = await fetchTabs(longRange("2863,1/1/27,Hopeless,,"), new Response(nextRunTab.replace("Hopeless", "TBA")));
+    expect(events).toMatchObject([{ date: "2027-01-01", hares: null }]);
+  });
+
+  it("drops the long-range row of a run that moved a day, but not another run with its number", async () => {
+    const { events } = await fetchTabs(longRange("2863,12/31/26,Hopeless,,", "2863,1/7/27,BA,,"), new Response(nextRunTab));
+    expect(events.map((e) => [e.date, e.hares])).toEqual([["2027-01-01", "Hopeless"], ["2027-01-07", "BA"]]);
+  });
+
+  it.each([
+    ["the tab fails", new Response("", { status: 500 })],
+    ["the block can't be read", new Response("4-week Hareline")],
+  ])("reports an error when %s, so that reconcile cancels nothing", async (_name, first) => {
+    const { events, errors } = await fetchTabs(longRange("2864,1/14/27,BA,,"), first);
+    expect(events).toHaveLength(1);
+    expect(errors).toEqual([expect.stringContaining("Next run")]);
+  });
+});
+
 describe("GoogleSheetsAdapter.fetch — csvUrl", () => {
   beforeEach(() => {
     vi.stubEnv("GOOGLE_CALENDAR_API_KEY", "test-key");

@@ -716,6 +716,7 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "mvh3", shortName: "MVH3", fullName: "Mount Vernon Hash House Harriers", region: "Washington, DC",
       website: "https://www.dchashing.org/mvh3/", foundedYear: 1985,
+      facebookUrl: "https://www.facebook.com/groups/118155668390181",
       scheduleDayOfWeek: "Saturday", scheduleTime: "10:00 AM", scheduleFrequency: "Weekly",
       description: "Weekly Saturday 10 AM hash in the DC metro area (est. 1985).",
     },
@@ -742,18 +743,32 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "gfh3", shortName: "GFH3", fullName: "Great Falls Hash House Harriers", region: "Northern Virginia",
-      website: "http://www.gfh3.org", foundedYear: 1982,
-      scheduleNotes: "Wednesday 7:00 PM (Spring/Summer), Saturday 3:00 PM (Fall/Winter)",
+      // No website: gfh3.org now belongs to a gambling site.
+      facebookUrl: "https://www.facebook.com/groups/233500586739346",
+      foundedYear: 1982,
+      // The club's group: weekly, Wednesdays "usually at 7 pm" in spring and summer, Saturdays "at
+      // different times" in fall and winter. The Apr/Oct switch is an approximation.
+      scheduleRules: [
+        { rrule: "FREQ=WEEKLY;BYDAY=WE;BYMONTH=4,5,6,7,8,9", startTime: "19:00", label: "Summer", validFrom: "04-01", validUntil: "09-30", displayOrder: 0 },
+        { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=10,11,12,1,2,3", label: "Winter", validFrom: "10-01", validUntil: "03-31", displayOrder: 1 },
+      ],
+      scheduleNotes: "Wednesdays, usually 7:00 PM, in spring and summer; Saturdays, at varying times, in fall and winter.",
       description: "Seasonal schedule: Wednesday evenings (spring/summer), Saturday afternoons (fall/winter). Est. 1982, 1400+ runs.",
-      // Hidden: no source. Hash Rego's "GFH3" account is Great Falls, MT, not
-      // this kennel (migration 20261119000000_hashrego_link_repair).
-      isHidden: true,
+      // Hash Rego's "GFH3" account is Great Falls, MT, not this kennel
+      // (migration 20261119000000_hashrego_link_repair).
     },
     {
       kennelCode: "dch3", shortName: "DCH3", fullName: "DC Hash House Harriers", region: "Washington, DC",
+      facebookUrl: "https://www.facebook.com/DCHashHouseHarriers/",
       foundedYear: 1972,
-      scheduleNotes: "Monday 7:00 PM (Summer), Saturday 3:00 PM",
-      description: "The original DC kennel (est. 1972). Men only. Monday evenings (summer) and Saturday afternoons.",
+      // Half-Mind's schedule, undated: its Facebook Page has been silent since 31 Jul 2026. The Apr/Oct
+      // switch is an approximation.
+      scheduleRules: [
+        { rrule: "CADENCE=WEEKLY;BYDAY=MO", startTime: "19:00", confidence: "LOW", label: "Summer", validFrom: "04-01", validUntil: "09-30", displayOrder: 0 },
+        { rrule: "CADENCE=WEEKLY;BYDAY=SA", startTime: "15:00", confidence: "LOW", label: "Winter", validFrom: "10-01", validUntil: "03-31", displayOrder: 1 },
+      ],
+      scheduleNotes: "Mondays 7:00 PM in summer; Saturdays 3:00 PM in winter.",
+      description: "The original DC kennel (est. 1972). Men only. Monday evenings in summer, Saturday afternoons in winter.",
     },
     {
       kennelCode: "oth4", shortName: "OTH4", fullName: "Over the Hump Hash House Harriers", region: "Washington, DC",
@@ -765,13 +780,14 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "smuttycrab", shortName: "SMUTTyCrab", fullName: "SMUTTy Crab Hash House Harriers", region: "Southern Maryland",
       website: "http://smuttycrabh3.com", foundedYear: 2007,
-      scheduleFrequency: "Biweekly", scheduleNotes: "Saturday 1:00 PM",
+      scheduleDayOfWeek: "Saturday", scheduleFrequency: "Biweekly",
+      scheduleNotes: "Every other Saturday, usually 1:00 PM. The next trail is posted on the website.",
       description: "Biweekly Saturday 1 PM hash in Southern Maryland (est. 2007).",
     },
     {
       kennelCode: "hillbillyh3", shortName: "HillbillyH3", fullName: "Hillbilly Hash House Harriers", region: "Washington, DC",
       website: "https://sites.google.com/site/hillbillyh3/home",
-      scheduleFrequency: "Biweekly", scheduleNotes: "Twice monthly, Sunday ~12:00 PM",
+      scheduleDayOfWeek: "Sunday", scheduleFrequency: "Twice monthly", scheduleNotes: "Sundays, ~12:00 PM (3:00 PM in summer).",
       description: "Twice-monthly Sunday hash in the DC metro / western Maryland area.",
     },
     {
@@ -793,9 +809,13 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "fuh3", shortName: "FUH3", fullName: "Fredericksburg Urban Hash House Harriers", region: "Fredericksburg, VA",
-      website: "https://fuh3.net",
-      scheduleFrequency: "Biweekly", scheduleNotes: "Saturday 3:00 PM",
-      description: "Biweekly Saturday 3 PM hash in Fredericksburg, VA (~50 miles south of DC).",
+      // fuh3.net is a parked domain since 2026. The schedule is Half-Mind listing 468 ("Alive and
+      // Verified"); neither it nor the club's private group says which Saturdays, so nothing is dated.
+      facebookUrl: "https://www.facebook.com/groups/fuh3va",
+      foundedYear: 2013,
+      scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
+      scheduleNotes: "Every other Saturday. Dates and start locations are posted in the Facebook group.",
+      description: "Every-other-Saturday hash in Fredericksburg, VA (~50 miles south of DC). First run in 1995; restarted in 2013.",
     },
     {
       kennelCode: "dcph4", shortName: "DCPH4", fullName: "DC Powder/Pedal/Paddle Hounds", region: "Washington, DC",
@@ -1261,12 +1281,15 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "ch4", shortName: "CH4", fullName: "Catch the Hare Hash House Harriers", region: "London", country: "UK",
       website: "http://www.catchtheharehash.org.uk",
-      scheduleFrequency: "Monthly", scheduleNotes: "~3rd Sunday, 3:00 PM. Live hare format.",
+      scheduleDayOfWeek: "Sunday", scheduleTime: "3:00 PM", scheduleFrequency: "Monthly",
+      scheduleNotes: "Typically (not always) the 3rd Sunday. Live hare format.",
     },
     {
       kennelCode: "cunth3", shortName: "CUNTH3", fullName: "Currently Unnamed North Thames Hash House Harriers", region: "London", country: "UK",
       facebookUrl: "https://www.facebook.com/groups/1822849584637512",
-      scheduleFrequency: "Monthly", scheduleNotes: "Fridays, 7:00 PM. Pub trail format.",
+      scheduleDayOfWeek: "Friday", scheduleTime: "7:00 PM", scheduleFrequency: "Monthly",
+      scheduleNotes: "Pub trail format.",
+      latitude: 51.5418, longitude: 0.0649,
     },
     // ===== IRELAND =====
     {
@@ -2500,8 +2523,9 @@ export const KENNELS: KennelSeed[] = [
       // year unknown (FB group created 2010 is only a lower bound).
       kennelCode: "pbh3", shortName: "Palm Beach H3", fullName: "Palm Beach Hash House Harriers", region: "Miami, FL",
       facebookUrl: "https://www.facebook.com/groups/pbhhh/",
-      scheduleDayOfWeek: "Wednesday", scheduleFrequency: "Weekly",
-      description: "Weekly Wednesday runs in the Palm Beach County area.",
+      scheduleDayOfWeek: "Saturday / Sunday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
+      scheduleNotes: "Every other weekend, on a Saturday or a Sunday. Dates and start locations are posted in the Facebook group.",
+      description: "Every-other-weekend runs in the Palm Beach County area, on Saturdays or Sundays.",
     },
     {
       kennelCode: "cbh3", shortName: "CBH3", fullName: "Corned Beef Hash House Harriers", region: "Miami, FL",
@@ -2547,14 +2571,14 @@ export const KENNELS: KennelSeed[] = [
       website: "https://sph3.com",
       logoUrl: "https://www.jollyrogerh3.com/St%20Pete%20H3%20Black%20BR.jpg",
       facebookUrl: "https://www.facebook.com/groups/stpetehashhouseharriers/",
-      scheduleDayOfWeek: "Friday", scheduleFrequency: "Biweekly",
+      scheduleDayOfWeek: "Friday", scheduleTime: "6:00 PM", scheduleFrequency: "Biweekly",
       description: "Every other Friday evening runs in St. Petersburg.",
     },
     {
       kennelCode: "circus-h3", shortName: "Circus H3", fullName: "Sarasota Circus Hash House Harriers", region: "Tampa Bay, FL",
       logoUrl: "/kennel-logos/circus-h3.png",
       facebookUrl: "https://www.facebook.com/groups/circushash/",
-      scheduleDayOfWeek: "Sunday", scheduleFrequency: "Biweekly",
+      scheduleDayOfWeek: "Sunday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
       hashCash: "$5",
       description: "Every other Sunday afternoon runs in the Sarasota area.",
     },
@@ -2576,7 +2600,8 @@ export const KENNELS: KennelSeed[] = [
       facebookUrl: "https://www.facebook.com/groups/1387039994854156",
       logoUrl: "https://www.jollyrogerh3.com/B2BH3%20Logo.jpg",
       foundedYear: 2014,
-      scheduleDayOfWeek: "Sunday", scheduleFrequency: "Monthly",
+      scheduleDayOfWeek: "Sunday", scheduleTime: "2:00 PM", scheduleFrequency: "Monthly",
+      scheduleRules: [{ rrule: "FREQ=MONTHLY;BYDAY=1SU", startTime: "14:00" }],
       scheduleNotes: "1st Sunday afternoon of each month.",
       description: "Monthly multi-activity hash encompassing the Tampa Bay area and Pinellas Beaches. First Sunday of each month — running, paddling, cycling, kegball, and Hash Challenges. BYOB.",
     },
@@ -2640,9 +2665,11 @@ export const KENNELS: KennelSeed[] = [
     },
     {
       kennelCode: "h3sc", shortName: "Space Coast H3", fullName: "Space Coast Hash House Harriers", region: "Orlando, FL",
-      website: "http://h3sc.com",
-      scheduleDayOfWeek: "Wednesday", scheduleFrequency: "Weekly",
-      description: "Weekly Wednesday runs in Brevard County (Mims to Malabar). 21+ only.",
+      // No website: h3sc.com now belongs to an adult site. Hidden in prod: the club's public group
+      // has been paused since Nov 2025 and says it meets on "periodic Wednesdays".
+      facebookUrl: "https://www.facebook.com/groups/235580875330199/",
+      scheduleDayOfWeek: "Wednesday", scheduleFrequency: "Irregular",
+      description: "Occasional Wednesday runs in Brevard County (Mims to Malabar). 21+ only.",
     },
     {
       kennelCode: "gatr-h3", shortName: "GATR H3", fullName: "Gainesville Area Thirsty Runners", region: "Gainesville, FL",
@@ -2976,7 +3003,8 @@ export const KENNELS: KennelSeed[] = [
     // --- Greenville ---
     {
       kennelCode: "uh3", shortName: "Upstate H3", fullName: "Upstate Hash House Harriers", region: "Greenville, SC",
-      scheduleFrequency: "Biweekly", scheduleNotes: "Alternating Sundays & Saturdays (~4x/month).",
+      scheduleDayOfWeek: "Saturday / Sunday", scheduleFrequency: "Biweekly",
+      scheduleNotes: "Roughly every other week, on a Saturday or a Sunday. Dates are posted in the Facebook group.",
       website: "https://www.upstatehashers.com/",
       facebookUrl: "https://www.facebook.com/p/Upstate-Hash-House-Harriers-100087329174970/",
       logoUrl: "https://static1.squarespace.com/static/571ea6bb40261d7789831023/t/6567e6afcef58d79816747c1/1701308079290/UHHH%2BLogo.jpg?format=1500w",
@@ -4868,9 +4896,10 @@ export const KENNELS: KennelSeed[] = [
     {
       kennelCode: "saintlyh3", shortName: "SaintlyH3", fullName: "Saintly Hash House Harriers", region: "Edmonton, AB", country: "Canada",
       facebookUrl: "https://www.facebook.com/groups/444202485756219",
-      scheduleDayOfWeek: "Wednesday", scheduleTime: "6:30 PM", scheduleFrequency: "Weekly",
+      scheduleDayOfWeek: "Wednesday", scheduleTime: "6:30 PM", scheduleFrequency: "Biweekly",
+      scheduleNotes: "Every other Wednesday. Dates and start locations are posted in the Facebook group.",
       foundedYear: 2015,
-      description: "Walking hash in St. Albert, AB. Weekly Wednesdays at 6:30pm.",
+      description: "Walking hash in St. Albert, AB. Every other Wednesday at 6:30pm.",
       latitude: 53.63, longitude: -113.63,
     },
     {

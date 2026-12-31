@@ -108,6 +108,10 @@ Lessons from the Nov 2026 maintenance triage. Every rule here comes from a real 
   a missing row like any other. `reconciliation.markedCancelled` counts the matches. A run called off
   in its name (`RawEventData.calledOff`) counts too; its row stays in the scrape, so it is coverage
   like any other, and a run that has to stay on keeps "CANCELLED" in its name.
+- **A run that every source which listed it has dropped is cancelled.** Two feeds of one site used to keep a deleted
+  run on for each other (SFH3, #4364). Reconcile logs the later-than-today runs a scrape dropped while another source
+  kept them (`reconciliation.droppedEventIds`), and the other source's next pass reads that list. A scrape that
+  dropped more than ten logs none.
 - **An upcoming Google Calendar entry that is emptied, or drops one detail, loses it here too.** Merge reads a
   missing field as "keep", so `src/pipeline/emptied-entries.ts` clears afterwards what only that entry's earlier
   versions stated (`reconciliation.emptiedEntries` counts it). An entry that keeps its run loses a detail only

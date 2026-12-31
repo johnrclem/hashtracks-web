@@ -666,6 +666,7 @@ describe("parseRegionParam", () => {
 describe("collectKennelWeekdays", () => {
   it("returns the flat scheduleDayOfWeek when scheduleRules is absent", () => {
     expect(collectKennelWeekdays({ scheduleDayOfWeek: "Saturday" })).toEqual(["Saturday"]);
+    expect(collectKennelWeekdays({ scheduleDayOfWeek: "Saturday / Sunday" })).toEqual(["Saturday", "Sunday"]);
   });
 
   it("returns the union of flat field + scheduleRules BYDAY tokens", () => {
