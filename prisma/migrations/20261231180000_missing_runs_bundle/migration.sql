@@ -21,7 +21,8 @@ UPDATE "Source"
 SET config = config || '{"skipPatterns": ["\\bCDLE\\b"]}'::jsonb, "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE name = 'Kyoto H3 Google Calendar' AND type = 'GOOGLE_CALENDAR' AND NOT config ? 'skipPatterns';
 
--- "Low key (Ocean Springs) & Survivor (Pcola)" was left out before Survivor H3 had its own pattern (#4211).
+-- "Low key (Ocean Springs) & Survivor (Pcola)" was left out on 27 December (#4172) as one entry for two
+-- kennels' runs in two towns. Survivor H3's half is a run its page lacks (#4211), and the entry routes there.
 UPDATE "Source"
 SET config = config - 'skipPatterns', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE name = 'Gulf Coast H3 Google Calendar' AND type = 'GOOGLE_CALENDAR'
@@ -40,7 +41,7 @@ WHERE name = 'Larryville H3 Google Calendar' AND type = 'GOOGLE_CALENDAR' AND NO
 --   GPH3, Agnews (2)   sfh3.com/runs/6516 and /6376; the title is the page's
 --   Hash Rego (11)     cancelled on leaving its upcoming index, before the source was upcomingOnly
 -- "listedAfterDayAt" keeps the next scrape from cancelling them again (wasListedAfterItsDay in
--- src/pipeline/reconcile.ts). Not for a run that has another confirmed event on that day.
+-- src/pipeline/reconcile.ts). Not for a run that has another confirmed event on that day or under that number.
 UPDATE "Event" e
 SET status = 'CONFIRMED',
     title = COALESCE(t.title, e.title),
@@ -85,7 +86,8 @@ WHERE e.id = t.id
   AND NOT EXISTS (
     SELECT 1 FROM "Event" x
     WHERE x."kennelId" = e."kennelId" AND x.status = 'CONFIRMED' AND x."isCanonical"
-      AND x.id <> e.id AND x.date::date = t.day
+      AND x.id <> e.id
+      AND (x.date::date = t.day OR x."runNumber" = COALESCE(t.no, e."runNumber"))
   );
 
 -- Agnews #1515 moved from page 6359, now gone, to 6376.
