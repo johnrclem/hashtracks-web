@@ -38,7 +38,7 @@ export const CLUBS: ClubHistory[] = [
     hide: ["2019-06-22", "2020-09-17", "2023-07-20", "2023-10-15", "2024-06-27", "2024-12-01", "2024-12-29", "2025-02-23"],
     sourceName: "Flour City H3 Google Calendar",
     before: "2025-03-16",
-    notRuns: new RegExp(`${MEETING}|cheap bastards|holiday party|flour city weekend$|winterhash prelube|winter hash in ithaca|moved to|postponed|trail needed|mcc presents|drinking practice`, "i"),
+    notRuns: new RegExp(String.raw`${MEETING}|cheap bastards|holiday party|flour city weekend$|winterhash prelube|winter hash in ithaca|moved to|postponed|trail needed|mcc presents|drinking practice`, "i"),
     unsure: /central ny easter/i,
   },
   {
@@ -57,7 +57,7 @@ export const CLUBS: ClubHistory[] = [
     hide: ["2013-12-21", "2014-08-02", "2015-07-04", "2019-01-12", "2019-06-01"],
     sourceName: "Key West H3 Google Calendar",
     before: "2020-10-10",
-    notRuns: new RegExp(`${MEETING}|\\bparty\\b|parade|happy hour|burlesque|snorkel|cruise|snowballs|jrh3|savannah|brc hash|south florida|^miami|orphans|choir practice|drinking pra|elections|erections$|erecctions|no hash|cancelled|banquet|social|conch train|meet-n-greet|meetup|bogo|brunch|pirate bash|bike ride|begging brother|conch salute|muster|bridge run|market|masquerade|fantasy fest 20|hash weekend$|wedding`, "i"),
+    notRuns: new RegExp(String.raw`${MEETING}|\bparty\b|parade|happy hour|burlesque|snorkel|cruise|snowballs|jrh3|savannah|brc hash|south florida|^miami|orphans|choir practice|drinking pra|elections|erections$|erecctions|no hash|cancelled|banquet|social|conch train|meet-n-greet|meetup|bogo|brunch|pirate bash|bike ride|begging brother|conch salute|muster|bridge run|market|masquerade|fantasy fest 20|hash weekend$|wedding`, "i"),
     // The second half names hares: the club titled some 2012-13 runs with nothing else.
     runWords: /\b(?:hash|trail|kwh3|key west h3|hares?|bash|pub crawl)\b|toto ?mcsc|just (?:aaron|rafy|katherine)|bloody treasure|schoolhouse cock/i,
     numbers: [380, 760],
@@ -70,7 +70,7 @@ export const CLUBS: ClubHistory[] = [
     hide: ["2015-05-07", "2017-01-05", "2017-10-12", "2018-11-22", "2019-09-19", "2019-11-28", "2021-12-23", "2022-11-24", "2022-12-22", "2023-11-23", "2024-04-13"],
     sourceName: "Keep Austin Weird H3 Calendar",
     before: "2025-03-27",
-    notRuns: new RegExp(`${MEETING}|^ah3|austin h3|full moon|moon trail|moontrail|moonie|houston h3|eatme|sah3|on the rag|\\botr\\b|ragnarok|ch3 hash ball|kiss my h|hill country|guano|wolf moon|cold moon|winter moon|buck moon|snow moon|moon-eve|bark at the moon|south lamar slam|atx|kaw! social|happy hour|kawmmunity|munnity|erections|elections|postponed|taco hash|recruitment|movie and|planning|\\bparty$|pre-lube$|bdsmh3|tour de hash|nbh5|cow print|rainbow campout 2023`, "i"),
+    notRuns: new RegExp(String.raw`${MEETING}|^ah3|austin h3|full moon|moon trail|moontrail|moonie|houston h3|eatme|sah3|on the rag|\botr\b|ragnarok|ch3 hash ball|kiss my h|hill country|guano|wolf moon|cold moon|winter moon|buck moon|snow moon|moon-eve|bark at the moon|south lamar slam|atx|kaw! social|happy hour|kawmmunity|munnity|erections|elections|postponed|taco hash|recruitment|movie and|planning|\bparty$|pre-lube$|bdsmh3|tour de hash|nbh5|cow print|rainbow campout 2023`, "i"),
     numbers: [14, 600],
     numberedAs: /ka+w/i,
   },
@@ -80,10 +80,10 @@ export const CLUBS: ClubHistory[] = [
     hide: ["2017-10-06"],
     sourceName: "Colorado Springs H3 Calendar",
     before: "2025-12-27",
-    notRuns: new RegExp(`${MEETING}|choir|moved to`, "i"),
+    notRuns: new RegExp(String.raw`${MEETING}|choir|moved to`, "i"),
     numbers: [326, 598],
     // Kimchi's #408 and #594, whose titles don't name the club.
-    alsoMine: /^#408 - |\bCKH3 #\d/,
+    alsoMine: /(?:^#408 - )|\bCKH3 #\d/,
   },
   {
     kennel: "knightvillian",
@@ -99,7 +99,7 @@ export const CLUBS: ClubHistory[] = [
     hide: ["2018-07-07", "2020-02-29", "2021-04-24", "2021-06-19", "2021-09-11", "2022-01-08", "2022-03-19", "2024-11-30", "2025-04-19"],
     sourceName: "jHavelina H3 Google Calendar",
     before: "2025-12-26",
-    notRuns: new RegExp(`${MEETING}|miss?.?man|hash?h?y hour|hahsy|hash hour|splatty hour|sky bar @|kon tiki @|depot bar|borderlands brewing|drinking practice|choir practice|honey badger|hbh3|otoh?3|oto h3|cholla|happy['’]?s|homeless hasher|pot ?luck|gift exchange|super sport|screening|oktoberfest|planning|hops and pizza|danny['’]s delight|disc golf|non hash|next jh3|valentines|bar crawl hashy|new crew|xxxmas$|slosh ball|huachuca|isol?ated hash #4 alt`, "i"),
+    notRuns: new RegExp(String.raw`${MEETING}|miss?.?man|hash?h?y hour|hahsy|hash hour|splatty hour|sky bar @|kon tiki @|depot bar|borderlands brewing|drinking practice|choir practice|honey badger|hbh3|otoh?3|oto h3|cholla|happy['’]?s|homeless hasher|pot ?luck|gift exchange|super sport|screening|oktoberfest|planning|hops and pizza|danny['’]s delight|disc golf|non hash|next jh3|valentines|bar crawl hashy|new crew|xxxmas$|slosh ball|huachuca|isol?ated hash #4 alt`, "i"),
     unsure: /club crawl|christmas eve pub crawl|rdr pub crawl|blow shit up|blowing up|world peace|visitors at the hash|red\.\.\.dress|hangover hash|horrible hashy|camp ?out|bigelow/i,
     numbers: [1640, 2070],
   },
@@ -109,7 +109,7 @@ export const CLUBS: ClubHistory[] = [
     sourceName: "Carolina Larrikins Google Calendar",
     // From April 2020 the calendar holds only its bare repeating entry.
     before: "2020-03-19",
-    notRuns: new RegExp(`${MEETING}|swh3|burvegas|black ?beard|southern pines|cape fear|ctrh3|poppycock|gimpy|trivia|flyer saucer|world cup|committee|social|brunch|pre-lube$|^campout$|plan 20|thirsty thursday|404 hunt|trash float|party$|fifth wedn\\.?$|farewell`, "i"),
+    notRuns: new RegExp(String.raw`${MEETING}|swh3|burvegas|black ?beard|southern pines|cape fear|ctrh3|poppycock|gimpy|trivia|flyer saucer|world cup|committee|social|brunch|pre-lube$|^campout$|plan 20|thirsty thursday|404 hunt|trash float|party$|fifth wedn\.?$|farewell`, "i"),
     runWords: /larrikins|clh3|\bwed\b|wedn|third wed|green dress|beer mile|dr\. lot|4\/20|taxes/i,
   },
   {
@@ -118,8 +118,8 @@ export const CLUBS: ClubHistory[] = [
     hide: ["2012-04-23", "2015-05-18", "2020-05-16", "2021-08-28", "2021-12-27", "2024-09-28"],
     sourceName: "LAH3 Google Calendar",
     before: "2025-12-20",
-    notRuns: new RegExp(`${MEETING}|^(?!.*\\bhash$).*e?rr?ections!?$|marathon$|marathon (?:beer|21)|m@rathon|m['’]thon|goats?\\b|drinking practice|moontain|going away party|jth3|east los h3|get a life|canadian thanksgiving|see mon|lah3 campout$`, "i"),
-    unsure: /retributions|full moon|campout 20|mermaid campout$/i,
+    notRuns: new RegExp(String.raw`${MEETING}|^(?!.*\bhash$).*e?rr?ections!?$|marathon$|marathon (?:beer|21)|m@rathon|m['’]thon|goats?\b|drinking practice|moontain|going away party|jth3|east los h3|get a life|canadian thanksgiving|see mon|lah3 campout$`, "i"),
+    unsure: /retributions|full moon|campout 20|(?:mermaid campout$)/i,
     numbers: [1650, 2400],
   },
 ];
@@ -138,7 +138,8 @@ function report(club: ClubHistory, runs: RawEventData[], leftOut: ReturnType<typ
   const count = (has: (row: RawEventData) => unknown) => runs.filter(has).length;
   console.log(`  ${runs.length} runs, ${runs[0]?.date} to ${runs.at(-1)?.date}, digest ${digestOf(runs)}`);
   console.log(`  with number ${count((r) => r.runNumber)}, hares ${count((r) => r.hares)}, venue ${count((r) => r.location)}`);
-  console.log(`  left out: ${Object.entries(reasons).map(([reason, rows]) => `${reason} ${rows?.length}`).join(", ") || "none"}`);
+  const leftOutCounts = Object.entries(reasons).map(([reason, rows]) => `${reason} ${rows?.length}`);
+  console.log(`  left out: ${leftOutCounts.join(", ") || "none"}`);
   if (!list) return;
   for (const run of runs) console.log(`    + ${run.date} ${run.runNumber ?? ""} ${run.title ?? "-"}`);
   for (const row of leftOut) console.log(`    - ${row.date} [${row.reason}] ${row.title}`);
