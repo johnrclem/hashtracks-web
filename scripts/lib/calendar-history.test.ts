@@ -5,7 +5,7 @@ import { withoutPrivateDetails } from "./home-address";
 
 const club: ClubHistory = {
   kennel: "kawh3", sourceName: "KAW", before: "2025-03-27",
-  notRuns: /meeting|party$|taco hash/i, unsure: /pub crawl/i, numbers: [14, 600], numberedAs: /kaw/i,
+  notRuns: ["taco hash", /party$/i], unsure: /pub crawl/i, numbers: [14, 600], numberedAs: /kaw/i,
 };
 const row = (over: Partial<RawEventData> = {}): RawEventData => ({ date: "2020-01-02", kennelTags: ["kawh3"], title: "KAW!H3 trail", location: "Shipe Park", ...over });
 const reasons = (rows: RawEventData[], c = club) => pickRuns(rows, c).leftOut.map((r) => r.reason);

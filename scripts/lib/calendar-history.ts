@@ -16,8 +16,8 @@ export interface ClubHistory {
   sourceName: string;
   /** Only runs before this day. */
   before: string;
-  /** Titles that aren't this club's runs: meetings, socials, other clubs. */
-  notRuns?: RegExp;
+  /** Words in titles that aren't this club's runs: socials, other clubs. Meetings are left out for every club. */
+  notRuns?: readonly (string | RegExp)[];
   /** Titles nobody but the club can place. Left out and listed. */
   unsure?: RegExp;
   /** Days whose entry isn't the club's run although its title reads like one. */
@@ -67,6 +67,12 @@ function detail(row: RawEventData): number {
   return (row.runNumber ? 4 : 0) + (row.hares ? 2 : 0) + (row.location ? 2 : 0) + (row.description ? 1 : 0);
 }
 
+const MEETING = /mis-?\s?man|\bmeeting\b|\bmtg\b|bored m/i;
+function isNoRun(title: string, club: ClubHistory): boolean {
+  const lower = title.toLowerCase();
+  return MEETING.test(title) || (club.notRuns ?? []).some((words) => (typeof words === "string" ? lower.includes(words) : words.test(title)));
+}
+
 /** Hares that are a sentence about who to call ("…if you have any questions call …"). */
 const NOT_HARES = /\bquestions?\b|\bcall\b|…/i;
 
@@ -75,8 +81,8 @@ function reasonToLeave(row: RawEventData, club: ClubHistory, own: boolean, isRep
   const title = row.title ?? "";
   if (club.notOn?.includes(row.date)) return "not a run";
   // A run number of the club's own beats a word in the title ("KAW!H3 #43 - Flannel Pajama Party").
-  if (own) return club.notRuns?.test(title) && NEVER_A_RUN.test(title) ? "unsure" : undefined;
-  if (club.notRuns?.test(title)) return "not a run";
+  if (own) return isNoRun(title, club) && NEVER_A_RUN.test(title) ? "unsure" : undefined;
+  if (isNoRun(title, club)) return "not a run";
   if (club.unsure?.test(title)) return "unsure";
   if (isRepeated || !(row.location || row.hares || row.description)) return "nothing posted";
   if (club.runWords && !row.hares && !club.runWords.test(title)) return "unsure";
