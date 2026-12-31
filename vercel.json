@@ -52,6 +52,10 @@
     {
       "path": "/api/cron/half-mind-sync",
       "schedule": "0 10 * * 1"
+    },
+    {
+      "path": "/api/cron/half-mind-check",
+      "schedule": "0 11 1 * *"
     }
   ]
 }

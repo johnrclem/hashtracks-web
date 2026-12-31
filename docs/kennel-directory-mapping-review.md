@@ -132,6 +132,7 @@ The confirmed slug → kennel link is never used for routing. Routing works beca
   - It never links, aliases or creates anything.
   - For linked listings it refreshes the check date, and it flags listings Half-Mind marks dead or no longer lists (`externalStatus: "missing"`).
 - **Weekly cron:** `/api/cron/half-mind-sync`, Mondays at 10:00 UTC, off unless `HALF_MIND_SYNC_ENABLED=true`.
+- **Monthly schedule check:** `/api/cron/half-mind-check`, the 1st at 11:00 UTC, same switch. `src/pipeline/half-mind-schedule-check.ts` compares the kennels whose runs we don't see with every listing near them, hidden kennels included, and files one issue. It changes nothing. Closing the issue accepts its lines until either side changes.
 - **Review:** `src/app/admin/discovery/half-mind-actions.ts`. Every row needs an admin.
   - **Link** sets `Kennel.halfMindListingId` (a new **unique** column) and records a RUNNING `KennelConfirmation` with `via: HALF_MIND`.
   - **Unlink** clears it and reverts that listing's checks.
