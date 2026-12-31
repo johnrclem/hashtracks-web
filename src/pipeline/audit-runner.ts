@@ -190,38 +190,40 @@ export function runChecks(rows: AuditEventRow[]): AuditFinding[] {
   return findings;
 }
 
-export async function runAudit(): Promise<AuditResult> {
-  const { cutoffDate, futureDate } = getAuditWindow();
-
-  const events = await prisma.event.findMany({
-    where: {
-      date: { gte: cutoffDate, lte: futureDate },
-      status: "CONFIRMED",
-    },
+/**
+ * What the audit reads of an event. The one RawEvent is the newest row of an enabled source, or the
+ * newest row of a disabled one when no enabled source has listed the event (`true` sorts first).
+ */
+export const AUDIT_EVENT_SELECT = {
+  id: true,
+  title: true,
+  haresText: true,
+  description: true,
+  locationName: true,
+  locationCity: true,
+  startTime: true,
+  runNumber: true,
+  date: true,
+  sourceUrl: true,
+  kennel: { select: { shortName: true, kennelCode: true } },
+  rawEvents: {
+    take: 1,
+    orderBy: [{ source: { enabled: "desc" } }, { scrapedAt: "desc" }],
     select: {
-      id: true,
-      title: true,
-      haresText: true,
-      description: true,
-      locationName: true,
-      locationCity: true,
-      startTime: true,
-      runNumber: true,
-      date: true,
-      sourceUrl: true,
-      kennel: { select: { shortName: true, kennelCode: true } },
-      rawEvents: {
-        take: 1,
-        orderBy: [{ scrapedAt: "desc" }],
-        select: {
-          rawData: true,
-          source: { select: { type: true, scrapeDays: true } },
-        },
-      },
+      rawData: true,
+      source: { select: { type: true, scrapeDays: true, enabled: true } },
     },
-  });
+  },
+} satisfies Prisma.EventSelect;
 
-  const rows = events.map(e => ({
+/**
+ * The row the checks read. A disabled source still names the adapter in a finding, but its text is not
+ * compared: it is never scraped again, so merge can't put back a description that only it had (#4303).
+ */
+export function toAuditRow(e: Prisma.EventGetPayload<{ select: typeof AUDIT_EVENT_SELECT }>): AuditEventRow {
+  const raw = e.rawEvents[0];
+  const rawData = raw?.source.enabled ? (raw.rawData as { description?: string | null } | null) : null;
+  return {
     id: e.id,
     kennelShortName: e.kennel.shortName,
     kennelCode: e.kennel.kennelCode,
@@ -234,12 +236,24 @@ export async function runAudit(): Promise<AuditResult> {
     runNumber: e.runNumber,
     date: e.date.toISOString().split("T")[0],
     sourceUrl: e.sourceUrl,
-    sourceType: e.rawEvents[0]?.source?.type ?? "UNKNOWN",
-    scrapeDays: e.rawEvents[0]?.source?.scrapeDays ?? 90,
-    rawDescription: (e.rawEvents[0]?.rawData as Record<string, unknown>)?.description as string | null ?? null,
-  }));
+    sourceType: raw?.source.type ?? "UNKNOWN",
+    scrapeDays: raw?.source.scrapeDays ?? 90,
+    rawDescription: rawData?.description ?? null,
+  };
+}
 
-  const allFindings = runChecks(rows);
+export async function runAudit(): Promise<AuditResult> {
+  const { cutoffDate, futureDate } = getAuditWindow();
+
+  const events = await prisma.event.findMany({
+    where: {
+      date: { gte: cutoffDate, lte: futureDate },
+      status: "CONFIRMED",
+    },
+    select: AUDIT_EVENT_SELECT,
+  });
+
+  const allFindings = runChecks(events.map(toAuditRow));
 
   // Filter out suppressed findings, then group and rank once
   const suppressions = await loadSuppressions();
