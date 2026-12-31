@@ -33,7 +33,7 @@ const MEETING = String.raw`mis-?\s?man|mis\s?management|\bmeeting\b|\bmtg\b|bore
 export const CLUBS: ClubHistory[] = [
   {
     kennel: "flour-city",
-    approved: { rows: 315, digest: "4ecbaed20ea60f99" },
+    approved: { rows: 315, digest: "78fbb5419f1a0dc8" },
     sourceName: "Flour City H3 Google Calendar",
     timezone: "America/New_York",
     before: "2025-03-16",
@@ -42,7 +42,7 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "h5-hi",
-    approved: { rows: 79, digest: "9214ef029f735dfb" },
+    approved: { rows: 79, digest: "a8fa7eed656ddfee" },
     sourceName: "Honolulu H5 Google Calendar",
     timezone: "Pacific/Honolulu",
     before: "2014-11-01",
@@ -50,7 +50,7 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kwh3",
-    approved: { rows: 298, digest: "fbdd161bf07c09fd" },
+    approved: { rows: 298, digest: "76168db57911cec4" },
     sourceName: "Key West H3 Google Calendar",
     timezone: "America/New_York",
     before: "2020-10-10",
@@ -61,7 +61,7 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kawh3",
-    approved: { rows: 554, digest: "ab79aaa15e851d58" },
+    approved: { rows: 554, digest: "b1471b6e79e9872b" },
     sourceName: "Keep Austin Weird H3 Calendar",
     timezone: "America/Chicago",
     before: "2025-03-27",
@@ -71,7 +71,7 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "kimchi-h3",
-    approved: { rows: 156, digest: "40e342ae1ee4f430" },
+    approved: { rows: 156, digest: "e6446e7f9b51c9f7" },
     sourceName: "Colorado Springs H3 Calendar",
     timezone: "America/Denver",
     before: "2025-12-27",
@@ -82,14 +82,14 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "knightvillian",
-    approved: { rows: 16, digest: "66f9a680cffddc76" },
+    approved: { rows: 16, digest: "56643e849a5b80c5" },
     sourceName: "PorMe H3 Google Calendar",
     timezone: "America/New_York",
     before: "2025-05-15",
   },
   {
     kennel: "jhav-h3",
-    approved: { rows: 390, digest: "216ba7351ce4669b" },
+    approved: { rows: 390, digest: "a940f6edf9176f3f" },
     sourceName: "jHavelina H3 Google Calendar",
     timezone: "America/Phoenix",
     before: "2025-12-26",
@@ -99,7 +99,7 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "larrikins",
-    approved: { rows: 69, digest: "bc63ece99c6f9459" },
+    approved: { rows: 69, digest: "727b3312745e43ec" },
     sourceName: "Carolina Larrikins Google Calendar",
     timezone: "America/New_York",
     // From April 2020 the calendar holds only its bare repeating entry.
@@ -109,7 +109,7 @@ export const CLUBS: ClubHistory[] = [
   },
   {
     kennel: "lah3",
-    approved: { rows: 693, digest: "bee50bf506ba81e8" },
+    approved: { rows: 693, digest: "9bd454dde8492d91" },
     sourceName: "LAH3 Google Calendar",
     timezone: "America/Los_Angeles",
     before: "2025-12-20",
