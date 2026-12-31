@@ -128,6 +128,21 @@ export function compileKennelRouter(
   };
 }
 
+/** "LVHHH Trail# 1746", "LVHHH #1684", "Trail# 1717 BMC & Fetch": only Las Vegas H3 has four-digit run numbers. */
+const LVH3_RUN_TITLE_RE = /\b(?:LVHHH|LVH3|Trail) ?# ?\d{4}\b/i;
+
+/**
+ * Route one event. The site sometimes posts a numbered Las Vegas H3 run without
+ * any category (#4345); its title then decides. Everything else goes by category.
+ */
+export function routeLvh3Event(
+  event: Pick<TribeEvent, "categorySlugs" | "title">,
+  routeByCategory: (categories: string[]) => string | null,
+): string | null {
+  if (event.categorySlugs.length > 0) return routeByCategory(event.categorySlugs);
+  return LVH3_RUN_TITLE_RE.test(event.title) ? "lv-h3" : null;
+}
+
 /** Extract a run number from a title like "#1748 Boys Gone wild" or "Trail# 27" */
 export function extractLvRunNumber(title: string): number | undefined {
   const m = /(?:#|Trail\s*#?\s*)\s*(\d+)/i.exec(title);
@@ -189,7 +204,8 @@ export function buildLvh3RawEvent(
   return {
     date: e.date,
     startTime: e.allDay ? undefined : e.startTime,
-    kennelTags: [kennelTag],    title: e.title,
+    kennelTags: [kennelTag],
+    title: e.title,
     runNumber: extractLvRunNumber(e.title ?? ""),
     description: e.description,
     location:
@@ -260,7 +276,7 @@ export class LVH3Adapter implements SourceAdapter {
       // Skip events whose categories don't match any configured kennel —
       // lvh3.org also hosts RPHHH (Rat Pack) and BASHHH (specials) which
       // are not seeded. Defaulting would misfile them under Las Vegas H3.
-      const kennelTag = route(e.categorySlugs);
+      const kennelTag = routeLvh3Event(e, route);
       if (!kennelTag) {
         categorySkipped++;
         continue;

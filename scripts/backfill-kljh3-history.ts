@@ -79,6 +79,8 @@ async function fetchEvents(): Promise<RawEventData[]> {
   const events: RawEventData[] = [];
   let nonRun = 0;
   let noDate = 0;
+  // Oldest first: a run posted again after it was held (#431) keeps the date of its first post.
+  posts.sort((a, b) => a.date.localeCompare(b.date));
   for (const post of posts) {
     const result = parseKljPost({
       title: decodeEntities(post.title.rendered),
@@ -95,11 +97,11 @@ async function fetchEvents(): Promise<RawEventData[]> {
     }
   }
 
-  // Dedupe by (runNumber|date) in case WP pagination returns dupes.
+  // Dedupe by (runNumber|title or date): #471 was used for two runs.
   const seen = new Set<string>();
   const unique: RawEventData[] = [];
   for (const e of events) {
-    const key = `${e.runNumber ?? ""}|${e.date}`;
+    const key = `${e.runNumber ?? ""}|${e.title ?? e.date}`;
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(e);

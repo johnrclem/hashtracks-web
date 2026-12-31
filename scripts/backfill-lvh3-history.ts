@@ -35,6 +35,7 @@ import {
   compileKennelRouter,
   LVH3_MAX_EVENTS,
   readLvh3RoutingConfig,
+  routeLvh3Event,
 } from "@/adapters/html-scraper/lvh3";
 import type { RawEventData } from "@/adapters/types";
 
@@ -92,7 +93,7 @@ async function fetchEvents(): Promise<RawEventData[]> {
     // Backfill the lv-h3 cohort only — ASS H3 history already ran in
     // scripts/backfill-ass-h3-history.ts and lands fingerprints we don't
     // want to overwrite with a different mapping pass.
-    const kennelTag = route(e.categorySlugs);
+    const kennelTag = routeLvh3Event(e, route);
     if (kennelTag !== "lv-h3") continue;
     events.push(buildLvh3RawEvent(e, kennelTag, baseUrl));
   }

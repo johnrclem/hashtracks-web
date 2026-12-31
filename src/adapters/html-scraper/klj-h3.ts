@@ -2,16 +2,20 @@ import type { Source } from "@/generated/prisma/client";
 import type { ErrorDetails, RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { hasAnyErrors } from "../types";
 import { fetchWordPressPosts } from "../wordpress-api";
+import { isCalledOff } from "../cancelled-run";
+import { findClockTime } from "../clock-time";
 import { containsHarePii } from "../hare-pii";
 import { parseDecimalCoordPair } from "@/lib/geo";
 import {
   applyDateWindow,
   chronoParseDate,
   decodeEntities,
+  isoDate,
   isPlaceholder,
+  MONTHS,
   normalizeHaresField,
-  parse12HourTime,
   stripHtmlTags,
+  WEEKDAY_NAMES,
 } from "../utils";
 
 /**
@@ -40,11 +44,68 @@ import {
 const KENNEL_TAG = "kljhhh";
 const DEFAULT_START_TIME = "14:00"; // 2:00 PM, first Sunday monthly
 const TITLE_RUN_NUMBER_RE = /Run\s*#\s*(\d+)/i;
-// Match the date trailer in two passes (split to keep regex complexity
-// under Sonar S5843's threshold of 20): first locate the run-number prefix
-// + optional separator, then capture the date token from what follows.
-const TITLE_RUN_PREFIX_RE = /Run\s*#\s*\d+\s*[,:-]?\s*/i;
-const TITLE_DATE_TOKEN_RE = /^(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+(?:\s+\d{4})?)/;
+/** "Run # 532", "KLJHHH run #434", and the punctuation after it. */
+const RUN_PREFIX_RE = /^(?:KLJ\w*\s+)?Run\s*#\s*\d+[\s,.:\-–—]*/i;
+/** "Run # 471 CANCELED10th January": the word glued to the date. */
+const GLUED_CANCELLED_RE = /\b(cancell?ed)(?=\d)/i;
+const OPENS_CANCELLED_RE = /^cancell?ed\b[\s,:\-–—]*/i;
+/** "6th December 2026", "9 August 2020", "4th Feb". Not the end of a run number ("#428 Routes"). */
+const DAY_FIRST_RE = /(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\b(?:,?\s+(\d{4}))?/gi;
+/** "November 6 2016". */
+const MONTH_FIRST_RE = /\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s+(\d{4}))?/gi;
+const NUMERIC_DATE_RE = /\d[/.-]\d{1,2}[/.-]\d{2}/;
+const WEEKDAY_RE = /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i;
+
+/** A title without its run number, and a "CANCELED" typed onto the date set apart. */
+const afterRunNumber = (title: string) => title.replace(RUN_PREFIX_RE, "").replace(GLUED_CANCELLED_RE, "$1 - ");
+
+interface StatedDate {
+  day: number;
+  month: number;
+  year?: number;
+  /** The date as typed. */
+  text: string;
+}
+
+/** The first calendar date named in `text`, with its year when the text gives one. */
+function findStatedDate(text: string): StatedDate | undefined {
+  const matches = [...text.matchAll(DAY_FIRST_RE), ...text.matchAll(MONTH_FIRST_RE)].sort((a, b) => a.index - b.index);
+  for (const [typed, first, second, year] of matches) {
+    const [day, name] = /^\d/.test(first) ? [first, second.toLowerCase()] : [second, first.toLowerCase()];
+    const month = name === "sept" ? 9 : MONTHS[name];
+    if (month) return { day: Number(day), month, year: year ? Number(year) : undefined, text: typed };
+  }
+  return undefined;
+}
+
+/** `stated` on either side of the day the post was published, the coming one first: posts announce runs to come. */
+function occurrencesAround({ day, month }: StatedDate, publishedOn: string): string[] {
+  const year = Number(publishedOn.slice(0, 4));
+  const dates = [year - 1, year, year + 1].map((y) => isoDate(y, month, day)).filter((d) => d !== null);
+  return [dates.find((d) => d >= publishedOn), dates.findLast((d) => d < publishedOn)].filter((d) => d !== undefined);
+}
+
+/**
+ * The run's date. The body's "Date:" line comes first, then the title; a date without a
+ * year is the next one after the post was published. Posts also carry the wrong year
+ * ("Sunday 1st July 2017" for 2018, #4249), so when one names a weekday, the first reading
+ * that falls on it wins.
+ */
+function resolveRunDate(dateLine: string, title: string, publishDateIso: string): string | undefined {
+  const publishedOn = publishDateIso.slice(0, 10);
+  const stated = [dateLine, title].map(findStatedDate).filter((d) => d !== undefined);
+  const nearby = stated.map((d) => occurrencesAround(d, publishedOn));
+  const asTyped = stated.map((d, i) => (d.year ? isoDate(d.year, d.month, d.day) : nearby[i][0]));
+  // "Date: Sunday, 01/08/2027".
+  const numeric = NUMERIC_DATE_RE.test(dateLine) ? chronoParseDate(dateLine, "en-GB", new Date(publishDateIso)) : null;
+  const readings = [numeric, ...asTyped, ...nearby.flat()].filter((d) => d != null);
+
+  const weekday = WEEKDAY_RE.exec(`${dateLine} ${title}`)?.[0].toUpperCase();
+  const onWeekday = weekday
+    ? readings.find((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === WEEKDAY_NAMES[weekday])
+    : undefined;
+  return onWeekday ?? readings[0];
+}
 
 /** Split "probably Bukit Kiara" or "Sungei Batangsi, probably (waiting …)" into the place and the line as typed. */
 function splitRunSiteHedge(raw: string | undefined): { venue?: string; hedge?: string } {
@@ -154,7 +215,8 @@ const COORDINATES_RE = /\bCoordinates: ?(-?\d{1,2}\.\d{3,}, ?-?\d{1,3}\.\d{3,})/
  * Exported for unit testing.
  */
 export function parseKljBody(bodyHtml: string): {
-  date?: string;
+  /** The "Date:" line as typed; `parseKljPost` reads it against the title and the publish date. */
+  dateText?: string;
   runSite?: string;
   /** The run-site line as typed, when it hedges ("probably …", "…, probably (waiting …)"). */
   runSiteHedge?: string;
@@ -168,7 +230,7 @@ export function parseKljBody(bodyHtml: string): {
 } {
   const text = stripHtmlTags(bodyHtml, "\n");
   const labels =
-    "(?:Run[- ]?site|Travel\\s*Time|Date|Hares?|Co[- ]?Hares?|Registration|Run\\s*Starts?\\s*at|Run\\s*Start|On[- ]?After)";
+    String.raw`(?:Run[- ]?site|Travel\s*Time|Date|Hares?|Co[- ]?Hares?|Registration|Run\s*Starts?(?:\s*at)?|On[- ]?After)`;
   const stop = `(?=\\n|${labels}\\s*:|$)`;
 
   const grab = (label: string): string | undefined => {
@@ -188,28 +250,18 @@ export function parseKljBody(bodyHtml: string): {
   const runSiteRaw = grab("Run[- ]?site");
   const { venue: runSite, hedge: runSiteHedge } = splitRunSiteHedge(runSiteRaw);
   const travelTime = grab("Travel\\s*Time");
-  const dateRaw = grab("Date");
+  const dateText = grab("Date");
   const hares = grab("Hares?");
   const coHares = grab("Co[- ]?Hares?");
-  const startRaw = grab("Run\\s*Starts?\\s*at") ?? grab("Run\\s*Start");
+  const startRaw = grab(String.raw`Run\s*Starts?(?:\s*at)?`);
   const registration = grab("Registration");
 
-  let date: string | undefined;
-  if (dateRaw) {
-    const parsed = chronoParseDate(dateRaw, "en-GB");
-    if (parsed) date = parsed;
-  }
-
-  let startTime: string | undefined;
-  if (startRaw) {
-    const normalized = startRaw.replace(/a\.m\./gi, "am").replace(/p\.m\./gi, "pm");
-    startTime = parse12HourTime(normalized);
-  }
+  const startTime = startRaw ? findClockTime(startRaw)?.time : undefined;
 
   const pin = parseDecimalCoordPair(COORDINATES_RE.exec(text)?.[1] ?? "");
 
   return {
-    date,
+    dateText,
     runSite,
     runSiteHedge,
     travelTime,
@@ -220,26 +272,6 @@ export function parseKljBody(bodyHtml: string): {
     latitude: pin?.lat,
     longitude: pin?.lng,
   };
-}
-
-/**
- * Parse "Run # 531, 1st November" (no year) into a "YYYY-MM-DD" using the
- * post's publish year as reference. Exported for unit testing.
- */
-export function parseKljTitleDate(title: string, publishDateIso: string): string | null {
-  // Two-pass split (per Sonar S5843): peel the "Run # N <sep>" prefix,
-  // then look for the date token at the start of what's left.
-  const prefixMatch = TITLE_RUN_PREFIX_RE.exec(title);
-  if (!prefixMatch) return null;
-  const trailer = title.slice(prefixMatch.index + prefixMatch[0].length);
-  const dateMatch = TITLE_DATE_TOKEN_RE.exec(trailer);
-  if (!dateMatch) return null;
-  // Use the post's publish date as the chrono reference, with forwardDate so
-  // year-less dates ("1st November") resolve to the *next* occurrence after
-  // the post was published — KLJ posts are always published ahead of the
-  // run they announce.
-  const refDate = new Date(publishDateIso);
-  return chronoParseDate(dateMatch[1], "en-GB", refDate, { forwardDate: true });
 }
 
 /**
@@ -263,16 +295,15 @@ export function parseKljTitleDate(title: string, publishDateIso: string): string
 export function cleanKljTitle(title: string): string | undefined {
   const decoded = decodeEntities(title);
   const withoutTags = decoded.replace(/<[^>]+>/g, "").trim();
-  const runMatch = /^Run\s*#\s*(\d+)/i.exec(withoutTags);
-  if (!runMatch) return withoutTags || undefined;
+  if (!RUN_PREFIX_RE.test(withoutTags)) return withoutTags || undefined;
 
-  let rest = withoutTags.slice(runMatch[0].length).trim();
-  // Drop the leading separator after the run number ("Run # 532, …").
-  rest = rest.replace(/^[,:\-–—]\s*/, "");
-  // Drop the date token ("6th December 2026 ", "1st November ").
-  rest = rest.replace(/^\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+(?:\s+\d{4})?\s*/, "");
-  // Drop the dash separator between date and themed title ("– Christmas Party").
-  rest = rest.replace(/^[–\-—:]\s*/, "");
+  let rest = afterRunNumber(withoutTags).replace(OPENS_CANCELLED_RE, "");
+  // Drop the date that opens the title ("6th December 2026 – ", "Sunday 2nd July 2017 ").
+  const dateFirst = rest.replace(/^(?:on\s+)?(?:[a-z]+day,?\s+)?/i, "");
+  const stated = findStatedDate(dateFirst);
+  if (stated && dateFirst.startsWith(stated.text)) {
+    rest = dateFirst.slice(stated.text.length).trim().replace(/^[–\-—:]\s*/, "");
+  }
 
   // Strip a trailing " @ <placeholder>" — Shape B titles can carry "@ TBD"
   // (or TBA / TBC) when the venue isn't finalized. Use string operations
@@ -332,10 +363,13 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
   const runNumber = runNumMatch ? Number.parseInt(runNumMatch[1], 10) : undefined;
 
   const body = parseKljBody(post.content);
-  const date = body.date ?? parseKljTitleDate(rawTitle, post.date);
+  const date = resolveRunDate(body.dateText ?? "", rawTitle, post.date);
   if (!date) return { ok: false, reason: "no-date", title: rawTitle };
 
-  const title = cleanKljTitle(rawTitle);
+  const calledOff = isCalledOff(afterRunNumber(stripHtmlTags(rawTitle)));
+  let title = cleanKljTitle(rawTitle);
+  // The name keeps the word, for the case where the run can't be cancelled (its day has come).
+  if (calledOff && !/cancell?ed/i.test(title ?? "")) title = `${title ?? "Run #" + runNumber} - CANCELLED`;
   // Combine the source's "probably <venue>" hedge (stripped from the
   // location field for clean geocoding — see parseKljBody) with the
   // registration line so neither signal is lost downstream. Sorted in
@@ -377,6 +411,7 @@ export function parseKljPost(post: KljPostInput): ParseKljPostResult {
       startTime: body.startTime ?? DEFAULT_START_TIME,
       sourceUrl: post.url,
       description,
+      ...(calledOff && { calledOff }),
     },
   };
 }

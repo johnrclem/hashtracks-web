@@ -1,4 +1,4 @@
-import { cleanKljTitle, parseKljBody, parseKljTitleDate, parseKljPost } from "./klj-h3";
+import { cleanKljTitle, parseKljBody, parseKljPost } from "./klj-h3";
 
 describe("cleanKljTitle", () => {
   it("strips Run # + date prefix", () => {
@@ -21,6 +21,12 @@ describe("cleanKljTitle", () => {
       ).toBe("Halloween");
     },
   );
+  it.each([
+    ["KLJHHH run #425: Sunday 2nd October 2016", undefined],
+    ["KLJHHH run #426 – November 6 2016 – Halloween run!", "Halloween run!"],
+    ["Run #430. Back to Bundoora on the 5th March", "Back to Bundoora on the 5th March"],
+    ["Run #446: Sunday 1st July 2017 Kerling Hot Spring nr KKB", "Kerling Hot Spring nr KKB"],
+  ])("strips the prefix of %s", (typed, title) => expect(cleanKljTitle(typed)).toBe(title));
   it("strips inline font tags", () => {
     expect(
       cleanKljTitle('<font color="red">Run # 532, 6th December 2026 – Christmas Party</font>'),
@@ -52,19 +58,70 @@ describe("cleanKljTitle", () => {
   });
 });
 
-describe("parseKljTitleDate", () => {
-  it("infers year from publish date when title omits it", () => {
-    expect(
-      parseKljTitleDate("Run # 531, 1st November – Halloween @ TBD", "2026-01-15T00:00:00Z"),
-    ).toBe("2026-11-01");
+describe("run dates (#4249)", () => {
+  const parse = (title: string, published: string, dateLine?: string) => {
+    const content = dateLine ? `<p>Date: ${dateLine}</p>` : "<p>See you there</p>";
+    const result = parseKljPost({ title, content, url: "https://www.kljhhh.org/x/", date: `${published}T10:00:00` });
+    return result.ok ? result.event : undefined;
+  };
+
+  it.each([
+    // The date isn't right behind the run number.
+    ["KLJHHH run #425: Sunday 2nd October 2016", "2016-09-29", undefined, "2016-10-02"],
+    ["KLJHHH run #426 – November 6 2016 – Halloween run!", "2016-09-30", undefined, "2016-11-06"],
+    ["Run #430. Back to Bundoora on the 5th March", "2017-02-18", undefined, "2017-03-05"],
+    ["Run #438 – BOO! Its the Halloween run! 5th November @ Bundoora", "2017-10-25", undefined, "2017-11-05"],
+    // No year: the next such date after the post was published, not after today.
+    ["Run #466, 1st March 2020 @ Serendah Recreational Waterfall", "2020-02-25", "Sunday 1st March", "2020-03-01"],
+    ["Run # 531, 1st November – Halloween @ TBD", "2026-01-15", undefined, "2026-11-01"],
+    ["Run # 533, 2nd January @ Batangsi", "2026-12-07", undefined, "2027-01-02"],
+    // The year is a typo, and the weekday tells.
+    ["Run #446: Sunday 1st July 2017 Kerling Hot Spring nr KKB", "2018-06-14", undefined, "2018-07-01"],
+    ["Run #464, 12th January 2019 @ Kem Rimba Tamu", "2019-12-10", "Sunday 12th January", "2020-01-12"],
+    ["Run #463, 8th December 2019 – Christmas Party", "2019-11-27", "Sunday 8th December, 2018", "2019-12-08"],
+    ["Run #463, 8th December 2019 – Christmas Party", "2023-11-05", "Sunday 8th December, 2018", "2019-12-08"],
+    ["Run # 540, 5th Sept 2027 – Theme", "2027-08-01", undefined, "2027-09-05"],
+    ["Run # 540 – November 7 2027 – Halloween, not 31st October", "2027-08-01", undefined, "2027-11-07"],
+    ["Run # 540 @ Ulu Rening", "2027-07-01", "1st of August 2027", "2027-08-01"],
+    ["Run # 540 @ Ulu Rening", "2027-07-01", "Sunday, 01/08/2027", "2027-08-01"],
+    ["Run # 540, 1st August 2027 – Theme", "2027-07-01", "Sunday, 08/08/2027", "2027-08-08"],
+    ["Run # 540, 1st August 2027 – Theme", "2027-07-01", "08/08/2027", "2027-08-08"],
+    // Posted the day after the run.
+    ["Run # 540 @ Ulu Rening", "2027-08-02", "Sunday 1st August", "2027-08-01"],
+    // The body corrects the title; a weekday that fits no reading changes nothing.
+    ["Run # 532, 6th December 2026 – Christmas Party", "2025-12-08", "Sunday 13th December, 2026", "2026-12-13"],
+    ["Run # 532, 6th December 2026 – Christmas Party", "2025-12-08", "Friday 6th December, 2026", "2026-12-06"],
+  ])("%s (posted %s, date line %s) is on %s", (title, published, dateLine, date) => {
+    expect(parse(title, published, dateLine)?.date).toBe(date);
   });
-  it("respects an explicit year in the title", () => {
-    expect(
-      parseKljTitleDate("Run # 532, 6th December 2026 – Christmas Party", "2025-12-08T00:00:00Z"),
-    ).toBe("2026-12-06");
+
+  it.each(["Run #428 Routes taken", "Run #467, Nambi Estate, near Rasa", "Run #468, 31st February 2020"])(
+    "finds no date in %s",
+    (title) => expect(parse(title, "2017-01-10")).toBeUndefined(),
+  );
+
+  it.each([
+    ["Run # 540, 1st August 2027 – Christmas Party - CANCELLED", "Christmas Party - CANCELLED", true],
+    ["Run # 540, 1st August 2027 – CANCELLED", "CANCELLED", true],
+    ["Run # 540 CANCELLED - now back on, 1st August 2027", "now back on, 1st August 2027", undefined],
+    ["Run # 540 CANCELLED/POSTPONED to 8th August 2027", "/POSTPONED to 8th August 2027", undefined],
+  ])("%s: only a run that is off is marked", (typed, title, calledOff) => {
+    const event = parse(typed, "2027-07-01");
+    expect(event?.title).toBe(title);
+    expect(event?.calledOff).toBe(calledOff);
   });
-  it("returns null without a date token", () => {
-    expect(parseKljTitleDate("Welcome to KLJ", "2026-01-01T00:00:00Z")).toBeNull();
+
+  it.each([["3pm (please be there early)", "15:00"], ["1:30 pm", "13:30"], ["12 pm", "12:00"]])(
+    "reads a start typed as \"Run starts: %s\"",
+    (typed, time) => expect(parseKljBody(`<p>Run starts: ${typed}</p>`).startTime).toBe(time),
+  );
+
+  it("marks a run called off in the title, also when the word is glued to the date (#4251)", () => {
+    const title = "Run # 471 CANCELED10th January @ Bukit Tinggi / Janda Baik";
+    expect(parse(title, "2021-01-05", "Sunday 10th January, 2021")).toMatchObject({
+      date: "2021-01-10", runNumber: 471, title: "Run #471 - CANCELLED", calledOff: true,
+    });
+    expect(parse("Run # 532, 6th December 2026 – Christmas Party", "2025-12-08")).not.toHaveProperty("calledOff");
   });
 });
 
@@ -83,7 +140,7 @@ describe("parseKljBody", () => {
     const parsed = parseKljBody(body);
     expect(parsed.runSite).toBe("Somewhere Nice");
     expect(parsed.travelTime).toBe("about an hour");
-    expect(parsed.date).toBe("2026-11-01");
+    expect(parsed.dateText).toBe("Sunday 1st November, 2026");
     expect(parsed.hares).toBe("Alice & Bob");
     expect(parsed.coHares).toBe("Charlie");
     expect(parsed.registration).toBe("1:20 onwards");
@@ -95,7 +152,7 @@ describe("parseKljBody", () => {
     const parsed = parseKljBody(tbd);
     expect(parsed.runSite).toBeUndefined();
     expect(parsed.hares).toBeUndefined();
-    expect(parsed.date).toBe("2026-11-01");
+    expect(parsed.dateText).toBe("Sunday 1st November, 2026");
   });
 
   it("strips leading 'probably' qualifier from runSite + flags as tentative (#1213)", () => {
