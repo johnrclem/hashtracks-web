@@ -50,36 +50,36 @@ WHERE name = 'Brum and Black Country H3 Meetup'
 -- #4051 Iron City, #3785 Fort Eustis (hare named in the title): empty hares.
 UPDATE "Event" e
 SET "haresText" = v.value, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-FROM jsonb_each_text('{
-  "cmpnfx0jm000734hnnnv4f6ye": "I’ll Finish Tomorrow",
-  "cmmsf5mei002804jts3hah2e6": "I’ll Finish Tomorrow",
-  "cmttmteap001804k69b9y9dr9": "I’ll Finish Tomorrow",
-  "cmp02y8b3000o04laqsuyofyf": "Beets the Shit Outta Me",
-  "cmttmtemi001a04k6gt2l63xj": "Beets the Shit Outta Me",
-  "cmv92o383000b04jvgodyjetc": "I’ll Finish Tomorrow and Shitty Situation",
-  "cmpnfx1kj000d34hns8i5athh": "Sticky w/ Hope and Just Fritz",
-  "cmpnfx2om000h34hncxqu15f0": "KF Weasel",
-  "cmng7594402ig04jsl6q313se": "Cow Poke",
-  "cmng759lo02jc04jsykfg2r6h": "Cow Poke",
-  "cmnxmwd5y008f6fhnkxdwk48t": "The Fast and Bike-urious and Momma''s Little Bag Blower",
-  "cmnxmxqmh00gt6fhn8likanzq": "My PNA",
-  "cmnxmxrcx00gx6fhnbixk2mi5": "SPAM",
-  "cmnxmxs2l00h16fhn9v0axxg3": "Kiss & PNA",
-  "cmnxmxsvi00h56fhn33rssj84": "Cow Poke",
-  "cmnxmxt4500h76fhna8vimtwm": "Cow Poke",
-  "cmnxmxtdi00h96fhnwzms8qbi": "SPAM",
-  "cmnxmxufo00hf6fhnlp35842x": "Whoredor and Cumline",
-  "cmnxmxvsb00hn6fhnv4p7ltkl": "Reach Around",
-  "cmng753t502f204js5etllbay": "9SS",
-  "cmng756v102fu04js0f3zjtq5": "9SS + Bra",
-  "cmnxmz8ff00o96fhnbyh10qss": "Where''s My Mom?",
-  "cmng7577l02fy04jsammt588k": "Rolling in the Deep",
-  "cmnxmza2b00oh6fhn50sj2nah": "BBQ + 9SS",
-  "cmnxmzalv00ol6fhnfnj0qb0d": "Cow Poke",
-  "cmnxmzbnd00or6fhnj1fugr5t": "Where''s My Mom",
-  "cmnxmzesc00p96fhn52fshhnr": "Cowpoke",
-  "cmnxmzfkv00pd6fhndvkhilbs": "Where''s My Mom"
-}') v
+FROM jsonb_each_text(jsonb_build_object(
+  'cmpnfx0jm000734hnnnv4f6ye', 'I’ll Finish Tomorrow',
+  'cmmsf5mei002804jts3hah2e6', 'I’ll Finish Tomorrow',
+  'cmttmteap001804k69b9y9dr9', 'I’ll Finish Tomorrow',
+  'cmp02y8b3000o04laqsuyofyf', 'Beets the Shit Outta Me',
+  'cmttmtemi001a04k6gt2l63xj', 'Beets the Shit Outta Me',
+  'cmv92o383000b04jvgodyjetc', 'I’ll Finish Tomorrow and Shitty Situation',
+  'cmpnfx1kj000d34hns8i5athh', 'Sticky w/ Hope and Just Fritz',
+  'cmpnfx2om000h34hncxqu15f0', 'KF Weasel',
+  'cmng7594402ig04jsl6q313se', 'Cow Poke',
+  'cmng759lo02jc04jsykfg2r6h', 'Cow Poke',
+  'cmnxmwd5y008f6fhnkxdwk48t', 'The Fast and Bike-urious and Momma''s Little Bag Blower',
+  'cmnxmxqmh00gt6fhn8likanzq', 'My PNA',
+  'cmnxmxrcx00gx6fhnbixk2mi5', 'SPAM',
+  'cmnxmxs2l00h16fhn9v0axxg3', 'Kiss & PNA',
+  'cmnxmxsvi00h56fhn33rssj84', 'Cow Poke',
+  'cmnxmxt4500h76fhna8vimtwm', 'Cow Poke',
+  'cmnxmxtdi00h96fhnwzms8qbi', 'SPAM',
+  'cmnxmxufo00hf6fhnlp35842x', 'Whoredor and Cumline',
+  'cmnxmxvsb00hn6fhnv4p7ltkl', 'Reach Around',
+  'cmng753t502f204js5etllbay', '9SS',
+  'cmng756v102fu04js0f3zjtq5', '9SS + Bra',
+  'cmnxmz8ff00o96fhnbyh10qss', 'Where''s My Mom?',
+  'cmng7577l02fy04jsammt588k', 'Rolling in the Deep',
+  'cmnxmza2b00oh6fhn50sj2nah', 'BBQ + 9SS',
+  'cmnxmzalv00ol6fhnfnj0qb0d', 'Cow Poke',
+  'cmnxmzbnd00or6fhnj1fugr5t', 'Where''s My Mom',
+  'cmnxmzesc00p96fhn52fshhnr', 'Cowpoke',
+  'cmnxmzfkv00pd6fhndvkhilbs', 'Where''s My Mom'
+)) v
 WHERE e.id = v.key AND e."haresText" IS NULL;
 
 -- #4130 GyNO, #3922 Fort Collins (the names in the co-hare column).
@@ -144,17 +144,17 @@ SET "locationName" = NULL, "locationStreet" = NULL, "locationAddress" = NULL, "l
     "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE id IN ('cmwwfj1gn000b08icdkf248tm', 'cmy535fpa000j08kyju0imzbn', 'cmqpvt3wo000k04jphjxf8fj1',
     'cmpnfx156000b34hnghn7zqk7', 'cmpnfx3hr000l34hnlp5pq71g')
-  AND ("locationName" LIKE '%There and Every Where%' OR "locationName" = 'PA');
+  AND ("locationName" = 'PA' OR strpos("locationName", 'There and Every Where') > 0);
 
 -- #3940 Grand Strand: run numbers in the titles.
 UPDATE "Event" e
 SET "runNumber" = v.value::int, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-FROM jsonb_each_text('{
-  "cmqmgsbu8000d05jvkcutctop": "181",
-  "cmowzkhz2004304l8s0ryaxa3": "186",
-  "cmqv29kz9001504l21mkhkvon": "190",
-  "cmuuhick1000j04l8wtkw68p8": "200"
-}') v
+FROM jsonb_each_text(jsonb_build_object(
+  'cmqmgsbu8000d05jvkcutctop', '181',
+  'cmowzkhz2004304l8s0ryaxa3', '186',
+  'cmqv29kz9001504l21mkhkvon', '190',
+  'cmuuhick1000j04l8wtkw68p8', '200'
+)) v
 WHERE e.id = v.key AND e."runNumber" IS NULL AND e.title ~ v.value
   AND NOT EXISTS (SELECT 1 FROM "Event" o WHERE o."kennelId" = e."kennelId" AND o."runNumber" = v.value::int AND o.status = 'CONFIRMED');
 
@@ -169,15 +169,15 @@ WHERE id = 'cmvhck6fw000304lfi61ylf5q' AND "trailLengthText" IS NULL;
 -- #3882 Hamburg, #4008 Copenhagen, #3985 Hong Kong: on-after venues.
 UPDATE "Event" e
 SET "onAfter" = v.value, "updatedAt" = NOW() AT TIME ZONE 'UTC'
-FROM jsonb_each_text('{
-  "cmsyqh6df003504kwlaqcd9lf": "Hofbräu Wirtshaus Speersort, Speersort 1, 20095 Hamburg",
-  "cmuzlwjjx002d04jsnyg1qwik": "Hviids Vinstue, Kongens Nytorv 19",
-  "cmq6ngx9a000t04jlx2as0qxi": "Local Tucker"
-}') v
+FROM jsonb_each_text(jsonb_build_object(
+  'cmsyqh6df003504kwlaqcd9lf', 'Hofbräu Wirtshaus Speersort, Speersort 1, 20095 Hamburg',
+  'cmuzlwjjx002d04jsnyg1qwik', 'Hviids Vinstue, Kongens Nytorv 19',
+  'cmq6ngx9a000t04jlx2as0qxi', 'Local Tucker'
+)) v
 WHERE e.id = v.key AND e."onAfter" IS NULL;
 
 UPDATE "Event" SET "trailType" = 'A to A', description = description || ' — BRING HEAD TORCH', "updatedAt" = NOW() AT TIME ZONE 'UTC'
-WHERE id = 'cmq6ngx9a000t04jlx2as0qxi' AND "trailType" IS NULL AND description NOT LIKE '%TORCH%';
+WHERE id = 'cmq6ngx9a000t04jlx2as0qxi' AND "trailType" IS NULL AND strpos(description, 'TORCH') = 0;
 
 -- #3323 Ladies H4: a trail type stored as the place.
 UPDATE "Event" SET "trailType" = "locationName", "locationName" = NULL, "updatedAt" = NOW() AT TIME ZONE 'UTC'
