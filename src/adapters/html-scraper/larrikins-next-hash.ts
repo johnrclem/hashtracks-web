@@ -19,26 +19,23 @@ import type { Source } from "@/generated/prisma/client";
 import type { RawEventData, ScrapeResult, SourceAdapter } from "../types";
 import { flagCalledOff } from "../cancelled-run";
 import { findClockTime } from "../clock-time";
+import { extractCostFromDescription } from "../google-calendar/adapter";
 import { namedOnAfterVenue } from "../on-after-text";
-import { safeFetch } from "../safe-fetch";
 import {
   applyDateWindow,
   chronoParseDate,
   cleanLocationName,
   htmlToNewlineText,
-  isPlaceholder,
   normalizeHaresField,
+  parsePublishDate,
   stripPlaceholder,
   trimEdgeChars,
 } from "../utils";
-import { generateStructureHash } from "@/pipeline/structure-hash";
+import { fetchWordPressPage, type WordPressPage } from "../wordpress-api";
 
 const KENNEL_TAG = "larrikins";
 const PAGE_URL = "https://www.carolinalarrikins.com/next-hash/";
-const API_URL = "https://www.carolinalarrikins.com/wp-json/wp/v2/pages?slug=next-hash";
-/** "WHERE: …", "ON-AFTER: …": the page writes its labels in capitals. */
-const LABEL_RE = /^([A-Z][A-Z /&-]+):(.*)$/;
-const HASH_CASH_RE = /(\$\d+(?:\.\d\d)?) hash cash/i;
+const LABEL_RE = /^(WHAT|WHEN|WHERE|HARE|ON[- ]AFTER)S?:(.*)$/i;
 
 /** The page's labelled values, and every line that carries none of the fields below. */
 function readLines(rendered: string): { fields: Map<string, string>; rest: string[] } {
@@ -48,8 +45,8 @@ function readLines(rendered: string): { fields: Map<string, string>; rest: strin
     const line = raw.replaceAll(/\s+/g, " ").trim();
     if (!line) continue;
     const [, label, value] = LABEL_RE.exec(line) ?? [];
-    if (label && /^(?:WHAT|WHEN|WHERE|HARES?|ON[- ]AFTER)$/.test(label)) {
-      fields.set(label.replace(" ", "-").replace(/^HARES$/, "HARE"), value.trim());
+    if (label) {
+      fields.set(label.toUpperCase().replace(" ", "-"), value.trim());
     } else {
       rest.push(line);
     }
@@ -70,40 +67,24 @@ export function parseLarrikinsNextHash(rendered: string, modified: string): RawE
   const { fields, rest } = readLines(rendered);
   const when = fields.get("WHEN");
   if (when === undefined) throw new Error("no WHEN line on the page");
-  if (!when || isPlaceholder(trimEdgeChars(when, ". "))) return null;
-  const date = chronoParseDate(when, "en-US", new Date(modified), { forwardDate: true, requireCertainDate: true });
+  if (!valueOf(when)) return null;
+  const date = chronoParseDate(when, "en-US", parsePublishDate(modified), { forwardDate: true, requireCertainDate: true });
   if (!date) throw new Error(`no date in "${when}"`);
 
-  const venue = valueOf(fields.get("WHERE"));
+  // The times after the first (circle up, pack off) have no field of their own.
+  const description = [when, ...rest].join("\n");
   return flagCalledOff({
     date,
     kennelTags: [KENNEL_TAG],
     title: fields.get("WHAT") || undefined,
     hares: fields.has("HARE") ? normalizeHaresField(valueOf(fields.get("HARE"))) ?? null : undefined,
-    location: fields.has("WHERE") ? cleanLocationName(venue) : undefined,
+    location: fields.has("WHERE") ? cleanLocationName(valueOf(fields.get("WHERE"))) : undefined,
     startTime: findClockTime(when)?.time,
-    cost: HASH_CASH_RE.exec(rest.join("\n"))?.[1],
+    cost: extractCostFromDescription(description),
     onAfter: fields.has("ON-AFTER") ? namedOnAfterVenue(valueOf(fields.get("ON-AFTER"))) : undefined,
-    // The times after the first (circle up, pack off) have no field of their own.
-    description: [when, ...rest].join("\n"),
+    description,
     sourceUrl: PAGE_URL,
   });
-}
-
-async function fetchPage(): Promise<{ rendered: string; modified: string }> {
-  const res = await safeFetch(API_URL, {
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; HashTracks-Scraper)", Accept: "application/json" },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const body: unknown = await res.json();
-  const page = Array.isArray(body)
-    ? (body[0] as { modified?: unknown; content?: { rendered?: unknown } } | undefined)
-    : undefined;
-  if (typeof page?.content?.rendered !== "string" || typeof page.modified !== "string") {
-    throw new TypeError("unexpected WordPress page payload");
-  }
-  return { rendered: page.content.rendered, modified: page.modified };
 }
 
 export class LarrikinsNextHashAdapter implements SourceAdapter {
@@ -111,15 +92,14 @@ export class LarrikinsNextHashAdapter implements SourceAdapter {
 
   async fetch(source: Source, options?: { days?: number }): Promise<ScrapeResult> {
     const startedAt = Date.now();
-    let page: Awaited<ReturnType<typeof fetchPage>>;
+    let page: WordPressPage;
     try {
-      page = await fetchPage();
+      page = await fetchWordPressPage("https://www.carolinalarrikins.com", "next-hash");
     } catch (err) {
       const message = `Larrikins next trail page failed: ${err instanceof Error ? err.message : String(err)}`;
-      return { events: [], errors: [message], errorDetails: { fetch: [{ url: API_URL, message }] } };
+      return { events: [], errors: [message], errorDetails: { fetch: [{ url: PAGE_URL, message }] } };
     }
     const fetchDurationMs = Date.now() - startedAt;
-    const structureHash = generateStructureHash(page.rendered);
 
     let event: RawEventData | null;
     try {
@@ -130,14 +110,12 @@ export class LarrikinsNextHashAdapter implements SourceAdapter {
         events: [],
         errors: [message],
         errorDetails: { parse: [{ row: 0, error: message, rawText: htmlToNewlineText(page.rendered).slice(0, 2000) }] },
-        structureHash,
       };
     }
     return applyDateWindow(
       {
         events: event ? [event] : [],
         errors: [],
-        structureHash,
         diagnosticContext: { pageModified: page.modified, runDate: event?.date ?? null, fetchDurationMs },
       },
       options?.days ?? source.scrapeDays ?? 90,

@@ -123,6 +123,33 @@ export async function fetchWordPressComPage(
   }
 }
 
+/** One page of a self-hosted WordPress site. */
+export interface WordPressPage {
+  /** `content.rendered`: the page body as HTML. */
+  rendered: string;
+  /** When it was last edited, in the site's own timezone ("2026-12-12T12:11:02"). */
+  modified: string;
+}
+
+/** Read one page of a self-hosted WordPress site by its slug. Throws when it can't be read or isn't there. */
+export async function fetchWordPressPage(baseUrl: string, slug: string): Promise<WordPressPage> {
+  const url = new URL("/wp-json/wp/v2/pages", baseUrl);
+  url.search = new URLSearchParams({ slug, _fields: "modified,content" }).toString();
+  const res = await safeFetch(url.href, {
+    headers: { "User-Agent": WP_USER_AGENT, Accept: "application/json" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`WordPress API HTTP ${res.status}`);
+  const body: unknown = await res.json();
+  const page = Array.isArray(body)
+    ? (body[0] as { modified?: unknown; content?: { rendered?: unknown } } | undefined)
+    : undefined;
+  if (typeof page?.content?.rendered !== "string" || typeof page.modified !== "string") {
+    throw new TypeError(`no WordPress page "${slug}" in the response`);
+  }
+  return { rendered: page.content.rendered, modified: page.modified };
+}
+
 export interface FetchWordPressComPostsOptions {
   /** Maximum number of items to return (default 20). */
   number?: number;

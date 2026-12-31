@@ -843,10 +843,9 @@ function resolveLocationFields(
   // between scrapes must scrub the canonical `locationName`, not inherit the
   // previous value (#2237). An UNCONFIGURED column stays `undefined` so a
   // sibling source can still enrich it (#1579).
-  const fallbackIdx = config.columns.locationFallback;
   let location = locationIdx == null
     ? undefined
-    : (stripPlaceholder(row[locationIdx]) ?? stripPlaceholder(cellByOptionalIndex(row, fallbackIdx)) ?? null);
+    : (stripPlaceholder(row[locationIdx]) ?? stripPlaceholder(cellByOptionalIndex(row, config.columns.locationFallback)) ?? null);
   // Drop all-lowercase single-token "city shorthand" values (e.g. "sheperdstown")
   // that aren't real venue names. This is a "don't use as venue but don't clear"
   // signal, so leave it `undefined` (preserve) — the merge pipeline still has the

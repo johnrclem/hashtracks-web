@@ -78,7 +78,7 @@ describe("LarrikinsNextHashAdapter", () => {
 
   it.each([
     ["a refused page", {}, false, "HTTP 503"],
-    ["no such page", [], true, "unexpected WordPress page payload"],
+    ["no such page", [], true, 'no WordPress page "next-hash"'],
     ["a page without a run", [{ modified: MODIFIED, content: { rendered: "<p>Moved</p>" } }], true, "no WHEN line"],
   ])("reports %s as an error", async (_label, body, ok, message) => {
     respond(body, ok);
