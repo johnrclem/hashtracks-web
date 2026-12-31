@@ -257,11 +257,12 @@ export class BoomCalendarAdapter implements SourceAdapter {
     }
 
     // A single unparseable row goes to errorDetails.parse (surfaced for debugging)
-    // but does NOT populate `errors[]`, so the good events still reconcile — only a
-    // STRUCTURAL break (raw events present but none parsed at all) fails loud and
-    // suppresses reconcile. A genuinely-empty feed (0 raw events) returns cleanly.
-    if (rawEvents.length > 0 && events.length === 0) {
-      const msg = `Boom calendar returned ${rawEvents.length} raw event(s) but none parsed into the ${days}-day window`;
+    // but does NOT populate `errors[]`, so the good events still reconcile — only when no
+    // event is left and a row couldn't be read does the scrape fail loud and suppress
+    // reconcile. An empty feed, or one whose runs are all outside the window because the
+    // kennel has posted nothing new (Taoyuan Metro after 18 Sep 2026, #3972), is no fault.
+    if (events.length === 0 && parseErrors.length > 0) {
+      const msg = `Boom calendar: no event in the ${days}-day window, and ${parseErrors.length} of ${rawEvents.length} could not be read`;
       return fail(msg, { parse: [...parseErrors, { row: 0, error: msg }] });
     }
 
@@ -269,6 +270,12 @@ export class BoomCalendarAdapter implements SourceAdapter {
       events,
       errors: [],
       errorDetails: parseErrors.length ? { parse: parseErrors } : undefined,
+      diagnosticContext: {
+        rawEvents: rawEvents.length,
+        outsideWindow: rawEvents.length - events.length - parseErrors.length,
+        // Tells the health check that nothing broke.
+        expectedZero: rawEvents.length > 0 && events.length === 0,
+      },
     };
   }
 }

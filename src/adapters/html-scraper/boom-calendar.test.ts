@@ -121,6 +121,27 @@ describe("BoomCalendarAdapter", () => {
     expect(res.events[0].date).toBe(inWindow.start.slice(0, 10));
   });
 
+  it("is no failure when the kennel has only posted runs older than the window (#3972)", async () => {
+    const old = { ...SAMPLE_EVENT, start: boomStart(-104, "19:15"), end: "" };
+    mockSafeFetch
+      .mockResolvedValueOnce(jsonResponse(ACCESS_TOKENS))
+      .mockResolvedValueOnce(jsonResponse(boomCalendar([old, old, old])));
+    const res = await new BoomCalendarAdapter().fetch(source(), { days: 90 });
+    expect(res.events).toEqual([]);
+    expect(res.errors).toEqual([]);
+    expect(res.diagnosticContext).toEqual({ rawEvents: 3, outsideWindow: 3, expectedZero: true });
+  });
+
+  it("fails when no event is left and a row could not be read", async () => {
+    const old = { ...SAMPLE_EVENT, start: boomStart(-104, "19:15"), end: "" };
+    const bad = { ...SAMPLE_EVENT, id: 99, start: "not-a-date", end: "" };
+    mockSafeFetch
+      .mockResolvedValueOnce(jsonResponse(ACCESS_TOKENS))
+      .mockResolvedValueOnce(jsonResponse(boomCalendar([old, bad])));
+    const res = await new BoomCalendarAdapter().fetch(source(), { days: 90 });
+    expect(res.errors[0]).toContain("1 of 2 could not be read");
+  });
+
   it("routes an individual unparseable row to errorDetails.parse (not errors[]) so good events still reconcile", async () => {
     const bad = { ...SAMPLE_EVENT, id: 99, start: "not-a-date", end: "" };
     const good = { ...SAMPLE_EVENT, id: 2, start: boomStart(10, "19:15"), end: boomStart(10, "22:45") };
