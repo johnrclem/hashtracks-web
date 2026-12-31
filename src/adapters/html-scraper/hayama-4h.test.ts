@@ -148,6 +148,19 @@ describe("parseSectionText", () => {
     expect(event).not.toBeNull();
     expect(event!.location).toBe("逗子海岸(Zushi Beach)");
   });
+
+  it.each([
+    ["Fullerair Photo", "Fullerair"],
+    ["Crusader Photo Report", "Crusader"],
+    ["Cdusader Foods", "Cdusader"],
+    ["Super Spreader + Tapeworm Photo Foods Report", "Super Spreader + Tapeworm"],
+    ["Photo Finish", "Photo Finish"],
+    // Run 60: the hares were typed under Place, so only the links follow "Hare:"
+    ["Photo Foods", null],
+  ])("reads the hares of %j as %j, without the link labels", (hareCell, hares) => {
+    const event = parseSectionText(`No:60 Date:2013-08-04  Place: Zushi(逗子)  Hare: ${hareCell}`, SOURCE_URL);
+    expect(event!.hares).toBe(hares);
+  });
 });
 
 // --- Integration test ---
@@ -176,6 +189,20 @@ describe("Hayama4HAdapter", () => {
     expect(result.events[0].runNumber).toBe(204);
     expect(result.events[1].location).toBe("Zushi Beach");
     expect(result.events[2].hares).toBe("Hash Ninja");
+  });
+
+  it("reads both runs of a section that holds two (#3944)", async () => {
+    // The live markup of runs 167 and 166, shortened: nothing separates "Photo" from "No:166".
+    mockedBrowserRender.mockResolvedValue(`<html><body><section>
+      <div><p><span>No:</span><span>16</span><span>7</span><span> </span><span>Date:</span><span>2023-0</span><span>2</span><span>-1</span><span>2</span><span> </span><span>&nbsp;Place: </span><span>Kanasawa-Hakkei</span><span>(</span><span>金沢八景</span><span>)</span><span> </span><span>&nbsp;Hare:</span><span> </span><span>Super Spreader + Tapeworm</span><span> </span><a href="https://photos.app.goo.gl/a"><span>Photo</span></a></p><br></div><div><p><span>No:</span><span>16</span><span>6 </span><span>Date:</span><span>202</span><span>3</span><span>-</span><span>01</span><span>-</span><span>15</span><span> </span><span>&nbsp;Place: </span><span>Hayama(葉山)</span><span> </span><span>&nbsp;Hare:</span><span> </span><span>Crusader</span><span> </span><a href="https://photos.app.goo.gl/b"><span>Photo</span></a><span> </span><a href="/site/hayama4h/report/run-no-166"><span>Report</span></a></p></div>
+    </section></body></html>`);
+
+    const { events } = await new Hayama4HAdapter().fetch(makeSource());
+
+    expect(events.map(({ runNumber, date, location, hares }) => ({ runNumber, date, location, hares }))).toEqual([
+      { runNumber: 167, date: "2023-02-12", location: "Kanasawa-Hakkei(金沢八景)", hares: "Super Spreader + Tapeworm" },
+      { runNumber: 166, date: "2023-01-15", location: "Hayama(葉山)", hares: "Crusader" },
+    ]);
   });
 
   it("skips sections without dates", async () => {

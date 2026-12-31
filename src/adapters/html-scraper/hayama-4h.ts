@@ -7,8 +7,9 @@
  *
  *   No:204 Date:2026-03-29 Place: Mejiroyamashita(目白山下) Hare: Super Spreader
  *
- * Some sections also contain "Photo:", "Report:", or "Foods:" links after the
- * hare field. The kennel runs in the Hayama/Zushi area near Yokosuka, Japan.
+ * Most end in links labelled "Photo", "Report" or "Foods" after the hare field, and a
+ * section can hold two runs (#3944). The kennel runs in the Hayama/Zushi area near
+ * Yokosuka, Japan.
  */
 
 import type { Source } from "@/generated/prisma/client";
@@ -21,8 +22,20 @@ import type {
 import { hasAnyErrors } from "../types";
 import { fetchBrowserRenderedPage } from "../utils";
 
+/** Where a run starts. In a section with two, the second follows a link with no space: "PhotoNo:166 Date:…" (#3944). */
+const RUN_START_RE = /(?=No:\s*\d+\s*Date:)/i;
+
+const LINK_LABELS = new Set(["photo", "report", "foods"]);
+
+/** The hares without the row's trailing link labels; null when nothing else is there. */
+function withoutLinkLabels(hares: string): string | null {
+  const words = hares.split(" ");
+  while (LINK_LABELS.has(words.at(-1)?.toLowerCase() ?? "")) words.pop();
+  return words.join(" ") || null;
+}
+
 /**
- * Parse a single section's text into RawEventData.
+ * Parse a single run's text into RawEventData.
  * Exported for unit testing.
  *
  * Expected format:
@@ -62,7 +75,7 @@ export function parseSectionText(
 
   // --- Hare ---
   const hareMatch = /Hare:\s*(.+?)(?:\s*(?:Photo|Report|Foods)\s*:|$)/i.exec(normalized);
-  const hares = hareMatch ? hareMatch[1].trim() : undefined;
+  const hares = hareMatch ? withoutLinkLabels(hareMatch[1].trim()) : undefined;
 
   // Build title
   const title = runNumber
@@ -74,7 +87,7 @@ export function parseSectionText(
     kennelTags: ["hayama-4h"],
     title,
     runNumber,
-    hares: hares || undefined,
+    hares,
     location: location || undefined,
     sourceUrl,
   };
@@ -105,9 +118,10 @@ export class Hayama4HAdapter implements SourceAdapter {
 
     sections.each((i, el) => {
       try {
-        const text = $(el).text();
-        const event = parseSectionText(text, url);
-        if (event) events.push(event);
+        for (const text of $(el).text().split(RUN_START_RE)) {
+          const event = parseSectionText(text, url);
+          if (event) events.push(event);
+        }
       } catch (err) {
         errors.push(`Error parsing section ${i}: ${err}`);
         if (!errorDetails.parse) errorDetails.parse = [];
