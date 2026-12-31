@@ -11,7 +11,7 @@ globs:
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (210 sources)
+## United States (211 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -153,14 +153,8 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Frederick, MD (1)
 - **OFH3 Blogspot Trail Posts** -> HTML_SCRAPER -> ofh3
 
-### Fredericksburg, VA (1)
-- **FUH3 Static Schedule** -> STATIC_SCHEDULE -> fuh3
-
 ### Gainesville, FL (1)
 - **GATR H3 WordPress Trail Posts** -> HTML_SCRAPER -> gatr-h3
-
-### Greenville, SC (1)
-- **Upstate H3 Static Schedule** -> STATIC_SCHEDULE -> uh3
 
 ### Hampton Roads, VA (3)
 - **Fort Eustis H3 Google Calendar** -> GOOGLE_CALENDAR -> feh3
@@ -242,12 +236,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Memphis H3 Google Calendar** -> GOOGLE_CALENDAR -> mh3-tn, gynoh3
 - **Memphis H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> mh3-tn, gynoh3
 
-### Miami, FL (6)
+### Miami, FL (5)
 - **Miami H3 Meetup** -> MEETUP -> mia-h3
 - **Miami H3 Static Schedule** -> STATIC_SCHEDULE -> mia-h3
 - **Wildcard H3 Static Schedule** -> STATIC_SCHEDULE -> wildcard-h3
 - **H6 Static Schedule** -> STATIC_SCHEDULE -> h6
-- **PBH3 Static Schedule** -> STATIC_SCHEDULE -> pbh3
 - **Hollyweird H6 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> h6
 
 ### Milwaukee, WI (1)
@@ -290,7 +283,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **NOSE Hash Static Schedule (Summer Thursdays)** -> STATIC_SCHEDULE -> nose-h3
 - **NOSE Hash Static Schedule (Winter Wednesdays)** -> STATIC_SCHEDULE -> nose-h3
 
-### Northern Virginia (2)
+### Northern Virginia (4)
+- **Great Falls H3 Static Schedule (Summer Wednesdays)** -> STATIC_SCHEDULE -> gfh3
+- **Great Falls H3 Static Schedule (Winter Saturdays)** -> STATIC_SCHEDULE -> gfh3
 - **SHITH3 Google Calendar** -> GOOGLE_CALENDAR -> shith3
 - **SHITH3 Website** -> HTML_SCRAPER -> shith3
 
@@ -409,6 +404,9 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Syracuse, NY (1)
 - **SOH4 Website** -> HTML_SCRAPER -> soh4
 
+### Tampa Bay, FL (1)
+- **Bay 2 Beaches H3 Static Schedule** -> STATIC_SCHEDULE -> b2b-h3
+
 ### Tucson, AZ (3)
 - **jHavelina H3 Google Calendar** -> GOOGLE_CALENDAR -> jhav-h3
 - **Mr. Happy's H3 Google Calendar** -> GOOGLE_CALENDAR -> mrhappy
@@ -419,7 +417,8 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Burlington H3 Google Calendar** -> GOOGLE_CALENDAR -> burlyh3
 - **Burlington H3 Facebook Hosted Events** -> FACEBOOK_HOSTED_EVENTS -> burlyh3
 
-### Washington, DC (6)
+### Washington, DC (7)
+- **Mount Vernon H3 Static Schedule** -> STATIC_SCHEDULE -> mvh3
 - **EWH3 Google Calendar** -> GOOGLE_CALENDAR -> ewh3
 - **EWH3 WordPress Trail News** -> HTML_SCRAPER -> ewh3
 - **DCH4 WordPress Trail Posts** -> HTML_SCRAPER -> dch4
@@ -503,16 +502,15 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Phnom Penh (1)
 - **Phnom Penh H3 Website** -> HTML_SCRAPER -> phnom-penh-h3
 
-## Canada (11 sources)
+## Canada (10 sources)
 
 ### Calgary, AB (2)
 - **Calgary H3 Upcoming Runs** -> HTML_SCRAPER -> ch3-ab
 - **Calgary H3 Scribe** -> HTML_SCRAPER -> ch3-ab
 
-### Edmonton, AB (3)
+### Edmonton, AB (2)
 - **EH3 Edmonton Area Harelines** -> HTML_SCRAPER -> eh3-ab, osh3-ab, efmh3, bash-eh3, snash-eh3, divah3-eh3, rash-eh3
 - **True Trail H3 Hareline** -> HTML_SCRAPER -> tth3-ab
-- **Saintly H3 Static Schedule** -> STATIC_SCHEDULE -> saintlyh3
 
 ### Montreal, QC (2)
 - **Montreal H3 Meetup** -> MEETUP -> mh3-ca

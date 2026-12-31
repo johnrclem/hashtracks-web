@@ -413,14 +413,13 @@ logbook + kennel directory.
 - **Kyoto H3 Google Calendar** → GOOGLE_CALENDAR → Kyoto H3
 - **Osaka H3 Google Calendar** → GOOGLE_CALENDAR → Osaka H3
 
-### Florida (8 sources)
+### Florida (7 sources)
 - **Miami H3 Meetup** → MEETUP → MH3
 - **Key West H3 Google Calendar** → GOOGLE_CALENDAR → KWH3
 - **O2H3 Google Calendar** → GOOGLE_CALENDAR → O2H3
 - **West Central FL Hash Calendar** → HTML_SCRAPER → WCFH3 + FL kennels
 - **Wildcard H3 Static Schedule** → STATIC_SCHEDULE → WildH3
 - **H6 Static Schedule** → STATIC_SCHEDULE → H6
-- **PBH3 Static Schedule** → STATIC_SCHEDULE → PBH3
 - **GATR H3 Static Schedule** → STATIC_SCHEDULE → GATR
 
 ### Georgia (10 sources)
@@ -440,7 +439,6 @@ logbook + kennel directory.
 - **Charleston H3 Static Schedule** → STATIC_SCHEDULE → CH3-SC
 - **Secession H3 Static Schedule** → STATIC_SCHEDULE → SecH3
 - **Palmetto H3 Static Schedule** → STATIC_SCHEDULE → PalH3
-- **Upstate H3 Static Schedule** → STATIC_SCHEDULE → UH3
 - **GOTH3 Static Schedule** → STATIC_SCHEDULE → GOTH3
 - **Grand Strand H3 Static Schedule** → STATIC_SCHEDULE → GSH3 (low-trust fallback)
 - **Grand Strand H3 Facebook Hosted Events** → FACEBOOK_HOSTED_EVENTS → GSH3 (primary)
@@ -475,14 +473,13 @@ logbook + kennel directory.
 ### Delaware (1 source)
 - **Hockessin H3 Website** → HTML_SCRAPER → H4 (Wilmington)
 
-### Virginia (outside DC metro) (9 sources)
+### Virginia (outside DC metro) (8 sources)
 - **Richmond H3 Google Calendar** → GOOGLE_CALENDAR → RH3 (Richmond)
 - **Richmond H3 Meetup** → MEETUP → RH3 (Richmond)
 - **Fort Eustis H3 Google Calendar** → GOOGLE_CALENDAR → FEH3 (Hampton Roads)
 - **Fort Eustis H3 Meetup** → MEETUP → FEH3 (Hampton Roads)
 - **BDSM H3 Meetup** → MEETUP → BDSMH3 (Hampton Roads)
 - **cHARLOTtesville H3 Meetup** → MEETUP → CvilleH3 (Charlottesville)
-- **FUH3 Static Schedule** → STATIC_SCHEDULE → FUH3 (Fredericksburg)
 - **Tidewater H3 Website Calendar** → HTML_SCRAPER → TWH3 + 5 sub-kennels (T3H3-VA, HOBOH3, VBFMH3, MoSH3, TKDH3) via th3.org/calendar JSON feed (Hampton Roads; moved from tidewaterh3.org; STATIC_SCHEDULE retired #2416)
 - **Seven Hills H3 Static Schedule** → STATIC_SCHEDULE → 7H4 (Lynchburg)
 
