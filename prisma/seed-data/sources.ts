@@ -1401,7 +1401,7 @@ export const SOURCES = [
         // No startTime or defaultLocation: the page gives neither (#4137).
         defaultDescription: "Monthly full-moon hash hosted by a rotating DC-area kennel. Check Hash Rego or the kennel website for hare and start details.",
       },
-      kennelCodes: ["dcfmh3", "ewh3", "dch3", "dch4", "cch3", "mvh3", "fuh3", "h4", "wh4"],
+      kennelCodes: ["dcfmh3", "ewh3", "bah3", "dch3", "dch4", "cch3", "mvh3", "fuh3", "h4", "wh4"],
     },
     // Retired predecessor of the row above. Source identity in the seeder is
     // (name, type), so the HTML_SCRAPER row above is a NEW source rather than an
@@ -5661,6 +5661,8 @@ export const SOURCES = [
       config: {
         calendarId: "8f856affa4ba7fedce78561cd2553a2ee3deb306fcf8319db7b2ca112b468ca5@group.calendar.google.com",
         defaultKennelTag: "kyoto-h3",
+        // #4232: a tech meet-up somebody added to the hash calendar ("あつまろ！CDLE in 関西 #1").
+        skipPatterns: [String.raw`\bCDLE\b`],
       },
       kennelCodes: ["kyoto-h3"],
     },
@@ -6662,6 +6664,8 @@ export const SOURCES = [
       scrapeDays: 365,
       config: {
         defaultKennelTag: "lh3-ks",
+        // #4282: the yearly campout is the calendar's one all-day entry.
+        includeAllDayEvents: true,
         // Drop KCH3 events that leak into this calendar. KCH3 has its own
         // source via HashRego (trust 8). Anchored so joint titles stay put.
         // Closes #608. #4280: committee meetings.
@@ -7020,8 +7024,6 @@ export const SOURCES = [
         includeAllDayEvents: true,
         // The calendar also lists Survivor H3 (Pensacola), whose own Facebook source is off.
         kennelPatterns: [[String.raw`\bSurvivor\b`, "survivor-h3"]],
-        // One entry for two other kennels' runs, in two towns.
-        skipPatterns: [String.raw`^Low key \(Ocean Springs\) & Survivor`],
         // The first of two entries for the Red Dress water stop on 12 Jan 2025.
         suppressICalUids: ["35pt0nk9gvksv4s5nfdjga8ofb@google.com"],
         // #3937: "Where this shitty trail lurks: 9835 East Way Drive".
