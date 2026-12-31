@@ -232,6 +232,9 @@ describe("BFMAdapter.fetch", () => {
     ["Hash cash, $5 for the raffle", undefined],
     ["Hash cash $10-15", undefined],
     ["$10-$15 hash cash", undefined],
+    ["Hash cash $5 or $10", undefined],
+    ["$5 to $10 hash cash", undefined],
+    ["Hash cash $10 or beer", "$10"],
   ])("reads the hash cash in a Bring line: %j → %j", async (bring, cost) => {
     const html = `<html><body><h2>Trail #1192: The Night Before Hashmas</h2>
       <p>When: Thursday, 12/24, 4:00 PM gather<br>
