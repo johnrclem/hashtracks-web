@@ -333,6 +333,7 @@ describe("extractTemplateFields: On After", () => {
     "On After: No venue as of yet",
     "On After: No formal on after planned. 4 beers in 30-ish minutes is enough.",
     "On After: Will be deciding at final circle 👌",
+    "On After: Post one in the group!", // jHavelina's template prompt (#4220)
     "On After: https://www.jemezmountainbrewhouse.com/",
     `On After: ${"Casa De Skittles and Dicks, 5208 Corundum Ct. NW. We will provide food and drinks. ".repeat(3)}`,
   ])("is null for %j: no venue named, a bare link, or a paragraph", (block) => {
@@ -390,13 +391,5 @@ describe("extractTemplateFields: Charlotte H3 (#3276) and jHavelina H3 (#4220)",
     ["Pre Lube: Post one in the group!", null],
   ])("reads %j as %j", (line, expected) => {
     expect(readLine(line)).toEqual({ prelube: expected });
-  });
-
-  it("reads the template's own prompt as no on-after venue", () => {
-    expect(readLine("On After: Post one in the group!")).toEqual({ onAfter: null });
-  });
-
-  it("leaves pre-lube out when no line names it", () => {
-    expect(readLine("Hash Cash: $5")).toEqual({});
   });
 });

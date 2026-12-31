@@ -10,7 +10,7 @@
  * ABQ H3 writes every Saturday trail like this (#3126). Opt-in per source with
  * `readTemplateFields: true`; no other calendar's fingerprints move. The Meetup
  * adapter reads the same lines under the same setting (Fort Eustis H3, #3784;
- * Charlotte H3, #3276, whose lines are bold Markdown: "**Shiggy: 2.69**").
+ * Charlotte H3, #3276).
  *
  * Every field is tri-state, as the merge pipeline reads it: label absent →
  * key absent (the stored value is preserved); label present with a usable value
@@ -82,6 +82,7 @@ function readLabelledLines(description: string): Map<TemplateLabel, string[]> {
   const found = new Map<TemplateLabel, string[]>();
   let open: string[] | undefined;
   for (const line of description.split("\n")) {
+    // Some Charlotte posts bold the whole line: "**Shiggy: 2.69**" (#3276).
     const text = line.replaceAll("**", "").trim();
     const match = LABEL_LINE_RE.exec(text);
     if (match) {
