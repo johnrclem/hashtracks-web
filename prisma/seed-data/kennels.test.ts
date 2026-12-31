@@ -49,7 +49,7 @@ describe("KENNELS seed data — Ipoh H3 profile (#1478)", () => {
 describe("KENNELS seed data — public text", () => {
   // Both fields are shown on the kennel page. A current run count is out of date within a week (#4293),
   // and notes about how the data was read are not for visitors (#4189, #4229).
-  const RUN_COUNT = /\b(?:run|trail) #\d[\d,]*\+|#\d+ as of|\b(?:now on|currently around|currently on) run #|\band counting\b/i;
+  const RUN_COUNT = /\b(?:run|trail) #\d[\d,]*\+|\d as of|\b(?:now on|currently around|currently on) run #|\band counting\b/i;
   const INTERNAL_NOTE =
     /STATIC_SCHEDULE|admin-ajax|google snippets|modeled as|flow from|\b(?:stub|aggregator|adapter|seeded|plugin|PWA|HC|TBD)\b/i;
 

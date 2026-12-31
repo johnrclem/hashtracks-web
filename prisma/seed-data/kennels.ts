@@ -3677,7 +3677,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://tucsonhash.com",
       logoUrl: "https://tucsonhash.com/sites/default/files/jHavelina.gif",
       scheduleDayOfWeek: "Saturday", scheduleFrequency: "Weekly",
-      scheduleNotes: "3 PM in winter, 4 PM in spring, 5 PM in summer. October starts are at 4 or 5 PM.",
+      scheduleNotes: "3 PM in winter, 4 PM in spring, 5 PM in summer. In October it varies between 3 and 5 PM.",
       // #4224: Saturday start times on the club's calendar, 2024–2026. October differs from year to year, so no time.
       scheduleRules: [
         { rrule: "FREQ=WEEKLY;BYDAY=SA;BYMONTH=11,12,1,2", startTime: "15:00", label: "Winter", validFrom: "11-01", validUntil: "02-29", displayOrder: 0 },
@@ -5683,7 +5683,6 @@ export const KENNELS: KennelSeed[] = [
       kennelCode: "sekkong-h3", shortName: "Sek Kong H3", fullName: "Sek Kong Hash House Harriers",
       region: "Hong Kong", country: "Hong Kong",
       scheduleDayOfWeek: "Sunday", scheduleFrequency: "Weekly",
-      scheduleNotes: "",
       description: "Hong Kong's Sek Kong hash, running trails in the New Territories. Extensive run history dating back decades.",
       latitude: 22.4350, longitude: 114.0850,
     },
@@ -6131,7 +6130,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://sites.google.com/site/manilah3/manila-hash-house-harriers",
       scheduleDayOfWeek: "Monday", scheduleFrequency: "Weekly",
       scheduleNotes:
-        "Men's Monday hash. Time not published on the current site (inaugural numbered trail 28 Apr 1975 was 6pm Mon). Run numbers anchored on the 28 Apr 1975 first numbered trail; the pack also dates 'since 1972' (Ratcatcher's first un-numbered trail, 21 May 1972).",
+        "Men's Monday hash. The first numbered trail was on Monday 28 Apr 1975 at 6 PM; the pack also dates 'since 1972' (Ratcatcher's first un-numbered trail, 21 May 1972).",
       foundedYear: 1972,
       logoUrl: "/kennel-logos/mh3-ph.png",
       latitude: 14.5995, longitude: 120.9842,
@@ -6215,7 +6214,7 @@ export const KENNELS: KennelSeed[] = [
       website: "https://seoulhash.com",
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes:
-        "Korea's Mother Hash, men-only. Historically a Wednesday-evening hash (1979 Arirang article); current runs are Saturday afternoon (~16:00) with a seasonally-shifting start time.",
+        "Korea's Mother Hash, men-only. Historically a Wednesday-evening hash; current runs are Saturday afternoon (~16:00) with a seasonally-shifting start time.",
       foundedYear: 1972,
       hashCash: "₩10,000",
       logoUrl: "https://seoulhash.com/images/shhh_logo_120.png",
@@ -6629,7 +6628,7 @@ export const KENNELS: KennelSeed[] = [
       scheduleDayOfWeek: "Saturday", scheduleTime: "4:00 PM", scheduleFrequency: "Weekly",
       scheduleNotes: "Saturdays — arrive 30 min early to pay the run fee; runs start promptly at 4:00 PM (occasionally 3:00 PM).",
       hashCash: "Members Rp.100,000 / Non-drinkers Rp.50,000 / Visitors Rp.150,000 / Kids <15 Rp.10,000",
-      description: "World-famous Bali kennel — 'a drinking club with a running problem.' Weekly Saturday-afternoon trails through rice paddies, temples and villages across Bali. Runs start promptly at 4:00 PM; run number ~1,747 as of mid-2026.",
+      description: "World-famous Bali kennel — 'a drinking club with a running problem.' Weekly Saturday-afternoon trails through rice paddies, temples and villages across Bali. Runs start promptly at 4:00 PM.",
       latitude: -8.41, longitude: 115.19,
     },
     // Second Indonesia kennel — Bandung (BHHH2). kennelCode/slug `bandung-h3`

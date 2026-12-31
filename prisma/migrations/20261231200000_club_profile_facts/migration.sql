@@ -2,7 +2,7 @@
 -- typed into public text. Mirrors prisma/seed-data (kennels, aliases).
 -- Refs #4179 #4189 #4224 #4229 #4293 #4296 #4303 #4304 #4336 #4347 #4348 #4349 #3936.
 --
--- DATA-ONLY. Every statement is guarded on the old value, so a re-run changes nothing. Expected rows are in brackets.
+-- DATA-ONLY. Every UPDATE is guarded on the old value and every INSERT skips an existing row, so a re-run changes nothing. Expected rows are in brackets.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -32,7 +32,7 @@ WHERE "kennelCode" = 'ljh3' AND "scheduleFrequency" = 'Weekly'
   AND description = 'La Jolla weekly Monday evening hash.';
 
 -- #4224: start times on the club's calendar, 2024-2026. [1]
-UPDATE "Kennel" SET "scheduleTime" = NULL, "scheduleNotes" = '3 PM in winter, 4 PM in spring, 5 PM in summer. October starts are at 4 or 5 PM.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
+UPDATE "Kennel" SET "scheduleTime" = NULL, "scheduleNotes" = '3 PM in winter, 4 PM in spring, 5 PM in summer. In October it varies between 3 and 5 PM.', "updatedAt" = NOW() AT TIME ZONE 'UTC'
 WHERE "kennelCode" = 'jhav-h3' AND "scheduleTime" = '4:00 PM'
   AND "scheduleNotes" = '3 PM in winter, 4 PM in spring/fall';
 
@@ -97,7 +97,7 @@ FROM "Kennel" k WHERE k."kennelCode" = 'kowloon-h3'
 ON CONFLICT ("kennelCode", rule) DO NOTHING;
 
 -- 5. Text that isn't for visitors -------------------------------------------------------------------------------
--- #4293, #4229 and the same fault elsewhere: run counts typed into descriptions, out of date within a week. [18]
+-- #4293, #4229 and the same fault elsewhere: run counts typed into descriptions, out of date within a week. [19]
 UPDATE "Kennel" k SET description = replace(k.description, v.old, ''), "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
   ('marinh3', ' Run #290+.'),
@@ -116,6 +116,7 @@ FROM (VALUES
   ('abujah3', ' Run #816 as of October 2026.'),
   ('larrikins-au', ', currently around Run #2492+'),
   ('vindobona-h3', ' On Run #2363+ in 2026.'),
+  ('bali-hash-2', '; run number ~1,747 as of mid-2026'),
   ('bh4', ' ~1,990 runs and counting.'),
   ('kowloon-h3', ' Run #2891+ visible in Google snippets.')
 ) AS v(code, old)
@@ -134,10 +135,11 @@ FROM (VALUES
 ) AS v(code, old, new)
 WHERE k."kennelCode" = v.code AND strpos(k.description, v.old) > 0;
 
--- Schedule notes [24].
+-- Schedule notes [25].
 UPDATE "Kennel" k SET "scheduleNotes" = NULLIF(replace(k."scheduleNotes", v.old, v.new), ''), "updatedAt" = NOW() AT TIME ZONE 'UTC'
 FROM (VALUES
-  ('sh3-kr', ' Run #2898 as of Jun 2026.', ''),
+  ('sh3-kr', ' (1979 Arirang article); current runs are Saturday afternoon (~16:00) with a seasonally-shifting start time. Run #2898 as of Jun 2026.', '; current runs are Saturday afternoon (~16:00) with a seasonally-shifting start time.'),
+  ('mh3-ph', 'Time not published on the current site (inaugural numbered trail 28 Apr 1975 was 6pm Mon). Run numbers anchored on the 28 Apr 1975 first numbered trail; the pack', 'The first numbered trail was on Monday 28 Apr 1975 at 6 PM; the pack'),
   ('delinquents-hhh', 'Posted via Melbourne New Moon Meetup aggregator — full schedule TBD (stub).', 'Runs are posted in the Melbourne New Moon Meetup group.'),
   ('seletar-h3', 'come from the SH3 PWA at', 'are in the kennel''s app at'),
   ('lch3', ' Run details (hare, location, MRT, on-on venue) posted as a ''Hash Run #N'' WordPress post each week.', ''),
