@@ -3488,6 +3488,8 @@ export const SOURCES = [
       trustLevel: 9,
       scrapeFreq: "daily",
       scrapeDays: 3650,
+      // Disabled Dec 2026: the site expired (404 since 29 Dec) and the kennel has stopped.
+      enabled: false,
       config: { kennelTag: "vth3", collectionPath: "/hareline" },
       kennelCodes: ["vth3"],
     },
