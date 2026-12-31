@@ -219,6 +219,15 @@ export function haversineDistance(lat1: number, lng1: number, lat2: number, lng2
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/** A stored pin; either half can be missing. */
+export type MaybePin = { latitude: number | null; longitude: number | null };
+
+/** Kilometres between two pins, or null when either is missing. */
+export function distanceKm(a: MaybePin, b: MaybePin): number | null {
+  if (a.latitude === null || a.longitude === null || b.latitude === null || b.longitude === null) return null;
+  return haversineDistance(a.latitude, a.longitude, b.latitude, b.longitude);
+}
+
 /** Distance filter options in kilometres. */
 export const DISTANCE_OPTIONS = [10, 25, 50, 100, 250] as const;
 

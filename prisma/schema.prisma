@@ -453,6 +453,9 @@ model Event {
   /// returned join model — `event.eventKennels[0]` is an `EventKennel`,
   /// not a `Kennel`. Same convention as `eventLinks: EventLink[]`.
   eventKennels      EventKennel[]
+  /// The same run as another kennel posted it (src/pipeline/joint-runs.ts).
+  jointRuns         JointRun[]         @relation("JointRunEvent")
+  jointRunOf        JointRun[]         @relation("JointRunOther")
   // Misman relations
   kennelAttendances KennelAttendance[]
   createdAt         DateTime           @default(now())
@@ -478,6 +481,22 @@ model EventKennel {
 
   @@id([eventId, kennelId])
   @@index([kennelId])
+}
+
+/// Two events that are one run, posted separately by two kennels. Stored once in
+/// each direction. Each event keeps its own run number and source.
+model JointRun {
+  eventId      String
+  jointEventId String
+  createdAt    DateTime  @default(now())
+  /// Set when an admin says it isn't one run. The row stays, so the hourly refresh does not link the pair again.
+  dismissedAt  DateTime?
+
+  event      Event @relation("JointRunEvent", fields: [eventId], references: [id], onDelete: Cascade)
+  jointEvent Event @relation("JointRunOther", fields: [jointEventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, jointEventId])
+  @@index([jointEventId])
 }
 
 model EventLink {

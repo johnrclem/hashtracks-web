@@ -19,7 +19,7 @@ import { parse12HourTime } from "@/adapters/utils";
 import { LANE_LABELS } from "@/lib/audit-labels";
 import { INDEPENDENT_EVENT_WHERE } from "@/lib/event-eligibility";
 import { CANONICAL_EVENT_WHERE } from "@/lib/event-filters";
-import { haversineDistance } from "@/lib/geo";
+import { distanceKm, haversineDistance } from "@/lib/geo";
 import { NO_GITHUB_CREDENTIAL } from "@/lib/github-app";
 import { halfMindListingUrl } from "@/lib/half-mind";
 import { DAY_MS, toUtcNoon } from "@/lib/kennel-status";
@@ -179,11 +179,6 @@ export function claimsOf(kennels: ClaimFields[]): Claims {
     linked: new Set(kennels.flatMap((k) => k.halfMindListingId ?? [])),
     sharedPages: new Set(pages.filter((page, i) => pages.indexOf(page) !== i)),
   };
-}
-
-function distanceKm(k: CheckedKennel, l: HalfMindListing): number | null {
-  if (k.latitude === null || k.longitude === null || l.latitude === null || l.longitude === null) return null;
-  return haversineDistance(k.latitude, k.longitude, l.latitude, l.longitude);
 }
 
 /**
