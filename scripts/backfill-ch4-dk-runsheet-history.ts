@@ -6,12 +6,15 @@
  * visible rows, so these never reached HashTracks. The rows were read once from the page source.
  * Method and caveats: docs/kennel-onboarding/handoffs/2026-12-23-ch4-dk-history.md.
  *
- * Difference from the handoff's data file: a stray comma left by a line break is removed from
- * three hare cells (#104, #111, #200) and two locations (#204, #208).
+ * Differences from the handoff's data file:
+ * - a stray comma left by a line break is removed from three hare cells (#104, #111, #200) and two locations (#204, #208);
+ * - ten notes that ran two phrases together get punctuation;
+ * - #181's note "Or live hares." is given in full.
+ * - train and ferry departure notes move from the location to the description (#84, #85, #96, #169),
+ *   and #118's location names Frederiksberg: the geocoder pinned four of these in the wrong town.
  *
- * Every row has its own `sourceUrl` fragment (the page has no such anchors). With one shared URL,
- * the merge's same-URL date correction could move a stored run: #222 and #243 are each on
- * HashTracks under another date within 30 days.
+ * Each row has its own `sourceUrl` fragment (the page has no such anchors) so the merge can't
+ * date-correct a stored #222 or #243.
  *
  * Binds to "Copenhagen Howling H3 Runsheet". Every row is more than 365 days old, outside that
  * source's scrape window, so no scrape can cancel them.

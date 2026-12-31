@@ -31,8 +31,8 @@
     "runNumber": 84,
     "title": "CH4 #84",
     "startTime": "19:00",
-    "location": "Malmö Central Station, Departure Copenhagen Central, no later than 18:00",
-    "description": "Annual Relay Full Moon Hash. Bring some flour (live hare).",
+    "location": "Malmö Central Station",
+    "description": "Annual Relay Full Moon Hash. Bring some flour (live hare). Departure Copenhagen Central no later than 18:00.",
     "sourceUrl": "https://ch4.dk/#run-84-2002-06-22"
   },
   {
@@ -43,8 +43,8 @@
     "runNumber": 85,
     "title": "CH4 #85",
     "startTime": "23:00",
-    "location": "Copenhagen Central Station, Departure Malmö C, no later than 22:20",
-    "description": "Annual Relay Full Moon Hash, second leg (live hare).",
+    "location": "Copenhagen Central Station",
+    "description": "Annual Relay Full Moon Hash, second leg (live hare). Departure Malmö C no later than 22:20.",
     "sourceUrl": "https://ch4.dk/#run-85-2002-06-22"
   },
   {
@@ -81,7 +81,7 @@
     "startTime": "14:30",
     "location": "Lund C St., Sweden, - Kulturnatten!!!",
     "hares": "Lena, Half Pint, Popeye",
-    "description": "Full Moon Hash in Sweden, notice start time is SST (Swedish standard time) in Lund Hares will be arranging a BBQ after the run, estimated cost DKK 60, - a head",
+    "description": "Full Moon Hash in Sweden, notice start time is SST (Swedish standard time) in Lund. Hares will be arranging a BBQ after the run, estimated cost DKK 60 a head",
     "sourceUrl": "https://ch4.dk/#run-89-2002-09-21"
   },
   {
@@ -94,7 +94,7 @@
     "startTime": "20:00",
     "location": "Nørreport St.",
     "hares": "Sea-Xplanation",
-    "description": "Full Moon Hash # 88 Meeting at central entrance (between Frederiksborggade and McDonalds)",
+    "description": "Full Moon Hash # 88. Meeting at central entrance (between Frederiksborggade and McDonalds)",
     "sourceUrl": "https://ch4.dk/#run-88-2002-10-18"
   },
   {
@@ -154,7 +154,7 @@
     "startTime": "19:00",
     "location": "Nørreport, Station",
     "hares": "Codpiece",
-    "description": "St Paddy's Full Moon Beer Relay wear something green",
+    "description": "St Paddy's Full Moon Beer Relay, wear something green",
     "sourceUrl": "https://ch4.dk/#run-94-2003-03-17"
   },
   {
@@ -177,9 +177,9 @@
     "runNumber": 96,
     "title": "CH4 #96",
     "startTime": "18:00",
-    "location": "Helsingborg, Sundbus ferry terminal, (Departure Helsingør 17:30)",
+    "location": "Sundbus ferry terminal, Helsingborg",
     "hares": "DisGústi",
-    "description": "Lunar Eclipse!!!",
+    "description": "Lunar Eclipse!!! Departure Helsingør 17:30.",
     "sourceUrl": "https://ch4.dk/#run-96-2003-05-16"
   },
   {
@@ -338,7 +338,7 @@
     "startTime": "20:00",
     "location": "Christiania, Main entrance",
     "hares": "Gorilla Balls and Ib von Täinen",
-    "description": "Full Moon Hash Potential drinkstops?",
+    "description": "Full Moon Hash. Potential drinkstops?",
     "sourceUrl": "https://ch4.dk/#run-109-2004-05-07"
   },
   {
@@ -450,7 +450,7 @@
     "runNumber": 118,
     "title": "CH4 #118",
     "startTime": "20:00",
-    "location": "Solbjerg Metro Station",
+    "location": "Solbjerg Metro Station, Frederiksberg",
     "hares": "Her Holy Nose and Rambo",
     "sourceUrl": "https://ch4.dk/#run-118-2005-01-28"
   },
@@ -668,7 +668,7 @@
     "startTime": "20:00",
     "location": "Nordhavn Station",
     "hares": "DisGústi",
-    "description": "Full Moon Hash Please note - new date!",
+    "description": "Full Moon Hash. Please note - new date!",
     "sourceUrl": "https://ch4.dk/#run-136-2006-07-07"
   },
   {
@@ -740,7 +740,7 @@
     "startTime": "20:00",
     "location": "The New DR Studio, (aka The Old Bus Terminal), Rådhuspladsen",
     "hares": "Codpiece",
-    "description": "Full Moon Hash A-to-B",
+    "description": "Full Moon Hash, A-to-B",
     "sourceUrl": "https://ch4.dk/#run-142-2007-01-05"
   },
   {
@@ -764,7 +764,7 @@
     "startTime": "20:00",
     "location": "Østerport st.",
     "hares": "Ib von Täinen & spy",
-    "description": "Full Moon Hash - Lunar eclipse A to B run",
+    "description": "Full Moon Hash - Lunar eclipse, A to B run",
     "sourceUrl": "https://ch4.dk/#run-144-2007-03-03"
   },
   {
@@ -821,7 +821,7 @@
     "startTime": "20:00",
     "location": "Jernbanecaféen, Reventlowsgade 16, 1570 København V, (across the street from Central Station)",
     "hares": "McThunder",
-    "description": "Full Moon Hash Strassen and The Boulevard",
+    "description": "Full Moon Hash. Strassen and The Boulevard",
     "sourceUrl": "https://ch4.dk/#run-149-2007-08-03"
   },
   {
@@ -981,7 +981,7 @@
     "title": "CH4 #163",
     "startTime": "20:00",
     "location": "Vesterport Station",
-    "description": "Full Moon Hash Partial lunar eclipse",
+    "description": "Full Moon Hash. Partial lunar eclipse",
     "sourceUrl": "https://ch4.dk/#run-163-2008-08-16"
   },
   {
@@ -1050,8 +1050,9 @@
     "runNumber": 169,
     "title": "CH4 #169",
     "startTime": "20:00",
-    "location": "Malmö Central Station, Departure Copenhagen Central Station, no later than 19:23",
+    "location": "Malmö Central Station",
     "hares": "The Sex Refugees",
+    "description": "Departure Copenhagen Central Station no later than 19:23.",
     "sourceUrl": "https://ch4.dk/#run-169-2009-02-13"
   },
   {
@@ -1191,7 +1192,7 @@
     "startTime": "20:00",
     "location": "Diligencen, Korsgade 8, 2200 København N",
     "hares": "Thunderpiss",
-    "description": "Or live hares.",
+    "description": "Thunderpiss or live hares.",
     "sourceUrl": "https://ch4.dk/#run-181-2010-01-29"
   },
   {
@@ -1702,7 +1703,7 @@
     "startTime": "19:00",
     "location": "Copenhagen Central Station, Tivoli Exit",
     "hares": "Red Carpet",
-    "description": "Full Moon Hash / Gispert Memorial Hash Please note the starting time",
+    "description": "Full Moon Hash / Gispert Memorial Hash. Please note the starting time",
     "sourceUrl": "https://ch4.dk/#run-228-2014-02-11"
   },
   {

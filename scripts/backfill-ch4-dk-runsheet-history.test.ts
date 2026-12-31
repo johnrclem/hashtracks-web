@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import history from "./data/ch4-dk-runsheet-2002-2025.json";
 import type { RawEventData } from "@/adapters/types";
 import { checkRowDates, checkRowRouting, checkRowShape } from "@/lib/backfill/guards";
+import { findRunNumberExceptions } from "@/lib/backfill/manifest";
 import { scanArchiveForPii } from "@/lib/backfill/pii";
 
 const rows = history as RawEventData[];
@@ -17,8 +18,12 @@ describe("ch4-dk runsheet history", () => {
     for (let i = 1; i < rows.length; i++) expect(rows[i].date >= rows[i - 1].date).toBe(true);
   });
 
-  it("numbers every run once and titles it as the live adapter does", () => {
-    expect(new Set(rows.map((r) => r.runNumber)).size).toBe(rows.length);
+  it("numbers the runs in order, except #88, which the source dates after #89", () => {
+    expect(rows.every((r) => r.runNumber != null)).toBe(true);
+    expect(findRunNumberExceptions(rows).map((e) => e.runNumber)).toEqual([88]);
+  });
+
+  it("titles every run as the live adapter does", () => {
     expect(rows.filter((r) => r.title !== `CH4 #${r.runNumber}`)).toEqual([]);
   });
 
@@ -27,9 +32,8 @@ describe("ch4-dk runsheet history", () => {
   });
 
   it("keeps both runs on the three double dates", () => {
-    const byDate = Map.groupBy(rows, (r) => r.date);
-    const doubles = [...byDate].filter(([, day]) => day.length > 1).map(([date, day]) => [date, ...day.map((r) => r.runNumber)]);
-    expect(doubles).toEqual([["2002-06-22", 84, 85], ["2003-05-16", 96, 97], ["2007-09-01", 150, 151]]);
+    const doubles = rows.filter((r, i) => r.date === rows[i - 1]?.date || r.date === rows[i + 1]?.date);
+    expect(doubles.map((r) => r.runNumber)).toEqual([84, 85, 96, 97, 150, 151]);
   });
 
   it("leaves out the two dates whose run numbers are already used on HashTracks", () => {
