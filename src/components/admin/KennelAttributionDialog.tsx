@@ -222,7 +222,7 @@ export function KennelAttributionDialog({
                         type="button"
                         aria-label={`Remove the link to ${run.kennelName}`}
                         disabled={isPending}
-                        onClick={() => handleDismissJointRun(run)}
+                        onClick={() => { handleDismissJointRun(run); }}
                         className="rounded-sm p-0.5 hover:bg-muted-foreground/20 disabled:opacity-50"
                       >
                         <X className="h-3 w-3" />
