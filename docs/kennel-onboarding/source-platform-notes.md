@@ -3444,3 +3444,10 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - Linking an account needs three things: `kennelCodes`, `kennelSlugMap` and a `SourceKennel` migration with `externalSlug`. The scraper reads only the last one.
 - Cost comes from the index or API row, unless the description has a labelled `Cost:` line. Parsing a saved page alone can return no cost.
 - The API profile's `logo_image_url` is a signed S3 link that expires and carries temporary credentials: never paste it.
+
+## Google Calendar shared by several kennels: compare the adapter with the raw entries before a history load (2026-12-31, DIM / Colorado Springs — verified with the Calendar API and a no-DB adapter run)
+- A pattern that fits this year's titles can miss older ones. `^DIM` routes the 2026 titles, but 33 of 136 older runs ("Damn It’s Monday! DIM #377", "CSprings DIM Hash - …") fell to the default kennel. Tally `kennelTags` over the whole calendar, not the current window.
+- "Hare: 6:15pm" in a Meet / Hare / Pack timetable is when the hare leaves. The adapter returned it as the hare name on 25 runs; the real name is on a later `Hare(s):` line.
+- The adapter returned nothing for all-day entries (this source doesn't set `includeAllDayEvents`) and for one entry with an empty title, though their descriptions held full run details. List raw entries with no adapter event before calling the rest complete.
+- A bare kennel-name title ("DIM") was replaced by a line of the description ("Pre-lube and").
+- `scanArchiveForPii` can flag an encoded address range in `locationUrl` (`%2C%203344-3376` reads as a phone number). Name the venue instead of the range.
