@@ -5,21 +5,12 @@ import dallas from "./data/dfw-calendar-history-2012-2024.json";
 import copenhagenHandoff from "../docs/kennel-onboarding/handoffs/2026-12-13-ch3-dk-runlist.data.json";
 import dallasHandoff from "../docs/kennel-onboarding/handoffs/2026-12-20-dfw-calendar-history.data.json";
 import howlingHandoff from "../docs/kennel-onboarding/handoffs/2026-12-23-ch4-dk-history.data.json";
-
-/** "hare's house", "Nag Nags home", "at the hares (…)", "Someone's House:". Not a venue's name, such as "Hickory House". */
-const HOME = /\b(?:house|home|place|cottage|residence|hares)\b|\bHare['’]?s (?:House|Home|Place)\b|['’]s House:/g;
-/** "123 Example Hill Dr", or the Danish and Swedish order: "Elmevej 7". */
-const STREET_NUMBER =
-  /\b\d{1,5} (?:[A-Z][a-z]+ ){1,3}(?:St|Street|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Cir|Circle|Ave|Avenue)\b|\p{L}+(?:vej|gade|vang|vænget|gata|vägen|[Aa]ll[eé]) \d+/u;
+import { homeAddressMentions } from "./lib/home-address";
 
 /** Text that gives a street and number right after somebody's home. */
 function homeAddresses(rows: readonly { date: string; location?: string; description?: string }[]): string[] {
   return rows.flatMap((row) =>
-    [row.location ?? "", row.description ?? ""].flatMap((text) =>
-      [...text.matchAll(HOME)]
-        .filter((m) => STREET_NUMBER.test(text.slice(m.index, m.index + 50)))
-        .map((m) => `${row.date}: ${m[0]}`),
-    ),
+    [row.location ?? "", row.description ?? ""].flatMap((text) => homeAddressMentions(text).map((m) => `${row.date}: ${m}`)),
   );
 }
 
