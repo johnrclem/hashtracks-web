@@ -8347,9 +8347,9 @@ describe("GoogleCalendarAdapter — proseHarePatterns (#3571 CFMH3)", () => {
 });
 
 describe("GoogleCalendarAdapter — Memphis's calendar names hares in a sentence (#4131)", () => {
-  const config = SOURCES.find((s) => s.name === "Memphis H3 Google Calendar")!.config as object;
-  const hares = (description: string, summary = "GyNO H3 Trail") =>
-    buildRawEventFromGCalItem(testGCalEvent({ summary, description }), config, compileSourceConfigPatterns(config))!.hares;
+  const { config, compiled } = seedGCal("Memphis H3 Google Calendar");
+  const hares = (description: string) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary: "GyNO H3 Trail", description }), config, compiled)!.hares;
 
   it.each([
     ["Join the Gyrls Night Out Hash House Harriettes on Monday, May 18th at 6pm. Hared by Wrap It Up!\n\nHares away at 6:10pm", "Wrap It Up"],
