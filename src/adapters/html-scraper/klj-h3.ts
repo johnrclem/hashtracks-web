@@ -53,6 +53,7 @@ const OPENS_CANCELLED_RE = /^cancell?ed\b[\s,:\-–—]*/i;
 const DAY_FIRST_RE = /(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\b(?:,?\s+(\d{4}))?/gi;
 /** "November 6 2016". */
 const MONTH_FIRST_RE = /\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s+(\d{4}))?/gi;
+const NUMERIC_DATE_RE = /\d[/.-]\d{1,2}[/.-]\d{2}/;
 const WEEKDAY_RE = /\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i;
 
 /** A title without its run number, and a "CANCELED" typed onto the date set apart. */
@@ -95,14 +96,15 @@ function resolveRunDate(dateLine: string, title: string, publishDateIso: string)
   const stated = [dateLine, title].map(findStatedDate).filter((d) => d !== undefined);
   const nearby = stated.map((d) => occurrencesAround(d, publishedOn));
   const asTyped = stated.map((d, i) => (d.year ? isoDate(d.year, d.month, d.day) : nearby[i][0]));
-  const readings = [...asTyped, ...nearby.flat()].filter((d) => d != null);
+  // "Date: Sunday, 01/08/2027".
+  const numeric = NUMERIC_DATE_RE.test(dateLine) ? chronoParseDate(dateLine, "en-GB", new Date(publishDateIso)) : null;
+  const readings = [numeric, ...asTyped, ...nearby.flat()].filter((d) => d != null);
 
   const weekday = WEEKDAY_RE.exec(`${dateLine} ${title}`)?.[0].toUpperCase();
   const onWeekday = weekday
     ? readings.find((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === WEEKDAY_NAMES[weekday])
     : undefined;
-  // "Date: Sunday, 01/08/2027": a form not read above.
-  return onWeekday ?? readings[0] ?? chronoParseDate(dateLine, "en-GB", new Date(publishDateIso)) ?? undefined;
+  return onWeekday ?? readings[0];
 }
 
 /** Split "probably Bukit Kiara" or "Sungei Batangsi, probably (waiting …)" into the place and the line as typed. */

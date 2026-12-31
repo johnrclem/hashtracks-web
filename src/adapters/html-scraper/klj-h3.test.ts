@@ -84,6 +84,8 @@ describe("run dates (#4249)", () => {
     ["Run # 540 – November 7 2027 – Halloween, not 31st October", "2027-08-01", undefined, "2027-11-07"],
     ["Run # 540 @ Ulu Rening", "2027-07-01", "1st of August 2027", "2027-08-01"],
     ["Run # 540 @ Ulu Rening", "2027-07-01", "Sunday, 01/08/2027", "2027-08-01"],
+    ["Run # 540, 1st August 2027 – Theme", "2027-07-01", "Sunday, 08/08/2027", "2027-08-08"],
+    ["Run # 540, 1st August 2027 – Theme", "2027-07-01", "08/08/2027", "2027-08-08"],
     // Posted the day after the run.
     ["Run # 540 @ Ulu Rening", "2027-08-02", "Sunday 1st August", "2027-08-01"],
     // The body corrects the title; a weekday that fits no reading changes nothing.
