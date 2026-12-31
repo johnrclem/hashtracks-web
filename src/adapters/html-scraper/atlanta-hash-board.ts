@@ -12,6 +12,7 @@
 import * as cheerio from "cheerio";
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, ParseError } from "../types";
+import { HARE_PII_RES } from "../hare-pii";
 import { safeFetch, type ProxyEgress } from "../safe-fetch";
 import { parse12HourTime, validateSourceConfig, decodeEntities, stripHtmlTags, chronoParseDate, buildDateWindow, cleanLocationName, extractHashRunNumber } from "../utils";
 
@@ -411,6 +412,22 @@ function nextValueLine(lines: string[], idx: number): string | undefined {
   return undefined;
 }
 
+/** Longest description stored, as for Meetup posts. */
+const MAX_DESCRIPTION_LENGTH = 2000;
+/** The feed ends every post with "Statistics: Posted by Sani — Tue Dec 29, 2026 7:30 pm". */
+const POST_FOOTER = "Statistics: Posted by";
+
+/**
+ * The post's own text as the description (#3880), without the feed's footer. A phone number or
+ * email address is replaced: hares post them for one trail, and an event page outlives it.
+ */
+function postDescription(text: string): string | undefined {
+  const footerAt = text.lastIndexOf(POST_FOOTER);
+  let body = footerAt >= 0 ? text.slice(0, footerAt) : text;
+  for (const re of HARE_PII_RES) body = body.replace(re, "[see post]");
+  return body.trim().slice(0, MAX_DESCRIPTION_LENGTH).trimEnd() || undefined;
+}
+
 /**
  * Extract structured event fields from pre-parsed content.
  * Accepts pre-computed plain text (to avoid re-parsing HTML) and Cheerio instance
@@ -545,11 +562,11 @@ export function extractEventFields(
   }
 
   // Cost
-  const costMatch = /\$(\d+)/i.exec(text);
-  if (costMatch) {
-    const desc = fields.description ? `${fields.description} | Hash Cash: $${costMatch[1]}` : `Hash Cash: $${costMatch[1]}`;
-    fields.description = desc;
-  }
+  const costMatch = /\$\d+/.exec(text);
+  if (costMatch) fields.cost = costMatch[0];
+
+  const description = postDescription(text);
+  if (description) fields.description = description;
 
   return fields;
 }
@@ -673,6 +690,7 @@ function processForumEntries(
         location: fields.location,
         locationUrl: fields.locationUrl,
         startTime: fields.startTime,
+        cost: fields.cost,
         sourceUrl: entry.link,
         description: fields.description,
       });
