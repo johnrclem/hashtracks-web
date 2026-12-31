@@ -154,7 +154,7 @@ async function loadClub(club: ClubHistory, apply: boolean, list: boolean): Promi
   // `sourceUrl` holds the calendar's id, which can be the club's public email address.
   const pii = scanArchiveForPii(picked.runs.map((run) => ({ ...run, sourceUrl: undefined })));
   const left = picked.runs.filter((run) => {
-    const texts = [run.title, run.location, run.description].filter((text) => text !== undefined);
+    const texts = [run.title, run.location, run.description].filter((text): text is string => !!text);
     return texts.some(hasContact) || homeAddressMentions(texts.join("\n")).length > 0;
   });
   if (pii.length + left.length > 0) throw new Error(`${club.kennel}: private details left in ${pii.length} fields and on ${left.map((run) => run.date).join(", ")}`);
