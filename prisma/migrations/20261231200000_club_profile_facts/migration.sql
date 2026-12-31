@@ -92,7 +92,7 @@ WHERE "kennelCode" = 'kowloon-h3' AND website = 'https://www.kowloonhash.com';
 INSERT INTO "AuditSuppression" (id, "kennelCode", rule, reason, "createdBy", "createdAt")
 SELECT 'sup_4303_kowloon_description', k."kennelCode", 'description-dropped',
   'The live hareline sheet has no description column. The rule compares with text from the retired static schedule (#4303).',
-  'migration:profile_facts', NOW() AT TIME ZONE 'UTC'
+  'migration:20261231200000', NOW() AT TIME ZONE 'UTC'
 FROM "Kennel" k WHERE k."kennelCode" = 'kowloon-h3'
 ON CONFLICT ("kennelCode", rule) DO NOTHING;
 
