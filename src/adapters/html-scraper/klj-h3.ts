@@ -228,7 +228,7 @@ export function parseKljBody(bodyHtml: string): {
 } {
   const text = stripHtmlTags(bodyHtml, "\n");
   const labels =
-    "(?:Run[- ]?site|Travel\\s*Time|Date|Hares?|Co[- ]?Hares?|Registration|Run\\s*Starts?(?:\\s*at)?|On[- ]?After)";
+    String.raw`(?:Run[- ]?site|Travel\s*Time|Date|Hares?|Co[- ]?Hares?|Registration|Run\s*Starts?(?:\s*at)?|On[- ]?After)`;
   const stop = `(?=\\n|${labels}\\s*:|$)`;
 
   const grab = (label: string): string | undefined => {
@@ -251,7 +251,7 @@ export function parseKljBody(bodyHtml: string): {
   const dateText = grab("Date");
   const hares = grab("Hares?");
   const coHares = grab("Co[- ]?Hares?");
-  const startRaw = grab("Run\\s*Starts?(?:\\s*at)?");
+  const startRaw = grab(String.raw`Run\s*Starts?(?:\s*at)?`);
   const registration = grab("Registration");
 
   const startTime = startRaw ? findClockTime(startRaw)?.time : undefined;

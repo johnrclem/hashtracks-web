@@ -39,10 +39,11 @@ async function fetchKlj(): Promise<RawEventData[]> {
     const run = parsed.ok ? parsed.event.runNumber : undefined;
     if (parsed.ok && run && KLJ_RUNS.includes(run) && !byRun.has(run)) byRun.set(run, parsed.event);
   }
-  // Asides in the hare lines; #464's names a list of children, which the adapter splits on its commas.
-  for (const event of byRun.values()) event.hares = event.hares?.replaceAll(/\s*\([^)]*\)/g, "");
-  const first2020 = byRun.get(464);
-  if (first2020) first2020.hares = "Bresolin family, molti ragazzi e ragazze italiani";
+  for (const event of byRun.values()) {
+    // Leave out the asides in brackets. #464's lists children, which the adapter splits on its commas.
+    const hares = event.hares?.split(", ").map((hare) => hare.split(" (")[0]);
+    event.hares = (event.runNumber === 464 ? hares?.filter((hare) => /family|ragazzi/.test(hare)) : hares)?.join(", ");
+  }
   return exactly(KLJ_RUNS, [...byRun.values()]);
 }
 
