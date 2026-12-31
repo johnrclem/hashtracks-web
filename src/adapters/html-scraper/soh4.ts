@@ -6,6 +6,7 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
+import { namedOnAfterVenue } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
@@ -325,13 +326,14 @@ export class SOH4Adapter implements SourceAdapter {
 
           const title = cleanTrailTitle(fields.title || rssTitle);
 
-          // Build description with extra prose metadata. Cost (Hash Cash) and the
-          // end time now live in their own Event columns (#2329), so they are no
-          // longer folded into the description text.
+          // Build description with extra prose metadata. Cost (Hash Cash), the end
+          // time (#2329) and a named on-after venue (#4007) live in their own Event
+          // columns, so they are no longer folded into the description text.
+          const onAfter = fields.onAfter ? namedOnAfterVenue(fields.onAfter) : undefined;
           const descParts: string[] = [];
           if (fields.description) descParts.push(fields.description);
           if (fields.theme) descParts.push(`Theme: ${fields.theme}`);
-          if (fields.onAfter) descParts.push(`On-After: ${fields.onAfter}`);
+          if (fields.onAfter && !onAfter) descParts.push(`On-After: ${fields.onAfter}`);
 
           const event: RawEventData = {
             date,
@@ -345,6 +347,7 @@ export class SOH4Adapter implements SourceAdapter {
             startTime: fields.startTime,
             endTime: fields.endTime,
             cost: fields.hashCash,
+            onAfter,
             sourceUrl: trailUrl,
           };
 
