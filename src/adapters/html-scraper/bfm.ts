@@ -39,13 +39,18 @@ function extractBfmField(bodyText: string, labelPattern: RegExp): string | null 
   return value || null;
 }
 
-/** The hash cash in a "Bring:" list, as written: "Hash cash $10", "$10 hash cash", "Hash cash $5 or $10". */
-const HASH_CASH_THEN_PRICE_RE = /\bhash cash:?[ \t]+(\$\d+(?:\.\d+)?(?:(?:[ \t]?[-–][ \t]?\$?|[ \t](?:or|to)[ \t]\$)\d+(?:\.\d+)?)?)/i;
-const PRICE_THEN_HASH_CASH_RE = /(\$\d+(?:\.\d+)?(?:(?:[ \t]?[-–][ \t]?\$?|[ \t](?:or|to)[ \t]\$)\d+(?:\.\d+)?)?)[ \t]+hash cash\b/i;
+/** Prices as the club writes them: "$10", "$7.50", "$5-10", "$5 or $10". */
+const PRICE_RE = /\$[\d.]*\d(?: ?[-–] ?\$?[\d.]*\d)?/g;
+const PRICE_CHOICE_RE = /\$[\d.]*\d (?:or|to) \$[\d.]*\d/g;
 
+/** The price written next to "hash cash" in a "Bring:" list, on either side of it. */
 function readBringHashCash(bringText: string | null): string | undefined {
   if (!bringText) return undefined;
-  return (HASH_CASH_THEN_PRICE_RE.exec(bringText) ?? PRICE_THEN_HASH_CASH_RE.exec(bringText))?.[1];
+  const text = bringText.replaceAll(/[ \t]*\bhash cash\b:?[ \t]*/gi, "\n");
+  const prices = [...text.matchAll(PRICE_CHOICE_RE), ...text.matchAll(PRICE_RE)];
+  const nextTo = (after: boolean) =>
+    prices.find(({ 0: price, index }) => (after ? text[index - 1] : text[index + price.length]) === "\n")?.[0];
+  return nextTo(true) ?? nextTo(false);
 }
 
 /**
