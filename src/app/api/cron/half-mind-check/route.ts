@@ -4,6 +4,9 @@ import { withCronRun } from "@/lib/cron-run";
 import { prisma } from "@/lib/db";
 import { checkHalfMindSchedules, fileHalfMindCheckIssue } from "@/pipeline/half-mind-schedule-check";
 
+/** About 55 polite requests to a volunteer site; the check stops asking after 200 s. */
+export const maxDuration = 300;
+
 /**
  * Monthly check of the kennels whose runs we don't see against Half-Mind's listings. Files at most
  * one GitHub issue (labels `half-mind-check` and `lane:defect`) and changes no data.
@@ -17,8 +20,9 @@ export const POST = withCronRun("cron:half-mind-check", async () => {
   if (process.env.HALF_MIND_SYNC_ENABLED !== "true") {
     return NextResponse.json({ data: { skipped: "disabled" } });
   }
-  const { findings, errors, ...counts } = await checkHalfMindSchedules(prisma);
-  const issue = await fileHalfMindCheckIssue({ findings, errors, ...counts });
+  const result = await checkHalfMindSchedules(prisma);
+  const issue = await fileHalfMindCheckIssue(result);
+  const { findings, errors, ...counts } = result;
   const metrics = { ...counts, errorCount: errors.length, findingCount: findings.length, issue: issue.reason };
   console.log(`[half-mind-check] ${JSON.stringify(metrics)}`);
   if (errors.length > 0) {

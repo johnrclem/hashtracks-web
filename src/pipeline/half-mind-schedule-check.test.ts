@@ -8,13 +8,16 @@ import { fetchHalfMindNear, parseHalfMindResponse } from "@/adapters/half-mind/c
 import { opsGithubFromEnv } from "@/lib/ops-github";
 import {
   checkHalfMindSchedules,
+  claimsOf,
+  facebookPage,
   fileHalfMindCheckIssue,
   findingKey,
-  findListing,
+  findListing as findListingWith,
   halfMindFacts,
-  judgeKennel,
+  judgeKennel as judgeMatch,
   planAreas,
   type CheckedKennel,
+  type Claims,
   type HalfMindCheckResult,
 } from "./half-mind-schedule-check";
 
@@ -36,10 +39,17 @@ function kennel(over: Partial<CheckedKennel> = {}): CheckedKennel {
   return {
     id: "k1", kennelCode: "fuh3", shortName: "FUH3", fullName: "Fredericksburg Urban Hash House Harriers",
     latitude: 38.3, longitude: -77.46, facebookUrl: "https://facebook.com/groups/FUH3va/", halfMindListingId: null,
-    isHidden: false, scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
+    isHidden: false, stoppedAt: null, scheduleDayOfWeek: "Saturday", scheduleTime: "3:00 PM", scheduleFrequency: "Biweekly",
     scheduleRules: [], aliases: [],
     ...over,
   };
+}
+
+type Listings = Parameters<typeof findListingWith>[1];
+const findListing = (k: CheckedKennel, listings: Listings, claims: Claims = claimsOf([k])) => findListingWith(k, listings, claims);
+function judgeKennel(k: CheckedKennel, listings: Listings) {
+  const match = findListing(k, listings);
+  return match && judgeMatch(k, match);
 }
 
 describe("halfMindFacts", () => {
@@ -48,6 +58,9 @@ describe("halfMindFacts", () => {
     [["Bi-weekly Monday 19:00"], { days: ["Monday"], frequencies: ["Biweekly"], times: ["19:00"] }],
     [["1st Sunday 14:00 All Year"], { days: ["Sunday"], frequencies: ["Monthly"], times: ["14:00"] }],
     [["Every Wednesday 19:00 Summer", "Every Saturday 15:00 Winter"], { days: ["Wednesday", "Saturday"], frequencies: ["Weekly"], times: ["19:00", "15:00"] }],
+    [["2nd Monday 19:00", "4th Monday 19:00"], { days: ["Monday"], frequencies: ["Biweekly"], times: ["19:00"] }],
+    [["1st Saturday Summer", "1st Saturday Winter"], { days: ["Saturday"], frequencies: ["Monthly"], times: [] }],
+    [["Every 19:00 Summer"], { days: [], frequencies: [], times: ["19:00"] }],
     [["Variable Saturday"], { days: ["Saturday"], frequencies: [], times: [] }],
     [[], { days: [], frequencies: [], times: [] }],
   ])("reads %j", (entries, facts) => {
@@ -73,6 +86,27 @@ describe("findListing", () => {
     expect(findListing(kennel({ facebookUrl: null }), [listing()])).toBeNull();
   });
 
+  it("gives no listing to a kennel when it belongs to, or may belong to, another", () => {
+    const k = kennel();
+    expect(findListing(k, [listing()], claimsOf([k, kennel({ halfMindListingId: "468" })]))).toBeNull();
+    expect(findListing(k, [listing()], claimsOf([k, kennel({ kennelCode: "sibling" })]))).toBeNull();
+    const byName = kennel({ fullName: "Fredericksburg H3", facebookUrl: null });
+    expect(findListing(byName, [listing(), listing({ id: 500 })])).toBeNull();
+  });
+
+  it("keeps the Harriettes apart from the Harriers, unless one kennel is both", () => {
+    const harriettes = listing({ name: "Fredericksburg Harriettes", facebook: null });
+    const named = (fullName: string) => findListing(kennel({ fullName, facebookUrl: null }), [harriettes]);
+    expect(named("Fredericksburg Hash House Harriers")).toBeNull();
+    expect(named("Fredericksburg Hash House Harriettes")?.by).toBe("name");
+    const both = listing({ name: "Fredericksburg H3", facebook: null });
+    expect(findListing(kennel({ fullName: "Fredericksburg Hash House Harriers & Harriettes", facebookUrl: null }), [both])?.by).toBe("name");
+  });
+
+  it("doesn't trust a shared page an ocean apart", () => {
+    expect(findListing(kennel(), [listing({ lat: -33.87, lng: 151.2 })])).toBeNull();
+  });
+
   it("goes by name when several listings share one Facebook group", () => {
     const k = kennel({ fullName: "Fredericksburg H3" });
     const other = listing({ id: 500, name: "Fredericksburg Full Moon H3" });
@@ -80,7 +114,36 @@ describe("findListing", () => {
   });
 });
 
+describe("facebookPage", () => {
+  it.each([
+    ["https://www.facebook.com/groups/FUH3va/", "groups/fuh3va"],
+    ["https://facebook.com/DCHashHouseHarriers/?ref=x", "dchashhouseharriers"],
+    ["https://www.facebook.com/pages/San-Luis-H3/147000111", "147000111"],
+    ["https://www.facebook.com/p/Some-Hash-100064001122", "100064001122"],
+    ["https://www.facebook.com/profile.php?id=100064001122", "100064001122"],
+    ["https://www.facebook.com/share/g/AbC123/", null],
+    ["https://example.org/groups/fuh3va", null],
+    [null, null],
+  ])("reads %j as %j", (url, page) => {
+    expect(facebookPage(url)).toBe(page);
+  });
+});
+
 describe("judgeKennel", () => {
+  it.each([
+    [{ scheduleFrequency: "Fortnightly" }],
+    [{ scheduleFrequency: "Twice monthly" }],
+    [{ scheduleFrequency: "Biweekly (1st & 3rd Saturdays)" }],
+    [{ scheduleTime: "15:00" }],
+  ])("takes %j as the same schedule", (ours) => {
+    expect(judgeKennel(kennel(ours), [listing()])).toBeNull();
+  });
+
+  it("publishes only schedule words", () => {
+    const chatty = listing({ schedules: ["Every Sunday 15:00 call Sam 555-0100 or sam@example.com"] });
+    expect(judgeKennel(kennel(), [chatty])?.theirs).toBe("Every Sunday 15:00");
+  });
+
   it("is silent when both say the same, with the start within half an hour", () => {
     expect(judgeKennel(kennel({ scheduleTime: "2:30 PM" }), [listing()])).toBeNull();
   });
@@ -135,10 +198,12 @@ describe("checkHalfMindSchedules", () => {
     vi.resetAllMocks();
     prisma.kennel.findMany.mockResolvedValue([
       kennel({ scheduleDayOfWeek: "Sunday" }),
-      kennel({ id: "seen", kennelCode: "seen", scheduleDayOfWeek: "Sunday" }),
-      kennel({ id: "posted", kennelCode: "posted", scheduleDayOfWeek: "Sunday" }),
+      kennel({ id: "seen", kennelCode: "seen", facebookUrl: null }),
+      kennel({ id: "posted", kennelCode: "posted", facebookUrl: null }),
+      kennel({ id: "stopped", kennelCode: "stopped", facebookUrl: null, stoppedAt: NOW }),
       kennel({ id: "nopin", kennelCode: "nopin", latitude: null, facebookUrl: null, fullName: "Elsewhere H3" }),
     ]);
+    prisma.event.groupBy.mockReset();
     prisma.event.groupBy
       .mockResolvedValueOnce([{ kennelId: "seen", _count: { _all: 2 } }, { kennelId: "k1", _count: { _all: 1 } }])
       .mockResolvedValueOnce([{ kennelId: "posted" }]);
@@ -154,6 +219,18 @@ describe("checkHalfMindSchedules", () => {
   it("notes a list Half-Mind cut short", async () => {
     vi.mocked(fetchHalfMindNear).mockResolvedValue({ ...ok([FUH3_ROW]), truncated: true });
     expect((await checkHalfMindSchedules(prisma as never, NOW)).errors).toEqual(["38.3, -77.5: Half-Mind cut the list short"]);
+  });
+
+  it("stops asking after three failures in a row", async () => {
+    prisma.kennel.findMany.mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) => kennel({ id: `k${i}`, latitude: i * 5, facebookUrl: null })),
+    );
+    vi.mocked(fetchHalfMindNear)
+      .mockResolvedValueOnce(ok([FUH3_ROW]))
+      .mockResolvedValue({ listings: [], truncated: false, errors: ["HTTP 503"], rowErrors: [] });
+    const { errors } = await checkHalfMindSchedules(prisma as never, NOW);
+    expect(vi.mocked(fetchHalfMindNear).mock.calls.length).toBeLessThanOrEqual(5);
+    expect(errors.at(-1)).toMatch(/^stopped early: \d+ area/);
   });
 
   it("fails when Half-Mind answers nothing at all", async () => {
@@ -193,13 +270,18 @@ describe("fileHalfMindCheckIssue", () => {
     expect((await fileHalfMindCheckIssue(result({ findings: [changed] }))).filed).toBe(true);
   });
 
-  it("files nothing while one is open, with nothing to say, or when GitHub fails", async () => {
+  it("files nothing while one is open or with nothing to say", async () => {
     github.listIssues.mockResolvedValue([{ closedAt: null, body: "" }]);
     expect((await fileHalfMindCheckIssue(result())).filed).toBe(false);
     expect(await fileHalfMindCheckIssue(result({ findings: [] }))).toEqual({ filed: false, reason: "no differences" });
-    github.listIssues.mockRejectedValue(new Error("HTTP 502"));
-    expect((await fileHalfMindCheckIssue(result())).filed).toBe(false);
     expect(github.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("fails the run when it can't file, instead of losing a month", async () => {
+    github.listIssues.mockRejectedValue(new Error("HTTP 502"));
+    await expect(fileHalfMindCheckIssue(result())).rejects.toThrow("HTTP 502");
+    vi.mocked(opsGithubFromEnv).mockReturnValue(null);
+    await expect(fileHalfMindCheckIssue(result())).rejects.toThrow("half-mind-check");
   });
 
   it("keeps outside text from breaking the table or pinging anyone", async () => {
