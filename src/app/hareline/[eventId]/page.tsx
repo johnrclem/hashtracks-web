@@ -26,6 +26,8 @@ import { getRegionColor } from "@/lib/region";
 import { EventTimeDisplay } from "@/components/hareline/EventTimeDisplay";
 import { SourcesDropdown } from "@/components/hareline/SourcesDropdown";
 import { getEventDayWeather } from "@/lib/weather";
+import { JointRunLine } from "@/components/hareline/JointRunLine";
+import { JOINT_RUNS_SELECT, toJointRunLinks } from "@/lib/joint-run-links";
 import { isSeriesUmbrella } from "./series-umbrella";
 import { REGION_CENTROIDS } from "@/lib/geo";
 import { InfoPopover } from "@/components/ui/info-popover";
@@ -139,6 +141,7 @@ export default async function EventDetailPage({
       // inflate the `+ N TRAILS` badge on the umbrella's public page
       // (Codex PR E.6 review).
       parentEvent: { select: { id: true, title: true } },
+      jointRuns: JOINT_RUNS_SELECT,
       childEvents: {
         where: CHILD_EVENT_WHERE,
         orderBy: { date: "asc" },
@@ -524,6 +527,11 @@ export default async function EventDetailPage({
       {event.title && (
         <h2 className="text-xl font-semibold">{event.title}</h2>
       )}
+
+      <JointRunLine
+        event={{ date: event.date.toISOString(), timezone: event.timezone, jointRuns: toJointRunLinks(event) }}
+        className="text-sm"
+      />
 
       {/* #1560 PR E.6 — Weekend-at-a-glance timeline. Placed HERE, BEFORE
           the check-in card and the detail blob, because the umbrella's

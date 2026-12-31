@@ -20,6 +20,7 @@ vi.mock("@/lib/db", () => {
     event: eventMock,
     rawEvent: { updateMany: vi.fn() },
     eventHare: { deleteMany: vi.fn() },
+    jointRun: { updateMany: vi.fn() },
     attendance: { deleteMany: vi.fn() },
     kennelAttendance: { deleteMany: vi.fn() },
     kennel: { findUnique: vi.fn(), update: vi.fn() },
@@ -54,6 +55,7 @@ vi.mock("next/cache", () => ({
   unstable_cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
 }));
 
+import { revalidatePath } from "next/cache";
 import { getAdminUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { releaseBrokenSeries } from "@/pipeline/series-release";
@@ -69,6 +71,7 @@ import {
   searchEventsForUmbrella,
   reattributeEventKennel,
   addCoHostKennel,
+  dismissJointRun,
   removeCoHostKennel,
 } from "./actions";
 
@@ -989,6 +992,42 @@ describe("addCoHostKennel", () => {
     expect(mockKennelUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "knl_co" } }),
     );
+  });
+});
+
+describe("dismissJointRun", () => {
+  const row = (shortName: string) => ({ adminAuditLog: null, kennel: { shortName, slug: shortName.toLowerCase() } }) as never;
+
+  it("refuses a visitor who isn't an admin", async () => {
+    vi.mocked(getAdminUser).mockResolvedValueOnce(null);
+    expect(await dismissJointRun("e1", "e2")).toEqual({ error: "Not authorized" });
+    expect(prisma.jointRun.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("dismisses the pair in both directions and records who did it", async () => {
+    mockEventFindUnique.mockResolvedValueOnce(row("SOH4")).mockResolvedValueOnce(row("IH3"));
+    vi.mocked(prisma.jointRun.updateMany).mockResolvedValueOnce({ count: 2 });
+
+    expect(await dismissJointRun("e1", "e2")).toEqual({ success: true, kennelName: "IH3" });
+
+    expect(prisma.jointRun.updateMany).toHaveBeenCalledWith({
+      where: { dismissedAt: null, OR: [{ eventId: "e1", jointEventId: "e2" }, { eventId: "e2", jointEventId: "e1" }] },
+      data: { dismissedAt: expect.any(Date) },
+    });
+    expect(mockEventUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "e1" },
+      data: { adminAuditLog: [expect.objectContaining({ action: "dismiss_joint_run" })] },
+    }));
+    for (const path of ["/hareline/e1", "/hareline/e2", "/kennels/soh4", "/kennels/ih3"]) {
+      expect(revalidatePath).toHaveBeenCalledWith(path);
+    }
+  });
+
+  it("says so when the refresh already dropped the link", async () => {
+    mockEventFindUnique.mockResolvedValueOnce(row("SOH4")).mockResolvedValueOnce(row("IH3"));
+    vi.mocked(prisma.jointRun.updateMany).mockResolvedValueOnce({ count: 0 });
+    expect(await dismissJointRun("e1", "e2")).toEqual({ error: "These two events are no longer linked" });
+    expect(mockEventUpdate).not.toHaveBeenCalled();
   });
 });
 

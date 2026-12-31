@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { JOINT_RUNS_SELECT, toJointRunLinks } from "@/lib/joint-run-links";
 import { EventTable } from "@/components/admin/EventTable";
 import { BackfillCitiesButton } from "@/components/admin/BackfillCitiesButton";
 
@@ -87,6 +88,7 @@ export default async function AdminEventsPage({ searchParams }: PageProps) {
             kennel: { select: { kennelCode: true, shortName: true } },
           },
         },
+        jointRuns: JOINT_RUNS_SELECT,
         rawEvents: {
           select: {
             id: true,
@@ -142,6 +144,7 @@ export default async function AdminEventsPage({ searchParams }: PageProps) {
       parentEventId: e.parentEventId,
       isSeriesParent: e.isSeriesParent,
       kennels,
+      jointRuns: toJointRunLinks(e) ?? [],
       adminCancelledAt: e.adminCancelledAt?.toISOString() ?? null,
       adminCancelledBy: e.adminCancelledBy,
       adminCancellationReason: e.adminCancellationReason,

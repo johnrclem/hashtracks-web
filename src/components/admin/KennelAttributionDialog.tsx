@@ -19,8 +19,10 @@ import {
   reattributeEventKennel,
   addCoHostKennel,
   removeCoHostKennel,
+  dismissJointRun,
 } from "@/app/admin/events/actions";
 import { formatDateLong } from "@/lib/format";
+import type { JointRunLink } from "@/lib/joint-run-links";
 import { toast } from "sonner";
 
 export interface EventKennelInfo {
@@ -36,6 +38,7 @@ interface KennelAttributionDialogProps {
     /** ISO 8601 date string. */
     readonly date: string;
     readonly kennels: readonly EventKennelInfo[];
+    readonly jointRuns: readonly JointRunLink[];
   } | null;
   readonly kennels: readonly {
     readonly kennelCode: string;
@@ -105,6 +108,15 @@ export function KennelAttributionDialog({
     runMutation(
       () => removeCoHostKennel(event.id, kennelCode),
       (r) => `Removed co-host ${r.kennelName}`,
+    );
+  }
+
+  function handleDismissJointRun({ eventId: jointEventId, kennelName }: JointRunLink) {
+    // The link can't be put back from here.
+    if (!event || !window.confirm(`Remove the link to ${kennelName} for good?`)) return;
+    runMutation(
+      () => dismissJointRun(event.id, jointEventId),
+      (r) => `No longer linked to ${r.kennelName}`,
     );
   }
 
@@ -197,6 +209,32 @@ export function KennelAttributionDialog({
                 excludeCodes={attachedCodes}
               />
             </div>
+
+            {event.jointRuns.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Also listed by</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {event.jointRuns.map((run) => (
+                    <Badge key={run.eventId} variant="secondary" className="gap-1 pr-1 text-xs">
+                      {run.kennelName}
+                      {run.runNumber ? ` #${run.runNumber}` : ""}
+                      <button
+                        type="button"
+                        aria-label={`Remove the link to ${run.kennelName}`}
+                        disabled={isPending}
+                        onClick={() => { handleDismissJointRun(run); }}
+                        className="rounded-sm p-0.5 hover:bg-muted-foreground/20 disabled:opacity-50"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Linked automatically as the same run. Remove a wrong link and it stays off.
+                </p>
+              </div>
+            )}
           </div>
         )}
 

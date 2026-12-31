@@ -1110,6 +1110,51 @@ async function setCoHostKennel(
 }
 
 /**
+ * Keep two events apart that the joint-run rule linked. The rows stay, marked
+ * dismissed, so the hourly refresh doesn't link the pair again.
+ */
+export async function dismissJointRun(
+  eventId: string,
+  jointEventId: string,
+): Promise<ActionResult<{ kennelName: string }>> {
+  const admin = await getAdminUser();
+  if (!admin) return { error: "Not authorized" };
+
+  const select = { adminAuditLog: true, kennel: { select: { shortName: true, slug: true } } } as const;
+  const result = await prisma.$transaction(async (tx) => {
+    // Always in the same order, so two admins dismissing one pair can't deadlock.
+    for (const id of [eventId, jointEventId].sort((a, b) => a.localeCompare(b))) await lockEvent(tx, id);
+    const event = await tx.event.findUnique({ where: { id: eventId }, select });
+    const other = await tx.event.findUnique({ where: { id: jointEventId }, select });
+    if (!event || !other) return null;
+
+    const { count } = await tx.jointRun.updateMany({
+      where: { dismissedAt: null, OR: [{ eventId, jointEventId }, { eventId: jointEventId, jointEventId: eventId }] },
+      data: { dismissedAt: new Date() },
+    });
+    if (count === 0) return null;
+
+    await tx.event.update({
+      where: { id: eventId },
+      data: {
+        adminAuditLog: appendAuditLog(
+          event.adminAuditLog,
+          adminAuditEntry("dismiss_joint_run", admin, { details: { jointEventId, kennelName: other.kennel.shortName } }),
+        ),
+      },
+    });
+    return { slugs: [event.kennel.slug, other.kennel.slug], kennelName: other.kennel.shortName };
+  });
+  if (!result) return { error: "These two events are no longer linked" };
+
+  logAdminAudit("dismissJointRun", admin, { action: "dismiss_joint_run", eventId, jointEventId });
+  revalidateAfterAttribution(eventId, result.slugs);
+  revalidatePath(`/hareline/${jointEventId}`);
+  revalidatePath("/kennels/region/[slug]", "page");
+  return { success: true, kennelName: result.kennelName };
+}
+
+/**
  * Add a co-host kennel to an Event as a non-primary `EventKennel` row. Rejects
  * kennels already attributed (primary or existing co-host).
  */

@@ -13,11 +13,13 @@ import { formatTime, formatTimeRange, formatDateRange, spansMultipleDays } from 
 import { AttendanceBadge } from "@/components/logbook/AttendanceBadge";
 import type { AttendanceData } from "@/components/logbook/CheckInButton";
 import { RegionBadge } from "./RegionBadge";
+import { JointRunLine } from "./JointRunLine";
 import { ScheduleOnlyTag } from "./ScheduleOnlyTag";
 import { useTimePreference } from "@/components/providers/time-preference-provider";
 import { getRegionColor } from "@/lib/region";
 import { composeUtcStart, formatTimeInZone, formatLocalTimeForDisplay, getTimezoneAbbreviation, getBrowserTimezone } from "@/lib/timezone";
 import { useUnitsPreference } from "@/components/providers/units-preference-provider";
+import type { JointRunLink } from "@/lib/joint-run-links";
 import type { DailyWeather } from "@/lib/weather";
 import { getConditionEmoji, cToF } from "@/lib/weather-display";
 import {
@@ -61,6 +63,8 @@ export type HarelineEvent = {
    * on this so single-kennel rendering is byte-identical to pre-#1023.
    */
   coHosts?: HarelineEventKennel[];
+  /** The same run as other kennels list it. Undefined when there is none. */
+  jointRuns?: JointRunLink[];
   runNumber: number | null;
   title: string | null;
   /**
@@ -865,6 +869,8 @@ export function EventCard({ event, density, onSelect, isSelected, attendance, hi
               </Tooltip>
             )}
           </div>
+
+          <JointRunLine event={event} className="mt-1.5" />
 
           {/* #1560 \u2014 series children expansion. Renders below the metadata
               strip so the card's primary scan rhythm is untouched until the

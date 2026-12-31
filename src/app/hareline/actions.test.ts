@@ -178,6 +178,7 @@ describe("loadEventsForTimeMode kennel-scoping (#1560 PR F)", () => {
       childEvents: [],
       kennel: { id: "nych3", shortName: "NYCH3", fullName: "NYC", slug: "nych3", region: "NY", country: "USA" },
       eventKennels: [],
+      jointRuns: [],
     });
     mockFindMany.mockResolvedValueOnce([
       { ...minimalEvent("umbrella", null, true), cost: "$7" },
@@ -231,6 +232,7 @@ describe("loadEventsForTimeMode first-page hasMore (raw page fullness)", () => {
     childEvents: [],
     kennel: { id: "sdh3", shortName: "SDH3", fullName: "San Diego", slug: "sdh3", region: "CA", country: "USA" },
     eventKennels: [],
+    jointRuns: [],
     ...overrides,
   });
 
@@ -292,6 +294,7 @@ describe("loadMorePastEvents cursor back-pagination", () => {
     childEvents: [],
     kennel: { id: "sdh3", shortName: "SDH3", fullName: "San Diego", slug: "sdh3", region: "CA", country: "USA" },
     eventKennels: [],
+    jointRuns: [],
     ...overrides,
   });
 
@@ -571,6 +574,7 @@ describe("loadEventsForMonth (calendar view)", () => {
     endDate: null,
     parentEventId,
     eventKennels: [],
+    jointRuns: [],
     childEvents: [],
   });
 
@@ -674,6 +678,7 @@ describe("hareline row mapper", () => {
     childEvents: [],
     kennel: null,
     eventKennels: [],
+    jointRuns: [],
   });
 
   it("the hareline row mapper passes isScheduleOnly through, omitting it when false", async () => {
@@ -683,6 +688,14 @@ describe("hareline row mapper", () => {
     expect(events.map((e) => e.isScheduleOnly)).toEqual([true, undefined]);
     expect("isScheduleOnly" in JSON.parse(JSON.stringify(events[1]))).toBe(false);
     expect(mockFindMany.mock.calls[0][0]?.select).toMatchObject({ isScheduleOnly: true });
+  });
+
+  it("passes the other kennels' listings through, and leaves the field out of the payload when there are none", async () => {
+    const jointRuns = [{ jointEvent: { id: "j1", date: row(false).date, runNumber: 7, startTime: null, kennel: { shortName: "IH3" } } }];
+    mockFindMany.mockResolvedValue([{ ...row(false), jointRuns }, row(false)] as never);
+    const { events } = await loadEventsForTimeMode("upcoming", NOW_MS);
+    expect(events[0].jointRuns).toEqual([{ eventId: "j1", kennelName: "IH3", runNumber: 7, startTime: null }]);
+    expect("jointRuns" in JSON.parse(JSON.stringify(events[1]))).toBe(false);
   });
 });
 

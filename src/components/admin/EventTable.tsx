@@ -57,6 +57,7 @@ import {
 import { CancellationOverrideDialog } from "./CancellationOverrideDialog";
 import { KennelAttributionDialog } from "./KennelAttributionDialog";
 import { SeriesLinkDialog } from "./SeriesLinkDialog";
+import type { JointRunLink } from "@/lib/joint-run-links";
 
 interface EventData {
   id: string;
@@ -74,6 +75,8 @@ interface EventData {
   isSeriesParent: boolean;
   /** All kennels attributed to this event, primary-first. */
   kennels: { kennelCode: string; shortName: string; isPrimary: boolean }[];
+  /** The same run as other kennels list it. */
+  jointRuns: JointRunLink[];
   /** ISO 8601 timestamp; null when not admin-cancelled. */
   adminCancelledAt: string | null;
   /** Clerk userId of the admin who set the override (matches User.clerkId; not the local User.id). */
@@ -890,6 +893,7 @@ export function EventTable({
                   title: attributionEvent.title,
                   date: attributionEvent.date,
                   kennels: attributionEvent.kennels,
+                  jointRuns: attributionEvent.jointRuns,
                 }
               : null
           }

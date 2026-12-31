@@ -177,10 +177,11 @@ describe("getKennelPageCards", () => {
       parentEventId: null,
       kennel,
       eventKennels: [] as { kennel: typeof kennel }[],
+      jointRuns: [] as unknown[],
       childEvents: [] as { id: string; date: Date }[],
     });
     const b = { ...card("b", "2026-11-21"), eventKennels: [{ kennel: { ...kennel, id: "k2", shortName: "BRH3" } }] };
-    const a = { ...card("a", "2026-11-20"), childEvents: [{ id: "c", date: noon("2026-11-20") }] };
+    const a = { ...card("a", "2026-11-20"), childEvents: [{ id: "c", date: noon("2026-11-20") }], jointRuns: [{ jointEvent: { id: "j1", date: noon("2026-11-20"), runNumber: 7, startTime: null, kennel: { shortName: "IH3" } } }] };
     vi.mocked(prisma.event.findMany).mockResolvedValue([a, b] as never);
 
     const cards = await getKennelPageCards(["b", "a", "missing"]);
@@ -188,6 +189,7 @@ describe("getKennelPageCards", () => {
     expect(cards[0].coHosts?.map((k) => k.shortName)).toEqual(["BRH3"]);
     expect(cards[1].date).toBe("2026-11-20T12:00:00.000Z");
     expect(cards[1].childEvents?.[0].date).toBe("2026-11-20T12:00:00.000Z");
+    expect(cards.map((c) => c.jointRuns)).toEqual([undefined, [{ eventId: "j1", kennelName: "IH3", runNumber: 7, startTime: null }]]);
     expect(cards[0]).not.toHaveProperty("eventKennels");
   });
 

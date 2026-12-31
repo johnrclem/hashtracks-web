@@ -14,6 +14,7 @@ import { formatTimeRange, formatDateLong, formatDateRange, stripMarkdown, stripU
 import { getFullLocationDisplay, SCHEDULE_ONLY_TITLE } from "@/lib/event-display";
 import type { HarelineEvent } from "./EventCard";
 import { computeDisplayTime } from "./EventCard";
+import { JointRunLine } from "./JointRunLine";
 import { SeriesChildTimeline } from "./SeriesChildTimeline";
 import { ShiggyLevelFlames, TrailLengthLine, formatTrailLength } from "./TrailDifficulty";
 import { useTimePreference } from "@/components/providers/time-preference-provider";
@@ -227,6 +228,8 @@ export function EventDetailPanel({ event, attendance, isAuthenticated, onDismiss
             } : undefined}
           />
         </div>
+
+        <JointRunLine event={event} className="text-sm" />
 
         {/* Detail fields */}
         <dl className="space-y-2 text-sm">
