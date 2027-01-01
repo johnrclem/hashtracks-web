@@ -3451,3 +3451,13 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - The adapter returned nothing for all-day entries (this source doesn't set `includeAllDayEvents`) and for one entry with an empty title, though their descriptions held full run details. List raw entries with no adapter event before calling the rest complete.
 - A bare kennel-name title ("DIM") was replaced by a line of the description ("Pre-lube and").
 - `scanArchiveForPii` can flag an encoded address range in `locationUrl` (`%2C%203344-3376` reads as a phone number). Name the venue instead of the range.
+
+## Wix Events: event pages are readable with curl, including history (2027-01-01, CTrH3 / ctrh3.com — verified with curl on this one site)
+- `/event-pages-sitemap.xml` lists every `/event-details/<slug>` page, past ones included, with a `<lastmod>` that matched the page's own `modified` date on all 281. The BoiseH3 note above says its events page had no server-rendered event data; here it did, so check each site.
+- Each page has schema.org `Event` JSON-LD and a fuller record (status, timezone, coordinates, `created`, `modified`) in `<script id="wix-warmup-data">`, under `appsWarmupData["140603ad-af8d-84a5-2c80-a0f60cb47351"]`. UNVERIFIED on other Wix sites: the app id and the path — confirm at implementation time.
+- Skip cancelled pages (`status` 3, JSON-LD `EventCancelled`). Here they were placeholders and superseded copies, and dropping them left one page per date.
+- A start within seconds of `modified`, with odd seconds (18:06:45), is the time someone edited the page, not the run date. Two of 281 had this.
+- Pages get recycled: one created 439 days before its run still carried the earlier run's text. Compare `created` with the start before trusting `about`.
+- `scheduling.config.startDate` is UTC. Use `timeZoneId` or the JSON-LD offset, or evening events land on the next day.
+- The upcoming widget misses pages posted the same day. Read recently modified sitemap pages too.
+- `calendarLinks.ics` in the record holds a signed token: never paste it or commit it in a fixture.
