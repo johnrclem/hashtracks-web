@@ -4,7 +4,7 @@ import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, PaginationOutcome } from "../types";
 import { hasAnyErrors } from "../types";
 import { safeFetch } from "../safe-fetch";
-import { chronoParseDate, parse12HourTime, decodeEntities, isPlaceholder, buildDateWindow } from "../utils";
+import { chronoParseDate, parse12HourTime, decodeEntities, isPlaceholder, buildDateWindow, normalizeHaresField, MS_PER_DAY } from "../utils";
 
 /** WordPress.com REST API post shape (subset of fields we request). */
 interface WpComPost {
@@ -276,20 +276,26 @@ export function parseHarelineTable(
 }
 
 /** The hares as a comparable list: "Shamoo & Bismuth" and "Bismuth and Shamoo" are the same. */
-function hareNames(hares: string | null | undefined): string {
-  return (hares ?? "").toLowerCase().split(/,|&|\band\b/).map((name) => name.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)).join("|");
+function hareKey(hares: string | null | undefined): string | undefined {
+  return normalizeHaresField(hares?.toLowerCase().replaceAll(/&|\band\b/g, ","));
 }
 
 /**
- * True when a hare-line row is a trail that its post moved by a day: the same
- * hares on neighbouring dates (#4403). The trail number can't tell: the posts
- * count one ahead of the hare-line.
+ * Hare-line rows whose trail a post moved by a day: the same hares on a
+ * neighbouring date (#4403). The trail number can't tell, as the posts count one
+ * ahead of the hare-line. Not moved: a row with a name of its own ("1-30: Social"),
+ * any row when the hare-line also lists the post's date, and two rows that fit one post.
  * Exported for unit testing.
  */
-export function isSameTrailMoved(row: RawEventData, post: RawEventData): boolean {
-  const hares = hareNames(row.hares);
-  const daysApart = Math.abs(Date.parse(row.date) - Date.parse(post.date)) / 86_400_000;
-  return hares !== "" && daysApart === 1 && hares === hareNames(post.hares);
+export function findMovedRows(rows: RawEventData[], posts: RawEventData[]): RawEventData[] {
+  const listedDates = new Set(rows.map((row) => row.date));
+  return posts.filter((post) => !listedDates.has(post.date)).flatMap((post) => {
+    const hares = hareKey(post.hares);
+    const matches = rows.filter((row) =>
+      hares && !row.title && hareKey(row.hares) === hares &&
+      Math.abs(Date.parse(row.date) - Date.parse(post.date)) === MS_PER_DAY);
+    return matches.length === 1 ? matches : [];
+  });
 }
 
 /**
@@ -390,7 +396,7 @@ export class CapeFearH3Adapter implements SourceAdapter {
       });
     }
 
-    const harelineCount = await this.fetchHarelineUpcoming(events, errors, errorDetails);
+    const { count: harelineCount, movedByPost } = await this.fetchHarelineUpcoming(events, errors, errorDetails);
     const fetchDurationMs = Date.now() - fetchStart;
     const pagination: PaginationOutcome = { kennelPageFetchErrors: 0, kennelPagesStopReason: stopReason };
 
@@ -405,6 +411,8 @@ export class CapeFearH3Adapter implements SourceAdapter {
         postsFound: posts.length,
         blogEventsParsed: events.length - harelineCount,
         harelineEventsParsed: harelineCount,
+        // Hare-line dates left out because a post has the same trail a day away.
+        harelineRowsMovedByPost: movedByPost,
         eventsParsed: events.length,
         fetchDurationMs,
       },
@@ -412,16 +420,15 @@ export class CapeFearH3Adapter implements SourceAdapter {
   }
 
   /**
-   * Fetch upcoming events from the hare-line page, adding only trails not already covered by blog posts:
-   * none on a post's date, and none that a post moved by a day.
+   * Fetch upcoming events from the hare-line page, adding only trails the blog posts don't already cover.
    * The posts keep the scrape non-empty, so nothing else would notice a page that can't be fetched or
-   * read (#3134). The returned count is no test for that: it leaves out dates the blog covers.
+   * read (#3134). The returned `count` is no test for that: it leaves out dates the blog covers.
    */
   private async fetchHarelineUpcoming(
     events: RawEventData[],
     errors: string[],
     errorDetails: ErrorDetails,
-  ): Promise<number> {
+  ): Promise<{ count: number; movedByPost: string[] }> {
     const url =
       "https://public-api.wordpress.com/rest/v1.1/sites/capefearh3.com/posts/339" +
       "?fields=content";
@@ -430,8 +437,8 @@ export class CapeFearH3Adapter implements SourceAdapter {
       errors.push(message);
       (errorDetails.fetch ??= []).push({ url, status, message });
     };
-    const posts = [...events];
-    const blogDates = new Set(posts.map(e => e.date));
+    const blogDates = new Set(events.map(e => e.date));
+    const movedByPost: string[] = [];
     let count = 0;
     try {
       const response = await safeFetch(url, {
@@ -439,7 +446,7 @@ export class CapeFearH3Adapter implements SourceAdapter {
       });
       if (!response.ok) {
         reportFetch(`Hare-line fetch failed: HTTP ${response.status}`, response.status);
-        return 0;
+        return { count, movedByPost };
       }
 
       const data = (await response.json()) as { content?: string };
@@ -452,11 +459,10 @@ export class CapeFearH3Adapter implements SourceAdapter {
         errors.push(message);
         (errorDetails.parse ??= []).push({ row: 0, section: "hareline", error: message });
       }
-      // A post whose date the hare-line also lists is that row, not a moved one.
-      const harelineDates = new Set(harelineEvents.map((e) => e.date));
-      const unlisted = posts.filter((p) => !harelineDates.has(p.date));
+      const moved = new Set(findMovedRows(harelineEvents, events));
+      movedByPost.push(...[...moved].map((row) => row.date));
       for (const evt of harelineEvents) {
-        if (!blogDates.has(evt.date) && !unlisted.some((post) => isSameTrailMoved(evt, post))) {
+        if (!blogDates.has(evt.date) && !moved.has(evt)) {
           events.push(evt);
           count++;
         }
@@ -464,6 +470,6 @@ export class CapeFearH3Adapter implements SourceAdapter {
     } catch (err) {
       reportFetch(`Hare-line fetch failed: ${err}`);
     }
-    return count;
+    return { count, movedByPost };
   }
 }
