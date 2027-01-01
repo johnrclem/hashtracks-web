@@ -307,6 +307,24 @@ describe("SOH4Adapter.fetch", () => {
     expect(e?.title).toBe("Spring Flours");
   });
 
+  it.each([
+    ["Asil's Pub", "Asil's Pub", false],
+    ["TBD", null, false],
+    ["TBD - maybe Asil's Pub", null, true],
+  ])("reads On-After %j as %j; only undecided text stays in the description (#4007)", async (value, onAfter, inDescription) => {
+    mockFeedAndTrails([{ url: "https://www.soh4.com/trails/822/", html: COMPLETE_TRAIL_HTML.replace("Asil's Pub", value) }]);
+    const [event] = (await new SOH4Adapter().fetch(soh4Source())).events;
+    expect(event.onAfter).toBe(onAfter);
+    expect(event.description?.includes("On-After:")).toBe(inDescription);
+    expect(event.description).toContain("Theme: Spring Flours");
+  });
+
+  it("leaves the stored on-after alone when the page has no On-After line", async () => {
+    mockFeedAndTrails([{ url: "https://www.soh4.com/trails/822/", html: COMPLETE_TRAIL_HTML.replace(/<strong>On-After:.*/, "") }]);
+    const [event] = (await new SOH4Adapter().fetch(soh4Source())).events;
+    expect(event.onAfter).toBeUndefined();
+  });
+
   it("synthesizes the default title when the source title is a placeholder (#2327)", async () => {
     mockFeedAndTrails([{ url: "https://www.soh4.com/trails/825/", html: TBD_TRAIL_HTML }]);
     const result = await new SOH4Adapter().fetch(soh4Source());
