@@ -10,10 +10,10 @@
  * - hares the entry's own text names were added to 28 rows and completed on 2008-05-07;
  * - a start time was added to 32 all-day rows whose text states one ("6:30 HST" is the time the
  *   club's timed entries use);
+ * - the cost was added to 21 rows whose text states it outside a "Hash Cash:" line;
  * - the street is left out of four locations that are, or may be, a hasher's home;
- * - 15 more locations were filled or reworded: from the entry's text, because the geocoder pinned
- *   them elsewhere or nowhere ("The Squealing Pig" landed in Provincetown), or so that the merge
- *   keeps the town ("291 Cambridge St, Cambridge, MA" would lose it);
+ * - 18 more locations were filled, reworded or tidied, so that the geocoder finds them and the
+ *   merge keeps them whole;
  * - 2009-08-19 was titled "Hare: SUPER Teflon Dong"; it now has the name its text gives.
  *
  * Binds to "Boston Hash Calendar". Every row is far outside that source's 365-day window, so no
