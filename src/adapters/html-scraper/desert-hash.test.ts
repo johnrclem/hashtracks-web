@@ -373,6 +373,50 @@ describe("parseDetailPage", () => {
     expect(d.latitude).toBeUndefined();
   });
 
+  // #4401: MEC repeats the event as JSON-LD, with the venue the club picked for it.
+  const withPlace = (html: string, name: string) =>
+    html.replace(
+      "</body>",
+      `<script type="application/ld+json">{ "@type": "Event", "location": { "@type": "Place", "name": "${name}", "address": "" } }</script></body>`,
+    );
+
+  it("reads the event's own venue name when the body opens with a slogan (#4401)", () => {
+    // Run #2484, 3 January 2027.
+    const d = parseDetailPage(withPlace(detailPage({
+      hares: ["Slow Crack Whore"],
+      lat: "25.106101",
+      lng: "55.429353",
+      bodyHtml: `<p>Kick off the New Year the proper Hash way!</p>
+        <p>📅 Sunday, 3 January 2027 📍 Half Desert 🍻 Gathering: 3:30 PM</p>`,
+    }), "Half Desert, South of Academic City"));
+    expect(d.location).toBe("Half Desert, South of Academic City");
+    expect(d.description).toBe(
+      "Kick off the New Year the proper Hash way!\n📅 Sunday, 3 January 2027 📍 Half Desert 🍻 Gathering: 3:30 PM",
+    );
+  });
+
+  it("does not take a slogan as the venue when the event names none", () => {
+    const d = parseDetailPage(detailPage({ lat: "25.1", lng: "55.4", bodyHtml: "<p>Food served!</p>" }));
+    expect(d.location).toBeUndefined();
+    expect(d.description).toBe("Food served!");
+  });
+
+  it.each([
+    ["a note-led body", DETAIL_NOTES, "Al Qudra Cycle Track", "Al Qudra Cycle Track"],
+    ["an entity in the name", DETAIL_NOTES, "Dyke&#8217;s, Town Square", "Dyke’s, Town Square"],
+    ["an empty name", DETAIL_NOTES, "", undefined],
+    ["a venue-led body, which says more", DETAIL_VENUE, "Goose Island", "Goose Island Tap House, JVC"],
+    ["a labelled venue, which says more", DETAIL_LABELLED, "Trade Centre",
+      "Meet in Car Park P5 at the back of the Trade Centre building, Dubai"],
+  ])("uses the event's venue name only when the body has none: %s", (_case, html, name, location) => {
+    expect(parseDetailPage(withPlace(html, name)).location).toBe(location);
+  });
+
+  it("ignores structured data it cannot read", () => {
+    const broken = DETAIL_NOTES.replace("</body>", '<script type="application/ld+json">{ "location": </script></body>');
+    expect(parseDetailPage(broken).location).toBeUndefined();
+  });
+
   it("returns {} for a listing page with no detail markup", () => {
     expect(parseDetailPage(HOME_HTML)).toEqual({});
   });
