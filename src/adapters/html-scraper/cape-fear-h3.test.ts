@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { CapeFearH3Adapter, parseCfh3Post, parseHarelineRow, parseHarelineTable } from "./cape-fear-h3";
+import { CapeFearH3Adapter, parseCfh3Post, parseHarelineRow, parseHarelineTable, isSameTrailMoved } from "./cape-fear-h3";
 import * as cheerio from "cheerio";
 
 // Real post content from WordPress.com API (March 21 trail)
@@ -303,6 +303,25 @@ describe("parseHarelineTable — year walk (#3253, #3254)", () => {
   });
 });
 
+describe("isSameTrailMoved (#4403)", () => {
+  const post = { date: "2027-01-01", kennelTags: ["cfh3"], hares: "Shamoo & Bismuth" };
+
+  it.each([
+    ["Shamoo and Bismuth", "2027-01-02", true],
+    ["Bismuth, Shamoo", "2026-12-31", true],
+    ["Shamoo", "2027-01-02", false],
+    ["Shamoo and Bismuth", "2027-01-03", false],
+    [undefined, "2027-01-02", false],
+  ])("hare-line %j on %s → %s", (hares, date, expected) => {
+    expect(isSameTrailMoved({ date, kennelTags: ["cfh3"], hares }, post)).toBe(expected);
+  });
+
+  it("does not match two runs without hares", () => {
+    const row = { date: "2027-01-02", kennelTags: ["cfh3"] };
+    expect(isSameTrailMoved(row, { ...post, hares: undefined })).toBe(false);
+  });
+});
+
 describe("parseHarelineTable — early January", () => {
   it("keeps last December's row in last year", () => {
     const html = `<table><tr><td>537</td><td>12-19</td><td>X</td></tr><tr><td>538</td><td>1-2</td><td>Y</td></tr></table>`;
@@ -379,6 +398,20 @@ describe("CapeFearH3Adapter.fetch — hare-line page with no rows", () => {
     expect(result.errors).toEqual([]);
     expect(result.errorDetails).toBeUndefined();
     expect(result.events.map((e) => e.date)).toEqual(["2026-03-07"]);
+  });
+
+  // #4403: the post for #538 said January 1, the older hare-line row January 2.
+  it.each([
+    ["the post moved by a day", [row("514", "3-8", "Photo Spread")], ["2026-03-07"]],
+    ["the post moved, hares joined another way", [row("514", "3-6", "photo spread ")], ["2026-03-07"]],
+    ["a trail two days away", [row("514", "3-9", "Photo Spread")], ["2026-03-07", "2026-03-09"]],
+    ["other hares the next day", [row("514", "3-8", "Spongy")], ["2026-03-07", "2026-03-08"]],
+    ["no hares yet the next day", [row("514", "3-8", "TBD")], ["2026-03-07", "2026-03-08"]],
+    ["a second trail by the same hares", [row("514", "3-7", "Photo Spread"), row("515", "3-8", "Photo Spread")], ["2026-03-07", "2026-03-08"]],
+  ])("keeps one run per trail: %s", async (_name, rows, dates) => {
+    const result = await scrape(() => new Response(table(...rows)));
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.date)).toEqual(dates);
   });
 
   it.each([

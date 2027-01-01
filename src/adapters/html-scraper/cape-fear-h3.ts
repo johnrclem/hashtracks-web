@@ -275,6 +275,23 @@ export function parseHarelineTable(
   return events;
 }
 
+/** The hares as a comparable list: "Shamoo & Bismuth" and "Bismuth and Shamoo" are the same. */
+function hareNames(hares: string | null | undefined): string {
+  return (hares ?? "").toLowerCase().split(/,|&|\band\b/).map((name) => name.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)).join("|");
+}
+
+/**
+ * True when a hare-line row is a trail that its post moved by a day: the same
+ * hares on neighbouring dates (#4403). The trail number can't tell: the posts
+ * count one ahead of the hare-line.
+ * Exported for unit testing.
+ */
+export function isSameTrailMoved(row: RawEventData, post: RawEventData): boolean {
+  const hares = hareNames(row.hares);
+  const daysApart = Math.abs(Date.parse(row.date) - Date.parse(post.date)) / 86_400_000;
+  return hares !== "" && daysApart === 1 && hares === hareNames(post.hares);
+}
+
 /**
  * Why a hare-line page with no readable row isn't simply empty, or null when it
  * is. The kennel numbers its next trails ahead and leaves the date blank until
@@ -395,7 +412,8 @@ export class CapeFearH3Adapter implements SourceAdapter {
   }
 
   /**
-   * Fetch upcoming events from the hare-line page, adding only dates not already covered by blog posts.
+   * Fetch upcoming events from the hare-line page, adding only trails not already covered by blog posts:
+   * none on a post's date, and none that a post moved by a day.
    * The posts keep the scrape non-empty, so nothing else would notice a page that can't be fetched or
    * read (#3134). The returned count is no test for that: it leaves out dates the blog covers.
    */
@@ -412,7 +430,8 @@ export class CapeFearH3Adapter implements SourceAdapter {
       errors.push(message);
       (errorDetails.fetch ??= []).push({ url, status, message });
     };
-    const blogDates = new Set(events.map(e => e.date));
+    const posts = [...events];
+    const blogDates = new Set(posts.map(e => e.date));
     let count = 0;
     try {
       const response = await safeFetch(url, {
@@ -433,8 +452,11 @@ export class CapeFearH3Adapter implements SourceAdapter {
         errors.push(message);
         (errorDetails.parse ??= []).push({ row: 0, section: "hareline", error: message });
       }
+      // A post whose date the hare-line also lists is that row, not a moved one.
+      const harelineDates = new Set(harelineEvents.map((e) => e.date));
+      const unlisted = posts.filter((p) => !harelineDates.has(p.date));
       for (const evt of harelineEvents) {
-        if (!blogDates.has(evt.date)) {
+        if (!blogDates.has(evt.date) && !unlisted.some((post) => isSameTrailMoved(evt, post))) {
           events.push(evt);
           count++;
         }
