@@ -42,7 +42,7 @@ import type {
   ErrorDetails,
 } from "../types";
 import { hasAnyErrors } from "../types";
-import { fetchHTMLPage, applyDateWindow, decodeEntities, type FetchHTMLResult } from "../utils";
+import { fetchHTMLPage, applyDateWindow, decodeEntities, stripPlaceholder, type FetchHTMLResult } from "../utils";
 
 const HOME_URL = "https://www.deserthash.org/";
 const HARELINE_PATH = "?page_id=5152";
@@ -304,6 +304,8 @@ const VENUE_LABEL_RE = /^location\s*(?:is|:)\s*(.+)/i;
 // "DH3" title marker and no embedded calendar date (those signal a decorative
 // title or dated prose, not a gathering spot).
 const VENUE_TITLE_MARKER_RE = /\bDH3\b|\bRun\s*(?:#\s*)?\d/i;
+// "Kick off the New Year the proper Hash way!" (#4401), with or without emoji after it.
+const SLOGAN_END_RE = /![^\p{L}\p{N}]*$/u;
 const NON_VENUE_PREFIX_RE = /^(?:note|promises?|this\s+sunday|join|come)\b/i;
 
 // Month names (abbrev + full) as a Set, matched against the word that follows a
@@ -326,8 +328,7 @@ function hasEmbeddedDate(line: string): boolean {
 }
 
 function looksLikeVenue(line: string): boolean {
-  // "Kick off the New Year the proper Hash way!" (#4401) is a slogan.
-  if (line.length > 60 || line.endsWith("!") || NON_VENUE_PREFIX_RE.test(line)) return false;
+  if (line.length > 60 || SLOGAN_END_RE.test(line) || NON_VENUE_PREFIX_RE.test(line)) return false;
   return !VENUE_TITLE_MARKER_RE.test(line) && !hasEmbeddedDate(line);
 }
 
@@ -349,7 +350,8 @@ function findStructuredVenue($: cheerio.CheerioAPI): string | undefined {
     try {
       const data = JSON.parse($(el).text()) as { "@type"?: unknown; location?: { name?: unknown } } | null;
       const name = data?.["@type"] === "Event" ? data.location?.name : undefined;
-      if (typeof name === "string" && name.trim()) return collapseWs(decodeEntities(name));
+      const venue = typeof name === "string" ? stripPlaceholder(collapseWs(decodeEntities(name))) : undefined;
+      if (venue) return venue;
     } catch {
       // Malformed block: the venue stays with the map link and coordinates.
     }
@@ -380,7 +382,7 @@ function parseDetailCoords(html: string): { latitude?: number; longitude?: numbe
  * note ("Note: this is a Sunday run …"). Coordinates are only emitted when MEC
  * carries a *structured* location, so their presence is the signal that the
  * first body paragraph is a trustworthy venue; without coords the body is
- * treated as notes only and the venue is the name in the event's JSON-LD, if any.
+ * treated as notes only. A body with no venue leaves it to the event's JSON-LD name.
  *
  * The contact-hare phone number lives in a separate `dd.mec-organizer-tel` and
  * is PII — it is never read here.
@@ -429,9 +431,7 @@ export function parseDetailPage(html: string): DesertDetail {
     });
     // Venue resolution, most-reliable first:
     //  1. an explicit "Location: …" label anywhere in the body, else
-    //  2. the lead line when coords are present AND it looks like a venue, else
-    //  3. the event's own venue name (after this block). It comes last because the
-    //     body usually says more: "Apartment 308, Widcombe House 2" vs "7up's Place".
+    //  2. the lead line when coords are present AND it looks like a venue.
     // Some runs lead with a decorative TITLE/theme ("DH3 Run #2452 – Desert
     // Shenanigans 🏜️🍻"), a dated blurb, or a "Note: …" — treating those as the
     // location is worse than leaving it to the maps link + coords. Lines that are
@@ -446,6 +446,7 @@ export function parseDetailPage(html: string): DesertDetail {
     const body = contentParas.join("\n").trim();
     if (body) detail.description = body;
   }
+  // Last, because the body usually says more: "Apartment 308, Widcombe House 2" vs "7up's Place".
   detail.location ??= findStructuredVenue($);
 
   return detail;
