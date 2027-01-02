@@ -6141,6 +6141,10 @@ export const SOURCES = [
           ["^MH3\\b|Memphis", "mh3-tn"],
         ],
         defaultKennelTag: "mh3-tn",
+        // #4131: "… at 6pm. Hared by Wrap It Up!", "… hared by DNF & Strap Off, on Saturday, Aug. 22nd!".
+        proseHarePatterns: [
+          String.raw`\b[Hh]ared by (?=[A-Z])(?!(?:You|YOU|TB[AD])\b)((?:(?:Dr|Mrs?|Ms)\.|[^.!?\n]){2,100}?)(?=,? (?:on (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|at \d)|[.!?]|$)`,
+        ],
       },
       kennelCodes: ["mh3-tn", "gynoh3"],
     },

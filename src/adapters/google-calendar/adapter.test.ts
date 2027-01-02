@@ -8346,6 +8346,34 @@ describe("GoogleCalendarAdapter — proseHarePatterns (#3571 CFMH3)", () => {
   });
 });
 
+describe("GoogleCalendarAdapter — Memphis's calendar names hares in a sentence (#4131)", () => {
+  const { config, compiled } = seedGCal("Memphis H3 Google Calendar");
+  const hares = (description: string) =>
+    buildRawEventFromGCalItem(testGCalEvent({ summary: "GyNO H3 Trail", description }), config, compiled)!.hares;
+
+  it.each([
+    ["Join the Gyrls Night Out Hash House Harriettes on Monday, May 18th at 6pm. Hared by Wrap It Up!\n\nHares away at 6:10pm", "Wrap It Up"],
+    ["our women-only hash on Monday, March 16 at 6pm. Hared by Santa's Lil Helper!", "Santa's Lil Helper"],
+    ["at 6pm. Hared by Cl*terature & This Little Piggy!\n\n📍 On-Start: 51 N Cooper St.", "Cl*terature & This Little Piggy"],
+    ["Join MH3 for a trail hared by Knock First and Skip-a-Dee-Hoo-Ha, on Saturday, April 11th!", "Knock First and Skip-a-Dee-Hoo-Ha"],
+    ["a trail hared by DNF, Strap Off & Ballseye, on Saturday, Feb. 28th!", "DNF, Strap Off & Ballseye"],
+    ["a trail hared by Dr. Strange Glove & Taint, on Saturday, Feb. 28th!", "Dr. Strange Glove & Taint"],
+    ["Hared by Young Buck at 6pm on Saturday!", "Young Buck"],
+  ])("reads %j", (description, expected) => {
+    expect(hares(description)).toBe(expected);
+  });
+
+  it("names nobody when the sentence doesn't", () => {
+    expect(hares("Join us for our monthly Harriette Happy Hour at Cameo on Thursday, Nov. 5, at 6pm.")).toBeUndefined();
+    expect(hares("This trail will be hared by one of our finest!")).toBeUndefined();
+    expect(hares("Hared by YOU! Message us to volunteer.")).toBeUndefined();
+  });
+
+  it("keeps a labelled hare ahead of the sentence", () => {
+    expect(hares("Hared by Wrap It Up!\nHares: Strap Off")).toBe("Strap Off");
+  });
+});
+
 describe("GoogleCalendarAdapter — Gulf Coast's calendar also lists Survivor H3", () => {
   const config = SOURCES.find((s) => s.name === "Gulf Coast H3 Google Calendar")!.config as object;
   const tags = (summary: string, description?: string) =>
