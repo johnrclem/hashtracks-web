@@ -5,7 +5,7 @@ import { hasAnyErrors } from "../types";
 import { toCancelledRun } from "../cancelled-run";
 import { validateSourceConfig, compilePatterns, stripHtmlTags, buildDateWindow, extractHashRunNumber, extractNumberFromPatterns, HARE_BOILERPLATE_RE, splitDescriptionBlocks, normalizeDescriptionKey, isPlaceholder, cleanLocationName } from "../utils";
 import { safeFetch } from "../safe-fetch";
-import { extractTemplateFields } from "../google-calendar/template-fields";
+import { extractTemplateFields, headedHashCash } from "../google-calendar/template-fields";
 import { extractHares as extractHaresFromDescription } from "../hare-extraction";
 import { compileKennelPatterns, matchCompiledKennelPatterns, type CompiledKennelPattern, type KennelPattern } from "../kennel-patterns";
 import { isDeparturePhraseTitle, isFarewellNotice } from "../skip-rules";
@@ -680,6 +680,8 @@ export function cleanMeetupTitle(raw: string | null | undefined): string | undef
 // titles like "Hare-raising Halloween Hash". Optional space before the colon
 // covers "Hare : BBQ". ReDoS-safe: `(\S.*)`, no `$` anchor, no nested quantifier.
 const TITLE_HARE_RE = /\bhares?\s*:\s*(\S.*)/i;
+// #3785 "Hash # 2576, hare Cow Poke": no colon, so only after a comma and before a capital.
+const TITLE_COMMA_HARE_RE = /, ?hares? ([A-Z*].*)/;
 
 /**
  * #1270 — pull hares from a title's explicit "hare:" label and return both the
@@ -690,10 +692,12 @@ const TITLE_HARE_RE = /\bhares?\s*:\s*(\S.*)/i;
  */
 function extractTitleHares(title: string | undefined): { hares?: string; title?: string } {
   if (!title) return { title };
-  const hares = extractHaresFromDescription(title, [TITLE_HARE_RE]);
-  if (!hares) return { title };
-  const m = TITLE_HARE_RE.exec(title);
-  return { hares, title: m ? title.slice(0, m.index) : title };
+  for (const re of [TITLE_HARE_RE, TITLE_COMMA_HARE_RE]) {
+    const hares = extractHaresFromDescription(title, [re]);
+    const m = hares ? re.exec(title) : null;
+    if (hares && m) return { hares, title: title.slice(0, m.index) };
+  }
+  return { title };
 }
 
 // Words whose own period a trailing "." may be (initials are caught separately).
@@ -1048,7 +1052,8 @@ export function buildRawEventFromApollo(
   // perfectly valid recurring cost — still yields a value even when the block is
   // stripped from the stored prose. The text also remains in `description`
   // (duplicate is fine). undefined when no label is present → merge preserves.
-  const cost = extractMeetupCost(cleanedDesc);
+  const cost = extractMeetupCost(cleanedDesc)
+    ?? (opts?.readTemplateFields && cleanedDesc ? headedHashCash(cleanedDesc) : undefined);
   const trailType = extractMeetupTrailType(cleanedDesc);
   // Read from finalDesc, after the group template is stripped, so a standing
   // blurb's generic "Where:" line can't stand in for this event's place.

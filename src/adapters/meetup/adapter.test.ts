@@ -2969,3 +2969,16 @@ describe("Meetup description: Markdown escapes and the length cap (BBCH3, #3806 
     expect(boilerplateDescriptionsDropped).toBe(0);
   });
 });
+
+describe("a hare named after a comma in the title (#3785)", () => {
+  const read = (title: string) =>
+    buildRawEventFromApollo({ __typename: "Event", id: "1", title, dateTime: "2026-04-11T15:00:00-04:00" }, {}, "feh3");
+
+  it("reads 'hare X'", () => {
+    expect(read("Hash # 2576, hare Cow Poke").hares).toBe("Cow Poke");
+  });
+
+  it.each(["Trail #45, Hare Raising Adventure", "Run #12, Hare Of The Dog"])("leaves the name %j alone", (title) => {
+    expect(read(title).hares).toBeUndefined();
+  });
+});

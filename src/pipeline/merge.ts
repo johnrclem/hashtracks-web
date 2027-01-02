@@ -128,8 +128,8 @@ function sanitizeRawFields(event: RawEventData): void {
   if (event.title && event.hares === undefined) {
     const haredByMatch = event.title.match(/\s+Hared?\s+by\s+(.+)$/i);
     if (haredByMatch) {
-      event.hares = haredByMatch[1].trim();
-      event.title = event.title.slice(0, haredByMatch.index).trim();
+      event.hares = haredByMatch[1].trim().replace(TRAILING_RUN_NUMBER_RE, "");
+      event.title = event.title.slice(0, haredByMatch.index).replace(/,$/, "").trim();
     }
   }
 
@@ -159,6 +159,19 @@ function sanitizeRawFields(event: RawEventData): void {
 // "Pick-Up Hash!", or with a comment: "Pick Up Hash - it's you!", "Pick-up Hash (unless …)".
 const PICK_UP_HASH_RE = /^pick[\s-]?up\s+hash(?:[!.]*$|\s*[-–—(])/i;
 
+/** "TBD - To volunteer, …", "TBD Volunteer to Hare", "Who knows! (No, …" (#4040): the slot is open. "TBD - SDH3 Mismanagement & other super hares" names some. */
+const OPEN_SLOT_OPENING_RE = /^(?:tb[ad] ?(?:- to )?volunteer|who knows ?(?:[?!]|- ?it\b))/i;
+/** "Optional – anyone wants to set a run …??" (#3920), "Anyone wanna volunteer?". */
+const ASKS_ANYONE_RE = /\banyone (?:who )?(?:wants? to|wanna) (?:set|lay|hare|volunteer)\b/i;
+
+/** Text that asks for a hare instead of naming one. "Spermin Williams & anyone who wants to join" names one. */
+function isOpenHareSlot(hares: string): boolean {
+  return OPEN_SLOT_OPENING_RE.test(hares) || (/^(?:optional|anyone)\b/i.test(hares) && ASKS_ANYONE_RE.test(hares));
+}
+
+/** "Cl*terature & TLP (Trail 14)" (#4130): the run's number in brackets after the names. */
+const TRAILING_RUN_NUMBER_RE = / ?\((?:trail|run|hash) ?#? ?\d{1,4}\)$/i;
+
 /**
  * Sanitize hares text: strip placeholders, truncate at boilerplate markers,
  * and cap length at 200 chars with smart truncation at last delimiter.
@@ -172,7 +185,8 @@ export function sanitizeHares(hares: string | undefined | null): string | null {
   // Filter CTA/volunteer placeholders that aren't real hare names — sentence-shaped
   // CTAs (e.g. "We need a Hare, Contact Full Load!" — Makesweat City H3 #1920)
   // get caught here so adapters don't need to special-case per-source. See #963.
-  if (/^(?:sign[\s\u00A0]*up!?|volunteer)$/i.test(h)) return null;
+  if (/^(?:sign[\s\u00A0]*up!?|volunteers?(?: please)?)$/i.test(h)) return null;
+  if (isOpenHareSlot(h)) return null;
   for (const re of CTA_EMBEDDED_PATTERNS) {
     if (re.test(h)) return null;
   }

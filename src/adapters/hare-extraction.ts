@@ -196,6 +196,8 @@ const COHARE_COMMENTARY_RE = /\s*(?:could|need)\s+.*?co-?hares?\b.*$/i; // NOSON
 // end-of-string; `[a-z]` rules out names whose 2nd token starts uppercase
 // (e.g. "Alice - Bob" — second hare survives the existing comma split).
 const TRAILING_LOWERCASE_COMMENTARY_RE = /\s+[-–—]\s+[a-z][^A-Z]*$/; // NOSONAR — anchored, single char class
+/** "COMING OR GOING? — WE NEED YOU! 🚨" (#4004): a call for help after the names. */
+const TRAILING_NEED_YOU_RE = /\s[-–—]\s*we need you\b.*$/i;
 // Date-range shape rejection (#1547 ABQ): multi-day campouts embed lines like
 // "Friday 5/22-Monday 5/25" as the first description line. The pre-existing
 // hare extractor captured the whole string as `hares`. Real hare names don't
@@ -407,7 +409,7 @@ export function cleanAndFilterHares(raw: string): string | null | undefined {
   // Runs after punctuation/phone trimming so the dash is reliably present.
   // Cheap substring gate skips the regex for the vast majority of inputs.
   if (/\s[-–—]\s/.test(hares)) {
-    hares = hares.replace(TRAILING_LOWERCASE_COMMENTARY_RE, "").trim();
+    hares = hares.replace(TRAILING_NEED_YOU_RE, "").replace(TRAILING_LOWERCASE_COMMENTARY_RE, "").trim();
   }
 
   // Conversational "…and you, of course" tail strip (#2008 PGH H3). Runs as a

@@ -7,6 +7,7 @@ import type {
   SourceAdapter,
 } from "../types";
 import { hasAnyErrors } from "../types";
+import { namedOnAfterVenue } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 
@@ -208,6 +209,22 @@ function findNextRunContainer($: cheerio.CheerioAPI) {
   return cursor;
 }
 
+/** "***BRING HEAD TORCH***": the committee's notes stand between rows of asterisks. */
+const STARRED_NOTE_RE = /\*{2,9}([^*\n]{3,120})\*{2,9}/g;
+/** The trail type that opens the Format line ("A to A. Bag drop 5:30pm for Walkers"). */
+const FORMAT_TRAIL_TYPE_RE = /^A to [A-Z]\b'?/i;
+/** "ONONON: Yes" / "No" answers whether there is one; it names no venue. */
+const YES_NO_RE = /^(?:yes|no)[.!]?$/i;
+
+const ONONON_RE = /\bONONON\s*:/i;
+
+/** The ONONON line's venue: undefined without the line, null when it is empty or only says yes or no. */
+function onAfterVenue(segText: string): string | null | undefined {
+  if (!ONONON_RE.test(segText)) return undefined;
+  const value = extractLabeled(segText.replaceAll(STARRED_NOTE_RE, "\n"), ONONON_RE);
+  return value && !YES_NO_RE.test(value) ? namedOnAfterVenue(value) : null;
+}
+
 /**
  * Parse the homepage HTML into a single RawEventData for the upcoming run,
  * or null if the "Next H4 Run" block isn't present.
@@ -243,9 +260,12 @@ export function parseHkh3Homepage(
     .attr("href");
 
   // Detail strings to weave into the description (skip empties).
+  // With no run posted yet, the notes on the page are last week's.
+  const notes = !runNumber ? [] : [...segText.matchAll(STARRED_NOTE_RE)].map((m) => m[1].trim()).filter(Boolean);
   const description = [
     runNumber ? `Run #${runNumber}` : undefined,
-    format ? `Format: ${format}` : undefined,
+    format ? `Format: ${format.replaceAll(STARRED_NOTE_RE, "").trim()}` : undefined,
+    ...notes,
   ].filter(Boolean).join(" — ") || undefined;
 
   return {
@@ -256,6 +276,8 @@ export function parseHkh3Homepage(
     location,
     locationUrl,
     description,
+    trailType: format ? FORMAT_TRAIL_TYPE_RE.exec(format)?.[0] : undefined,
+    onAfter: onAfterVenue(segText),
     startTime: DEFAULT_START_TIME,
     sourceUrl,
   };

@@ -1,7 +1,7 @@
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, RawEventData, ScrapeResult, ErrorDetails, CancelledRun, SkippedAllDayRun } from "../types";
 import { hasAnyErrors } from "../types";
-import { trimEdgeChars, googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, isVenueUndecided, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
+import { trimEdgeChars, googleMapsSearchUrl, decodeEntities, replaceBrTags, stripHtmlTags, compilePatterns, EVENT_FIELD_LABEL_RE, EVENT_FIELD_LABEL_UPPERCASE_RE, CTA_EMBEDDED_PATTERNS, appendDescriptionSuffix, dedupeRepeatedDescription, isPlaceholder, isVenueUndecided, costFromPatterns, firstCapture, parse12HourTime, formatAmPmTime, stripNonEnglishCountry, extractHashRunNumber, extractNumberFromPatterns, hasHalfRunNumber, hasPlaceholderRunNumber, isThemelessPlaceholderTitle, normalizeCostSigil, BARE_KENNEL_CODE_RE, normalizeDescriptionKey } from "../utils";
 import { matchKennelPatterns, matchCompiledKennelPatterns, compileKennelPatterns, type KennelPattern, type CompiledKennelPattern } from "../kennel-patterns";
 import { LOCATION_EMAIL_CTA_RE } from "@/pipeline/audit-checks";
 import { parseDMSFromLocation } from "@/lib/geo";
@@ -924,6 +924,15 @@ export function extractTitleFromDescription(description: string): string | undef
   return undefined;
 }
 
+/** "July 11th @ 8amWhere: 100 River RdHash cash: $10It's a float" (#4212): labels pasted without their line breaks. */
+const GLUED_LABEL_RE = /([a-z0-9])(Where|When|Hash [Cc]ash):/g;
+const GLUED_PRICE_RE = /(\$\d{1,3})(?=[A-Z][a-z])/g;
+
+/** The description with each glued label on a line of its own, for the readers of time, place and cost. */
+function unglueLabels(description: string): string {
+  return description.replaceAll(GLUED_LABEL_RE, "$1\n$2:").replaceAll(GLUED_PRICE_RE, "$1\n");
+}
+
 /**
  * Extract a location from the event description when `item.location` is missing.
  * Looks for common label patterns (WHERE:, Location:, Address:, Meet at:, etc.)
@@ -1262,23 +1271,6 @@ export function extractCostFromDescription(description: string): string | undefi
   return (HASH_CASH_PROSE_RE.exec(description)
     ?? HASH_CASH_NO_COLON_RE.exec(description)
     ?? HASH_CASH_IS_RE.exec(description))?.[1];
-}
-/** "no run fee", "no cost", "no charge": the run is free. */
-const NO_FEE_RE = /^no (?:run |hash )?(?:fee|cost|charge)$/i;
-/** The fee a source's own `costPatterns` find in prose. */
-function costFromPatterns(description: string, patterns: RegExp[] | undefined): string | undefined {
-  const value = firstCapture(description, patterns);
-  if (!value) return undefined;
-  return NO_FEE_RE.test(value) || value.toLowerCase() === "free" ? "Free" : normalizeCostSigil(value);
-}
-
-/** The first capture any of `patterns` makes in `text`, skipping placeholders ("TBD"). */
-function firstCapture(text: string, patterns: RegExp[] | undefined): string | undefined {
-  for (const re of patterns ?? []) {
-    const value = re.exec(text)?.[1]?.trim();
-    if (value && !isPlaceholder(value)) return value;
-  }
-  return undefined;
 }
 
 const HASH_CASH_IS_RE = /\bhash cash (?:is|will be)[ \t]+(\$\d{1,3}(?:\.\d{2})?)(?!\d|\.\d|[ \t]?(?:[-–]|to)[ \t]?\$?\d|\/\()/i;
@@ -1965,6 +1957,7 @@ export function buildRawEventFromGCalItem(
     return null;
   }
   const { rawDescription, description } = normalizeGCalDescription(item.description);
+  const labelledDescription = rawDescription && unglueLabels(rawDescription);
   // A run the kennel called off but left on the calendar ("SCH4 Hash - Cancelled",
   // #3280; a description that is only "Cancelled", #3291) is not a run. Dropping
   // it lets reconcile cancel the canonical event, and reporting it does so even
@@ -2103,9 +2096,9 @@ export function buildRawEventFromGCalItem(
   if (fieldUndecided) location = undefined;
   // Read the description's venue once, and only when LOCATION is empty or just a
   // link (the #3157 block below reuses it).
-  const describedVenue = rawDescription && (!location || URL_PREFIX_RE.test(location))
+  const describedVenue = rawDescription && labelledDescription && (!location || URL_PREFIX_RE.test(location))
     ? firstCapture(rawDescription, compiledLocationPatterns)
-      ?? extractLocationFromDescription(rawDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
+      ?? extractLocationFromDescription(labelledDescription, { venueBelowBlankLines: coordOnlyDisplay !== undefined })
     : undefined;
   const describedUndecided = Boolean(describedVenue && isVenueUndecided(describedVenue));
   const descriptionLocation = describedUndecided ? undefined : describedVenue;
@@ -2493,7 +2486,8 @@ export function buildRawEventFromGCalItem(
     // Guard: require the prefix to match either the resolved kennelTag or one
     // of the configured kennelPatterns — otherwise legit titles like
     // "Picnic 2026" get rewritten to "{defaultTitle} #2026".
-    const bareKennelRunMatch = /^([A-Za-z][A-Za-z0-9-]{0,19})\s*#?\s*(\d+)$/.exec(title);
+    // The number stands apart from the code: "HSWTFH3" has no run #3 (#4152).
+    const bareKennelRunMatch = /^([A-Za-z][A-Za-z0-9-]{0,19})(?:\s*#\s*|\s+)(\d+)$/.exec(title);
     const prefix = bareKennelRunMatch?.[1];
     const prefixMatchesKennel = !!prefix && (
       titleMatchesKennelTag(prefix, kennelTag)
@@ -2538,21 +2532,21 @@ export function buildRawEventFromGCalItem(
   if (!resolvedStartTime) {
     resolvedStartTime = extractTimeFromTitle(summary);
   }
-  if (!resolvedStartTime && rawDescription) {
-    resolvedStartTime = extractTimeFromDescription(rawDescription, sourceConfig?.goTimeWins);
+  if (!resolvedStartTime && labelledDescription) {
+    resolvedStartTime = extractTimeFromDescription(labelledDescription, sourceConfig?.goTimeWins);
   }
   if (!resolvedStartTime && sourceConfig?.defaultStartTime && VALID_HHMM_RE.test(sourceConfig.defaultStartTime)) {
     resolvedStartTime = sourceConfig.defaultStartTime;
   }
-  if (!resolvedStartTime && rawDescription) {
-    resolvedStartTime = extractLooseTimeFromDescription(rawDescription);
+  if (!resolvedStartTime && labelledDescription) {
+    resolvedStartTime = extractLooseTimeFromDescription(labelledDescription);
   }
 
   // Any URL as location (Maps or otherwise) gets routed to locationUrl for geocoding,
   // not stored as display location. resolveCoords handles URL → address resolution.
   const locationIsUrl = location && URL_PREFIX_RE.test(location);
-  const cost = rawDescription
-    ? extractCostFromDescription(rawDescription) ?? costFromPatterns(rawDescription, compiledCostPatterns)
+  const cost = rawDescription && labelledDescription
+    ? extractCostFromDescription(labelledDescription) ?? costFromPatterns(rawDescription, compiledCostPatterns)
     : undefined;
   const onAfter = rawDescription ? onAfterFromPatterns(rawDescription, compiledOnAfterPatterns) : undefined;
   const proseKennels = Array.isArray(sourceConfig?.readTrailProse) ? sourceConfig.readTrailProse : [];

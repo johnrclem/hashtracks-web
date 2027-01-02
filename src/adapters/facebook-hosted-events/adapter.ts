@@ -28,7 +28,7 @@
 
 import type { Source } from "@/generated/prisma/client";
 import type { SourceAdapter, ScrapeResult, RawEventData } from "../types";
-import { validateSourceConfig, applyDateWindow, compilePatterns, trailTypeFrom } from "../utils";
+import { validateSourceConfig, applyDateWindow, compilePatterns, costFromPatterns, trailTypeFrom } from "../utils";
 import { onAfterFromPatterns } from "../on-after-text";
 import { safeFetch } from "../safe-fetch";
 import { isValidTimezone, formatYmdInTimezone } from "@/lib/timezone";
@@ -189,6 +189,10 @@ export interface FacebookHostedEventsConfig {
    */
   onAfterPatterns?: string[];
   trailTypePatterns?: string[];
+  /** Regexes (as `onAfterPatterns`) for a price outside a "Hash cash:" line (#3941 Grand Strand: "$5 hash cash"). */
+  costPatterns?: string[];
+  /** Regexes (case-insensitive) for a place that isn't one (#4356 Hollyweird: "Here, There and Every Where"). */
+  locationOmitIfMatches?: string[];
 }
 
 /**
@@ -302,8 +306,13 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
     // `usedProxy` already implies `forceProxy` (the forceProxy branch of
     // fetchFbListing returns usedProxy:true), so it's the single source of
     // truth for "did this scrape need the proxy?".
-    const enriched = await enrichWithDetails(windowed.events, { useProxy: usedProxy });
-    enriched.events = readPostPatterns(enriched.events, config);
+    const omit = compilePatterns(config.locationOmitIfMatches ?? [], "i");
+    const omitted = new Set(windowed.events.filter((e) => isOmittedPlace(e, omit)).map((e) => e.sourceUrl));
+    const listed = windowed.events.map((e) => (omitted.has(e.sourceUrl) ? withoutPlace(e) : e));
+    const enriched = await enrichWithDetails(listed, { useProxy: usedProxy });
+    // Null clears a stored venue, so only once the post was read and names none.
+    enriched.events = readPostPatterns(enriched.events, config)
+      .map((e) => (omitted.has(e.sourceUrl) && e.description && !e.location ? { ...e, location: null } : e));
 
     // Past-events backfill (#1940). Best-effort and isolated: a past-tab
     // failure is recorded in diagnostics only — never added to top-level
@@ -326,7 +335,7 @@ export class FacebookHostedEventsAdapter implements SourceAdapter {
 
     // Merge upcoming + past, deduping by FB event id so an event appearing on
     // both tabs (e.g. "today") keeps its enriched upcoming copy.
-    const combinedEvents = dedupeByEventId([...enriched.events, ...past.events]);
+    const combinedEvents = dedupeByEventId([...enriched.events, ...past.events.map((e) => (isOmittedPlace(e, omit) ? withoutPlace(e) : e))]);
     if (config.titleRunNumberPatterns?.length) clearRepeatedRunNumbers(combinedEvents);
 
     return {
@@ -497,7 +506,9 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
   const placeNumber = houseNumber(event.location ?? "");
   const namesPlace = !!extra.venueName && !!placeNumber && US_ZIP_AT_END_RE.test(extra.locationStreet ?? "")
     && placeNumber === houseNumber(extra.locationStreet ?? "");
-  const placed = namesPlace ? { ...event, location: extra.venueName } : event;
+  // #4013: a page with no place of its own. Without this the event keeps the venue of an earlier post.
+  const fillsPlace = !event.location && !!extra.venueName && US_ZIP_AT_END_RE.test(extra.locationStreet ?? "");
+  const placed = namesPlace || fillsPlace ? { ...event, location: extra.venueName } : event;
   const folded = venueWithStreetForGeocode(placed, extra.locationStreet);
   return {
     ...placed,
@@ -526,16 +537,31 @@ function applyDetailDescription(event: RawEventData, description: string): RawEv
   };
 }
 
-/** Read `onAfterPatterns` / `trailTypePatterns` from each post; without them the events are unchanged. */
+/** Whether the source lists this place as none (#4356). */
+function isOmittedPlace(event: RawEventData, omit: RegExp[]): boolean {
+  const { location } = event;
+  return !!location && omit.some((re) => re.test(location));
+}
+
+/** The event without its place and pin: undefined, so a venue read from the post earlier stays. */
+function withoutPlace(event: RawEventData): RawEventData {
+  return { ...event, location: undefined, latitude: undefined, longitude: undefined };
+}
+
+/** Read `onAfterPatterns` / `trailTypePatterns` / `costPatterns` from each post; without them the events are unchanged. */
 function readPostPatterns(events: RawEventData[], config: FacebookHostedEventsConfig): RawEventData[] {
   const onAfterPatterns = compilePatterns(config.onAfterPatterns ?? []);
   const trailTypePatterns = compilePatterns(config.trailTypePatterns ?? []);
-  if (onAfterPatterns.length + trailTypePatterns.length === 0) return events;
+  const costPatterns = compilePatterns(config.costPatterns ?? []);
+  if (onAfterPatterns.length + trailTypePatterns.length + costPatterns.length === 0) return events;
   return events.map((event) => {
     if (!event.description) return event;
-    const onAfter = onAfterFromPatterns(event.description, onAfterPatterns);
+    const { description } = event;
+    const onAfter = onAfterFromPatterns(description, onAfterPatterns);
+    const cost = event.cost ?? costFromPatterns(description, costPatterns);
     return {
       ...event,
+      ...(cost && { cost }),
       ...trailTypeFrom(event.description, trailTypePatterns),
       ...(onAfter === undefined ? {} : { onAfter }),
     };

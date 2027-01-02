@@ -62,3 +62,8 @@ describe("parseLadiesH4Row", () => {
     expect(result!.date).toBe("2025-04-08");
   });
 });
+
+it("reads a trail type typed into the LOCATION cell as one, and clears the place (#3323)", () => {
+  const row = parseLadiesH4Row(["8 April 2025", "1234", "Speedy", "A~B", ""], "https://example.com");
+  expect(row).toMatchObject({ location: null, trailType: "A~B" });
+});

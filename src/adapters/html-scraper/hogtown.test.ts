@@ -271,3 +271,15 @@ describe("HogtownAdapter — cancelled runs", () => {
     expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-06-06", true], ["2026-06-20", undefined]]);
   });
 });
+
+describe("fields set in one paragraph (#4040)", () => {
+  it("splits at a line break that opens a field, and joins any other", () => {
+    const html = `<html><body>
+      <p>TWAT#583 - Tailring Trail</p>
+      <p>Hare: Tailring<br>Date / Time: Thursday, June 4, 2026, 7pm<br>Start Location: Some Pub,<br>12 Main Street</p>
+    </body></html>`;
+    const [event] = parseHogtownEvents(html, "https://example.com");
+    expect(event).toMatchObject({ date: "2026-06-04", startTime: "19:00", hares: "Tailring" });
+    expect(event.location).toBe("Some Pub, 12 Main Street");
+  });
+});

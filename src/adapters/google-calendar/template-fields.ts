@@ -20,7 +20,7 @@
  * shows there in full.
  */
 import { namedOnAfterVenue } from "../on-after-text";
-import { parseShiggy } from "../trail-metrics";
+import { LENGTH_QUALIFIER_RE, parseShiggy, readTrailLengths } from "../trail-metrics";
 import { normalizeDescriptionKey, stripPlaceholder } from "../utils";
 
 export interface TemplateFields {
@@ -129,7 +129,6 @@ function sameLineValue(raw: string): string | null {
 /** The Eagle (long) and Turkey (short) trails run side by side; a figure or a verdict may be for just one of them. */
 const TWO_TRAILS_RE = /\b(?:turkeys?|eagles?)\b/i;
 const MILES_WORD_RE = /\b(?:miles?|mi|km|kms|kilomet\w*)\b/i;
-const LENGTH_QUALIFIER_RE = /^(?:~|(?:about|approx\.?|approximately|around|roughly)\s)\s*/i;
 // A figure is "3" or "3.5". Written as an alternation, not `\d+(?:\.\d+)?`, and anchored: no
 // quantifier sits inside another, so none of these can backtrack into a slow match.
 const NUMBER_RE = /^(\d+\.\d+|\d+)/;
@@ -327,7 +326,7 @@ export function extractTemplateFields(description: string): TemplateFields {
   if (trailType !== undefined) fields.trailType = trailType;
 
   const length = lines.get("length");
-  if (length) Object.assign(fields, lengthFields(length[0]));
+  Object.assign(fields, length ? lengthFields(length[0]) : readTrailLengths(description));
 
   // "Shiggy: 0.69" is off the 1–5 scale and "?" is no level: both clear the field.
   const shiggy = lines.get("shiggy");
@@ -347,4 +346,17 @@ export function extractTemplateFields(description: string): TemplateFields {
   const onAfter = lines.get("onAfter");
   if (onAfter) fields.onAfter = namedVenue(onAfter);
   return fields;
+}
+
+const HASH_CASH_HEADING_RE = /^#{1,6} [^a-z]*hash cash\W*$/i;
+const LEADING_PRICE_RE = /^[£$€](?:\d{1,3}\.\d{2}|\d{1,3})(?![\d.])/;
+
+/**
+ * The price that opens a headed section: "### 💰 HASH CASH" / "**£5 per hasher**, covering:" (BBCH3, #3807).
+ * A section that opens with anything else ("Two beers, £5 for more") gives nothing.
+ */
+export function headedHashCash(description: string): string | undefined {
+  const lines = description.split("\n").map((line) => line.replaceAll("**", "").trim()).filter(Boolean);
+  const heading = lines.findIndex((line) => HASH_CASH_HEADING_RE.test(line));
+  return heading < 0 ? undefined : LEADING_PRICE_RE.exec(lines.at(heading + 1) ?? "")?.[0];
 }

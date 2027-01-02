@@ -155,3 +155,10 @@ describe("Ch3DkAdapter.fetch", () => {
     expect(result.errors).toEqual(["div.Ch3Runlist not found"]);
   });
 });
+
+it("reads 'On In at …' in the note as the on-after (#4008)", () => {
+  const html = FIXTURE.replaceAll("<br>Make sure to park where it's free parking if you arrive by car.\n", "<br>On In at Hviids Vinstue, Kongens Nytorv 19.\n");
+  const run = parseCh3Runlist(html, URL).events.find((e) => e.runNumber === 2767);
+  expect(run?.onAfter).toBe("Hviids Vinstue, Kongens Nytorv 19");
+  expect(run?.description).toContain("On In at");
+});

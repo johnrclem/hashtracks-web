@@ -5,6 +5,7 @@ import { generateAccessToken, PUBLIC_HASHER_ID } from "./token";
 import { safeFetch } from "../safe-fetch";
 import { buildDateWindow, eqTrimLc, compilePatterns } from "../utils";
 import { HARE_PII_RES } from "../hare-pii";
+import { onAfterFromPatterns } from "../on-after-text";
 import { isCalledOff, isMarkedCancelled } from "../cancelled-run";
 
 const API_URL = "https://harriercentralpublicapi.azurewebsites.net/api/PortalApi/";
@@ -406,6 +407,11 @@ export interface HarrierCentralConfig {
    * "DH3 #N -" prefixes).
    */
   titleStripPatterns?: string[];
+  /**
+   * Regexes (case-insensitive, `^` at each line) whose capture is the on-after venue in the run's
+   * note (#3882 Hamburg: "On After at 17:00:" over the venue), as the Facebook and iCal settings.
+   */
+  onAfterPatterns?: string[];
 }
 
 /** Matches a title that, after stripping, is nothing but a run number (see `titleStripPatterns`). */
@@ -667,11 +673,16 @@ export function hcEventToRawEvent(
     title = staleTitleFallback(runNumberSource, config);
   }
 
+  const onAfter = description
+    ? onAfterFromPatterns(description, compilePatterns(config.onAfterPatterns ?? []))
+    : undefined;
+
   return {
     date: dateStr,
     kennelTags: [kennelTag],
     title,
     description,
+    ...(onAfter === undefined ? {} : { onAfter }),
     // #2944/#3060: the per-run member price (undefined = preserve).
     cost: globalRun ? hcRunCost(globalRun) : undefined,
     sourceUrl: buildHashrunsPermalink(globalRun),
@@ -1144,6 +1155,15 @@ export function splitUrlOnlyLocation(
   return { location: trimmed };
 }
 
+const MAPS_HOSTS = ["maps.app.goo.gl/", "goo.gl/maps/", "maps.google.com/", "www.google.com/maps"];
+
+/** A maps link typed as the place without its "https://" (#3919 Paramaribo) is still a link, not a venue. */
+function withMapsScheme(place: string | undefined): string | undefined {
+  const text = place?.trim() ?? "";
+  const isLink = !/\s/.test(text) && MAPS_HOSTS.some((host) => text.toLowerCase().startsWith(host));
+  return isLink ? `https://${text}` : place;
+}
+
 /**
  * `composeHcLocation`, but a URL-only place (#2572 what3words link) is lifted
  * into `locationUrl` first so it never gets ", City, Country" appended or
@@ -1156,7 +1176,7 @@ export function composeHcLocationWithUrl(
   resolvable: string | undefined,
   cityCountry?: string | undefined,
 ): { location?: string; locationUrl?: string } {
-  const { locationUrl } = splitUrlOnlyLocation(placeName);
+  const { locationUrl } = splitUrlOnlyLocation(withMapsScheme(placeName));
   if (!locationUrl) {
     return { location: composeHcLocation(placeName, resolvable, cityCountry) };
   }

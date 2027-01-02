@@ -8391,3 +8391,22 @@ describe("GoogleCalendarAdapter — descriptionKennelPatterns (#3573 FCMH3)", ()
     expect(cancelledRuns.map((r) => r.kennelTags)).toEqual([["fcmh3"]]);
   });
 });
+
+describe("labels and codes run together", () => {
+  const item = (summary: string, description?: string) =>
+    buildRawEventFromGCalItem({ summary, description, start: { date: "2026-07-11" }, status: "confirmed" } as Parameters<typeof buildRawEventFromGCalItem>[0], { defaultKennelTag: "survivor-h3", includeAllDayEvents: true } as never);
+
+  it("reads the place and price of a post that lost its line breaks (#4212)", () => {
+    const event = item("Survivor float", "Survivor H3 Float Hash!When: July 11th @ 8amWhere: 100 River RdHash cash: $10It's a float");
+    expect(event).toMatchObject({ location: "100 River Rd", cost: "$10" });
+  });
+
+  it("finds no run number inside a kennel's code (#4152)", () => {
+    const withDefault = (summary: string) =>
+      buildRawEventFromGCalItem({ summary, start: { date: "2026-07-11" }, status: "confirmed" } as Parameters<typeof buildRawEventFromGCalItem>[0], {
+        kennelPatterns: [["HSWTF", "hswtf-h3"]], defaultKennelTag: "sh3-wa", defaultTitles: { "hswtf-h3": "HSWTF Trail" }, includeAllDayEvents: true,
+      } as never)?.title;
+    expect(withDefault("HSWTFH3")).not.toMatch(/#3/);
+    expect(withDefault("HSWTF 12")).toBe("HSWTF Trail #12");
+  });
+});

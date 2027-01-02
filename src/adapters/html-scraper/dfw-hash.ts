@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import { hasAnyErrors } from "../types";
 import { describeFetchError, isTransientNetworkError, safeFetch } from "../safe-fetch";
-import { MONTHS_ZERO, parse12HourTime, stripHtmlTags, stripPlaceholder } from "../utils";
+import { MONTHS_ZERO, US_STATE_CODES, parse12HourTime, stripHtmlTags, stripPlaceholder } from "../utils";
 import { flagCalledOff } from "../cancelled-run";
 import { generateStructureHash } from "@/pipeline/structure-hash";
 import * as cheerio from "cheerio";
@@ -523,21 +523,6 @@ function parseDogFriendly(value: string): boolean | undefined {
 const STATE_ZIP_TAIL_RE = /\s([A-Za-z]{2})\s{1,4}(\d{5}(?:-\d{4})?)$/;
 
 /**
- * Valid USPS state/territory codes. The matched two-letter token must be a real
- * state before we treat the tail as "City ST ZIP" — otherwise a stray two-letter
- * word before a zip ("… in 90210", "PO Box 12 in 90210") would be miscapitalized
- * into a bogus state (codex review).
- */
-const US_STATE_CODES = new Set([
-  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
-  "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
-  "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
-  "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
-  "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
-  "DC", "PR", "VI", "GU", "AS", "MP",
-]);
-
-/**
  * Normalize an inline, comma-less, lowercase-state address tail so it reads
  * ", ST 12345" — e.g. "309 Maloney Court Euless Tx 76040" →
  * "309 Maloney Court Euless, TX 76040". DFW's source publishes some addresses
@@ -552,6 +537,7 @@ export function normalizeStateZipTail(location: string): string {
   const m = STATE_ZIP_TAIL_RE.exec(loc);
   if (!m) return loc;
   const state = m[1].toUpperCase();
+  // A real state only: "… in 90210" is no "City ST ZIP" tail.
   if (!US_STATE_CODES.has(state)) return loc;
   // Trim trailing spaces/commas procedurally (a regex `/[\s,]+$/` trips the
   // ReDoS-shape analyzer even though it's linear — Sonar S5852).

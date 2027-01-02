@@ -1034,6 +1034,16 @@ export function isPlaceholder(value: string): boolean {
   return isPlaceholderText(value.trim());
 }
 
+/** Two-letter USPS codes of the states, DC and the territories. */
+export const US_STATE_CODES = new Set([
+  "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA",
+  "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD",
+  "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+  "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC",
+  "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
+  "DC", "PR", "VI", "GU", "AS", "MP",
+]);
+
 // "TBC (The Brewing Company)" can be a name, so only TBD and TBA may be followed by more text.
 const TBD_VENUE_RE = /^tb[adc]\.? ?$|^tb[ad]\.? ?[@(]/i;
 const VENUE_LABEL_RE = /^(?:location|venue|details) ?:? ?/i;
@@ -1048,7 +1058,8 @@ const LOCATION_IS_TBD_RE = /\blocation (?:is )?(?:still )?tb[adc]\b/i;
  */
 export function isVenueUndecided(location: string): boolean {
   const text = location.replaceAll(/\s+/g, " ").trim();
-  if (TBD_VENUE_RE.test(text.replace(VENUE_LABEL_RE, ""))) return true;
+  // #4052 "PA": a calendar without a venue fills in the state alone.
+  if (US_STATE_CODES.has(text) || TBD_VENUE_RE.test(text.replace(VENUE_LABEL_RE, ""))) return true;
   // "Central Park (exact location TBD)" and "Joe's Bar, 123 Main St. On-after location TBD" name a
   // place, so the words count only on their own or after "Somewhere in …".
   const at = text.search(LOCATION_IS_TBD_RE);
@@ -1163,6 +1174,24 @@ export function normalizeCostSigil(value: string): string {
   // Collapse runs of leading `$` to one ("$$10" → "$10").
   v = v.replace(/^\$+/, "$");
   return v;
+}
+
+/** "no run fee", "no cost", "no charge": the run is free. */
+const NO_FEE_RE = /^no (?:run |hash )?(?:fee|cost|charge)$/i;
+/** The fee a source's own `costPatterns` find in prose. */
+export function costFromPatterns(description: string, patterns: RegExp[] | undefined): string | undefined {
+  const value = firstCapture(description, patterns);
+  if (!value) return undefined;
+  return NO_FEE_RE.test(value) || value.toLowerCase() === "free" ? "Free" : normalizeCostSigil(value);
+}
+
+/** The first capture any of `patterns` makes in `text`, skipping placeholders ("TBD"). */
+export function firstCapture(text: string, patterns: RegExp[] | undefined): string | undefined {
+  for (const re of patterns ?? []) {
+    const value = re.exec(text)?.[1]?.trim();
+    if (value && !isPlaceholder(value)) return value;
+  }
+  return undefined;
 }
 
 /**

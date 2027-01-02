@@ -3,6 +3,7 @@ import {
   HarrierCentralAdapter,
   applyTitleFallback,
   composeHcLocation,
+  composeHcLocationWithUrl,
   hcGeocodeFailed,
   scrubDescriptionPii,
   buildHashrunsPermalink,
@@ -884,6 +885,18 @@ describe("HarrierCentralAdapter", () => {
       expect(result.events.map((e) => [e.date, e.calledOff])).toEqual([["2026-04-27", true], ["2026-05-04", undefined]]);
     });
 
+    it("reads the on-after venue from the note only for a source with patterns (#3882)", async () => {
+      const run = async (config: object) => {
+        const hc = buildHCEvent();
+        mockApiResponse([hc]);
+        mockDescriptionsResponse([{ PublicEventId: hc.publicEventId, EventDescription: "Christmas run\n\nOn After at 17:00: \nHofbräu Wirtshaus, Hamburg" }]);
+        return (await adapter.fetch(makeSource({ defaultKennelTag: "h7", ...config }))).events[0];
+      };
+      const onAfterPatterns = [String.raw`^On After(?: at \d{1,2}:\d{2})?:[ \t]*\r?\n?((?![^\n]*:)[^\n]*)`];
+      expect((await run({ onAfterPatterns })).onAfter).toBe("Hofbräu Wirtshaus, Hamburg");
+      expect(await run({})).not.toHaveProperty("onAfter");
+    });
+
     it("doesn't flag a run whose description only mentions a cancellation", async () => {
       const hc = buildHCEvent();
       mockApiResponse([hc]);
@@ -1651,5 +1664,18 @@ describe("Nov 2026 audit title patterns (#2793, #2817)", () => {
     ["UN #738 - Trail", 738, "Trail"],
   ])("Big Lik: %s", (eventName, runNumber, expected) => {
     expect(applyTitleFallback(eventName, runNumber, seedConfig("Big Lik H3 Harrier Central"))).toBe(expected);
+  });
+});
+
+describe("composeHcLocationWithUrl: a maps link without its scheme (#3919)", () => {
+  it("is a link, not a venue", () => {
+    expect(composeHcLocationWithUrl("maps.app.goo.gl/AbC123", "Example Street 7, Blauwgrond, Suriname")).toEqual({
+      location: "Example Street 7, Blauwgrond, Suriname",
+      locationUrl: "https://maps.app.goo.gl/AbC123",
+    });
+  });
+
+  it("leaves a venue that only mentions one alone", () => {
+    expect(composeHcLocationWithUrl("Pub, maps.app.goo.gl/AbC123", undefined)).not.toHaveProperty("locationUrl", "https://maps.app.goo.gl/AbC123");
   });
 });
