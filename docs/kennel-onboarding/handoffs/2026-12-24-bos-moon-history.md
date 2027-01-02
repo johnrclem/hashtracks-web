@@ -65,7 +65,8 @@
 - **Stricter than the stored history.** HashTracks already holds meetings and Cumbridge entries under Boston H3 after 2009-10-07 (for example "MisMgt Mtg @ Wang's" and "CH3 XXXMas Hash @ The Burren"). This file leaves those kinds out. Cleaning the stored ones is not part of this load.
 - **"Waking Moon BMH3 Prelube" (2009-04-16)** is loaded as the Moon run: its text says the Waking Moon trail starts that evening. It is one of the 17 in the issue.
 - **Planned, not proven run.** These are calendar entries.
-- **Home addresses.** A few locations are hashers' homes (for example 109 Plympton St, Waltham). The calendar is public; drop them if preferred.
+- **Home addresses.** Four locations are, or may be, hashers' homes. Their streets were left out of the data file on 2027-01-01.
+- **Data file updated 2027-01-01** when the backfill was built: stated hares, start times and costs were added and some locations reworded. The loader's header lists the changes, so the fill table above is out of date.
 
 ## Reconcile safety
 Every row is dated 2009-10-04 or earlier, far outside the source's `scrapeDays: 365` window, so no scrape can cancel them. No source config change.
