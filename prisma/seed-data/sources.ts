@@ -2091,7 +2091,12 @@ export const SOURCES = [
         // phrasing, which the default Hare:/Hares: parser misses), not the title.
         // Unanchored so it matches mid-line ("ICH3 #60 Hared by: Plea Barkin");
         // the standard "Hares:" form is kept as a fallback.
-        harePatterns: [String.raw`Hared\s+by:\s*([^\n]+)`, String.raw`(?:^|\n)\s*Hares?:\s*([^\n]+)`],
+        // #4051: then "Hared by I'll Finish Tomorrow" and "proudly hare'd by the one and only Beets …".
+        harePatterns: [
+          String.raw`Hared\s+by:\s*([^\n]+)`,
+          String.raw`(?:^|\n)\s*Hares?:\s*([^\n]+)`,
+          String.raw`\bHare['’]?d by (?:the one and only )?([^\n]+?)\.?[ \t]*$`,
+        ],
       },
       kennelCodes: ["ich3"],
     },
@@ -3471,6 +3476,14 @@ export const SOURCES = [
         useResidentialProxy: true,
         upcomingOnly: true,
         includePastEvents: true, // #1940: backfill rich title/venue from /past_hosted_events (reconcile-safe under upcomingOnly)
+        // #3940: "Trail 190 USA! USA! USA!", "200th Trail - Dirty Myrtle Edition".
+        titleRunNumberPatterns: [String.raw`^Trail (\d{3})\b`, String.raw`^(\d{3})th Trail\b`],
+        // #3941: "$5 hash cash", "Hash cash at $5", "Cost $15, includes …".
+        costPatterns: [
+          String.raw`(\$\d{1,3}) hash cash\b`,
+          String.raw`\bhash cash (?:at |is )?(\$\d{1,3})\b`,
+          String.raw`^Cost (\$\d{1,3})\b`,
+        ],
       },
       kennelCodes: ["gsh3"],
     },
@@ -5320,6 +5333,8 @@ export const SOURCES = [
         // real trail names → synthesize "Hamburg H7 Trail #N" (mirrors Tokyo #1166).
         defaultTitle: "Hamburg H7 Trail",
         staleTitleAliases: ["Placeholder event for H7", "Hare needed", "H7 run"],
+        // #3882: "On After at 17:00:" with the venue on the next line.
+        onAfterPatterns: [String.raw`^On After(?: at \d{1,2}:\d{2})?:[ \t]*\r?\n?((?![^\n]*:)[^\n]*)`],
       },
       kennelCodes: ["h7"],
     },
@@ -8507,12 +8522,15 @@ export const SOURCES = [
         // both from the stored title — the run number is still parsed from the
         // pre-strip name, so the trailing strip never costs the runNumber.
         titleStripPatterns: [
-          String.raw`^Hollyweird Hash House Harriers,?\s*`,
+          // #4005: not in a joint name ("… Harriers + FH5 - CHRISTMAS HASH!").
+          String.raw`^Hollyweird Hash House Harriers(?!\s*\+),?\s*`,
           String.raw`\s*~\s*(?:aka:\s*)?H6\s*#\s*\d+\b.*$`,
         ],
         // #4018: "On-After: Drink & Food @ the party", "🏁 A to A Trail", "Trail will be A-B ending near …".
         onAfterPatterns: [String.raw`^On-After:[ \t]*(.*)$`],
         trailTypePatterns: [String.raw`^🏁[ \t]*(A to [A-Z])\b`, String.raw`\bTrail(?::| will be) (A-[A-Z])\b`],
+        // #4356: the Page's joke venue for a run with no place yet.
+        locationOmitIfMatches: [String.raw`\bThere and Every ?Where\b`],
       },
       kennelCodes: ["h6"],
     },
@@ -10650,6 +10668,8 @@ export const SOURCES = [
         groupUrlname: "brum-and-black-country-hash-house-harriers",
         kennelTag: "bbch3",
         extractRunNumber: true,
+        // #3807: headed sections, "Running trail: approximately 10.69km" and "HASH CASH" / "£5 per hasher".
+        readTemplateFields: true,
       },
       kennelCodes: ["bbch3"],
     },
@@ -10715,10 +10735,10 @@ export const SOURCES = [
       config: {
         publicKennelId: "cdd3638f-b7e4-4759-84c8-d56552938176",
         defaultKennelTag: "blhhh",
-        // Strip the "UN #738 -" prefix (the number is already runNumber); a bare "Un #740" → "Big Lik H3 Trail #740".
+        // Strip the "UN #738 -" prefix (the number is already runNumber; #3845: also "UN # 741.5 -"); a bare "Un #740" → "Big Lik H3 Trail #740".
         defaultTitle: "Big Lik H3 Trail",
         staleTitleAliases: ["Description", "Placeholder event for BLHHH"],
-        titleStripPatterns: [String.raw`^un\s*#\s*\d+[\s-]*`],
+        titleStripPatterns: [String.raw`^un\s*#\s*[\d.]+[\s-]*`],
         upcomingOnly: true,
       },
       kennelCodes: ["blhhh"],
