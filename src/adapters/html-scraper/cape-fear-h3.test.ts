@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { CapeFearH3Adapter, parseCfh3Post, parseHarelineRow, parseHarelineTable } from "./cape-fear-h3";
+import { CapeFearH3Adapter, parseCfh3Post, parseHarelineRow, parseHarelineTable, findMovedRows } from "./cape-fear-h3";
 import * as cheerio from "cheerio";
 
 // Real post content from WordPress.com API (March 21 trail)
@@ -303,6 +303,27 @@ describe("parseHarelineTable — year walk (#3253, #3254)", () => {
   });
 });
 
+describe("findMovedRows (#4403)", () => {
+  const event = (date: string, hares?: string, title?: string) => ({ date, kennelTags: ["cfh3"], hares, title });
+  const post = event("2027-01-01", "Shamoo & Bismuth", "New Year’s Hangover Trail!");
+
+  it.each([
+    ["the next day", [event("2027-01-02", "shamoo and bismuth")], ["2027-01-02"]],
+    ["the day before, hares reordered", [event("2026-12-31", "Bismuth, Shamoo")], ["2026-12-31"]],
+    ["two days away", [event("2027-01-03", "Shamoo and Bismuth")], []],
+    ["one of the hares only", [event("2027-01-02", "Shamoo")], []],
+    ["a named event", [event("2027-01-02", "Shamoo and Bismuth", "Social")], []],
+    ["a second trail, with the post's own date listed", [event("2027-01-01", "Shamoo"), event("2027-01-02", "Shamoo and Bismuth")], []],
+    ["a row on each side, when one post moved only one trail", [event("2026-12-31", "Shamoo and Bismuth"), event("2027-01-02", "Shamoo and Bismuth")], []],
+  ])("%s", (_name, rows, moved) => {
+    expect(findMovedRows(rows, [post]).map((e) => e.date)).toEqual(moved);
+  });
+
+  it("does not match two runs without hares", () => {
+    expect(findMovedRows([event("2027-01-02")], [event("2027-01-01")])).toEqual([]);
+  });
+});
+
 describe("parseHarelineTable — early January", () => {
   it("keeps last December's row in last year", () => {
     const html = `<table><tr><td>537</td><td>12-19</td><td>X</td></tr><tr><td>538</td><td>1-2</td><td>Y</td></tr></table>`;
@@ -379,6 +400,18 @@ describe("CapeFearH3Adapter.fetch — hare-line page with no rows", () => {
     expect(result.errors).toEqual([]);
     expect(result.errorDetails).toBeUndefined();
     expect(result.events.map((e) => e.date)).toEqual(["2026-03-07"]);
+  });
+
+  // #4403: the post for #538 said January 1, the older hare-line row January 2.
+  it.each([
+    ["the post moved by a day", row("514", "3-8", "Photo Spread"), ["2026-03-07"], ["2026-03-08"]],
+    ["no hares yet the next day", row("514", "3-8", "TBD"), ["2026-03-07", "2026-03-08"], []],
+    ["a named event the next day", row("514", "3-8: Social", "Photo Spread"), ["2026-03-07", "2026-03-08"], []],
+  ])("lists each trail once: %s", async (_name, harelineRow, dates, moved) => {
+    const result = await scrape(() => new Response(table(harelineRow)));
+    expect(result.errors).toEqual([]);
+    expect(result.events.map((e) => e.date)).toEqual(dates);
+    expect(result.diagnosticContext).toMatchObject({ harelineRowsMovedByPost: moved });
   });
 
   it.each([
