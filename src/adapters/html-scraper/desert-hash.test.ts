@@ -416,6 +416,26 @@ describe("parseDetailPage", () => {
     expect(parseDetailPage(withJsonLd(DETAIL_NOTES, '{ "location": ')).location).toBeUndefined();
   });
 
+  // #4402: MEC puts every hare after the first in a block of its own.
+  const withOtherHares = (html: string, names: string[]) =>
+    html.replace('<div class="mec-single-event-description', `<div class="mec-single-event-additional-organizers">
+        <div class="mec-events-single-section-title">Other Hare(s)</div>
+        ${names.map((n) => `<div class="mec-single-event-additional-organizer"><dl>
+          <dd class="mec-organizer"><i class="mec-sl-people"></i><span class="mec-meta-label">${n}</span></dd>
+          <dd class="mec-organizer-tel"><i class="mec-sl-phone"></i><span class="mec-meta-label">Phone</span><a href="#">number</a></dd>
+        </dl></div>`).join("")}
+      </div>$&`);
+
+  it.each([
+    // Run #2484, 3 January 2027.
+    ["the second hare", ["Dyke"], "Slow Crack Whore, Dyke"],
+    ["several more hares", ["Dyke", "7up"], "Slow Crack Whore, Dyke, 7up"],
+    ["a hare listed in both blocks once", ["Slow Crack Whore", "Dyke"], "Slow Crack Whore, Dyke"],
+  ])("reads %s from the Other Hare(s) block (#4402)", (_case, others, hares) => {
+    const html = detailPage({ hares: ["Slow Crack Whore"], bodyHtml: "<p>Bring water</p>" });
+    expect(parseDetailPage(withOtherHares(html, others)).hares).toBe(hares);
+  });
+
   it("returns {} for a listing page with no detail markup", () => {
     expect(parseDetailPage(HOME_HTML)).toEqual({});
   });
