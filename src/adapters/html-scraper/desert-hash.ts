@@ -401,7 +401,7 @@ export function parseDetailPage(html: string): DesertDetail {
     const title = $sec.find(".mec-events-single-section-title").first().text().toLowerCase();
     if (!title.includes("hare")) return;
     $sec.find("dd.mec-organizer .mec-meta-label").each((_j, el) => {
-      const name = collapseWs($(el).text());
+      const name = stripPlaceholder(collapseWs($(el).text()));
       if (name && !/^phone$/i.test(name)) hareNames.add(name);
     });
   });

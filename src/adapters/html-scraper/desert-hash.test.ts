@@ -85,7 +85,7 @@ function monthDivider(yyyymm: string, label: string): string {
 }
 
 /** One MEC run detail page — faithful to the live organizer + description + gmap markup. */
-function detailPage(opts: { hares?: string[]; bodyHtml: string; lat?: string; lng?: string }): string {
+function detailPage(opts: { hares?: string[]; otherHares?: string[]; bodyHtml: string; lat?: string; lng?: string }): string {
   const organizer = opts.hares?.length
     ? `<div class="mec-event-meta"><div class="mec-single-event-organizer">
          <div class="mec-events-single-section-title">Hare(s)</div>
@@ -93,12 +93,22 @@ function detailPage(opts: { hares?: string[]; bodyHtml: string; lat?: string; ln
          <dd class="mec-organizer-tel"><i class="mec-sl-phone"></i><span class="mec-meta-label">Phone</span><a href="tel:+971 56 770 2627">+971 56 770 2627</a></dd>
        </div></div>`
     : "";
+  // MEC puts every hare after the first in a block of its own (#4402).
+  const otherHares = opts.otherHares?.length
+    ? `<div class="mec-single-event-additional-organizers">
+         <div class="mec-events-single-section-title">Other Hare(s)</div>
+         ${opts.otherHares.map((h) => `<div class="mec-single-event-additional-organizer"><dl>
+           <dd class="mec-organizer"><i class="mec-sl-people"></i><span class="mec-meta-label">${h}</span></dd>
+           <dd class="mec-organizer-tel"><i class="mec-sl-phone"></i><span class="mec-meta-label">Phone</span></dd>
+         </dl></div>`).join("")}
+       </div>`
+    : "";
   const gmap = opts.lat && opts.lng
     ? `<div class="mec-events-meta-group mec-events-meta-group-gmap"><script>
          p1 = jQuery("#m").mecGoogleMaps({ latitude: "${opts.lat}", longitude: "${opts.lng}", autoinit: true, zoom: 15 });
        </script></div>`
     : "";
-  return `<html><body>${organizer}${gmap}
+  return `<html><body>${organizer}${otherHares}${gmap}
     <div class="mec-single-event-description mec-events-content ">${opts.bodyHtml}</div>
   </body></html>`;
 }
@@ -416,24 +426,15 @@ describe("parseDetailPage", () => {
     expect(parseDetailPage(withJsonLd(DETAIL_NOTES, '{ "location": ')).location).toBeUndefined();
   });
 
-  // #4402: MEC puts every hare after the first in a block of its own.
-  const withOtherHares = (html: string, names: string[]) =>
-    html.replace('<div class="mec-single-event-description', `<div class="mec-single-event-additional-organizers">
-        <div class="mec-events-single-section-title">Other Hare(s)</div>
-        ${names.map((n) => `<div class="mec-single-event-additional-organizer"><dl>
-          <dd class="mec-organizer"><i class="mec-sl-people"></i><span class="mec-meta-label">${n}</span></dd>
-          <dd class="mec-organizer-tel"><i class="mec-sl-phone"></i><span class="mec-meta-label">Phone</span><a href="#">number</a></dd>
-        </dl></div>`).join("")}
-      </div>$&`);
-
   it.each([
     // Run #2484, 3 January 2027.
     ["the second hare", ["Dyke"], "Slow Crack Whore, Dyke"],
     ["several more hares", ["Dyke", "7up"], "Slow Crack Whore, Dyke, 7up"],
     ["a hare listed in both blocks once", ["Slow Crack Whore", "Dyke"], "Slow Crack Whore, Dyke"],
-  ])("reads %s from the Other Hare(s) block (#4402)", (_case, others, hares) => {
-    const html = detailPage({ hares: ["Slow Crack Whore"], bodyHtml: "<p>Bring water</p>" });
-    expect(parseDetailPage(withOtherHares(html, others)).hares).toBe(hares);
+    ["no placeholder", ["TBA"], "Slow Crack Whore"],
+  ])("reads %s from the Other Hare(s) block (#4402)", (_case, otherHares, hares) => {
+    const html = detailPage({ hares: ["Slow Crack Whore"], otherHares, bodyHtml: "<p>Bring water</p>" });
+    expect(parseDetailPage(html).hares).toBe(hares);
   });
 
   it("returns {} for a listing page with no detail markup", () => {
