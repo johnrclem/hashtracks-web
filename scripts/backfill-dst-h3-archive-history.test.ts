@@ -3,6 +3,7 @@ import history from "./data/dst-h3-archive-2009-2014.json";
 import handoff from "../docs/kennel-onboarding/handoffs/2026-12-25-dst-h3-history.data.json";
 import type { RawEventData } from "@/adapters/types";
 import { checkRowDates, checkRowRouting, checkRowShape } from "@/lib/backfill/guards";
+import { findRunNumberExceptions } from "@/lib/backfill/manifest";
 import { scanArchiveForPii } from "@/lib/backfill/pii";
 import { sanitizeHares, sanitizeLocation, sanitizeTitle } from "@/pipeline/merge";
 import { loadDstH3History } from "./backfill-dst-h3-2010-history";
@@ -29,12 +30,13 @@ describe("DST 2009-2014 trail archive", () => {
   });
 
   it("numbers every run, rising with the date, each with its own link", () => {
-    for (let i = 1; i < rows.length; i++) {
-      expect(rows[i].date > rows[i - 1].date).toBe(true);
-      expect(rows[i].runNumber).toBeGreaterThan(rows[i - 1].runNumber ?? Infinity);
-    }
+    for (let i = 1; i < rows.length; i++) expect(rows[i].date > rows[i - 1].date).toBe(true);
+    expect(rows.filter((r) => r.runNumber == null)).toEqual([]);
+    expect(findRunNumberExceptions(rows)).toEqual([]);
     expect(rows.filter((r) => r.title !== `DST #${r.runNumber}`)).toEqual([]);
-    expect(new Set(rows.map((r) => r.sourceUrl)).size).toBe(rows.length);
+    const link = (r: RawEventData) =>
+      `http://dsth3.gotothehash.net/trails${r.date.slice(0, 4)}.html#run-${r.runNumber}-${r.date}`;
+    expect(rows.filter((r) => r.sourceUrl !== link(r))).toEqual([]);
   });
 
   it("repeats none of the runs #38-#68 the 2010 script updated", () => {

@@ -38,7 +38,7 @@
 | `runNumber` | 188 | from the row; strictly increasing |
 | `title` | 188 | `DST #N` |
 | `location` | 188 | venue text as posted |
-| `hares` | 188 | as posted |
+| `hares` | 187 | as posted; #158 has none |
 | `description` | 3 | notes moved out of venue or hares: #34, #135, #212 |
 | `sourceUrl` | 188 | year page plus a row-identifying fragment (the page has no such anchor), so no two rows share a URL |
 | `startTime` / `endTime` / `cost` / `locationUrl` / coords | 0 | not in the archive |
@@ -47,12 +47,18 @@ Sample rows:
 1. 2009-04-07 #1 — Wildpark Straße, Stuttgart — Hazukashii
 2. 2012-01-03 #122 — Karlsruher Straße 2, 70771 Leinfelden-Echterdingen — Tinman
 3. 2012-04-03 #135 — Bahnhof Straße 1, 73776 Altbach — Hazukashii — "3rd Anniversary"
-4. 2013-12-31 #229 — Goldberg S-Bahn, Vaihinger Straße, 71032 Böblingen — One in Every Port & Cunning Linguist
+4. 2013-12-31 #229 — Goldberg S-Bahn, Vaihinger Str., 71032 Böblingen — One in Every Port & Cunning Linguist
 5. 2014-08-12 #261 — Am Höhenpark 2, 70192, Stuttgart — Big Condom & Matthew McKindofgay
 
+## Corrections made when this was built (2027-01-02)
+The data file was compared with the live pages again and edited. It differs from them here:
+- **23 venues respelled:** #6, #11, #13, #15, #17, #22, #29, #32, #109, #110, #111, #114, #117, #132, #139, #141, #147, #148, #155, #209, #214, #229, #244. The merge replaces a venue that has "Straße" as a word of its own with Google's address, which dropped the S-Bahn station or landmark, or pinned another street. #13 and #244 also name their town; #244's (Sindelfingen) is inferred.
+- **#246's postcode** is 70327 (Wangen), not 30327.
+- **#158 has no hare.** The page says "Unavailable".
+
 ## Caveats
-- **Source spellings are kept**, including inconsistent ones ("Whiney"/"Whiny Little Skirt", "Flaschendkind", "Rūckert Straße") and a likely postcode typo (#246 "30327 Wangen").
-- **#138** hares are posted as "#1 Wild Cat / #2 Hazukashii"; **#158** hare is posted as "Unavailable".
+- **Other source spellings are kept**, including inconsistent ones ("Whiney"/"Whiny Little Skirt", "Flaschendkind", "Rūckert Straße").
+- **#138** hares are posted as "#1 Wild Cat / #2 Hazukashii".
 - **Venues are planned start points** as listed by the kennel.
 - **Stored numbers that disagree with the archive (not in this load):** 2018-11-27 shows "#105" (archive #487), and runs from 2018-12-11 to 2019-02-26 are stored one number behind the archive (488–497 vs 489–498). 2019-03-05 is stored as #498 (archive "499a"). #3540 records that the calendar used #488 twice. Worth a follow-up issue.
 - **99.x runs:** the archive labels 2011-08-16 to 09-13 as 99.1–99.6; HashTracks already stores them as #101–#106.
