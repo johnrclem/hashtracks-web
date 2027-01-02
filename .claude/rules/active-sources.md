@@ -7,11 +7,11 @@ globs:
   - src/pipeline/**
 ---
 
-# Active Sources (475)
+# Active Sources (477)
 
 Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` skill (enabled sources only).
 
-## United States (210 sources)
+## United States (211 sources)
 
 ### Akron, OH (1)
 - **Rubber City H3 Meetup** -> MEETUP -> rch3
@@ -329,10 +329,11 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 - **Dead Whores H3 Calendar** -> GOOGLE_CALENDAR -> dwh3
 - **SWH3 Calendar** -> GOOGLE_CALENDAR -> swh3-or
 
-### Raleigh, NC (4)
+### Raleigh, NC (5)
 - **SWH3 Google Calendar** -> GOOGLE_CALENDAR -> swh3
 - **SWH3 Trail Announcements** -> HTML_SCRAPER -> swh3
 - **Carolina Larrikins Google Calendar** -> GOOGLE_CALENDAR -> larrikins
+- **Carolina Larrikins Next Trail** -> HTML_SCRAPER -> larrikins
 - **Shenanagains Under Nightfall Harrier Central** -> HARRIER_CENTRAL -> sunh3
 
 ### Reading, PA (1)
@@ -689,7 +690,7 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Vientiane (1)
 - **Laos HHH Website (hashlaos.com)** -> HTML_SCRAPER -> vh3-la, vbh3-la, vbikeh3-la
 
-## Malaysia (13 sources)
+## Malaysia (14 sources)
 
 ### Butterworth, MY (1)
 - **Butterworth H3 Static Schedule** -> STATIC_SCHEDULE -> butterworth-h3
@@ -706,12 +707,13 @@ Last synced from `prisma/seed-data/sources.ts` via the `/update-sources-rule` sk
 ### Kota Kinabalu, MY (1)
 - **KK H3 Static Schedule** -> STATIC_SCHEDULE -> kk-h3
 
-### Kuala Lumpur, MY (5)
+### Kuala Lumpur, MY (6)
 - **Mother Hash (KL H3) Website** -> HTML_SCRAPER -> motherh3
 - **Petaling H3 Hareline** -> HTML_SCRAPER -> ph3-my
 - **KL Full Moon H3 Hareline** -> HTML_SCRAPER -> klfmh3
 - **KL Junior H3 Website** -> HTML_SCRAPER -> kljhhh
 - **KJ Harimau H3 Blog** -> HTML_SCRAPER -> kj-harimau
+- **KJ Harimau H3 Hareline Sheet** -> GOOGLE_SHEETS -> kj-harimau
 
 ### Kuching, MY (1)
 - **Kuching H3 Static Schedule** -> STATIC_SCHEDULE -> kuching-h3

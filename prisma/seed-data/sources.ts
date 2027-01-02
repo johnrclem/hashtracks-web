@@ -2542,6 +2542,18 @@ export const SOURCES = [
       config: { defaultKennelTag: "larrikins" },
       kennelCodes: ["larrikins"],
     },
+    // #4297: the "Next Trail" page, overwritten for each run. Trust 8: it is where the kennel posts
+    // the start, so it goes over the static schedule's "Raleigh, NC".
+    {
+      name: "Carolina Larrikins Next Trail",
+      url: "https://www.carolinalarrikins.com/next-hash/",
+      type: "HTML_SCRAPER" as const,
+      trustLevel: 8,
+      scrapeFreq: "daily",
+      scrapeDays: 90,
+      config: { upcomingOnly: true },
+      kennelCodes: ["larrikins"],
+    },
     // #4298: the calendar has been empty since December 2026. The contact page says "1st & 3rd
     // Wednesday of each month".
     staticScheduleSource({
@@ -6608,6 +6620,32 @@ export const SOURCES = [
       scrapeDays: 180,
       // Fetch drops past runs; reconcile must not cancel them (Nov 2026 sweep).
       config: { upcomingOnly: true },
+      kennelCodes: ["kj-harimau"],
+    },
+    // The club's hareline sheet (#4294) names hares months ahead; the blog posts one run at a time
+    // and skips weeks. Trust 5, below the blog's 7: on a run both list, it only fills empty fields.
+    // Until a hare signs up a week holds only its number and date, and "MCO" / "No Run" weeks had no run.
+    {
+      name: "KJ Harimau H3 Hareline Sheet",
+      url: "https://docs.google.com/spreadsheets/d/e/2PACX-1vRLBosYTOy4b2HVgQYZxJeN20yLUWSha42xwdQ4ED-PrdvOG1fo2Gth34itlvBzn4YvDccm5J3qJ-PN/pubhtml?gid=739245200&single=true",
+      type: "GOOGLE_SHEETS" as const,
+      trustLevel: 5,
+      scrapeFreq: "daily",
+      scrapeDays: 365,
+      config: {
+        sheetId: "anonymous",
+        csvUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vRLBosYTOy4b2HVgQYZxJeN20yLUWSha42xwdQ4ED-PrdvOG1fo2Gth34itlvBzn4YvDccm5J3qJ-PN/pub?gid=739245200&single=true&output=csv",
+        skipRows: 4,
+        dayFirst: true,
+        columns: { runNumber: 1, date: 2, hares: 4, location: 7, title: 8, locationFallback: 9 },
+        // The blog names the stand-in on a "Replaced by" week, and the hare who signed up on a "Contracted to" one.
+        standInHare: { column: 6, unlessRemark: { column: 5, startsWith: "Contracted" }, clubName: "KHHHKJ" },
+        kennelTagRules: { default: "kj-harimau" },
+        requireRunNumber: true,
+        skipUnplannedRows: ["hares", "title"],
+        startTimeRules: { default: "18:00" },
+        silentlySkipPatterns: [{ pattern: "^(?:MCO|No Run)$", field: "hares" }],
+      },
       kennelCodes: ["kj-harimau"],
     },
 
