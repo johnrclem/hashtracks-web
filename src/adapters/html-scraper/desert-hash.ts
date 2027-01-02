@@ -393,18 +393,19 @@ export function parseDetailPage(html: string): DesertDetail {
 
   // Hares — the organizer section titled "Hare(s)". Names sit in
   // `dd.mec-organizer .mec-meta-label` (the phone's `dd.mec-organizer-tel` is a
-  // distinct class and is not matched here).
-  const hareNames: string[] = [];
-  $(".mec-single-event-organizer").each((_i, sec) => {
+  // distinct class and is not matched here). Every hare after the first is in a
+  // block of its own, titled "Other Hare(s)" (#4402).
+  const hareNames = new Set<string>();
+  $(".mec-single-event-organizer, .mec-single-event-additional-organizers").each((_i, sec) => {
     const $sec = $(sec);
     const title = $sec.find(".mec-events-single-section-title").first().text().toLowerCase();
     if (!title.includes("hare")) return;
     $sec.find("dd.mec-organizer .mec-meta-label").each((_j, el) => {
-      const name = collapseWs($(el).text());
-      if (name && !/^phone$/i.test(name)) hareNames.push(name);
+      const name = stripPlaceholder(collapseWs($(el).text()));
+      if (name && !/^phone$/i.test(name)) hareNames.add(name);
     });
   });
-  if (hareNames.length > 0) detail.hares = hareNames.join(", ");
+  if (hareNames.size > 0) detail.hares = [...hareNames].join(", ");
 
   const coords = parseDetailCoords(html);
   if (coords.latitude != null && coords.longitude != null) {
