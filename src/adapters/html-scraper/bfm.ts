@@ -39,6 +39,20 @@ function extractBfmField(bodyText: string, labelPattern: RegExp): string | null 
   return value || null;
 }
 
+/** Prices as the club writes them: "$10", "$7.50", "$5-10", "$5 or $10". */
+const PRICE_RE = /\$[\d.]*\d(?: ?[-–] ?\$?[\d.]*\d)?/g;
+const PRICE_CHOICE_RE = /\$[\d.]*\d (?:or|to) \$[\d.]*\d/g;
+
+/** The price written next to "hash cash" in a "Bring:" list, on either side of it. */
+function readBringHashCash(bringText: string | null): string | undefined {
+  if (!bringText) return undefined;
+  const text = bringText.replaceAll(/[ \t]*\bhash cash\b:?[ \t]*/gi, "\n");
+  const prices = [...text.matchAll(PRICE_CHOICE_RE), ...text.matchAll(PRICE_RE)];
+  const nextTo = (after: boolean) =>
+    prices.find(({ 0: price, index }) => (after ? text[index - 1] : text[index + price.length]) === "\n")?.[0];
+  return nextTo(true) ?? nextTo(false);
+}
+
 /**
  * Extract the "The Fun Part:" section as a multi-line description.
  * Captures prose across newlines, stopping at the next known section header
@@ -169,6 +183,7 @@ function scrapeCurrentTrail(
     location,
     locationUrl,
     startTime,
+    cost: readBringHashCash(bringText),
     description,
     sourceUrl: baseUrl,
   });

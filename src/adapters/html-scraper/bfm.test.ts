@@ -222,6 +222,38 @@ describe("BFMAdapter.fetch", () => {
     expect(current!.description).not.toContain("When:");
   });
 
+  it.each([
+    // #4047: the live lines of trails #1192 and #1193.
+    ["ID, Hash cash $10, PJs", "$10"],
+    ["ID, Hash cash $10", "$10"],
+    ["Cranium lamp, $10 hash cash", "$10"],
+    ["Hash cash: $7.50. A whistle", "$7.50"],
+    ["ID and hash cash", undefined],
+    ["Hash cash, $5 for the raffle", undefined],
+    ["Hash cash $10-15", "$10-15"],
+    ["$10-$15 hash cash", "$10-$15"],
+    ["Hash cash $5 or $10", "$5 or $10"],
+    ["$5 to $10 hash cash", "$5 to $10"],
+    ["Hash cash $10 or beer", "$10"],
+    ["Hash cash $5 or 2 cans", "$5"],
+    ["Hash cash $7.5", "$7.5"],
+    ["$5-$7.50 hash cash", "$5-$7.50"],
+  ])("reads the hash cash in a Bring line: %j → %j", async (bring, cost) => {
+    const html = `<html><body><h2>Trail #1192: The Night Before Hashmas</h2>
+      <p>When: Thursday, 12/24, 4:00 PM gather<br>
+      Where: Second District Brewing<br>
+      Bring: ${bring}<br>
+      Hare: Catalina Piss Mixer</p></body></html>`;
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(html, { status: 200 }))
+      .mockResolvedValueOnce(new Response("<html><body></body></html>", { status: 200 }));
+
+    const { events } = await new BFMAdapter().fetch({ id: "test", url: "https://benfranklinmob.com" } as never);
+
+    expect(events[0].cost).toBe(cost);
+    expect(events[0].description).toBe(`Bring: ${bring}`);
+  });
+
   it("leaves description undefined when Fun Part section is absent", async () => {
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(SAMPLE_HTML, { status: 200 }))
