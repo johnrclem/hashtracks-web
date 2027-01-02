@@ -3461,3 +3461,13 @@ When a Blogger custom domain stops resolving, `https://www.blogger.com/feeds/<bl
 - `scheduling.config.startDate` is UTC. Use `timeZoneId` or the JSON-LD offset, or evening events land on the next day.
 - The upcoming widget misses pages posted the same day. Read recently modified sitemap pages too.
 - `calendarLinks.ics` in the record holds a signed token: never paste it or commit it in a fixture.
+
+## Harrier Central beside a club's own page, and a club trail list in a workbook (2027-01-02, Edinburgh H3 — verified with curl and no-DB adapter runs)
+- **Check what the kennel types into the street field.** Edinburgh puts the pub there, so the adapter's location joins the start and the pub into one address. When the kennel's own page is a cleaner source, give Harrier Central a lower trust level so it only fills gaps.
+- `EventNumber` and the number in `EventName` can disagree, and either one can be wrong. Of 255 rows, two had a wrong name and two a wrong number. Compare them across all rows and settle each by its neighbours.
+- The feed's note may be the club's own labelled text (`Venue`, `ON INN`, `Directions`). Running the kennel's existing page parser over it gave better venues than the address fields. Compare the date inside the note with the run's date: two notes were last week's text.
+- `global-runs` answered a whole year in one call with `pageSize=1000` even when over 1,000 rows matched. Compare `totalMatchingEvents` with the rows received.
+- **Two runs with one number on one date merge into one event** (`2231A` / `2231B`), by reading `findCanonicalMatch`. Different `sourceUrl`s don't help within a batch. UNVERIFIED on a database — confirm at implementation time.
+- A weekly club makes date typos easy to settle: accept a fix only when one Sunday fits between both numbered neighbours and it has the same day of the month as the typed cell.
+- Club lists name the member's home where the run ended, often with the full address. Search for `Chez`, `'s Flat`, `'s House` and bare `<number> <street>`, then take the same streets out everywhere: they recur in rows without a name. Check each replacement, because a pub can share the street.
+- `sitemap.xml` on hashtracks.xyz is now an index. The kennel slugs are in `sitemap-kennels.xml`.
